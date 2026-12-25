@@ -836,7 +836,6 @@ mod tests {
     #[cfg(unix)]
     fn explicit_path_rejects_another_implementation_without_fallback() {
         use crate::host::runtime::ScratchDir;
-        use std::os::unix::fs::PermissionsExt as _;
         let (_, directory) = crate::host::runtime::scratch::create("vis-test-probe-").unwrap();
         let scratch = ScratchDir(directory);
         let path = scratch.0.join(SYSTEM);
@@ -844,8 +843,8 @@ mod tests {
             "implementation":"pypy", "version":[3, 12, 1], "gil":true,
             "executable":path, "prefix":scratch.0, "base_prefix":scratch.0
         });
-        fs::write(&path, format!("#!/bin/sh\ncat <<'EOF'\n{reply}\nEOF\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        vis_testkit::write_program(&path, format!("#!/bin/sh\ncat <<'EOF'\n{reply}\nEOF\n"))
+            .unwrap();
         let spec = Interpreter {
             token: SYSTEM.into(),
             min_version: "3.12".into(),
@@ -869,7 +868,6 @@ mod tests {
     #[cfg(unix)]
     async fn new_session_prefers_system_and_respects_override() {
         use crate::host::runtime::ScratchDir;
-        use std::os::unix::fs::PermissionsExt as _;
         use vis_guest::native::Target;
 
         let (_, directory) = crate::host::runtime::scratch::create("vis-select-").unwrap();
@@ -878,8 +876,7 @@ mod tests {
             let root = scratch.0.join(id);
             fs::create_dir(&root).unwrap();
             let exe = root.join("peer");
-            fs::write(&exe, "#!/bin/sh\nexit 1\n").unwrap();
-            fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+            vis_testkit::write_program(&exe, "#!/bin/sh\nexit 1\n").unwrap();
             let mut descriptor = json!({
                 "descriptor_version":3,"id":id,"display_name":id,"version":"1.0.0",
                 "language":SYSTEM,"protocols":{"session":2},"roles":["session"],
@@ -931,8 +928,8 @@ mod tests {
             "implementation":IMPLEMENTATION, "version":[999,0,1], "gil":true,
             "executable":exe, "prefix":scratch.0, "base_prefix":scratch.0
         });
-        fs::write(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{probe}\nEOF\n")).unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        vis_testkit::write_program(&exe, format!("#!/bin/sh\ncat <<'EOF'\n{probe}\nEOF\n"))
+            .unwrap();
         let bound = select(&explicit).unwrap();
         assert_eq!(bound.descriptor().id, primary.descriptor().id);
         assert!(bound.interpreter().is_some());
@@ -1260,7 +1257,7 @@ fn main() {
     #[cfg(unix)]
     fn toy_upgrade_changes_approval_identity_and_uses_the_real_jail_path() {
         use crate::host::runtime::ScratchDir;
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        use std::os::unix::fs::symlink;
         let (_, directory) = crate::host::runtime::scratch::create("vis-test-toy-").unwrap();
         let scratch = ScratchDir(directory);
         let root = scratch.0.join("package");
@@ -1277,14 +1274,9 @@ fn main() {
         let raw = json!({"runtime_settings":{"toy":{"interpreter":link}}});
         let mut previous = None;
         for (patch, build) in [(214, 1), (215, 2), (215, 300)] {
-            fs::write(
-                &real,
-                format!(
+            vis_testkit::write_program(&real, format!(
                     "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'toy v1.12.{patch}\\n'\n# build {build}\n"
-                ),
-            )
-            .unwrap();
-            fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
+                )).unwrap();
             let bound = bind(package.clone(), &raw).unwrap();
             assert_ne!(previous, worker_identity(&bound));
             previous = worker_identity(&bound);

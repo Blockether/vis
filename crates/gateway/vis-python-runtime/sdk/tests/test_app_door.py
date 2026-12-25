@@ -26,6 +26,7 @@ class Gateway:
         self.engine = LiveRecorder(view_id="app-1")
         self.calls = []
         self.questions = Queue()
+        self.opened = 0
         self.down = 0
         self.is_stale = False
 
@@ -151,12 +152,15 @@ class Gateway:
                 "error": {"type": "invalid-request", "message": "SDK request refused"}
             }
         if envelope["op"] == "open":
-            return 201, {
+            answer = {
                 "view_id": "app-1",
                 "is_open": True,
                 "events_cursor": self.engine._cursor,
                 "view": {**json.loads(self.engine.view_json()), "id": "app-1"},
             }
+            # `calls` holds an open before the engine has it. A press before that is lost.
+            self.opened += 1
+            return 201, answer
         if envelope["op"] == "state":
             return 200, {"view": json.loads(self.engine.view_json())}
         return 200, result
@@ -756,7 +760,7 @@ def test_the_door_opens_a_keyed_app_again_after_a_restart(flavor, caplog, open_g
                         ).type == "activate"
                         gateway.restart()
                         assert await asyncio.to_thread(
-                            wait_for, lambda: len(gateway.envelopes("open")) == 2
+                            wait_for, lambda: gateway.opened == 2
                         )
                         assert (
                             gateway.envelopes("open")[1] == gateway.envelopes("open")[0]
@@ -777,7 +781,7 @@ def test_the_door_opens_a_keyed_app_again_after_a_restart(flavor, caplog, open_g
     gateway.engine.activate("go")
     assert wait_for(lambda: len(seen) == 1)
     gateway.restart()
-    assert wait_for(lambda: len(gateway.envelopes("open")) == 2)
+    assert wait_for(lambda: gateway.opened == 2)
     assert gateway.envelopes("open")[1] == gateway.envelopes("open")[0]
     gateway.engine.activate("go")
     assert wait_for(lambda: len(seen) == 2)
@@ -870,7 +874,7 @@ def test_the_door_opens_an_app_again_with_its_current_validators(
     handle.add(ui.plaintext("port", label="Port", validate=digits))
     assert gateway.envelopes("patch")[-1]["validators"] == ["port"]
     gateway.restart()
-    assert wait_for(lambda: len(gateway.envelopes("open")) == 2)
+    assert wait_for(lambda: gateway.opened == 2)
     assert gateway.envelopes("open")[1]["validators"] == ["port"]
     handle.close()
 

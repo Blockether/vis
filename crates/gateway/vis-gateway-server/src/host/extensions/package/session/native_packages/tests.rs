@@ -1,5 +1,5 @@
 use super::*;
-use std::{os::unix::fs::PermissionsExt as _, process::Command};
+use std::process::Command;
 
 fn path(name: &str) -> PathBuf {
     PathBuf::from(env::var_os(name).unwrap_or_else(|| panic!("Set {name}.")))
@@ -92,8 +92,7 @@ fn session_only(target: Target, home: &Path) -> Package {
     fs::create_dir_all(dir.join("bin")).unwrap();
     fs::write(dir.join("vis-runtime.json"), descriptor.to_string()).unwrap();
     let command = dir.join("bin/toy");
-    fs::write(&command, b"#!/bin/sh\nexit 99\n").unwrap();
-    fs::set_permissions(command, fs::Permissions::from_mode(0o755)).unwrap();
+    vis_testkit::write_program(&command, b"#!/bin/sh\nexit 99\n").unwrap();
     Package::read_at(&dir, target).unwrap()
 }
 
@@ -180,8 +179,7 @@ fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
     fs::create_dir_all(source.join("bin")).unwrap();
     fs::write(source.join("vis-extension.json"), declaration.to_string()).unwrap();
     let worker = source.join("bin/greet");
-    fs::write(&worker, b"not runnable as a program").unwrap();
-    fs::set_permissions(worker, fs::Permissions::from_mode(0o755)).unwrap();
+    vis_testkit::write_program(&worker, b"not runnable as a program").unwrap();
     native::inspect(
         source,
         native::ArchiveReview {

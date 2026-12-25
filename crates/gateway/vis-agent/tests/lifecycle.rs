@@ -592,7 +592,6 @@ fn keep_data_uninstall_and_a_fresh_path_entry() {
 /// `sysctl -n hw.optional.arm64` prints: 1 under Rosetta, 0 on an Intel Mac.
 #[cfg(unix)]
 fn install_sh_on_x86_64_mac(world: &World, arm64: &str) -> Output {
-    use std::os::unix::fs::PermissionsExt;
     let fake = world.root.join("fake-bin");
     fs::create_dir_all(&fake).unwrap();
     let tools = [
@@ -603,9 +602,20 @@ fn install_sh_on_x86_64_mac(world: &World, arm64: &str) -> Output {
         ("sysctl", format!("echo {arm64}\n")),
     ];
     for (name, body) in tools {
-        let file = fake.join(name);
-        fs::write(&file, format!("#!/bin/sh\n{body}")).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        // A child process writes the program. A process that another test starts now would
+        // keep it open for writing, and Linux then does not run it.
+        let text = format!("#!/bin/sh\n{body}");
+        let written = Command::new("sh")
+            .args([
+                "-c",
+                r#"printf %s "$1" > "$2" && chmod 755 "$2""#,
+                "sh",
+                &text,
+            ])
+            .arg(fake.join(name))
+            .status()
+            .unwrap();
+        assert!(written.success());
     }
     let path = format!(
         "{}:{}",

@@ -507,8 +507,7 @@ fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(
+        vis_testkit::write_program(
             &binary,
             r#"#!/bin/sh
 set -eu
@@ -518,7 +517,6 @@ printf 'hello %s' "$name"
 "#,
         )
         .unwrap();
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(home.0.join("peer.toy"), "greet Vis\n").unwrap();
         let reply = package
             .command(CommandKind::Session, paths)

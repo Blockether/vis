@@ -923,7 +923,6 @@ fn linux_jail_stops_a_confined_tree() {
     ignore = "needs the pinned macOS jail release resources"
 )]
 fn confined_package_tool_runs_one_request_and_limits_its_reply() {
-    use std::os::unix::fs::PermissionsExt;
     use vis_guest::jail::PackageTool;
     use vis_guest::native::{CommandPaths, Package, PackageEnvironment, PackageOperation, Target};
 
@@ -944,7 +943,7 @@ fn confined_package_tool_runs_one_request_and_limits_its_reply() {
     )
     .unwrap();
     let program = package_root.join("bin/example");
-    fs::write(
+    vis_testkit::write_program(
         &program,
         r#"#!/bin/sh
 IFS= read -r request || exit 1
@@ -958,7 +957,6 @@ esac
 "#,
     )
     .unwrap();
-    fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
     let package = Package::read_at(&package_root, Target::LinuxArm64).unwrap();
     let scratch = root.join("scratch");
     fs::create_dir(&scratch).unwrap();

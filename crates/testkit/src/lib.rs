@@ -31,6 +31,29 @@ pub fn current_workspace() -> std::io::Result<std::path::PathBuf> {
     workspace::current_workspace()
 }
 
+/// Write a program that the test then starts.
+///
+/// Another test can start a process at any time, and that process gets a copy of each open file.
+/// Linux does not run a file that is open for writing ("text file busy"), and a shell then takes
+/// the next program of that name on `PATH`. So a child process writes the file.
+#[cfg(unix)]
+pub fn write_program(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::{Error, Write};
+    use std::process::{Command, Stdio};
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = writer.stdin.take() {
+        input.write_all(text.as_ref())?;
+    }
+    if writer.wait()?.success() {
+        return Ok(());
+    }
+    Err(Error::other(format!("cannot write {}", path.display())))
+}
+
 fn file_name(name: &str) -> Option<String> {
     let name = name.strip_suffix(".json").unwrap_or(name);
     (!name.is_empty()

@@ -60,8 +60,7 @@ impl TestHome {
             .join(text(&manifest["version"]));
         let program = package.join(text(&manifest["commands"]["session"][0]));
         fs::create_dir_all(program.parent().unwrap()).unwrap();
-        fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        vis_testkit::write_program(&program, "#!/bin/sh\nexit 1\n").unwrap();
         fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
         id
     }
@@ -1130,12 +1129,11 @@ fn a_session_starts_no_git_process() {
     let calls = test.root.join("git-calls");
     fs::create_dir_all(&shims).unwrap();
     let git = shims.join("git");
-    fs::write(
+    vis_testkit::write_program(
         &git,
         format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()),
     )
     .unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
     let id = test.install_ended_runtime();
     test.use_provider(9, "");
     let mut command = cli(&test.root);

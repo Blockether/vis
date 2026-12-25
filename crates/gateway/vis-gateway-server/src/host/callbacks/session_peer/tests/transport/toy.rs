@@ -2,7 +2,7 @@
 
 use crate::host::runtime::{interpreter, scratch};
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command};
 use vis_guest::native::{CommandKind, CommandPaths, Package, Target};
 
 pub(super) struct Toy(PathBuf);
@@ -20,7 +20,7 @@ impl Toy {
 
     pub(super) fn command(&self, test: &str) -> std::io::Result<Command> {
         let binary = self.0.join("toy");
-        fs::write(
+        vis_testkit::write_program(
             &binary,
             r#"#!/bin/sh
 set -eu
@@ -31,7 +31,6 @@ fi
 exec "$@" 3>&1 1>&2
 "#,
         )?;
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
         let store = self.0.join("runtimes");
         let root = store.join("toy/1.0.0");
         fs::create_dir_all(&root)?;
