@@ -61,6 +61,10 @@ impl ShellHost for Installed {
         self.shell_context.sent(session, update);
     }
 
+    fn next_shell_end(&self) -> vis_gateway_core::ports::BoxFuture<'static, ()> {
+        Box::pin(self.shell_ends.clone().notified_owned())
+    }
+
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
         Box::pin(async move {
             if call == WorkCall::OwnerEnded {

@@ -8,7 +8,8 @@ use vis_gateway_core::{
 use vis_guest::native::{session_arguments, session_result};
 
 const WAIT_MAX: Duration = Duration::from_secs(1_800);
-const POLL: Duration = Duration::from_millis(50);
+/// The end of a process wakes its wait. This is for a host that cannot tell.
+const POLL: Duration = Duration::from_millis(250);
 
 /// A file target as the row that a listing gave.
 #[derive(Default, Deserialize)]
@@ -368,6 +369,8 @@ impl Services {
             .wait_for_input(&self.dispatch.sid, &self.dispatch.activation);
         let deadline = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
         loop {
+            // Listen before the look, so that an end between them counts.
+            let ended = request.gw.services().shell.next_shell_end();
             // A zero-time observation validates the handle under the shell
             // actor's authority. Never park while queued on that actor.
             request.reply.waiting(false);
@@ -393,6 +396,7 @@ impl Services {
                         .insert("steered".into(), true.into());
                     return Ok(result);
                 }
+                () = ended => {},
                 () = tokio::time::sleep(POLL.min(deadline.saturating_duration_since(Instant::now()))) => {},
             }
         }

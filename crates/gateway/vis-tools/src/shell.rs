@@ -466,25 +466,32 @@ fn observe(
     tasks: &[Task],
     millis: u64,
 ) -> Result<Vec<ProcessSnapshot>, Error> {
+    settle_first(tools, tasks, millis)?;
+    let (_, processes) = wall_and_processes(tools)?;
+    tasks
+        .iter()
+        .map(|t| processes.snapshot(&t.started.process))
+        .collect()
+}
+
+/// Wait until one process ends or the time is over. Tell for each process if it still runs.
+/// This reads states alone: a snapshot reads whole logs.
+fn settle_first(tools: &crate::Tools<'_>, tasks: &[Task], millis: u64) -> Result<Vec<bool>, Error> {
     let (clock, processes) = wall_and_processes(tools)?;
     let end = clock.monotonic_ms().saturating_add(millis);
     loop {
         if tools.cancelled() {
             return Err(cancel_error());
         }
-        // Poll the state alone. A snapshot reads whole logs, so take it once.
-        let mut done = false;
-        for task in tasks {
-            done |= !matches!(
-                processes.process_state(&task.started.process)?,
-                ProcessState::Running
-            );
-        }
-        if done || clock.monotonic_ms() >= end {
-            return tasks
-                .iter()
-                .map(|t| processes.snapshot(&t.started.process))
-                .collect();
+        let running = tasks
+            .iter()
+            .map(|task| {
+                let state = processes.process_state(&task.started.process)?;
+                Ok(matches!(state, ProcessState::Running))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        if running.contains(&false) || clock.monotonic_ms() >= end {
+            return Ok(running);
         }
         processes.pause(end.saturating_sub(clock.monotonic_ms()).min(250));
     }
@@ -857,19 +864,20 @@ fn wait_first(
         "Give a time limit in seconds or nil."
     };
     let millis = seconds(timeout, message).map_err(|e| Error::file("ValueError", e.message))?;
-    let (clock, _) = wall_and_processes(tools)?;
-    let observed = observe(tools, &tasks, millis)?;
+    let (clock, processes) = wall_and_processes(tools)?;
+    let states = settle_first(tools, &tasks, millis)?;
     let mut settled = Settled {
         done: Vec::new(),
         pending: Vec::new(),
         finished: is_service.then(Vec::new),
     };
-    for (i, (task, snapshot)) in tasks.iter().zip(observed).enumerate() {
-        if matches!(snapshot.state, ProcessState::Running) {
+    for (i, (task, running)) in tasks.iter().zip(states).enumerate() {
+        if running {
             settled.pending.push(i);
             continue;
         }
         settled.done.push(i);
+        let snapshot = processes.snapshot(&task.started.process)?;
         let result = stage(task, &snapshot, clock, ShellStage::Run);
         report(tools, caller, task, &result);
         if let Some(finished) = &mut settled.finished {

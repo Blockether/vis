@@ -129,6 +129,7 @@ pub(crate) struct Installed {
     prompt_counter: Lock<Option<vis_llm::ModelDriver>>,
     pub(crate) shells: sdk_shell::Shells,
     shell_context: vis_tools::native::ShellContext,
+    shell_ends: Arc<tokio::sync::Notify>,
     resource_cache: resources::Cache,
     gateway: Lock<Weak<vis_gateway_core::Gateway>>,
     provider_scopes: provider_scope::Scopes,
@@ -165,6 +166,7 @@ impl Installed {
             crate::host::spawn_blocking(move || discover_at_startup(&discover_from))
                 .await
                 .unwrap_or_else(|error| (Vec::new(), Err(error.to_string()), None));
+        let shell_ends = Arc::<tokio::sync::Notify>::default();
         Self {
             store,
             home,
@@ -179,7 +181,11 @@ impl Installed {
             shell_states: Default::default(),
             prompt_counter: Default::default(),
             shells: Default::default(),
-            shell_context: Default::default(),
+            shell_context: vis_tools::native::ShellContext::on_end({
+                let ends = shell_ends.clone();
+                Arc::new(move || ends.notify_waiters())
+            }),
+            shell_ends,
             resource_cache: Default::default(),
             gateway: Lock::default(),
             provider_scopes: Default::default(),

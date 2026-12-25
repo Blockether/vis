@@ -946,6 +946,7 @@ mod tests {
             prompt_counter: Default::default(),
             shells: Default::default(),
             shell_context: Default::default(),
+            shell_ends: Default::default(),
             resource_cache: Default::default(),
             gateway: Lock::default(),
             provider_scopes: Default::default(),

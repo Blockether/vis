@@ -806,6 +806,12 @@ pub trait ShellHost: Send + Sync {
 
     fn shell_sent(&self, _session: &str, _update: &ShellUpdate) {}
 
+    /// Ready after the next end of a process of any session. It counts from this call,
+    /// not from the first poll. A host that cannot tell is never ready.
+    fn next_shell_end(&self) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
+
     /// Run a Shell call for an installed extension under the session jail and its grants.
     fn extension_shell<'a>(
         &'a self,

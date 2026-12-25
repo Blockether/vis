@@ -295,6 +295,18 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         assert_eq!(v, json!({"state":"running"}));
         // A wait polls the state and reads the logs once, not on every poll.
         assert_eq!(processes.snapshots.load(Ordering::SeqCst) - before, 1);
+        // The service gives the output of an ended process only, so a running one is not read.
+        let handle = json!({"id":start["id"],"token":start["token"]});
+        let before = processes.snapshots.load(Ordering::SeqCst);
+        let v = call(
+            &mut tools,
+            &owner,
+            "session.shell_wait",
+            json!([]),
+            json!({"handles":[handle],"timeout":0}),
+        );
+        assert_eq!(v, json!({"done":[],"pending":[0],"finished":[]}));
+        assert_eq!(processes.snapshots.load(Ordering::SeqCst), before);
         assert!(!processes.stop.load(Ordering::SeqCst));
         let again = call(
             &mut tools,

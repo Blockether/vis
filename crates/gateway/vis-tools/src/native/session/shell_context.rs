@@ -1,5 +1,5 @@
 use super::{ActorCall, Command, Dispatcher};
-use crate::native::processes::{ResourceRegistry, ResourceRoot};
+use crate::native::processes::{OnEnd, ResourceRegistry, ResourceRoot};
 use crate::shell::context::{Live, Samples};
 use serde_json::{Map, Value, json};
 use std::{
@@ -40,6 +40,11 @@ pub struct ShellContext(Arc<Mutex<Sessions>>, ResourceRegistry);
 pub(super) struct Registration(ShellContext, String, u64, bool);
 
 impl ShellContext {
+    /// Call `end` after each process of any session has ended.
+    pub fn on_end(end: OnEnd) -> Self {
+        Self(Arc::default(), ResourceRegistry::on_end(end))
+    }
+
     pub(in crate::native) fn registry(&self) -> &ResourceRegistry {
         &self.1
     }

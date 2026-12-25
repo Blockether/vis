@@ -323,10 +323,23 @@ impl ResourceRoot {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub(super) struct ResourceRegistry(Arc<Mutex<BTreeMap<String, ResourceRoot>>>);
+/// Called after a process of a registry has ended.
+pub(crate) type OnEnd = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub(super) struct ResourceRegistry(Arc<Mutex<BTreeMap<String, ResourceRoot>>>, Option<OnEnd>);
+
+impl fmt::Debug for ResourceRegistry {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_tuple("ResourceRegistry").field(&self.0).finish()
+    }
+}
 
 impl ResourceRegistry {
+    pub(super) fn on_end(end: OnEnd) -> Self {
+        Self(Arc::default(), Some(end))
+    }
+
     fn entries(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ResourceRoot>> {
         self.0
             .lock()
@@ -369,6 +382,9 @@ struct ResourceWatch(ResourceRegistry, String);
 impl Drop for ResourceWatch {
     fn drop(&mut self) {
         self.0.entries().remove(&self.1);
+        if let Some(end) = &self.0.1 {
+            end();
+        }
     }
 }
 
@@ -524,6 +540,50 @@ fn poll_shell(child: &mut dyn OwnedShell, life: &mut Life) -> io::Result<Option<
     Ok(status)
 }
 
+/// Tells the supervisor at once that the process ended. It does not reap the process, so the
+/// PID stays with its owner. Where no such wait exists, the supervisor asks at its own pace.
+struct Exit(Option<Receiver<()>>);
+
+impl Exit {
+    #[cfg(unix)]
+    fn watch(id: u32) -> Self {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        let Some(pid) = i32::try_from(id).ok().and_then(Pid::from_raw) else {
+            return Self(None);
+        };
+        let (ended, exit) = mpsc::channel();
+        let watch = move || {
+            let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+            if rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), options)).is_ok() {
+                ended.send(()).ok();
+            }
+        };
+        let thread = thread::Builder::new().name("vis-bash-exit".into());
+        Self(thread.spawn(watch).is_ok().then_some(exit))
+    }
+
+    #[cfg(windows)]
+    fn watch(_id: u32) -> Self {
+        Self(None)
+    }
+
+    /// Wait for `time` at most. True when the process ended in this time.
+    fn wait(&mut self, time: Duration) -> bool {
+        match self.0.as_ref().map(|exit| exit.recv_timeout(time)) {
+            Some(Ok(())) => {
+                self.0 = None;
+                true
+            }
+            Some(Err(mpsc::RecvTimeoutError::Timeout)) => false,
+            Some(Err(mpsc::RecvTimeoutError::Disconnected)) | None => {
+                self.0 = None;
+                thread::sleep(time);
+                false
+            }
+        }
+    }
+}
+
 fn supervise(
     mut child: Box<dyn OwnedShell>,
     state: &Mutex<Life>,
@@ -532,6 +592,7 @@ fn supervise(
 ) {
     let started = Instant::now();
     let mut wait = FIRST_WAIT;
+    let mut ended = Exit::watch(child.id());
     loop {
         {
             let Ok(mut current) = state.lock() else {
@@ -579,8 +640,12 @@ fn supervise(
         {
             bridge.tick(input);
         }
-        thread::sleep(wait);
-        wait = next_wait(wait, bridge.is_some());
+        if ended.wait(wait) {
+            // The output of the process can still be on its way.
+            wait = FIRST_WAIT;
+        } else {
+            wait = next_wait(wait, bridge.is_some());
+        }
     }
 }
 
@@ -1203,6 +1268,39 @@ mod wait_tests {
                 .is_none()
         );
         assert!(!root.live());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_exit_wakes_the_supervisor_and_leaves_the_status_to_the_owner() {
+        let spawn = |args: [&str; 2]| std::process::Command::new("/bin/sh").args(args).spawn();
+        let mut ended = spawn(["-c", "exit 3"]).unwrap();
+        let mut exit = Exit::watch(ended.id());
+        assert!(exit.wait(Duration::from_secs(30)));
+        assert_eq!(ended.wait().unwrap().code(), Some(3));
+        let mut live = spawn(["-c", "exec sleep 60"]).unwrap();
+        assert!(!Exit::watch(live.id()).wait(Duration::from_millis(5)));
+        live.kill().unwrap();
+        live.wait().unwrap();
+    }
+
+    #[test]
+    fn a_registry_tells_each_end_after_the_row_is_gone() {
+        let rows = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&rows);
+        let slot = Arc::new(std::sync::OnceLock::<ResourceRegistry>::new());
+        let seen = Arc::clone(&slot);
+        let registry = ResourceRegistry::on_end(Arc::new(move || {
+            told.lock()
+                .unwrap()
+                .push(seen.get().unwrap().entries().len());
+        }));
+        slot.set(registry.clone()).unwrap();
+        let life = Arc::new(Mutex::new(Life::Running));
+        let watch = registry.watch("first", resource(&life));
+        assert!(rows.lock().unwrap().is_empty());
+        drop(watch);
+        assert_eq!(*rows.lock().unwrap(), [0]);
     }
 
     #[test]
