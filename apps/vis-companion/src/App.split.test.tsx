@@ -167,8 +167,8 @@ describe('a desk keeps the list beside the conversation', () => {
     const toggle = screen.getByRole('button', { name: 'Show the session list' });
     const empty = within(screen.getByRole('region', { name: 'No session open' }));
     expect(empty.getByRole('heading', { name: 'Chat' }).closest('header')).toContainElement(toggle);
-    expect(empty.getByRole('button', { name: 'Previous session' })).toBeDisabled();
-    expect(empty.getByRole('button', { name: 'Next session' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Previous session' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next session' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Search sessions' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open preferences' })).toBeNull();
     // With nothing open, putting the list away leaves the empty pane and the
@@ -181,15 +181,18 @@ describe('a desk keeps the list beside the conversation', () => {
     fireEvent.click(screen.getByText('Alpha one'));
     await screen.findByLabelText('Message Vis');
 
-    // Like Codex: with the sidebar up, the toggle and the arrows stand in its top band,
-    // over the app's name, and the session band holds only the title.
+    // With the sidebar up, the toggle stands in its top band over the app's name.
+    // User report: the history arrows belong to the session view only.
     const hide = screen.getByRole('button', { name: 'Hide the session list' });
     expect(hide.closest('[data-session-header]')).toBeNull();
     expect(hide.closest('[data-window-band]')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Vis menu' })).toBeVisible();
+    for (const name of ['Previous session', 'Next session']) {
+      expect(screen.getByRole('button', { name }).closest('[data-session-header]')).not.toBeNull();
+    }
     fireEvent.click(hide);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();
-    // With it away, the toggle, the arrows and the pencil move to the session band.
+    // With it away, the toggle and the pencil join the arrows in the session band.
     const show = screen.getByRole('button', { name: 'Show the session list' });
     const band = show.closest('[data-session-header]') as HTMLElement;
     expect(band).not.toBeNull();

@@ -366,19 +366,19 @@ function sessionNavigation(
   { openSettings, setSettingsDestination }: ShellState['settings'],
   { isSidebarUp, canSplit, isScreenUp, sessionsMounted }: ShellLayout,
 ) {
-  // LIKE CODEX. On a desk with the sidebar up, the toggle and the arrows stand in the
-  // sidebar's top band beside the traffic lights, under them the name of the app, and the
-  // pane band holds only the title. With the sidebar put away they move to the pane band,
-  // and the pencil there starts a new session.
+  // On a desk with the sidebar up, the toggle stands in the sidebar's top band beside the
+  // traffic lights, under it the name of the app. With the sidebar put away it moves to the
+  // pane band, and the pencil there starts a new session. The history arrows stand in the
+  // session band only.
   const isRailUp = canSplit && isSidebarUp;
-  const arrows = (
+  const arrows = isScreenUp && (
     <>
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
-        className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !previousSession} onClick={previousSession?.open}>
+        className="disabled:[&_svg]:opacity-40" disabled={!previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className="size-4" />
       </Button>
       <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
-        className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !nextSession} onClick={nextSession?.open}>
+        className="disabled:[&_svg]:opacity-40" disabled={!nextSession} onClick={nextSession?.open}>
         <KeyArrowIcon direction="right" className="size-4" />
       </Button>
     </>
@@ -386,7 +386,9 @@ function sessionNavigation(
   const sidebarToggle = (
     <SidebarToggle className="w-auto! ml-(--layout-fixed-7) mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
-  const navigation = isRailUp ? undefined : (
+  const navigation = isRailUp ? (
+    arrows && <div className="flex shrink-0 items-center gap-(--layout-gap) pl-(--layout-md)">{arrows}</div>
+  ) : (
     <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet) ${canSplit ? '' : 'pl-(--layout-md)'}`}>
       {canSplit ? (
         sidebarToggle
@@ -415,7 +417,6 @@ function sessionNavigation(
     <div className="shrink-0 bg-panel-2 inert:invisible" inert={searching} aria-hidden={searching || undefined}>
       <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) pr-(--layout-lg) window-top:pl-(--layout-sheet)">
         {sidebarToggle}
-        {arrows}
         <Button
           size="icon"
           variant="ghost"
