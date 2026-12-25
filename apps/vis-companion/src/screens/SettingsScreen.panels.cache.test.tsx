@@ -2,8 +2,9 @@
 // Machine panels are warmed before settings open. Once they have answered,
 // reopening that machine must paint the cached answer immediately instead of flickering.
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { mockGateway } from '../test-gateway';
 import { renderOpenBands } from '../test-settings';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsDialog } from './SettingsScreen';
 import type { GatewayConn } from '../lib/types';
@@ -29,33 +30,11 @@ const SERVERS = {
   ],
 };
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-
 /** A machine that answers everything the dialog asks it. */
-const machine = () =>
-  vi.fn((input: RequestInfo | URL) => {
-    const path = new URL(String(input), MACHINE.url).pathname;
-    if (path === '/v1/mcp/servers') return Promise.resolve(json(SERVERS));
-    if (path === '/v1/settings') return Promise.resolve(json({ revision: 'cached-1', groups: [] }));
-    return Promise.resolve(json({}));
-  });
-
-/** A machine that has gone quiet: nothing this open asks for will ever land. */
-const silent = () => vi.fn(() => new Promise<Response>(() => {}));
-
-let previousFetch: typeof fetch;
-
-beforeEach(() => {
-  previousFetch = globalThis.fetch;
-});
+const ANSWERS = { mcpServers: SERVERS, settings: { revision: 'cached-1', groups: [] }, router: { providers: [] } };
 
 afterEach(() => {
   cleanup();
-  globalThis.fetch = previousFetch;
   globalThis.localStorage?.clear();
   vi.restoreAllMocks();
 });
@@ -65,7 +44,7 @@ const open = () =>
 
 describe('opening settings for a machine that already answered', () => {
   it('offers Add server after the last server and keeps the header clear', async () => {
-    globalThis.fetch = machine() as unknown as typeof fetch;
+    mockGateway(ANSWERS);
     open();
     fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
     fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
@@ -88,7 +67,7 @@ describe('opening settings for a machine that already answered', () => {
   });
 
   it('paints the MCP servers and providers in the first open frame', async () => {
-    globalThis.fetch = machine() as unknown as typeof fetch;
+    mockGateway(ANSWERS);
     const first = open();
     fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
     fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
@@ -96,7 +75,8 @@ describe('opening settings for a machine that already answered', () => {
     first.unmount();
 
     // A recheck is pending, but the last online verdict and panels are still fresh.
-    globalThis.fetch = silent() as unknown as typeof fetch;
+    const quiet = () => new Promise(() => {});
+    mockGateway({ mcpServers: quiet, settings: quiet, router: quiet });
     const second = open();
     fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
     fireEvent.click(screen.getByRole('button', { name: 'MCP servers' }));

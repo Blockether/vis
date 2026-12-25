@@ -17,6 +17,7 @@
 //
 // Mock the edges only: the browser, Capacitor and the network. For a phone, write
 // `vi.mock('@capacitor/core')` with no factory and set `phone` (`test-phone.ts`).
+// For a gateway, name the routes with `mockGateway` (`test-gateway.ts`).
 // A stand-in that a second file needs moves to `__mocks__/` or a `test-*.ts` file.
 import type { AxeResults } from 'axe-core';
 import { afterEach } from 'vitest';

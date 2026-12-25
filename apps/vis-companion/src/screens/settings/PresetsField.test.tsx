@@ -2,6 +2,7 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mockGateway, reply } from '../../test-gateway';
 import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
@@ -11,9 +12,7 @@ import fixture from '../../../../../contract/fixtures/setting-presets.json';
 
 const row = fixture.row as unknown as Toggle;
 const gateway = { id: 'presets-test', url: 'http://127.0.0.1:7890', token: 'test' };
-type Call = { method: string; path: string; body: Record<string, unknown> };
-let calls: Call[] = [];
-let refusal: string | null = null;
+let machine: ReturnType<typeof mockGateway>;
 
 function settingsWith(enabled: boolean, toggle: Toggle = row) {
   return {
@@ -27,26 +26,17 @@ function settingsWith(enabled: boolean, toggle: Toggle = row) {
 }
 
 beforeEach(() => {
-  calls = [];
-  refusal = null;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'decisionModels').mockResolvedValue({ models: [] });
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue(settingsWith(true));
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    const path = new URL(url).pathname;
-    const body = init?.body ? JSON.parse(String(init.body)) : {};
-    calls.push({ method: init?.method ?? 'GET', path, body });
-    const json = (data: unknown, status = 200) =>
-      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-    if (path === fixture.preview_path) return json(fixture.preview_result);
-    if (refusal) return json({ error: { message: refusal } }, 400);
-    return json({ ...row, value: body.value });
-  }));
+  machine = mockGateway({
+    previewSetting: fixture.preview_result,
+    setSetting: ({ body }) => ({ ...row, value: (body as { value: unknown }).value }),
+  });
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function open() {
@@ -62,7 +52,7 @@ it('keeps the gateway sound switch and its preset together under Notifications',
   expect(within(panel).getByRole('switch', { name: 'Sounds: on' })).toBeVisible();
 });
 
-const writes = () => calls.filter((call) => call.path === '/v1/settings' && call.method === 'POST');
+const writes = () => machine.to('setSetting').map(({ body }) => ({ body: body as { value: unknown } }));
 const user = () => userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
 
 it('shows a sound file under home with ~', async () => {
@@ -85,10 +75,10 @@ it('shows the active preset, each slot with what it plays, and previews a slot a
   expect(within(slots).queryByRole('button', { name: 'Preview Error' })).toBeNull();
 
   await user().click(within(slots).getByRole('button', { name: 'Preview Question' }));
-  await waitFor(() => expect(calls.some((call) => call.path === fixture.preview_path)).toBe(true));
-  const preview = calls.find((call) => call.path === fixture.preview_path)!;
-  expect(preview.method).toBe('POST');
-  expect(preview.body).toEqual(fixture.preview_request);
+  await waitFor(() => expect(machine.to('previewSetting')).toHaveLength(1));
+  const [preview] = machine.to('previewSetting');
+  expect(preview?.params).toEqual({ id: row.id });
+  expect(preview?.body).toEqual(fixture.preview_request);
   expect(writes()).toHaveLength(0);
 });
 
@@ -212,7 +202,8 @@ it('shows the edited preset before the gateway confirms it', async () => {
 
 it('shows the gateway refusal at the presets editor and keeps the form open', async () => {
   const actor = user();
-  refusal = `Not saved: ${fixture.invalid_values[4].reason}.`;
+  const refusal = `Not saved: ${fixture.invalid_values[4].reason}.`;
+  machine.answer({ setSetting: reply(400, { error: { message: refusal } }) });
   await open();
   await actor.click(screen.getByRole('button', { name: /New preset/ }));
   const form = screen.getByRole('form', { name: 'New preset' });

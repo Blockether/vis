@@ -90,6 +90,12 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
   Cargo with the stable compiler for this checkout, so each `-p` uses the same library features. Stable Cargo builds all
   crates again for each set of features and keeps the old ones: `target/` grew to 235 GB in a day.
 - Share one `target/`. Logs and scratch files go in `/tmp`, never in `~/.cache`.
+- Companion tests mock only the edges: browser, Capacitor and network. Never mock our own modules to skip them.
+  - Gateway: `mockGateway({ settings: ... })` from `src/test-gateway.ts`. Name routes, never write `/v1/...` in a test.
+    A new route goes in `ROUTES`; a test checks it against the contract. Leave old `fetch` stubs until you edit the test.
+  - Phone: `vi.mock('@capacitor/core')` with no factory, then set `phone` from `src/test-phone.ts`.
+  - Rows: `src/test-wire.ts`. Storage is there for each test. Waits: `skipWaits()` from `src/test-clock.ts`.
+  - A mock that a second file needs moves to `__mocks__/` or `src/test-*.ts`.
 - Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
 
 ## Shared checkout and commits

@@ -4,6 +4,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { mockGateway } from '../test-gateway';
 import { SettingsDialog } from './SettingsScreen';
 
 const URL_A = 'http://10.0.0.5:7890';
@@ -23,28 +24,17 @@ const catalog = {
   ],
 };
 
-let previousFetch: typeof fetch;
+const alerts = {
+  revision: 'search-b',
+  groups: [{ id: 'general', title: 'General', toggles: [{ id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true }] }],
+};
 
 beforeEach(() => {
-  previousFetch = globalThis.fetch;
-  globalThis.fetch = vi.fn((input: RequestInfo | URL) =>
-    Promise.resolve(
-      Response.json(
-        new URL(String(input), URL_A).pathname !== '/v1/settings'
-          ? {}
-          : new URL(String(input), URL_A).origin === new URL(URL_B).origin
-            ? { revision: 'search-b', groups: [{ id: 'general', title: 'General', toggles: [
-                { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true },
-              ] }] }
-            : catalog,
-      ),
-    ),
-  ) as unknown as typeof fetch;
+  mockGateway({ settings: ({ origin }) => (origin === URL_B ? alerts : catalog) });
 });
 
 afterEach(() => {
   cleanup();
-  globalThis.fetch = previousFetch;
   globalThis.localStorage?.clear();
   vi.restoreAllMocks();
 });

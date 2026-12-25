@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import { GatewayClient } from './gateway';
 import {
   loadConnections,
@@ -11,19 +12,16 @@ import {
 } from './storage';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   localStorage.clear();
 });
 
 it('sends identities only and respects the server response', async () => {
-  const fetching = vi.fn(async () => Response.json({ machine_ids: ['primary', 'z', 'a'] }));
-  vi.stubGlobal('fetch', fetching);
+  const gateway = mockGateway({ machineOrder: { machine_ids: ['primary', 'z', 'a'] } });
   const client = new GatewayClient({ url: 'http://gateway.example.com', token: 'test' });
   expect(await client.machineOrder(['a', 'primary', 'z'])).toEqual(['primary', 'z', 'a']);
-  const [url, init] = fetching.mock.calls[0] as unknown as [string, RequestInit];
-  expect(url).toBe('http://gateway.example.com/v1/machines/order');
-  expect(init.method).toBe('POST');
-  expect(JSON.parse(init.body as string)).toEqual({ machine_ids: ['a', 'primary', 'z'] });
+  expect(gateway.calls).toMatchObject([
+    { route: 'machineOrder', origin: 'http://gateway.example.com', body: { machine_ids: ['a', 'primary', 'z'] } },
+  ]);
 });
 
 it('retains cached order offline, across address changes, and isolates primaries', async () => {
@@ -31,12 +29,7 @@ it('retains cached order offline, across address changes, and isolates primaries
   await saveConnections(conns);
   await setPrimaryUrl(conns[0]!.url);
   await saveMachineOrder('primary', ['primary', 'z', 'a']);
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => {
-      throw new TypeError('offline');
-    }),
-  );
+  mockGateway({ machineOrder: () => { throw new TypeError('offline'); } });
   const ids = () => loadConnectionsSync().map((conn) => conn.id);
   expect(ids()).toEqual(['primary', 'z', 'a', 'new']);
   await expect(new GatewayClient(conns[0]!).machineOrder(['primary'])).rejects.toThrow();

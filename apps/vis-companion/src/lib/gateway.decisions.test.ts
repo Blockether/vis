@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import { GatewayClient, REQUEST_TIMEOUT_MS } from './gateway';
 import type { DecisionModel } from './types';
 
@@ -8,31 +9,26 @@ const model: DecisionModel = {
   variants: { int8: { installed: true, residency: 'ready' } },
 };
 
-const json = (body: unknown) => new Response(JSON.stringify(body));
-
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); });
 
 it('sends the acceptance flag as JSON only for an explicitly accepted load', async () => {
-  const fetcher = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(json(model)));
-  vi.stubGlobal('fetch', fetcher);
+  const gateway = mockGateway({ loadDecisionModel: model });
   const client = new GatewayClient({ url: 'http://decisions.example.com' });
   await client.loadDecisionModel('d1-omni-600M', true);
-  const [url, load] = fetcher.mock.calls[0];
-  expect(new URL(url).pathname).toBe('/v1/decisions/models/d1-omni-600M/load');
-  expect(load.method).toBe('POST');
-  expect(new Headers(load.headers).get('Content-Type')).toBe('application/json');
-  expect(load.body).toBe(JSON.stringify({ accept_license: true }));
+  const [load] = gateway.to('loadDecisionModel');
+  expect(load?.params).toEqual({ 'model-ref': 'd1-omni-600M' });
+  expect(load?.headers.get('Content-Type')).toBe('application/json');
+  expect(load?.body).toEqual({ accept_license: true });
 });
 
 it('lists models, waits past the normal deadline for a bodyless load, and calls System One', async () => {
   vi.useFakeTimers();
   const answer = { model: model.model_ref, answers: { intent: { choice: 'question' } } };
-  const fetcher = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(json(answer)))
-    .mockResolvedValueOnce(json({ models: [model] }))
-    .mockImplementationOnce(() => new Promise((resolve) => {
-      setTimeout(() => resolve(json(model)), REQUEST_TIMEOUT_MS + 1);
-    }));
-  vi.stubGlobal('fetch', fetcher);
+  const gateway = mockGateway({
+    decisionModels: { models: [model] },
+    loadDecisionModel: () => new Promise((resolve) => { setTimeout(() => resolve(model), REQUEST_TIMEOUT_MS + 1); }),
+    testDecisionModel: answer,
+  });
   const client = new GatewayClient({ url: 'http://decisions.example.com', token: 'test-token' });
 
   await expect(client.decisionModels()).resolves.toEqual({ models: [model] });
@@ -42,15 +38,10 @@ it('lists models, waits past the normal deadline for a bodyless load, and calls 
   ]);
   await expect(client.testDecisionModel(model.model_ref)).resolves.toEqual(answer);
 
-  expect(fetcher.mock.calls.map(([url, init]) => [new URL(url).pathname, init.method])).toEqual([
-    ['/v1/decisions/models', 'GET'],
-    ['/v1/decisions/models/models%2Fsample/load', 'POST'],
-    ['/v1/systemone', 'POST'],
-  ]);
-  const load = fetcher.mock.calls[1][1];
-  expect(load.body).toBeUndefined();
-  expect(new Headers(load.headers).get('Content-Type')).toBeNull();
-  expect(JSON.parse(String(fetcher.mock.calls[2][1].body))).toEqual({
-    model: model.model_ref, task: 'intent', state: 'What time is it?',
-  });
+  expect(gateway.calls.map((call) => call.route)).toEqual(['decisionModels', 'loadDecisionModel', 'testDecisionModel']);
+  const [, load, ask] = gateway.calls;
+  expect(load?.params).toEqual({ 'model-ref': 'models/sample' });
+  expect(load?.body).toBeUndefined();
+  expect(load?.headers.get('Content-Type')).toBeNull();
+  expect(ask?.body).toEqual({ model: model.model_ref, task: 'intent', state: 'What time is it?' });
 });
