@@ -633,13 +633,13 @@ async fn a_background_shell_survives_reloads() {
                 rig.reload_session().await;
             }
             let out = rig
-                .block(&format!("again = await bash.get({id:?})\nrow = await again.snapshot()\nprint(next(gen), row['status'], 'first' in await sh.logs(), id(sh) != 0, await bash.list(status='running'), await guard_who())"))
+                .block(&format!("again = await bash.get({id:?})\nrow = await again.snapshot()\nprint(next(gen), row['status'], 'first' in sh.stdout, id(sh) != 0, await bash.list(status='running'), await guard_who())"))
                 .await;
             assert!(out.contains(&format!("{n} running True")), "{out}");
             assert!(out.contains(&format!("guard i{n}")), "{out}");
         }
         fs::write(rig.root.join("stop"), "").unwrap();
-        let out = rig.block("await sh.wait()\nprint(sh.returncode, (await sh.logs()).split()[-1])").await;
+        let out = rig.block("await sh.wait()\nprint(sh.returncode, sh.stdout.split()[-1])").await;
         assert_eq!(out.trim(), "0 last");
         // A shell that starts after a reload is bound to the same session.
         let out = rig.block("two = await bash('echo new')\nprint(two.stdout.strip())").await;

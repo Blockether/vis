@@ -478,3 +478,68 @@ class ShellOutputTest(unittest.TestCase):
             for _ in range(2):
                 asyncio.run(block())
                 printed.assert_not_called()
+
+
+class ShellTextTest(unittest.TestCase):
+    """`stdout` and `stderr` are the whole text, while the command runs and after it."""
+
+    def task(self, **snapshot):
+        started = {"id": "t1", "token": "k", "snapshot": snapshot}
+        return processes.ShellTask(processes._ShellTask(started, None, None))
+
+    def test_a_running_command_shows_its_text_so_far(self):
+        job = self.task(status="running", stdout="", stderr="")
+        with patch.object(
+            processes, "_host", side_effect=["one\n", "one\ntwo\n", "warn\n"]
+        ) as host:
+            self.assertEqual(job.stdout, "one\n")
+            self.assertEqual(job.stdout, "one\ntwo\n")
+            self.assertEqual(job.stderr, "warn\n")
+        self.assertEqual(
+            [call.kwargs["options"]["stream"] for call in host.call_args_list],
+            ["stdout", "stdout", "stderr"],
+        )
+        call = host.call_args_list[0]
+        self.assertEqual(call.args, (processes.OPERATION,))
+        self.assertEqual(call.kwargs["operation"], "logs")
+        self.assertEqual(call.kwargs["handle"], {"id": "t1", "token": "k"})
+        self.assertEqual(call.kwargs["options"]["offset"], 0)
+
+    def test_a_finished_command_reads_a_cut_text_once(self):
+        whole = "a" * 200_000
+        job = self.task(
+            status="exited",
+            exit=0,
+            stdout="a… stdout clipped …a",
+            stdout_omitted_chars=199_998,
+            stderr="short",
+            stderr_omitted_chars=0,
+        )
+        with patch.object(processes, "_host", return_value=whole) as host:
+            self.assertEqual(job.stderr, "short")
+            host.assert_not_called()
+            self.assertEqual(job.stdout, whole)
+            self.assertEqual(job.stdout[150_000:], "a" * 50_000)
+            host.assert_called_once()
+
+    def test_a_shell_task_has_one_way_to_its_output(self):
+        job = self.task(status="exited", exit=0, stdout="ok", stderr="")
+        for name in ("logs", "out", "output"):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(AttributeError, r"stdout.*stderr"),
+            ):
+                getattr(job, name)
+
+    def test_a_snapshot_is_the_state_without_output(self):
+        job = self.task(status="running")
+        row = {"status": "running", "pid": 7, "out": "", "stdout": "", "stderr": ""}
+        with patch.object(
+            processes,
+            "_host_async",
+            new_callable=AsyncMock,
+            return_value={"snapshot": row},
+        ):
+            self.assertEqual(
+                asyncio.run(job.snapshot()), {"status": "running", "pid": 7}
+            )

@@ -823,7 +823,7 @@ except PermissionError:
                 [
                     f"ids = await {name}.list()",
                     f"job = await {name}.get('t7')",
-                    "print(ids, job.returncode, await job.logs(offset=3))",
+                    "print(ids, job.returncode, job.stdout[4:])",
                     f"print(await {name}.remove('t7'))",
                 ]
             ),
@@ -849,9 +849,14 @@ except PermissionError:
         self.assertEqual(logs["args"]["handle"], {"id": "t7", "token": "owned"})
         self.assertEqual(
             logs["args"]["options"],
-            {"stream": "out", "offset": 3, "max_pages": 1_000_000},
+            {
+                "stream": "stdout",
+                "offset": 0,
+                "limit": 256 * 1024,
+                "max_pages": 1_000_000,
+            },
         )
-        host.send({"id": logs["id"], "value": "page"})
+        host.send({"id": logs["id"], "value": "the page"})
         outputs = []
         removed = self.read_past_output(host, 5, outputs)
         self.assertEqual(
@@ -1690,7 +1695,7 @@ print(a,b,c,d,sep=chr(10))""",
             f"""assert 'session' not in globals()
 job = await {name}('long')
 assert job.returncode is None
-assert await job.logs(offset=7) == 'rest'
+assert job.stdout == 'so far'
 done, pending = await {name}.wait([job],timeout=2)
 assert done == [job] and not pending
 print(job.returncode,job.stdout)
@@ -1715,8 +1720,8 @@ print(job.returncode,job.stdout)
             {"id": wait["id"], "value": {"done": [], "pending": [0], "finished": []}}
         )
         logs = host.read()
-        self.assertEqual(logs["args"]["options"]["offset"], 7)
-        host.send({"id": logs["id"], "value": "rest"})
+        self.assertEqual(logs["args"]["options"]["stream"], "stdout")
+        host.send({"id": logs["id"], "value": "so far"})
         wait = host.read()
         self.assertEqual(wait["args"]["timeout"], 2)
         host.send(

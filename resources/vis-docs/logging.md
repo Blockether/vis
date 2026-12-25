@@ -58,8 +58,8 @@ Ask the agent to read the execution log for more. The gateway stores the full re
 `~/.vis/tool-output/` if it is at most 64 MiB. Inline `stdout` is at most 64 KiB, including
 its omission marker.
 
-Bash writes to the same execution log tree. Its `out` field is at most 64 KiB. `.logs()` reads
-more from that task's original log. `read_session()` shows retained
+Bash writes to the same execution log tree. `sh.stdout` and `sh.stderr` read the whole text from
+that log. `read_session()` shows retained
 Bash logs on the block that started them, and `block.stdout` reads the whole runtime output.
 
 Full output expires after 14 days. The transcript and its shortened result stay. The gateway

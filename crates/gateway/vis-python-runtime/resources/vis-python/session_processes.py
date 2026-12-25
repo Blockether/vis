@@ -17,6 +17,7 @@ SHELL, WAIT, OPERATION = (
 )
 WAIT_STEP = 600
 PIPE_CHUNK = 64 * 1024
+TEXT_CHUNK = 256 * 1024
 DEFAULT_WAIT = 10
 _DEFAULT = object()
 _native_run = subprocess.run
@@ -129,12 +130,17 @@ class _ShellTask:
         self.streams = ("out",) if stderr == subprocess.STDOUT else ("stdout", "stderr")
         self.sinks = (stdout, stderr)
         self.output = {}
+        self.texts = {}
         self.delivered = False
         self.update(self.snapshot)
 
+    @staticmethod
+    def is_live(snapshot):
+        return snapshot.get("status") in (None, "running", "starting")
+
     def update(self, snapshot):
         self.pid = snapshot.get("pid") or self.pid
-        if snapshot.get("status") in (None, "running", "starting"):
+        if self.is_live(snapshot):
             return False
         self.snapshot = snapshot
         return True
@@ -163,8 +169,22 @@ class _ShellTask:
         for request in self.sends(data, last):
             await _host_async(OPERATION, **request)
 
-    def logs(self, stream, offset=0):
-        return self.operation("logs", stream=stream, offset=offset, max_pages=1_000_000)
+    def text(self, stream):
+        """The whole text of one stream. A running command is read again each time."""
+        if stream in self.texts:
+            return self.texts[stream]
+        is_live = self.is_live(self.snapshot)
+        if not is_live and not self.snapshot.get(f"{stream}_omitted_chars"):
+            return self.snapshot.get(stream) or ""
+        text = _host(
+            OPERATION,
+            **self.operation(
+                "logs", stream=stream, offset=0, limit=TEXT_CHUNK, max_pages=1_000_000
+            ),
+        )
+        if not is_live:
+            self.texts[stream] = text
+        return text
 
     def read_request(self, stream, offset):
         return self.operation("read_bytes", stream=stream, offset=offset)
@@ -857,7 +877,11 @@ def _duration(seconds):
 
 
 class ShellTask:
-    """A session-owned command. Waiting never stops it."""
+    """A session-owned command. Waiting never stops it.
+
+    `stdout` and `stderr` are the whole text so far, also while the command runs.
+    Filter or slice them in Python: `r.stdout[8000:16000]`.
+    """
 
     def __init__(self, task, process=None, check=False):
         self._task = task
@@ -875,6 +899,12 @@ class ShellTask:
         )
         self._process = None
 
+    def __getattr__(self, name):
+        raise AttributeError(
+            f"A shell task has no {name!r}. Its output is the text in stdout and "
+            "stderr, also while it runs."
+        )
+
     @property
     def pid(self):
         return self._task.pid
@@ -882,7 +912,7 @@ class ShellTask:
     @property
     def returncode(self):
         snapshot = self._task.snapshot
-        if snapshot.get("status") in (None, "running", "starting"):
+        if self._task.is_live(snapshot):
             return None
         return snapshot.get("exit") if isinstance(snapshot.get("exit"), int) else -9
 
@@ -890,20 +920,20 @@ class ShellTask:
     def stdout(self):
         if self._result is not None:
             return self._result.stdout
-        return self._task.snapshot.get("stdout", self._task.snapshot.get("out", ""))
+        return self._task.text("stdout")
 
     @property
     def stderr(self):
         if self._result is not None:
             return self._result.stderr
-        return self._task.snapshot.get("stderr", "")
+        return self._task.text("stderr")
 
     async def wait(self, timeout=None):
         await shell.wait([self], timeout=timeout)
         return self
 
     async def snapshot(self):
-        """Refresh state without waiting for exit."""
+        """Return the state now, without its output and without waiting for exit."""
         row = await _host_async(OPERATION, **self._task.operation("snapshot"))
         snapshot = row["snapshot"]
         self._task.snapshot = snapshot
@@ -915,9 +945,6 @@ class ShellTask:
                 "status",
                 "pid",
                 "exit",
-                "stdout",
-                "stderr",
-                "out",
                 "waiting_for_input",
                 "note",
                 "timed_out",
@@ -926,9 +953,6 @@ class ShellTask:
             if key in snapshot
         }
 
-    async def logs(self, stream="out", *, offset=0):
-        return await _host_async(OPERATION, **self._task.logs(stream, offset))
-
     async def send(self, text, *, eof=False):
         await self._task.send_async(text, eof)
 
@@ -936,7 +960,7 @@ class ShellTask:
         return await _host_async(OPERATION, **self._task.operation("cancel"))
 
     def facts(self):
-        """Everything a printed task shows, read fresh so a print never lies."""
+        """The state that one printed line shows."""
         snapshot = self._task.snapshot
         return {
             "status": snapshot.get("status"),
@@ -945,13 +969,13 @@ class ShellTask:
             "duration_ms": snapshot.get("duration_ms") or snapshot.get("uptime_ms"),
             "timed_out": snapshot.get("timed_out"),
             "note": snapshot.get("note"),
-            "stdout": self.stdout,
-            "stderr": self.stderr,
         }
 
     def __repr__(self):
         # A task prints as its state and its output, not as its whole log.
-        return session_display.shell(self.facts())
+        return session_display.shell(
+            {**self.facts(), "stdout": self.stdout, "stderr": self.stderr}
+        )
 
 
 class Waited(tuple):

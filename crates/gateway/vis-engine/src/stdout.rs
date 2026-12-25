@@ -21,32 +21,7 @@ pub(crate) fn preview<'a>(raw: &'a str, count: impl Fn(&str) -> Option<u64>) -> 
             Cow::Owned(restore(text, &windows))
         };
     }
-    let make = |kept: usize| {
-        let head_chars = kept / 4;
-        let (head_end, head_len) = boundary(text.char_indices(), head_chars, 0);
-        let (tail_start, tail_len) = boundary(
-            text.char_indices()
-                .rev()
-                .map(|(i, c)| (i + c.len_utf8(), c)),
-            kept - head_chars,
-            text.len(),
-        );
-        let mut out = String::new();
-        out.push_str(text.get(..head_end).unwrap_or_default());
-        let _ = write!(
-            out,
-            "\n# ⋯ stdout clipped: kept {}/{chars} chars ({TOKENS} estimated-token ceiling).\n# To see more, slice or filter the result in the sandbox and print less.\n",
-            head_len + tail_len
-        );
-        for window in &windows {
-            if (head_end..tail_start).contains(&window.offset) {
-                out.push(window.mark);
-                out.push('\n');
-            }
-        }
-        out.push_str(text.get(tail_start..).unwrap_or_default());
-        out
-    };
+    let make = |kept| excerpt(text, &windows, chars, kept);
     let mut low = 0;
     let mut high = chars.min(PREVIEW_CHARS);
     while low < high {
@@ -63,6 +38,51 @@ pub(crate) fn preview<'a>(raw: &'a str, count: impl Fn(&str) -> Option<u64>) -> 
     } else {
         restore(&excerpt, &windows)
     })
+}
+
+/// The head and the tail of a text around a notice, with the file windows between them.
+fn excerpt(text: &str, windows: &[Window<'_>], chars: usize, kept: usize) -> String {
+    let head_chars = kept / 4;
+    let (head_end, head_len) = boundary(text.char_indices(), head_chars, 0);
+    let (tail_start, tail_len) = boundary(
+        text.char_indices()
+            .rev()
+            .map(|(i, c)| (i + c.len_utf8(), c)),
+        kept - head_chars,
+        text.len(),
+    );
+    let mut out = String::new();
+    out.push_str(text.get(..head_end).unwrap_or_default());
+    let _ = write!(
+        out,
+        "\n# ⋯ stdout clipped: kept {}/{chars} chars ({TOKENS} estimated-token ceiling).\n# {}\n",
+        head_len + tail_len,
+        if windows.is_empty() {
+            next_part(text, head_end, tail_start)
+        } else {
+            "To see more, slice or filter the result in the sandbox and print less.".into()
+        }
+    );
+    for window in windows {
+        if (head_end..tail_start).contains(&window.offset) {
+            out.push(window.mark);
+            out.push('\n');
+        }
+    }
+    out.push_str(text.get(tail_start..).unwrap_or_default());
+    out
+}
+
+/// Where the cut text is, and a slice for the next part. Python counts code points.
+fn next_part(text: &str, head_end: usize, tail_start: usize) -> String {
+    let count = |part: Option<&str>| part.unwrap_or_default().chars().count();
+    let from = count(text.get(..head_end));
+    let to = from.saturating_add(count(text.get(head_end..tail_start)));
+    let kept = from.saturating_add(count(text.get(tail_start..)));
+    let next = from.saturating_add(kept).min(to);
+    format!(
+        "Cut: characters {from} to {to}. Print the next part as a slice, `text[{from}:{next}]`, or filter the lines you need."
+    )
 }
 
 fn boundary(
@@ -238,6 +258,27 @@ mod tests {
         assert!(clipped.contains(&window));
         assert!(clipped.contains("stdout clipped: kept"));
         assert!(clipped.len() <= TOKENS + window.len());
+    }
+
+    #[test]
+    fn the_notice_names_the_position_of_the_next_part() {
+        let text = format!("{}{}", "ż😀".repeat(20_000), "e".repeat(20_000));
+        let clipped = preview(&text, |_| None);
+        let (head, rest) = clipped.split_once("\n# ⋯ stdout clipped").unwrap();
+        let tail = rest.rsplit_once('\n').unwrap().1;
+        // Python counts code points, so a slice of the same text continues where the head ends.
+        let from = head.chars().count();
+        let to = text.chars().count() - tail.chars().count();
+        assert!(from > 0 && to > from);
+        let next = (from + head.chars().count() + tail.chars().count()).min(to);
+        assert!(
+            rest.contains(&format!("characters {from} to {to}")),
+            "{rest:.300}"
+        );
+        assert!(
+            rest.contains(&format!("text[{from}:{next}]")),
+            "{rest:.300}"
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ Search and run tests in one step.
 hits = grep({"query": ["def parse_date"], "paths": ["src"]})
 print(hits)
 tests = await bash("pytest tests/test_dates.py -q", wait=60)
-print(tests.exit, tests.logs(-10).out)
+print(tests.returncode, tests.stdout[-2000:])
 ```
 
 Only printed text goes back to the model. [Full tool results](python-sandbox.md#reading-tool-results)

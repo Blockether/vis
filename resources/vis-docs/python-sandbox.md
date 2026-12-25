@@ -206,7 +206,7 @@ print(sh.returncode, sh.stdout, sh.stderr)
 sh = await bash("python -m pytest", wait=0)
 done, pending = await bash.wait([sh], timeout=2)
 if pending:
-    print(await sh.logs())
+    print(sh.stdout[-2000:])
     await sh.wait()
 ```
 
@@ -216,8 +216,11 @@ A wait timeout leaves the command running. A command timeout such as
 
 | To | Use |
 | --- | --- |
-| Read current state | `await sh.snapshot()` returns a dict. Live reads omit `timed_out` and `timeout_ms`. |
-| Read the last 50 lines or stop the command | `(await sh.logs()).splitlines()[-50:]` or `await sh.cancel()` |
+| Read the output | `sh.stdout` and `sh.stderr` are the whole text so far, also while the command runs. |
+| Read current state | `await sh.snapshot()` returns a dict without the output. Live reads omit `timed_out` and `timeout_ms`. |
+| Read the last 50 lines | `sh.stdout.splitlines()[-50:]` |
+| Read a long text in parts | `sh.stdout[8000:16000]`. When Vis cuts a print, it names the position of the next part. |
+| Stop the command | `await sh.cancel()` |
 | Give the command input | `stdin="text"` or `stdin=b"bytes"`. The pipe closes after those bytes by default. Use `stdin_open=True` and `await sh.send(text, eof=True)` to write later. |
 | Run on a terminal | `tty=True` gives a terminal of 40 rows by 120 columns. Type with `await sh.send(text)`. |
 | Pass words to the command | `args=["a b", "$HOME"]`. Bash gets them as `"$@"`, PowerShell as single-quoted literals. |
@@ -248,8 +251,8 @@ The prompt reports idle time at 30, 60, 120, 300, 600 and 1800 seconds.
 for up to five records with `id`, `status`, `started_at` and `exit`. Vis filters by `status`
 (`running` or `finished`) before skipping `offset` matches (default 0). If set, `limit` must
 be a positive integer.
-Use `sh = await bash.get("t307")` to recover a task in this session and `await sh.logs()` for output.
-Read a page with `await sh.logs(offset=1024)`. `await bash.remove("t307")` deletes a finished task and its log. It refuses live tasks.
+Use `sh = await bash.get("t307")` to recover a task in this session, with its output.
+`await bash.remove("t307")` deletes a finished task and its log. It refuses live tasks.
 
 ## What the sandbox may do
 

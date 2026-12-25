@@ -573,8 +573,10 @@ def shell_task(snapshot):
         def collect(self):
             return ()
 
-        def needs_logs(self, stream):
-            return False
+        is_live = staticmethod(session_processes._ShellTask.is_live)
+
+        def text(self, stream):
+            return snapshot.get(stream) or ""
 
     return session_processes.ShellTask(Task())
 
