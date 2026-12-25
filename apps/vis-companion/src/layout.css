@@ -88,7 +88,11 @@
     --layout-field-inset: var(--layout-gutter);
     --layout-field-block: var(--layout-compact);
     --layout-icon-gap: var(--layout-md);
-    --layout-header: var(--layout-field);
+    /* A header holds the main controls of a phone, so it has a touch height there. */
+    --layout-header: --spacing(11);
+    @variant mouse {
+      --layout-header: var(--layout-field);
+    }
     @variant mouse {
       --layout-menu-row: --spacing(6);
       --layout-menu-padding: --spacing(0.5);
@@ -137,7 +141,7 @@
 /* The frame supplies the top border. Keep the fold divider inside the row. */
 @utility footer-row-height {
   box-sizing: border-box;
-  height: calc(var(--layout-header) - var(--layout-pixel));
+  height: calc(var(--layout-field) - var(--layout-pixel));
 }
 
 @utility pane-header-height {
@@ -242,7 +246,9 @@
   }
 
   & > [data-slot="dialog-header"] {
-    --layout-header: var(--layout-button);
+    @variant mouse {
+      --layout-header: var(--layout-button);
+    }
   }
 
   & nav {

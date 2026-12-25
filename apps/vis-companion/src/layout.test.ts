@@ -198,3 +198,10 @@ it('gives every bar the shared edge', () => {
   // One value: a list row, a dialog band and a pane header start on the same line.
   expect(readFileSync('src/layout.css', 'utf8')).toContain('--layout-gutter: var(--layout-edge);');
 });
+
+// User report: on a phone, the header icons and the title stood in a 32px strip.
+it('gives a phone header a touch height and leaves the footer rows compact', () => {
+  const css = readFileSync('src/layout.css', 'utf8');
+  expect(css).toMatch(/--layout-header: --spacing\(11\);\s+@variant mouse \{\s+--layout-header: var\(--layout-field\);/);
+  expect(css).toMatch(/@utility footer-row-height \{[^}]*height: calc\(var\(--layout-field\) - var\(--layout-pixel\)\);/);
+});
