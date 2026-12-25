@@ -213,11 +213,9 @@ impl crate::native::Launcher for JailedShell {
         if request.environment != crate::ShellEnvironment::Replace
             && let Some(scratch) = self.scope.scratch.as_deref().and_then(Path::to_str)
         {
-            for name in ["TMP", "TEMP"] {
-                if !request.env.iter().any(|(key, _)| key.trim() == name) {
-                    env.insert(name.into(), scratch.into());
-                }
-            }
+            let is_set = |name: &str| request.env.iter().any(|(key, _)| key.trim() == name);
+            let names = ["TMP", "TEMP"].into_iter().filter(|name| !is_set(name));
+            env.extend(names.map(|name| (name.into(), scratch.into())));
         }
         let command = shell::command(request, Path::new(&cwd.path), env)?;
         let (home, temp) = (&self.scope.home, &self.temp);
