@@ -4,10 +4,16 @@ use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 use vis_contract::gateway::RequestKind;
 
+mod matches;
+
 const REQUEST: &str = "transcript_request_fts";
 const REPLY: &str = "transcript_reply_fts";
 const VISIBLE: &str =
     "cs.parent_state_id IS NULL AND cs.claimed_at IS NOT NULL AND (?3 IS NULL OR cs.channel=?3)";
+
+/// The time of the last reply of each session in a JSON array. A session without one has the time
+/// when it was created.
+const ACTIVITY: &str = "SELECT cs.id,coalesce(t.latest_turn_at,cs.created_at) FROM session_soul cs LEFT JOIN session_turn_stats t ON t.session_soul_id=cs.id WHERE cs.id IN (SELECT value FROM json_each(?1))";
 
 fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
@@ -84,28 +90,29 @@ fn hits(
     ids: Option<&str>,
     channel: Option<&str>,
 ) -> Result<Vec<(String, SearchHit)>> {
-    let (fts, joins, early, at, part) = if reply {
+    let (fts, joins, at, part) = if reply {
         (
             REPLY,
-            "JOIN session_turn_iteration i ON i.rowid=f.rid JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id",
-            "session_turn_iteration i JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id JOIN session_state s ON s.id=q.session_state_id WHERE i.rowid=transcript_reply_fts.rowid",
+            "CROSS JOIN session_turn_iteration i ON i.rowid=f.value JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id",
             "i.created_at",
             "i.id",
         )
     } else {
         (
             REQUEST,
-            "JOIN session_turn_soul q ON q.rowid=f.rid",
-            "session_turn_soul q JOIN session_state s ON s.id=q.session_state_id WHERE q.rowid=transcript_request_fts.rowid",
+            "CROSS JOIN session_turn_soul q ON q.rowid=f.value",
             "q.created_at",
             "NULL",
         )
     };
-    let sql=format!("SELECT cs.id,q.id,q.request_kind,{at},f.rid,{part} FROM
-        (SELECT rowid rid FROM {fts} WHERE {fts} MATCH ?1 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM {early}
-        AND s.session_soul_id IN (SELECT value FROM json_each(?2)))) ORDER BY rowid DESC LIMIT 20000) f {joins}
-        JOIN session_state s ON s.id=q.session_state_id JOIN session_soul cs ON cs.id=s.session_soul_id WHERE {VISIBLE} ORDER BY f.rid DESC");
-    let matches = rows(db, &sql, params![query, ids, channel], |r| {
+    // Choose the rows first: snippet() reads and scans the text of a row and cost 95% of a
+    // broad query.
+    let kept = serde_json::to_string(&matches::newest(db, reply, query, ids, channel)?)?;
+    let sql = format!(
+        "SELECT s.session_soul_id,q.id,q.request_kind,{at},f.value,{part} FROM json_each(?1) f {joins}
+        JOIN session_state s ON s.id=q.session_state_id ORDER BY f.value DESC"
+    );
+    let kept = rows(db, &sql, [kept], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
@@ -115,20 +122,6 @@ fn hits(
             r.get::<_, Option<String>>(5)?,
         ))
     })?;
-    // Keep at most 6 hits for each of 200 sessions before snippets: snippet()
-    // reads and scans each row's text and cost 95% of a broad query.
-    let mut counts = BTreeMap::<String, usize>::new();
-    let mut kept = Vec::new();
-    for hit in matches {
-        if counts.len() == 200 && !counts.contains_key(&hit.0) {
-            continue;
-        }
-        let count = counts.entry(hit.0.clone()).or_default();
-        if *count < 6 {
-            *count += 1;
-            kept.push(hit);
-        }
-    }
     let mut snippets = snippets(db, fts, reply, query, &kept)?;
     let mut council_cache = BTreeMap::new();
     let mut result = Vec::new();
@@ -296,11 +289,7 @@ impl SqliteStore {
                 }
             }
             let keys=serde_json::to_string(&groups.keys().collect::<Vec<_>>())?;
-            let activity=rows(db,"SELECT cs.id,coalesce(max((SELECT CASE WHEN f.status<>'running' THEN
-                (SELECT max(i.created_at) FROM session_turn_iteration i WHERE i.session_turn_state_id=f.id) END
-                FROM session_turn_state f WHERE f.session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)),cs.created_at)
-                FROM session_soul cs LEFT JOIN session_state s ON s.session_soul_id=cs.id LEFT JOIN session_turn_soul q ON q.session_state_id=s.id
-                WHERE cs.id IN (SELECT value FROM json_each(?1)) GROUP BY cs.id",[&keys],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.into_iter().collect::<BTreeMap<_,_>>();
+            let activity=rows(db,ACTIVITY,[&keys],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.into_iter().collect::<BTreeMap<_,_>>();
             let found = serde_json::to_string(&groups.values().flat_map(|(_, hits)| hits.iter().map(|hit| &hit.turn_id)).collect::<Vec<_>>())?;
             let positions = turn_positions(db, &keys, &found)?;
             groups.retain(|_, (is_in_title, hits)| attach_positions(hits, &positions, *is_in_title));
