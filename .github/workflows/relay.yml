@@ -57,7 +57,9 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo install --locked -j2 wasm-bindgen-cli --version 0.2.130
       - run: npm run build
-      - run: cargo test --locked -j2 -p vis-relay-core -p vis-relay-server -p vis-relay-worker
+      # A push and a pull request run these tests in `ci`. A deploy needs them here.
+      - if: github.event_name == 'workflow_dispatch'
+        run: cargo test --locked -j2 -p vis-relay-core -p vis-relay-server -p vis-relay-worker
       - run: npm run typecheck
       - run: npm run format:check
       - run: npm run lint

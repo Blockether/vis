@@ -55,8 +55,10 @@ jobs:
       # `identity_pairing` test models for the future federation. Do not remove them
       # as dead code.
       - run: cargo test --locked --workspace --exclude vis-agent --no-fail-fast
-      - run: cargo test --locked -p vis-crypto --features recovery
-      - run: cargo test --locked -p vis-store-sqlite --features authority --test authority
+      # Only the tests that need these features. The step above ran the others.
+      - run: >-
+          cargo test --locked -p vis-crypto -p vis-store-sqlite
+          --features vis-crypto/recovery,vis-store-sqlite/authority --test genesis --test authority
   python-runtime:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
