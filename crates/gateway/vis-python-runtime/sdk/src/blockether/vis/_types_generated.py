@@ -5617,8 +5617,8 @@ class WebBrandLink(TypedDict):
 
 class WebBrandTheme(TypedDict):
     """The only theme of the web app. While a brand has one, the app shows no theme
-    choice. `base` names a theme that the app ships. `colors` replaces CSS variables
-    of that theme.
+    choice. `base` names a theme that the app ships. `colors` replaces public
+    `--vis-color-*` variables of that theme.
     """
 
     label: NotRequired[str]
