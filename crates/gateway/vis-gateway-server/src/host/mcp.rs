@@ -24,6 +24,14 @@ pub(super) mod bindings;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
+mod fit;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 mod form;
 #[cfg(any(
     all(
@@ -49,6 +57,7 @@ mod sampling;
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) use {
+    fit::{Help, Helped, Page},
     form::{FormContext, session_roots},
     sampling::Model as SamplingModel,
 };
@@ -608,10 +617,11 @@ pub(super) async fn tool_call(
     registry: &Registry,
     owners: &[SettingOwner],
     binding: &super::callbacks::McpTool,
-    mut arguments: Value,
+    arguments: Value,
     context: FormContext<'_>,
 ) -> Result<Value, ApiError> {
     let server = binding.server.as_str();
+    let (tool, mut arguments) = target(binding, arguments)?;
     let (gateway, sid) = (context.gateway.clone(), context.sid.to_owned());
     let form = form::Form::new(context, server);
     restore_secrets(registry, owners, server, &gateway, &sid, &mut arguments).await?;
@@ -620,7 +630,7 @@ pub(super) async fn tool_call(
             owners,
             server,
             "tools/call",
-            json!({"name": binding.tool, "arguments": arguments}),
+            json!({"name": tool, "arguments": arguments}),
             false,
             Some(&form as &dyn mcp::CallInput),
         )
@@ -629,11 +639,39 @@ pub(super) async fn tool_call(
     Ok(json!(CallResult {
         op: "mcp/call",
         server,
-        tool: &binding.tool,
+        tool: &tool,
         content: reply.content,
         is_error: reply.is_error,
         structured_content: reply.structured_content,
     }))
+}
+
+/// The name of the tool or prompt that a call wants, and its arguments. A function for
+/// all tools of a server takes both from the call.
+fn target(
+    binding: &super::callbacks::McpTool,
+    arguments: Value,
+) -> Result<(String, Value), ApiError> {
+    if !binding.tool.is_empty() {
+        return Ok((binding.tool.clone(), arguments));
+    }
+    let named: Named = serde_json::from_value(arguments).map_err(|_| {
+        let id = &binding.id;
+        ApiError::new(
+            400,
+            "invalid-arguments",
+            format!("{id} takes the name of a tool or prompt and a map of its arguments: {id}(\"name\", {{\"argument\": value}})."),
+        )
+    })?;
+    Ok((named.name, named.arguments.unwrap_or_default().into()))
+}
+
+/// The arguments of a function for all tools of a server.
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+    #[serde(default)]
+    arguments: Option<Map<String, Value>>,
 }
 
 /// What the model gets from an MCP tool.
@@ -688,6 +726,7 @@ pub(super) async fn prompt_call(
     arguments: Value,
 ) -> Result<Value, ApiError> {
     let server = binding.server.as_str();
+    let (prompt, arguments) = target(binding, arguments)?;
     let arguments: Map<String, Value> = arguments
         .as_object()
         .into_iter()
@@ -705,7 +744,7 @@ pub(super) async fn prompt_call(
             owners,
             server,
             "prompts/get",
-            json!({"name": binding.tool, "arguments": arguments}),
+            json!({"name": prompt, "arguments": arguments}),
             false,
         )
         .await?;
@@ -719,7 +758,7 @@ pub(super) async fn prompt_call(
     Ok(json!({
         "op": "mcp/prompt",
         "server": server,
-        "prompt": binding.tool,
+        "prompt": prompt,
         "description": reply.description,
         "messages": reply.messages,
         "text": text,

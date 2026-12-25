@@ -1,7 +1,10 @@
 //! Bind each MCP tool the model may see as a native call: `server.tool(...)`,
 //! and each prompt as `server.prompts.name(...)`.
 
-use super::foreign::{loose, rows};
+use super::{
+    fit::{Bound, Server, fit, rest_note},
+    foreign::{loose, rows},
+};
 use crate::host::{
     callbacks::{McpKind, McpTool},
     extensions::SHELL_VERB,
@@ -19,9 +22,6 @@ use vis_gateway_core::{
     store::SettingOwner,
 };
 
-/// Doc bytes that keep the full text. Past it a doc keeps its summary and
-/// parameters, so the configure frame stays within `configure_bytes`.
-const DOC_BUDGET: usize = 128 << 10;
 /// A server without a cached catalog gets this long to list its tools.
 const DISCOVERY: Duration = Duration::from_secs(3);
 const SUMMARY_CHARS: usize = 160;
@@ -309,9 +309,7 @@ fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
         detail.push_str("\n\n");
     }
     if let Some(rest) = &rest {
-        detail.push_str(&format!(
-            "Additional named MCP arguments are collected in {rest}.\n\n"
-        ));
+        detail.push_str(&rest_note(rest));
     }
     detail.push_str(&match kind {
         McpKind::Tool => format!(
@@ -352,13 +350,14 @@ async fn listed(
 
 /// Bind every MCP tool the model may see, as `server.tool`, and every prompt,
 /// as `server.prompts.name`. Names in `taken` stay with their owners: the
-/// server then binds as `mcp_<server>`.
+/// server then binds as `mcp_<server>`. The bindings take at most `room` bytes.
 pub(in crate::host) async fn tool_bindings(
     registry: &Registry,
     owners: &[SettingOwner],
     mut taken: Names,
     session: Option<&vis_guest::runtime::package::Session>,
-) -> Vec<McpTool> {
+    room: usize,
+) -> Bound {
     let servers: Vec<_> = registry
         .effective(owners)
         .await
@@ -391,7 +390,7 @@ pub(in crate::host) async fn tool_bindings(
     .await;
     let words = keywords(session, &mut taken);
     let members = member_keywords(session, &words);
-    let mut out = Vec::new();
+    let mut bound = Vec::new();
     for ((server, _), (tools, prompts)) in servers.iter().zip(catalogs) {
         let Some(alias) = server_alias(server, &taken) else {
             continue;
@@ -399,6 +398,7 @@ pub(in crate::host) async fn tool_bindings(
         taken.insert(alias.clone());
         let (tools, prompts) = (visible(&tools), self::prompts(&prompts));
         let prompts = tool_names(&prompts, &members);
+        let mut out = Vec::new();
         let mut bind = |name: &str, row: &Listed, kind: McpKind| {
             let mut bound = binding(&alias, row, kind, &words);
             bound.id = format!("{alias}.{name}");
@@ -416,16 +416,13 @@ pub(in crate::host) async fn tool_bindings(
         for (name, row) in prompts {
             bind(&format!("prompts.{name}"), row, McpKind::Prompt);
         }
+        bound.push(Server {
+            name: server.clone(),
+            alias,
+            tools: out,
+        });
     }
-    let total: usize = out.iter().map(|tool| tool.detail.len()).sum();
-    if total > DOC_BUDGET {
-        for tool in &mut out {
-            if let Some(at) = tool.detail.find("Parameters:\n") {
-                tool.detail.drain(..at);
-            }
-        }
-    }
-    out
+    fit(bound, room)
 }
 
 pub(super) async fn join_all<'a, T>(mut work: Vec<BoxFuture<'a, T>>) -> Vec<T> {

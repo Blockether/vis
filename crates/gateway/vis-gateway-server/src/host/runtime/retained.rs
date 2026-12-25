@@ -274,6 +274,7 @@ pub(super) struct Link {
     pub owner: AttachmentOwner,
     pub handles: Arc<TaskHandles>,
     pub mcp_roots: Vec<Value>,
+    pub mcp_help: Arc<crate::host::mcp::Help>,
     pub shell: bool,
 }
 

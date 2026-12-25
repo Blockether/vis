@@ -761,6 +761,11 @@ In a session, each server is a name, as in `await linear.get_issue(id="LIN-1")`:
 
 A server name that is taken, such as `list`, becomes `mcp_list`.
 
+A session has room for 200 to 300 MCP functions: fewer when the tools take many arguments.
+If the servers offer more, the largest ones get one function for all their tools, as in
+`await linear.call_tool("get_issue", {"id": "LIN-1"})`, and `linear.get_prompt(name, arguments)`
+for prompts. `apropos` and `doc` still show each tool with its call.
+
 ### Add a server from the CLI
 
 Check `.mcp.json` in untrusted repositories before starting Vis. Vis reads the Claude Code

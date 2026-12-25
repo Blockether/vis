@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use vis_gateway_core::ApiError;
+use vis_guest::native::session_peer::wire::Limits;
 use vis_guest::runtime::{Object, ToolBinding};
 
 #[derive(Debug)]
@@ -26,6 +27,18 @@ struct Tool {
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
 #[derive(Debug)]
 pub(in crate::host) struct Catalog(BTreeMap<String, Tool>);
+
+/// Bytes of a configure frame that stay free for the session context.
+const CONTEXT_ROOM: usize = 64 << 10;
+
+/// The bytes that the other declarations leave for MCP tools in one configure frame.
+pub(in crate::host) fn mcp_room(others: Vec<ToolBinding>) -> usize {
+    let used = Catalog::new(others).map_or(0, |catalog| catalog.tools().to_string().len());
+    Limits::default()
+        .configure_bytes
+        .saturating_sub(CONTEXT_ROOM)
+        .saturating_sub(used)
+}
 
 /// Keep only the most recent catalog. A new activation always binds fresh callbacks.
 #[derive(Default)]

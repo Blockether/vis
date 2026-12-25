@@ -233,14 +233,16 @@ pub(in crate::host) async fn read(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{FormContext, tool_call};
     use super::*;
     use serde_json::Value;
-    use std::sync::Arc;
+    use std::sync::{Arc, Weak};
     use vis_contract::config::McpServer;
     use vis_gateway_core::{
         mcp::{Catalog, Connection, Definition, Host, MemoryHost},
         services::ApiFuture,
     };
+    use vis_guest::native::CallbackCancel;
 
     #[test]
     fn resources_become_rows_with_mcp_ids() {
@@ -282,6 +284,7 @@ mod tests {
                     "resources/read" => {
                         json!({"contents":[{"uri":params["uri"],"text":"żółw"}]})
                     }
+                    "tools/call" => json!({"content": []}),
                     "prompts/get" => json!({
                         "description": "Review.",
                         "messages": [{"role":"user","content":{"type":"text","text":format!("check {}", params["arguments"]["code"].as_str().unwrap_or_default())}}]
@@ -305,6 +308,7 @@ mod tests {
                     tools: vec![
                         json!({"name":"prompts","inputSchema":{"type":"object"}}),
                         json!({"name":"search","inputSchema":{"type":"object"}}),
+                        json!({"name":"hidden","_meta":{"ui":{"visibility":["app"]}}}),
                     ],
                     resources: vec![
                         json!({"uri":"u://text","name":"notes.md","mimeType":"text/markdown"}),
@@ -352,9 +356,14 @@ mod tests {
         assert_eq!(text, vis_codec::base64::base64_encode("żółw".as_bytes()));
         assert!(locate(&registry, &owners, "mcp:other:u://x").await.is_err());
 
-        let bound =
-            super::super::bindings::tool_bindings(&registry, &owners, Default::default(), None)
-                .await;
+        let bound = super::super::bindings::tool_bindings(
+            &registry,
+            &owners,
+            Default::default(),
+            None,
+            usize::MAX,
+        );
+        let bound = bound.await.tools;
         let ids: Vec<_> = bound.iter().map(|tool| tool.id.as_str()).collect();
         assert_eq!(ids, ["docs.search", "docs.prompts.review"]);
         let prompt = &bound[1];
@@ -363,5 +372,42 @@ mod tests {
             .unwrap();
         assert_eq!(answer["text"], "user: check 7");
         assert_eq!(answer["description"], "Review.");
+
+        // The one function for all prompts of a large server takes the name from the call.
+        let mut any = prompt.clone();
+        any.tool.clear();
+        let call = json!({"name": "review", "arguments": {"code": 7}});
+        let same = super::super::prompt_call(&registry, &owners, &any, call)
+            .await
+            .unwrap();
+        assert_eq!(same, answer);
+        let call = json!({"code": 7});
+        let error = super::super::prompt_call(&registry, &owners, &any, call).await;
+        let text = error.unwrap_err().envelope().to_string();
+        assert!(
+            text.contains("takes the name of a tool or prompt"),
+            "{text}"
+        );
+
+        // The model chooses the name here, so a tool that is only for apps stays closed.
+        let mut any = bound[0].clone();
+        any.tool.clear();
+        let cancel = CallbackCancel::default();
+        let call = async |name: &str| {
+            let context = FormContext {
+                gateway: Weak::new(),
+                sid: "session",
+                activation: "turn",
+                cancel: &cancel,
+                roots: &[],
+                model: None,
+            };
+            tool_call(&registry, &owners, &any, json!({"name": name}), context).await
+        };
+        assert_eq!(call("search").await.unwrap()["tool"], "search");
+        let error = call("hidden").await.unwrap_err();
+        assert_eq!(error.status, 403);
+        let text = error.envelope().to_string();
+        assert!(text.contains("not visible to the model"), "{text}");
     }
 }

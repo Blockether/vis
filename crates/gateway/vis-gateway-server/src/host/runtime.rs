@@ -84,7 +84,7 @@ use vis_llm_providers::{canonical::ToolDefinition, ports::BoxFuture};
 #[cfg(target_os = "linux")]
 use vis_policy::Egress;
 use vis_policy::{Access, Policy, Rule};
-use vis_tools::native::{Scope, Session, ToolPorts};
+use vis_tools::native::{RuntimeFactory, Scope, Session, ToolPorts};
 #[cfg(target_os = "linux")]
 use {vis_guest::native::LaunchPurpose, vis_policy::WorkerPaths};
 
@@ -1349,7 +1349,7 @@ impl LazyWorker {
         });
         let failed: Vec<_> = failed.collect();
         let scope = TurnScope::new(catalog);
-        let mut bindings = self.bindings(&scope).await;
+        let (mut bindings, help) = self.bindings(&scope).await;
         let notice = reload_notice(&self.extensions(), &scope.extensions, &failed);
         // No await from here: a cancel must not leave the scope without the tools of the
         // worker. The caller holds the worker slot, so no other task sees them apart.
@@ -1361,6 +1361,7 @@ impl LazyWorker {
             let link = worker.link.clone();
             bindings.handles = link.handles;
             bindings.mcp_roots = link.mcp_roots;
+            link.mcp_help.set(help);
             let declarations = catalog::Declarations::capture(&bindings, None);
             if let Some(saved) = &mut worker.continuity {
                 saved.key.declarations.clone_from(&declarations);
@@ -2193,8 +2194,13 @@ impl LazyWorker {
         Ok((inputs, config, shell_on))
     }
 
-    async fn bindings(&self, scope: &TurnScope) -> super::callbacks::Bindings {
+    /// The bindings of the session, and the help of MCP tools that the worker cannot hold.
+    async fn bindings(
+        &self,
+        scope: &TurnScope,
+    ) -> (super::callbacks::Bindings, Vec<super::mcp::Page>) {
         let mut bindings = super::callbacks::Bindings::default();
+        let mut help = Vec::new();
         if let Some(gw) = self.gateway.upgrade() {
             let sid = &self.facts.session.id;
             let owners = super::mcp::owners(&self.facts);
@@ -2232,19 +2238,24 @@ impl LazyWorker {
                 } else {
                     descriptor
                 };
-                bindings.mcp_tools = super::mcp::bindings::tool_bindings(
+                let mut rows = bindings::with_session_services(bindings.declarations(), true);
+                rows.extend(bindings::session_services(true));
+                let bound = super::mcp::bindings::tool_bindings(
                     &gw.services().mcp,
                     &owners,
-                    bound_roots(&bindings),
+                    bound_roots(&rows),
                     language.session.as_ref(),
+                    catalog::mcp_room(rows),
                 )
                 .await;
+                bindings.mcp_tools = bound.tools;
+                help = bound.pages;
                 bindings.mcp = Some(owners);
             }
         } else {
             bindings.installed = Some(scope.extensions.clone());
         }
-        bindings
+        (bindings, help)
     }
 
     /// True when this turn would start a worker with the same key.
@@ -2304,7 +2315,7 @@ impl LazyWorker {
         let store = self.home.join("runtimes");
         let review = crate::host::spawn_blocking(move || session_peer::review(&reviewed, &store));
         let scope = self.scope.lock().clone();
-        let mut bindings = self.bindings(&scope).await;
+        let (mut bindings, help) = self.bindings(&scope).await;
         review.await.map_err(io::Error::other)??;
         let reusable = interpreter
             .as_ref()
@@ -2327,6 +2338,7 @@ impl LazyWorker {
             let link = &mut entry.worker.link;
             bindings.handles = link.handles.clone();
             link.mcp_roots.clone_from(&bindings.mcp_roots);
+            link.mcp_help.set(help);
             saved.key.declarations = Arc::clone(&declarations);
             self.session_context.replace(saved.context.clone());
             self.live.replace(saved.capabilities.take());
@@ -2371,7 +2383,12 @@ impl LazyWorker {
             &self.facts.session.id,
             &format!("{} runtime", descriptor.display_name),
         );
-        let (factory, started) = session_peer::live::factory(package, launcher, scope.clone());
+        let (start_peer, started) = session_peer::live::factory(package, launcher, scope.clone());
+        let mcp_help = Arc::<super::mcp::Help>::default();
+        mcp_help.set(help);
+        let help = Arc::clone(&mcp_help);
+        let factory: RuntimeFactory =
+            Box::new(move |calls| start_peer(Arc::new(super::mcp::Helped { calls, help })));
         let root_dir = scope.root.clone();
         let policy = authority.policy();
         let admitted = |access| {
@@ -2469,6 +2486,7 @@ impl LazyWorker {
             owner: self.attachment_owner(),
             handles: bindings.handles.clone(),
             mcp_roots: bindings.mcp_roots.clone(),
+            mcp_help,
             shell: has_shell,
         };
         let ports = ToolPorts {
@@ -2822,11 +2840,8 @@ fn state_reads(state: &Path) -> Vec<PathBuf> {
 /// the database. Unreadable names count as credentials.
 /// The first name of every binding but MCP, as a runtime binds it. A session
 /// service binds as its member and its domain, such as `ls` or `app`.
-fn bound_roots(bindings: &super::callbacks::Bindings) -> std::collections::BTreeSet<String> {
-    let rows = bindings::with_session_services(bindings.declarations(), true);
-    let services = bindings::session_services(true);
+fn bound_roots(rows: &[runtime::ToolBinding]) -> std::collections::BTreeSet<String> {
     rows.iter()
-        .chain(&services)
         .flat_map(|row| {
             let name = row.tool.replace('-', "_").replace('/', ".");
             let mut parts = name.split('.');
