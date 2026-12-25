@@ -6,7 +6,6 @@ import { StateIcon } from './StateIcon';
 import { TraceRow, traceGrid } from './TraceRow';
 import { Button } from './ui/button';
 import { InlineMarkdown } from './ChatContent';
-import { TimeLabel } from './ui/time-label';
 
 const reasons: Record<GoalTransition['reason'], string> = {
   goal_set: 'Goal set',
@@ -22,7 +21,6 @@ const reasons: Record<GoalTransition['reason'], string> = {
   turn_cancelled: 'Turn cancelled',
 };
 const actors = { user: 'User', model: 'Model', gateway: 'Gateway' };
-const stamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 
 export function GoalObjective({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -39,7 +37,7 @@ export function GoalObjective({ text }: { text: string }) {
   }, [text, expanded]);
   return (
     <div ref={ref} className="shrink-0">
-      <p className={`m-0 type-transcript text-white whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4 max-h-[4lh]'}`}>
+      <p className={`m-0 type-transcript text-white whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-2 max-h-[2lh]'}`}>
         {text}
       </p>
       {clipped && <Button variant="plain" nativeClick aria-expanded={expanded}
@@ -64,15 +62,14 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const { ink } = GOAL_MARKS[entry.status];
     // Active and paused have the same amber. In the bar a pause is grey, as a wait is in Team.
     const barInk = entry.status === 'paused' ? 'text-dialog-hint' : ink;
-    const date = new Date(entry.changed_at);
     const reason = entry.reason === 'iteration_limit' && goal.iteration_budget
       ? `Limit of ${goal.iteration_budget} iterations reached` : reasons[entry.reason];
     const status = GOAL_STATUSES.find(item => item.status === entry.status)?.title;
-    const label = `${date.toLocaleString()} · ${status} · ${actors[entry.actor]} · ${reason}`;
+    const label = `${new Date(entry.changed_at).toLocaleString()} · ${status} · ${actors[entry.actor]} · ${reason}`;
     const id = entry.turn_id;
     const note = id && entry.actor === 'model' ? excerpt?.(id)?.trim() : undefined;
     const key = JSON.stringify([entry.changed_at, entry.turn_id, entry.reason]);
-    return { key, entry, ms, ink, barInk, date, label, note, open: id && jump ? () => jump(id) : undefined };
+    return { key, entry, ms, ink, barInk, label, note, open: id && jump ? () => jump(id) : undefined };
   });
   // One interval fills the whole bar and says nothing.
   const hasBar = rows.filter(({ ms }) => ms > 0).length > 1;
@@ -91,18 +88,17 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
       <ol className="-mx-(--layout-md) face-app type-team">
-        {rows.map(({ key, entry, date, ink, label, open, note }, index) => (
-          <GoalRow key={key} isPast={index < rows.length - 1} entry={entry} date={date} ink={ink} label={label} onJump={open} note={note} />
+        {rows.map(({ key, entry, ink, label, open, note }, index) => (
+          <GoalRow key={key} isPast={index < rows.length - 1} entry={entry} ink={ink} label={label} onJump={open} note={note} />
         ))}
       </ol>
     </div>
   );
 }
 
-function GoalRow({ entry, isPast, date, ink, label, onJump, note }: {
+function GoalRow({ entry, isPast, ink, label, onJump, note }: {
   isPast: boolean;
   entry: GoalTransition;
-  date: Date;
   ink: string;
   label: string;
   onJump?: () => void;
@@ -116,7 +112,6 @@ function GoalRow({ entry, isPast, date, ink, label, onJump, note }: {
         preview={note ? () => <p className="m-0 type-trace-detail text-dialog-hint [overflow-wrap:anywhere]"><InlineMarkdown>{note}</InlineMarkdown></p> : undefined}>
         <span role="img" aria-label={entry.status} className={`shrink-0 ${ink}`}><StateIcon state={GOAL_MARKS[entry.status].state} isPast={isPast} /></span>
         <span className="min-w-0 flex-1 truncate text-left text-white">{GOAL_STATUSES.find(item => item.status === entry.status)?.title}</span>
-        <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
       </TraceRow>
     </li>
   );

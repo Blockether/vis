@@ -4,7 +4,6 @@ import { GOAL_MARKS } from './goal-marks';
 import { StateIcon } from './StateIcon';
 import { TraceRow, traceGrid } from './TraceRow';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
-import { TimeLabel } from '@/components/ui/time-label';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
@@ -102,7 +101,7 @@ function GoalTrigger({ ref, goal, isPast, duration, isOpen, onClick }: {
   ref: Ref<HTMLButtonElement>; goal: SessionGoal; isPast?: boolean; duration: string; isOpen: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const { state, ink } = GOAL_MARKS[goal.status];
+  const { state, ink, tint } = GOAL_MARKS[goal.status];
   if (goal.status === 'cleared') {
     return (
       <Button ref={ref} size="icon" variant="ghost" title="Goals of this session" aria-label="Goals of this session"
@@ -115,25 +114,24 @@ function GoalTrigger({ ref, goal, isPast, duration, isOpen, onClick }: {
   return (
     <Button ref={ref} variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-w-0 max-w-88 items-center gap-(--layout-sm) pr-(--layout-sm) text-left type-control-detail ${isPast ? 'text-dialog-hint' : 'text-white'}`} onClick={onClick}>
+      className={`group flex min-w-0 max-w-64 items-center gap-(--layout-sm) px-(--layout-sm) py-(--layout-xs) text-left type-control-detail ${isPast ? 'bg-dialog-hint/10 text-dialog-hint' : `${tint} text-white`}`} onClick={onClick}>
       <span className={`shrink-0 ${isPast ? '' : ink}`}><StateIcon state={state} /></span>
-      {/* A phone has room for the icon and the time only. */}
+      {/* A phone has room for the icon only. The title has the time. */}
       <span className="min-w-0 truncate group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>
-      <TimeLabel inheritTypography className="shrink-0 text-dialog-hint">{duration}</TimeLabel>
     </Button>
   );
 }
 
 /** The goal with its history, then the earlier goals of the session, newest first. */
 function GoalDetails({ goal, goals, ...timeline }: Parameters<typeof GoalTimeline>[0] & { goals: SessionGoal[] | 'failed' }) {
-  const { state, ink, words } = GOAL_MARKS[goal.status];
+  const { state, ink, tint, words } = GOAL_MARKS[goal.status];
   const iterations = goal.iteration_budget === null
     ? `${goal.iterations_used} iteration${goal.iterations_used === 1 ? '' : 's'}`
     : `${goal.iterations_used}/${goal.iteration_budget}`;
   const earlier = goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id).reverse();
   return (
     <>
-      <div className="flex shrink-0 items-center gap-(--layout-sm) border-b border-edge bg-panel-2 px-(--layout-lg) py-(--layout-sm)">
+      <div className={`flex shrink-0 items-center gap-(--layout-sm) px-(--layout-lg) py-(--layout-sm) ${tint}`}>
         <span className={`shrink-0 ${ink}`}><StateIcon state={state} /></span>
         <span className={`min-w-0 flex-1 truncate emphasis-heading ${ink}`}>{words}</span>
         <span className="figures-table whitespace-nowrap text-dialog-hint">{iterations}</span>
@@ -161,7 +159,7 @@ function EarlierGoal({ goal, ...details }: Omit<Parameters<typeof GoalTimeline>[
   const { jump } = details;
   const start = goal.history?.[0]?.turn_id;
   return (
-    <li className={traceGrid}>
+    <li className={traceGrid} title={`${words} - ${goalDuration(goal, details.now)}`}>
       <TraceRow trailingChevron isPlain open={expanded} toggle={() => setExpanded((value) => !value)}
         action={`Go to goal · ${goal.objective.slice(0, 80)}`} onJump={start && jump ? () => jump(start) : undefined}
         preview={() => (
@@ -172,7 +170,6 @@ function EarlierGoal({ goal, ...details }: Omit<Parameters<typeof GoalTimeline>[
         )}>
         <span role="img" aria-label={words} className={`shrink-0 ${ink}`}><StateIcon state={state} /></span>
         <span className="min-w-0 flex-1 truncate text-left">{expanded ? words : goal.objective}</span>
-        <TimeLabel className="text-dialog-hint">{goalDuration(goal, details.now)}</TimeLabel>
       </TraceRow>
     </li>
   );

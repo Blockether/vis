@@ -194,9 +194,10 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
-    // A phone shows the icon and the time only.
+    // A phone shows the icon only.
     expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate', 'max-sm:hidden');
-    expect(goalText).toHaveTextContent(/32s$/);
+    expect(goalText).not.toHaveTextContent('32s');
+    expect(goalText).toHaveClass('bg-err-ink/15');
     expect(goalText).not.toHaveTextContent('Goal blocked');
     // The status is the icon of the same state in Team.
     expect(goalText.querySelector('.lucide-lock')).toBeInTheDocument();
@@ -283,7 +284,7 @@ describe('SessionHeader', () => {
     expect(panel.queryByText('Turn failed')).toBeNull();
     expect(panel.queryByText('Goal set')).toBeNull();
     expect(panel.queryByText('Gateway')).toBeNull();
-    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'type-transcript');
+    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-2', 'type-transcript');
     const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));
     expect(chart.getAllByRole('button')).toHaveLength(2);
     fireEvent.click(chart.getByRole('button', { name: /Turn failed/ }));
@@ -321,7 +322,7 @@ describe('SessionHeader', () => {
     fireEvent.click(screen.getByTitle(/^Goal:/));
     const list = within(await screen.findByRole('region', { name: 'Earlier goals' }));
     const rows = list.getAllByRole('button', { expanded: false });
-    expect(rows.map((row) => row.textContent)).toEqual(['Objective two32s', 'Objective one32s']);
+    expect(rows.map((row) => row.textContent)).toEqual(['Objective two', 'Objective one']);
     expect(list.getByLabelText('Goal cleared')).toBeInTheDocument();
     fireEvent.click(rows[1]);
     expect(rows[1]).toHaveTextContent('Goal achieved');
