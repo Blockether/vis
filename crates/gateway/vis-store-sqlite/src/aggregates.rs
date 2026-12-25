@@ -117,12 +117,36 @@ pub(crate) fn delete_sql(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
     Ok((format!("DELETE FROM extension_aggregate{w}"), p))
 }
 
+/// The identity columns of a scope, the widest first.
+fn scopes(s: &AggregateScope) -> [(&'static str, &Option<String>); 5] {
+    [
+        ("session_soul_id", &s.session_soul_id),
+        ("session_state_id", &s.session_state_id),
+        ("session_turn_state_id", &s.session_turn_state_id),
+        ("session_turn_iteration_id", &s.iteration_id),
+        ("session_turn_iteration_block_id", &s.iteration_block_id),
+    ]
+}
+
+fn narrowest_scope(s: &AggregateScope) -> Option<&'static str> {
+    let given = |(column, id): (&'static str, &Option<String>)| id.as_ref().map(|_| column);
+    scopes(s).into_iter().rev().find_map(given)
+}
+
 fn selection(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
     let mut clauses = Vec::new();
     let mut values = Vec::new();
+    // One extension can keep a row for each turn of the account, and SQLite prefers the index of
+    // extensions. A unary plus hides the other columns from the indexes, so the scope is the seek.
+    let seek = narrowest_scope(&f.scope).filter(|_| f.id.is_none() && f.aggregate_key.is_none());
     let mut compare = |column: &str, v: Option<Sql>, exact: bool| {
         if let Some(v) = v {
-            clauses.push(format!("{column}=?"));
+            let hide = if seek.is_some_and(|seek| seek != column) {
+                "+"
+            } else {
+                ""
+            };
+            clauses.push(format!("{hide}{column}=?"));
             values.push(v);
         } else if exact {
             clauses.push(format!("{column} IS NULL"));
@@ -142,13 +166,7 @@ fn selection(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
         );
     }
     let s = &f.scope;
-    for (column, v) in [
-        ("session_soul_id", &s.session_soul_id),
-        ("session_state_id", &s.session_state_id),
-        ("session_turn_state_id", &s.session_turn_state_id),
-        ("session_turn_iteration_id", &s.iteration_id),
-        ("session_turn_iteration_block_id", &s.iteration_block_id),
-    ] {
+    for (column, v) in scopes(s) {
         compare(column, v.clone().map(Sql::Text), f.exact_scope);
     }
     compare(
@@ -172,16 +190,28 @@ fn selection(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
 }
 
 fn find(db: &Connection, f: &AggregateFilter) -> Result<Option<Aggregate>> {
+    let (sql, p) = read_sql(f, 1)?;
+    one(db, &sql, params_from_iter(p), row)
+}
+
+/// The statement and values that read the aggregates of a filter, newest first.
+pub(crate) fn read_sql(f: &AggregateFilter, limit: i64) -> Result<(String, Vec<Sql>)> {
     let (w, mut p) = selection(f)?;
+    p.push(limit.into());
     p.push(f.offset.max(0).into());
-    one(
-        db,
-        &format!(
-            "SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT 1 OFFSET ?"
+    // For a key, too, SQLite would walk an extension in the order of the index. The rowid keeps
+    // the order of rows of the same time equal for each index.
+    let updated = if f.aggregate_key.is_some() {
+        "+updated_at"
+    } else {
+        "updated_at"
+    };
+    Ok((
+        format!(
+            "SELECT * FROM extension_aggregate{w} ORDER BY {updated} DESC,created_at DESC,rowid DESC LIMIT ? OFFSET ?"
         ),
-        params_from_iter(p),
-        row,
-    )
+        p,
+    ))
 }
 
 impl SqliteStore {
@@ -227,15 +257,13 @@ impl AggregateStore for SqliteStore {
     }
 
     fn extension_aggregate_list(&self, f: &AggregateFilter) -> vis_store::Result<Vec<Aggregate>> {
-        let (w, mut p) = selection(f)?;
-        p.push(f.limit.map_or(100, |n| if n > 0 { n } else { -1 }).into());
-        p.push(f.offset.max(0).into());
         self.read(|db| {
-            let sql = format!("SELECT * FROM extension_aggregate{w} ORDER BY updated_at DESC,created_at DESC LIMIT ? OFFSET ?");
+            let (sql, p) = read_sql(f, f.limit.map_or(100, |n| if n > 0 { n } else { -1 }))?;
             match rows(db, &sql, params_from_iter(p), row) {
                 Err(Error::Sqlite(rusqlite::Error::FromSqlConversionFailure(_, _, error)))
                     if f.extension_id.as_deref() == Some(PARKED_STEP_OWNER)
-                        && f.kind.as_ref().and_then(Value::as_str) == Some(PARKED_STEP_KIND) => {
+                        && f.kind.as_ref().and_then(Value::as_str) == Some(PARKED_STEP_KIND) =>
+                {
                     Err(Error::Port(vis_store::Error::Codec(error)))
                 }
                 result => result,
@@ -296,5 +324,66 @@ mod tests {
             store.extension_aggregate_list(&filter),
             Err(vis_store::Error::Backend(_))
         ));
+    }
+
+    #[test]
+    fn rows_of_the_same_time_come_newest_first_for_each_filter() {
+        let store = SqliteStore::memory().unwrap();
+        let session = || {
+            let input = NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            };
+            Some(store.session_create(&input).unwrap())
+        };
+        let (first, second) = (session(), session());
+        for (key, session) in [("a", &first), ("b", &second), ("c", &first), ("a", &second)] {
+            store
+                .extension_aggregate_put(&NewAggregate {
+                    extension_id: "state".into(),
+                    aggregate_key: key.into(),
+                    kind: "kind".into(),
+                    index_data: None,
+                    content: None,
+                    scope: AggregateScope {
+                        session_soul_id: session.clone(),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        store
+            .write(|db| {
+                db.execute(
+                    "UPDATE extension_aggregate SET created_at=1,updated_at=1",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let keys = |session: &Option<String>, key: Option<&str>| {
+            let filter = AggregateFilter {
+                extension_id: Some("state".into()),
+                kind: Some("kind".into()),
+                aggregate_key: key.map(Into::into),
+                scope: AggregateScope {
+                    session_soul_id: session.clone(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let found = store.extension_aggregate_list(&filter).unwrap();
+            let newest = store.extension_aggregate_get(&filter).unwrap();
+            assert_eq!(newest.as_ref(), found.first());
+            found
+                .into_iter()
+                .map(|row| row.aggregate_key.as_str().unwrap().to_owned())
+                .collect::<String>()
+        };
+        assert_eq!(keys(&None, None), "acba");
+        assert_eq!(keys(&first, None), "ca");
+        assert_eq!(keys(&second, None), "ab");
+        assert_eq!(keys(&second, Some("a")), "a");
+        assert_eq!(keys(&None, Some("a")), "aa");
     }
 }

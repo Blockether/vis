@@ -1,7 +1,7 @@
-//! A read that a turn start, a session list or an open makes must cost the same in a small and
-//! in a large account. SQLite counts its virtual machine steps, so these tests need no clock.
+//! A read that a turn start, a session list or an open makes must cost the same in a small and in
+//! a large account. SQLite counts its virtual machine steps, so these tests need no clock.
 //! A few steps depend on the place of a random id in an index.
-use crate::{SqliteStore, agents, attachments, sql, steps, turns, usage};
+use crate::{SqliteStore, agents, aggregates, attachments, sql, steps, turns, usage};
 use rusqlite::{StatementStatus::VmStep, ToSql};
 use vis_contract::gateway::StepRecord;
 use vis_store::*;
@@ -46,7 +46,7 @@ fn add_session(store: &SqliteStore) -> String {
         .unwrap()
 }
 
-/// A session with one turn and one agent.
+/// A session with one turn, its receipt and one agent.
 fn add_team(store: &SqliteStore) -> (String, String) {
     let leader = add_session(store);
     let turn = add_turn(store, &leader);
@@ -60,6 +60,19 @@ fn add_team(store: &SqliteStore) -> (String, String) {
                 [&child, &leader, &turn],
             )?;
             Ok(())
+        })
+        .unwrap();
+    store
+        .extension_aggregate_put(&NewAggregate {
+            extension_id: "state".into(),
+            aggregate_key: turn.clone().into(),
+            kind: "launched".into(),
+            index_data: Some(serde_json::json!({"submit_key":"key"})),
+            content: None,
+            scope: AggregateScope {
+                session_soul_id: Some(leader.clone()),
+                ..Default::default()
+            },
         })
         .unwrap();
     (leader, turn)
@@ -89,6 +102,28 @@ fn the_other_sessions_do_not_make_a_read_longer() {
     let sessions = serde_json::to_string(&[&leader]).unwrap();
     let none = Option::<String>::None;
     let branch = store.session_latest_state_id(&leader).unwrap();
+    let receipt = AggregateFilter {
+        extension_id: Some("state".into()),
+        kind: Some("launched".into()),
+        ..Default::default()
+    };
+    let submitted = AggregateFilter {
+        scope: AggregateScope {
+            session_soul_id: Some(leader.clone()),
+            ..Default::default()
+        },
+        index_data: [("submit_key".into(), "key".into())].into(),
+        ..receipt.clone()
+    };
+    let named = AggregateFilter {
+        aggregate_key: Some(turn.clone().into()),
+        ..receipt
+    };
+    let aggregate = |filter: &AggregateFilter| {
+        let (query, values) = aggregates::read_sql(filter, 1).unwrap();
+        let values: Vec<_> = values.iter().map(|value| value as &dyn ToSql).collect();
+        cost(&store, &query, &values)
+    };
     let measure = || {
         [
             ("unfinished steps", cost(&store, steps::UNFINISHED, &[&ids])),
@@ -120,10 +155,12 @@ fn the_other_sessions_do_not_make_a_read_longer() {
                 "turn history",
                 cost(&store, &turns::history_sql(), &[&leader]),
             ),
+            ("receipt of a session", aggregate(&submitted)),
+            ("aggregate of a key", aggregate(&named)),
         ]
     };
     let small = measure();
-    assert_eq!(small.map(|(_, (_, rows))| rows), [1; 6]);
+    assert_eq!(small.map(|(_, (_, rows))| rows), [1; 8]);
     for _ in 0..20 {
         add_team(&store);
     }
