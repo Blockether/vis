@@ -48,7 +48,12 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   await user.click(screen.getByRole('button', { name: 'Next variant' }));
   expect(post).toHaveBeenCalledWith({ visualEdit: { variant: 1 } }, '*');
   send({ ...controls, active: 1 }, source);
-  await user.click(screen.getByRole('button', { name: 'Choose variant' }));
+  // User request: the count follows the name, at the usual control size and clear of it.
+  const chooser = screen.getByRole('button', { name: 'Choose variant' });
+  expect(chooser).toHaveTextContent(/^Full\s*2 \/ 2$/);
+  expect(chooser).toHaveClass('type-control-detail', 'gap-(--layout-sm)');
+  expect(chooser).not.toHaveClass('type-media-caption');
+  await user.click(chooser);
   const current = screen.getByRole('menuitemradio', { name: 'Full', checked: true });
   expect(current.querySelector('svg')).toBeNull();
   expect(screen.getByRole('menu', { name: 'Choose variant' })).toHaveClass('bg-menu', 'border-0', 'rounded-none');

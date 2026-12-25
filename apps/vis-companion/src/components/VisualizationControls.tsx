@@ -106,10 +106,10 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
             </Button>
             <DropdownMenu
               label="Choose variant"
-              className="min-w-0 gap-(--layout-xs) border-0 bg-transparent p-0 emphasis-regular type-media-caption rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
+              className="min-w-0 gap-(--layout-sm) border-0 bg-transparent p-0 emphasis-regular type-control-detail rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
               icon={<>
-                <span className="shrink-0 figures-table text-muted">{view.active + 1} / {count}</span>
                 <span className="truncate" aria-live="polite">{view.variants[view.active]}</span>
+                <span className="shrink-0 figures-table text-muted">{view.active + 1} / {count}</span>
                 <ChevronIcon open className="size-(--vis-icon-mark) shrink-0" />
               </>}
               items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
