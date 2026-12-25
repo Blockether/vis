@@ -174,7 +174,7 @@ describe('SessionHeader', () => {
       window.removeEventListener('keydown', below);
     }
   });
-  it('shows the goal in a row below the header and opens its details', () => {
+  it('shows the goal in the header and opens its details', () => {
     const { rerender } = render(
       <SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />,
     );
@@ -193,14 +193,16 @@ describe('SessionHeader', () => {
     const goalText = screen.getByRole('button', { name: /^Goal: Blocked/ });
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
-    expect(goalText.closest('[data-session-header]')).toBeNull();
-    expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate');
-    expect(goalText).toHaveTextContent(/12\/30\s*32s$/);
+    expect(goalText.closest('[data-session-header]')).not.toBeNull();
+    // A phone shows the icon and the time only.
+    expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate', 'max-sm:hidden');
+    expect(goalText).toHaveTextContent(/32s$/);
     expect(goalText).not.toHaveTextContent('Goal blocked');
     // The status is the icon of the same state in Team.
     expect(goalText.querySelector('.lucide-lock')).toBeInTheDocument();
     fireEvent.click(goalText);
     expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(goal.objective.trim());
+    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('Goal blocked12/30');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(goalText).toHaveFocus();
@@ -216,7 +218,6 @@ describe('SessionHeader', () => {
       ['paused', 'lucide-circle-pause', 'text-warn'],
       ['blocked', 'lucide-lock', 'text-err-ink'],
       ['budget_limited', 'lucide-timer-off', 'text-warn'],
-      ['cleared', 'lucide-circle-slash', 'text-warn'],
     ] as const) {
       rerender(show(status));
       const mark = screen.getByTitle(/^Goal:/).querySelector('svg');
@@ -238,6 +239,7 @@ describe('SessionHeader', () => {
   it('counts the iterations of a goal without a limit', () => {
     render(<SessionHeader model={{ ...model, goal: { ...STORY_GOAL, iteration_budget: null, iterations_used: 1 } }}
       commands={{ toggleArtifacts: vi.fn() }} />);
+    fireEvent.click(screen.getByTitle(/^Goal:/));
     expect(screen.getByText('1 iteration')).toBeInTheDocument();
   });
   it('shows only model explanations below goal events', () => {
@@ -254,7 +256,7 @@ describe('SessionHeader', () => {
     expect(list.querySelectorAll('p')).toHaveLength(1);
     expect(list).toHaveClass('face-app', 'type-team');
     const note = within(list).getByText('Missing test data.');
-    expect(note).toHaveClass('type-trace-detail', 'text-justify', 'text-dialog-hint');
+    expect(note).toHaveClass('type-trace-detail', 'text-dialog-hint');
     const toggle = within(list).getByRole('button', { expanded: true });
     expect(toggle).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)', 'flex');
     fireEvent.click(toggle);
@@ -281,7 +283,7 @@ describe('SessionHeader', () => {
     expect(panel.queryByText('Turn failed')).toBeNull();
     expect(panel.queryByText('Goal set')).toBeNull();
     expect(panel.queryByText('Gateway')).toBeNull();
-    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'text-justify', 'type-transcript');
+    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-4', 'type-transcript');
     const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));
     expect(chart.getAllByRole('button')).toHaveLength(2);
     fireEvent.click(chart.getByRole('button', { name: /Turn failed/ }));
@@ -289,13 +291,17 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('keeps an achieved goal in its row and leaves only an icon for a past goal', () => {
-    const show = (isGoalPast: boolean) => (
-      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status: 'complete' }, isGoalPast }} commands={{ toggleArtifacts: vi.fn() }} />
+  it('dims a past goal and leaves only an icon for a cleared one', () => {
+    const show = (isGoalPast: boolean, status: SessionGoal['status'] = 'complete') => (
+      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status }, isGoalPast }} commands={{ toggleArtifacts: vi.fn() }} />
     );
     const { rerender } = render(show(false));
     expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent(STORY_GOAL.objective);
+    expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('text-white');
     rerender(show(true));
+    expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent(STORY_GOAL.objective);
+    expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('text-dialog-hint');
+    rerender(show(true, 'cleared'));
     expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
     const icon = screen.getByRole('button', { name: 'Goals of this session' });
     expect(icon).toHaveTextContent('');

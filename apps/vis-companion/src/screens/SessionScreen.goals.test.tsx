@@ -27,7 +27,7 @@ it('updates the header from a goal event without another HTTP request', async ()
   expect(read).toHaveBeenCalledTimes(before);
 });
 
-it('keeps an achieved goal in the header until the next message', async () => {
+it('dims an achieved goal in the header from the next message on', async () => {
   const goal = { ...STORY_GOAL, status: 'complete' as const, history: [
     { status: 'active' as const, changed_at: 1000, actor: 'user' as const, reason: 'goal_set' as const, turn_id: 't1' },
     { status: 'complete' as const, changed_at: 2000, actor: 'model' as const, reason: 'model_complete' as const, turn_id: 't1' },
@@ -41,12 +41,11 @@ it('keeps an achieved goal in the header until the next message', async () => {
     } });
   };
   const { unmount } = open(['t1']);
-  await screen.findByTitle(/^Goal: Complete/);
+  expect(await screen.findByTitle(/^Goal: Complete/)).toHaveClass('text-white');
   unmount();
   open(['t1', 't2']);
   await screen.findByText('t2');
-  expect(screen.queryByTitle(/^Goal:/)).toBeNull();
-  expect(screen.getByRole('button', { name: 'Goals of this session' })).toBeInTheDocument();
+  expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('text-dialog-hint');
 });
 
 it.each(['pause', 'clear'])('sends /goal %s at once and not as a message', async (action) => {

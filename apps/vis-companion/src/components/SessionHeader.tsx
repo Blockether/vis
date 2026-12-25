@@ -8,7 +8,7 @@ import { TimeLabel } from '@/components/ui/time-label';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/wire.generated';
 import { EDGE_MARGIN, menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
@@ -53,18 +53,13 @@ function goalDuration({ time_used_ms, status, updated_at }: SessionGoal, now: nu
   return `${hours ? `${hours}h ` : ''}${hours || minutes ? `${mm}m ` : ''}${ss}s`;
 }
 
-/** The present goal of a session: a row below the header. A past goal keeps only an icon in the header. */
+/** The last goal of a session, dimmed once it is past. A cleared goal keeps only an icon that opens the history. */
 function GoalMark({ goal, isPast, commands }: {
   goal: SessionGoal; isPast?: boolean; commands: SessionHeaderCommands;
 }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const [goals, setGoals] = useState<SessionGoal[] | 'failed'>([]);
   const now = useClock(goal.status === 'active' || (!!at && (goal.status === 'paused' || goal.status === 'blocked')));
-  const duration = goalDuration(goal, now);
-  const label = isPast ? 'Goals of this session' : `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
-  const iterations = goal.iteration_budget === null
-    ? `${goal.iterations_used} iteration${goal.iterations_used === 1 ? '' : 's'}`
-    : `${goal.iterations_used}/${goal.iteration_budget}`;
   const trigger = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -83,55 +78,80 @@ function GoalMark({ goal, isPast, commands }: {
   const open = (event: MouseEvent<HTMLButtonElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     const bottom = event.currentTarget.closest('header')?.getBoundingClientRect().bottom || box.bottom;
-    // The details of the row start at its left edge, below the objective.
-    const right = isPast ? box.right : box.left + PANEL_SIZES.browse.width;
-    setAt(menuPosition({ top: box.top, bottom, right }, PANEL_SIZES.browse.width));
+    setAt(menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.browse.width));
     void commands.goals?.().then(setGoals, () => setGoals('failed'));
   };
-  const { state, ink } = GOAL_MARKS[goal.status];
-  const timeline = {
-    now, excerpt: commands.goalExcerpt,
-    jump: commands.jumpToGoalTurn && ((id: string) => {
-      setAt(null);
-      commands.jumpToGoalTurn?.(id);
-    }),
-  };
-  const earlier = goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id).reverse();
+  const jump = commands.jumpToGoalTurn && ((id: string) => {
+    setAt(null);
+    commands.jumpToGoalTurn?.(id);
+  });
   return (
-    <div className={isPast ? 'flex shrink-0' : 'flex shrink-0 border-b border-edge bg-panel px-(--layout-md)'}>
-      {isPast ? (
-        <Button ref={trigger} size="icon" variant="ghost" title={label} aria-label={label}
-          aria-haspopup="dialog" aria-expanded={!!at} onClick={open}>
-          <GoalIcon className={iconSize.action} />
-        </Button>
-      ) : (
-        <Button ref={trigger} variant="plain" title={label} aria-label={label}
-          aria-haspopup="dialog" aria-expanded={!!at}
-          className="group flex min-h-11 w-full min-w-0 items-center gap-(--layout-sm) text-left type-control-detail mouse:min-h-6" onClick={open}>
-          <span className={`shrink-0 ${ink}`}><StateIcon state={state} /></span>
-          <span className="min-w-0 flex-1 truncate text-white group-hover:text-accent-ink">{goal.objective.trim()}</span>
-          {/* A phone keeps this room for the objective. */}
-          <span className="figures-table whitespace-nowrap text-dialog-hint max-sm:hidden">{iterations}</span>
-          <TimeLabel inheritTypography className="text-dialog-hint">{duration}</TimeLabel>
-        </Button>
-      )}
+    <div className="flex min-w-0">
+      <GoalTrigger ref={trigger} goal={goal} isPast={isPast} duration={goalDuration(goal, now)} isOpen={!!at} onClick={open} />
       <Popover open={!!at} onOpenChange={() => setAt(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="browse" at={at}
-          className="gap-(--layout-xs) overflow-x-hidden overflow-y-auto p-(--layout-md) face-app type-control-detail outline-none">
-          <GoalObjective text={goal.objective} />
-          <GoalTimeline goal={goal} {...timeline} />
-          {goals === 'failed' && <p className="type-trace-detail text-dialog-hint">Earlier goals unavailable</p>}
-          {earlier.length > 0 && (
-            <section aria-label="Earlier goals" className="mt-(--layout-sm) border-t border-field-edge pt-(--layout-sm)">
-              <h3 className="type-trace-detail text-dialog-hint">Earlier goals</h3>
-              <ol className="-mx-(--layout-md) type-team">
-                {earlier.map((row) => <EarlierGoal key={row.id} goal={row} {...timeline} />)}
-              </ol>
-            </section>
-          )}
+          className="overflow-x-hidden overflow-y-auto face-app type-control-detail outline-none">
+          <GoalDetails goal={goal} goals={goals} now={now} excerpt={commands.goalExcerpt} jump={jump} />
         </PopoverContent>
       </Popover>
     </div>
+  );
+}
+
+function GoalTrigger({ ref, goal, isPast, duration, isOpen, onClick }: {
+  ref: Ref<HTMLButtonElement>; goal: SessionGoal; isPast?: boolean; duration: string; isOpen: boolean;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const { state, ink } = GOAL_MARKS[goal.status];
+  if (goal.status === 'cleared') {
+    return (
+      <Button ref={ref} size="icon" variant="ghost" title="Goals of this session" aria-label="Goals of this session"
+        aria-haspopup="dialog" aria-expanded={isOpen} onClick={onClick}>
+        <GoalIcon className={iconSize.action} />
+      </Button>
+    );
+  }
+  const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
+  return (
+    <Button ref={ref} variant="plain" title={label} aria-label={label}
+      aria-haspopup="dialog" aria-expanded={isOpen}
+      className={`group flex min-w-0 max-w-88 items-center gap-(--layout-sm) pr-(--layout-sm) text-left type-control-detail ${isPast ? 'text-dialog-hint' : 'text-white'}`} onClick={onClick}>
+      <span className={`shrink-0 ${isPast ? '' : ink}`}><StateIcon state={state} /></span>
+      {/* A phone has room for the icon and the time only. */}
+      <span className="min-w-0 truncate group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>
+      <TimeLabel inheritTypography className="shrink-0 text-dialog-hint">{duration}</TimeLabel>
+    </Button>
+  );
+}
+
+/** The goal with its history, then the earlier goals of the session, newest first. */
+function GoalDetails({ goal, goals, ...timeline }: Parameters<typeof GoalTimeline>[0] & { goals: SessionGoal[] | 'failed' }) {
+  const { state, ink, words } = GOAL_MARKS[goal.status];
+  const iterations = goal.iteration_budget === null
+    ? `${goal.iterations_used} iteration${goal.iterations_used === 1 ? '' : 's'}`
+    : `${goal.iterations_used}/${goal.iteration_budget}`;
+  const earlier = goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id).reverse();
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-(--layout-sm) border-b border-edge bg-panel-2 px-(--layout-lg) py-(--layout-sm)">
+        <span className={`shrink-0 ${ink}`}><StateIcon state={state} /></span>
+        <span className={`min-w-0 flex-1 truncate emphasis-heading ${ink}`}>{words}</span>
+        <span className="figures-table whitespace-nowrap text-dialog-hint">{iterations}</span>
+      </div>
+      <div className="shrink-0 px-(--layout-lg) py-(--layout-md)">
+        <GoalObjective text={goal.objective} />
+        <GoalTimeline goal={goal} {...timeline} />
+      </div>
+      {goals === 'failed' && <p className="shrink-0 border-t border-edge px-(--layout-lg) py-(--layout-md) text-dialog-hint">Earlier goals unavailable</p>}
+      {earlier.length > 0 && (
+        <section aria-label="Earlier goals" className="shrink-0 border-t border-edge px-(--layout-lg) py-(--layout-md)">
+          <h3 className="pb-(--layout-xs) type-trace-caption text-dialog-hint">Earlier goals</h3>
+          <ol className="-mx-(--layout-md) type-team">
+            {earlier.map((row) => <EarlierGoal key={row.id} goal={row} {...timeline} />)}
+          </ol>
+        </section>
+      )}
+    </>
   );
 }
 
@@ -142,7 +162,7 @@ function EarlierGoal({ goal, ...details }: Omit<Parameters<typeof GoalTimeline>[
   const start = goal.history?.[0]?.turn_id;
   return (
     <li className={traceGrid}>
-      <TraceRow trailingChevron open={expanded} toggle={() => setExpanded((value) => !value)}
+      <TraceRow trailingChevron isPlain open={expanded} toggle={() => setExpanded((value) => !value)}
         action={`Go to goal · ${goal.objective.slice(0, 80)}`} onJump={start && jump ? () => jump(start) : undefined}
         preview={() => (
           <>
@@ -164,7 +184,7 @@ export type SessionHeaderModel = Readonly<{
   /** `provider@label/model`, when the session runs on one of several accounts of a provider. */
   route?: string | null;
   goal?: SessionGoal | null;
-  /** The goal ended before the last message, or the user cleared it. */
+  /** The goal ended before the last message, or the user cleared it. The header dims it. */
   isGoalPast?: boolean;
   artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
 }>;
@@ -359,10 +379,9 @@ export function SessionHeader({
     copyReset.current = window.setTimeout(() => setCopy(null), 1_500);
   }
   return (
-    <>
-    {/* On iPhone the entire session row sits below the island, with the header
+    /* On iPhone the entire session row sits below the island, with the header
        background extending behind it. iPad has no island; browsers keep their
-       visible status-bar inset. */}
+       visible status-bar inset. */
     <header
       data-session-header
       data-tauri-drag-region
@@ -392,8 +411,8 @@ export function SessionHeader({
           </div>
         )}
       </div>
-      <div className="edge-end flex min-w-0 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs)">
-        {model.goal && model.isGoalPast && <GoalMark key={model.goal.id} goal={model.goal} isPast commands={commands} />}
+      <div className="edge-end flex min-w-0 max-w-1/2 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs)">
+        {model.goal && <GoalMark key={model.goal.id} goal={model.goal} isPast={model.isGoalPast} commands={commands} />}
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
@@ -409,8 +428,6 @@ export function SessionHeader({
         </DropdownMenuContent></DropdownMenu>
       )}
     </header>
-    {model.goal && !model.isGoalPast && <GoalMark key={model.goal.id} goal={model.goal} commands={commands} />}
-    </>
   );
 }
 

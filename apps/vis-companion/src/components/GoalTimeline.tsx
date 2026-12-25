@@ -5,9 +5,7 @@ import { GOAL_MARKS } from './goal-marks';
 import { StateIcon } from './StateIcon';
 import { TraceRow, traceGrid } from './TraceRow';
 import { Button } from './ui/button';
-import { JustifiedProse } from './JustifiedProse';
-import { TraceProse } from './TraceProse';
-import { PROSE } from './ui/text';
+import { InlineMarkdown } from './ChatContent';
 import { TimeLabel } from './ui/time-label';
 
 const reasons: Record<GoalTransition['reason'], string> = {
@@ -41,9 +39,9 @@ export function GoalObjective({ text }: { text: string }) {
   }, [text, expanded]);
   return (
     <div ref={ref} className="shrink-0">
-      <JustifiedProse className={`${PROSE} type-transcript whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4 max-h-[4lh]'}`}>
+      <p className={`m-0 type-transcript text-white whitespace-pre-wrap [overflow-wrap:anywhere] ${expanded ? '' : 'line-clamp-4 max-h-[4lh]'}`}>
         {text}
-      </JustifiedProse>
+      </p>
       {clipped && <Button variant="plain" nativeClick aria-expanded={expanded}
         className="min-h-6 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
         onClick={() => setExpanded(!expanded)}>
@@ -76,9 +74,11 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
     const key = JSON.stringify([entry.changed_at, entry.turn_id, entry.reason]);
     return { key, entry, ms, ink, barInk, date, label, note, open: id && jump ? () => jump(id) : undefined };
   });
+  // One interval fills the whole bar and says nothing.
+  const hasBar = rows.filter(({ ms }) => ms > 0).length > 1;
   return (
     <div className="mt-(--layout-sm)">
-      <div aria-label="Goal intervals" role="group" className="flex h-5 items-stretch">
+      {hasBar && <div aria-label="Goal intervals" role="group" className="flex h-5 items-stretch gap-(--layout-hairline)">
         {rows.map(({ key, ms, barInk, label, open }) => (
           <Button key={key} variant="plain" title={label} aria-label={label} tabIndex={-1}
             disabled={!open} onClick={open} style={{ flexGrow: ms, flexBasis: 0 }}
@@ -86,7 +86,7 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
             <span className="block h-1.5 w-full bg-current group-hover:h-2" />
           </Button>
         ))}
-      </div>
+      </div>}
       {history[0].reason !== 'goal_set' && (
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
@@ -111,10 +111,11 @@ function GoalRow({ entry, isPast, date, ink, label, onJump, note }: {
   const [expanded, setExpanded] = useState(true);
   return (
     <li className={traceGrid} title={label}>
-      <TraceRow trailingChevron open={expanded} toggle={() => setExpanded(value => !value)}
+      <TraceRow trailingChevron isPlain open={expanded} toggle={() => setExpanded(value => !value)}
         action={`Go to message · ${label}`} onJump={onJump}
-        preview={note ? () => <TraceProse className="text-dialog-hint">{note}</TraceProse> : undefined}>
+        preview={note ? () => <p className="m-0 type-trace-detail text-dialog-hint [overflow-wrap:anywhere]"><InlineMarkdown>{note}</InlineMarkdown></p> : undefined}>
         <span role="img" aria-label={entry.status} className={`shrink-0 ${ink}`}><StateIcon state={GOAL_MARKS[entry.status].state} isPast={isPast} /></span>
+        <span className="min-w-0 flex-1 truncate text-left text-white">{GOAL_STATUSES.find(item => item.status === entry.status)?.title}</span>
         <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
       </TraceRow>
     </li>

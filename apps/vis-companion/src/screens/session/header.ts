@@ -8,13 +8,14 @@ import { agentHop, arrowsTaken } from '../../components/agent-navigation';
 import type { AnchorBox } from '../../lib/anchored-menu';
 import { useCommands } from '../../lib/command-registry';
 import { isFavorite } from '../../lib/favorites';
+import { goalNote } from '../../lib/goal-note';
 import { sessionSpaces } from '../../lib/fleet';
 import type { TranscriptSearchTarget } from '../../lib/gateway';
 import type { HeldTurn } from '../../lib/types';
 import type { Session } from '../../lib/wire.generated';
 import type { SessionParts } from './model';
 
-/** An achieved goal keeps its words in the header until the next message. A cleared one leaves at once. */
+/** An achieved goal is past from the next message on. A cleared one is past at once. */
 function isPastGoal(goal: Session['goal'] | undefined, turns: readonly HeldTurn[]) {
   if (goal?.status !== 'complete') return goal?.status === 'cleared';
   const last = turns.filter((turn) => turn.status !== 'queued').at(-1)?.turn_id;
@@ -127,7 +128,7 @@ export function useHeaderActions({
     goalExcerpt: (id) => {
       const turn = turns.find(row => row.turn_id === id);
       const block = turn?.content?.slice().reverse().find(item => item.type === 'prose');
-      return block?.markdown.trim().slice(0, 240);
+      return block && goalNote(block.markdown);
     },
     spaces,
     exportSession: canExport ? askExport : undefined,
