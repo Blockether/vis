@@ -7,7 +7,7 @@
 //! - `install.json`: what `vis-agent install` made: the command, the edition,
 //!   the PATH entry. `vis-agent uninstall` removes exactly these.
 use crate::track::{self, Selection, Track};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, Serializer};
 use std::{
     fs,
     io::{self, Write},
@@ -103,21 +103,46 @@ pub(crate) fn save_choices(
     write_atomic(&layout.file(RUNTIMES), format!("{runtimes}\n").as_bytes())
 }
 
+/// The format of `install.json` that this program reads and writes.
+const FORMAT: u64 = 1;
+
+/// A path as text. A name that is not Unicode must not stop the install.
+fn lossy<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(&path.to_string_lossy())
+}
+
 /// The PATH change that the installer made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum PathEntry {
     /// A `# Vis Agent command` block in a shell profile.
-    Profile { file: PathBuf, line: String },
+    Profile {
+        #[serde(serialize_with = "lossy")]
+        file: PathBuf,
+        line: String,
+    },
     /// A folder in the `Path` value of the Windows user environment.
-    WindowsUser { dir: PathBuf },
+    WindowsUser {
+        #[serde(serialize_with = "lossy")]
+        dir: PathBuf,
+    },
 }
 
 /// What `vis-agent install` made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Record {
+    #[serde(serialize_with = "lossy")]
     pub(crate) command: PathBuf,
     pub(crate) edition: String,
     pub(crate) path_entry: Option<PathEntry>,
+}
+
+/// `install.json`.
+#[derive(Serialize, Deserialize)]
+struct Stored<R> {
+    format: u64,
+    #[serde(flatten)]
+    record: R,
 }
 
 impl Record {
@@ -134,52 +159,16 @@ impl Record {
     }
 
     fn parse(text: &str) -> Option<Self> {
-        let value: Value = serde_json::from_str(text).ok()?;
-        if value.get("format")?.as_u64()? != 1 {
-            return None;
-        }
-        let command = PathBuf::from(value.get("command")?.as_str()?);
-        let edition = value.get("edition")?.as_str()?.to_owned();
-        let path_entry = match value.get("path_entry") {
-            None | Some(Value::Null) => None,
-            Some(entry) => Some(match entry.get("kind")?.as_str()? {
-                "profile" => PathEntry::Profile {
-                    file: PathBuf::from(entry.get("file")?.as_str()?),
-                    line: entry.get("line")?.as_str()?.to_owned(),
-                },
-                "windows-user" => PathEntry::WindowsUser {
-                    dir: PathBuf::from(entry.get("dir")?.as_str()?),
-                },
-                _ => return None,
-            }),
-        };
-        Some(Self {
-            command,
-            edition,
-            path_entry,
-        })
-    }
-
-    fn json(&self) -> Value {
-        let path_entry = match &self.path_entry {
-            None => Value::Null,
-            Some(PathEntry::Profile { file, line }) => {
-                json!({"kind":"profile","file":file.to_string_lossy(),"line":line})
-            }
-            Some(PathEntry::WindowsUser { dir }) => {
-                json!({"kind":"windows-user","dir":dir.to_string_lossy()})
-            }
-        };
-        json!({
-            "format": 1,
-            "command": self.command.to_string_lossy(),
-            "edition": self.edition,
-            "path_entry": path_entry,
-        })
+        let stored: Stored<Self> = serde_json::from_str(text).ok()?;
+        (stored.format == FORMAT).then_some(stored.record)
     }
 
     pub(crate) fn write(&self, layout: &Layout) -> io::Result<()> {
-        let mut text = serde_json::to_string_pretty(&self.json()).map_err(io::Error::other)?;
+        let mut text = serde_json::to_string_pretty(&Stored {
+            format: FORMAT,
+            record: self,
+        })
+        .map_err(io::Error::other)?;
         text.push('\n');
         write_atomic(&layout.file(RECORD), text.as_bytes())
     }
@@ -212,6 +201,14 @@ mod tests {
             record.write(&layout).unwrap();
             assert_eq!(Record::read(&layout).unwrap(), Some(record));
         }
+        // The text that earlier versions wrote.
+        let saved = r#"{"command":"/b/vis-agent","edition":"vis","format":1,
+            "path_entry":{"dir":"/b","kind":"windows-user"}}"#;
+        fs::write(layout.file(RECORD), saved).unwrap();
+        let record = Record::read(&layout).unwrap().unwrap();
+        assert_eq!(record.command, Path::new("/b/vis-agent"));
+        let dir_entry = PathEntry::WindowsUser { dir: "/b".into() };
+        assert_eq!(record.path_entry, Some(dir_entry));
         fs::write(layout.file(RECORD), "{\"format\":2}").unwrap();
         assert!(Record::read(&layout).is_err());
         fs::remove_dir_all(dir).unwrap();

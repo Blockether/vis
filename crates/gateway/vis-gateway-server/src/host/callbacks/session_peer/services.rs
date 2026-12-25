@@ -37,6 +37,48 @@ struct Handle {
     id: Option<String>,
 }
 
+/// A checked `task_wait_request`.
+#[derive(Deserialize)]
+struct TaskWait {
+    handles: Vec<Value>,
+    timeout: Option<f64>,
+    mode: WaitMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WaitMode {
+    One,
+    First,
+    All,
+}
+
+/// A checked `task_operation_request`.
+#[derive(Deserialize)]
+struct TaskOperation {
+    handle: Value,
+    operation: Operation,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Operation {
+    Snapshot,
+    Cancel,
+}
+
+/// The reply of `session.attach`.
+#[derive(Deserialize)]
+struct Attached {
+    value: AttachedFile,
+}
+
+#[derive(Deserialize)]
+struct AttachedFile {
+    id: String,
+    size: Option<u64>,
+}
+
 impl Services {
     pub(super) async fn invoke(
         &self,
@@ -456,16 +498,8 @@ impl Services {
                     }))?,
                 )
                 .await?;
-            let record = row.get("value").ok_or_else(failed)?;
-            let id = record
-                .get("id")
-                .and_then(Value::as_str)
-                .ok_or_else(failed)?;
-            if record
-                .get("size")
-                .and_then(Value::as_u64)
-                .is_none_or(|size| size > 700_000)
-            {
+            let Attached { value: file } = serde_json::from_value(row).map_err(|_| failed())?;
+            if file.size.is_none_or(|size| size > 700_000) {
                 return Err(ApiError::new(
                     413,
                     "result-too-large",
@@ -476,11 +510,11 @@ impl Services {
                 .native_call(
                     request,
                     "session.read_attachment",
-                    object(json!({"target":id}))?,
+                    object(json!({"target":file.id}))?,
                 )
                 .await?;
             body.insert("data".into(), tagged_bytes(data));
-            Some(id.to_owned())
+            Some(file.id)
         } else {
             None
         };
@@ -729,28 +763,27 @@ async fn wait_tasks(
         return Err(fault);
     }
     require_shape("task_wait_request", &args)?;
-    let owned = args
-        .get("handles")
-        .and_then(Value::as_array)
-        .ok_or_else(invalid)?;
+    let TaskWait {
+        handles: owned,
+        timeout,
+        mode,
+    } = serde_json::from_value(args).map_err(|_| invalid())?;
     if let Some(fault) = owned
         .iter()
         .find_map(crate::host::callbacks::tasks::old_handle)
     {
         return Err(fault);
     }
-    let timeout = match args.get("timeout") {
-        None | Some(Value::Null) => WAIT_MAX,
-        Some(value) => seconds(value, "Leave timeout out to wait up to 1800 seconds.")?,
-    };
-    let all = args.get("mode").and_then(Value::as_str) == Some("all");
+    let timeout = timeout.map_or(Ok(WAIT_MAX), |seconds| {
+        Duration::try_from_secs_f64(seconds).map_err(|_| invalid())
+    })?;
     let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
     let rows = owned
         .iter()
         .map(|handle| handles.resolve(handle))
         .collect::<Vec<_>>();
     let mut ids = Vec::with_capacity(rows.len());
-    for (index, (id, handle)) in rows.iter().zip(owned).enumerate() {
+    for (index, (id, handle)) in rows.iter().zip(&owned).enumerate() {
         match id.as_deref() {
             Some(id) => ids.push(id),
             None => return Err(lost_handle(request.gw, sid, handle, index).await),
@@ -772,7 +805,7 @@ async fn wait_tasks(
         .await?
         .ok_or_else(stale)
     };
-    if !all {
+    if mode != WaitMode::All {
         return response_shape(
             "task_wait_reply",
             json!(wait((0..ids.len()).collect()).await?),
@@ -828,16 +861,18 @@ async fn task_operation(
         return Err(fault);
     }
     require_shape("task_operation_request", &body)?;
-    let handle = body.get("handle").ok_or_else(invalid)?;
-    let Some(id) = handles.resolve(handle) else {
-        let turn = ended_turn(request.gw, sid, handle).await;
+    let TaskOperation { handle, operation } =
+        serde_json::from_value(body).map_err(|_| invalid())?;
+    let Some(id) = handles.resolve(&handle) else {
+        let turn = ended_turn(request.gw, sid, &handle).await;
         return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
     };
     let gw = request.gw;
-    let result = if body.get("operation").and_then(Value::as_str) == Some("cancel") {
-        Value::Bool(agents::cancel_task(gw, sid, activation, &id).await?)
-    } else {
-        json!(agents::guest_task(gw, sid, activation, &id, agents::GuestTask::Inspect).await?)
+    let result = match operation {
+        Operation::Cancel => Value::Bool(agents::cancel_task(gw, sid, activation, &id).await?),
+        Operation::Snapshot => {
+            json!(agents::guest_task(gw, sid, activation, &id, agents::GuestTask::Inspect).await?)
+        }
     };
     response_shape("task_operation_reply", result)
 }
