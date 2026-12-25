@@ -163,8 +163,8 @@ pub(crate) fn resolve(
     }
     for (key, value, source) in checked {
         let value = match source {
-            Some(("literal", args)) => scalar(&args["literal"]),
-            Some((source, args)) => {
+            Some(Source::Literal(value)) => Some(value),
+            Some(Source::Port(source, args)) => {
                 Some(port.source(caller, cwd, key, source, args).ok_or_else(|| {
                     refuse(key, &format!("the {source}: source resolved to no value."))
                 })?)
@@ -208,24 +208,36 @@ fn scalar(value: &Value) -> Option<String> {
     }
 }
 
+/// Where the value of a variable comes from.
+enum Source<'a> {
+    Literal(String),
+    /// The host finds the value by the name of the source.
+    Port(&'static str, &'a Map<String, Value>),
+}
+
 fn validate<'a>(
     key: &str,
     args: &'a Map<String, Value>,
     refuse: impl Fn(&str, &str) -> Error,
-) -> Result<(&'static str, &'a Map<String, Value>), Error> {
+) -> Result<Source<'a>, Error> {
     let mut sources = ["env", "dotenv", "keychain", "command", "literal"]
         .into_iter()
         .filter(|s| args.contains_key(*s));
     let source = sources.next().filter(|source| sources.next().is_none() &&
         args.keys().all(|key| key == source || (*source == "keychain" && key == "account")))
         .ok_or_else(|| refuse(key, "a map value must name its source: exactly one of env, dotenv, keychain, command, or literal."))?;
-    let value = &args[source];
+    let value = args.get(source).unwrap_or(&Value::Null);
+    if source == "literal"
+        && let Some(value) = scalar(value)
+    {
+        return Ok(Source::Literal(value));
+    }
     let non_blank = |v: &Value| v.as_str().is_some_and(|v| !v.trim().is_empty());
     let valid = match source {
         "command" => value
             .as_array()
             .is_some_and(|values| !values.is_empty() && values.iter().all(non_blank)),
-        "literal" => scalar(value).is_some(),
+        "literal" => false,
         "keychain" => {
             non_blank(value)
                 && args
@@ -242,5 +254,5 @@ fn validate<'a>(
         };
         return Err(refuse(key, &reason));
     }
-    Ok((source, args))
+    Ok(Source::Port(source, args))
 }
