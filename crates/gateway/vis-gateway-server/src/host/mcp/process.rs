@@ -21,6 +21,8 @@ use vis_guest::native::WorkerProcess;
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
 
+use crate::host::runtime::WorkerAuthority;
+
 pub(super) struct Jail {
     pub home: PathBuf,
     pub root: Option<PathBuf>,
@@ -39,8 +41,12 @@ struct Pipe {
     input: Sender,
     output: Receiver,
     _child: Box<dyn WorkerProcess>,
-    _scratch: Option<Scratch>,
+    _scratch: Option<Held>,
 }
+
+/// The scratch folder of a jailed server. The authority removes the folder when it drops,
+/// so both must live as long as the process.
+type Held = (Scratch, WorkerAuthority);
 
 fn failed() -> ApiError {
     fault(400, "mcp/stdio-closed", "Cannot use the MCP stdio pipe.")
@@ -109,7 +115,7 @@ fn spawn(
     root: Option<PathBuf>,
     policy: Option<&Sandboxes>,
     spec: &McpStdio,
-) -> io::Result<(Option<Scratch>, ProcessPipe)> {
+) -> io::Result<(Option<Held>, ProcessPipe)> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
     let resources = super::super::runtime::gateway_resources()?;
     let name = Path::new(&spec.command);
@@ -169,7 +175,15 @@ fn spawn(
     {
         return Err(bad());
     }
-    let command = command(executable, cwd, &scratch.0, &scratch.0, None, spec);
+    let mut command = command(executable, cwd, &scratch.0, &scratch.0, None, spec);
+    if authority.policy().enabled {
+        // Some programs read these names and fall back to the closed /tmp.
+        for name in ["TMP", "TEMP"] {
+            if !spec.env.iter().flatten().any(|(key, _)| key == name) {
+                command.env(name, &scratch.0);
+            }
+        }
+    }
     let launcher = Launcher::new(
         jail,
         |_: &vis_guest::native::LaunchPurpose| {
@@ -179,7 +193,7 @@ fn spawn(
         scratch.0.clone(),
     );
     let process = launcher.spawn_pipe(command, &profile)?;
-    Ok((Some(scratch), process))
+    Ok((Some((scratch, authority)), process))
 }
 
 fn command(
@@ -219,6 +233,75 @@ mod tests {
     };
     use vis_gateway_core::ports::Random;
 
+    /// Production code, not a model. A jailed MCP server shares no `/tmp` file with
+    /// another server or the host. Without a session jail it does not start. Keep it:
+    /// it is evidence for USER-23.
+    #[test]
+    #[ignore = "needs VIS_GATEWAY_RESOURCES with the pinned native jail"]
+    fn two_jailed_servers_do_not_share_temp_files() {
+        // Not under /tmp: gateway state there closes /tmp and hides the shared folder.
+        let base = env::current_exe().unwrap().parent().unwrap().to_owned();
+        let parent = Scratch(base.join(crate::server::NativeRandom.uuid().unwrap()));
+        let state = parent.0.join("state");
+        fs::create_dir_all(&state).unwrap();
+        let on = vis_contract::config::Sandbox::read(&serde_json::json!({"jail":{"enabled":true}}))
+            .unwrap();
+        let enabled = Sandboxes {
+            session: on.clone(),
+            host: on,
+        };
+        let name = format!("vis-two-servers-{}", process::id());
+        let host = Path::new("/tmp").join(format!("{name}-host"));
+        fs::write(&host, "host").unwrap();
+        let run = |script: String| {
+            let spec = McpStdio {
+                command: "/bin/sh".into(),
+                args: Some(vec!["-c".into(), script]),
+                ..McpStdio::default()
+            };
+            let (scratch, mut pipe) = spawn(&state, None, Some(&enabled), &spec).unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            let (mut buf, mut line) = ([0; 64], Vec::new());
+            while !line.ends_with(b"\n") {
+                assert!(Instant::now() < end, "MCP child did not report its result");
+                match pipe.stdout.read(&mut buf) {
+                    Ok(0) => panic!("MCP child closed its output"),
+                    Ok(n) => line.extend(&buf[..n]),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            (scratch, pipe, String::from_utf8(line).unwrap())
+        };
+        // Control: the server writes its own temp folder. It stays alive for the second one.
+        let first = run(format!(
+            "printf own > \"$TMPDIR/own\" && echo ok; printf first > /tmp/{name}; exec /bin/sleep 60"
+        ));
+        assert_eq!(first.2.trim(), "ok");
+        thread::sleep(Duration::from_millis(200));
+        let own = first.0.as_ref().unwrap().0.0.join("own");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "own");
+        let second = run(format!(
+            "for f in /tmp/{name} /tmp/{name}-host '{}'; do test -n \"$(cat \"$f\" 2>/dev/null)\" && printf '%s ' \"$f\"; done; echo end; exec /bin/sleep 60",
+            own.display()
+        ));
+        let leaked = Path::new("/tmp").join(&name).exists();
+        let _ = fs::remove_file(Path::new("/tmp").join(&name));
+        fs::remove_file(&host).unwrap();
+        assert_eq!(second.2.trim(), "end", "the second server read these files");
+        assert!(!leaked, "the first server wrote to the shared /tmp");
+
+        // Without a session jail there is no profile. The server must not start open.
+        let spec = McpStdio {
+            command: "/bin/sh".into(),
+            args: Some(vec!["-c".into(), "echo open".into()]),
+            ..McpStdio::default()
+        };
+        assert!(spawn(&state, None, Some(&Sandboxes::default()), &spec).is_err());
+    }
+
     #[test]
     #[ignore = "needs VIS_GATEWAY_RESOURCES with the pinned native jail"]
     fn stdio_owns_the_group_in_both_policy_modes() {
@@ -234,7 +317,13 @@ mod tests {
             args: Some(args.map(str::to_owned).into()),
             ..McpStdio::default()
         };
-        for (policy, output) in [(None, "yes"), (Some(&Sandboxes::default()), "no")] {
+        let on = vis_contract::config::Sandbox::read(&serde_json::json!({"jail":{"enabled":true}}))
+            .unwrap();
+        let enabled = Sandboxes {
+            session: on.clone(),
+            host: on,
+        };
+        for (policy, output) in [(None, "yes"), (Some(&enabled), "no")] {
             let (scratch, mut pipe) = spawn(&state, None, policy, &spec).unwrap();
             let pid = pipe.child.id();
             let end = Instant::now() + Duration::from_secs(5);

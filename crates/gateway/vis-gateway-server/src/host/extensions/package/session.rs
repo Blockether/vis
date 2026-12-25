@@ -557,7 +557,7 @@ fn select_runtime(
                 rebuild::want(home, user, id, &base);
             }
             legacy::check_receipt(&receipt, &catalog, directory, &name, id)?;
-            let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
+            let (id, path) = crate::host::runtime::scratch::create_jailed("vis-ext-")?;
             let scratch = Scratch(path);
             let frozen = scratch.0.join("snapshot");
             // The session root can change before the worker starts. Admit only the copy it reads.

@@ -121,8 +121,8 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
     if profile.program {
         grant(&mut grants, Path::new("/dev/shm"), WRITE)?;
     }
+    // No /dev/shm for a shell: Landlock cannot make it private, so sessions would share it.
     if profile.landlock_shell {
-        grant(&mut grants, Path::new("/dev/shm"), WRITE)?;
         for path in [home.join(".local/bin"), home.join(".cargo/bin")] {
             // Do not turn a symlink out of the bin directory into a new grant.
             if path.canonicalize().is_ok_and(|resolved| resolved == path) {
@@ -312,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn only_shells_get_shared_memory_and_home_executables() {
+    fn shells_get_home_executables_but_no_shared_memory() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().canonicalize().unwrap();
         let bin = home.join(".local/bin");
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(grants.get(&bin), Some(&EXECUTE));
         if let Ok(shm) = Path::new("/dev/shm").canonicalize() {
             assert!(!strict.contains_key(&shm));
-            assert_eq!(grants.get(&shm), Some(&WRITE));
+            assert!(!grants.contains_key(&shm));
         }
         assert!(!grants.contains_key(Path::new("/proc")));
     }

@@ -5,9 +5,8 @@
 //! stop. Nothing here is a model. Do not remove these tests as dead code:
 //! they are the evidence for the confinement matrix. A skipped backend is not a pass.
 //!
-//! Known exception: with user namespaces the jail grants the shared `/tmp` of the host
-//! for writing, unless the profile has an `exec_root` or is for a host program. This
-//! includes ordinary commands, installed package workers and MCP processes.
+//! No profile gets the shared `/tmp` of the host by default (USER-23). With user namespaces
+//! `/tmp` is a link to the temp folder of the session. Seatbelt and Landlock close it.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::{
@@ -308,7 +307,12 @@ fn git_runs_in_the_jail_through_the_xcode_shims() {
         .env("HOME", root)
         .env("TMPDIR", &scratch)
         .current_dir(&work)
-        .args(["-c", "git --version && git init -q && git status --short"]);
+        .args([
+            "-c",
+            // The tools must work without the shared `xcrun` cache of the user.
+            "git --version && git init -q && git status --short && \
+             printf 'int main(void) { return 0; }' > main.c && clang main.c -o main && ./main",
+        ]);
     let mut child = launcher
         .spawn(
             command,
@@ -658,8 +662,7 @@ fn linux_jail_enforces_path_masks_and_network() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_jail_confines_every_process_and_never_falls_back() {
-    // Not under /tmp: the namespace jail grants the shared /tmp to this profile.
-    // See the exception at the top of this file. Landlock does not grant it.
+    // Not under /tmp: a mounted path there leaves the namespace jail without its /tmp link.
     let temp = Temp(
         PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .canonicalize()
@@ -1003,5 +1006,224 @@ esac
             .unwrap_err()
             .kind(),
         io::ErrorKind::TimedOut
+    );
+}
+
+/// Run one shell command of a session. Its work folder is also its temp folder.
+/// Return what the command printed.
+fn session_shell(jail: &Jail, work: &Path, script: &str) -> String {
+    // Landlock gives the shell of a session more than other commands.
+    let profile = Profile {
+        read_write: vec![work.into()],
+        landlock_shell: true,
+        ..Profile::default()
+    };
+    let launcher = Launcher::new(
+        jail.clone(),
+        move |_: &LaunchPurpose| Ok(profile.clone()),
+        work.into(),
+        work.into(),
+    );
+    let mut command = Command::new("/bin/bash");
+    command
+        .current_dir(work)
+        .env("TMPDIR", work)
+        .args(["-c", script]);
+    let (out, log) = (work.join("stdout"), work.join("stderr"));
+    let stdio = LaunchStdio {
+        stdout: Some(fs::File::create(&out).unwrap()),
+        stderr: Some(fs::File::create(&log).unwrap().into()),
+    };
+    let mut child = launcher
+        .spawn(command, LaunchPurpose::Version, stdio)
+        .unwrap();
+    let status = child.wait().unwrap();
+    let error = fs::read_to_string(log).unwrap();
+    assert!(status.success(), "{status}: {error}");
+    fs::read_to_string(out).unwrap()
+}
+
+/// List what a session can do with a file of someone else in a shared folder.
+/// `owner_reads` returns the file as its owner sees it.
+fn crossings(
+    jail: &Jail,
+    other: &Path,
+    file: &str,
+    owner_reads: impl Fn() -> String,
+) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let (dir, name) = file.rsplit_once('/').unwrap();
+    let seen = session_shell(
+        jail,
+        other,
+        &format!("ls -a '{dir}' 2>/dev/null | grep -Fx '{name}'; cat '{file}' 2>/dev/null; true"),
+    );
+    if seen.contains(name) {
+        found.push("list");
+    }
+    if seen.contains("canary") {
+        found.push("read");
+    }
+    session_shell(
+        jail,
+        other,
+        &format!("(printf changed > '{file}') 2>/dev/null; true"),
+    );
+    if owner_reads() != "canary" {
+        found.push("change");
+    }
+    session_shell(jail, other, &format!("rm -f '{file}' 2>/dev/null; true"));
+    if owner_reads().is_empty() {
+        found.push("delete");
+    }
+    found
+}
+
+/// Two sessions with their own work folders, outside `/tmp`.
+fn two_sessions() -> (Temp, [PathBuf; 2]) {
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .canonicalize()
+        .unwrap();
+    // Tests run in parallel in one process, so each call needs its own folder.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let count = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = Temp(base.join(format!("vis-two-sessions-{}-{count}", std::process::id())));
+    let works = ["a", "b"].map(|name| temp.0.join(name));
+    for work in &works {
+        fs::create_dir_all(work).unwrap();
+    }
+    (temp, works)
+}
+
+/// `/tmp` does not connect two sessions, or a session and the host.
+fn check_tmp_between_sessions(jail: &Jail, works: &[PathBuf; 2]) {
+    let mut report = Vec::new();
+    for (owner, other) in [(&works[0], &works[1]), (&works[1], &works[0])] {
+        let label = owner.file_name().unwrap().to_str().unwrap();
+        let file = format!("/tmp/vis-two-sessions-{}-{label}", std::process::id());
+        let read = || session_shell(jail, owner, &format!("cat '{file}' 2>/dev/null; true"));
+        // Control: the temp folder of the session works.
+        let own = session_shell(
+            jail,
+            owner,
+            "printf own > \"$TMPDIR/own\" && cat \"$TMPDIR/own\"",
+        );
+        assert_eq!(own, "own");
+
+        session_shell(
+            jail,
+            owner,
+            &format!("(printf canary > '{file}') 2>/dev/null; true"),
+        );
+        if read() == "canary" {
+            eprintln!("session {label}: /tmp is writable");
+            let found = crossings(jail, other, &file, read);
+            report.extend(found.iter().map(|act| format!("session {label}: {act}")));
+        } else {
+            eprintln!("session {label}: /tmp is not writable");
+        }
+        let _ = fs::remove_file(&file);
+
+        // The host owns this file. The control shows that the host can use it.
+        let host = format!("{file}-host");
+        fs::write(&host, "canary").unwrap();
+        let read = || fs::read_to_string(&host).unwrap_or_default();
+        assert_eq!(read(), "canary");
+        let found = crossings(jail, other, &host, read);
+        report.extend(found.iter().map(|act| format!("host file: {act}")));
+        let _ = fs::remove_file(&host);
+    }
+    assert!(report.is_empty(), "/tmp is shared: {}", report.join(", "));
+}
+
+/// Production code on the real jail, not a model. Keep it: it is evidence that
+/// two sessions do not share `/tmp` (USER-23).
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "needs the pinned macOS jail release resources"
+)]
+fn two_sessions_do_not_share_tmp() {
+    let (_temp, works) = two_sessions();
+    #[cfg(target_os = "macos")]
+    let jail = mac_jail(&works[0]);
+    #[cfg(target_os = "linux")]
+    let Some(jail) = linux_jail(&works[0]) else {
+        return;
+    };
+    check_tmp_between_sessions(&jail, &works);
+}
+
+/// Production code on the real jail, not a model. Keep it: it is evidence that
+/// two sessions do not share memory files in `/dev/shm` (USER-23).
+#[cfg(target_os = "linux")]
+#[test]
+fn two_sessions_do_not_share_memory_files() {
+    let (_temp, works) = two_sessions();
+    let Some(jail) = linux_jail(&works[0]) else {
+        return;
+    };
+    let lock =
+        "python3 -c 'import multiprocessing as m; m.Lock(); print(\"works\")' 2>&1 | tail -1";
+    eprintln!(
+        "python lock: {}",
+        session_shell(&jail, &works[0], lock).trim()
+    );
+    let file = format!("/dev/shm/vis-two-sessions-{}", std::process::id());
+    fs::write(&file, "canary").unwrap();
+    let read = || fs::read_to_string(&file).unwrap_or_default();
+    let mut report = crossings(&jail, &works[1], &file, read);
+    let _ = fs::remove_file(&file);
+    session_shell(
+        &jail,
+        &works[0],
+        &format!("(printf canary > '{file}') 2>/dev/null; true"),
+    );
+    if read() == "canary" {
+        report.push("a session writes the shared folder");
+    }
+    let _ = fs::remove_file(&file);
+    assert!(
+        report.is_empty(),
+        "/dev/shm is shared: {}",
+        report.join(", ")
+    );
+}
+
+/// Production code on the real jail, not a model. No session may use the `xcrun`
+/// cache in the temp folder of the user. Keep it: evidence for USER-23.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources"]
+fn two_sessions_do_not_share_the_xcrun_cache() {
+    let (_temp, works) = two_sessions();
+    let jail = mac_jail(&works[0]);
+    let output = Command::new("/usr/bin/getconf")
+        .arg("DARWIN_USER_TEMP_DIR")
+        .output()
+        .unwrap();
+    let dir = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+        .canonicalize()
+        .unwrap();
+    // A name of its own: do not touch the real cache of the user.
+    let file = dir.join(format!("xcrun_db-vis-test-{}", std::process::id()));
+    let name = file.to_str().unwrap();
+    session_shell(
+        &jail,
+        &works[0],
+        &format!("(printf canary > '{name}') 2>/dev/null; true"),
+    );
+    let read = || fs::read_to_string(&file).unwrap_or_default();
+    let found = if read() == "canary" {
+        crossings(&jail, &works[1], name, read)
+    } else {
+        eprintln!("the xcrun cache is not writable");
+        Vec::new()
+    };
+    let _ = fs::remove_file(&file);
+    assert!(
+        found.is_empty(),
+        "the xcrun cache is shared: {}",
+        found.join(", ")
     );
 }

@@ -109,7 +109,7 @@ mod native {
     use super::*;
     use crate::host::{
         files,
-        runtime::{ShellEnv, ToolClock, turn_scratch},
+        runtime::{ShellEnv, ToolClock, jailed_scratch},
     };
     use crate::server::NativeRandom;
     use serde::Deserialize;
@@ -644,7 +644,8 @@ mod native {
             entry
         } else {
             let resources = host.resources.as_deref().ok_or_else(unavailable)?;
-            let (namespace, scratch) = turn_scratch().map_err(|_| unavailable())?;
+            // The policy can turn the jail on later, so keep this folder out of /tmp.
+            let (namespace, scratch) = jailed_scratch().map_err(|_| unavailable())?;
             #[cfg(unix)]
             let jail = Jail::load(resources, &scratch).map_err(|_| unavailable())?;
             grant.scope.namespace = namespace;
@@ -779,7 +780,7 @@ mod native {
     #[tokio::test]
     async fn two_calls_that_open_one_shell_use_the_same_one() {
         let roots: Vec<_> = (0..2)
-            .map(|_| turn_scratch().unwrap().1.canonicalize().unwrap())
+            .map(|_| jailed_scratch().unwrap().1.canonicalize().unwrap())
             .collect();
         let (first, other) = (roots[0].as_path(), roots[1].as_path());
         let shells = Shells::default();
@@ -820,7 +821,7 @@ mod native {
     async fn a_waiting_read_does_not_hold_another_call() {
         struct Silent;
         impl ShellHost for Silent {}
-        let (_, root) = turn_scratch().unwrap();
+        let (_, root) = jailed_scratch().unwrap();
         let root = root.canonicalize().unwrap();
         let entry = test_entry(&root, Instant::now());
         let start = |id: &str, command: &str| {
@@ -858,7 +859,7 @@ mod native {
     #[cfg(all(test, unix))]
     #[tokio::test]
     async fn sweep_releases_only_unused_actors_without_live_processes() {
-        let (_, root) = turn_scratch().unwrap();
+        let (_, root) = jailed_scratch().unwrap();
         let root = root.canonicalize().unwrap();
         let now = Instant::now();
         let entry = test_entry(&root, now);

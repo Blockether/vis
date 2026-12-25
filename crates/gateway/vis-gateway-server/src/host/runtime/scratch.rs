@@ -15,14 +15,32 @@ use crate::server::{Canonical, NativeRandom};
 /// The scratch families that this sweep owns.
 const FAMILIES: [&str; 2] = ["vis-turn-", "vis-ext-"];
 
+/// Where jailed sessions keep their scratch when the temporary directory is `/tmp`.
+#[cfg(target_os = "linux")]
+const OUTSIDE_TMP: &str = "/var/tmp";
+
 /// Make `<temp>/<family>p<pid>-<id>` with owner-only access. Returns the ID and the path.
 pub(crate) fn create(family: &str) -> io::Result<(String, PathBuf)> {
+    create_in(&env::temp_dir(), family)
+}
+
+/// Make the scratch of a jailed session. The Linux namespace jail shows it as `/tmp`
+/// through a link, so it must not lie in `/tmp` itself.
+pub(crate) fn create_jailed(family: &str) -> io::Result<(String, PathBuf)> {
+    #[cfg(target_os = "linux")]
+    if env::temp_dir().canonicalize()?.starts_with("/tmp") {
+        return create_in(Path::new(OUTSIDE_TMP), family);
+    }
+    create(family)
+}
+
+fn create_in(temp: &Path, family: &str) -> io::Result<(String, PathBuf)> {
     let id = NativeRandom
         .uuid()
         .ok_or_else(|| io::Error::other("Cannot generate a worker directory ID."))?;
     let name = format!("{family}p{}-{id}", std::process::id());
     // A plain drive path on Windows: snapshot checks compare it with `canonical`.
-    let path = env::temp_dir().canonical()?.join(name);
+    let path = temp.canonical()?.join(name);
     let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
@@ -110,6 +128,8 @@ pub(crate) fn sweep_at_startup() {
             if let Ok(temp) = env::temp_dir().canonicalize() {
                 sweep(&temp, running);
             }
+            #[cfg(target_os = "linux")]
+            sweep(Path::new(OUTSIDE_TMP), running);
         });
     // Without a thread, the next start sweeps.
     drop(started);

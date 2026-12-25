@@ -28,6 +28,10 @@ pub(super) struct Jail {
     pub sandboxes: Sandboxes,
 }
 
+/// The scratch folder of a jailed server. The authority removes the folder when it drops,
+/// so both must live as long as the process.
+type Held = (Scratch, crate::host::runtime::WorkerAuthority);
+
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -60,7 +64,7 @@ struct Pipe {
     input: mpsc::UnboundedSender<Vec<u8>>,
     output: mpsc::Receiver<Vec<u8>>,
     _child: Owned,
-    _scratch: Option<Scratch>,
+    _scratch: Option<Held>,
 }
 
 fn failed() -> ApiError {
@@ -120,11 +124,12 @@ fn bridge(
     Ok((input, output))
 }
 
+// Fields drop in order: the process ends before its folder goes away.
 struct Started {
-    scratch: Option<Scratch>,
     stdin: Box<dyn Write + Send>,
     stdout: Box<dyn Read + Send>,
     child: Owned,
+    scratch: Option<Held>,
 }
 
 impl stdio::Jail for Jail {
@@ -298,7 +303,7 @@ fn spawn(
     let jail = vis_tools::native::Jail::load(&resources, &scratch.0)?;
     let pipe = vis_tools::native::spawn_pipe(&jail, command, &profile)?;
     Ok(Started {
-        scratch: Some(scratch),
+        scratch: Some((scratch, authority)),
         stdin: pipe.stdin,
         stdout: pipe.stdout,
         child: Owned::Jailed(pipe.child),

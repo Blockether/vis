@@ -2362,6 +2362,7 @@ impl LazyWorker {
             .await
             .map_err(io::Error::other)??;
         let authority = Arc::new(authority);
+        let session_temp = session_temp(&authority.policy, &scratch);
         // One descriptor channel per session: the guest sends `pass_fds`,
         // and the jailed or the host shell maps them into the child.
         #[cfg(unix)]
@@ -2528,6 +2529,8 @@ impl LazyWorker {
                 description: None,
             }];
             rows.extend(named_roots.0);
+            // Without a project the scratch directory is the project row already.
+            rows.extend(session_temp.filter(|temp| rows.iter().all(|row| row.path != temp.path)));
             add_worker_roots(&mut rows, worker_temp(&self.home, &policy), named_roots.1);
             rows
         } else {
@@ -2577,7 +2580,13 @@ pub(super) fn prepare(
     sandboxes: &Sandboxes,
 ) -> io::Result<Prepared> {
     let (state, home) = host_roots(state)?;
-    let (namespace, scratch) = turn_scratch()?;
+    let settings_root = root_dir.as_deref().unwrap_or(&state);
+    let (namespace, scratch) =
+        if policy_settings::policy(&sandboxes.session, settings_root, &home, &state)?.enabled {
+            jailed_scratch()?
+        } else {
+            turn_scratch()?
+        };
     let cleanup = ScratchDir(scratch.clone());
     let root_dir = root_dir.map_or_else(|| Ok(scratch.clone()), canonicalize)?;
     let policy = filesystem_policy(&state, &home, &root_dir, sandboxes)?;
@@ -2608,6 +2617,12 @@ fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
     Ok((Namespace(id), scratch))
 }
 
+/// The scratch of a session that has a jail now or can get one later.
+fn jailed_scratch() -> io::Result<(Namespace, PathBuf)> {
+    let (id, scratch) = scratch::create_jailed("vis-turn-")?;
+    Ok((Namespace(id), scratch))
+}
+
 /// Whether `path` lies in `dir`, comparing real paths (/tmp is /private/tmp on macOS).
 #[cfg(unix)]
 fn under(path: &Path, dir: &Path) -> bool {
@@ -2620,7 +2635,8 @@ fn worker_temp(_state: &Path, policy: &Policy) -> Vec<(PathBuf, RootMode)> {
     #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds /tmp"))]
     let mut paths: Vec<PathBuf> = Vec::new();
     #[cfg(unix)]
-    if let Ok(tmp) = canonicalize("/tmp")
+    if !policy.enabled
+        && let Ok(tmp) = canonicalize("/tmp")
         && !under(_state, &tmp)
     {
         paths.push(tmp);
@@ -2650,6 +2666,18 @@ fn worker_temp(_state: &Path, policy: &Policy) -> Vec<(PathBuf, RootMode)> {
             (path, mode)
         })
         .collect()
+}
+
+/// The private temp directory of a jailed session. The shared /tmp is closed there, so
+/// the agent must learn this path.
+fn session_temp(policy: &Policy, scratch: &Path) -> Option<Root> {
+    policy.enabled.then(|| Root {
+        name: "session_tmp".into(),
+        source: RootSource::Session,
+        path: scratch.to_owned(),
+        mode: Some(RootMode::ReadWrite),
+        description: Some("Private temporary files of this session. Use it, not /tmp.".into()),
+    })
 }
 
 fn add_worker_roots(rows: &mut Vec<Root>, temp: Vec<(PathBuf, RootMode)>, caches: Vec<Value>) {
@@ -2727,7 +2755,11 @@ fn worker_access(policy: &Policy) -> WorkerAccess {
 
 /// Search preferences do not change the worker's file grants.
 fn named_roots(config: &Sandbox, scope: &Scope, policy: &Policy) -> io::Result<Vec<Root>> {
-    let mut names = vec!["project".to_owned(), "system_tmp".to_owned()];
+    let mut names = vec![
+        "project".to_owned(),
+        "system_tmp".to_owned(),
+        "session_tmp".to_owned(),
+    ];
     let mut rows = Vec::new();
     // With the jail off, each declared root applies, not only the allowed roots.
     for declared in
@@ -2800,9 +2832,11 @@ pub(super) fn filesystem_policy(
     if policy.enabled {
         policy.read_only.extend(state_reads(state));
     }
-    // Scratch files go to /tmp. Keep it closed when gateway state lives in it.
+    // Without a jail, scratch files go to the shared /tmp. Keep it closed when gateway
+    // state lives in it. A jailed session has its own temp folder (USER-23).
     #[cfg(unix)]
-    if let Ok(tmp) = canonicalize("/tmp")
+    if !policy.enabled
+        && let Ok(tmp) = canonicalize("/tmp")
         && !under(state, &tmp)
         && !policy.read_write.contains(&tmp)
     {
@@ -3576,6 +3610,28 @@ mod named_roots_tests {
     }
 
     #[test]
+    fn a_jailed_session_names_its_private_temp_and_not_the_shared_one() {
+        let scratch = Path::new("/var/tmp/vis-turn-test");
+        assert!(session_temp(&Policy::default(), scratch).is_none());
+        let jailed = Policy {
+            enabled: true,
+            ..Policy::default()
+        };
+        let mut rows = Vec::from_iter(session_temp(&jailed, scratch));
+        let shared = worker_temp(Path::new("/home/test/.vis"), &jailed);
+        add_worker_roots(&mut rows, shared, vec![]);
+        let wire = SessionContext::live("s", None, None, WorkerAccess::default(), rows)
+            .unwrap()
+            .runtime();
+        assert_eq!(
+            wire["filesystem"]["session_tmp"]["path"],
+            "/var/tmp/vis-turn-test"
+        );
+        assert_eq!(wire["access"]["filesystem"]["session_tmp"], "read-write");
+        assert!(wire["filesystem"].get("system_tmp").is_none());
+    }
+
+    #[test]
     fn declared_ids_survive_search_settings_and_policy_narrowing() {
         let dir = env::temp_dir()
             .canonicalize()
@@ -3631,7 +3687,12 @@ mod named_roots_tests {
                 "lib":"read-write","ref":"read-only","npm":"read-write","hidden":"read-write"
             })
         );
-        for id in ["project", "system_tmp", "cache_0123456789abcdef"] {
+        for id in [
+            "project",
+            "system_tmp",
+            "session_tmp",
+            "cache_0123456789abcdef",
+        ] {
             let reserved = json!({"filesystem":{"roots":[{"id":id,"path":"~/npm"}]},
                 "jail":{"filesystem":{"allow":[id]}}});
             let reserved = Sandbox::read(&reserved).unwrap();

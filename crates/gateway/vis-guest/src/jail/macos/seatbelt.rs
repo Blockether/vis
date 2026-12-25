@@ -129,10 +129,6 @@ pub(crate) fn compile(
         quote(owner.to_str().map_err(io::Error::other)?)?
     ));
     sb.push_str(r#"(allow file-ioctl (literal "/dev/tty")(regex #"^/dev/ttys[0-9]+$"))"#);
-    // xcrun keeps its lookup cache in the per-user temp folder, not in TMPDIR.
-    sb.push_str(
-        r#"(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))"#,
-    );
     if profile.program {
         program(&mut sb, profile.display, owner)?;
     }

@@ -61,7 +61,7 @@ fn snapshot(
         layer,
         directory,
     } = *source;
-    let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
+    let (id, path) = crate::host::runtime::scratch::create_jailed("vis-ext-")?;
     let scratch = Scratch(path);
     let frozen = scratch.0.join("snapshot");
     real_dir(root)?;

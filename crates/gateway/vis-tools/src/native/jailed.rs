@@ -202,13 +202,23 @@ impl crate::native::Launcher for JailedShell {
             // Check the request but use the existing bounded profile.
             authority.path(caller, Access::Write, path)?;
         }
-        let env = shell::resolve(
+        let mut env = shell::resolve(
             self.environment.as_ref(),
             caller,
             Path::new(&cwd.path),
             request,
             self.scope.scratch.as_deref(),
         )?;
+        // Some programs read these names and fall back to the closed /tmp.
+        if request.environment != crate::ShellEnvironment::Replace
+            && let Some(scratch) = self.scope.scratch.as_deref().and_then(Path::to_str)
+        {
+            for name in ["TMP", "TEMP"] {
+                if !request.env.iter().any(|(key, _)| key.trim() == name) {
+                    env.insert(name.into(), scratch.into());
+                }
+            }
+        }
         let command = shell::command(request, Path::new(&cwd.path), env)?;
         let (home, temp) = (&self.scope.home, &self.temp);
         let (child, input) = if request.tty {

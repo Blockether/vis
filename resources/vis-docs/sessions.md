@@ -139,7 +139,7 @@ Vis gives each session a scratch directory under its state directory.
 
 | Where | Scratch path |
 |---|---|
-| Bash and sandbox Python | `TMPDIR` and `VIS_SESSION_TMPDIR` |
+| Bash and sandbox Python | `TMPDIR` and `VIS_SESSION_TMPDIR`. With the [jail](jail.md#filesystem-access) on, Bash also gets `TMP` and `TEMP`. |
 | Extension processes | `context.call_env()`. Pass the path as an option if the program ignores `TMPDIR`. |
 
 Move files you want to keep into the project. Run `git worktree remove` on a temporary worktree before cleanup to remove its Git record.

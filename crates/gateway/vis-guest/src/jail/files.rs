@@ -96,6 +96,12 @@ impl FileDoor<'_> {
         access: Access,
     ) -> Result<Resolved, Error> {
         let requested = self.scope.root.join(expand_home(requested, self.home));
+        #[cfg(target_os = "linux")]
+        let requested = if super::userns::proxy_available() {
+            private_tmp(&authority.policy(), self.scope, &requested).unwrap_or(requested)
+        } else {
+            requested
+        };
         let (target, identity) = named_target(&requested)?;
         self.authorize(authority, &target, access, identity)?;
         Ok(Resolved { requested, target })
@@ -114,7 +120,13 @@ impl FileDoor<'_> {
         if let Some(reason) = refusal {
             return Err(Error::Permission {
                 path: target.to_owned(),
-                reason: reason.to_string(),
+                reason: match self.scope.scratch {
+                    Some(scratch) if policy.enabled && in_system_tmp(target) => format!(
+                        "{reason}. The shared /tmp is closed in the sandbox. Use {} for temporary files",
+                        scratch.display()
+                    ),
+                    _ => reason.to_string(),
+                },
             });
         }
         authority
@@ -356,6 +368,38 @@ fn directory(path: &Path) -> io::Result<File> {
     Ok(dir)
 }
 
+/// Whether the path lies in the temp folder that all users of the host share.
+fn in_system_tmp(path: &Path) -> bool {
+    cfg!(unix) && (path.starts_with("/tmp") || path.starts_with("/private/tmp"))
+}
+
+/// The file that a jailed process sees at this /tmp path. The namespace jail links
+/// /tmp to the temp folder of the session, and this process runs outside that jail.
+/// Keep the condition the same as for the link in `linux::compile`.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn private_tmp(policy: &Policy, scope: Scope<'_>, requested: &Path) -> Option<PathBuf> {
+    let tmp = Path::new("/tmp");
+    let scratch = scope.scratch?;
+    let rest = requested.strip_prefix(tmp).ok()?;
+    let has_link = policy.enabled
+        && !policy
+            .read_write
+            .iter()
+            .chain(&policy.read_only)
+            .chain(&policy.process_read)
+            .map(PathBuf::as_path)
+            .chain([scope.root, scratch])
+            .chain(
+                [&policy.deny_write, &policy.deny_read, &policy.deny_exec]
+                    .into_iter()
+                    .flatten()
+                    .map(vis_policy::Rule::root),
+            )
+            .any(|path| path.starts_with(tmp));
+    let is_plain = !rest.components().any(|part| part == Component::ParentDir);
+    (has_link && is_plain).then(|| scratch.join(rest))
+}
+
 fn named_target(requested: &Path) -> io::Result<(PathBuf, Option<Identity>)> {
     #[cfg(target_os = "macos")]
     if let Some(identity) = canonical_identity(requested) {
@@ -563,4 +607,46 @@ fn canonical_identity_only_accepts_exact_regular_files_and_directories() {
     let after = Identity::from(&file.metadata().unwrap());
     assert_ne!(before, after);
     assert_eq!(named_target(&file).unwrap().1, Some(after));
+}
+
+#[cfg(all(test, unix))]
+mod tmp_tests {
+    use super::*;
+
+    #[test]
+    fn a_jailed_tmp_path_names_the_file_of_the_session() {
+        let scope = Scope {
+            root: Path::new("/work"),
+            scratch: Some(Path::new("/var/tmp/own")),
+        };
+        let policy = Policy {
+            enabled: true,
+            ..Policy::default()
+        };
+        let see = |policy: &Policy, path: &str| private_tmp(policy, scope, Path::new(path));
+        assert_eq!(
+            see(&policy, "/tmp/x.patch"),
+            Some("/var/tmp/own/x.patch".into())
+        );
+        // A deny rule in /tmp needs the real directory, so there is no link.
+        let denied = Policy {
+            deny_write: vec![vis_policy::Rule::literal("/tmp/state".into()).unwrap()],
+            ..policy.clone()
+        };
+        assert_eq!(see(&denied, "/tmp/x.patch"), None);
+        for other in ["/tmpx/a", "/work/a", "/tmp/../etc/passwd"] {
+            assert_eq!(see(&policy, other), None, "{other}");
+        }
+        // Without a jail, or with a grant inside the host /tmp, there is no link.
+        let open = Policy {
+            enabled: false,
+            ..Policy::default()
+        };
+        assert_eq!(see(&open, "/tmp/x"), None);
+        let granted = Policy {
+            read_only: vec!["/tmp/project".into()],
+            ..policy
+        };
+        assert_eq!(see(&granted, "/tmp/x"), None);
+    }
 }

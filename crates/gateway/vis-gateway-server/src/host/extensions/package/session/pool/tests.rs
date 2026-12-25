@@ -1,6 +1,11 @@
 use super::super::*;
 use vis_guest::native::discover_installed;
 
+/// A file name that no other test run uses.
+fn mark(home: &Path) -> String {
+    format!("vis-mark-{}", home.file_name().unwrap().to_str().unwrap())
+}
+
 fn snapshot(
     home: &Path,
     name: &str,
@@ -28,7 +33,25 @@ async def proof():
         os.environ["TMPDIR"],
         os.environ.get("VIS_EXTENSION_EXECUTABLES"),
     ]
-"#,
+
+async def temp():
+    own = Path(os.environ["TMPDIR"])
+    (own / "MARK").write_text(own.name)
+    seen = []
+    for path in ["/tmp/MARK", "HOME/alpha/MARK", "HOME/beta/MARK"]:
+        try:
+            seen.append(Path(path).read_text())
+        except OSError:
+            seen.append(None)
+    try:
+        Path("/tmp/MARK").write_text(own.name)
+        seen.append(True)
+    except OSError:
+        seen.append(False)
+    return seen
+"#
+        .replace("MARK", &mark(home))
+        .replace("HOME", home.to_str().unwrap()),
     )
     .unwrap();
     Snapshot {
@@ -41,6 +64,7 @@ async def proof():
             "implementations":{(runtime):"proof.py"},
             "tools":[
                 {"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}},
+                {"id":"temp","doc":"Try temp files.","parameters":[],"result":{"type":"array"}},
                 {"id":"crash","doc":"Crash this worker once.","parameters":[],"result":{"type":"null"}}
             ]}),
         ),
@@ -108,6 +132,102 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
         crate::server::stop_detached().await;
     }
     .await;
+}
+
+/// Production code: real extension workers in the real jail, not a model.
+/// Keep it: evidence for private temp files (USER-23).
+#[tokio::test]
+#[ignore = "needs a staged native runtime and jail resources"]
+async fn two_jailed_extensions_do_not_share_temp_files() {
+    let staged = env::var_os("VIS_UPSYNC_RUNTIME_HOME").expect("Set VIS_UPSYNC_RUNTIME_HOME.");
+    let resources =
+        PathBuf::from(env::var_os("VIS_GATEWAY_RESOURCES").expect("Set VIS_GATEWAY_RESOURCES."));
+    let package = discover_installed(Path::new(&staged))
+        .unwrap()
+        .into_iter()
+        .find(|package| package.descriptor().id == "python")
+        .unwrap();
+    let runtime = Arc::new(crate::host::runtime::interpreter::bind(package, &Value::Null).unwrap());
+    // The run without a jail is the control: there the probe reaches every file.
+    for jailed in [false, true] {
+        try_temp(runtime.clone(), &resources, jailed).await;
+    }
+    crate::server::stop_detached().await;
+}
+
+async fn try_temp(runtime: Arc<Package>, resources: &Path, jailed: bool) {
+    // As in production, Linux scratch is not in /tmp: the jail links /tmp to it.
+    let base = if cfg!(target_os = "linux") {
+        PathBuf::from("/var/tmp")
+    } else {
+        env::temp_dir().canonical().unwrap()
+    };
+    let home = Scratch(base.join(crate::server::NativeRandom.uuid().unwrap()));
+    fs::create_dir(&home.0).unwrap();
+    fs::write(
+        home.0.join("config.yaml"),
+        format!("jail:\n  enabled: {jailed}\n"),
+    )
+    .unwrap();
+    let (store, opened, _) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let gateway = fixture_gateway();
+    let host = HostContext {
+        store,
+        session: "temp-proof".into(),
+        attachments: Default::default(),
+        gateway: Arc::downgrade(&gateway),
+    };
+    let id = runtime.descriptor().id.clone();
+    let mut catalog = Extensions::default();
+    let mut tools = BTreeMap::new();
+    for name in ["alpha", "beta"] {
+        let (worker, bound, declaration) = start_pooled(
+            runtime.clone(),
+            resources,
+            home.0.clone(),
+            snapshot(&home.0, name, &id, BTreeMap::new()),
+            &host,
+            StartOptions {
+                specs: vec![],
+                sources: SOURCES,
+                nested: None,
+                automation_input: None,
+                activity: None,
+                worker_settings: Default::default(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        catalog.add(&mut tools, worker, bound, &declaration);
+    }
+    catalog.tools = Arc::new(tools);
+
+    let shared = Path::new("/tmp").join(mark(&home.0));
+    let mut seen = Vec::new();
+    for tool in ["alpha/temp", "beta/temp", "alpha/temp"] {
+        fs::write(&shared, "host").unwrap();
+        let found = inspect(&catalog, tool).await;
+        seen.push((found, fs::read_to_string(&shared).unwrap()));
+    }
+    fs::remove_file(&shared).unwrap();
+    // Both files exist, so a missing one in a worker is a refusal.
+    for name in ["alpha", "beta"] {
+        let file = home.0.join(name).join(mark(&home.0));
+        assert_eq!(fs::read_to_string(file).unwrap(), name);
+    }
+    eprintln!("extension temp files, jailed {jailed}: {seen:?}");
+    if !jailed {
+        assert_eq!(seen[1].0, json!(["host", "alpha", "beta", true]));
+        assert_eq!(seen[1].1, "beta");
+        return;
+    }
+    let private = cfg!(target_os = "linux") && vis_guest::jail::userns::proxy_available();
+    let tmp = |name: &str| if private { json!(name) } else { Value::Null };
+    assert_eq!(seen[1].0, json!([tmp("beta"), null, "beta", private]));
+    assert_eq!(seen[2].0, json!([tmp("alpha"), "alpha", null, private]));
+    assert!(seen.iter().all(|(_, host)| host == "host"), "{seen:?}");
 }
 
 /// A loose file of the project, as `gamma`.

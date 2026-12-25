@@ -139,7 +139,7 @@ pub(super) fn restricted_profile(
 }
 
 fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snapshot> {
-    let (id, path) = crate::host::runtime::scratch::create("vis-ext-")?;
+    let (id, path) = crate::host::runtime::scratch::create_jailed("vis-ext-")?;
     let scratch = Scratch(path);
     let root = scratch.0.join("snapshot");
     fs::create_dir(&root)?;

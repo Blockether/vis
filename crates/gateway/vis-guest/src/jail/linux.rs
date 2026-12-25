@@ -154,8 +154,6 @@ pub(super) fn compile(
         .read_write
         .iter()
         .map(PathBuf::as_path)
-        // Host programs get their private temp directory, not other sessions' files.
-        .chain((!restricted && !profile.program).then_some(Path::new("/tmp")))
         .chain([temp])
     {
         grant_path(path)?;
@@ -202,6 +200,19 @@ pub(super) fn compile(
         mounted.push(path);
     }
     append_aliases(args, &mut mounted, aliases);
+    // The session sees its own temp folder as /tmp, never the shared one. visjail
+    // mounts a path only at itself, so /tmp is a link. A grant or a deny rule inside the
+    // host /tmp needs the real directory there: /tmp then stays closed, and TMPDIR works.
+    let tmp = Path::new("/tmp");
+    let has_rule = [&profile.deny_write, &profile.deny_read, &profile.deny_exec]
+        .into_iter()
+        .flatten()
+        .any(|rule| rule.root().starts_with(tmp));
+    let has_grant = mounted.iter().any(|path| path.starts_with(tmp));
+    if !restricted && !profile.program && !has_grant && !has_rule {
+        bind(args, "--symlink", &temp.canonicalize()?, tmp);
+        mounted.push(tmp.into());
+    }
     if profile.keychain
         && let Some(runtime) = env::var_os("XDG_RUNTIME_DIR")
         && let Some(bus) =

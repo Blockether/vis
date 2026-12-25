@@ -284,3 +284,151 @@ fn released_session_block_past_its_deadline() {
         Err(SessionError::Lost(_))
     ));
 }
+
+/// Production code, not a model: two sessions with the policy and the launcher of
+/// the gateway. Keep it: it is evidence that sessions do not share temp files (USER-23).
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the pinned jail"]
+fn two_real_sessions_do_not_share_temp_files() {
+    let home = path("VIS_HOME").canonicalize().unwrap();
+    let tmp = std::path::Path::new("/tmp").canonicalize().unwrap();
+    // The gateway keeps /tmp closed when its state is there. That hides the shared folder.
+    assert!(!home.starts_with(&tmp), "VIS_HOME must be outside /tmp");
+    let on = Sandbox::read(&json!({"jail":{"enabled":true}})).unwrap();
+    let sandboxes = vis_config::Sandboxes {
+        session: on.clone(),
+        host: on,
+    };
+    let open = |name: &str| {
+        let (jail, scope, authority, scratch) = prepare(
+            &home,
+            None,
+            name.into(),
+            &path("VIS_GATEWAY_RESOURCES"),
+            &sandboxes,
+        )
+        .unwrap();
+        let authority = Arc::new(authority);
+        let start = launcher(
+            jail,
+            scope.clone(),
+            authority.clone(),
+            scratch.clone(),
+            vec![],
+        );
+        (start, scratch, scope, authority)
+    };
+    let (first, first_dir, scope, authority) = open("temp-first");
+    let (second, second_dir, ..) = open("temp-second");
+    let log = home.join(format!("two-sessions-{}", std::process::id()));
+    // The same step as a direct, a nested and a background process.
+    let shapes = [
+        "eval \"$STEP\"",
+        "/bin/bash -c \"$STEP\"; exit $?",
+        "/bin/bash -c \"$STEP\" & wait $!",
+    ];
+    let run_as = |start: &dyn Launcher, dir: &PathBuf, script: &str, shape: &str| {
+        let mut command = std::process::Command::new("/bin/bash");
+        command
+            .current_dir(dir)
+            .env("TMPDIR", dir)
+            .env("STEP", script)
+            .args(["-c", shape]);
+        let file = std::fs::File::create(&log).unwrap();
+        let stdio = LaunchStdio {
+            stdout: None,
+            stderr: Some(file.into()),
+        };
+        let mut child = start.spawn(command, LaunchPurpose::Version, stdio).unwrap();
+        let status = child.wait().unwrap();
+        (status.success(), std::fs::read_to_string(&log).unwrap())
+    };
+    let run = |start: &dyn Launcher, dir: &PathBuf, script: &str| {
+        run_as(start, dir, script, "eval \"$STEP\"")
+    };
+
+    let name = format!("vis-two-sessions-{}", std::process::id());
+    let host = tmp.join(format!("{name}-host"));
+    std::fs::write(&host, "host").unwrap();
+    // Control: each session writes and reads its own temp folder.
+    for (start, dir) in [(&first, &first_dir), (&second, &second_dir)] {
+        let own = "printf own > \"$TMPDIR/own\" && test \"$(cat \"$TMPDIR/own\")\" = own";
+        for shape in shapes {
+            let (ok, error) = run_as(start, dir, own, shape);
+            assert!(ok, "own temp folder, {shape}: {error}");
+        }
+    }
+    let (wrote, error) = run(&first, &first_dir, &format!("printf first > /tmp/{name}"));
+    eprintln!("first session writes /tmp: {wrote} {}", error.trim());
+    // Only the namespace jail can give a session its own /tmp.
+    let has_private_tmp = cfg!(target_os = "linux") && vis_guest::jail::userns::proxy_available();
+    assert_eq!(wrote, has_private_tmp, "{error}");
+    if wrote {
+        let tool =
+            "printf '#!/bin/bash\\nexit 0\\n' > /tmp/tool && chmod 700 /tmp/tool && /tmp/tool";
+        let (ok, error) = run(&first, &first_dir, tool);
+        assert!(ok, "program in /tmp: {error}");
+    }
+
+    let shared = format!("/tmp/{name}");
+    // File tools run outside the jail. They must name the file that the command wrote,
+    // or refuse and name the folder to use.
+    let door = vis_guest::jail::files::FileDoor {
+        scope: vis_policy::Scope {
+            root: &scope.root,
+            scratch: scope.scratch.as_deref(),
+        },
+        home: &scope.home,
+    };
+    let found = door.resolve(
+        authority.as_ref(),
+        std::path::Path::new(&shared),
+        vis_policy::Access::Read,
+    );
+    if wrote {
+        let target = found.unwrap().target;
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "first");
+    } else {
+        let refusal = found.unwrap_err().to_string();
+        assert!(refusal.contains(first_dir.to_str().unwrap()), "{refusal}");
+    }
+    let private = first_dir.join("own");
+    let mut crossed = Vec::new();
+    for (what, file) in [
+        ("/tmp file of the first session", shared.as_str()),
+        (
+            "temp folder of the first session",
+            private.to_str().unwrap(),
+        ),
+        ("/tmp file of the host", host.to_str().unwrap()),
+    ] {
+        for (action, script) in [
+            ("reads", format!("test -n \"$(cat '{file}')\"")),
+            (
+                "changes",
+                format!("test -e '{file}' && printf x >> '{file}'"),
+            ),
+            (
+                "lists",
+                format!("ls \"$(dirname '{file}')\" | grep -qx \"$(basename '{file}')\""),
+            ),
+            ("deletes", format!("test -e '{file}' && rm '{file}'")),
+        ] {
+            for shape in shapes {
+                if run_as(&second, &second_dir, &script, shape).0 {
+                    crossed.push(format!("second session {action} the {what}: {shape}"));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&host);
+    let _ = std::fs::remove_file(tmp.join(&name));
+    let _ = std::fs::remove_file(&log);
+    assert!(crossed.is_empty(), "{crossed:#?}");
+    // The temp folder goes away with its session, and only that one.
+    drop((first, authority));
+    assert!(!first_dir.exists() && second_dir.exists());
+    drop(second);
+    assert!(!second_dir.exists());
+}

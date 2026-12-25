@@ -35,8 +35,24 @@ to that extension's jailed children.
 
 ## Filesystem access
 
-Jailed commands can write to the session root and temp directories. Declare extra roots in
+Jailed commands can write to the session root and to a private temp directory. Declare extra roots in
 `filesystem.roots` and add their IDs to `jail.filesystem.allow`.
+
+Jailed sessions do not share their temp directories. `TMPDIR` names the private directory. Bash commands
+also get `TMP` and `TEMP`. The model sees the directory as `session_tmp`. `/tmp` depends on the system:
+
+| System | `/tmp` in the jail |
+| --- | --- |
+| Linux with user namespaces | The private directory of the session. If the project, another granted path or a deny rule is in `/tmp`, `/tmp` is closed. |
+| Linux with Landlock, macOS | Closed. Use `TMPDIR`. |
+
+Without the jail, sessions use the `/tmp` of the host.
+
+With Landlock, commands of a session cannot use `/dev/shm`, because all sessions would share it.
+Programs that need POSIX shared memory or semaphores fail there. In Python, `multiprocessing` `Pool`,
+`Queue` and `Lock`, and `ProcessPoolExecutor`, raise `PermissionError`. `subprocess` and threads work.
+Use Linux with user namespaces if you need them: `/dev/shm` is private there. Approved host programs
+still get `/dev/shm` with Landlock, shared with other sessions and the host.
 
 ```yaml
 filesystem:
@@ -291,8 +307,9 @@ A program with `jail: false` is not sandboxed.
 
 ## Run Vis inside your own sandbox
 
-Vis puts temp files and Python control sockets in system temp, usually `/tmp`. Set
-`VIS_RUNTIME_DIR` if that path is blocked.
+Vis puts temp files and Python control sockets in system temp, usually `/tmp`. On Linux, the private
+directory of a jailed session is in `/var/tmp` when system temp is in `/tmp`. Set `VIS_RUNTIME_DIR` if
+these paths are blocked.
 
 ```bash
 mkdir -m 700 "$TASK/runtime"
