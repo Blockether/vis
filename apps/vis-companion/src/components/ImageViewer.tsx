@@ -438,7 +438,7 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
   }
 }
 
-const viewerBar = 'absolute inset-x-4 top-[env(safe-area-inset-top)] flex h-(--layout-header) items-center icon-row';
+const viewerBar = 'absolute inset-x-0 top-[env(safe-area-inset-top)] edge-start edge-end flex h-(--layout-header) items-center icon-row';
 const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip');
 
 function SelectionTools({ isText, onEdit, onDelete }: {
@@ -688,7 +688,7 @@ function ImageActions({
         </Button>
       </div>
       <div data-slot="viewer-footer" inert={cropping}
-        className="pointer-events-none absolute inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex h-(--layout-header) items-center inert:invisible [&>*]:pointer-events-auto">
+        className="pointer-events-none absolute inset-x-0 edge-start edge-end bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] flex h-(--layout-header) items-center inert:invisible [&>*]:pointer-events-auto">
         {editable && (
           <ViewerFloat>
             <HistoryButtons

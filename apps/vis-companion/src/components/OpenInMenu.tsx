@@ -98,14 +98,15 @@ export function OpenInMenu({
   return (
     // One control: the chosen app opens the file, the arrow picks another.
     // It takes the ink of its bar, so it reads on the panel and on the yellow title band.
-    <div className={compact ? "flex h-8 items-stretch text-dialog-hint mouse:h-7" :
+    <div className={compact ? "flex items-center icon-row text-dialog-hint" :
       "flex h-6 shrink-0 items-stretch self-center text-current mouse:h-5"}>
       <Button
-        variant="plain"
+        variant={compact ? "ghost" : "plain"}
+        size={compact ? "icon" : undefined}
         title={`Open in ${chosen.label}`}
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
-        className={compact ? "grid w-8 place-items-center hover:text-white mouse:w-7" :
+        className={compact ? undefined :
           "flex items-center gap-(--layout-compact) px-(--layout-compact) face-app type-badge opacity-75 enabled:hover:opacity-100 transition-[background-color,opacity] duration-150 enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"}
         onClick={() => open(chosen)}
       >
@@ -113,10 +114,10 @@ export function OpenInMenu({
         {!compact && <span className="truncate">{chosen.label}</span>}
       </Button>
       <DropdownMenu
-        variant="band"
+        variant={compact ? "outline" : "band"}
         label="Open in"
         align="end"
-        className={compact ? "w-8 hover:text-white mouse:w-7" :
+        className={compact ? "text-dialog-hint" :
           "w-6 text-current enabled:hover:text-accent-ink mouse:w-5"}
         icon={<ChevronIcon open className={iconSize.sm} />}
         disabled={isOpening}

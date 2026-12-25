@@ -47,12 +47,15 @@ const FILTER_WORDS: Record<AppLogFilter, string> = {
  * app has neither. The control counts the errors of the log.
  */
 export function AppBandMenu({
+  variant,
   log,
   title,
   isLogOpen,
   onToggleLog,
   onFullScreen,
 }: {
+  /** A pane header spaces bare icons; a title band gives each action a cell. */
+  variant: 'outline' | 'band';
   log: readonly LiveLogEntry[] | undefined;
   title: string;
   isLogOpen: boolean;
@@ -71,7 +74,7 @@ export function AppBandMenu({
   return (
     <>
       <Button
-        variant="band"
+        variant={variant}
         size="icon"
         title={name}
         aria-label={name}

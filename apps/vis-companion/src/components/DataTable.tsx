@@ -139,7 +139,7 @@ function TableSummary({ chosen, ordered, header, label, shape, isNameShown, cell
 
   return (
     <>
-      <div className="flex min-h-9 flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-xs) border-b border-edge-strong bg-panel px-(--layout-sm) py-(--layout-compact)">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-xs) border-b border-edge-strong bg-panel px-(--layout-gutter) py-(--layout-compact)">
         <span className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
           {isNameShown ? <span className="min-w-0 truncate emphasis-heading text-white">{label}</span> : null}
           <span className="shrink-0 text-dialog-hint">{shape}</span>
@@ -153,7 +153,7 @@ function TableSummary({ chosen, ordered, header, label, shape, isNameShown, cell
       </div>
 
       {cell !== null && (
-        <div className="flex items-start gap-(--layout-gap) border-b border-edge bg-panel-2 px-(--layout-sm) py-(--layout-compact)">
+        <div className="flex items-start gap-(--layout-gap) border-b border-edge bg-panel-2 px-(--layout-gutter) py-(--layout-compact)">
           <span className="shrink-0 pt-(--layout-hairline) type-badge text-dialog-hint">
             {`${header[cell.col] ?? ''}, row ${cell.row + 1}`}
           </span>

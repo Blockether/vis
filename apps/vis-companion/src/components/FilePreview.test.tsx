@@ -34,7 +34,7 @@ it.each(['page.HTM'])('opens %s only on request in an isolated script frame', as
   const readPath = vi.fn().mockResolvedValue({ kind: 'text', path, first_line: 1, lines, is_truncated: false });
   render(<FilePreview client={gateway({ readPath })} sid="s1" path={path} onClose={vi.fn()} />);
   const toggle = await screen.findByRole('button', { name: 'HTML preview' });
-  expect(screen.getByLabelText(`Close ${path}`).parentElement).toHaveClass('pl-0', 'pr-0');
+  expect(screen.getByLabelText(`Close ${path}`).parentElement).toHaveClass('edge-start', 'edge-end');
   expect(document.querySelector('iframe')).toBeNull();
   fireEvent.click(toggle);
   const frame = document.querySelector('iframe');

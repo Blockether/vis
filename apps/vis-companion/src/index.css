@@ -902,12 +902,9 @@ iframe[data-scaled-preview] {
     padding-inline: 0;
   }
 }
-/* A pane header draws its verbs as 28px squares, and keeps
-   44px touch targets on a touch screen. */
+/* A pane header draws its verbs as bare icons. Their reach is invisible. */
 .pane-header button:not([data-app-header] button, [data-diff-band] button) {
   align-self: center;
-  width: 44px;
-  height: 44px;
   color: var(--dialog-hint);
 }
 .pane-header button:not([data-app-header] button, [data-diff-band] button):hover:not(:disabled) {
@@ -965,10 +962,6 @@ iframe[data-scaled-preview] {
 @media (width >= 40rem) and (pointer: fine) {
   .diff-toolbar {
     min-height: 28px;
-  }
-  .pane-header button:not([data-app-header] button, [data-diff-band] button) {
-    width: 28px;
-    height: 28px;
   }
   .diff-toolbar button.diff-command {
     height: 24px;

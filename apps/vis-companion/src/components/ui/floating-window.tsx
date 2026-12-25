@@ -159,13 +159,13 @@ export function FloatingWindow({
           className={floatingWindowBarVariants({ mode })}
           onPointerDown={move}
         >
-          <Text variant="section" ink="inherit" as="span" className="min-w-0 flex-1 truncate self-center pl-(--layout-md)">
+          <Text variant="section" ink="inherit" as="span" className="min-w-0 flex-1 truncate self-center pl-(--layout-gutter)">
             {title}
           </Text>
           {actions}
           <CloseButton
             aria-label={`Close ${title.toLowerCase()}`}
-            className="mr-(--layout-xs) self-center"
+            className="mr-(--layout-gutter) self-center"
             onClick={onClose}
           />
         </header>

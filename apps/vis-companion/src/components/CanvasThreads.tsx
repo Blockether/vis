@@ -375,7 +375,7 @@ export function CanvasThreads({
         }
       }}
     >
-      <header className="flex min-w-0 shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong py-(--layout-xs) pl-(--layout-md) pr-(--layout-xs)">
+      <header className="flex min-w-0 shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong px-(--layout-gutter) py-(--layout-xs)">
         <AppIcon name="chat" className="size-3.5 shrink-0 text-dialog-hint" />
         <h3 className="min-w-0 flex-1 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{title}</h3>
         {item && node.threads.length > (byItem.get(item.id)?.length ?? 0) && (

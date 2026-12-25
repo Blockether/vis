@@ -56,12 +56,8 @@ function FilePathBar({
   const [folder, name] = splitPath(homeifyPath(path));
   if (!onClose && !folder && line === undefined) return null;
   return (
-    <div className={cn(
-      "flex min-h-8 shrink-0 items-center gap-(--layout-gap) border-b border-edge face-app type-badge mouse:min-h-7",
-      onClose && children ? "pl-0" : "pl-(--layout-md)",
-      onClose ? "pr-0" : "pr-(--layout-sm)",
-    )}>
-      <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs)">
+    <div className="edge-start edge-end flex min-h-8 shrink-0 items-center icon-row border-b border-edge face-app type-badge mouse:min-h-7">
+      <div className="flex min-w-0 flex-1 items-center icon-row">
         {children}
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
@@ -142,12 +138,13 @@ export function SessionFileView({
   const format = previewFormat(read, file);
   const toggle = format && (
     <Button
-      variant="plain"
+      variant="ghost"
+      size="icon"
       data-keep-draft=""
       aria-label={`${format} preview`}
       aria-pressed={preview}
       title={preview ? "Show source" : "Show preview"}
-      className="grid size-8 shrink-0 place-items-center text-dialog-hint hover:text-white aria-pressed:text-accent-ink mouse:size-7"
+      className="aria-pressed:text-accent-ink"
       onClick={() => setPreview(!preview)}
     >
       <VisibilityIcon shown={preview} className={onClose ? undefined : "size-3"} />
@@ -256,9 +253,9 @@ export function FilePanel({
       }
     }
     return (
-      <Button variant="plain" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
+      <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
-        className="grid w-8 shrink-0 place-items-center text-dialog-hint hover:text-white disabled:opacity-30 mouse:w-7">
+        className={cn("disabled:opacity-30", back && "ml-(--layout-edge)")}>
         <ChevronIcon back={back} className="size-3.5" />
       </Button>
     );
@@ -316,9 +313,9 @@ export function FilePanel({
       className="flex h-full min-h-0 min-w-0 flex-col border-t border-edge-strong bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-(--layout-safe-right-xs) mouse:min-h-8">
+      <div className="flex min-h-9 shrink-0 items-center icon-row border-b border-edge-strong edge-end mouse:min-h-8">
         {tabArrow(true)}
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-w-0 flex-1 self-stretch">
           <div
             ref={tabStrip}
             onScroll={measureTabs}
@@ -348,7 +345,7 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-sm) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     onClick={() => onSelect(file.path)}
                   >
                     <FileTypeIcon path={file.path} className="size-3" />
@@ -381,8 +378,8 @@ export function FilePanel({
         </div>
         {tabArrow(false)}
         {files.length > 1 && (
-          <DropdownMenu variant="band" label="List open files" align="end"
-            className="w-8 shrink-0 text-dialog-hint mouse:w-7"
+          <DropdownMenu label="List open files" align="end"
+            className="text-dialog-hint"
             icon={<ChevronIcon open className="size-3" />}
             items={files.map((file) => ({
               id: file.path,
@@ -430,7 +427,7 @@ export function FilePanel({
       )}
       {/* The comments wait at the foot, so the tabs keep the bar. */}
       {onPrompt && comments.length > 0 && (
-        <div className="flex min-h-9 shrink-0 items-center gap-(--layout-md) border-t border-edge-strong pl-(--layout-md) pr-(--layout-safe-right-md) pb-(--layout-safe-bottom) mouse:min-h-8">
+        <div className="flex min-h-9 shrink-0 items-center gap-(--layout-md) border-t border-edge-strong edge-start edge-end pb-(--layout-safe-bottom) mouse:min-h-8">
           <p className="min-w-0 flex-1 truncate face-app type-caption text-dialog-hint">
             {comments.length === 1
               ? "1 comment"

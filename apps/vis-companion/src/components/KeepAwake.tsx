@@ -91,7 +91,7 @@ export function KeepAwake({ client, compact }: { client: GatewayClient; compact?
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label={label} size="menu"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] select-none type-detail text-fg outline-none">
-        <div className="flex min-h-10 shrink-0 items-center justify-between gap-(--layout-gap) border-b border-edge px-(--layout-md) text-muted">
+        <div className="flex min-h-10 shrink-0 items-center justify-between gap-(--layout-gap) border-b border-edge px-(--layout-gutter) text-muted">
           <span className="emphasis-label text-fg">{label}</span>
           {about && <ButtonBase type="button" aria-label="What is this?" aria-expanded={isAboutShown} aria-controls="keep-awake-about"
             className="app-focus-ring flex size-6 shrink-0 items-center justify-center hover:text-fg aria-expanded:text-fg"

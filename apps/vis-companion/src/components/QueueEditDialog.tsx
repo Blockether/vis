@@ -244,7 +244,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
           <Button key={file.id} variant="ghost" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
         ))}
         {error && <div role="alert" className="max-h-20 overflow-y-auto px-(--layout-md) type-composer-caption text-warn">{error}</div>}
-        <footer className="flex items-center gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-sm) py-(--layout-xs) text-dialog-hint type-composer-caption">
+        <footer className="flex items-center gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-xs) text-dialog-hint type-composer-caption">
           {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
           <div className="flex-1" />
           <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}

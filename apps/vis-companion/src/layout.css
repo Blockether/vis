@@ -34,7 +34,7 @@
     --layout-inspector: 26rem;
     --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
     --layout-visualization: 8px;
-    --layout-live-inset: max(var(--layout-md), env(safe-area-inset-left), env(safe-area-inset-right));
+    --layout-live-inset: max(var(--layout-edge), env(safe-area-inset-left), env(safe-area-inset-right));
     --layout-fixed-3: 3px;
     --layout-fixed-5: 5px;
     --layout-fixed-7: 7px;
@@ -94,7 +94,8 @@
       --layout-menu-padding: --spacing(0.5);
     }
 
-    --layout-gutter: --spacing(2);
+    /* A row in a list, a dialog or a menu starts on the same line as a pane header. */
+    --layout-gutter: var(--layout-edge);
     --layout-section: --spacing(3);
     --layout-edge: --spacing(3);
     --layout-gap: var(--layout-sm);
@@ -114,7 +115,6 @@
     --layout-action-gutter: max(0px, calc(var(--layout-gutter) - var(--layout-action-inset)));
 
     @variant sm {
-      --layout-gutter: --spacing(3);
       --layout-section: --spacing(4);
     }
   }

@@ -165,3 +165,36 @@ it('keeps list and search insets consistent across Companion', () => {
       ? rowInsets(file, source) : []);
   expect(errors).toEqual([]);
 });
+
+// User report: each bar had its own side padding, so icons never stood on one line.
+function barInsets(file: string, source: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const errors: string[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isJsxOpeningElement(node)) {
+      const tag = node.tagName.getText();
+      const attr = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === 'className');
+      const own = attr?.getText() ?? '';
+      const ruled = /(?<![\w:-])border-[bt](?![\w-])/.test(own) && /\bitems-(?:center|stretch)\b/.test(own) && /\bmin-h-/.test(own);
+      if (tag === 'header' || tag === 'footer' || (tag === 'div' && ruled)) {
+        // The macOS window controls need their own room. A bare safe area adds no inset of its own.
+        const local = own.match(/(?<![\w-])(?<!window-top:|titlebar:)p[xlrse]-\(--layout-(?!(?:gutter|edge|nested|live-inset|safe-left|safe-right)\))[\w-]+\)/);
+        const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+        if (local) errors.push(`${file}:${line} ${local[0]}. Use edge-start and edge-end, or the gutter.`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return errors;
+}
+
+it('gives every bar the shared edge', () => {
+  expect(barInsets('a.tsx', '<header className="flex px-(--layout-lg)"></header>')).toHaveLength(1);
+  expect(barInsets('a.tsx', '<div className="flex min-h-9 items-center border-b pr-(--layout-xs)"></div>')).toHaveLength(1);
+  expect(barInsets('a.tsx', '<header className="edge-start edge-end window-top:pl-(--layout-sheet)"></header>')).toEqual([]);
+  const files = sources.filter(({ file }) => file.endsWith('.tsx') && !/^src\/(?:dev|prototypes)\//.test(file));
+  expect(files.flatMap(({ file, source }) => barInsets(file, source)).join('\n')).toBe('');
+  // One value: a list row, a dialog band and a pane header start on the same line.
+  expect(readFileSync('src/layout.css', 'utf8')).toContain('--layout-gutter: var(--layout-edge);');
+});

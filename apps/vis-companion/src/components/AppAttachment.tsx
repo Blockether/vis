@@ -422,6 +422,7 @@ export function AppSurface({
     <div className={wrapsHeader ? 'app-header-actions' : 'contents'}>
       <span ref={setBandSlot} className="contents" />
       <AppBandMenu
+        variant={isPane ? 'outline' : 'band'}
         log={log}
         title={title}
         isLogOpen={appLog.isOpen}
@@ -432,7 +433,7 @@ export function AppSurface({
   );
   const logPanel = appLog.isOpen && log ? <AppLogPanel log={log} title={title} isPane={!isFramed} /> : null;
   const backButton = backLabel ? (
-    <Button variant="band" size="icon" title={backLabel} aria-label={backLabel} onClick={onClose}>
+    <Button variant="outline" size="icon" className={isPane ? undefined : 'ml-(--layout-gutter)'} title={backLabel} aria-label={backLabel} onClick={onClose}>
       <ChevronIcon back className="size-4" />
     </Button>
   ) : undefined;
@@ -795,7 +796,7 @@ function FramedApp({
         <DialogPaneHeader
           title={title}
           subtitle={subtitle}
-          leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="mx-(--layout-xs) size-4 shrink-0" /></>}
+          leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="size-4 shrink-0" /></>}
           actions={bandActions}
           wrapActions={wrapsHeader}
           {...closeWith(backLabel ? undefined : onClose, leave)}
@@ -822,7 +823,7 @@ function FramedApp({
         {body}
       </div>
       {footer && (
-        <footer className="border-t border-edge-strong bg-panel-2 px-(--layout-lg) py-(--layout-sm) face-app type-caption text-dialog-hint">
+        <footer className="border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) face-app type-caption text-dialog-hint">
           {footer}
         </footer>
       )}
