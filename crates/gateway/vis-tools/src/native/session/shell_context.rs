@@ -90,10 +90,16 @@ impl ShellContext {
     }
 
     pub async fn owner_ended(&self, session: &str) -> Result<Value, ApiError> {
+        self.stop(session, WorkCall::OwnerEnded).await
+    }
+
+    /// Give each actor of the session a call that stops its tasks. Task IDs are unique in
+    /// a session.
+    pub async fn stop(&self, session: &str, call: WorkCall) -> Result<Value, ApiError> {
         let mut failure = None;
         for owner in self.owners(session, false) {
             // A closing actor settles its own tasks before it unregisters.
-            if let Err(error) = Dispatcher::ask(&owner, ActorCall::Work(WorkCall::OwnerEnded)).await
+            if let Err(error) = Dispatcher::ask(&owner, ActorCall::Work(call.clone())).await
                 && error.status != 503
             {
                 failure.get_or_insert(error);

@@ -55,6 +55,7 @@ fn row(task: &Task, state: &ProcessState) -> contract::Task {
         ended_at: ended.map(instant),
         cancel_reason: match task.cancel {
             Some(Canceller::Person) => Some(TaskCancelReason::Person),
+            Some(Canceller::Turn) => Some(TaskCancelReason::Turn),
             Some(Canceller::Owner) => Some(TaskCancelReason::OwnerEnded),
             Some(Canceller::Model) | None => None,
         },
@@ -88,12 +89,18 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
             .map_err(sdk_error)
     };
     match request {
-        WorkCall::OwnerEnded => {
+        WorkCall::OwnerEnded | WorkCall::WaiterEnded(_) => {
+            let canceller = if let WorkCall::WaiterEnded(ids) = &request {
+                rows.retain(|task| ids.contains(&task.id));
+                Canceller::Turn
+            } else {
+                Canceller::Owner
+            };
             let mut failure = None;
             for task in rows {
                 match processes.cancel(&task.started.process).map_err(sdk_error) {
                     Ok(true) => {
-                        task.cancel.get_or_insert(Canceller::Owner);
+                        task.cancel.get_or_insert(canceller);
                     }
                     Ok(false) => (),
                     Err(error) => {

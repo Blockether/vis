@@ -176,6 +176,8 @@ pub(in crate::host) struct EvalScope {
     pub block: CallId,
     pub catalog: Arc<Catalog>,
     pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the turn of the block was stopped. A time limit or a cancelled await is no stop.
+    pub stopped: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 type AttachmentReads = BTreeMap<u64, (String, usize)>;

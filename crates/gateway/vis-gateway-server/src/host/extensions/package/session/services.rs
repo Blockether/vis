@@ -12,6 +12,7 @@ mod interactive;
 mod relay;
 mod scratch;
 pub(super) mod settings;
+mod shells;
 mod speech;
 mod ui_media;
 pub(super) use attachments::AttachmentAccess;
@@ -20,6 +21,7 @@ pub(in crate::host) use host_exec::end_all as end_host_programs;
 pub(super) use interactive::Interactive;
 pub(in crate::host) use relay::release_session;
 pub(super) use relay::{Relay, WorkerPeer};
+pub(super) use shells::Shells;
 pub(in crate::host) use ui_media::reply as ui_media_fields;
 
 use crate::{host::extensions::package::gateway_call::shaped, store::NativeStore};

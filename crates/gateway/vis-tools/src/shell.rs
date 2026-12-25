@@ -171,6 +171,7 @@ pub trait Processes {
 enum Canceller {
     Model,
     Person,
+    Turn,
     Owner,
 }
 

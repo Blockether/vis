@@ -480,11 +480,13 @@ impl RuntimeWorker for Worker {
                 if self.0.interrupt_requested.load(Ordering::SeqCst) {
                     self.0.interrupt();
                 }
+                let peer = self.0.clone();
                 binding.scope.set(Some(callbacks::EvalScope {
                     ticket: key.into(),
                     block: CallId(eval.block),
                     catalog: binding.catalog,
                     current: binding.current,
+                    stopped: Arc::new(move || peer.interrupted()),
                 }));
                 admit_tx.send(()).unwrap_or_default();
             }

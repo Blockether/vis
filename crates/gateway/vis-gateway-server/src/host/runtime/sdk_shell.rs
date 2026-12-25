@@ -67,8 +67,8 @@ impl ShellHost for Installed {
 
     fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
         Box::pin(async move {
-            if call == WorkCall::OwnerEnded {
-                self.shell_context.owner_ended(&session).await
+            if matches!(call, WorkCall::OwnerEnded | WorkCall::WaiterEnded(_)) {
+                self.shell_context.stop(&session, call).await
             } else {
                 self.shells.work(&session, call).await
             }

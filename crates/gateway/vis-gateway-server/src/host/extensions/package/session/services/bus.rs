@@ -1,6 +1,6 @@
 //! Run package bus operations in gateway tasks.
 
-use super::{gateway_stream, refusal, speech};
+use super::{gateway_stream, refusal, shells::Shells, speech};
 use crate::{
     client::{PROTOCOL, escaped},
     host::extensions::package::gateway_call::{
@@ -18,7 +18,7 @@ use vis_codec::base64::base64_decode;
 use vis_gateway_core::{
     ApiError, Gateway,
     events::ExtensionSignalOwner,
-    services::{ExtensionShell, ProviderOp},
+    services::{ExtensionShell, ProviderOp, ShellCall},
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
@@ -42,6 +42,7 @@ struct Binding {
     peer: String,
     session: Option<String>,
     shell: Arc<Mutex<ExtensionShell>>,
+    shells: Arc<Shells>,
 }
 
 impl Binding {
@@ -129,6 +130,10 @@ impl Binding {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
+            if matches!(&call, ShellCall::Start(start) if start.timeout.is_some()) {
+                let origin = request.origin.clone();
+                return Ok((200, self.shells.start(origin, caller, call).await?));
+            }
             let host = &gateway.services().shell;
             let row = host.extension_shell(sid.to_owned(), caller, call).await?;
             return Ok((200, row));
@@ -155,7 +160,10 @@ impl Binding {
 
 struct Request {
     door: Door,
+    /// The call that owns the request, if the worker tells that.
     call: Option<CallId>,
+    /// The call that sent the request.
+    origin: CallId,
     payload: Value,
     cancel: CallbackCancel,
     closed: Weak<AtomicBool>,
@@ -196,6 +204,7 @@ pub(in super::super) struct Bus {
     gateway_stream: Arc<AtomicBool>,
     installed_services: bool,
     shell: Arc<Mutex<ExtensionShell>>,
+    shells: Arc<Shells>,
 }
 
 impl Bus {
@@ -211,12 +220,15 @@ impl Bus {
         let (send, mut recv) = mpsc::unbounded_channel::<Event>();
         let shell = Arc::new(Mutex::new(shell));
         let shared = shell.clone();
+        let shells = Shells::new(gw.clone(), session.clone());
+        let started = shells.clone();
         crate::server::spawn(Box::pin(async move {
             let binding = Arc::new(Binding {
                 name,
                 peer,
                 session,
                 shell: shared,
+                shells: started,
             });
             let streams = gateway_stream::Streams::default();
             while let Some(event) = recv.recv().await {
@@ -289,7 +301,13 @@ impl Bus {
             gateway_stream: Arc::new(AtomicBool::new(false)),
             installed_services,
             shell,
+            shells,
         }
+    }
+
+    /// The timed shells that the calls of this worker start.
+    pub(in super::super) fn shells(&self) -> Arc<Shells> {
+        self.shells.clone()
     }
 
     /// Add the host grants of an approved package to its SDK Shell processes.
@@ -369,7 +387,8 @@ impl Bus {
         self.send
             .send(Event::Call(Request {
                 door,
-                call: owned.then_some(call),
+                call: owned.then(|| call.clone()),
+                origin: call,
                 payload,
                 cancel,
                 closed,

@@ -1222,3 +1222,43 @@ fn native_grep_shows_matches_and_listings_once_in_name_order() {
     assert_eq!(listed[..5], expected);
     assert_eq!(listed[5..], ["other"]);
 }
+
+#[test]
+fn a_stop_ends_only_the_shells_that_the_block_awaited() {
+    use vis_gateway_core::services::WorkCall;
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let processes = NativeProcesses::new(&launcher, root.0.clone());
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    for id in ["awaited", "background"] {
+        call(
+            &mut tools,
+            &caller("own"),
+            "bash",
+            json!(["while :; do /bin/sleep 1; done"]),
+            json!({"id":id}),
+        );
+    }
+    let rows = tools.managed_work("own", WorkCall::Tasks).unwrap();
+    let id = |n: usize| rows["tasks"][n]["id"].as_str().unwrap().to_owned();
+    let awaited = vec![id(0), "p99".to_owned()];
+    tools
+        .managed_work("own", WorkCall::WaiterEnded(awaited))
+        .unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let rows = loop {
+        let rows = tools.managed_work("own", WorkCall::Tasks).unwrap();
+        if rows["tasks"][0]["state"] == "cancelled" {
+            break rows;
+        }
+        assert!(Instant::now() < deadline, "the shell did not stop: {rows}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_schema("gateway", "task_list", &rows);
+    assert_eq!(rows["tasks"][0]["cancel_reason"], "turn");
+    assert_eq!(rows["tasks"][1]["state"], "running");
+    assert!(rows["tasks"][1]["cancel_reason"].is_null());
+}

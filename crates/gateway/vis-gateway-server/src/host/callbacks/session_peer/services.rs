@@ -3,6 +3,7 @@ use crate::{host::mcp::resources as mcp_resources, turns::task_wait::Waited};
 use std::{borrow::Cow, num::NonZeroU64, time::Instant};
 use vis_gateway_core::{
     agents::{GuestOutcome, GuestState},
+    services::WorkCall,
     views::Owner,
 };
 use vis_guest::native::{session_arguments, session_result};
@@ -19,6 +20,21 @@ struct Named<'a> {
     id: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "foreign::word")]
     filename: Option<Cow<'a, str>>,
+}
+
+/// The shells that a wait names.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Awaited {
+    #[serde(deserialize_with = "foreign::rows")]
+    handles: Vec<Handle>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Handle {
+    #[serde(deserialize_with = "foreign::filled")]
+    id: Option<String>,
 }
 
 impl Services {
@@ -353,7 +369,23 @@ impl Services {
         .map_err(|_| failed())?
     }
 
+    /// Wait for shells. The end of a wait leaves them running. Only a stop of the turn ends the
+    /// shell that the block awaits. A wait for several shells watches them, so they stay.
     async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
+        let answer = self.first_exit(request, &mut args).await;
+        if request.cancel.flag.is_cancelled() && (request.scope.stopped)() {
+            let mut handles = foreign::view::<Awaited>(&args).handles;
+            let awaited = handles.pop().filter(|_| handles.is_empty());
+            let ids = awaited.and_then(|handle| handle.id).into_iter().collect();
+            let (sid, shell) = (&self.dispatch.sid, &request.gw.services().shell);
+            if let Err(error) = shell.work(sid.clone(), WorkCall::WaiterEnded(ids)).await {
+                glog!(session = sid; "Cannot stop the shell of a stopped block: {error:?}");
+            }
+        }
+        answer
+    }
+
+    async fn first_exit(&self, request: &Request<'_>, args: &mut Object) -> Answer {
         let timeout = args.insert("timeout".into(), json!(0)).unwrap_or_default();
         let timeout = wait_seconds(&timeout)?;
         // Blocking subprocess APIs promise an exit status, not a pending snapshot.

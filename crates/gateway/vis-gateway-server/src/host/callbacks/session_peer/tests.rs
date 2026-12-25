@@ -32,7 +32,7 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::{
     Config, Ports as GatewayPorts,
     ports::{BoxFuture, Readiness, Spawner},
-    services::{ApiFuture, Events, Services},
+    services::{ApiFuture, Events, Services, ShellHost, WorkCall},
     store::{SessionFacts, Store, StoreFuture},
     testing::{CountedIds, ManualClock},
 };
@@ -106,6 +106,14 @@ fn gateway_with_turn(
     store: Arc<dyn Store>,
     turns: Arc<ActiveTurn>,
 ) -> (Arc<Gateway>, Arc<ManualClock>, Arc<Views>) {
+    gateway_with(Services {
+        store,
+        turns,
+        ..Services::default()
+    })
+}
+
+fn gateway_with(services: Services) -> (Arc<Gateway>, Arc<ManualClock>, Arc<Views>) {
     let clock = Arc::new(ManualClock::new(1));
     let views = Arc::new(Views::default());
     let gateway = Gateway::with_services(
@@ -117,10 +125,8 @@ fn gateway_with_turn(
         },
         Readiness::Ready,
         Services {
-            store,
-            turns,
             events: views.clone(),
-            ..Services::default()
+            ..services
         },
     );
     (Arc::new(gateway), clock, views)
@@ -243,6 +249,7 @@ fn worker(gw: &Arc<Gateway>, native: Arc<dyn HostCalls>, active: Arc<AtomicBool>
         block: CallId("block".into()),
         catalog,
         current: Arc::new(move || active.load(Ordering::SeqCst)),
+        stopped: Arc::new(|| false),
     }));
     bridge
 }
@@ -294,6 +301,90 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
         );
     }
     .await;
+}
+
+#[tokio::test]
+async fn only_a_stop_ends_the_shell_that_the_block_awaits() {
+    struct PendingShell;
+    impl HostCalls for PendingShell {
+        fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
+            Ok(HostResult::Value {
+                value: json!({"done":[],"pending":[0],"finished":[]}),
+            })
+        }
+    }
+    struct Shells(mpsc::UnboundedSender<(String, WorkCall)>);
+    impl ShellHost for Shells {
+        fn work<'a>(&'a self, session: String, call: WorkCall) -> ApiFuture<'a, Value> {
+            self.0.send((session, call)).unwrap();
+            Box::pin(async { Ok(json!({})) })
+        }
+    }
+    let (work, mut stopped) = mpsc::unbounded_channel();
+    let (gw, _, _) = gateway_with(Services {
+        shell: Arc::new(Shells(work)),
+        turns: Arc::new(ActiveTurn::default()),
+        ..Services::default()
+    });
+    let (bridge, scope, catalog) = setup(&gw, Arc::new(PendingShell));
+    let is_stopped = Arc::new(AtomicBool::new(false));
+    let stop = is_stopped.clone();
+    scope.set(Some(EvalScope {
+        ticket: TICKET,
+        block: CallId("block".into()),
+        catalog,
+        current: Arc::new(|| true),
+        stopped: Arc::new(move || stop.load(Ordering::SeqCst)),
+    }));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let parked = async |rx: &mut mpsc::UnboundedReceiver<Event>, ids: &[u64]| {
+        let mut left = ids.to_vec();
+        while !left.is_empty() {
+            if let Event::Park(id, true) = event(rx).await {
+                left.retain(|other| *other != id);
+            }
+        }
+    };
+    let wait = |id: u64, shells: &[&str]| {
+        let handles: Vec<_> = shells
+            .iter()
+            .map(|id| json!({"id":id,"token":"own"}))
+            .collect();
+        let args = json!({"handles":handles,"timeout":600,"steerable":true});
+        send(&bridge, &tx, id, "session.shell_wait", args);
+    };
+
+    let settled = async || {
+        let is_open = || !bridge.pending.lock().unwrap().is_empty();
+        while is_open() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+
+    // A cancelled await and the time limit of the block leave the shell running.
+    wait(1, &["p1"]);
+    parked(&mut rx, &[1]).await;
+    bridge.cancel(TICKET, 1);
+    settled().await;
+    assert!(stopped.try_recv().is_err());
+
+    // A gather is one wait for each command. `bash.wait` watches several and leaves them.
+    wait(2, &["p1"]);
+    wait(3, &["p2"]);
+    wait(4, &["p3", "p4"]);
+    parked(&mut rx, &[2, 3, 4]).await;
+    is_stopped.store(true, Ordering::SeqCst);
+    for id in [2, 3, 4] {
+        bridge.cancel(TICKET, id);
+    }
+    settled().await;
+    let mut ended = Vec::new();
+    while let Ok((session, WorkCall::WaiterEnded(ids))) = stopped.try_recv() {
+        assert_eq!(session, "session");
+        ended.extend(ids);
+    }
+    ended.sort();
+    assert_eq!(ended, ["p1", "p2"]);
 }
 
 #[tokio::test]
@@ -398,6 +489,7 @@ async fn replacing_eval_scope_does_not_adopt_an_in_flight_result() {
                 block: CallId(block.into()),
                 catalog: catalog.clone(),
                 current: Arc::new(|| true),
+                stopped: Arc::new(|| false),
             }))
         };
         install("first");

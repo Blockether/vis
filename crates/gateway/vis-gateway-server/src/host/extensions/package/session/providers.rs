@@ -225,6 +225,7 @@ mod tests {
                 Default::default(),
                 String::new(),
             ),
+            shells: None,
         }
     }
 

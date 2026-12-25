@@ -108,6 +108,7 @@ struct Worker {
     views: Option<Arc<views::Binding>>,
     provider: services::CallProvider,
     activity: Arc<services::activity::Activity>,
+    shells: Option<Arc<services::Shells>>,
 }
 
 #[derive(Clone)]
@@ -1518,6 +1519,7 @@ async fn finish(
             views: view_binding,
             provider,
             activity,
+            shells: bus.map(|bus| bus.shells()),
         },
         bound,
         declaration,
@@ -1731,6 +1733,40 @@ async fn greet(
 }
 
 impl Extensions {
+    /// The tools of a package `fixture`, served by `peer`.
+    #[cfg(test)]
+    fn with_tools(
+        tools: Value,
+        peer: Box<dyn RuntimeWorker>,
+        shells: Option<Arc<services::Shells>>,
+    ) -> Self {
+        let decl = manifest::declared(json!({"name":"fixture","tools":tools}));
+        let (mut extensions, mut exports) = (Self::default(), BTreeMap::new());
+        extensions.add(
+            &mut exports,
+            Worker {
+                peer: services::WorkerPeer::new(peer, String::new()),
+                discovered: false,
+                owner: "fixture".into(),
+                views: None,
+                provider: Default::default(),
+                activity: services::activity::Activity::new(
+                    Default::default(),
+                    Default::default(),
+                    String::new(),
+                ),
+                shells,
+            },
+            Bound {
+                bound: vec![],
+                grants: None,
+            },
+            &decl,
+        );
+        extensions.tools = Arc::new(exports);
+        extensions
+    }
+
     pub(in crate::host) fn advertised_alias(decl: &Manifest) -> Option<&str> {
         let alias = decl.alias.as_deref()?;
         let mut tools = decl.all_tools().peekable();
@@ -2870,6 +2906,7 @@ mod tests {
                     Default::default(),
                     String::new(),
                 ),
+                shells: None,
             },
             bound,
             &decl,

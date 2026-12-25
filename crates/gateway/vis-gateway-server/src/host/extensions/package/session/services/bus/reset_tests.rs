@@ -32,6 +32,7 @@ async fn reset_fences_queued_call_owned_requests() {
                 .send(Event::Call(Request {
                     door: Door::ContextDetached,
                     call: Some(CallId("call".into())),
+                    origin: CallId("call".into()),
                     payload: Value::Null,
                     closed: cancel.weak_flag(),
                     generation: Arc::downgrade(&bus.peer_closed.lock().unwrap()),

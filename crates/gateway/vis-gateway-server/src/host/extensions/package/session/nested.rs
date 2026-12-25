@@ -71,6 +71,10 @@ pub(super) async fn invoke(
     ancestors.push((export.worker, call.clone()));
     scope.chains.lock().insert(call.clone(), ancestors);
     let _guard = ChainGuard(scope.chains, call.clone());
+    let mut shells = worker
+        .shells
+        .as_ref()
+        .map(|shells| shells.begin(call.clone()));
     let mut context =
         vis_engine::context::SessionContext::extension(scope.session.unwrap_or_default());
     if scope.session.is_some() {
@@ -90,6 +94,11 @@ pub(super) async fn invoke(
     } else {
         worker.peer.call(request).await
     };
+    if reply.is_ok()
+        && let Some(shells) = &mut shells
+    {
+        shells.has_result();
+    }
     let elapsed = timer.map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
     if let Some(activity) = activity {
         use vis_contract::activity::State;

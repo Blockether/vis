@@ -217,6 +217,7 @@ async fn supervisor_routes_replies_and_cancels_a_parked_input() {
             block: CallId("block".into()),
             catalog,
             current: Arc::new(|| true),
+            stopped: Arc::new(|| false),
         }));
         installed.send(()).unwrap();
 

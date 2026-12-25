@@ -688,6 +688,8 @@ pub enum WorkCall {
     TaskCancel(String),
     /// Stop shells when their subagent finishes.
     OwnerEnded,
+    /// Stop these tasks: the call that waited for them has ended.
+    WaiterEnded(Vec<String>),
     TaskLog(String),
     TaskAcknowledge(String),
 }
@@ -702,7 +704,7 @@ impl WorkCall {
                 json!({"result":"unknown","id":id,"message":"No such resource in this session."}),
             ),
             Self::Tasks => Ok(json!({"tasks":[]})),
-            Self::OwnerEnded => Ok(json!({})),
+            Self::OwnerEnded | Self::WaiterEnded(_) => Ok(json!({})),
             _ => Err(ApiError::new(404, "task-not-found", "unknown Task")),
         }
     }
