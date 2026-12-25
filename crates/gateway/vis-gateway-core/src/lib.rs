@@ -15,7 +15,7 @@ pub mod activity;
 #[cfg(test)]
 mod admission_tests;
 pub mod agents;
-mod coding;
+pub mod coding;
 mod contract_data;
 pub mod council;
 pub use routes::{VerifiedBlock, events, settings::session_setting};

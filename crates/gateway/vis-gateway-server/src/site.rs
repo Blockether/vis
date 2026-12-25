@@ -139,7 +139,7 @@ fn bundled_web(engine: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 #[tokio::test]
-async fn html_export_reads_the_bundled_web_app() {
+async fn the_gateway_serves_the_bundled_web_app() {
     use vis_gateway_core::services::SessionHost;
 
     if std::env::var_os("VIS_TEST_BUNDLED_EXPORT").is_some() {
@@ -148,12 +148,26 @@ async fn html_export_reads_the_bundled_web_app() {
             host.transcript_template().await.unwrap().as_deref(),
             Some("page")
         );
+        let get = async |path: &str| {
+            let mut headers = hyper::HeaderMap::new();
+            headers.insert("accept-encoding", "gzip, br".parse().unwrap());
+            let response = web_asset(&hyper::Method::GET, path, &headers).await;
+            let headers = response.unwrap().headers;
+            ["cache-control", "content-encoding"].map(|name| headers.get(name).map(str::to_owned))
+        };
+        let kept = "public, max-age=31536000, immutable".to_owned();
+        assert_eq!(
+            get("/assets/app-C9xK2_aB.js").await,
+            [Some(kept), Some("gzip".into())]
+        );
+        assert_eq!(get("/").await, [Some("no-cache".into()), None]);
         return;
     }
     // Run a copy so no other test sees the bundle or a changed environment.
     let bundle = std::env::temp_dir().join(format!("vis-export-{}", std::process::id()));
     let web = bundle.join("vis-web");
-    fs::create_dir_all(&web).unwrap();
+    fs::create_dir_all(web.join("assets")).unwrap();
+    fs::write(web.join("assets/app-C9xK2_aB.js"), "let a;".repeat(1000)).unwrap();
     fs::write(web.join("index.html"), "ready").unwrap();
     fs::write(web.join("transcript-export.html"), "page").unwrap();
     let engine = bundle
@@ -161,7 +175,7 @@ async fn html_export_reads_the_bundled_web_app() {
         .with_extension(std::env::consts::EXE_EXTENSION);
     fs::copy(std::env::current_exe().unwrap(), &engine).unwrap();
     let mut copy = std::process::Command::new(engine);
-    copy.arg("html_export_reads_the_bundled_web_app")
+    copy.arg("the_gateway_serves_the_bundled_web_app")
         .env_remove("VIS_WEB_DIR")
         .env("VIS_TEST_BUNDLED_EXPORT", "1");
     // On Linux, a child that another test forks during the copy can hold the file
@@ -237,29 +251,59 @@ fn web_file(path: &str) -> Option<(&str, &'static str)> {
     Some((file, mime))
 }
 
-pub(crate) async fn web_asset(path: &str, head: bool) -> Option<vis_gateway_core::Response> {
+/// The web build puts a hash of the content in the name, as in `assets/index-C9xK2_aB.js`.
+/// Eight lower-case letters can be a word of a plain name, so they do not count.
+fn is_named_by_content(file: &str) -> bool {
+    file.strip_prefix("assets/")
+        .and_then(|name| name.rsplit_once('.'))
+        .and_then(|(stem, _)| stem.as_bytes().split_last_chunk::<9>())
+        .is_some_and(|(name, [dash, hash @ ..])| {
+            !name.is_empty() && *dash == b'-' && !hash.iter().all(u8::is_ascii_lowercase)
+        })
+}
+
+pub(crate) async fn web_asset(
+    method: &hyper::Method,
+    path: &str,
+    headers: &hyper::HeaderMap,
+) -> Option<vis_gateway_core::Response> {
     let (file, mime) = web_file(path)?;
+    // A browser keeps a file whose name changes with its content. It asks for the others again.
+    let cache = if is_named_by_content(file) {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
     let file = file.to_owned();
-    let bytes = tokio::task::spawn_blocking(move || {
+    let head = method == hyper::Method::HEAD;
+    let mut request = vis_gateway_core::Request::new(method.as_str(), path);
+    for name in ["accept-encoding", "range"] {
+        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
+            request.headers.insert(name, value);
+        }
+    }
+    let mut response = tokio::task::spawn_blocking(move || {
         let root = web_root()?;
         let file = root.join(file).canonicalize().ok()?;
         if !file.starts_with(&root) {
             return None;
         }
-        optional_read(&file, 32 * 1024 * 1024).ok().flatten()
+        let bytes = optional_read(&file, 32 * 1024 * 1024).ok().flatten()?;
+        if head {
+            let mut response = vis_gateway_core::Response::empty(200);
+            response.headers.insert("content-type", mime);
+            let len = bytes.len().to_string();
+            response.headers.insert("content-length", len);
+            return Some(response);
+        }
+        let mut response = vis_gateway_core::Response::bytes(200, mime, bytes);
+        vis_gateway_core::coding::compress(&request, &mut response);
+        Some(response)
     })
     .await
     .ok()??;
-    let len = bytes.len();
-    let mut response = if head {
-        let mut response = vis_gateway_core::Response::empty(200);
-        response.headers.insert("content-type", mime);
-        response.headers.insert("content-length", len.to_string());
-        response
-    } else {
-        vis_gateway_core::Response::bytes(200, mime, bytes)
-    };
-    response.headers.insert("cache-control", "no-cache");
+    response.headers.insert("cache-control", cache);
+    response.headers.insert("vary", "accept-encoding");
     response.headers.insert("x-content-type-options", "nosniff");
     response.headers.insert("referrer-policy", "no-referrer");
     Some(response)
@@ -268,6 +312,30 @@ pub(crate) async fn web_asset(path: &str, head: bool) -> Option<vis_gateway_core
 #[cfg(test)]
 mod web_tests {
     use super::*;
+
+    #[test]
+    fn only_names_with_a_content_hash_are_kept() {
+        for file in [
+            "assets/index-C9xK2_aB.js",
+            "assets/KaTeX_Main-Regular-B22Nviop.woff2",
+            "assets/mermaid-core--x3Yz-_1.js",
+        ] {
+            assert!(is_named_by_content(file), "{file}");
+        }
+        for file in [
+            "index.html",
+            "sw.js",
+            "vis-logo.png",
+            "assets/vis.svg",
+            "assets/vis-icon.svg",
+            "assets/apple-touch-icon.png",
+            "assets/icon-maskable.png",
+            "assets/-C9xK2_aB.js",
+            "vis-C9xK2_aB.js",
+        ] {
+            assert!(!is_named_by_content(file), "{file}");
+        }
+    }
 
     #[test]
     fn web_files_do_not_include_config_or_traversal() {

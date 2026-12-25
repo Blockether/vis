@@ -182,7 +182,8 @@ pub(crate) fn compressed_media_type(media: &str) -> bool {
     )
 }
 
-pub(crate) fn compress(request: &Request, response: &mut Response) {
+/// Compress a text answer for a client that takes gzip.
+pub fn compress(request: &Request, response: &mut Response) {
     if request.headers.get("range").is_some()
         || response.headers.get("content-range").is_some()
         || response.status == 206

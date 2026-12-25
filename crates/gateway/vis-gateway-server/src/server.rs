@@ -1279,7 +1279,7 @@ async fn answer(
 ) -> Result<HttpResponse<WireBody>, hyper::Error> {
     if matches!(*raw.method(), hyper::Method::GET | hyper::Method::HEAD)
         && let Some(response) =
-            crate::site::web_asset(raw.uri().path(), raw.method() == hyper::Method::HEAD).await
+            crate::site::web_asset(raw.method(), raw.uri().path(), raw.headers()).await
     {
         return Ok(into_http(response));
     }
