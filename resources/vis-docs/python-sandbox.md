@@ -45,7 +45,8 @@ One `check` call covers types and lint together:
   script. Without that script, a project that has both linters uses Oxlint. A script
   that can change files does not run. `lint=False` checks only types.
 - `rs.check` runs Clippy, which also does the work of `cargo check`. It covers tests,
-  examples and benches. `package` takes one crate or a list.
+  examples and benches. `package` takes one crate or a list. It builds in `checks` inside
+  the Cargo target directory, so it does not wait for a build or a test run.
 - `py.check` runs Ruff and the type checker of the project: Pyright, mypy or ty.
   Without a type checker only Ruff runs.
 - `clj.check` runs clj-kondo and the Clojure compiler.

@@ -164,9 +164,30 @@ impl CargoArgs {
     }
 
     async fn run(&self, cx: &CallContext, argv: Vec<String>) -> Result<ToolRun, Error> {
+        self.run_with(cx, argv, Vec::new()).await
+    }
+
+    async fn run_with(
+        &self,
+        cx: &CallContext,
+        argv: Vec<String>,
+        env: Vec<(&str, String)>,
+    ) -> Result<ToolRun, Error> {
         let cwd = directory(cx, &self.cwd).await?;
         let limit = crate::tools::limit(self.timeout)?;
-        self.checked_target(run(cx, argv).cwd(cwd).timeout(limit).await?)
+        let mut cargo = run(cx, argv).cwd(cwd).timeout(limit);
+        for (name, value) in env {
+            cargo = cargo.env(name, value);
+        }
+        self.checked_target(cargo.await?)
+    }
+
+    async fn lint(&self, cx: &CallContext) -> Result<ToolRun, Error> {
+        let cwd = directory(cx, &self.cwd).await?;
+        // If Cargo cannot read the project, Clippy says why.
+        let meta = crate::workspace::metadata(cx, &cwd).await.ok();
+        let env = meta.as_ref().map(check_directories).unwrap_or_default();
+        self.run_with(cx, self.lint_argv(), env).await
     }
 }
 
@@ -290,8 +311,7 @@ impl Tool for CheckTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
-            let (done, own) =
-                vis_lang::join(args.run(cx, args.lint_argv()), args.own_packages(cx)).await;
+            let (done, own) = vis_lang::join(args.lint(cx), args.own_packages(cx)).await;
             let (done, own) = (done?, own?);
             let parsed = CargoOutput::parse(&done.out);
             let mut result = diagnostics(&parsed.messages, own.as_deref())?;
@@ -336,6 +356,22 @@ impl Tool for TestTool {
             run_tests(cx, args).await
         })
     }
+}
+
+/// The directories of a check, inside those of the project. A check shares only build scripts
+/// and macros with a build, but in one directory it waits until the build or test run ends.
+/// The target directory must differ too: Cargo before 1.95 locks it for a check.
+fn check_directories(meta: &Metadata) -> Vec<(&'static str, String)> {
+    let inside = |dir: &str| Path::new(dir).join("checks").to_string_lossy().into_owned();
+    let build = meta.build_directory.as_ref();
+    let build = build.filter(|dir| **dir != meta.target_directory);
+    [
+        ("CARGO_TARGET_DIR", Some(&meta.target_directory)),
+        ("CARGO_BUILD_BUILD_DIR", build),
+    ]
+    .into_iter()
+    .filter_map(|(name, dir)| Some((name, inside(dir?))))
+    .collect()
 }
 
 fn scope_args(argv: &mut Vec<String>, flags: impl IntoIterator<Item = String>) {
@@ -629,6 +665,79 @@ mod tests {
         assert_eq!(top, finding("top/src/lib.rs"));
         assert_eq!(low, finding("low/src/lib.rs"));
         assert_eq!(both, [low, top].concat());
+    }
+
+    /// A build script holds the lock of the build directory until the check is done.
+    #[test]
+    fn a_check_does_not_wait_for_a_build() {
+        let root = std::env::temp_dir().join(format!("vis-rust-lock-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"held\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        );
+        write("src/lib.rs", "");
+        write(
+            "build.rs",
+            r#"fn main() {
+                println!("cargo::rerun-if-env-changed=HOLD");
+                if std::env::var_os("HOLD").is_none() {
+                    return;
+                }
+                std::fs::write("started", "").unwrap();
+                while !std::path::Path::new("release").exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }"#,
+        );
+        let cargo = |argv: &[String]| {
+            let mut command = std::process::Command::new(&argv[0]);
+            command.args(&argv[1..]).current_dir(&root);
+            command
+                .env_remove("CARGO_TARGET_DIR")
+                .env_remove("CARGO_BUILD_BUILD_DIR");
+            command
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            command
+        };
+        let words = crate::workspace::METADATA.map(str::to_owned);
+        let meta = cargo(&words).output().unwrap().stdout;
+        let meta: Metadata = serde_json::from_slice(&meta).unwrap();
+        let args = CargoArgs::default();
+        let mut build = cargo(&args.argv("build")).env("HOLD", "1").spawn().unwrap();
+        let wait = |is_done: &mut dyn FnMut() -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !is_done() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            is_done()
+        };
+        let is_held = wait(&mut || root.join("started").exists());
+        let mut check = cargo(&args.lint_argv());
+        let mut check = check.envs(check_directories(&meta)).spawn().unwrap();
+        let is_checked = wait(&mut || check.try_wait().unwrap().is_some());
+        write("release", "");
+        let (build, check) = (build.wait().unwrap(), check.wait().unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(is_held && build.success() && check.success());
+        assert!(is_checked, "the check waited for the build");
+    }
+
+    #[test]
+    fn a_check_keeps_the_directories_of_the_project() {
+        let dirs = |build: Value| {
+            let meta = json!({"target_directory": "/t", "build_directory": build});
+            check_directories(&serde_json::from_value(meta).unwrap())
+        };
+        let inside = |dir: &str| Path::new(dir).join("checks").to_string_lossy().into_owned();
+        let target = ("CARGO_TARGET_DIR", inside("/t"));
+        let build = ("CARGO_BUILD_BUILD_DIR", inside("/b"));
+        assert_eq!(dirs(json!("/b")), [target, build]);
+        // Cargo before 1.91 has no build directory.
+        assert_eq!(dirs(Value::Null), dirs(json!("/t")));
+        assert_eq!(dirs(Value::Null).len(), 1);
     }
 
     #[test]

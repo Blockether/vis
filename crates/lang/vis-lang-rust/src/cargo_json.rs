@@ -134,6 +134,7 @@ pub(crate) struct Expansion {
 pub(crate) struct Metadata {
     pub workspace_root: String,
     pub target_directory: String,
+    pub build_directory: Option<String>,
     pub workspace_members: Option<Vec<String>>,
     pub packages: Option<Vec<Package>>,
 }

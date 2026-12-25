@@ -40,7 +40,7 @@ struct Member {
     dependencies: Vec<String>,
 }
 
-const METADATA: [&str; 6] = [
+pub(crate) const METADATA: [&str; 6] = [
     "cargo",
     "metadata",
     "--format-version=1",

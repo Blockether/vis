@@ -19,8 +19,9 @@ await rs.run_tests(cwd="crates/gateway/vis-gateway-server", paths="tests/start.r
 
 A path must name a test target root. All roots in one call must belong to one
 package. Cargo checks any required features. A keyword alone filters test names
-after Cargo builds the targets. Checks, builds and tests use the project's
-target directory. Cargo controls access to the build files across sessions.
+after Cargo builds the targets. Builds and tests use the project's target
+directory, and Cargo lets one of them build at a time across sessions. Checks use
+`checks` inside that directory, so they do not wait for a build or a test run.
 
 ## REPL
 
