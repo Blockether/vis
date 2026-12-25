@@ -864,15 +864,14 @@ fn the_index_follows_new_files_and_tool_writes() {
     );
     assert!(grep_text(&mut tools, &repo).contains("main.rs"));
 
-    // The watcher adds a file that another program writes.
-    fs::write(repo.join("new.rs"), "needle\n").unwrap();
-    let start = Instant::now();
-    while !grep_text(&mut tools, &repo).contains("new.rs") {
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "the watcher missed new.rs"
-        );
-        std::thread::sleep(Duration::from_millis(50));
+    // Bug: a search in the same block as a command missed its files, because the watcher
+    // reports them some time later.
+    for n in 0..20 {
+        let folder = format!("made{n}");
+        fs::create_dir(repo.join(&folder)).unwrap();
+        fs::write(repo.join(&folder).join("new.rs"), "needle\n").unwrap();
+        let text = grep_text(&mut tools, &repo);
+        assert!(text.contains(&folder), "{folder} is not in {text}");
     }
 }
 

@@ -2,8 +2,8 @@
 //!
 //! The process keeps one index for each session root and set of search
 //! settings. All sessions of the root share it. A background scan builds the
-//! index and a file watcher keeps it current. A tool that writes a file
-//! refreshes that path at once, so the next search sees the write.
+//! index and a file watcher keeps it current. The watcher is a little late, so
+//! a content search first compares the index with the disk.
 //!
 //! The ignore rules follow Git: the global `core.excludesFile`, the
 //! `info/exclude` file of the repository, and the `.gitignore`, `.ignore` and
@@ -25,7 +25,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// The largest file that a search of a folder reads. Each search thread holds one whole file.
@@ -153,6 +153,8 @@ pub struct Matched {
 pub struct Index {
     root: PathBuf,
     picker: SharedFilePicker,
+    /// The start of the last [`Index::catch_up`], or of the first walk.
+    checked: Mutex<SystemTime>,
 }
 
 impl fmt::Debug for Index {
@@ -191,6 +193,7 @@ impl Index {
             .ok_or_else(|| "The path is not UTF-8.".to_owned())?
             .to_owned();
         let picker = SharedFilePicker::default();
+        let checked = Mutex::new(SystemTime::now());
         let pooled = kind == Kind::Pooled;
         let budget = ContentCacheBudget {
             max_bytes: CONTENT_BYTES,
@@ -226,6 +229,7 @@ impl Index {
         Ok(Self {
             root: root.to_owned(),
             picker,
+            checked,
         })
     }
 
@@ -236,6 +240,23 @@ impl Index {
     /// Wait for the first scan. False when the time ran out.
     pub fn ready(&self, timeout: Duration) -> bool {
         self.picker.wait_for_scan(timeout)
+    }
+
+    /// Take the changes on disk into the index, so a search sees the files of a command that
+    /// just ended. Searches that wait for the same check share it.
+    pub fn catch_up(&self, timeout: Duration) {
+        let asked = SystemTime::now();
+        let mut checked = self.checked.lock().unwrap_or_else(PoisonError::into_inner);
+        if *checked > asked {
+            return;
+        }
+        let start = SystemTime::now();
+        if self
+            .picker
+            .refresh_changed(frecency(), *checked, timeout.min(REFRESH))
+        {
+            *checked = start;
+        }
     }
 
     /// True when the index holds a file or a folder below `prefix`.
@@ -763,6 +784,7 @@ mod tests {
             Arc::new(Index {
                 root: PathBuf::from(name),
                 picker: SharedFilePicker::default(),
+                checked: Mutex::new(SystemTime::now()),
             })
         };
         let busy = index("busy");
@@ -787,6 +809,7 @@ mod tests {
         let index = Arc::new(Index {
             root: root.clone(),
             picker: SharedFilePicker::default(),
+            checked: Mutex::new(SystemTime::now()),
         });
         pool().slots.insert(
             key.clone(),

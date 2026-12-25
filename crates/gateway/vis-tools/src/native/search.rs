@@ -175,6 +175,7 @@ impl<'a> NativeSearch<'a> {
         if !source.index.ready(self.remaining(deadline)) {
             return None;
         }
+        source.index.catch_up(self.remaining(deadline));
         if source.prefix.is_empty() || source.index.holds(&source.prefix) {
             return Some(source);
         }
