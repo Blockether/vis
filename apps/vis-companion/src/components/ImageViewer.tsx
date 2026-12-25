@@ -48,6 +48,7 @@ import { cropTransform, initialCrop, type CropOptions } from '../lib/crop';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery-state';
+import type { PictureSize } from '../lib/media-frame';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 
 interface ExpandableImageProps {
@@ -60,6 +61,8 @@ interface ExpandableImageProps {
   loading?: 'eager' | 'lazy';
   decoding?: 'async' | 'auto' | 'sync';
   onError?: () => void;
+  /** The size of the picture in pixels, once it has loaded. */
+  onSize?: (size: PictureSize) => void;
   /**
    * Given, the viewer can hand the picture BACK: the flattened image (original
    * pixels plus every annotation) for the caller to put where the original was.
@@ -109,6 +112,7 @@ export function ExpandableImage({
   loading = 'lazy',
   decoding = 'async',
   onError,
+  onSize,
   onApply,
   overlayId,
   galleryAt,
@@ -150,6 +154,10 @@ export function ExpandableImage({
           loading={loading}
           decoding={decoding}
           onError={onError}
+          onLoad={onSize && ((event) => {
+            const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+            if (width > 0 && height > 0) onSize({ width, height });
+          })}
           className={className}
         />
         {children}

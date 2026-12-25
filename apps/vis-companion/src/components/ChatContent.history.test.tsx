@@ -335,6 +335,11 @@ describe('attachment visibility', () => {
     const [target, notify] = [...seen][0];
     act(() => notify([{ target, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
     const first = await screen.findByRole('button', { name: 'Open shot-0.png full screen' });
+    // User report: empty bands stood beside a picture whose ratio was not that of its tile.
+    const picture = screen.getByAltText('shot-0.png');
+    Object.defineProperties(picture, { naturalWidth: { value: 400 }, naturalHeight: { value: 860 } });
+    fireEvent.load(picture);
+    expect(first.parentElement).toHaveStyle({ aspectRatio: '400 / 860' });
     expect(attachmentUrl).toHaveBeenCalledOnce();
     fireEvent.click(first);
     expect(await screen.findAllByText('1 of 10')).not.toHaveLength(0);

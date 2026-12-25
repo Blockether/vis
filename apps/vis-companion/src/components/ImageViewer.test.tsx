@@ -1377,6 +1377,15 @@ it('dismisses the composer keyboard when opening a transcript image', () => {
 });
 
 describe('the carousel is the gallery', () => {
+  /** Tiles of these widths, 10 px apart. jsdom has no layout. */
+  const layOut = (strip: HTMLElement, widths: number[]) => {
+    let left = 0;
+    widths.forEach((width, at) => {
+      Object.defineProperties(strip.children[at], { offsetLeft: { value: left }, offsetWidth: { value: width } });
+      left += width + 10;
+    });
+  };
+
   it('moves by whole pictures and stops at each end', () => {
     act(() => root.render(
       <MediaCarousel summary="3 images"><MediaTile>a</MediaTile><MediaTile>b</MediaTile><MediaTile>c</MediaTile></MediaCarousel>,
@@ -1387,18 +1396,22 @@ describe('the carousel is the gallery', () => {
     expect([previous().disabled, next().disabled]).toEqual([true, true]);
 
     Object.defineProperties(strip, { clientWidth: { value: 400 }, scrollWidth: { value: 900 } });
-    Object.defineProperty(strip.children[1], 'offsetLeft', { value: 300 });
-    strip.scrollBy = ((options: ScrollToOptions) => {
-      strip.scrollLeft = Math.min(500, Math.max(0, strip.scrollLeft + (options.left ?? 0)));
+    layOut(strip, [240, 440, 200]);
+    strip.scrollTo = ((options: ScrollToOptions) => {
+      strip.scrollLeft = Math.min(500, Math.max(0, options.left ?? 0));
       strip.dispatchEvent(new Event('scroll', { bubbles: true }));
-    }) as typeof strip.scrollBy;
+    }) as typeof strip.scrollTo;
     act(() => { strip.dispatchEvent(new Event('scroll', { bubbles: true })); });
     expect([previous().disabled, next().disabled]).toEqual([true, false]);
     act(() => next().click());
-    expect(strip.scrollLeft).toBe(300);
+    expect(strip.scrollLeft).toBe(250);
     expect([previous().disabled, next().disabled]).toEqual([false, false]);
     act(() => next().click());
     expect([previous().disabled, next().disabled]).toEqual([false, true]);
+    act(() => previous().click());
+    expect(strip.scrollLeft).toBe(250);
+    act(() => previous().click());
+    expect(strip.scrollLeft).toBe(0);
   });
 
   // User report: the row moved under a finger, but not under the mouse.
@@ -1414,7 +1427,7 @@ describe('the carousel is the gallery', () => {
     ));
     const strip = host.querySelector<HTMLElement>('[role="group"][aria-label="3 images"]')!;
     Object.defineProperties(strip, { clientWidth: { value: 400 }, scrollWidth: { value: 900 } });
-    Object.defineProperty(strip.children[1], 'offsetLeft', { value: 300 });
+    layOut(strip, [240, 440, 200]);
     const scrollTo = vi.fn();
     strip.scrollTo = scrollTo as typeof strip.scrollTo;
     const picture = control('Open drag-0.png full screen');
@@ -1432,7 +1445,7 @@ describe('the carousel is the gallery', () => {
     } finally {
       now.mockRestore();
     }
-    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 300 });
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 250 });
     expect(document.querySelector('dialog[open]')).toBeNull();
 
     mouse('pointerdown', 300, 1);

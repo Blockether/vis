@@ -88,11 +88,15 @@ export function mediaGroupLayout(count: number): MediaLayout {
 export const mediaCarouselClass =
   'flex min-w-0 select-none snap-x snap-mandatory gap-(--layout-gap) overflow-x-auto overscroll-x-contain [scrollbar-width:none] motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden';
 
-/** One picture of the carousel, reserved before its bytes land. Its width leaves a
- *  part of the next picture in view, which shows that the row scrolls. It holds the
- *  whole picture (`mediaContentClass`): a crop hides what a screenshot shows. */
+/** One picture of the carousel. All have one height, reserved before the bytes land.
+ *  The width is 4:3 until the picture loads, then the picture's own ratio, so no empty
+ *  mat shows beside it. */
 export const mediaTileFrameClass =
-  'block aspect-[4/3] w-4/5 shrink-0 snap-start overflow-hidden border border-code-edge bg-code sm:w-[45%] mouse:w-[40%]';
+  'block aspect-[4/3] h-48 min-w-16 max-w-full shrink-0 snap-start overflow-hidden border border-code-edge bg-code mouse:h-72';
+
+/** The picture fills its tile. The ratios match, so only a picture that meets the
+ *  width limits of the tile (a panorama, a thin strip) loses its edges here. */
+export const mediaTileContentClass = 'block h-full w-full object-cover object-center';
 
 /**
  * The size of a picture whose bytes are INLINE (bare base64 or a `data:` URL), read

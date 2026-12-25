@@ -7,6 +7,12 @@ const THROW_MS = 200;
 /** No scroll event for this long means that the strip stands still. */
 const SETTLED_MS = 150;
 
+/** The scroll position at which each item of a row starts. Items can differ in width. */
+export function itemStarts(strip: HTMLElement): number[] {
+  const items = [...strip.children] as HTMLElement[];
+  return items.map((item) => item.offsetLeft - items[0].offsetLeft);
+}
+
 /**
  * Drag a snapping row sideways with the mouse. Touch and trackpad already scroll it.
  *
@@ -34,15 +40,14 @@ export function useDragScroll(ref: RefObject<HTMLElement | null>) {
       if (!ended?.isMoving) return;
       strip.style.cursor = '';
       strip.style.scrollBehavior = '';
-      const [first, second] = strip.children as unknown as HTMLElement[];
-      const pitch = first && second ? second.offsetLeft - first.offsetLeft : 0;
-      if (pitch > 0) {
-        // A pointer that rested before the release throws nothing.
-        const speed = performance.now() - ended.lastAt < 80 ? ended.speed : 0;
-        const view = strip.clientWidth;
-        const thrown = Math.min(view, Math.max(-view, -speed * THROW_MS));
-        strip.scrollTo({ left: Math.round((strip.scrollLeft + thrown) / pitch) * pitch });
-      }
+      // A pointer that rested before the release throws nothing.
+      const speed = performance.now() - ended.lastAt < 80 ? ended.speed : 0;
+      const view = strip.clientWidth;
+      const target = strip.scrollLeft + Math.min(view, Math.max(-view, -speed * THROW_MS));
+      // The end of the row is a stop too: the last items cannot reach the left edge.
+      const last = strip.scrollWidth - view;
+      const stops = [...itemStarts(strip).filter((start) => start < last), last];
+      strip.scrollTo({ left: stops.reduce((best, stop) => (Math.abs(stop - target) < Math.abs(best - target) ? stop : best)) });
       settleSoon();
     };
     const down = (event: PointerEvent) => {

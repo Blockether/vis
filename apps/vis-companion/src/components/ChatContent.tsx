@@ -166,6 +166,8 @@ import {
   mediaContentClass,
   mediaGroupLayout,
   mediaPendingClass,
+  mediaTileContentClass,
+  type PictureSize,
   type MediaLayout,
 } from '../lib/media-frame';
 import { mediaStreamSrc } from '../lib/media-stream';
@@ -2369,7 +2371,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
 // it already holds: collapsing to a text line here would shove the reader
 // just as hard as growing did. The box belongs to `MediaPlate`/`MediaTile`,
 // which is why nothing below can change it.
-function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
+function PictureContent({ name, media, layout, galleryAt, onSize }: MediaTileProps & { onSize: (size: PictureSize) => void }) {
   const { failed, url, placeholderRef, isVideo, setFailed, attempt, setUrl, setAttempt } = media;
   const isTile = layout === 'carousel';
   if (failed) return (
@@ -2411,7 +2413,8 @@ function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
         setUrl(null);
         setAttempt((current) => current + 1);
       }}
-      className={mediaContentClass}
+      onSize={onSize}
+      className={isTile ? mediaTileContentClass : mediaContentClass}
     />
   );
 }
@@ -2420,9 +2423,10 @@ function PictureTile(props: MediaTileProps) {
   const { client, sid, attachment, name, media, layout } = props;
   const { failed, isVideo, iterationId, index } = media;
   const isTile = layout === 'carousel';
-  const body = <PictureContent {...props} />;
+  const [size, setSize] = useState<PictureSize | null>(null);
+  const body = <PictureContent {...props} onSize={setSize} />;
 
-  if (isTile) return <MediaTile>{body}</MediaTile>;
+  if (isTile) return <MediaTile size={size}>{body}</MediaTile>;
   return (
     <MediaPlate
       name={name}

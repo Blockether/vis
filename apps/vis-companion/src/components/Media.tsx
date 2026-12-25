@@ -22,7 +22,7 @@ import {
   plateFit,
   type PictureSize,
 } from '../lib/media-frame';
-import { useDragScroll } from '../lib/drag-scroll';
+import { itemStarts, useDragScroll } from '../lib/drag-scroll';
 import { ImageGallery } from '../lib/gallery';
 import type { TranscriptionSegment, TurnAttachment } from '@/lib/wire.generated';
 import { ArrowOutIcon, ChevronIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
@@ -695,16 +695,23 @@ export function MediaCarousel({ summary, children }: { summary: string; children
     if (!strip || typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(measure);
     watch.observe(strip);
+    // A picture takes its own width when it loads.
+    for (const tile of strip.children) watch.observe(tile);
     return () => watch.disconnect();
   }, [children]);
   const move = (direction: 1 | -1) => {
     const strip = stripRef.current;
     if (!strip) return;
-    // Whole pictures only: WebKit does not snap a scroll that a script made.
-    const [first, second] = strip.querySelectorAll<HTMLElement>(':scope > *');
-    if (!first || !second) return;
-    const pitch = second.offsetLeft - first.offsetLeft;
-    strip.scrollBy({ left: direction * pitch * Math.max(1, Math.floor(strip.clientWidth / pitch)) });
+    // Stop at the start of a picture: WebKit does not snap a scroll that a script made.
+    const { scrollLeft: from, clientWidth: view } = strip;
+    const starts = itemStarts(strip);
+    const tiles = [...strip.children] as HTMLElement[];
+    const left = direction > 0
+      // The first picture that is cut or out of view on the right.
+      ? starts.find((start, at) => start > from + 1 && start + tiles[at].offsetWidth > from + view + 1)
+      // One view back, or one picture when the previous one is wider than the view.
+      : starts.find((start) => start >= from - view && start < from - 1) ?? starts.filter((start) => start < from - 1).at(-1);
+    strip.scrollTo({ left: left ?? (direction > 0 ? strip.scrollWidth : 0) });
   };
 
   return (
@@ -730,6 +737,10 @@ export function MediaCarousel({ summary, children }: { summary: string; children
 
 /** ONE picture of a {@link MediaCarousel}: the plate's own paper and edge, and
  *  reserved before its bytes land for exactly the same reason the plate is. */
-export function MediaTile({ children }: { children: ReactNode }) {
-  return <div className={mediaTileFrameClass}>{children}</div>;
+export function MediaTile({ size, children }: { size?: PictureSize | null; children: ReactNode }) {
+  return (
+    <div className={mediaTileFrameClass} style={size ? { aspectRatio: `${size.width} / ${size.height}` } : undefined}>
+      {children}
+    </div>
+  );
 }
