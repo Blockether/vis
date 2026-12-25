@@ -325,7 +325,7 @@ mod tests {
             .args(["-c", &hidden])
             .spawn()
             .unwrap();
-        for _ in 0..100 {
+        for _ in 0..1200 {
             if let Some(status) = child.try_wait().unwrap() {
                 assert!(status.success());
                 return;

@@ -27,12 +27,14 @@ BLOCKS = [
     'print(await fold_session("t1/i11", "Lint passed"))',
 ]
 PROGRESS = "Checking the lexer next."
+SUGGESTION = "This is an app-generated request for a suggested next user message."
 
 
 def script(requests, blocks, progress=None, *, tool="py3"):
     def chat(body):
-        if not body.get("tools"):
-            return None  # Ignore title and suggestion requests.
+        # Ignore the title request and the request for a suggested next message.
+        if not body.get("tools") or SUGGESTION in str(body["messages"][-1]["content"]):
+            return None
         index = len(requests)
         requests.append(body["messages"])
         if index >= len(blocks) or blocks[index] is None:

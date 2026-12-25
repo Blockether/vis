@@ -60,18 +60,13 @@ impl Team {
 
     /// Wait until the child completed its work after the third model call of the team.
     async fn followed_up(&self) {
-        let mut seen = String::new();
-        for _ in 0..200 {
-            let row = self.row().await;
-            let calls = self.script.calls.lock().len();
-            let done = row.status == AgentStatus::Completed && row.finished_at.is_some();
-            if done && calls == 3 {
-                return;
-            }
-            seen = format!("{calls} model calls, {row:?}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("The child did not complete: {seen}");
+        self.h
+            .until(async || {
+                let row = self.row().await;
+                let done = row.status == AgentStatus::Completed && row.finished_at.is_some();
+                done && self.script.calls.lock().len() == 3
+            })
+            .await;
     }
 
     /// Mark the running turn of the child as cancelled, but do not stop it yet.

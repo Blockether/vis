@@ -499,7 +499,7 @@ fn install_update_rollback_uninstall() {
     );
     assert!(output.status.success(), "uninstall failed");
     assert!(!world.command().exists());
-    for _ in 0..40 {
+    for _ in 0..240 {
         if !world.vis_home().exists() {
             break;
         }

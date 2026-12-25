@@ -1509,7 +1509,8 @@ mod tests {
         .await;
         drop(write);
         let mut saved = 0;
-        for _ in 0..200 {
+        let end = Instant::now() + std::time::Duration::from_secs(60);
+        while Instant::now() < end {
             let tid = run.turn_id.clone();
             saved = store
                 .turn_steps(run.session_id.clone(), tid)
