@@ -183,7 +183,7 @@ pub struct Turn {
     pub meta: TurnMeta,
     #[serde(rename = "type")]
     pub kind: String,
-    pub session_state_id: String,
+    pub session_state_id: SessionStateId,
     pub user_request: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_request: Option<String>,
@@ -236,9 +236,9 @@ pub fn final_answer<'a>(turn: &str, content: &'a [Block]) -> Option<&'a str> {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TurnState {
-    pub state_id: String,
+    pub state_id: TurnStateId,
     pub version: i64,
-    pub forked_from_session_turn_state_id: Option<String>,
+    pub forked_from_session_turn_state_id: Option<TurnStateId>,
     pub status: TurnStatus,
     pub prior_outcome: Option<PriorOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]

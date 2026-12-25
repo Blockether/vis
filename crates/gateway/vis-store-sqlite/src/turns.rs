@@ -43,13 +43,15 @@ const FULL:&str="q.*,ts.status,ts.iteration_count,ts.duration_ms,ts.input_tokens
     ts.input_cache_read_tokens,ts.output_tokens,ts.output_reasoning_tokens,ts.total_cost_usd,ts.content_json,ts.error,ts.llm_root_provider,
     ts.llm_root_model,ts.prior_outcome";
 
-pub(crate) fn latest_turn(db: &Connection, id: &str) -> Result<Option<String>> {
-    one(db, LATEST_TURN, [id], |r| r.get(0))
+pub(crate) fn latest_turn(db: &Connection, id: &str) -> Result<Option<TurnStateId>> {
+    one(db, LATEST_TURN, [id], |r| {
+        Ok(TurnStateId::new(r.get::<_, String>(0)?))
+    })
 }
 
 /// The latest attempt of a turn.
 pub(crate) struct LatestRun {
-    pub state: String,
+    pub state: TurnStateId,
     is_running: bool,
     /// The session of the turn. No other session reads its turns: a fork has a copy.
     pub owner: String,
@@ -57,8 +59,8 @@ pub(crate) struct LatestRun {
 
 impl LatestRun {
     /// Whether `expected` still runs. Without it, any attempt is good.
-    pub fn accepts(&self, expected: Option<&str>) -> bool {
-        expected.is_none_or(|state| state == self.state && self.is_running)
+    pub fn accepts(&self, expected: Option<&TurnStateId>) -> bool {
+        expected.is_none_or(|state| *state == self.state && self.is_running)
     }
 }
 
@@ -73,7 +75,7 @@ pub(crate) fn latest_run(db: &Connection, turn: &str) -> Result<Option<LatestRun
         [turn],
         |r| {
             Ok(LatestRun {
-                state: r.get(0)?,
+                state: TurnStateId::new(r.get::<_, String>(0)?),
                 is_running: r.get(1)?,
                 owner: r.get(2)?,
             })
@@ -182,7 +184,7 @@ fn turn_row(r: &Row<'_>) -> rusqlite::Result<Turn> {
     Ok(Turn {
         meta: meta(r)?,
         kind: "turn".into(),
-        session_state_id: r.get("session_state_id")?,
+        session_state_id: SessionStateId::new(r.get::<_, String>("session_state_id")?),
         user_request: crate::blob_text(r, "user_request")?,
         display_request: r.get("display_request")?,
         iteration_count: r.get("iteration_count")?,
@@ -298,12 +300,12 @@ fn create_with_owner<'a>(
     }
     crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request)
         VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4,?5,?6,?7)",
-        params![id,parent,user_request,match input.request_kind{ RequestKind::User=>"user",RequestKind::Council=>"council" },input.council_entry_id,now,display_request])?;
+        params![id,parent.as_str(),user_request,match input.request_kind{ RequestKind::User=>"user",RequestKind::Council=>"council" },input.council_entry_id,now,display_request])?;
     crate::execute_cached(
         db,
         "INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES(?1,?2,0,?3,?4)",
         params![
-            state,
+            state.as_str(),
             id,
             input.status.unwrap_or(TurnStatus::Running).as_str(),
             now
@@ -331,7 +333,7 @@ impl SqliteStore {
     fn write_fact<T: Default>(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         mut save: impl FnMut(&Connection, &str) -> Result<T>,
     ) -> vis_store::Result<T> {
         self.write_scoped(|db| {
@@ -348,13 +350,13 @@ impl SqliteStore {
         status: Option<TurnStatus>,
         provider: Option<&str>,
         model: Option<&str>,
-    ) -> vis_store::Result<Option<String>> {
+    ) -> vis_store::Result<Option<TurnStateId>> {
         self.write(|db| {
             let Some(parent)=latest_turn(db,id)? else{return Ok(None)};
-            let state=new_id(db)?;
+            let state=TurnStateId::new(new_id(db)?);
             db.execute("INSERT INTO session_turn_state(id,session_turn_soul_id,version,forked_from_session_turn_state_id,status,llm_root_provider,llm_root_model,created_at)
                 SELECT ?1,session_turn_soul_id,version+1,id,?2,?3,?4,?5 FROM session_turn_state WHERE id=?6",
-                params![state,status.unwrap_or(TurnStatus::Running).as_str(),provider,model,now_ms(),parent])?;
+                params![state.as_str(),status.unwrap_or(TurnStatus::Running).as_str(),provider,model,now_ms(),parent.as_str()])?;
             Ok(Some(state))
         })
     }
@@ -362,7 +364,7 @@ impl SqliteStore {
     fn finish_turn(
         &self,
         id: &str,
-        expected: Option<&str>,
+        expected: Option<&TurnStateId>,
         finish: &FinishTurn,
     ) -> vis_store::Result<bool> {
         self.finish_turn_with(id, expected, finish, &mut |_| Ok(()))
@@ -371,7 +373,7 @@ impl SqliteStore {
     fn finish_turn_with(
         &self,
         id: &str,
-        expected: Option<&str>,
+        expected: Option<&TurnStateId>,
         finish: &FinishTurn,
         after: &mut dyn FnMut(&Connection) -> Result<()>,
     ) -> vis_store::Result<bool> {
@@ -381,7 +383,7 @@ impl SqliteStore {
         let cost = finish.cost.as_ref();
         self.write_scoped(|db| {
             let Some(LatestRun { state, owner, .. })=latest_run(db,id)? else{return Ok((false,None))};
-            if expected.is_some_and(|expected| expected != state) {return Ok((false,None));}
+            if expected.is_some_and(|expected| *expected != state) {return Ok((false,None));}
             let updated=crate::execute_cached(db, "UPDATE session_turn_state SET status=?2,iteration_count=coalesce(?3,iteration_count),duration_ms=coalesce(?4,duration_ms),
                 input_tokens=CASE WHEN ?5 THEN ?6 ELSE input_tokens END,input_regular_tokens=CASE WHEN ?5 THEN ?7 ELSE input_regular_tokens END,
                 input_cache_write_tokens=CASE WHEN ?5 THEN ?8 ELSE input_cache_write_tokens END,input_cache_read_tokens=CASE WHEN ?5 THEN ?9 ELSE input_cache_read_tokens END,
@@ -389,7 +391,7 @@ impl SqliteStore {
                 total_cost_usd=coalesce(?12,total_cost_usd),llm_root_provider=coalesce(?13,llm_root_provider),llm_root_model=coalesce(?14,llm_root_model),
                 llm_root_account=coalesce(?18,llm_root_account),
                 content_json=coalesce(?15,content_json),error=coalesce(?16,error),prior_outcome=coalesce(?17,prior_outcome)
-                WHERE id=?1 AND status='running'",params![state,finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome.map(PriorOutcome::as_str),cost.and_then(|c|c.account.as_ref())])?!=0;
+                WHERE id=?1 AND status='running'",params![state.as_str(),finish.status.unwrap_or_default().as_str(),finish.iteration_count,finish.duration_ms,finish.tokens.is_some(),t.input.unwrap_or_default(),t.regular(),t.cache_created.unwrap_or_default(),t.cached.unwrap_or_default(),t.output.unwrap_or_default(),t.reasoning.unwrap_or_default(),cost.map(|c|c.total_cost.unwrap_or_default()),cost.and_then(|c|c.provider.as_ref()),cost.and_then(|c|c.model.as_ref()),content,error,finish.prior_outcome.map(PriorOutcome::as_str),cost.and_then(|c|c.account.as_ref())])?!=0;
             if updated {
                 // Cancellation can drop ASR before the last file. No transcript will follow.
                 crate::execute_cached(db, "INSERT OR IGNORE INTO session_attachment_meta(attachment_id,key,value)
@@ -518,9 +520,9 @@ impl TurnStore for SqliteStore {
         SqliteStore::model_history_slice(self, sid, current, old)
     }
 
-    fn turn_run_is_active(&self, turn: &str, state: &str) -> vis_store::Result<bool> {
+    fn turn_run_is_active(&self, turn: &str, state: &TurnStateId) -> vis_store::Result<bool> {
         self.read(|db| {
-            Ok(one(db, &format!("SELECT 1 FROM session_turn_state WHERE id=({LATEST_TURN}) AND id=?2 AND status='running'"), params![turn, state], |r|r.get::<_,i64>(0))?.is_some())
+            Ok(one(db, &format!("SELECT 1 FROM session_turn_state WHERE id=({LATEST_TURN}) AND id=?2 AND status='running'"), params![turn, state.as_str()], |r|r.get::<_,i64>(0))?.is_some())
         })
     }
 
@@ -528,7 +530,7 @@ impl TurnStore for SqliteStore {
         &self,
         sid: &str,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
     ) -> vis_store::Result<bool> {
         self.read(|db| Ok(facts::active_session(db, turn, state)?.as_deref() == Some(sid)))
     }
@@ -547,7 +549,7 @@ impl TurnStore for SqliteStore {
     fn turn_finish_run(
         &self,
         id: &str,
-        state: &str,
+        state: &TurnStateId,
         finish: &FinishTurn,
     ) -> vis_store::Result<bool> {
         self.finish_turn(id, Some(state), finish)
@@ -559,7 +561,7 @@ impl TurnStore for SqliteStore {
     fn turn_finish_run_and_forget(
         &self,
         id: &str,
-        state: &str,
+        state: &TurnStateId,
         finish: &FinishTurn,
         replay: &AggregateFilter,
     ) -> vis_store::Result<(bool, Option<vis_store::Error>)> {
@@ -587,7 +589,7 @@ impl TurnStore for SqliteStore {
 
     fn turn_states(&self, id: &str) -> vis_store::Result<Vec<TurnState>> {
         self.read(|db| rows(db,"SELECT s.id,s.version,s.forked_from_session_turn_state_id,s.status,s.prior_outcome,s.llm_root_provider,s.llm_root_model,s.created_at,
-            (SELECT count(*) FROM session_turn_iteration i WHERE i.session_turn_state_id=s.id) FROM session_turn_state s WHERE s.session_turn_soul_id=?1 ORDER BY s.version",[id],|r|Ok(TurnState {state_id:r.get(0)?,version:r.get(1)?,forked_from_session_turn_state_id:r.get(2)?,status:crate::turn_status(r,"status")?,prior_outcome:prior_outcome(r)?,provider:r.get(5)?,model:r.get(6)?,created_at:r.get(7)?,iteration_count:r.get(8)?})))
+            (SELECT count(*) FROM session_turn_iteration i WHERE i.session_turn_state_id=s.id) FROM session_turn_state s WHERE s.session_turn_soul_id=?1 ORDER BY s.version",[id],|r|Ok(TurnState {state_id:TurnStateId::new(r.get::<_,String>(0)?),version:r.get(1)?,forked_from_session_turn_state_id:r.get::<_,Option<String>>(2)?.map(TurnStateId::new),status:crate::turn_status(r,"status")?,prior_outcome:prior_outcome(r)?,provider:r.get(5)?,model:r.get(6)?,created_at:r.get(7)?,iteration_count:r.get(8)?})))
     }
 
     fn session_turns(&self, id: &str) -> vis_store::Result<Vec<Turn>> {
@@ -737,7 +739,7 @@ impl TurnStore for SqliteStore {
     fn append_fold(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         expected: FoldHead,
         removed: &[usize],
         intent: &Value,
@@ -771,7 +773,7 @@ impl TurnStore for SqliteStore {
     fn save_folds(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         prior_revision: u64,
         intents: &Value,
     ) -> vis_store::Result<bool> {
@@ -795,7 +797,7 @@ impl TurnStore for SqliteStore {
     fn save_pressure(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         measurement: &Value,
     ) -> vis_store::Result<bool> {
         self.write_fact(turn, state, |db, sid| {
@@ -809,7 +811,7 @@ impl TurnStore for SqliteStore {
             crate::execute_cached(
                 db,
                 "UPDATE session_turn_state SET pressure_measurement=?2,pressure_stale=0 WHERE id=?1",
-                params![state, payload::pack(measurement)?],
+                params![state.as_str(), payload::pack(measurement)?],
             )?;
             Ok(true)
         })
@@ -825,7 +827,7 @@ impl TurnStore for SqliteStore {
     fn save_reinspection(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         attachment: &str,
         iteration: u64,
     ) -> vis_store::Result<bool> {
@@ -837,7 +839,7 @@ impl TurnStore for SqliteStore {
             }
             let mut scope = serde_json::Map::new();
             scope.insert("turn_id".into(), turn.into());
-            scope.insert("state_id".into(), state.into());
+            scope.insert("state_id".into(), state.as_str().into());
             scope.insert("iteration".into(), iteration.into());
             if let Some(old) = old
                 && let facts::Show::Done(previous) = facts::resolve_show(db, old, turn, state)?
@@ -853,7 +855,7 @@ impl TurnStore for SqliteStore {
             crate::execute_cached(
                 db,
                 "UPDATE session_turn_state SET image_reinspections=?2 WHERE id=?1",
-                params![state, payload::pack(&Value::Object(shown))?],
+                params![state.as_str(), payload::pack(&Value::Object(shown))?],
             )?;
             Ok(true)
         })

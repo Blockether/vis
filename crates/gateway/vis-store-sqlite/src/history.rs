@@ -128,7 +128,7 @@ impl SqliteStore {
     ) -> vis_store::Result<HistorySlice> {
         self.writer_snapshot(|db| {
             let Some((state, before)) = one(db, CURRENT_ROOT, params![sid, current], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                Ok((SessionStateId::new(r.get::<_, String>(0)?), r.get::<_, i64>(1)?))
             })? else {
                 let rows = turn_history_on(db, sid)?.into_iter().take_while(|r| r.session_turn_id != current).collect();
                 return slice(db, rows, None, false);
@@ -144,13 +144,13 @@ impl SqliteStore {
             let (first, ordinal) = warm.map_or((i64::MIN, 0), |tip| (tip.before, tip.ordinal));
             let mut suffix = rows(db, &format!("SELECT {HISTORY_FIELDS} FROM session_turn_soul q {TURN_JOIN}
                 WHERE q.session_state_id=?1 AND q.position>=?2 AND q.position<?3 ORDER BY q.position"),
-                params![state, first, before], read_history)?;
+                params![state.as_str(), first, before], read_history)?;
             for (i, row) in suffix.iter_mut().enumerate() {
                 row.turn_pos = ordinal.saturating_add(i);
             }
             let ticket = NEXT_TIP.fetch_add(1, Ordering::Relaxed);
             db.execute("INSERT INTO vis_history_tip VALUES(?1,?2,?3)
-                ON CONFLICT(state) DO UPDATE SET ticket=excluded.ticket,before=excluded.before", params![ticket, state, before])?;
+                ON CONFLICT(state) DO UPDATE SET ticket=excluded.ticket,before=excluded.before", params![ticket, state.as_str(), before])?;
             db.execute("DELETE FROM vis_history_tip WHERE ticket IN (
                 SELECT ticket FROM vis_history_tip ORDER BY ticket DESC LIMIT -1 OFFSET 8)", [])?;
             let cursor = HistoryCursor { ticket, state, before, ordinal: ordinal.saturating_add(suffix.len()), version };

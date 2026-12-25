@@ -257,7 +257,7 @@ impl AutomationStore for SqliteStore {
                 .ok_or(crate::Error::Invalid("Cannot claim the callback turn."))?;
             Ok(Some(CallbackTurn {
                 turn_id: turn,
-                attempt_id: Some(attempt),
+                attempt_id: Some(attempt.into_string()),
             }))
         })
     }

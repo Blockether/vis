@@ -291,9 +291,10 @@ fn show(store: &dyn db::Store, s: &db::Session) -> db::Result<String> {
             .map(|r| {
                 vec![
                     r.version.to_string(),
-                    r.state_id,
+                    r.state_id.into_string(),
                     r.parent_state_id
-                        .as_deref()
+                        .as_ref()
+                        .map(db::SessionStateId::as_str)
                         .and_then(|p| p.get(..8))
                         .unwrap_or("-")
                         .into(),

@@ -68,7 +68,7 @@ pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Value>> {
 
 pub(super) fn record(
     db: &Connection,
-    state: &str,
+    state: &TurnStateId,
     prior: u64,
     count: usize,
     removed: &[usize],
@@ -82,14 +82,14 @@ pub(super) fn record(
     crate::execute_cached(
         db,
         "UPDATE session_turn_state SET fold_revision=?2,pressure_stale=1 WHERE id=?1",
-        params![state, revision],
+        params![state.as_str(), revision],
     )?;
     if !removed.is_empty() || !added.is_empty() {
         crate::execute_cached(
             db,
             "INSERT INTO session_fold_event(state_id,removed,added,result_count) VALUES(?1,?2,?3,?4)",
             params![
-                state,
+                state.as_str(),
                 serde_json::to_string(removed)?,
                 serde_json::to_string(added)?,
                 result_count
@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn running() -> (SqliteStore, String, String, String) {
+    fn running() -> (SqliteStore, String, String, TurnStateId) {
         let store = SqliteStore::memory().unwrap();
         let sid = store
             .session_create(&NewSession {

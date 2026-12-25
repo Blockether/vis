@@ -128,7 +128,7 @@ fn replay_body(step: &Step) -> db::Result<Value> {
 pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::ReplayStep> {
     Ok(db::ReplayStep {
         session: run.session_id.clone(),
-        state: run.run_id.clone(),
+        state: run_state(run),
         position: step.position,
         content: db::PackedJson::new(&replay_body(step)?)?,
     })
@@ -168,7 +168,7 @@ fn replay_steps(
     db: &dyn db::Store,
     sid: &str,
     tid: &str,
-    state: &str,
+    state: &db::TurnStateId,
     expected: i64,
 ) -> db::Result<Option<Replay>> {
     let mut steps = Vec::new();
@@ -227,7 +227,7 @@ pub(super) fn park(db: &dyn db::Store, run: &Run, clean: bool) -> db::Result<boo
     };
     checkpoint.clean = clean;
     checkpoint.crashes = 0;
-    db.swap_parked_run(&row, &run.run_id, row.owner, &checkpoint.encode())
+    db.swap_parked_run(&row, &run_state(run), row.owner, &checkpoint.encode())
 }
 
 impl NativeStore {
@@ -269,7 +269,7 @@ impl NativeStore {
                 // damaged row does not block this turn or the rest of the start.
                 glog!(session = sid; "Cannot read the turn checkpoint: {tid}");
                 let newest = w.db.turn_states(tid)?.pop().map(|state| state.state_id);
-                w.db.abandon_parked_run(&row, newest.as_deref())?;
+                w.db.abandon_parked_run(&row, newest.as_ref())?;
                 return Ok(None);
             };
             let mut versions = w.db.turn_states(tid)?.into_iter();
@@ -316,7 +316,7 @@ impl NativeStore {
             Ok(Some(Recovered {
                 checkpoint,
                 replay,
-                state_id: initial.state_id,
+                state_id: initial.state_id.into_string(),
             }))
         })
     }
@@ -401,7 +401,7 @@ mod tests {
                 Ok(Run {
                     session_id: sid,
                     turn_id: tid,
-                    run_id: claim.state_id,
+                    run_id: claim.state_id.into_string(),
                 })
             })
             .await
@@ -513,7 +513,7 @@ mod tests {
                 Ok(Run {
                     session_id: sid,
                     turn_id: tid,
-                    run_id: claim.state_id,
+                    run_id: claim.state_id.into_string(),
                 })
             })
             .await
@@ -651,7 +651,7 @@ mod tests {
         let run = parked(&store, 3, false).await;
         store
             .call(move |w| {
-                let filter = replay_filter(&run.session_id, &run.run_id);
+                let filter = replay_filter(&run.session_id, &run_state(&run));
                 let mut rows = w.db.extension_aggregate_list(&filter)?;
                 let second = rows.iter_mut().find(|r| r.aggregate_key == "2").unwrap();
                 second.content.as_mut().unwrap()["position"] = json!(3);
@@ -664,7 +664,8 @@ mod tests {
                     scope: second.scope.clone(),
                 })?;
                 assert!(
-                    replay_steps(&*w.db, &run.session_id, &run.turn_id, &run.run_id, 3)?.is_none()
+                    replay_steps(&*w.db, &run.session_id, &run.turn_id, &run_state(&run), 3)?
+                        .is_none()
                 );
                 Ok(())
             })

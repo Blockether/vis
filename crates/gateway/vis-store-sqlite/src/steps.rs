@@ -12,7 +12,7 @@ use vis_contract::{
 };
 
 /// Write one step of the turn state `state`.
-fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
+fn upsert(db: &Connection, state: &TurnStateId, step: &PackedStep) -> Result<()> {
     crate::execute_cached(
         db,
         "INSERT INTO session_turn_step(session_turn_state_id,position,revision,status,view,updated_at)
@@ -21,7 +21,7 @@ fn upsert(db: &Connection, state: &str, step: &PackedStep) -> Result<()> {
          revision=excluded.revision,status=excluded.status,view=excluded.view,updated_at=excluded.updated_at
          WHERE excluded.revision>revision",
         params![
-            state,
+            state.as_str(),
             step.position,
             step.revision,
             step.status.wire(),
@@ -78,7 +78,7 @@ pub(crate) fn closed(record: &mut StepRecord, status: StepStatus) {
 }
 
 /// Close each running step of the turn state `state` with `status`.
-pub(crate) fn close(db: &Connection, status: StepStatus, state: &str) -> Result<usize> {
+pub(crate) fn close(db: &Connection, status: StepStatus, state: &TurnStateId) -> Result<usize> {
     let open = steps_where(db, state, "AND p.status='running'")?;
     let count = open.len();
     for (_, mut record) in open {
@@ -92,11 +92,11 @@ pub(crate) fn close(db: &Connection, status: StepStatus, state: &str) -> Result<
 type Linked = (Option<String>, StepRecord);
 
 /// The stored steps of one turn state.
-pub(crate) fn state_steps(db: &Connection, state: &str) -> Result<Vec<Linked>> {
+pub(crate) fn state_steps(db: &Connection, state: &TurnStateId) -> Result<Vec<Linked>> {
     steps_where(db, state, "")
 }
 
-fn steps_where(db: &Connection, state: &str, only: &str) -> Result<Vec<Linked>> {
+fn steps_where(db: &Connection, state: &TurnStateId, only: &str) -> Result<Vec<Linked>> {
     rows(
         db,
         &format!(
@@ -104,7 +104,7 @@ fn steps_where(db: &Connection, state: &str, only: &str) -> Result<Vec<Linked>> 
              FROM session_turn_step p JOIN session_turn_state s ON s.id=p.session_turn_state_id
              WHERE p.session_turn_state_id=?1 {only} ORDER BY p.position"
         ),
-        [state],
+        [state.as_str()],
         |r| {
             Ok((
                 r.get("iteration_id")?,
@@ -117,7 +117,7 @@ fn steps_where(db: &Connection, state: &str, only: &str) -> Result<Vec<Linked>> 
 /// Write a copy of `record` into `state`. An open step of the copy is cancelled.
 pub(crate) fn put_copy(
     db: &Connection,
-    state: &str,
+    state: &TurnStateId,
     turn: &str,
     mut record: StepRecord,
     call: Option<&str>,
@@ -130,11 +130,16 @@ pub(crate) fn put_copy(
 }
 
 /// Name the model call of the step at `position`.
-pub(crate) fn link(db: &Connection, state: &str, position: i64, call: Option<&str>) -> Result<()> {
+pub(crate) fn link(
+    db: &Connection,
+    state: &TurnStateId,
+    position: i64,
+    call: Option<&str>,
+) -> Result<()> {
     crate::execute_cached(
         db,
         "UPDATE session_turn_step SET iteration_id=?3 WHERE session_turn_state_id=?1 AND position=?2",
-        params![state, position, call],
+        params![state.as_str(), position, call],
     )?;
     Ok(())
 }
@@ -252,7 +257,7 @@ impl StepStore for SqliteStore {
     fn step_put(
         &self,
         turn_id: &str,
-        state: Option<&str>,
+        state: Option<&TurnStateId>,
         step: &PackedStep,
     ) -> vis_store::Result<bool> {
         self.write_scoped(|db| {
@@ -286,13 +291,13 @@ impl StepStore for SqliteStore {
         self.read(|db| crate::iterations::delivered_input_on(db, ids))
     }
 
-    fn interrupt_open_steps(&self, keep: &[String]) -> vis_store::Result<usize> {
+    fn interrupt_open_steps(&self, keep: &[TurnStateId]) -> vis_store::Result<usize> {
         self.write(|db| {
             let open = rows(
                 db,
                 "SELECT DISTINCT session_turn_state_id FROM session_turn_step WHERE status='running'",
                 [],
-                |r| r.get::<_, String>(0),
+                |r| Ok(TurnStateId::new(r.get::<_, String>(0)?)),
             )?;
             let mut count = 0_usize;
             for state in open.iter().filter(|state| !keep.contains(state)) {

@@ -463,7 +463,7 @@ impl CouncilStore for SqliteStore {
     fn council_source(&self, origin: CouncilOrigin) -> vis_store::Result<CouncilOrigin> {
         self.read(|db| {
             let sid = origin.session_id.as_str();
-            let state = crate::sessions::latest_state(db, sid)?;
+            let state = crate::sessions::latest_state(db, sid)?.map(SessionStateId::into_string);
             let position = origin.scope.as_ref().map(|scope| scope.turn);
             let turn = one(
                 db,

@@ -11,7 +11,7 @@ pub struct PendingOwner {
 pub struct AbandonedRun {
     pub session_id: String,
     pub turn_id: String,
-    pub state_id: String,
+    pub state_id: TurnStateId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -79,7 +79,7 @@ pub struct PendingTurns {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TurnRun {
-    pub state_id: String,
+    pub state_id: TurnStateId,
     pub position: i64,
 }
 
@@ -88,13 +88,13 @@ pub const PARKED_STEP_OWNER: &str = "com.blockether.vis.internal.gateway.restart
 pub const PARKED_STEP_KIND: &str = "rust-model-step";
 
 /// The model steps saved for one parked run.
-pub fn parked_step_filter(sid: &str, state: &str) -> AggregateFilter {
+pub fn parked_step_filter(sid: &str, state: &TurnStateId) -> AggregateFilter {
     AggregateFilter {
         extension_id: Some(PARKED_STEP_OWNER.into()),
         kind: Some(Value::from(PARKED_STEP_KIND)),
         scope: AggregateScope {
             session_soul_id: Some(sid.into()),
-            session_turn_state_id: Some(state.into()),
+            session_turn_state_id: Some(state.clone()),
             ..Default::default()
         },
         limit: Some(-1),

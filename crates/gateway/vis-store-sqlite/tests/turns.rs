@@ -187,7 +187,7 @@ fn fold_cas_uses_the_current_branch_and_rejects_running_siblings() {
     external
         .execute(
             "UPDATE session_state SET parent_state_id=?2 WHERE id=?1",
-            [&right_branch, &root],
+            [right_branch.as_str(), root.as_str()],
         )
         .unwrap();
     assert!(!db.save_folds(&left, &run, 2, &json!([])).unwrap());
@@ -423,7 +423,7 @@ fn context_revision_tracks_local_and_external_commits_and_skips_no_ops() {
     external
         .execute(
             "UPDATE session_turn_state SET pressure_stale=1 WHERE id=?1",
-            [&state],
+            [state.as_str()],
         )
         .unwrap();
     db.session_change_root(&sid, "/changed").unwrap();

@@ -50,7 +50,7 @@ pub struct NewSession {
     pub runtime_id: Option<String>,
     pub external_id: Option<String>,
     pub owner_id: Option<String>,
-    pub parent_state_id: Option<String>,
+    pub parent_state_id: Option<SessionStateId>,
     pub parent_session_id: Option<String>,
     pub title: Option<String>,
     pub provider: Option<String>,
@@ -130,9 +130,9 @@ pub struct ForkedFrom {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SessionState {
-    pub state_id: String,
+    pub state_id: SessionStateId,
     pub version: i64,
-    pub parent_state_id: Option<String>,
+    pub parent_state_id: Option<SessionStateId>,
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -159,7 +159,7 @@ pub struct DeletedSessionTree {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionPageFacts {
     pub session: Session,
-    pub state_id: Option<String>,
+    pub state_id: Option<SessionStateId>,
     pub root: Option<String>,
     /// The ID of the root row of the latest state.
     pub root_id: Option<String>,

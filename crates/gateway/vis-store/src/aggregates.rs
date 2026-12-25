@@ -3,8 +3,8 @@ use crate::prelude::*;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AggregateScope {
     pub session_soul_id: Option<String>,
-    pub session_state_id: Option<String>,
-    pub session_turn_state_id: Option<String>,
+    pub session_state_id: Option<SessionStateId>,
+    pub session_turn_state_id: Option<TurnStateId>,
     pub iteration_id: Option<String>,
     pub iteration_form_index: Option<i64>,
     pub iteration_block_id: Option<String>,

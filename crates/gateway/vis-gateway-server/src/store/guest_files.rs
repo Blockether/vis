@@ -1,5 +1,5 @@
 //! The confined host stages tool artifacts until the corresponding iteration commits.
-use super::{NativeStore, Worker, db};
+use super::{NativeStore, Worker, db, run_state};
 use crate::server::NativeRandom;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -405,7 +405,7 @@ impl Attachments for GuestFiles {
             .call_blocking(move |w| {
                 if !w
                     .db
-                    .turn_run_is_active(&owner.run.turn_id, &owner.run.run_id)?
+                    .turn_run_is_active(&owner.run.turn_id, &run_state(&owner.run))?
                 {
                     return Err(db::Error::Invalid("Attachment owner stopped."));
                 }
@@ -526,7 +526,12 @@ impl Attachments for GuestFiles {
         };
         self.store
             .call_blocking(move |w| {
-                w.db.save_reinspection(&owner.run.turn_id, &owner.run.run_id, &id, owner.iteration)
+                w.db.save_reinspection(
+                    &owner.run.turn_id,
+                    &run_state(&owner.run),
+                    &id,
+                    owner.iteration,
+                )
             })
             .map_err(failed)
     }

@@ -148,7 +148,12 @@ fn the_other_sessions_do_not_make_a_read_longer() {
                 cost(
                     &store,
                     &usage::calls_around_sql(),
-                    &[&leader, &branch, &1, &1],
+                    &[
+                        &leader,
+                        &branch.as_ref().map(vis_store::SessionStateId::as_str),
+                        &1,
+                        &1,
+                    ],
                 ),
             ),
             (

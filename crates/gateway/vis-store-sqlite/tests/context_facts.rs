@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use vis_store::{
     FinishTurn, FoldFacts, ForkSession, IterationStore, NewIteration, NewSession, NewTurn,
-    PressureFacts, SessionStore, TurnStatus, TurnStore,
+    PressureFacts, SessionStore, TurnStateId, TurnStatus, TurnStore,
 };
 use vis_store_sqlite::SqliteStore;
 
@@ -34,7 +34,7 @@ fn session(db: &SqliteStore) -> String {
     .unwrap()
 }
 
-fn turn(db: &SqliteStore, sid: &str) -> (String, String) {
+fn turn(db: &SqliteStore, sid: &str) -> (String, TurnStateId) {
     let id = db
         .turn_create(&NewTurn {
             session_id: sid.into(),
@@ -45,7 +45,7 @@ fn turn(db: &SqliteStore, sid: &str) -> (String, String) {
     (id, state)
 }
 
-fn finish(db: &SqliteStore, id: &str, state: &str) {
+fn finish(db: &SqliteStore, id: &str, state: &TurnStateId) {
     let done = FinishTurn {
         status: Some(TurnStatus::Done),
         ..Default::default()
@@ -163,7 +163,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     let mut expected = Facts::empty();
     expected.append(&db, &sid, &[Measure(50)]);
     let (id, old) = turn(&db, &sid);
-    let reject = |state: &str| {
+    let reject = |state: &TurnStateId| {
         let intents = json!([{"summary":"old"}]);
         assert!(!db.save_folds(&id, state, 0, &intents).unwrap());
         assert!(!db.save_pressure(&id, state, &json!({"tokens":99})).unwrap());
@@ -238,7 +238,7 @@ fn sibling_facts_do_not_shadow_the_common_parent() {
     assert_eq!(
         conn.execute(
             "UPDATE session_state SET parent_state_id=?1 WHERE id=?2",
-            [&trunk, &right],
+            [trunk.as_str(), right.as_str()],
         )
         .unwrap(),
         1

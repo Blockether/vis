@@ -526,7 +526,13 @@ impl NativeStore {
         &self,
         sid: String,
         turn: String,
-    ) -> StoreFuture<'_, (Option<String>, Option<vis_engine::cache::Checkpoint>)> {
+    ) -> StoreFuture<
+        '_,
+        (
+            Option<db::SessionStateId>,
+            Option<vis_engine::cache::Checkpoint>,
+        ),
+    > {
         self.read_now(move |r| {
             let Some(turn) = r.db.session_turn(&sid, &turn)? else {
                 return Ok((None, None));
@@ -540,7 +546,7 @@ impl NativeStore {
 
     pub(crate) fn save_prompt_cache(
         &self,
-        state: String,
+        state: db::SessionStateId,
         row: Value,
         expires_at: i64,
     ) -> StoreFuture<'_, ()> {
@@ -915,7 +921,7 @@ impl NativeStore {
     /// The running state of a turn that no live process owns: its launch receipt
     /// names this process or a gone one. The caller checks that no run task here
     /// holds the turn.
-    pub(crate) fn lost_run(&self, tid: String) -> StoreFuture<'_, Option<String>> {
+    pub(crate) fn lost_run(&self, tid: String) -> StoreFuture<'_, Option<db::TurnStateId>> {
         self.read(move |r| {
             let Some(state) =
                 r.db.turn_states(&tid)?
@@ -1042,6 +1048,7 @@ impl NativeStore {
         content: Vec<Block>,
     ) -> StoreFuture<'_, ()> {
         self.call(move |w| {
+            let state = run_state(&run);
             let saved = w.db.iteration_append_run(
                 &db::NewIteration {
                     turn_id: run.turn_id,
@@ -1057,7 +1064,7 @@ impl NativeStore {
                     llm_full_duration_ms: Some(0),
                     ..Default::default()
                 },
-                &run.run_id,
+                &state,
             )?;
             if saved.is_none() {
                 return Err(db::Error::Invalid("The host command is not active."));
@@ -1078,7 +1085,7 @@ impl NativeStore {
         match record {
             Record::View(step) => {
                 let put = move |w: &mut Worker, step: &db::PackedStep| {
-                    let saved = w.db.step_put(&run.turn_id, Some(&run.run_id), step)?;
+                    let saved = w.db.step_put(&run.turn_id, Some(&run_state(&run)), step)?;
                     Ok((saved, None, vec![]))
                 };
                 // The first text of a reply waits for this write. An open step is not packed.
@@ -1145,7 +1152,7 @@ impl NativeStore {
                 input.attachments = attachments;
             }
             let saved =
-                w.db.iteration_append_checkpoint(&input, &forms, &run.run_id, &replay)?;
+                w.db.iteration_append_checkpoint(&input, &forms, &run_state(&run), &replay)?;
             let visible = match saved.as_deref() {
                 Some(id) if !input.attachments.is_empty() => {
                     transcript::descriptors(id, w.db.iteration_attachments_meta(id)?)
@@ -1174,7 +1181,7 @@ impl NativeStore {
                 Err(db::Error::Invalid("A step is not the end of a run."))
             }
             Record::Start(_) => Ok((
-                w.db.turn_run_is_active(&run.turn_id, &run.run_id)?,
+                w.db.turn_run_is_active(&run.turn_id, &run_state(&run))?,
                 None,
                 vec![],
             )),
@@ -1243,9 +1250,9 @@ impl NativeStore {
                 };
                 let (written, forgot) = w.db.turn_finish_run_and_forget(
                     &run.turn_id,
-                    &run.run_id,
+                    &run_state(&run),
                     &finish,
-                    &restart::replay_filter(&run.session_id, &run.run_id),
+                    &restart::replay_filter(&run.session_id, &run_state(&run)),
                 )?;
                 if let Some(error) = forgot {
                     glog!(session = run.session_id; "Cannot clear the finished turn checkpoint: {error}");
@@ -1489,7 +1496,7 @@ mod tests {
             Ok(Run {
                 session_id: sid,
                 turn_id: tid,
-                run_id: state,
+                run_id: state.into_string(),
             })
         });
         let run = tokio.block_on(created).unwrap();
@@ -1527,7 +1534,7 @@ mod tests {
         let entry = |age: u64, tokens: u64| ReplayHistory {
             cursor: db::HistoryCursor {
                 ticket: 0,
-                state: String::new(),
+                state: db::SessionStateId::new(""),
                 before: 0,
                 ordinal: 0,
                 version: 0,

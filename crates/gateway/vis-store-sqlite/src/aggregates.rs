@@ -16,8 +16,12 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Aggregate> {
         content: packed_json::json(r, "content")?,
         scope: AggregateScope {
             session_soul_id: r.get("session_soul_id")?,
-            session_state_id: r.get("session_state_id")?,
-            session_turn_state_id: r.get("session_turn_state_id")?,
+            session_state_id: r
+                .get::<_, Option<String>>("session_state_id")?
+                .map(SessionStateId::new),
+            session_turn_state_id: r
+                .get::<_, Option<String>>("session_turn_state_id")?
+                .map(TurnStateId::new),
             iteration_id: r.get("session_turn_iteration_id")?,
             iteration_form_index: r.get("session_turn_iteration_block_index")?,
             iteration_block_id: r.get("session_turn_iteration_block_id")?,
@@ -79,8 +83,8 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
                 .transpose()?,
             content,
             s.session_soul_id,
-            s.session_state_id,
-            s.session_turn_state_id,
+            s.session_state_id.as_ref().map(SessionStateId::as_str),
+            s.session_turn_state_id.as_ref().map(TurnStateId::as_str),
             s.iteration_id,
             s.iteration_form_index,
             s.iteration_block_id,
@@ -104,7 +108,7 @@ pub(crate) fn put_replay(db: &Connection, step: &ReplayStep) -> Result<()> {
             encode_aggregate_key(&Value::from(PARKED_STEP_KIND))?,
             packed_json::column(&step.content),
             step.session,
-            step.state,
+            step.state.as_str(),
             now_ms()
         ],
     )?;
@@ -118,18 +122,27 @@ pub(crate) fn delete_sql(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
 }
 
 /// The identity columns of a scope, the widest first.
-fn scopes(s: &AggregateScope) -> [(&'static str, &Option<String>); 5] {
+fn scopes(s: &AggregateScope) -> [(&'static str, Option<&str>); 5] {
     [
-        ("session_soul_id", &s.session_soul_id),
-        ("session_state_id", &s.session_state_id),
-        ("session_turn_state_id", &s.session_turn_state_id),
-        ("session_turn_iteration_id", &s.iteration_id),
-        ("session_turn_iteration_block_id", &s.iteration_block_id),
+        ("session_soul_id", s.session_soul_id.as_deref()),
+        (
+            "session_state_id",
+            s.session_state_id.as_ref().map(SessionStateId::as_str),
+        ),
+        (
+            "session_turn_state_id",
+            s.session_turn_state_id.as_ref().map(TurnStateId::as_str),
+        ),
+        ("session_turn_iteration_id", s.iteration_id.as_deref()),
+        (
+            "session_turn_iteration_block_id",
+            s.iteration_block_id.as_deref(),
+        ),
     ]
 }
 
 fn narrowest_scope(s: &AggregateScope) -> Option<&'static str> {
-    let given = |(column, id): (&'static str, &Option<String>)| id.as_ref().map(|_| column);
+    let given = |(column, id): (&'static str, Option<&str>)| id.map(|_| column);
     scopes(s).into_iter().rev().find_map(given)
 }
 
@@ -167,7 +180,7 @@ fn selection(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
     }
     let s = &f.scope;
     for (column, v) in scopes(s) {
-        compare(column, v.clone().map(Sql::Text), f.exact_scope);
+        compare(column, v.map(|id| Sql::Text(id.into())), f.exact_scope);
     }
     compare(
         "session_turn_iteration_block_index",

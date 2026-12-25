@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use vis_store::{FinishTurn, NewSession, NewTurn, SessionStore, TurnStatus, TurnStore};
+use vis_store::{
+    FinishTurn, NewSession, NewTurn, SessionStore, TurnStateId, TurnStatus, TurnStore,
+};
 use vis_store_sqlite::SqliteStore;
 
 struct Temp(PathBuf);
@@ -31,7 +33,7 @@ fn session(db: &SqliteStore) -> String {
     .unwrap()
 }
 
-fn turn(db: &SqliteStore, sid: &str) -> (String, String) {
+fn turn(db: &SqliteStore, sid: &str) -> (String, TurnStateId) {
     let id = db
         .turn_create(&NewTurn {
             session_id: sid.into(),
@@ -42,7 +44,7 @@ fn turn(db: &SqliteStore, sid: &str) -> (String, String) {
     (id, state)
 }
 
-fn finish(db: &SqliteStore, id: &str, state: &str) {
+fn finish(db: &SqliteStore, id: &str, state: &TurnStateId) {
     let done = FinishTurn {
         status: Some(TurnStatus::Done),
         ..Default::default()

@@ -4,7 +4,7 @@ use crate::prelude::*;
 #[derive(Debug)]
 pub struct HistoryCursor {
     pub ticket: i64,
-    pub state: String,
+    pub state: SessionStateId,
     pub before: i64,
     pub ordinal: usize,
     pub version: i64,

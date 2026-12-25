@@ -65,7 +65,7 @@ impl NativeStore {
 
     pub(crate) fn save_transcription(
         &self,
-        run: String,
+        run: db::TurnStateId,
         id: String,
         text: Option<String>,
         segments: Option<Value>,

@@ -14,7 +14,7 @@ pub(super) type Images = Cache<()>;
 
 #[derive(PartialEq)]
 pub(super) struct Identity {
-    state: Option<String>,
+    state: Option<db::SessionStateId>,
     root: Option<String>,
 }
 
@@ -141,7 +141,7 @@ impl NativeStore {
             };
             if !w
                 .db
-                .turn_run_is_session_tip(sid, &run.turn_id, &run.run_id)?
+                .turn_run_is_session_tip(sid, &run.turn_id, &run_state(&run))?
             {
                 return Ok(());
             }
@@ -163,7 +163,7 @@ impl NativeStore {
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
             let saved =
-                w.db.save_pressure(&run.turn_id, &run.run_id, &measurement)?;
+                w.db.save_pressure(&run.turn_id, &run_state(&run), &measurement)?;
             if saved {
                 w.prime_identity(&run.session_id);
             }
@@ -591,7 +591,7 @@ mod tests {
                 Ok(vis_engine::driver::Run {
                     session_id,
                     turn_id,
-                    run_id,
+                    run_id: run_id.into_string(),
                 })
             })
             .await

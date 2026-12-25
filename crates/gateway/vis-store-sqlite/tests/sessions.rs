@@ -155,7 +155,7 @@ fn session_identity_listing_and_state_forks() {
     assert_eq!(states[0].state_id, trunk);
     assert_eq!(states[0].title.as_deref(), Some("Original [forked]"));
     assert_eq!(states[1].state_id, fork);
-    assert_eq!(states[1].parent_state_id.as_deref(), Some(trunk.as_str()));
+    assert_eq!(states[1].parent_state_id.as_ref(), Some(&trunk));
     assert_eq!(states[1].version, 1);
     assert_eq!(states[1].model, "gpt-4o");
     assert_eq!(store.session_list(Some("api")).unwrap()[0].fork_count, 1);

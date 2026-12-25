@@ -142,7 +142,7 @@ impl NativeStore {
             };
             w.db.turn_finish_run(
                 &turn,
-                &attempt,
+                &db::TurnStateId::new(attempt),
                 &db::FinishTurn {
                     status: Some(status),
                     iteration_count: Some(1),

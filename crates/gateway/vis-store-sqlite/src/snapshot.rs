@@ -173,7 +173,7 @@ impl SqliteStore {
                 return Err(Error::Invalid("Activity history is not available for snapshot export."));
             }
             let soul = one_row(db,"SELECT * FROM session_soul WHERE id=?1",sid)?;
-            let mut state = one_row(db,"SELECT * FROM session_state WHERE id=?1",&state_id)?;
+            let mut state = one_row(db,"SELECT * FROM session_state WHERE id=?1",state_id.as_str())?;
             for k in ["prompt_cache_state","prompt_cache_expires_at","root_id"] { state.remove(k); }
             let settings = row_map(db,"SELECT setting_id,value FROM session_setting WHERE owner_id=?1 ORDER BY setting_id",sid)?;
             let ids = rows(db,"SELECT q.id FROM session_turn_soul q JOIN session_state s ON q.session_state_id=s.id WHERE s.session_soul_id=?1 ORDER BY s.version,q.position",[sid],|r| r.get::<_,String>(0))?;
@@ -201,8 +201,8 @@ impl SqliteStore {
                     None => Vec::new(),
                 };
                 let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
-                    let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",&state_id)?;
-                    let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",&state_id)?;
+                    let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",state_id.as_str())?;
+                    let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",state_id.as_str())?;
                     (map(state),iterations.into_iter().map(map).collect())
                 } else { (S::Null, Vec::new()) };
                 // Keep the exported fields stable. Private viewer keys stay on this gateway.

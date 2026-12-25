@@ -154,7 +154,7 @@ fn interrupt_runs(db: &Connection, runs: &[AbandonedRun]) -> Result<Vec<Abandone
     .collect::<std::collections::BTreeSet<_>>();
     let mut changed = Vec::new();
     for run in runs {
-        if running.contains(&run.state_id)
+        if running.contains(run.state_id.as_str())
             && interrupt_run(db, &run.session_id, &run.turn_id, &run.state_id)?
         {
             changed.push(run.clone());
@@ -174,8 +174,8 @@ fn is_current_turn(db: &Connection, sid: &str, tid: &str) -> Result<bool> {
     Ok(one(db, &sql, [sid], |r| r.get::<_, String>(0))?.as_deref() == Some(tid))
 }
 
-fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &str) -> Result<bool> {
-    let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state])?;
+fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> Result<bool> {
+    let changed = db.execute("UPDATE session_turn_state SET status='interrupted',prior_outcome=NULL WHERE status='running' AND id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1) AND id=?2 AND NOT EXISTS(SELECT 1 FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked')",[tid,state.as_str()])?;
     if changed == 0 {
         return Ok(false);
     }
@@ -204,10 +204,10 @@ fn parked_on(db: &Connection, id: &str) -> Result<Option<PendingTurn>> {
     Ok(one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode))
 }
 
-fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&str>) -> Result<bool> {
+fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&TurnStateId>) -> Result<bool> {
     // BEGIN IMMEDIATE keeps takeover and retry out until the queue is held.
     if parked_on(db, &row.turn_id)?.as_ref() != Some(row)
-        || crate::turns::latest_turn(db, &row.turn_id)?.as_deref() != state
+        || crate::turns::latest_turn(db, &row.turn_id)?.as_ref() != state
     {
         return Ok(false);
     }
@@ -246,7 +246,7 @@ fn claim_on(db: &Connection, turn: &NewTurn, at: i64) -> Result<(String, TurnRun
         [&id],
         |r| {
             Ok(TurnRun {
-                state_id: r.get(0)?,
+                state_id: TurnStateId::new(r.get::<_, String>(0)?),
                 position: r.get(1)?,
             })
         },
@@ -359,7 +359,7 @@ impl QueueStore for SqliteStore {
     fn swap_parked_run(
         &self,
         row: &PendingTurn,
-        state: &str,
+        state: &TurnStateId,
         owner: PendingOwner,
         payload: &Value,
     ) -> vis_store::Result<bool> {
@@ -376,14 +376,14 @@ impl QueueStore for SqliteStore {
             WHERE turn_id=?1 AND session_id=?2 AND kind='parked' AND owner_pid IS ?3 AND owner_started_at IS ?4
             AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=?1 AND status='running' AND id=?9
                 AND version=(SELECT max(version) FROM session_turn_state WHERE session_turn_soul_id=?1))",
-            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state])? == 1)
+            params![row.turn_id,row.session_id,row.owner.owner_pid,row.owner.owner_started_at,payload::pack(payload)?,owner.owner_pid,owner.owner_started_at,now_ms(),state.as_str()])? == 1)
         })
     }
 
     fn abandon_parked_run(
         &self,
         row: &PendingTurn,
-        state: Option<&str>,
+        state: Option<&TurnStateId>,
     ) -> vis_store::Result<bool> {
         self.write(|db| abandon_on(db, row, state))
     }
@@ -393,7 +393,7 @@ impl QueueStore for SqliteStore {
         &self,
         sid: &str,
         tid: &str,
-        state: &str,
+        state: &TurnStateId,
     ) -> vis_store::Result<bool> {
         self.write(|db| interrupt_run(db, sid, tid, state))
     }
@@ -503,7 +503,11 @@ mod tests {
                 BEGIN SELECT RAISE(ABORT, 'cannot interrupt'); END;")?;
             Ok(())
         }).unwrap();
-        assert!(!store.abandon_parked_run(&row, Some("stale")).unwrap());
+        assert!(
+            !store
+                .abandon_parked_run(&row, Some(&TurnStateId::new("stale")))
+                .unwrap()
+        );
         assert!(
             store
                 .abandon_parked_run(&row, Some(&claim.state_id))

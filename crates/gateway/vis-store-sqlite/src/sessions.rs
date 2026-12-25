@@ -8,8 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
 use vis_contract::gateway::SessionGoal;
 
-pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<String>> {
-    one(db, LATEST_STATE, [sid], |r| r.get(0))
+pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<SessionStateId>> {
+    one(db, LATEST_STATE, [sid], |r| {
+        Ok(SessionStateId::new(r.get::<_, String>(0)?))
+    })
 }
 
 /// How many goals of a session a client can read.
@@ -136,7 +138,7 @@ impl SqliteStore {
         })
     }
 
-    pub fn session_latest_state_id(&self, id: &str) -> vis_store::Result<Option<String>> {
+    pub fn session_latest_state_id(&self, id: &str) -> vis_store::Result<Option<SessionStateId>> {
         self.read(|db| latest_state(db, id))
     }
 
@@ -192,7 +194,7 @@ impl SessionStore for SqliteStore {
         SqliteStore::session_change_root(self, session, root)
     }
 
-    fn state_root(&self, state: &str) -> vis_store::Result<Option<String>> {
+    fn state_root(&self, state: &SessionStateId) -> vis_store::Result<Option<String>> {
         SqliteStore::state_root(self, state)
     }
 
@@ -243,7 +245,7 @@ impl SessionStore for SqliteStore {
                     input.runtime_id,
                     input.external_id,
                     input.owner_id,
-                    parent,
+                    parent.as_ref().map(SessionStateId::as_str),
                     now,
                     input.claimed.unwrap_or(true).then_some(now),
                     origin
@@ -296,7 +298,8 @@ impl SessionStore for SqliteStore {
             let sessions = rows(db, &sql::session_page(), [&ids], |r| {
                 Ok((
                     session_row(r)?,
-                    r.get::<_, Option<String>>("state_id")?,
+                    r.get::<_, Option<String>>("state_id")?
+                        .map(SessionStateId::new),
                     r.get::<_, Option<String>>("root_id")?,
                 ))
             })?;
@@ -380,18 +383,22 @@ impl SessionStore for SqliteStore {
         })
     }
 
-    fn session_fork(&self, id: &str, input: &ForkSession) -> vis_store::Result<Option<String>> {
+    fn session_fork(
+        &self,
+        id: &str,
+        input: &ForkSession,
+    ) -> vis_store::Result<Option<SessionStateId>> {
         if input.root.is_empty() {
             return Err(vis_store::Error::Invalid("persistance/missing-root"));
         }
         self.write(|db| {
             let Some(parent)=latest_state(db,id)? else {return Ok(None)};
-            let state=new_id(db)?;
+            let state=SessionStateId::new(new_id(db)?);
             let root_id=crate::roots::insert_root(db,&input.root)?;
             db.execute("INSERT INTO session_state (id,session_soul_id,parent_state_id,root_id,title,version,llm_root_model,llm_root_provider,created_at)
                 SELECT ?1,session_soul_id,id,?2,coalesce(?3,coalesce(title,'')||' (fork)'),version+1,coalesce(?4,llm_root_model),coalesce(?5,llm_root_provider),?6 FROM session_state WHERE id=?7",
-                params![state,root_id,input.title,input.model,input.provider,now_ms(),parent])?;
-            db.execute("UPDATE session_state SET title=title||' [forked]' WHERE id=?1 AND instr(title,'[forked]')=0",[parent])?;
+                params![state.as_str(),root_id,input.title,input.model,input.provider,now_ms(),parent.as_str()])?;
+            db.execute("UPDATE session_state SET title=title||' [forked]' WHERE id=?1 AND instr(title,'[forked]')=0",[parent.as_str()])?;
             Ok(Some(state))
         })
     }
@@ -399,7 +406,7 @@ impl SessionStore for SqliteStore {
     fn session_states(&self, id: &str) -> vis_store::Result<Vec<SessionState>> {
         self.read(|db| rows(db,"SELECT id,version,parent_state_id,title,llm_root_provider,llm_root_model,created_at,
             (SELECT count(*) FROM session_turn_soul t WHERE t.session_state_id=s.id) FROM session_state s
-            WHERE session_soul_id=?1 ORDER BY version",[id],|r| Ok(SessionState {state_id:r.get(0)?,version:r.get(1)?,parent_state_id:r.get(2)?,title:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,created_at:r.get(6)?,turn_count:r.get(7)?})))
+            WHERE session_soul_id=?1 ORDER BY version",[id],|r| Ok(SessionState {state_id:SessionStateId::new(r.get::<_, String>(0)?),version:r.get(1)?,parent_state_id:r.get::<_, Option<String>>(2)?.map(SessionStateId::new),title:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,created_at:r.get(6)?,turn_count:r.get(7)?})))
     }
 
     fn session_goal(&self, id: &str) -> vis_store::Result<Option<Value>> {
@@ -517,19 +524,19 @@ impl SessionStore for SqliteStore {
         })
     }
 
-    fn session_prompt_cache(&self, state: &str) -> vis_store::Result<Option<Value>> {
+    fn session_prompt_cache(&self, state: &SessionStateId) -> vis_store::Result<Option<Value>> {
         self.read(|db| crate::request_data::prompt_cache_at(db, state, now_ms()))
     }
 
     /// The caller supplies the provider TTL. This store does not own provider policy.
     fn session_set_prompt_cache(
         &self,
-        state: &str,
+        state: &SessionStateId,
         value: &Value,
         expires_at: i64,
     ) -> vis_store::Result<()> {
         let bytes = payload::pack(value)?;
-        self.write(|db| { db.execute("UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state,bytes,expires_at])?; Ok(()) })
+        self.write(|db| { db.execute("UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state.as_str(),bytes,expires_at])?; Ok(()) })
     }
 }
 

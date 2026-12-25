@@ -799,9 +799,9 @@ impl Worker {
         if !missing.is_empty() {
             return Ok(Err(missing));
         }
-        let is_tip = self
-            .db
-            .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run.run_id)?;
+        let is_tip =
+            self.db
+                .turn_run_is_session_tip(&run.session_id, &run.turn_id, &run_state(run))?;
         if is_tip
             && folds.committed_head().unwrap_or_default() == self.db.fold_head(&run.session_id)?
         {
@@ -890,7 +890,7 @@ mod tests {
             .unwrap();
         Run {
             session_id: sid,
-            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.to_string(),
             turn_id: turn,
         }
     }
@@ -921,7 +921,7 @@ mod tests {
         assert!(before.caption.is_none());
         let target = before.omitted[1].1.id.as_str();
         assert!(
-            db.save_reinspection(&run.turn_id, &run.run_id, target, 3)
+            db.save_reinspection(&run.turn_id, &run_state(&run), target, 3)
                 .unwrap()
         );
         append(&db, &run, vec![]);
@@ -986,7 +986,7 @@ mod tests {
         let before = plan(&db, &run, 2, &[]);
         let target = &before.images[0].1;
         assert!(
-            db.save_reinspection(&run.turn_id, &run.run_id, target, 2)
+            db.save_reinspection(&run.turn_id, &run_state(&run), target, 2)
                 .unwrap()
         );
         append(&db, &run, vec![image("new")]);
@@ -1080,7 +1080,7 @@ mod tests {
                             ..Default::default()
                         })?;
                     }
-                    assert!(w.db.turn_run_is_active(&run.turn_id, &run.run_id)?);
+                    assert!(w.db.turn_run_is_active(&run.turn_id, &run_state(&run))?);
                     w.set_omitted_images(&run.session_id, json!({"items":[{"id":"current"}]}));
                     Ok(run)
                 })
@@ -1723,7 +1723,7 @@ mod tests {
             .clone();
         let show = |db: &vis_store_sqlite::SqliteStore, step| {
             assert!(
-                db.save_reinspection(&run.turn_id, &run.run_id, &id, step)
+                db.save_reinspection(&run.turn_id, &run_state(&run), &id, step)
                     .unwrap()
             );
         };
@@ -1767,7 +1767,8 @@ mod tests {
             run_id: db
                 .turn_retry(&run.turn_id, None, None, None)
                 .unwrap()
-                .unwrap(),
+                .unwrap()
+                .into_string(),
             ..run.clone()
         };
         for _ in 0..4 {
@@ -1779,7 +1780,7 @@ mod tests {
                 .is_empty()
         );
         assert!(
-            db.save_reinspection(&retry.turn_id, &retry.run_id, &id, 5)
+            db.save_reinspection(&retry.turn_id, &run_state(&retry), &id, 5)
                 .unwrap()
         );
         append(&db, &retry, vec![]);
@@ -1803,7 +1804,10 @@ mod tests {
             .id
             .clone();
         assert!(plan(&db, &run, 2, &[]).images.is_empty());
-        assert!(!db.save_reinspection(&run.turn_id, "stale", &id, 2).unwrap());
+        assert!(
+            !db.save_reinspection(&run.turn_id, &db::TurnStateId::new("stale"), &id, 2)
+                .unwrap()
+        );
         assert!(
             db.session_reinspections(&run.session_id)
                 .unwrap()
@@ -1811,7 +1815,7 @@ mod tests {
         );
         for _ in 0..2 {
             assert!(
-                db.save_reinspection(&run.turn_id, &run.run_id, &id, 2)
+                db.save_reinspection(&run.turn_id, &run_state(&run), &id, 2)
                     .unwrap()
             );
         }

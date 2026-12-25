@@ -1826,6 +1826,12 @@ fn failed_note_writes_expire_cached_rows_and_reads_retry() {
 #[cfg(test)]
 mod tests;
 
+/// The row of a turn run. The engine keeps the ID as text, because it also runs work
+/// that has no row, such as a title.
+fn run_state(run: &vis_engine::driver::Run) -> db::TurnStateId {
+    db::TurnStateId::new(run.run_id.as_str())
+}
+
 #[cfg(test)]
 impl NativeStore {
     /// A running turn of `sid`: its ID and its run ID.
@@ -1835,7 +1841,7 @@ impl NativeStore {
                 session_id: sid,
                 ..Default::default()
             })?;
-            let run = w.db.turn_states(&turn)?[0].state_id.clone();
+            let run = w.db.turn_states(&turn)?[0].state_id.to_string();
             Ok((turn, run))
         })
         .await

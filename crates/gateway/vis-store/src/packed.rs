@@ -121,7 +121,7 @@ fn packed_calls(input: &NewIteration) -> Result<Option<PackedJson>> {
 pub struct ReplayStep {
     pub session: String,
     /// The turn state that made the step.
-    pub state: String,
+    pub state: crate::TurnStateId,
     pub position: u64,
     pub content: PackedJson,
 }

@@ -1193,7 +1193,14 @@ impl NativeTurns {
         let started = if let Some((claim, (mut turn, exec))) = claim.zip(execution) {
             turn.position = u64::try_from(claim.position).ok();
             queue.set_running_position(turn.position);
-            Some(self.launch(facts.clone(), state, turn, claim.state_id, exec, None))
+            Some(self.launch(
+                facts.clone(),
+                state,
+                turn,
+                claim.state_id.into_string(),
+                exec,
+                None,
+            ))
         } else {
             None
         };
@@ -2024,7 +2031,7 @@ impl NativeTurns {
                             let run = Run {
                                 session_id: sid.clone(),
                                 turn_id: tid.clone(),
-                                run_id,
+                                run_id: run_id.into_string(),
                             };
                             if self.settle_lost_turn(run, Settled::Cancelled).await {
                                 return Ok(Response::json(
@@ -2591,7 +2598,7 @@ struct TurnPolicy {
     roots: Vec<Value>,
     turn_prompt: Lock<Option<prompt::Section>>,
     runtime: Option<Runtime>,
-    cache_state: Option<String>,
+    cache_state: Option<vis_store::SessionStateId>,
     cache: Option<vis_engine::cache::Prefix>,
     goal: Arc<Lock<goals::Active>>,
     folds: Option<Arc<vis_engine::fold::Ledger>>,

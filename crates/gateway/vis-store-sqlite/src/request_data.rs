@@ -2,6 +2,7 @@
 use crate::{Error, Result, execute_cached, now_ms, one, payload};
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use vis_store::SessionStateId;
 
 const HEALTH_BATCH: i64 = 32;
 const CACHE_BATCH: usize = 4;
@@ -26,11 +27,15 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn prompt_cache_at(db: &Connection, state: &str, now: i64) -> Result<Option<Value>> {
+pub(crate) fn prompt_cache_at(
+    db: &Connection,
+    state: &SessionStateId,
+    now: i64,
+) -> Result<Option<Value>> {
     let bytes = one(
         db,
         "SELECT prompt_cache_state FROM session_state WHERE id=?1 AND prompt_cache_expires_at>?2",
-        params![state, now],
+        params![state.as_str(), now],
         |r| r.get::<_, Option<String>>(0),
     )?
     .flatten();
@@ -126,8 +131,8 @@ mod tests {
             assert!(prompt_cache_at(sql, &boundary, 110)?.is_some());
             assert!(prompt_cache_at(sql, &boundary, 111)?.is_none());
             assert_eq!(sweep_cache(sql, 111, 1)?, 1);
-            let stored = |id: &str| one(sql,
-                "SELECT prompt_cache_state,prompt_cache_expires_at FROM session_state WHERE id=?1", [id],
+            let stored = |id: &SessionStateId| one(sql,
+                "SELECT prompt_cache_state,prompt_cache_expires_at FROM session_state WHERE id=?1", [id.as_str()],
                 |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?)),
             );
             assert_eq!(stored(&old)?, Some((None, None)));

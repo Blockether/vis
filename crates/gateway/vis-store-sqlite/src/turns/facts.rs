@@ -5,7 +5,11 @@ use serde::Deserialize;
 use std::borrow::Cow;
 use vis_contract::foreign;
 
-pub(super) fn active_session(db: &Connection, turn: &str, state: &str) -> Result<Option<String>> {
+pub(super) fn active_session(
+    db: &Connection,
+    turn: &str,
+    state: &TurnStateId,
+) -> Result<Option<String>> {
     one(
         db,
         &format!(
@@ -18,7 +22,7 @@ pub(super) fn active_session(db: &Connection, turn: &str, state: &str) -> Result
                AND NOT EXISTS (SELECT 1 FROM session_turn_soul later
                    WHERE later.session_state_id=st.id AND later.position>q.position)"
         ),
-        params![turn, state],
+        params![turn, state.as_str()],
         |r| r.get(0),
     )
 }
@@ -62,21 +66,21 @@ fn decode_shown(row: &Row<'_>) -> rusqlite::Result<Reinspections> {
         .map_err(|error| crate::column_error(row, "image_reinspections", error))
 }
 
-pub(super) fn local_reinspections(db: &Connection, state: &str) -> Result<Reinspections> {
+pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Result<Reinspections> {
     Ok(one(
         db,
         "SELECT image_reinspections FROM session_turn_state
          WHERE id=?1 AND image_reinspections IS NOT NULL",
-        [state],
+        [state.as_str()],
         decode_shown,
     )?
     .unwrap_or_default())
 }
 
-pub(super) fn owned_iteration(scope: &Value, turn: &str, state: &str) -> Option<u64> {
+pub(super) fn owned_iteration(scope: &Value, turn: &str, state: &TurnStateId) -> Option<u64> {
     let scope: Shown = foreign::view(scope);
     let is_owned =
-        scope.turn_id.as_deref() == Some(turn) && scope.state_id.as_deref() == Some(state);
+        scope.turn_id.as_deref() == Some(turn) && scope.state_id.as_deref() == Some(state.as_str());
     scope.iteration.filter(|_| is_owned)
 }
 
@@ -92,12 +96,12 @@ struct Shown<'a> {
     iteration: Option<u64>,
 }
 
-fn iteration_done(db: &Connection, state: &str, position: u64) -> Result<Option<bool>> {
+fn iteration_done(db: &Connection, state: &TurnStateId, position: u64) -> Result<Option<bool>> {
     one(
         db,
         "SELECT status='done' FROM session_turn_iteration
          WHERE session_turn_state_id=?1 AND position=?2",
-        params![state, position],
+        params![state.as_str(), position],
         |r| r.get(0),
     )
 }
@@ -112,7 +116,7 @@ pub(super) fn resolve_show(
     db: &Connection,
     scope: &Value,
     turn: &str,
-    state: &str,
+    state: &TurnStateId,
 ) -> Result<Show> {
     let Some(position) = owned_iteration(scope, turn, state) else {
         return Ok(Show::Unavailable);
@@ -135,7 +139,7 @@ pub(super) fn resolve_show(
     })
 }
 
-fn pending_position(db: &Connection, turn: &str, state: &str) -> Result<Option<u64>> {
+fn pending_position(db: &Connection, turn: &str, state: &TurnStateId) -> Result<Option<u64>> {
     if active_session(db, turn, state)?.is_none() {
         return Ok(None);
     }
@@ -143,7 +147,7 @@ fn pending_position(db: &Connection, turn: &str, state: &str) -> Result<Option<u
         db,
         "SELECT coalesce(max(position)+1,1) FROM session_turn_iteration
          WHERE session_turn_state_id=?1",
-        [state],
+        [state.as_str()],
         |r| r.get(0),
     )
 }
@@ -167,7 +171,7 @@ pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<Reinspections>
     let mut statement = db.prepare_cached(&reinspection_sql())?;
     let mut cursor = statement.query([sid])?;
     while let Some(row) = cursor.next()? {
-        let state: String = row.get(0)?;
+        let state = TurnStateId::new(row.get::<_, String>(0)?);
         let turn: String = row.get(1)?;
         for (id, scope) in decode_shown(row)? {
             if shown.contains_key(&id) {
@@ -233,7 +237,7 @@ mod tests {
             .write(|db| {
                 db.execute(
                     "UPDATE session_turn_state SET image_reinspections=?1 WHERE id=?2",
-                    params![payload::pack(&shown)?, state],
+                    params![payload::pack(&shown)?, state.as_str()],
                 )?;
                 Ok(())
             })

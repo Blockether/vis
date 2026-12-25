@@ -463,7 +463,7 @@ async fn replayed_images_filter_audience_and_report_unreadable_payloads() {
             })?;
             Ok(vis_engine::driver::Run {
                 session_id,
-                run_id: w.db.turn_states(&turn)?[0].state_id.clone(),
+                run_id: w.db.turn_states(&turn)?[0].state_id.to_string(),
                 turn_id: turn,
             })
         })
@@ -581,7 +581,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
             Run {
                 session_id: sid.clone(),
                 turn_id: old.clone(),
-                run_id,
+                run_id: run_id.into_string(),
             },
             Record::Step(Box::new(step)),
             None,
@@ -3444,7 +3444,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
                 ..Default::default()
             })?;
             let state = w.db.turn_states(&turn)?.pop().unwrap().state_id;
-            Ok((turn, state))
+            Ok((turn, state.into_string()))
         })
         .await
         .unwrap();
@@ -3660,7 +3660,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let run = Run {
         session_id: sid.clone(),
         turn_id: turn_id.clone(),
-        run_id,
+        run_id: run_id.into_string(),
     };
     let step = Step {
         position: 1,
@@ -3923,7 +3923,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
         let run = Run {
             session_id: sid.clone(),
             turn_id: turn_id.clone(),
-            run_id: run_id.clone(),
+            run_id: run_id.to_string(),
         };
         let (saved, _, _) = store
             .turn_record(run, Record::Step(Box::new(record)), None, None, None, None)
@@ -3992,7 +3992,7 @@ async fn show_attachment_reinspection_survives_store_restart() {
             tool_call_id: Some("image".into()), ..Default::default()
         }], ..Default::default() })?;
         let id = w.db.session_attachments_meta(&session_id)?[0].attachment.info.id.clone();
-        Ok((Run { session_id, turn_id, run_id }, id))
+        Ok((Run { session_id, turn_id, run_id: run_id.into_string() }, id))
     }).await.unwrap();
     let active = guest_files::Active::default();
     let files = guest_files::GuestFiles {

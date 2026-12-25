@@ -20,7 +20,7 @@ fn link_council_source(
     db: &Connection,
     publications: &[CouncilPublication],
     turn: &str,
-    state: &str,
+    state: &TurnStateId,
     iteration: &str,
 ) -> Result<()> {
     let ids: BTreeSet<_> = publications.iter().map(|entry| entry.entry_id).collect();
@@ -34,7 +34,7 @@ fn link_council_source(
         .flatten();
         if let Some(mut source) = source
             && source.session_turn_soul_id.as_deref() == Some(turn)
-            && source.session_turn_state_id.as_deref() == Some(state)
+            && source.session_turn_state_id.as_deref() == Some(state.as_str())
         {
             source.session_turn_iteration_id = Some(iteration.into());
             db.execute(
@@ -189,14 +189,18 @@ fn select(request_health: bool) -> String {
     )
 }
 
-fn in_state(db: &Connection, id: &str, options: IterationReadOptions) -> Result<Vec<Iteration>> {
+fn in_state(
+    db: &Connection,
+    id: &TurnStateId,
+    options: IterationReadOptions,
+) -> Result<Vec<Iteration>> {
     let mut found = rows(
         db,
         &format!(
             "SELECT {} FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position",
             select(options.request_health)
         ),
-        [id],
+        [id.as_str()],
         iteration,
     )?;
     add_details(db, &mut found)?;
@@ -253,11 +257,11 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String
 
 /// The position of the next model call. A step that a stop left without a saved call gets an
 /// empty row first, so that `t1/i2` names one step in every table.
-fn next_position(db: &Connection, state: &str, step: Option<i64>, now: i64) -> Result<i64> {
+fn next_position(db: &Connection, state: &TurnStateId, step: Option<i64>, now: i64) -> Result<i64> {
     let mut next = one(
         db,
         "SELECT coalesce(max(position),0)+1 FROM session_turn_iteration WHERE session_turn_state_id=?1",
-        [state],
+        [state.as_str()],
         |r| r.get::<_, i64>(0),
     )?
     .unwrap_or(1);
@@ -266,7 +270,7 @@ fn next_position(db: &Connection, state: &str, step: Option<i64>, now: i64) -> R
             db,
             "INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,finished_at)
              VALUES(?1,?2,?3,'interrupted','',?4,?4)",
-            params![new_id(db)?, state, next, now],
+            params![new_id(db)?, state.as_str(), next, now],
         )?;
         next += 1;
     }
@@ -278,7 +282,7 @@ impl SqliteStore {
         &self,
         input: &NewIteration,
         packed: &PackedForms,
-        expected: Option<&str>,
+        expected: Option<&TurnStateId>,
         replay: Option<&ReplayStep>,
     ) -> vis_store::Result<Option<String>> {
         let prose = input.assistant_prose.as_deref().unwrap_or_default().trim();
@@ -309,7 +313,7 @@ impl SqliteStore {
             if let Some(actual)=actual.filter(|r|r.provider.is_some()) {
                 crate::execute_cached(db, "UPDATE session_turn_state SET llm_root_provider=?2,llm_root_model=?3,llm_root_account=?4
                     WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM session_turn_iteration WHERE session_turn_state_id=?1 AND llm_actual_provider IS NOT NULL)",
-                    params![state,actual.provider,actual.model,input.llm_account])?;
+                    params![state.as_str(),actual.provider,actual.model,input.llm_account])?;
             }
             let position=next_position(db,&state,input.step_position,now)?;
             crate::execute_cached(db, "INSERT INTO session_turn_iteration (id,session_turn_state_id,position,status,code,tool_calls,llm_thinking,llm_assistant_prose,
@@ -319,7 +323,7 @@ impl SqliteStore {
                 tool_call_count,tool_failure_count,fold_count)
                 VALUES(?1,?2,?32,?3,?4,?5,?6,?7,
                 ?8,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
-                params![id,state,status.as_str(),packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
+                params![id,state.as_str(),status.as_str(),packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
                     routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,publications,health,
@@ -333,7 +337,7 @@ impl SqliteStore {
                 input_cache_write_tokens=coalesce(input_cache_write_tokens,0)+?4,input_cache_read_tokens=coalesce(input_cache_read_tokens,0)+?5,
                 output_tokens=coalesce(output_tokens,0)+?6,output_reasoning_tokens=coalesce(output_reasoning_tokens,0)+?7,
                 total_cost_usd=coalesce(total_cost_usd,0)+?8 WHERE id=?1 AND status='running'",
-                params![state,tokens.input.unwrap_or_default(),tokens.regular(),tokens.cache_created.unwrap_or_default(),tokens.cached.unwrap_or_default(),
+                params![state.as_str(),tokens.input.unwrap_or_default(),tokens.regular(),tokens.cache_created.unwrap_or_default(),tokens.cached.unwrap_or_default(),
                     tokens.output.unwrap_or_default(),tokens.reasoning.unwrap_or_default(),step_cost+warm_cost])?;
             crate::attachments::insert_batch(db,&input.turn_id,Some(&id),&input.attachments,now)?;
             if let Some(position) = input.step_position {
@@ -514,7 +518,7 @@ impl IterationStore for SqliteStore {
     fn iteration_append_run(
         &self,
         input: &NewIteration,
-        state: &str,
+        state: &TurnStateId,
     ) -> vis_store::Result<Option<String>> {
         self.append_iteration(input, &PackedForms::new(input)?, Some(state), None)
     }
@@ -524,7 +528,7 @@ impl IterationStore for SqliteStore {
         &self,
         input: &NewIteration,
         forms: &PackedForms,
-        state: &str,
+        state: &TurnStateId,
         replay: &ReplayStep,
     ) -> vis_store::Result<Option<String>> {
         self.append_iteration(input, forms, Some(state), Some(replay))

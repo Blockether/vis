@@ -445,7 +445,7 @@ fn settled(
     run: &vis_engine::driver::Run,
     iteration: u64,
 ) -> db::Result<Option<Settled>> {
-    if !db.turn_run_is_active(&run.turn_id, &run.run_id)? {
+    if !db.turn_run_is_active(&run.turn_id, &run_state(run))? {
         return Ok(None);
     }
     let rows = db.turn_history(&run.session_id)?;
@@ -628,7 +628,7 @@ fn commit(
     }
     let Some(head) = db.append_fold(
         &run.turn_id,
-        &run.run_id,
+        &run_state(run),
         expected,
         &removed,
         &serde_json::to_value(&intent)?,
@@ -693,7 +693,7 @@ mod tests {
             .unwrap();
         let run = Run {
             session_id: sid.clone(),
-            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.to_string(),
             turn_id: turn.clone(),
         };
         db.iteration_append(&db::NewIteration {
@@ -745,7 +745,7 @@ mod tests {
         }
         db.turn_finish_run(
             &run.turn_id,
-            &run.run_id,
+            &run_state(&run),
             &db::FinishTurn {
                 status: Some(db::TurnStatus::Done),
                 ..Default::default()
@@ -784,7 +784,7 @@ mod tests {
             .unwrap();
         let run = Run {
             session_id: sid.clone(),
-            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.to_string(),
             turn_id: turn.clone(),
         };
         let mut views = FoldViews::default();
@@ -857,7 +857,7 @@ mod tests {
             .unwrap();
         let run = Run {
             session_id: sid.clone(),
-            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.to_string(),
             turn_id: turn.clone(),
         };
         for _ in 1..=10 {
@@ -922,7 +922,7 @@ mod tests {
         let run = Run {
             session_id: sid.clone(),
             turn_id: second.clone(),
-            run_id: db.turn_states(&second).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&second).unwrap()[0].state_id.to_string(),
         };
         fold_session(&db, &run, 1, json!("t1"), Some(json!("First gist")))
             .unwrap()
@@ -939,7 +939,7 @@ mod tests {
         assert!(selected.intents()[1].turns.is_empty());
         db.turn_finish_run(
             &second,
-            &run.run_id,
+            &run_state(&run),
             &db::FinishTurn {
                 status: Some(db::TurnStatus::Done),
                 ..Default::default()
@@ -958,7 +958,7 @@ mod tests {
             .unwrap();
         let run = Run {
             session_id: sid,
-            run_id: db.turn_states(&third).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&third).unwrap()[0].state_id.to_string(),
             turn_id: third,
         };
         let (_, selected) = fold_session(&db, &run, 1, json!("-t2"), Some(json!("Combined gist")))
@@ -1011,7 +1011,7 @@ mod tests {
         );
         let run = Run {
             session_id,
-            run_id: db.turn_states(&last).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&last).unwrap()[0].state_id.to_string(),
             turn_id: last,
         };
         (db, run, goal)
@@ -1092,7 +1092,7 @@ mod tests {
         let run = Run {
             session_id: sid.clone(),
             turn_id: second.clone(),
-            run_id: db.turn_states(&second).unwrap()[0].state_id.clone(),
+            run_id: db.turn_states(&second).unwrap()[0].state_id.to_string(),
         };
         let active = fold_session(&*db, &run, 1, json!("t2/i1"), Some(json!("Not done")))
             .unwrap()
@@ -1101,7 +1101,7 @@ mod tests {
         assert_eq!(db.session_folds(&sid).unwrap(), db::FoldFacts::default());
         let measurement = json!({"latest_measured_input_tokens":195000});
         assert!(
-            db.save_pressure(&second, &run.run_id, &measurement)
+            db.save_pressure(&second, &run_state(&run), &measurement)
                 .unwrap()
         );
         let (reply, selected) =
@@ -1118,7 +1118,7 @@ mod tests {
         assert_eq!(saved.intents[0]["issued_iteration"], 1);
         // A no-op or a lost revision race must leave fresh pressure usable.
         assert!(
-            db.save_pressure(&second, &run.run_id, &measurement)
+            db.save_pressure(&second, &run_state(&run), &measurement)
                 .unwrap()
         );
         let fresh = db.session_pressure(&sid).unwrap();
@@ -1131,7 +1131,10 @@ mod tests {
         assert!(updates.is_empty());
         assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
         assert_eq!(db.session_folds(&sid).unwrap(), saved);
-        assert!(!db.save_folds(&second, &run.run_id, 0, &json!([])).unwrap());
+        assert!(
+            !db.save_folds(&second, &run_state(&run), 0, &json!([]))
+                .unwrap()
+        );
         assert_eq!(db.session_pressure(&sid).unwrap(), fresh);
         assert_eq!(db.session_folds(&sid).unwrap(), saved);
         assert_eq!(selected.intents()[0].turns, BTreeSet::from([1]));
@@ -1140,7 +1143,7 @@ mod tests {
             original
         );
         assert!(
-            db.turn_finish_run(&second, &run.run_id, &db::FinishTurn::default())
+            db.turn_finish_run(&second, &run_state(&run), &db::FinishTurn::default())
                 .unwrap()
         );
         assert_eq!(db.session_folds(&sid).unwrap(), saved);

@@ -1,8 +1,8 @@
 use serde_json::json;
 use vis_contract::gateway::StepError;
 use vis_store::{
-    FinishTurn, IterationStore, NewIteration, NewSession, NewTurn, SessionStore, TurnStatus,
-    TurnStore,
+    FinishTurn, IterationStore, NewIteration, NewSession, NewTurn, SessionStore, TurnStateId,
+    TurnStatus, TurnStore,
 };
 use vis_store_sqlite::SqliteStore;
 
@@ -14,7 +14,7 @@ fn session(db: &SqliteStore) -> String {
     .unwrap()
 }
 
-fn turn(db: &SqliteStore, sid: &str) -> (String, String) {
+fn turn(db: &SqliteStore, sid: &str) -> (String, TurnStateId) {
     let id = db
         .turn_create(&NewTurn {
             session_id: sid.into(),

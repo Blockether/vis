@@ -2373,16 +2373,22 @@ fn fold_events_reject_updates_and_cascade_on_state_delete() -> Result<()> {
             let err = db
                 .execute(
                     "UPDATE session_fold_event SET added='[2]' WHERE state_id=?1",
-                    [state],
+                    [state.as_str()],
                 )
                 .unwrap_err();
             assert!(err.to_string().contains("fold events are immutable"));
             assert_eq!(
-                db.execute("DELETE FROM session_turn_state WHERE id=?1", [state])?,
+                db.execute(
+                    "DELETE FROM session_turn_state WHERE id=?1",
+                    [state.as_str()]
+                )?,
                 1
             );
             assert_eq!(
-                db.execute("DELETE FROM session_fold_event WHERE state_id=?1", [state])?,
+                db.execute(
+                    "DELETE FROM session_fold_event WHERE state_id=?1",
+                    [state.as_str()]
+                )?,
                 0
             );
             Ok(())
@@ -2570,7 +2576,11 @@ fn upgraded_sparse_facts_follow_turn_position_and_skip_empty_runs() {
     let store = SqliteStore::open(&temp.0).unwrap();
     assert_eq!(store.session_folds("session").unwrap().revision, 2);
     let intents = serde_json::json!([{"gist":"new"}]);
-    assert!(store.save_folds("e", "empty", 2, &intents).unwrap());
+    assert!(
+        store
+            .save_folds("e", &vis_store::TurnStateId::new("empty"), 2, &intents)
+            .unwrap()
+    );
     let folds = store.session_folds("session").unwrap();
     assert_eq!(folds.revision, 3);
     assert_eq!(folds.intents, intents);

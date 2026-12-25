@@ -32,7 +32,7 @@ pub trait SessionStore {
         before_commit: &mut BeforeCommit<'_>,
     ) -> Result<Option<String>>;
     /// The root directory of one session state.
-    fn state_root(&self, state: &str) -> Result<Option<String>>;
+    fn state_root(&self, state: &SessionStateId) -> Result<Option<String>>;
     /// Update the latest state and its project in the same transaction.
     fn session_change_root(&self, session: &str, root: &str) -> Result<()>;
     fn session_search(
@@ -61,7 +61,7 @@ pub trait SessionStore {
     fn session_update_title(&self, id: &str, title: Option<&str>) -> Result<bool>;
     fn session_delete_scope(&self, roots: &[String]) -> Result<Vec<String>>;
     fn session_delete_tree(&self, id: &str) -> Result<DeletedSessionTree>;
-    fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<String>>;
+    fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<SessionStateId>>;
     fn session_states(&self, id: &str) -> Result<Vec<SessionState>>;
     fn session_goal(&self, id: &str) -> Result<Option<Value>>;
     /// Save the next revision of the goal. `ended` is the goal that this one replaces: it
@@ -99,9 +99,14 @@ pub trait SessionStore {
     ) -> Result<()>;
     fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
     fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
-    fn session_prompt_cache(&self, state: &str) -> Result<Option<Value>>;
+    fn session_prompt_cache(&self, state: &SessionStateId) -> Result<Option<Value>>;
     /// Keep the last request of the session until `expires_at`. The store does not read it.
-    fn session_set_prompt_cache(&self, state: &str, value: &Value, expires_at: i64) -> Result<()>;
+    fn session_set_prompt_cache(
+        &self,
+        state: &SessionStateId,
+        value: &Value,
+        expires_at: i64,
+    ) -> Result<()>;
     fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<Value>>;
     fn restore_snapshot(&self, tree: &Value, input: &RestoreSnapshot) -> Result<(String, bool)>;
     fn next_task_number(&self, sid: &str) -> Result<i64>;
@@ -148,19 +153,19 @@ pub trait TurnStore {
         current: &str,
         old: Option<&HistoryCursor>,
     ) -> Result<HistorySlice>;
-    fn turn_run_is_active(&self, turn: &str, state: &str) -> Result<bool>;
+    fn turn_run_is_active(&self, turn: &str, state: &TurnStateId) -> Result<bool>;
     /// Only the running attempt of the newest turn on the current branch owns the session tip.
-    fn turn_run_is_session_tip(&self, sid: &str, turn: &str, state: &str) -> Result<bool>;
+    fn turn_run_is_session_tip(&self, sid: &str, turn: &str, state: &TurnStateId) -> Result<bool>;
     fn turn_create(&self, input: &NewTurn) -> Result<String>;
     fn turn_finish(&self, id: &str, finish: &FinishTurn) -> Result<bool>;
-    fn turn_finish_run(&self, id: &str, state: &str, finish: &FinishTurn) -> Result<bool>;
+    fn turn_finish_run(&self, id: &str, state: &TurnStateId, finish: &FinishTurn) -> Result<bool>;
     /// Finish a turn run and, in the same transaction, remove its pending row
     /// and its replay aggregates. A failed removal does not undo the finish; it
     /// is returned as the second value.
     fn turn_finish_run_and_forget(
         &self,
         id: &str,
-        state: &str,
+        state: &TurnStateId,
         finish: &FinishTurn,
         replay: &AggregateFilter,
     ) -> Result<(bool, Option<Error>)>;
@@ -197,7 +202,7 @@ pub trait TurnStore {
     fn append_fold(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         expected: FoldHead,
         removed: &[usize],
         intent: &Value,
@@ -206,17 +211,17 @@ pub trait TurnStore {
     fn save_folds(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         prior_revision: u64,
         intents: &Value,
     ) -> Result<bool>;
     fn session_pressure(&self, sid: &str) -> Result<PressureFacts>;
-    fn save_pressure(&self, turn: &str, state: &str, measurement: &Value) -> Result<bool>;
+    fn save_pressure(&self, turn: &str, state: &TurnStateId, measurement: &Value) -> Result<bool>;
     fn session_reinspections(&self, sid: &str) -> Result<serde_json::Map<String, Value>>;
     fn save_reinspection(
         &self,
         turn: &str,
-        state: &str,
+        state: &TurnStateId,
         attachment: &str,
         iteration: u64,
     ) -> Result<bool>;
@@ -225,13 +230,17 @@ pub trait TurnStore {
 /// Iterations of a turn and their trace.
 pub trait IterationStore {
     fn iteration_append(&self, input: &NewIteration) -> Result<String>;
-    fn iteration_append_run(&self, input: &NewIteration, state: &str) -> Result<Option<String>>;
+    fn iteration_append_run(
+        &self,
+        input: &NewIteration,
+        state: &TurnStateId,
+    ) -> Result<Option<String>>;
     /// Commit the model replay data with the client-visible iteration.
     fn iteration_append_checkpoint(
         &self,
         input: &NewIteration,
         forms: &PackedForms,
-        state: &str,
+        state: &TurnStateId,
         replay: &ReplayStep,
     ) -> Result<Option<String>>;
     fn turn_iterations(&self, id: &str, options: IterationReadOptions) -> Result<Vec<Iteration>>;
@@ -258,7 +267,12 @@ pub trait IterationStore {
 pub trait StepStore {
     /// Upsert the step of the latest attempt by its position. A lower or equal
     /// revision changes nothing. With `state`, write only while that run is active.
-    fn step_put(&self, turn_id: &str, state: Option<&str>, step: &PackedStep) -> Result<bool>;
+    fn step_put(
+        &self,
+        turn_id: &str,
+        state: Option<&TurnStateId>,
+        step: &PackedStep,
+    ) -> Result<bool>;
     /// The steps of each turn. With `newest`, only that many of the last steps are read in
     /// full. An earlier one has only its id, position, revision and status.
     fn turns_steps(
@@ -272,7 +286,7 @@ pub trait StepStore {
     fn delivered_input(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<ReplayIteration>>>;
     /// Close as interrupted each open step and block that a stopped gateway left.
     /// `keep` names the turn states that a live gateway still runs.
-    fn interrupt_open_steps(&self, keep: &[String]) -> Result<usize>;
+    fn interrupt_open_steps(&self, keep: &[TurnStateId]) -> Result<usize>;
 }
 
 /// Attachments of turns and iterations.
@@ -292,7 +306,7 @@ pub trait AttachmentStore {
     /// A blank transcript means silence. None means recognition failed.
     fn save_transcription(
         &self,
-        run: &str,
+        run: &TurnStateId,
         id: &str,
         text: Option<&str>,
         segments: Option<&Value>,
@@ -524,15 +538,15 @@ pub trait QueueStore {
     fn swap_parked_run(
         &self,
         row: &PendingTurn,
-        state: &str,
+        state: &TurnStateId,
         owner: PendingOwner,
         payload: &Value,
     ) -> Result<bool>;
     /// Drop the checkpoint and replay, interrupt the run and hold its queue atomically.
     /// Return false if the checkpoint or newest attempt changed.
-    fn abandon_parked_run(&self, row: &PendingTurn, state: Option<&str>) -> Result<bool>;
+    fn abandon_parked_run(&self, row: &PendingTurn, state: Option<&TurnStateId>) -> Result<bool>;
     /// Interrupt the latest run left by a dead gateway and hold its queue.
-    fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &str) -> Result<bool>;
+    fn interrupt_abandoned_run(&self, sid: &str, tid: &str, state: &TurnStateId) -> Result<bool>;
     /// Interrupt each abandoned run in one write transaction. Return the ones that changed.
     ///
     /// A store keeps a launch receipt for each turn, so startup can check

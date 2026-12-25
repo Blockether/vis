@@ -27,7 +27,7 @@ async fn measured_run(store: &NativeStore, root: &'static str, tokens: u64) -> R
             Ok(Run {
                 session_id,
                 turn_id,
-                run_id,
+                run_id: run_id.into_string(),
             })
         })
         .await

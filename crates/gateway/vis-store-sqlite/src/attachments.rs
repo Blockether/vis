@@ -536,7 +536,7 @@ fn image_ids(db: &Connection, sid: &str) -> Result<String> {
     if let Some(ids) = one(
         db,
         "SELECT ids FROM vis_image_ids WHERE branch=?1 AND rev=?2",
-        params![branch, version],
+        params![branch.as_str(), version],
         |r| r.get(0),
     )? {
         return Ok(ids);
@@ -557,7 +557,7 @@ fn image_ids(db: &Connection, sid: &str) -> Result<String> {
     )?;
     db.execute(
         "INSERT OR REPLACE INTO vis_image_ids VALUES(?1,?2,?3)",
-        params![branch, version, ids],
+        params![branch.as_str(), version, ids],
     )?;
     db.execute(
         "DELETE FROM vis_image_ids WHERE rowid IN
@@ -648,7 +648,7 @@ impl AttachmentStore for SqliteStore {
 
     fn save_transcription(
         &self,
-        run: &str,
+        run: &TurnStateId,
         id: &str,
         text: Option<&str>,
         segments: Option<&serde_json::Value>,
@@ -666,7 +666,7 @@ impl AttachmentStore for SqliteStore {
                 WHERE id=?1 AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'
                 AND session_turn_soul_id=(SELECT session_turn_soul_id FROM session_turn_state WHERE id=?2 AND status='running')
                 ON CONFLICT(attachment_id,key) DO UPDATE SET value=excluded.value",
-                params![id,run,value])?;
+                params![id,run.as_str(),value])?;
             Ok(())
         })
     }

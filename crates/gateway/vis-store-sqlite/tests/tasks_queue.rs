@@ -195,8 +195,13 @@ fn a_run_claim_and_checkpoint_fail_together_and_owner_transfer_is_fenced() {
     assert_eq!(latest.owner, owner(2));
     assert_eq!(latest.payload, Value::Bool(true));
     assert!(
-        !db.swap_parked_run(&latest, "stale-attempt", owner(3), &Value::Bool(false))
-            .unwrap()
+        !db.swap_parked_run(
+            &latest,
+            &TurnStateId::new("stale-attempt"),
+            owner(3),
+            &Value::Bool(false)
+        )
+        .unwrap()
     );
 }
 
@@ -253,8 +258,13 @@ fn recovery_rechecks_the_branch_and_last_turn_before_taking_a_checkpoint() {
         )
         .unwrap();
         assert!(
-            !db.swap_parked_run(&row, "wrong-attempt", owner, &json!("resumed"))
-                .unwrap()
+            !db.swap_parked_run(
+                &row,
+                &TurnStateId::new("wrong-attempt"),
+                owner,
+                &json!("resumed")
+            )
+            .unwrap()
         );
         assert!(
             !db.swap_parked_run(&row, &run.state_id, row.owner, &json!("saved again"))
@@ -386,7 +396,7 @@ fn one_batch_interrupts_each_abandoned_running_turn() {
     // A stale receipt for a state that is not the latest changes nothing.
     let abandoned = runs.clone();
     runs.push(AbandonedRun {
-        state_id: "old-state".into(),
+        state_id: TurnStateId::new("old-state"),
         ..runs[0].clone()
     });
     assert_eq!(db.interrupt_abandoned_runs(&runs).unwrap(), abandoned);

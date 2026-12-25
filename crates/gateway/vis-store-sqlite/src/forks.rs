@@ -6,7 +6,7 @@ use crate::{
 use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vis_store::{PriorOutcome, TurnStatus};
+use vis_store::{PriorOutcome, SessionStateId, TurnStateId, TurnStatus};
 
 /// The DDL owns the copy columns. Override only identity and lifecycle fields.
 fn copy(
@@ -60,14 +60,16 @@ struct ForkIds {
 
 struct CopiedRun<'a> {
     old_turn: &'a str,
-    old_state: &'a str,
+    old_state: &'a TurnStateId,
     turn: &'a str,
-    state: &'a str,
+    state: &'a TurnStateId,
 }
 
 impl CopiedRun<'_> {
     fn iteration(&self, scope: &Value) -> Option<u64> {
-        if scope.get("turn_id")? != self.old_turn || scope.get("state_id")? != self.old_state {
+        if scope.get("turn_id")? != self.old_turn
+            || scope.get("state_id")? != self.old_state.as_str()
+        {
             return None;
         }
         scope.get("iteration")?.as_u64()
@@ -102,7 +104,7 @@ impl CopiedRun<'_> {
         let outcomes = rows(
             db,
             "SELECT position,status='done' FROM session_turn_iteration WHERE session_turn_state_id=?1",
-            [self.old_state],
+            [self.old_state.as_str()],
             |r| Ok((r.get::<_, u64>(0)?, r.get::<_, bool>(1)?)),
         )?
         .into_iter()
@@ -129,7 +131,7 @@ impl CopiedRun<'_> {
                     CASE WHEN id=?2 THEN image_reinspections END AS shown
              FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC",
         )?;
-        let mut attempts = statement.query([self.old_turn, self.old_state])?;
+        let mut attempts = statement.query([self.old_turn, self.old_state.as_str()])?;
         let mut facts = vec![
             ("fold_revision", SqlValue::Null),
             ("pressure_measurement", SqlValue::Null),
@@ -155,22 +157,22 @@ impl CopiedRun<'_> {
 fn copy_turn(
     db: &Connection,
     old: &str,
-    new_state: &str,
+    new_state: &SessionStateId,
     position: i64,
     now: i64,
     ids: &mut ForkIds,
 ) -> Result<String> {
     let id = new_id(db)?;
-    let state = new_id(db)?;
+    let state = TurnStateId::new(new_id(db)?);
     let old_state = latest_turn(db, old)?.ok_or(Error::Invalid("Missing source turn"))?;
     db.execute("INSERT INTO session_turn_council_entry(session_turn_soul_id,position,council_entry_id)
         SELECT ?2,position,council_entry_id FROM session_turn_council_entry WHERE session_turn_soul_id=?1",params![old,id])?;
     db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request,checkpoint_pruned)
-        SELECT ?2,?3,?4,user_request,request_kind,council_entry_id,min(created_at,?5-1),display_request,checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state,position,now])?;
+        SELECT ?2,?3,?4,user_request,request_kind,council_entry_id,min(created_at,?5-1),display_request,checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state.as_str(),position,now])?;
     let source = rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY id",
-        [&old_state],
+        [old_state.as_str()],
         |r| r.get::<_, String>(0),
     )?;
     // The gallery sorts by iteration ID within a turn. Keep the order when
@@ -205,7 +207,7 @@ fn copy_turn(
     };
     let mut state_changes = run.turn_facts(db, ids)?;
     state_changes.extend([
-        ("id", state.clone().into()),
+        ("id", state.as_str().to_owned().into()),
         ("session_turn_soul_id", id.clone().into()),
         ("version", 0.into()),
         ("forked_from_session_turn_state_id", SqlValue::Null),
@@ -216,7 +218,7 @@ fn copy_turn(
     if one(
         db,
         "SELECT 1 FROM session_turn_state WHERE id=?1 AND status='running'",
-        [&old_state],
+        [old_state.as_str()],
         |r| r.get::<_, i64>(0),
     )?
     .is_some()
@@ -224,7 +226,7 @@ fn copy_turn(
         let old_content = one(
             db,
             "SELECT content_json FROM session_turn_state WHERE id=?1",
-            [&old_state],
+            [old_state.as_str()],
             |r| blob_text(r, "content_json"),
         )?
         .flatten();
@@ -243,19 +245,25 @@ fn copy_turn(
             ("content_json", serde_json::to_string(&content)?.into()),
         ]);
     }
-    copy(db, "session_turn_state", "*", &old_state, &state_changes)?;
+    copy(
+        db,
+        "session_turn_state",
+        "*",
+        old_state.as_str(),
+        &state_changes,
+    )?;
     db.execute(
         "INSERT INTO session_fold_event(state_id,removed,added,result_count)
          SELECT ?2,e.removed,e.added,e.result_count FROM session_turn_state s
          JOIN session_fold_event e ON e.state_id=s.id
          WHERE s.session_turn_soul_id=?1 ORDER BY s.version,e.id",
-        params![old, state],
+        params![old, state.as_str()],
     )?;
     let fields = iteration_copy_fields(db)?;
     for from in rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
-        [&old_state],
+        [old_state.as_str()],
         |r| r.get::<_, String>(0),
     )? {
         // The same query in this transaction built the map.
@@ -264,7 +272,7 @@ fn copy_turn(
         };
         let mut changes = vec![
             ("id", to.clone().into()),
-            ("session_turn_state_id", state.clone().into()),
+            ("session_turn_state_id", state.as_str().to_owned().into()),
         ];
         if let Some(bytes) = one(
             db,
@@ -335,12 +343,12 @@ impl SqliteStore {
             let turns=rows(db,&format!("{CHAIN} SELECT q.id FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
                 WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id) ORDER BY c.depth DESC,q.position,q.created_at"),[sid],|r|r.get::<_,String>(0))?;
             let Some(last)=turns.iter().position(|id|id==through) else{return Ok(None)};
-            let id=new_id(db)?;let state=new_id(db)?;let now=now_ms();
+            let id=new_id(db)?;let state=SessionStateId::new(new_id(db)?);let now=now_ms();
             let root_id = crate::roots::insert_root(db, root)?;
             db.execute("INSERT INTO session_soul(id,channel,runtime_id,owner_id,created_at,claimed_at,forked_from_session_id,forked_from_turn_id,llm_pref_provider,llm_pref_model,llm_pref_at,llm_pref_account)
                 SELECT ?2,channel,runtime_id,coalesce(owner_id,'local'),?3,?3,id,?4,llm_pref_provider,llm_pref_model,llm_pref_at,llm_pref_account FROM session_soul WHERE id=?1",params![sid,id,now,through])?;
             db.execute("INSERT INTO session_state(id,session_soul_id,root_id,title,version,llm_root_provider,llm_root_model,created_at)
-                SELECT ?2,?3,?4,coalesce(title,'')||' (fork)',0,llm_root_provider,llm_root_model,?5 FROM session_state WHERE id=?1",params![current,state,id,root_id,now])?;
+                SELECT ?2,?3,?4,coalesce(title,'')||' (fork)',0,llm_root_provider,llm_root_model,?5 FROM session_state WHERE id=?1",params![current.as_str(),state.as_str(),id,root_id,now])?;
             db.execute("INSERT INTO session_setting(owner_id,setting_id,value) SELECT ?2,setting_id,value FROM session_setting WHERE owner_id=?1",params![sid,id])?;
             db.execute("UPDATE session_soul AS dest SET (project_id,project_position)=(
                 SELECT s.project_id,coalesce((SELECT max(member.project_position)+1
@@ -380,7 +388,7 @@ fn remap_attachment_ids<'a>(input: &mut Value, id_for: impl Fn(&str) -> Option<&
 
 #[cfg(test)]
 mod tests {
-    use super::{Connection, CopiedRun, ForkIds, Result, SqlValue, payload};
+    use super::{Connection, CopiedRun, ForkIds, Result, SqlValue, TurnStateId, payload};
     use serde_json::json;
 
     #[test]
@@ -392,9 +400,9 @@ mod tests {
         )?;
         let run = CopiedRun {
             old_turn: "t",
-            old_state: "s",
+            old_state: &TurnStateId::new("s"),
             turn: "copy",
-            state: "new",
+            state: &TurnStateId::new("new"),
         };
         let mut ids = ForkIds::default();
         ids.attachments.insert("a".into(), "x".into());
@@ -428,9 +436,9 @@ mod tests {
         )?;
         let run = CopiedRun {
             old_turn: "t",
-            old_state: "s",
+            old_state: &TurnStateId::new("s"),
             turn: "copy",
-            state: "new",
+            state: &TurnStateId::new("new"),
         };
         let facts = run.turn_facts(&db, &ForkIds::default())?;
         assert!(facts.contains(&("fold_revision", SqlValue::Integer(2))));

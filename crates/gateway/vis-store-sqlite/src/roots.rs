@@ -1,5 +1,6 @@
 use crate::{Result, SqliteStore, new_id, now_ms, one};
 use rusqlite::{Connection, params};
+use vis_store::SessionStateId;
 
 /// Add the root row of a new session state and return its ID.
 pub(crate) fn insert_root(db: &Connection, root: &str) -> Result<String> {
@@ -13,12 +14,12 @@ pub(crate) fn insert_root(db: &Connection, root: &str) -> Result<String> {
 
 impl SqliteStore {
     /// The root directory of one session state.
-    pub(crate) fn state_root(&self, state: &str) -> vis_store::Result<Option<String>> {
+    pub(crate) fn state_root(&self, state: &SessionStateId) -> vis_store::Result<Option<String>> {
         self.read(|db| {
             one(
                 db,
                 "SELECT r.root FROM session_state s JOIN session_root r ON r.id=s.root_id WHERE s.id=?1",
-                [state],
+                [state.as_str()],
                 |r| r.get(0),
             )
         })
@@ -34,7 +35,7 @@ impl SqliteStore {
             if current.as_deref() == Some(root) { return Ok(()); }
             // The old row stays as the root history of the session.
             let id = insert_root(db, root)?;
-            db.execute("UPDATE session_state SET root_id=?2 WHERE id=?1", params![state,id])?;
+            db.execute("UPDATE session_state SET root_id=?2 WHERE id=?1", params![state.as_str(),id])?;
             let project = one(db, "SELECT p.id FROM session_soul s LEFT JOIN project p
                 ON p.owner_id=coalesce(s.owner_id,'local') AND p.root=?2
                 WHERE s.id=?1 AND s.project_id IS NOT NULL", params![session,root], |r| r.get::<_, Option<String>>(0))?;

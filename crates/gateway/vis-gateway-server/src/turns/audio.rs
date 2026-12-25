@@ -65,7 +65,7 @@ async fn recognize(host: &NativeTurns, run: &Run, info: &vis_store::AttachmentIn
     let segments = segments.map(|segments| json!(segments));
     if let Err(error) = store
         .save_transcription(
-            run.run_id.clone(),
+            vis_store::TurnStateId::new(run.run_id.as_str()),
             info.id.clone(),
             text.map(str::to_owned),
             segments,
