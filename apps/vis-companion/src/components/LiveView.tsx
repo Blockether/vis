@@ -2157,11 +2157,14 @@ function NodeBody({
   );
 }
 
+/** The local state of one view. The store changes in place, so each view gets its own. */
+function openLogic(id: string, initial: LiveViewModel['state']) {
+  return { id, initial, store: new LiveState(initial ?? {}) };
+}
+
 function useLiveLogic(view: LiveViewModel, isSettled: boolean) {
-  const [held, setHeld] = useState(() => ({ id: view.id, initial: view.state, store: new LiveState(view.state ?? {}) }));
-  if (held.id !== view.id || !jsonEqual(held.initial, view.state)) {
-    setHeld({ id: view.id, initial: view.state, store: new LiveState(view.state ?? {}) });
-  }
+  const [held, setHeld] = useState(() => openLogic(view.id, view.state));
+  if (held.id !== view.id || !jsonEqual(held.initial, view.state)) setHeld(openLogic(view.id, view.state));
   const store = held.store;
   const getProjection = useCallback(() => store.project(view.nodes, isSettled), [store, view.nodes, isSettled]);
   const { nodes } = useSyncExternalStore(store.subscribe, getProjection, getProjection);

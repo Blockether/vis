@@ -27,7 +27,8 @@ export function RemoveMember({ access, collapsible = false }: { access: Access; 
   const [scope, setScope] = useState({ access, shown: { ...access }, key: 0 });
   if (!valid(access)) return null;
   if (scope.access !== access || !sameMember(access, scope.shown)) {
-    setScope({ access, shown: { ...access }, key: scope.key + 1 });
+    // `access` can change in place, so each reset takes a new copy, never one that the compiler cached.
+    setScope(({ key }) => ({ access, shown: { ...access }, key: key + 1 }));
     return null;
   }
   return <Removal collapsible={collapsible} key={scope.key} access={access} shown={scope.shown} />;

@@ -966,6 +966,21 @@ it('closes an open dialog through its owner', () => {
   expect(onActivate).toHaveBeenCalledWith('new-issue');
 });
 
+// React Compiler 0.164 cached the store by the state alone, so two views without state had one store.
+it('starts each view without the local edits of the view before it', async () => {
+  const view = (id: string) => liveViewFromWire({ id, title: id, nodes: [
+    { id: 'flip', type: 'button', label: 'Flip', on: [{ $set: ['/word', { $lit: 'edited' }] }] },
+    { id: 'word', type: 'paragraph', text: 'fresh', bind: { text: { $state: '/word' } } },
+  ] })!;
+  const { rerender } = render(<LiveViewPanel view={view('a')} />);
+  for (const id of ['b', 'c']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Flip' }));
+    expect(await screen.findByText('edited')).toBeVisible();
+    rerender(<LiveViewPanel view={view(id)} />);
+    expect(screen.getByText('fresh')).toBeVisible();
+  }
+});
+
 it('submits only the values in the nearest layout', async () => {
   const onSubmit = vi.fn(async () => {});
   const view = liveViewFromWire({ ...fixture, nodes: [

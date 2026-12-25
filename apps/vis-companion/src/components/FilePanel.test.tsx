@@ -280,7 +280,7 @@ describe("open files", () => {
 
   it("marks lines, keeps a comment under them and prepares one prompt", async () => {
     const client = gateway();
-    const comments: FileComment[] = [];
+    let comments: FileComment[] = [];
     const onPrompt = vi.fn();
     const view = () => (
       <FilePanel
@@ -292,9 +292,9 @@ describe("open files", () => {
         onCloseFile={vi.fn()}
         onClose={vi.fn()}
         comments={comments}
-        onAddComment={(comment) =>
-          comments.push({ ...comment, id: `c${comments.length}` })
-        }
+        onAddComment={(comment) => {
+          comments = [...comments, { ...comment, id: `c${comments.length}` }];
+        }}
         onDropComment={vi.fn()}
         onPrompt={onPrompt}
       />

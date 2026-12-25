@@ -73,6 +73,8 @@ export function usePollReader(
       const unconfirmed = (conn: GatewayConn) =>
         machinesRef.current.find((machine) => machineKey(machine.conn) === machineKey(conn))
           ?.answered !== true;
+      // The repeat reads only the gateways of the events that came in between.
+      let isRepeat = false;
       await (async () => {
         do {
           // Read an event's own gateway, also when the event arrives during a partial poll.
@@ -80,13 +82,13 @@ export function usePollReader(
           if (background) gatewayRefreshes.current.clear();
           const selected = paired.filter((conn) => {
             if (queued?.has(clientFor(conn).base)) return true;
-            if (!only(conn)) return false;
+            if (isRepeat || !only(conn)) return false;
             return !onlyIfIdle || ![...fleetReads.current].some((read) =>
               read.key === machineKey(conn) && !read.superseded && !read.signal?.aborted &&
               Date.now() - read.startedAt < STALE_POLL_MS,
             );
           });
-          only = () => false;
+          isRepeat = true;
           for (const conn of selected.filter(dark)) reconnectMachine(conn);
           await Promise.all(
             selected

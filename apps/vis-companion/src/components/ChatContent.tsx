@@ -4081,11 +4081,11 @@ export function SpeechBlock({ text }: { text: string }) {
     durationRef.current = duration;
   }, [duration]);
 
-  const rememberPosition = (next: number) => {
+  const rememberPosition = useCallback((next: number) => {
     const clamped = Math.max(0, Math.min(1, next));
     positionRef.current = clamped;
     setPosition(clamped);
-  };
+  }, []);
 
   const stop = useCallback(() => {
     runRef.current += 1;
@@ -4135,7 +4135,7 @@ export function SpeechBlock({ text }: { text: string }) {
           if (runRef.current === run) setSpeaking(false);
         });
     },
-    [text],
+    [text, rememberPosition],
   );
 
   useEffect(() => {
@@ -4149,7 +4149,7 @@ export function SpeechBlock({ text }: { text: string }) {
       );
     }, 200);
     return () => window.clearInterval(timer);
-  }, [duration, speaking]);
+  }, [duration, speaking, rememberPosition]);
 
   useEffect(() => () => stop(), [stop]);
 

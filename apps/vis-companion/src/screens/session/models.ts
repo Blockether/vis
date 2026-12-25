@@ -139,7 +139,8 @@ export function useResponseSettings({
   // it out of `/v1/settings` (`:settings? false`) because each channel owns its
   // own control.
   // A cycle belongs to this visit, even if another machine uses the same session id.
-  const settingsTarget = useMemo(() => ({ scope: 'session' as const, target_id: sid }), [client, sid]);
+  const visit = useMemo(() => ({ client, target: { scope: 'session' as const, target_id: sid } }), [client, sid]);
+  const settingsTarget = visit.target;
   const activeSettingsTarget = useRef<typeof settingsTarget | null>(null);
   const [pendingCycles, setPendingCycles] = useState<Partial<Record<CycleControl, {
     target: typeof settingsTarget;

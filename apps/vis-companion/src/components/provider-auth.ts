@@ -541,7 +541,7 @@ export function useProviderAuth(
         (message) => setErr(message, started.provider_id),
       );
     },
-    [reload, setErr, setFlow, setNote],
+    [reload, setApiKey, setErr, setFlow, setNote],
   );
 
   const signIn = useCallback(
@@ -583,7 +583,7 @@ export function useProviderAuth(
         if (generation === startGeneration.current) setPending(null);
       });
     },
-    [client, contextSessionId, setErr, setFlow, setNote, setPending, stopPolling, watchFlow],
+    [client, contextSessionId, setApiKey, setErr, setFlow, setNote, setPending, stopPolling, watchFlow],
   );
 
   /**
@@ -723,7 +723,7 @@ export function useProviderAuth(
     setPending(null);
     setRedirectUrl('');
     setApiKey('');
-  }, [setFlow, setPending, stopPolling]);
+  }, [setApiKey, setFlow, setPending, stopPolling]);
 
   /**
    * What this machine can still add. Read on demand: the daemon answers with

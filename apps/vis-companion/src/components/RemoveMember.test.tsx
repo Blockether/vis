@@ -111,6 +111,17 @@ it('does not trust an updated ID with the same name or an unconfirmed response',
   expect(screen.queryByText('Bob removed')).toBeNull();
 });
 
+// React Compiler 0.164 cached the copy of the shown person, so the second change rendered without end.
+it('follows an access that changes in place more than once', () => {
+  const host = access();
+  const view = render(<RemoveMember access={host} />);
+  for (const person of ['Carl', 'Dora']) {
+    host.person = person;
+    view.rerender(<RemoveMember access={host} />);
+    expect(screen.getByText(person)).toBeVisible();
+  }
+});
+
 it('rechecks the identity before dispatch even without a render', () => {
   const host = access();
   render(<RemoveMember access={host} />);
