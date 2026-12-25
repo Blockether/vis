@@ -1,6 +1,7 @@
 // People, project shares and Personal over one signed-in connection. The
 // gateway checks every call again. These checks only refuse malformed replies.
 import type { Call } from './identity-client';
+import { downloadedBlob } from './shared-download';
 
 export type Person = { human: string; name: string | null; role: string };
 type Row = { id: string; title: string | null };
@@ -113,6 +114,26 @@ export async function projectSessions(call: Call, project: string): Promise<Row[
 
 export async function projectHistory(call: Call, project: string, session: string): Promise<Message[]> {
   return messages(record(await call('projects/history', { project, session })).messages);
+}
+
+/** Files of a shared project. Every path is relative to the project. */
+export function projectFiles(call: Call, project: string) {
+  return {
+    async search(query: string): Promise<string[]> {
+      const { paths } = record(await call('projects/files/search', { project, text: query }));
+      if (!Array.isArray(paths)) throw new Error('Invalid reply');
+      return paths.map(text);
+    },
+    /** The text can be empty. */
+    async preview(path: string): Promise<string> {
+      const reply = record(await call('projects/files/preview', { project, path }));
+      if (typeof reply.text !== 'string') throw new Error('Invalid reply');
+      return reply.text;
+    },
+    async download(path: string): Promise<Blob> {
+      return downloadedBlob(record(await call('projects/files/download', { project, path })).base64);
+    },
+  };
 }
 
 /** Every page of the Personal list. A list that changes meanwhile must be read again. */

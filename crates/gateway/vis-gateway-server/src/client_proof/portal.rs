@@ -10,7 +10,7 @@ use super::{
         Installation, Site,
         council::{Council, Places},
         people::Person,
-        projects::{Caller, Projects},
+        projects::{Caller, FileQuery, FileReply, Projects},
     },
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -109,6 +109,20 @@ struct OpenProject {
 struct OpenShared {
     project: String,
     session: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FindFiles {
+    project: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenFile {
+    project: String,
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -371,6 +385,34 @@ impl<I: Installation> Site<I> {
                         })
                         .await?;
                     Ok(json!({"messages": list}))
+                }))
+            }
+            "/files/search" | "/files/suggest" | "/files/preview" | "/files/download" => {
+                let (project, query) = if matches!(action, "/files/search" | "/files/suggest") {
+                    let FindFiles { project, text } = read(body)?;
+                    let query = if action == "/files/search" {
+                        FileQuery::Search(text)
+                    } else {
+                        FileQuery::Suggest(text)
+                    };
+                    (project, query)
+                } else {
+                    let OpenFile { project, path } = read(body)?;
+                    let query = if action == "/files/preview" {
+                        FileQuery::Preview(path)
+                    } else {
+                        FileQuery::Download(path)
+                    };
+                    (project, query)
+                };
+                Ok(Box::pin(async move {
+                    Ok(match projects.files(caller, project, query).await? {
+                        FileReply::Names(paths) => json!({"paths": paths}),
+                        FileReply::Text(text) => json!({"text": text}),
+                        FileReply::Bytes(bytes) => {
+                            json!({"base64": vis_codec::base64::base64_encode(&bytes)})
+                        }
+                    })
                 }))
             }
             _ => Err(Invalid),

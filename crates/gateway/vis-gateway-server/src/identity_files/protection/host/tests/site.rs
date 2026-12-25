@@ -863,14 +863,17 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         let mut site = Site::open(installed(&host), &host.root).unwrap();
         claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
     }
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(host.home.join("council"))
-        .unwrap();
-    let (store, admin, worker) =
-        ProjectAdmin::fixture(Backend::SqliteMemory, host.home.clone(), gateway)
-            .await
+    for name in ["council", "main"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(host.home.join(name))
             .unwrap();
+    }
+    // On disk, so that the test can stop the store and open it again.
+    let main = Backend::Sqlite(host.home.join("main").to_str().unwrap().into());
+    let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
+        .await
+        .unwrap();
     // Two projects. The first has a normal session, a subagent and an audit.
     let (shared, private, chat, child, audit, other) = store
         .call(|mut requests| {
@@ -995,6 +998,25 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         })
         .await
         .unwrap();
+    // The shared project has a folder. The private project has none.
+    let mut admin = admin;
+    let disk = std::env::temp_dir().join(format!("vis-share-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&disk);
+    let (base, folder) = (disk.join("base"), disk.join("shared"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&base)
+        .unwrap();
+    std::fs::write(folder.join("report.md"), "Week 1: 42").unwrap();
+    std::fs::write(disk.join("outside.md"), "OUTSIDE").unwrap();
+    admin
+        .protect_personal(std::fs::File::open(&base).unwrap())
+        .await
+        .unwrap();
+    admin
+        .bind_root(&shared, std::fs::File::open(&folder).unwrap())
+        .await
+        .unwrap();
     restart(&host);
     serve(&host, Projects::new(store.clone(), admin));
 
@@ -1043,9 +1065,50 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         assert!(post("projects/share", &auth, refused).await.is_none());
     }
 
+    let find = json!({"project": shared, "text": "report"});
+    let file = |project: &str, path: &str| json!({"project": project, "path": path});
+    let files = [
+        ("projects/files/search", find.clone()),
+        ("projects/files/suggest", find),
+        ("projects/files/preview", file(&shared, "report.md")),
+        ("projects/files/download", file(&shared, "report.md")),
+    ];
+    for (route, body) in &files {
+        assert!(post(route, &bob_auth, body.clone()).await.is_none());
+    }
+
     post("projects/share", &auth, to(&bob, &shared))
         .await
         .unwrap();
+    let mut replies = Vec::new();
+    for (route, body) in &files {
+        assert!(post(route, &[], body.clone()).await.is_none());
+        let reply = post(route, &bob_auth, body.clone()).await;
+        replies.push(reply.unwrap_or_else(|| panic!("{route} is refused")));
+    }
+    assert_eq!(replies[0], json!({"paths": ["report.md"]}));
+    assert_eq!(replies[1], json!({"paths": ["report.md"]}));
+    assert_eq!(replies[2], json!({"text": "Week 1: 42"}));
+    assert_eq!(replies[3], json!({"base64": "V2VlayAxOiA0Mg=="}));
+    // Without symlinks in the path, only the path check can refuse it.
+    let absolute = folder.canonicalize().unwrap().join("report.md");
+    for route in ["projects/files/search", "projects/files/suggest"] {
+        for project in [private.as_str(), "guessed"] {
+            let body = json!({"project": project, "text": "report"});
+            assert!(post(route, &bob_auth, body).await.is_none());
+        }
+    }
+    for route in ["projects/files/preview", "projects/files/download"] {
+        for hidden in [
+            file(&shared, "../outside.md"),
+            file(&shared, absolute.to_str().unwrap()),
+            file(&shared, "missing.md"),
+            file(&private, "report.md"),
+            file("guessed", "report.md"),
+        ] {
+            assert!(post(route, &bob_auth, hidden).await.is_none());
+        }
+    }
     let list = post("projects", &bob_auth, json!({})).await.unwrap();
     assert_eq!(
         list,
@@ -1098,6 +1161,67 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             .unwrap();
         let open = post("projects/history", &bob_auth, read(&chat)).await;
         assert_eq!(open.is_none(), archived);
+        for (route, body) in &files {
+            let open = post(route, &bob_auth, body.clone()).await;
+            assert_eq!(open.is_none(), archived, "{route}");
+        }
+    }
+
+    // A link to a file outside the project never opens. A new regular file does.
+    let (report, outside) = (folder.join("report.md"), disk.join("outside.md"));
+    for hard in [false, true] {
+        std::fs::remove_file(&report).unwrap();
+        if hard {
+            std::fs::hard_link(&outside, &report).unwrap();
+        } else {
+            std::os::unix::fs::symlink(&outside, &report).unwrap();
+        }
+        for (route, body) in &files[2..] {
+            let open = post(route, &bob_auth, body.clone()).await;
+            assert!(open.is_none(), "{route}, hard link: {hard}");
+        }
+    }
+    std::fs::remove_file(&report).unwrap();
+    std::fs::write(&report, "Week 2: 43").unwrap();
+    let (route, body) = &files[2];
+    assert_eq!(
+        post(route, &bob_auth, body.clone()).await,
+        Some(json!({"text": "Week 2: 43"}))
+    );
+
+    // Cold restart: a new store opens the same database. A share does not survive it,
+    // so the files stay closed until the owner shares the project again.
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    let main = Backend::Sqlite(host.home.join("main").to_str().unwrap().into());
+    let (store, mut admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
+        .await
+        .unwrap();
+    admin
+        .protect_personal(std::fs::File::open(&base).unwrap())
+        .await
+        .unwrap();
+    admin
+        .bind_root(&shared, std::fs::File::open(&folder).unwrap())
+        .await
+        .unwrap();
+    restart(&host);
+    serve(&host, Projects::new(store.clone(), admin));
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    for (route, body) in &files {
+        let open = post(route, &bob_auth, body.clone()).await;
+        assert!(open.is_none(), "{route} after a restart");
+    }
+    post("projects/share", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    for (route, body) in &files {
+        let open = post(route, &bob_auth, body.clone()).await;
+        assert!(open.is_some(), "{route} after a new share");
     }
 
     assert!(
@@ -1108,6 +1232,10 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     post("projects/withdraw", &auth, to(&bob, &shared))
         .await
         .unwrap();
+    for (route, body) in &files {
+        assert!(post(route, &bob_auth, body.clone()).await.is_none());
+    }
+    std::fs::remove_dir_all(&disk).unwrap();
     assert!(
         post("projects/history", &bob_auth, read(&chat))
             .await

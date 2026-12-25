@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { MemberHome } from './MemberHome';
+
+const shareArtifact = vi.hoisted(() => vi.fn(async (..._: unknown[]) => 'File downloaded.'));
+vi.mock('../lib/artifact-share', () => ({ artifactShareVerb: () => 'Save', shareArtifact }));
 
 afterEach(cleanup);
 
@@ -68,6 +71,167 @@ it('drops a withdrawn project and its transcript on refresh', async () => {
   await screen.findByText('Session unavailable');
   expect(screen.queryByText('Shared answer')).toBeNull();
   expect(screen.queryByText('Growth')).toBeNull();
+});
+
+const fileReplies = {
+  'projects/files/search': { paths: ['docs/report.md'] },
+  'projects/files/preview': { text: 'Week 1: 42' },
+  'projects/files/download': { base64: 'V2VlayAxOiA0Mg==' },
+};
+
+async function findReport(call: ReturnType<typeof gateway>) {
+  render(<MemberHome call={call} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Files in Growth' }));
+  const field = screen.getByLabelText('Find files');
+  fireEvent.change(field, { target: { value: 'report' } });
+  fireEvent.submit(field);
+}
+
+it('finds, reads and saves a file of a shared project', async () => {
+  const call = gateway(fileReplies);
+  await findReport(call);
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  press('Save');
+  await screen.findByText('File downloaded.');
+  expect(call).toHaveBeenCalledWith('projects/files/search', { project: 'growth', text: 'report' });
+  expect(call).toHaveBeenCalledWith('projects/files/preview', { project: 'growth', path: 'docs/report.md' });
+  expect(call).toHaveBeenCalledWith('projects/files/download', { project: 'growth', path: 'docs/report.md' });
+  expect(shareArtifact.mock.calls[0]?.[1]).toBe('report.md');
+});
+
+it('drops the file of a withdrawn project on refresh', async () => {
+  let shared = true;
+  const call = gateway({
+    ...fileReplies,
+    projects: () => ({ projects: shared ? [{ id: 'growth', name: 'Growth' }] : [] }),
+  });
+  await findReport(call);
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  shared = false;
+  press('Refresh');
+  await waitFor(() => expect(screen.queryByText('Growth')).toBeNull());
+  expect(screen.queryByText('Week 1: 42')).toBeNull();
+  expect(screen.queryByText('docs/report.md')).toBeNull();
+});
+
+it('shows no file names after a refusal', async () => {
+  await findReport(gateway());
+  await screen.findByText('Files unavailable');
+  expect(screen.queryByText('docs/report.md')).toBeNull();
+});
+
+it.each(['preview', 'download'])('clears names and text when a %s finds the share ended', async (refused) => {
+  let shared = true;
+  const whileShared = (reply: unknown) => () => (shared ? reply : undefined);
+  const paths = ['docs/report.md', 'docs/plan.md'];
+  await findReport(gateway({
+    'projects/files/search': whileShared({ paths }),
+    'projects/files/preview': whileShared({ text: 'Week 1: 42' }),
+    'projects/files/download': whileShared({ base64: 'V2VlayAxOiA0Mg==' }),
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  shared = false;
+  press(refused === 'preview' ? 'docs/plan.md' : 'Save');
+  await screen.findByText('Files unavailable');
+  expect(screen.queryByText('Week 1: 42')).toBeNull();
+  for (const path of paths) expect(screen.queryByText(path)).toBeNull();
+});
+
+function searchFor(text: string) {
+  const field = screen.getByLabelText('Find files');
+  fireEvent.change(field, { target: { value: text } });
+  fireEvent.submit(field.closest('form')!);
+}
+
+function lateReply() {
+  let resolve: (reply: unknown) => void = () => {};
+  const reply = new Promise((done) => { resolve = done; });
+  const deliver = (value: unknown) => act(async () => {
+    resolve(value);
+    await new Promise((done) => { setTimeout(done, 20); });
+  });
+  return { reply, deliver };
+}
+
+it('clears the open file when a new search is refused', async () => {
+  await findReport(gateway({
+    ...fileReplies,
+    'projects/files/search': ({ text }: Record<string, unknown>) =>
+      (text === 'report' ? { paths: ['docs/report.md'] } : undefined),
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  searchFor('plan');
+  await screen.findByText('Files unavailable');
+  expect(screen.queryByText('Week 1: 42')).toBeNull();
+  expect(screen.queryByText('docs/report.md')).toBeNull();
+});
+
+it('ignores a file list that arrives after a newer search', async () => {
+  const late = lateReply();
+  await findReport(gateway({
+    'projects/files/search': ({ text }: Record<string, unknown>) =>
+      (text === 'report' ? late.reply : { paths: ['docs/plan.md'] }),
+  }));
+  searchFor('plan');
+  await screen.findByRole('button', { name: 'docs/plan.md' });
+  await late.deliver({ paths: ['docs/report.md'] });
+  expect(screen.getByRole('button', { name: 'docs/plan.md' })).toBeTruthy();
+  expect(screen.queryByText('docs/report.md')).toBeNull();
+});
+
+it.each(['preview', 'list after a refused preview'])('ignores a late %s after a newer file', async (kind) => {
+  const late = lateReply();
+  const paths = ['docs/report.md', 'docs/plan.md'];
+  let searches = 0;
+  await findReport(gateway({
+    'projects/files/search': () => {
+      searches += 1;
+      return searches === 1 ? { paths } : late.reply;
+    },
+    'projects/files/preview': ({ path }: Record<string, unknown>) => {
+      if (path === 'docs/plan.md') return { text: 'Plan text' };
+      return kind === 'preview' ? late.reply : undefined;
+    },
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  if (kind !== 'preview') await waitFor(() => expect(searches).toBe(2));
+  press('docs/plan.md');
+  await screen.findByText('Plan text');
+  await late.deliver(kind === 'preview' ? { text: 'Week 1: 42' } : { paths });
+  expect(screen.getByText('Plan text')).toBeTruthy();
+  expect(screen.queryByText('Week 1: 42')).toBeNull();
+  expect(screen.queryByText('No preview')).toBeNull();
+});
+
+it('still saves a file that has no preview', async () => {
+  shareArtifact.mockClear();
+  await findReport(gateway({ ...fileReplies, 'projects/files/preview': undefined }));
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText(/No preview/);
+  press('Save');
+  await screen.findByText('File downloaded.');
+  expect(shareArtifact).toHaveBeenCalledTimes(1);
+});
+
+it('does not save a download that arrives after a refresh', async () => {
+  shareArtifact.mockClear();
+  let deliver: (reply: unknown) => void = () => {};
+  const late = new Promise((resolve) => { deliver = resolve; });
+  const call = gateway({ ...fileReplies, 'projects/files/download': () => late });
+  await findReport(call);
+  fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
+  await screen.findByText('Week 1: 42');
+  press('Save');
+  press('Refresh');
+  await waitFor(() => expect(screen.queryByText('Week 1: 42')).toBeNull());
+  deliver({ base64: 'V2VlayAxOiA0Mg==' });
+  await late;
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  expect(shareArtifact).not.toHaveBeenCalled();
 });
 
 it('invites the owner only on request', async () => {

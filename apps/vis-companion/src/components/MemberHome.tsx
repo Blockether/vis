@@ -9,6 +9,7 @@ import {
 import { CouncilFiles } from './CouncilFiles';
 import { MessageIcon } from './icons';
 import { PrivateTranscript } from './PrivateTranscript';
+import { ProjectFiles } from './ProjectFiles';
 import { Button } from './ui/button';
 import { Textarea } from './ui/textarea';
 
@@ -119,7 +120,8 @@ function Transcript({ call, group, session }: { call: Call; group: Group; sessio
 /** The workspace of a member: their Personal sessions and projects shared read-only. */
 export function MemberHome({ call }: { call: Call }) {
   const [groups, setGroups] = useState<Group[] | null>();
-  const [open, setOpen] = useState<{ project: string; session: string }>();
+  // Without a session, the files of the project are open.
+  const [open, setOpen] = useState<{ project: string; session?: string }>();
   const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -157,6 +159,8 @@ export function MemberHome({ call }: { call: Call }) {
         <section key={id} aria-label={name}>
           <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
           {!own && <p>Read-only</p>}
+          {!own && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
+            onClick={() => setOpen({ project: id })}>Files</Button>}
           {own && <Button disabled={busy} onClick={() => create(id)}>New session</Button>}
           {!sessions.length && <p>No sessions</p>}
           <ul>
@@ -175,7 +179,9 @@ export function MemberHome({ call }: { call: Call }) {
       ))}
       {notice && <output>{notice}</output>}
     </nav>
-    {group && session
+    {group && !group.personal && open && !open.session
+      ? <ProjectFiles key={`${group.id}/${round}`} call={call} project={group.id} />
+      : group && session
       ? <section aria-label="Session" className="grid min-w-0 content-start gap-(--layout-md)">
         <h2 className="type-navigation-title"><bdi>{sessionTitle(session.title)}</bdi></h2>
         <Transcript key={`${group.id}/${session.id}/${round}`} call={call} group={group} session={session.id} />

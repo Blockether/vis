@@ -16,6 +16,20 @@ pub(crate) struct Caller {
     pub credential: Credential,
 }
 
+/// One file request of a recipient. Paths are relative to the project folder.
+pub(crate) enum FileQuery {
+    Search(String),
+    Suggest(String),
+    Preview(String),
+    Download(String),
+}
+
+pub(crate) enum FileReply {
+    Names(Vec<String>),
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
 /// Handles for deferred requests.
 #[derive(Clone)]
 pub(crate) struct Projects {
@@ -113,6 +127,32 @@ impl Projects {
             .map_err(|_| Invalid)
     }
 
+    /// Files of a shared project, by relative path. One call holds no state: it checks
+    /// the share, reads, and checks again before the result leaves the store thread.
+    /// A project without a folder refuses, as an unknown project does.
+    pub(crate) async fn files(
+        &self,
+        caller: Caller,
+        project: String,
+        query: FileQuery,
+    ) -> Result<FileReply, Invalid> {
+        let key = (caller.target.human, project);
+        let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
+        let (_, project) = key;
+        self.store
+            .call(move |mut requests| {
+                // An archived project is closed, as it is for sessions.
+                requests.shareable(&project)?;
+                caller.check(&mut requests, &project, &pin)?;
+                let reply = caller.files(&mut requests, &project, &pin, &query)?;
+                requests.shareable(&project)?;
+                caller.check(&mut requests, &project, &pin)?;
+                Ok(reply)
+            })
+            .await
+            .map_err(|_| Invalid)
+    }
+
     /// End every share of a removed person.
     pub(crate) async fn forget(&self, human: HumanId) -> Result<(), Invalid> {
         let held: Vec<_> = self
@@ -136,6 +176,43 @@ impl Projects {
 }
 
 impl Caller {
+    fn files(
+        &self,
+        requests: &mut Requests<'_>,
+        project: &str,
+        pin: &Pin,
+        query: &FileQuery,
+    ) -> vis_store::Result<FileReply> {
+        let closed = || vis_store::Error::Closed;
+        let parties = self.people.parties(self.target).map_err(|_| closed())?;
+        let client = || Client {
+            authority: &*self.authority,
+            credential: &self.credential,
+            target: self.target,
+            parties: &parties,
+        };
+        let mut reply = None;
+        match query {
+            FileQuery::Search(text) => requests.file_names(client(), project, pin, text)?.publish(
+                requests,
+                client(),
+                |v| reply = Some(FileReply::Names(v)),
+            )?,
+            FileQuery::Suggest(text) => requests
+                .file_suggestions(client(), project, pin, text)?
+                .publish(requests, client(), |v| reply = Some(FileReply::Names(v)))?,
+            FileQuery::Preview(path) => requests
+                .file_size(client(), project, pin, path)?
+                .preview(requests, client())?
+                .publish(requests, client(), |v| reply = Some(FileReply::Text(v)))?,
+            FileQuery::Download(path) => requests
+                .file_size(client(), project, pin, path)?
+                .download(requests, client())?
+                .publish(requests, client(), |v| reply = Some(FileReply::Bytes(v)))?,
+        }
+        reply.ok_or_else(closed)
+    }
+
     fn check(
         &self,
         requests: &mut Requests<'_>,
