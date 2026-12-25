@@ -21,7 +21,7 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-gutter) face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
+    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong edge-inner face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
       <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
         <span className="shimmer-text truncate text-white">{phase}...</span>
         {startedAt !== undefined && (
@@ -91,7 +91,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
       {mix ? (
         <TeamDigest stages={stages} dock clock={clock} agents={members} open={open} body={body} onToggle={() => setOpen(value => !value)} />
       ) : (
-        <div className={"relative flex footer-row-height min-w-0 items-center gap-(--layout-gap) px-(--layout-md)"}>
+        <div className={"relative flex footer-row-height min-w-0 items-center gap-(--layout-gap) edge-inner"}>
           <Button
             type="button"
             aria-expanded={open}

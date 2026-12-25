@@ -6,7 +6,7 @@
  */
 export function transcriptColumnClass({ empty, isLive = false }: { empty: boolean; isLive?: boolean }): string {
   const end = isLive ? 'pb-(--layout-xs) sm:pb-(--layout-md)' : 'pb-(--layout-lg) sm:pb-(--layout-xxl)';
-  return `transcript-column mx-auto min-h-full w-full max-w-3xl mouse:max-w-6xl ${
+  return `transcript-column edge-reading edge-start edge-end mx-auto min-h-full w-full max-w-3xl mouse:max-w-6xl ${
     empty ? 'flex flex-col py-(--layout-lg) sm:py-(--layout-xxl)' : `flex flex-col ${end}`
   }`;
 }

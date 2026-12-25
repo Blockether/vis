@@ -20,10 +20,10 @@ describe('PhaseStatus above the queue', () => {
     .container.querySelector('[data-live-phase]');
 
   it('tops the queue card with the same frame and inset', () => {
-    expect(band([{}])).toHaveClass('border', 'border-b-0', 'border-edge', 'px-(--layout-gutter)');
+    expect(band([{}])).toHaveClass('border', 'border-b-0', 'border-edge', 'edge-inner');
   });
 
   it('joins the composer with the same frame when nothing is queued', () => {
-    expect(band([])).toHaveClass('border', 'border-b-0', 'border-edge', 'py-(--layout-sm)', 'px-(--layout-gutter)');
+    expect(band([])).toHaveClass('border', 'border-b-0', 'border-edge', 'py-(--layout-sm)', 'edge-inner');
   });
 });

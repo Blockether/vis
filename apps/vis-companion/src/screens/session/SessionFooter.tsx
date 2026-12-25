@@ -38,7 +38,7 @@ export function PhaseStatus({ model, joined }: { model: SessionViewModel; joined
   if (joined) return <TeamPhase {...props} />;
   return (
     // The queue or composer supplies the shared bottom edge.
-    <div data-live-phase className="w-full min-w-0 border border-b-0 border-edge px-(--layout-gutter) py-(--layout-sm)">
+    <div data-live-phase className="w-full min-w-0 border border-b-0 border-edge edge-inner py-(--layout-sm)">
       <TurnPhaseLine docked {...props} />
     </div>
   );
@@ -151,7 +151,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
         the caret and the queued turns survive a look at what the session made. */}
       <footer
         style={safeBottomStyle}
-        className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge pt-(--layout-sm) pb-layout-bottom-extra pl-(--layout-safe-left-plus-sm) pr-(--layout-safe-right-plus-sm) sm:pl-(--layout-safe-left-plus-md) sm:pr-(--layout-safe-right-plus-md)'} ${artifactsOpen ? 'hidden' : ''}`}
+        className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge pt-(--layout-sm) pb-layout-bottom-extra edge-frame'} ${artifactsOpen ? 'hidden' : ''}`}
       >
         {/* The composer fills the footer edge to edge and top to bottom. The footer's
           top line is its one border; focus shows as an accent line inside it. It takes the

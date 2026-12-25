@@ -5,7 +5,7 @@ import { TraceRow, traceGrid } from './TraceRow';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { TimeLabel } from '@/components/ui/time-label';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { BAND_END, sessionBarClass } from './session-bar';
+import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
@@ -392,7 +392,7 @@ export function SessionHeader({
           </div>
         )}
       </div>
-      <div className={`flex min-w-0 shrink items-center gap-(--layout-gap) self-center pl-(--layout-xs) ${BAND_END}`}>
+      <div className="edge-end flex min-w-0 shrink items-center gap-(--layout-gap) self-center pl-(--layout-xs)">
         {model.goal && <GoalMark key={model.goal.id} goal={model.goal} isPast={model.isGoalPast} commands={commands} />}
         {panel && (
           <Button size="icon" variant="ghost"

@@ -188,9 +188,16 @@ describe('a desk keeps the list beside the conversation', () => {
     expect(hide.closest('[data-session-header]')).not.toBeNull();
     // User report: the band has the same inset on the left and on the right.
     const panel = screen.getByRole('button', { name: 'Right sidebar' });
-    // Both insets are those of the reading column (`.transcript-column`).
-    expect(panel.parentElement).toHaveClass('pr-(--layout-safe-right-wide)', 'sm:pr-(--layout-safe-right-xxl)');
-    expect(hide.parentElement).toHaveClass('pl-(--layout-safe-left-wide)', 'sm:pl-(--layout-safe-left-xxl)');
+    // The containers own the inset: each one reads `--layout-edge`, the reading pane widens it.
+    expect(panel.parentElement).toHaveClass('edge-end');
+    expect(hide.parentElement).toHaveClass('edge-start');
+    expect(hide.closest('.edge-reading')).not.toBeNull();
+    // The usage bar takes the edge of the column above each of its ends.
+    const usage = screen.getByRole('button', { name: 'Usage' }).closest('footer');
+    expect(usage).toHaveClass('edge-end', 'edge-reading', 'pl-(--layout-safe-left-md)');
+    // User report: the app name stands on the top line, left of the search.
+    expect(screen.getByRole('button', { name: 'Vis menu' }).closest('[data-window-band]'))
+      .toContainElement(screen.getByRole('button', { name: 'Search sessions' }));
     expect(screen.getByRole('button', { name: 'Vis menu' })).toBeVisible();
     for (const name of ['Previous session', 'Next session']) {
       expect(screen.getByRole('button', { name }).closest('[data-session-header]')).not.toBeNull();

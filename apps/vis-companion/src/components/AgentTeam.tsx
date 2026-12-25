@@ -142,7 +142,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
   const now = useClock(clock?.busy_started_at !== undefined);
   const time = teamClockTime(clock, now);
   return (
-    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? 'px-(--layout-gutter) footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`@container/team relative isolate flex ${dock ? 'edge-inner footer-row-height' : 'py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)'} min-w-0 items-center gap-x-(--layout-gap) ${dock && open ? 'border-b border-edge-strong' : ''}`}>
       {!dock && open && <span aria-hidden="true" className="pointer-events-none absolute left-(--layout-indent) right-0 bottom-0 border-b border-edge-strong" />}
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} aria-labelledby={`${label} ${tally}`} data-step-digest
@@ -659,8 +659,8 @@ function stageSources(rows: readonly AgentsAgent[], active: AgentsAgent) {
 // The dock has no padding of its own, so each part keeps the edges of the header.
 const DOCK_TREE = {
   body: 'py-(--layout-xs)',
-  inset: 'px-(--layout-gutter)',
-  note: 'px-(--layout-gutter) py-(--layout-sm) type-trace-copy!',
+  inset: 'edge-inner',
+  note: 'edge-inner py-(--layout-sm) type-trace-copy!',
   list: 'type-trace-copy',
 };
 const FLOW_TREE = { body: 'py-(--layout-sm)', inset: '', note: 'py-(--layout-sm)', list: '' };

@@ -33,8 +33,10 @@ function lowestRemaining(provider: RouterProvider) {
   return lowest;
 }
 
-export function UsageBar({ client, sessionId, onManage, compact = false }: {
+export function UsageBar({ client, sessionId, onManage, compact = false, isUnderList = false }: {
   compact?: boolean;
+  /** The left end stands under the session list, the right end under the reading pane. */
+  isUnderList?: boolean;
   client: GatewayClient;
   sessionId?: string;
   onManage: (providerId?: string) => void;
@@ -91,7 +93,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
     onManage(id);
   };
   return (
-    <footer className="flex h-[calc(2.5rem+var(--layout-safe-bottom))] pb-(--layout-safe-bottom) mouse:h-7 mouse:pb-0 shrink-0 items-center gap-(--layout-lg) border-t border-edge bg-panel-2 px-(--layout-md) type-caption text-fg figures-table">
+    <footer className={`flex h-[calc(2.5rem+var(--layout-safe-bottom))] pb-(--layout-safe-bottom) mouse:h-7 mouse:pb-0 shrink-0 items-center gap-(--layout-lg) border-t border-edge bg-panel-2 type-caption text-fg figures-table edge-reading edge-end ${isUnderList ? 'pl-(--layout-safe-left-md)' : 'edge-start'}`}>
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
         className="app-focus-ring flex h-full min-w-0 items-center gap-(--layout-md) overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
         onClick={() => setOpen(true)}>

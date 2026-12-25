@@ -377,12 +377,6 @@
   border-color: transparent;
 }
 
-/* The reading column owns its padding; a notch widens it through the safe-area insets. */
-.transcript-column {
-  padding-left: var(--layout-safe-left-wide);
-  padding-right: var(--layout-safe-right-wide);
-}
-
 /* Take up free space below a folded team instead of moving the whole feed down. */
 .transcript-column[data-team-fold] {
   min-height: max(100%, var(--team-fold-min));
@@ -391,13 +385,6 @@
   content: "";
   flex: 1 0 0;
   max-height: var(--team-fold-space);
-}
-
-@media (width >= 40rem) {
-  .transcript-column {
-    padding-left: var(--layout-safe-left-xxl);
-    padding-right: var(--layout-safe-right-xxl);
-  }
 }
 
 /* A toast's countdown bar: it shrinks from the part of the time that is left to nothing.

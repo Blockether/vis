@@ -80,9 +80,9 @@ it('gives docked rows the edges and text size of the team header', () => {
     <AgentDock {...props} agents={[{ ...child, id: 'a1', title: 'Review' }]} sid="leader" runningTurnId="turn-1" />
   </TeamViewContext.Provider>);
   expect(container.querySelector('[data-agent-dock]')!.className).not.toMatch(/(^| )px-/);
-  expect(container.querySelector('[data-team-line]')).toHaveClass('px-(--layout-gutter)');
+  expect(container.querySelector('[data-team-line]')).toHaveClass('edge-inner');
   const row = screen.getByRole('button', { name: /Review/ }).closest('li')!;
-  expect(row).toHaveClass('px-(--layout-gutter)');
+  expect(row).toHaveClass('edge-inner');
   expect(row).not.toHaveClass('px-(--layout-md)');
   expect(row.parentElement).toHaveClass('type-trace-copy');
   expect(row.querySelector('.type-trace-detail')).toBeNull();

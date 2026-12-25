@@ -13,6 +13,10 @@ const merge = extendTailwindMerge({
       'text-transform': ['casing-heading', 'casing-original'],
       tracking: [{ spacing: [() => true] }],
       leading: [{ rhythm: [() => true] }],
+      // The edge utilities of `layout.css` set the padding they stand for.
+      px: ['edge-inner', 'edge-frame'],
+      pl: ['edge-start'],
+      pr: ['edge-end'],
     },
     theme: {
       shadow: ['float'],

@@ -209,9 +209,9 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
           <ComposerNotice model={model} />
 
           {/* The draft on top; attach and voice on the left under it, then the
-          model, stop and send on the right. 12px at the sides, 8px above and below.
+          model, stop and send on the right. Half an edge at the sides, 8px above and below.
           A full-width rule parts the draft from the controls. */}
-          <div className="flex flex-col gap-(--layout-compact) px-(--layout-control) py-(--layout-compact) sm:gap-(--layout-gap) sm:px-(--layout-md) sm:py-(--layout-sm)">
+          <div className="flex flex-col gap-(--layout-compact) edge-inner py-(--layout-compact) sm:gap-(--layout-gap) sm:py-(--layout-sm)">
             <DraftEditor model={model} />
 
             <ComposerActions model={model} />

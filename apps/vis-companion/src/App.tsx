@@ -54,7 +54,6 @@ import { IncompatibleScreen } from './screens/IncompatibleScreen';
 import { useVisualViewportShell } from './lib/viewport';
 import { isShellChromeVisible, isShellSplit, shellScreen, type ShellScreen } from './lib/shell';
 import { useDeskRail } from './lib/fit-rows';
-import { BAND_START } from './components/session-bar';
 import { sidebarRailClass } from './lib/sidebar';
 import { EmptyPane } from './screens/EmptyPane';
 import { ScopedSettingsScreen, warmScopedSettings } from './screens/settings/ScopedSettingsScreen';
@@ -139,8 +138,8 @@ function sessionListBox({ screen, isVisible, canSplit, isSplit }: SessionListSta
   if (canSplit) return { className: sidebarRailClass(false) };
   return { className: screen === 'session' ? PHONE_LIST_CLASS : PARKED_LIST_CLASS };
 }
-const PHONE_PANE_CLASS = 'isolate absolute inset-0 bg-ink';
-const DESK_PANE_CLASS = 'h-full min-h-0 min-w-0 flex-1 bg-ink';
+const PHONE_PANE_CLASS = 'edge-reading isolate absolute inset-0 bg-ink';
+const DESK_PANE_CLASS = 'edge-reading h-full min-h-0 min-w-0 flex-1 bg-ink';
 
 const MemoSessionsScreen = memo(SessionsScreen);
 
@@ -387,9 +386,9 @@ function sessionNavigation(
     <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    isScreenUp && <div className={`flex shrink-0 items-center gap-(--layout-gap) ${BAND_START}`}>{sidebarToggle}{arrows}</div>
+    isScreenUp && <div className="edge-start flex shrink-0 items-center gap-(--layout-gap)">{sidebarToggle}{arrows}</div>
   ) : (
-    <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-(--layout-gap) ${BAND_START} window-top:pl-(--layout-sheet) window-top:sm:pl-(--layout-sheet)`}>
+    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet)">
       {canSplit ? (
         sidebarToggle
       ) : (
@@ -415,7 +414,8 @@ function sessionNavigation(
   );
   const railTop = isRailUp && (
     <div className="shrink-0 bg-panel-2 inert:invisible" inert={searching} aria-hidden={searching || undefined}>
-      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) pr-(--layout-md) window-top:pl-(--layout-sheet)">
+      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) edge-start edge-end window-top:pl-(--layout-sheet)">
+        <AppName onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} />
         <Button
           size="icon"
           variant="ghost"
@@ -430,7 +430,6 @@ function sessionNavigation(
           <SearchIcon className="size-3.5" />
         </Button>
       </div>
-      <AppNameRow onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} />
     </div>
   );
   return { navigation, railTop };
@@ -727,6 +726,7 @@ function AppShell(state: ShellState) {
           {(canSplit || shellView === 'sessions') && client && sessionConn && (
             <UsageBar
               compact={!canSplit}
+              isUnderList={canSplit && layout.isSidebarUp}
               key={JSON.stringify([client.base, visibleSid])}
               client={client}
               sessionId={visibleSid}
@@ -773,7 +773,7 @@ interface HeaderProps {
   globalApps?: { apps: readonly LiveView[]; openId: string | null; onOpen: (view: LiveView) => void };
 }
 
-function AppNameRow({ onSettings, onMachines }: {
+function AppName({ onSettings, onMachines }: {
   onSettings: () => void;
   onMachines: () => void;
 }) {
@@ -784,7 +784,7 @@ function AppNameRow({ onSettings, onMachines }: {
     if (trigger.current) setMenu(menuPosition(trigger.current.getBoundingClientRect(), MENU_WIDTH));
   };
   return (
-    <div data-app-name className="flex h-[var(--rail-heading)] items-center px-(--layout-md)">
+    <div data-app-name className="flex min-w-0 items-center">
       <Button variant="plain"
         ref={trigger}
         type="button"
@@ -892,7 +892,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
     >
       <div
         data-tauri-drag-region
-        className="flex w-full items-center gap-(--layout-md) pl-(--layout-safe-left-lg) pr-(--layout-safe-right-lg) titlebar:pl-(--layout-hero)"
+        className="edge-start edge-end flex w-full items-center gap-(--layout-md) titlebar:pl-(--layout-hero)"
       >
         {/* `data-wordmark` places the memory overlay's dot just after the wordmark. */}
         {mark && (brand.href ? (

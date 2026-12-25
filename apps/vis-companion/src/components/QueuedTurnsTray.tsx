@@ -101,7 +101,7 @@ export function QueuedTurnsTray({
     <>
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip border border-b-0 border-edge bg-panel">
-          <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) px-(--layout-gutter) face-app type-team ${open ? 'border-b border-edge' : ''}`}>
+          <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
               <Hourglass className="size-3.5 text-white" />
@@ -164,7 +164,7 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(index)}
-                    className={`${reorderRowClass} flex min-h-9 items-center px-(--layout-gutter) hover:bg-hover/60 mouse:min-h-7 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
+                    className={`${reorderRowClass} flex min-h-9 items-center edge-inner hover:bg-hover/60 mouse:min-h-7 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
                       <Button

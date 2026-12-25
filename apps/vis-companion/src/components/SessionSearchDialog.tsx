@@ -88,7 +88,7 @@ export function SessionSearchDialog({
     <dialog open
       aria-label="Search sessions"
       data-slot="sidebar-search"
-      className="absolute inset-x-0 bottom-0 top-[calc(0px-var(--rail-heading,0px)-var(--rail-band,0px))] z-30 flex min-h-0 flex-col overflow-hidden bg-panel face-app"
+      className="absolute inset-x-0 bottom-0 top-[calc(0px-var(--rail-band,0px))] z-30 flex min-h-0 flex-col overflow-hidden bg-panel face-app"
     >
       <SearchInput
         ref={inputRef}
