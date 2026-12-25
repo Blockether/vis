@@ -1,5 +1,5 @@
 import type { VisualPick } from '../lib/visualization-selection';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '../lib/visualization-settings';
 import { SettingsItemList } from '../screens/settings/SettingsSection';
 import { ChevronIcon, FullScreenIcon, SelectIcon, UndoIcon, MessageIcon, ViewOptionsIcon } from './icons';
@@ -47,6 +47,23 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
   }
 }
 
+/** Text as wide as its longest option, so the controls beside it stay in place. */
+function SteadyText({ options, className, children }: { options: string[]; className: string; children: ReactNode }) {
+  return (
+    <span className={`grid grid-cols-[minmax(0,auto)] text-left ${className}`}>
+      {options.map((option, index) => (
+        <span key={index} aria-hidden="true" data-reserve={option}
+          className="invisible col-start-1 row-start-1 h-0 truncate before:content-[attr(data-reserve)]" />
+      ))}
+      {children}
+    </span>
+  );
+}
+
+function IconPlace() {
+  return <span aria-hidden="true" data-icon-place className="size-(--vis-icon-action) shrink-0" />;
+}
+
 type SelectionProps = {
   prepare?: () => void;
   picking: boolean;
@@ -79,6 +96,83 @@ function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionP
   );
 }
 
+function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: VisualEdit) => void }) {
+  const count = view.variants.length;
+  // The frame answers a switch later. Until then the next click starts from the variant asked for.
+  const asked = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (view.active === asked.current) asked.current = undefined;
+  }, [view.active]);
+  const choose = (variant: number) => {
+    asked.current = variant;
+    edit({ variant });
+  };
+  const move = (offset: number) => choose(((asked.current ?? view.active) + offset + count) % count);
+  return (
+    <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center icon-row">
+      <Button variant="ghost" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
+        <ChevronIcon back className="size-(--vis-icon-action)" />
+      </Button>
+      <DropdownMenu
+        label="Choose variant"
+        className="min-w-0 shrink gap-(--layout-sm) border-0 bg-transparent p-0 emphasis-regular type-control-detail rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
+        icon={<>
+          <SteadyText options={view.variants} className="min-w-0">
+            <span className="col-start-1 row-start-1 truncate" aria-live="polite">{view.variants[view.active]}</span>
+          </SteadyText>
+          <SteadyText options={[`${count} / ${count}`]} className="shrink-0 figures-table text-muted">
+            <span className="col-start-1 row-start-1 text-right">{view.active + 1} / {count}</span>
+          </SteadyText>
+          <ChevronIcon open className="size-(--vis-icon-mark) shrink-0" />
+        </>}
+        items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
+        onSelect={id => choose(Number(id))}
+      />
+      <Button variant="ghost" size="icon" aria-label="Next variant" onClick={() => move(1)}>
+        <ChevronIcon className="size-(--vis-icon-action)" />
+      </Button>
+    </nav>
+  );
+}
+
+function ResetButton({ reset }: { reset: () => void }) {
+  return (
+    <Button variant="ghost" size="icon" aria-label="Reset" title="Reset" onClick={reset}>
+      <UndoIcon className="size-(--vis-icon-action)" />
+    </Button>
+  );
+}
+
+function ViewActions({ view, edit, expand, open, toggle }: {
+  view: VisualControls;
+  edit: (edit: VisualEdit) => void;
+  expand?: () => void;
+  open: boolean;
+  toggle: () => void;
+}) {
+  const count = view.variants.length;
+  const single = view.groups.length === 1 ? view.groups[0] : undefined;
+  return (
+    <div className="col-start-3 row-start-1 flex icon-row justify-end">
+      {/* Only some variants have settings. Keep the place of their icons, so the arrows stay put. */}
+      {open && (single ? <ResetButton reset={() => edit({ group: single.id, reset: true })} /> : count > 1 && <IconPlace />)}
+      {!view.groups.length && count > 1 && <IconPlace />}
+      {view.groups.length > 0 && (
+        <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
+          onClick={toggle} aria-label="Design settings" aria-expanded={open} title="Design settings">
+          <ViewOptionsIcon className="size-(--vis-icon-action)" />
+        </Button>
+      )}
+      {expand && (
+        <Button variant="ghost" size="icon"
+          aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
+          <FullScreenIcon className="size-(--vis-icon-action)" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function VisualizationControls({ view, edit, prepare, expand, picking, picks, togglePicking }: SelectionProps & {
   view: VisualControls;
   edit: (edit: VisualEdit) => void;
@@ -87,61 +181,20 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
   const [open, setOpen] = useState(false);
   const count = view.variants.length;
   const single = view.groups.length === 1 ? view.groups[0] : undefined;
-  const reset = (group: number) => (
-    <Button variant="ghost" size="icon" aria-label="Reset" title="Reset"
-      onClick={() => edit({ group, reset: true })}>
-      <UndoIcon className="size-(--vis-icon-action)" />
-    </Button>
-  );
-  const move = (offset: number) => edit({ variant: (view.active + offset + count) % count });
   if (!view.groups.length && count < 2 && !prepare && !expand) return null;
   return (
     <div role="group" aria-label="Visualization controls" className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
-      <div className="grid min-h-8 px-(--layout-sm) grid-cols-[1fr_minmax(0,auto)_1fr] items-center">
+      <div className="grid min-h-8 px-(--layout-sm) grid-cols-[1fr_minmax(0,auto)_1fr] gap-x-(--layout-icon-gap) items-center">
         <SelectionActions prepare={prepare} picking={picking} picks={picks} togglePicking={togglePicking} />
-        {count > 1 && (
-          <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center icon-row">
-            <Button variant="ghost" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
-              <ChevronIcon back className="size-(--vis-icon-action)" />
-            </Button>
-            <DropdownMenu
-              label="Choose variant"
-              className="min-w-0 gap-(--layout-sm) border-0 bg-transparent p-0 emphasis-regular type-control-detail rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
-              icon={<>
-                <span className="truncate" aria-live="polite">{view.variants[view.active]}</span>
-                <span className="shrink-0 figures-table text-muted">{view.active + 1} / {count}</span>
-                <ChevronIcon open className="size-(--vis-icon-mark) shrink-0" />
-              </>}
-              items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
-              onSelect={id => edit({ variant: Number(id) })}
-            />
-            <Button variant="ghost" size="icon" aria-label="Next variant" onClick={() => move(1)}>
-              <ChevronIcon className="size-(--vis-icon-action)" />
-            </Button>
-          </nav>
-        )}
-        <div className="col-start-3 row-start-1 flex icon-row justify-end">
-          {open && single && reset(single.id)}
-          {view.groups.length > 0 && (
-            <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
-              onClick={() => setOpen(!open)} aria-label="Design settings" aria-expanded={open} title="Design settings">
-              <ViewOptionsIcon className="size-(--vis-icon-action)" />
-            </Button>
-          )}
-          {expand && (
-            <Button variant="ghost" size="icon"
-              aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
-              <FullScreenIcon className="size-(--vis-icon-action)" />
-            </Button>
-          )}
-        </div>
+        {count > 1 && <VariantPicker view={view} edit={edit} />}
+        <ViewActions view={view} edit={edit} expand={expand} open={open} toggle={() => setOpen(!open)} />
       </div>
       {open && view.groups.map(group => (
         <SettingsItemList key={group.id} className="border-t border-edge">
           {!single && (
             <div className="flex items-center justify-between pl-(--layout-md)">
               <Text variant="label" size="compact" className="min-w-0 truncate">{group.label || 'Design settings'}</Text>
-              {reset(group.id)}
+              <ResetButton reset={() => edit({ group: group.id, reset: true })} />
             </div>
           )}
           {group.fields.map(field => (

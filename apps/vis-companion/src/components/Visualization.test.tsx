@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { menuPosition } from '../lib/anchored-menu';
 import { isKeyboardCovering, readViewportMetrics } from '../lib/viewport-metrics';
 import appHtml from '../../index.html?raw';
 import lookHtml from '../../look.html?raw';
+import { VISUALIZATION_SIZE } from '../lib/visualization';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { SessionEventsContext } from '../lib/session-events';
 import { Visualization, VisualizationPreview } from './Visualization';
+import { VisualizationControls } from './VisualizationControls';
 import { iterationAttachment } from '../test-wire';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -50,9 +52,15 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   send({ ...controls, active: 1 }, source);
   // User request: the count follows the name, at the usual control size and clear of it.
   const chooser = screen.getByRole('button', { name: 'Choose variant' });
+  // User report: the arrows moved with the length of the name, so quick clicks missed them.
+  expect([...chooser.querySelectorAll('[data-reserve]')].map(node => node.getAttribute('data-reserve')))
+    .toEqual(['Compact', 'Full', '2 / 2']);
   expect(chooser).toHaveTextContent(/^Full\s*2 \/ 2$/);
   expect(chooser).toHaveClass('type-control-detail', 'gap-(--layout-sm)');
   expect(chooser).not.toHaveClass('type-media-caption');
+  // On a phone a long name gets shorter instead of pushing the arrows under the other icons.
+  expect(chooser).toHaveClass('min-w-0', 'shrink');
+  expect(chooser).not.toHaveClass('shrink-0');
   await user.click(chooser);
   const current = screen.getByRole('menuitemradio', { name: 'Full', checked: true });
   expect(current.querySelector('svg')).toBeNull();
@@ -86,6 +94,60 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   expect(post).not.toHaveBeenCalledWith(update, '*');
   await user.type(hex, '6');
   expect(post).toHaveBeenCalledWith(update, '*');
+});
+
+// User report: quick clicks on the arrow were lost while the frame still answered the first one.
+it('counts every quick click before the frame answers', () => {
+  const edit = vi.fn();
+  const bar = (active: number) => <VisualizationControls view={{variants: ['A', 'B', 'C', 'D'], active, groups: []}}
+    edit={edit} picking={false} picks={[]} togglePicking={vi.fn()} />;
+  const view = render(bar(0));
+  // No settings in this variant: the place of the icon stays, so the arrows do not move.
+  expect(view.container.querySelectorAll('[data-icon-place]')).toHaveLength(1);
+  const next = screen.getByRole('button', {name: 'Next variant'});
+  fireEvent.click(next);
+  fireEvent.click(next);
+  view.rerender(bar(1));
+  fireEvent.click(next);
+  expect(edit.mock.calls.map(([change]) => change.variant)).toEqual([1, 2, 3]);
+  view.rerender(bar(3));
+  view.rerender(bar(1));
+  fireEvent.click(next);
+  expect(edit).toHaveBeenLastCalledWith({variant: 2});
+});
+
+// User report: the preview changed its height with each variant.
+it('keeps the height of the tallest variant while switching', () => {
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = '<section data-variant="A"></section><section data-variant="B" hidden></section><section data-variant="C" hidden></section>';
+  const sections = [...doc.querySelectorAll('section')];
+  const heights = new Map(sections.map((section, index) => [section, [100, 300, 200][index]]));
+  const shown = () => sections.filter(section => section.isConnected && !section.hidden).reduce((sum, section) => sum + heights.get(section)!, 0);
+  sections.forEach(section => {
+    section.getBoundingClientRect = () => new DOMRect(0, 0, 400, section.hidden ? 0 : heights.get(section)!);
+  });
+  doc.body.getBoundingClientRect = () => new DOMRect(0, 0, 400, 20 + shown());
+  let resized = () => {};
+  const observer = class { constructor(callback: () => void) { resized = callback; } observe() {} };
+  const parent = {postMessage: vi.fn()};
+  new Function('document', 'parent', 'ResizeObserver', VISUALIZATION_SIZE)(doc, parent, observer);
+  const show = (active: number) => {
+    sections.forEach((section, index) => { section.hidden = index !== active; });
+    resized();
+    expect(sections.map(section => section.hidden)).toEqual(sections.map((_, index) => index !== active));
+  };
+  [0, 1, 2].forEach(show);
+  expect(parent.postMessage.mock.calls.map(([message]) => message.visualHeight)).toEqual([320, 320, 320]);
+  // A script can draw a variant only when it is visible. Keep that height after the switch.
+  heights.set(sections[2], 500);
+  resized();
+  heights.set(sections[2], 200);
+  show(0);
+  expect(parent.postMessage).toHaveBeenLastCalledWith({visualHeight: 520}, '*');
+  // A page without variants reports its own height.
+  doc.body.replaceChildren();
+  resized();
+  expect(parent.postMessage).toHaveBeenLastCalledWith({visualHeight: 20}, '*');
 });
 
 it('replays the latest settings in an expanded preview and stops updating closed frames', () => {
