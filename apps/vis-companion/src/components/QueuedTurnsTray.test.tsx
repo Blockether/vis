@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as mount, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GatewayClient } from '../lib/gateway';
@@ -7,6 +7,14 @@ import type { QueuedTurn } from '../lib/types';
 import { QueuedTurnsTray } from './QueuedTurnsTray';
 
 afterEach(cleanup);
+
+/** The tray starts folded, so a test of its rows opens it first. */
+function render(tray: Parameters<typeof mount>[0]) {
+  const view = mount(tray);
+  const toggle = screen.queryByRole('button', { name: 'Queued', expanded: false });
+  if (toggle) fireEvent.click(toggle);
+  return view;
+}
 
 const queued: QueuedTurn[] = [
   {
@@ -38,6 +46,23 @@ const second: QueuedTurn = {
 };
 
 describe('queued turns tray', () => {
+  // User report: a message added to the queue opened the folded tray.
+  it('stays folded when messages join the queue, until the person opens it', () => {
+    const tray = (rows: QueuedTurn[]) => <QueuedTurnsTray client={gateway()} sid="s" queued={rows}
+      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
+    const view = mount(tray([]));
+    view.rerender(tray([queued[0]]));
+    expect(screen.getByRole('button', { name: 'Queued', expanded: false })).toBeVisible();
+    view.rerender(tray([queued[0], second]));
+    expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
+  });
+
+  // User request: "Vis is working", "Queued" and "Team" share one font.
+  it('types its label like the phase line', () => {
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={queued}
+      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    expect(screen.getByText('Queued')).toHaveClass('face-app', 'type-turn-meta', 'emphasis-regular', 'slant-aside');
+  });
 
   it('folds the queue under a header without a visible count and keeps its rows in order', () => {
     render(<QueuedTurnsTray client={gateway()} sid="s" queued={[queued[0], second]}

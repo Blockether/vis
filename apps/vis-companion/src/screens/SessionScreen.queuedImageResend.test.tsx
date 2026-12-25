@@ -6,6 +6,7 @@ import { GatewayClient, type TurnCancelOutcome } from "../lib/gateway";
 import { attached } from "../lib/attach-test-fixture";
 import type { Session } from '../lib/wire.generated';
 import { clearDraftMessage, draftMessageKey } from "../lib/draft-messages";
+import { showQueue } from '../test-queue';
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from "./session-screen-harness";
 
 // The first bytes of a real PNG: signature, then the IHDR chunk header.
@@ -106,6 +107,7 @@ it("re-sends the original image bytes after Esc when the screen was opened again
     session,
     subscriptions: events,
   });
+  await showQueue();
   expect(await screen.findByRole("region", { name: "Queued messages" })).toBeInTheDocument();
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(cancelTurn).toHaveBeenCalledWith("s1", "turn-1");
@@ -150,6 +152,7 @@ it("re-sends the image bytes from a cancelled frame received just before an atta
     subscriptions: events,
   });
   const editor = () => screen.getByLabelText("Message Vis") as HTMLTextAreaElement;
+  await showQueue();
   expect(await screen.findByRole("region", { name: "Queued messages" })).toBeInTheDocument();
   await act(async () => {
     events.emit({

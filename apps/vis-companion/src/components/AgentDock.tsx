@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useId, useState } from 'react';
 import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait } from '../lib/turn-progress';
 import { TimeLabel } from './ui/time-label';
 import { useClock } from '../lib/clock';
+import { FOOTER_TITLE } from './ui/classes';
 import { useCommands } from '../lib/command-registry';
 import type { AgentsAgent, AgentsTeamClock } from '../lib/wire.generated';
 import { TeamView } from './team-view';
@@ -21,7 +22,7 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong edge-inner face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
+    <div data-live-phase className={`min-w-0 select-none border border-b-0 border-edge-strong edge-inner ${FOOTER_TITLE} text-code-duration`}>
       <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
         <span className="shimmer-text truncate text-white">{phase}...</span>
         {startedAt !== undefined && (

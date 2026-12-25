@@ -12,6 +12,7 @@ import { GatewayClient, GatewayError, type AttachControl } from '../lib/gateway'
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { HeldTurn } from '../lib/types';
 import { stepRevisions } from '../dev/story-steps';
+import { openQueue } from '../test-queue';
 import { attachedTurn, renderSessionScreen, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep } from './session-screen-harness';
 
 let hub: SessionSubscriptionHub | undefined;
@@ -986,6 +987,7 @@ it.each([false, true])('does not resurrect a removed row when the queued send re
 
 // An in-place edit must not leave a queue position on the next, unrelated send.
 async function editFirstRow() {
+  openQueue();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' })));
   const field = screen.getByLabelText('Queued message text');
   fireEvent.change(field, { target: { value: 'Changed in place' } });

@@ -16,6 +16,9 @@ export const settingsRowHeight = 'min-h-11 mouse:min-h-8';
 export const iconControlClass =
   'icon-control relative p-0 bg-transparent border-0 rounded-none focus-visible:outline-none before:pointer-events-none before:absolute focus-visible:before:inset-x-1 focus-visible:before:bottom-0 focus-visible:before:border-b focus-visible:before:border-current focus-visible:before:content-[""]';
 
+/** One font for the footer titles: the phase line, `Queued` and `Team`. */
+export const FOOTER_TITLE = 'face-app type-turn-meta emphasis-regular slant-aside';
+
 /**
  * Execution names share one semibold weight, whether static or pressable.
  * Font size and primary ink match transcript text; counts stay secondary.

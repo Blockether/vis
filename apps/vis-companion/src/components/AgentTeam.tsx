@@ -11,6 +11,7 @@ import type { AgentsAgent, AgentsTeamClock } from '@/lib/wire.generated';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
 import { useClock } from '../lib/clock';
+import { FOOTER_TITLE } from './ui/classes';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
 import { InlineMarkdown, Markdown } from './ChatContent';
 import { ChevronIcon, CircleCheckIcon, CircleSlashIcon, CircleXIcon, MARK_NUDGE, TimelineIcon } from './icons';
@@ -152,7 +153,7 @@ export function TeamDigest({ agents, open, body, onToggle, dock, clock, stages }
         }}
         className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
         <Users className="size-(--vis-icon-row) shrink-0 text-white" />
-        <span id={label} className="text-code-duration">Team</span>
+        <span id={label} className={`${FOOTER_TITLE} text-code-duration`}>Team</span>
       </CollapsibleTrigger>
       {hasGraph && (
         <Button type="button" variant="plain" aria-label="Graph"

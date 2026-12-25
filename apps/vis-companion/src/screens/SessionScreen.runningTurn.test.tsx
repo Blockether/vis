@@ -11,6 +11,7 @@ import activityFixture from '../../../../contract/fixtures/activity.json';
 import { stepRevisions } from '../dev/story-steps';
 import type { ActivityProjection, TurnCouncil } from '../lib/wire.generated';
 import type { SseEvent, HeldTurn } from '../lib/types';
+import { openQueue } from '../test-queue';
 
 const activity = activityFixture as unknown as ActivityProjection;
 const councilTurns = councilWake.turns.map((turn) =>
@@ -976,6 +977,7 @@ describe('gateway recovery while a turn is visible', () => {
     expect(cancelTurn).toHaveBeenCalledWith('s1', 't-live');
     expect(await screen.findByText('The real answer.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stop response' })).toBeNull();
+    openQueue();
     expect(screen.getByRole('region', { name: 'Queued messages' })).toHaveTextContent('Queued words');
     expect(screen.getByLabelText('Message Vis')).toHaveValue('');
   });

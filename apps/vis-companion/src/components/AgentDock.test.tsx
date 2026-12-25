@@ -146,6 +146,12 @@ describe('phase line', () => {
   });
 });
 
+// User request: "Vis is working", "Queued" and "Team" share one font.
+it('types the team label like the phase line', () => {
+  render(<TeamView.Provider value="mix"><AgentDock agents={[base]} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()} /></TeamView.Provider>);
+  expect(screen.getByText('Team')).toHaveClass('face-app', 'type-turn-meta', 'emphasis-regular', 'slant-aside');
+});
+
 // User report: the cancelled line sat further from the digest than prose does.
 it('keeps the cancelled line as close to the trace as prose', () => {
   const { container } = render(<TurnPhaseLine phase="Cancelled by user." terminal />);

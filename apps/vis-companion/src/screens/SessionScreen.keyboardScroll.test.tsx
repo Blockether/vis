@@ -297,7 +297,7 @@ describe("the keyboard against the reader's place", () => {
     await paint();
 
     fireEvent.click(screen.getByRole('button', { name: 'Queue message' }));
-    expect(screen.getByRole('region', { name: 'Queued messages' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Queued' })).toBeInTheDocument();
     box.height -= 65;
     act(() => resize(viewport));
     await paint();

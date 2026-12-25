@@ -8,6 +8,7 @@ import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { isLayerUp, useBackLayer } from '../lib/edge-back';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 import { sessionAgent } from '../test-wire';
+import { showQueue } from '../test-queue';
 
 const runningTurn = () => ({
   turn: {
@@ -148,6 +149,7 @@ describe('Stop with a queued backlog', () => {
         queuedTurns: () => Promise.resolve({ turns: [queuedRow], paused: null }),
       },
     });
+    await showQueue();
     expect(await screen.findByRole('region', { name: 'Queued messages' })).toBeInTheDocument();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });

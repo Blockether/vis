@@ -10,6 +10,7 @@ import {
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub } from "./session-screen-harness";
 import type { SseEvent } from "../lib/types";
 import { attached } from "../lib/attach-test-fixture";
+import { openQueue } from '../test-queue';
 
 const photo = (id = "image-reference") => ({
   id,
@@ -627,6 +628,7 @@ it("keeps a queued image send in the tray while the gateway answers", async () =
   await pasteImage();
   fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
   await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
+  openQueue();
   const tray = screen.getByRole("region", { name: "Queued messages" });
   expect(within(tray).getByRole("button", { name: "Image #1" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Delete queued message 1" })).toBeDisabled();

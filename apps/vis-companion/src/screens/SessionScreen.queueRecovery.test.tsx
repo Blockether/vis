@@ -10,6 +10,7 @@ import type { Session } from '../lib/wire.generated';
 import type { QueuedTurn, SseEvent } from '../lib/types';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
+import { openQueue, showQueue } from '../test-queue';
 
 afterEach(() => {
   cleanup();
@@ -74,6 +75,7 @@ describe('a queued turn after a failed request', () => {
     expect(readSession).toHaveBeenCalledTimes(2);
     expect(readSession).toHaveBeenLastCalledWith('s1', expect.any(AbortSignal), true);
     expect(queuedTurns).not.toHaveBeenCalled();
+    openQueue();
     expect(screen.getByText('Next request')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Continue queue' })).toBeVisible();
   });
@@ -207,6 +209,7 @@ describe('a queued turn after a failed request', () => {
       display_request: ['Check ', '````vis-paste', '[Pasted #1: 2 lines, 12B]', 'first', 'second', '````'].join('\n'),
     } as unknown as SseEvent));
     const chip = { name: /^Pasted #1/ };
+    await showQueue();
     fireEvent.click(await screen.findByRole('button', chip));
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
     expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
@@ -358,6 +361,7 @@ describe('a queued turn that started while the app was away', () => {
         subscriptions: events,
       });
     });
+    openQueue();
     expect(screen.getByRole('region', { name: 'Queued messages' })).toBeInTheDocument();
 
     act(() =>
@@ -372,7 +376,10 @@ describe('a queued turn that started while the app was away', () => {
 
 const other = { ...waiting, turnId: 'other', request: 'Other request', preview: 'Other request' };
 const last = { ...waiting, turnId: 'last', request: 'Last request', preview: 'Last request' };
-const queuedRow = (position: number) => screen.getAllByRole('listitem')[position - 1];
+const queuedRow = (position: number) => {
+  openQueue();
+  return screen.getAllByRole('listitem')[position - 1];
+};
 
 describe('queue order', () => {
   const text = (position: number) => within(queuedRow(position)).getByRole('button', { name: /Edit queued message/ });
@@ -409,6 +416,7 @@ describe('queue order', () => {
       .mockRejectedValueOnce(new GatewayError(400, 'request, deliver or queue_position is required'))
       .mockResolvedValue(other);
     renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    await showQueue();
     const pencil = await screen.findByRole('button', { name: 'Edit queued message 1' });
     fireEvent.click(pencil);
     const hint = await screen.findByText(/Update Vis on the machine running this session/);
@@ -423,6 +431,7 @@ describe('queue order', () => {
   it('uses the same Enter shortcuts when editing a queued message', async () => {
     const editQueuedTurn = vi.fn().mockResolvedValue(other);
     renderSessionScreen({client: {cachedQueuedTurns: () => [waiting, other, last], editQueuedTurn}});
+    await showQueue();
     fireEvent.click(await screen.findByRole('button', {name: 'Edit queued message 2'}));
     const editor = await screen.findByLabelText('Queued message text');
     const media = window.matchMedia;
@@ -449,6 +458,7 @@ describe('queue order', () => {
     } });
     const draft = screen.getByLabelText('Message Vis');
     fireEvent.change(draft, { target: { value: 'Separate draft' } });
+    await showQueue();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 2' }));
     const editor = await screen.findByLabelText('Queued message text');
     expect(editor).toHaveFocus();
@@ -477,6 +487,7 @@ describe('queue order', () => {
     };
     editQueuedTurn.mockResolvedValueOnce(updated);
     renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    await showQueue();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit pasted block 1' }));
     const field = screen.getByLabelText('Paste text');
@@ -502,6 +513,7 @@ describe('queue order', () => {
     const editQueuedTurn = vi.fn().mockResolvedValueOnce(other)
       .mockRejectedValueOnce(new Error('Save refused')).mockResolvedValueOnce(other);
     renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    await showQueue();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
     const editor = await screen.findByLabelText('Queued message text');
     fireEvent.change(editor, { target: { value: 'Still here' } });
@@ -519,6 +531,7 @@ describe('queue order', () => {
     const view = renderSessionScreen({ client: {
       cachedQueuedTurns: () => [other], editQueuedTurn,
     } });
+    await showQueue();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit queued message 1' }));
     await act(async () => view.rerenderSession('s2'));
     await act(async () => reply.resolve());
@@ -567,6 +580,7 @@ describe('queue order', () => {
         subscriptions: events,
       });
     });
+    openQueue();
     await act(async () => fireEvent.keyDown(text(3), { key: 'ArrowUp' }));
     expect(queuedRow(2)).toHaveTextContent('Last request');
     act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'waiting', queue: ['last', 'other', 'waiting'] }));

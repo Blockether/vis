@@ -99,7 +99,7 @@ import {
   InlineButton,
   LoadMore,
 } from '@/components/ui/button';
-import { THINKING_LABEL, iconSize } from '@/components/ui/classes';
+import { FOOTER_TITLE, THINKING_LABEL, iconSize } from '@/components/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
@@ -4519,7 +4519,7 @@ export function TurnPhaseLine({
   return (
     <>
       <div
-        className={`${docked ? '' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) face-app type-turn-meta emphasis-regular slant-aside text-vis-message`}
+        className={`${docked ? '' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) ${FOOTER_TITLE} text-vis-message`}
         aria-hidden="true"
       >
         <span className={cn('min-w-0 truncate', ticking && 'shimmer-text')}>

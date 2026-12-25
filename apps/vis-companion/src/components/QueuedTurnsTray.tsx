@@ -14,6 +14,7 @@ import { CheckIcon, ChevronIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { FOOTER_TITLE } from './ui/classes';
 
 type QueuedTurnsTrayProps = {
   client: GatewayClient;
@@ -62,7 +63,7 @@ export function QueuedTurnsTray({
   const [resuming, setResuming] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
   const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const listId = useId();
   const canMove = queued.length > 1;
   const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
@@ -105,7 +106,7 @@ export function QueuedTurnsTray({
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
               <Hourglass className="size-(--vis-icon-row) text-white" />
-              <span className="text-code-duration">Queued</span>
+              <span className={`${FOOTER_TITLE} text-code-duration`}>Queued</span>
             </CollapsibleTrigger>
             {paused && (
               <Button
