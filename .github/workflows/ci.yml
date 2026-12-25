@@ -27,24 +27,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
       - run: python3 -B tests/test_pq_vectors.py
-      - run: cargo test --locked -p vis-crypto --features recovery
-      - run: cargo test --locked -p vis-store-sqlite --features authority --test authority
       - run: cargo fmt --all -- --check
       - run: .github/scripts/check-layout
       - id: generated
         run: cargo run --bin vis-gen -- --check
-      - run: cargo test --locked -p vis-gateway-server --test identity_files
-      - run: cargo test --locked -p vis-gateway-server --test admission_races
-      - run: cargo test --locked -p vis-gateway-server --test council_activation
-      - run: cargo test --locked -p vis-gateway-server --test council_access
-      - run: cargo test --locked -p vis-gateway-server --test durable_delivery
-      - run: cargo test --locked -p vis-gateway-server --lib replay_callback_revocation
-      # Models for the future federation. Do not remove them as dead code.
-      - run: cargo test --locked -p vis-testkit --test schedules
-      - run: cargo test --locked -p vis-gateway-core --test simulation
-      - run: cargo test --locked -p vis-gateway-core --test identity_pairing
-      - run: cargo test --locked -p vis-gateway-core --test fuzz_replay
-      - run: cargo test --locked -p vis-store-sqlite --lib persistence_faults
       - run: cargo run --bin vis-runtime-names
       - run: cargo run --bin vis-lint-ratchet
       - run: .github/scripts/check-reasons
@@ -62,13 +48,15 @@ jobs:
   rust-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Until all pass on Linux. Then the single test steps of `check` go away.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
-      # The `vis-agent` jobs run the tests of that crate.
+      # The `vis-agent` jobs run the tests of that crate. `schedules`, `simulation` and
+      # `identity_pairing` test models for the future federation. Do not remove them
+      # as dead code.
       - run: cargo test --locked --workspace --exclude vis-agent --no-fail-fast
+      - run: cargo test --locked -p vis-crypto --features recovery
+      - run: cargo test --locked -p vis-store-sqlite --features authority --test authority
   python-runtime:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
