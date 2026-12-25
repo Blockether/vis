@@ -5,6 +5,8 @@ use vis_inference_c::{VAD_HOP, VAD_WINDOW};
 
 const MIN_SKIP_MS: usize = 1500;
 const MS: usize = VAD_HOP / 10;
+/// The samples of one read.
+const BLOCK: usize = 20_000 * MS;
 
 #[derive(Default)]
 pub(crate) struct Regions {
@@ -29,7 +31,6 @@ impl Regions {
             return Err("Audio is longer than one hour".into());
         }
         // Quiet files need one gain across all blocks. The decoder always sees the original audio.
-        const BLOCK: usize = 20_000 * MS;
         let mut peak = 0.0_f32;
         for start in (0..len).step_by(BLOCK) {
             let block = pcm.read(start..(start + BLOCK).min(len))?;
