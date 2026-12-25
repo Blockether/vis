@@ -323,17 +323,24 @@ mod tests {
         );
         let mut child = std::process::Command::new(python)
             .args(["-c", &hidden])
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        for _ in 0..1200 {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success());
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        // The output closes with the process.
+        let mut output = child.stdout.take().unwrap();
+        let (closed, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            std::io::copy(&mut output, &mut std::io::sink()).unwrap();
+            closed.send(()).unwrap();
+        });
+        if end
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .is_err()
+        {
+            child.kill().unwrap();
+            panic!("the user base step did not end");
         }
-        let _ = child.kill();
-        panic!("the user base step did not end");
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]

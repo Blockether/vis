@@ -499,6 +499,8 @@ fn install_update_rollback_uninstall() {
     );
     assert!(output.status.success(), "uninstall failed");
     assert!(!world.command().exists());
+    // Only the Windows helper works on after the command, and it tells nobody.
+    #[cfg(windows)]
     for _ in 0..240 {
         if !world.vis_home().exists() {
             break;

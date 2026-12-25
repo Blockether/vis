@@ -1464,32 +1464,35 @@ mod tests {
 
     /// The packing and the write of a step are one job. A turn that goes away between them
     /// must not lose the step.
-    #[tokio::test]
-    async fn a_step_is_saved_when_its_caller_goes_away() {
+    #[test]
+    fn a_step_is_saved_when_its_caller_goes_away() {
         let home = super::super::tests::Shadow::new();
+        let runtime = || {
+            let mut runtime = tokio::runtime::Builder::new_current_thread();
+            runtime.enable_all().build().unwrap()
+        };
+        let tokio = runtime();
         let (store, opened, worker) =
             NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
-        assert_eq!(opened.await.unwrap(), Ok(()));
-        let run = store
-            .call(|w| {
-                let sid = w.db.session_create(&db::NewSession {
-                    root: "/tmp".into(),
-                    ..Default::default()
-                })?;
-                let tid = w.db.turn_create(&db::NewTurn {
-                    session_id: sid.clone(),
-                    status: Some(db::TurnStatus::Running),
-                    ..Default::default()
-                })?;
-                let state = w.db.turn_states(&tid)?.remove(0).state_id;
-                Ok(Run {
-                    session_id: sid,
-                    turn_id: tid,
-                    run_id: state,
-                })
+        assert_eq!(tokio.block_on(opened).unwrap(), Ok(()));
+        let created = store.call(|w| {
+            let sid = w.db.session_create(&db::NewSession {
+                root: "/tmp".into(),
+                ..Default::default()
+            })?;
+            let tid = w.db.turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                status: Some(db::TurnStatus::Running),
+                ..Default::default()
+            })?;
+            let state = w.db.turn_states(&tid)?.remove(0).state_id;
+            Ok(Run {
+                session_id: sid,
+                turn_id: tid,
+                run_id: state,
             })
-            .await
-            .unwrap();
+        });
+        let run = tokio.block_on(created).unwrap();
         let id = vis_contract::ids::StepId::at(&run.turn_id, 1);
         let mut view = vis_contract::gateway::Step::new(id, 1, 1, StepStatus::Done, Vec::new());
         view.thinking = Some("word ".repeat(4096));
@@ -1502,27 +1505,16 @@ mod tests {
             None,
         );
         // The first poll starts the job. Then the caller goes away.
-        std::future::poll_fn(|cx| {
+        tokio.block_on(std::future::poll_fn(|cx| {
             let _ = write.as_mut().poll(cx);
             std::task::Poll::Ready(())
-        })
-        .await;
+        }));
         drop(write);
-        let mut saved = 0;
-        let end = Instant::now() + std::time::Duration::from_secs(60);
-        while Instant::now() < end {
-            let tid = run.turn_id.clone();
-            saved = store
-                .turn_steps(run.session_id.clone(), tid)
-                .await
-                .unwrap()
-                .map_or(0, |steps| steps.len());
-            if saved > 0 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_eq!(saved, 1);
+        // A runtime ends after its blocking jobs.
+        drop(tokio);
+        let steps = store.turn_steps(run.session_id.clone(), run.turn_id.clone());
+        let saved = runtime().block_on(steps).unwrap();
+        assert_eq!(saved.map_or(0, |steps| steps.len()), 1);
         drop(store);
         worker.join().unwrap();
     }
