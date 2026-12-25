@@ -17,7 +17,7 @@ export function SessionStatistics({ client, sessionId }: Props) {
     <Button size="icon" variant="ghost" title="Session statistics" aria-label="Session statistics" aria-haspopup="dialog" aria-expanded={open}
       className="text-dialog-hint hover:text-white aria-expanded:text-white"
       onClick={() => setOpen(true)}>
-      <AppIcon name="chart" className="size-4" />
+      <AppIcon name="chart" className="size-(--vis-icon-action)" />
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent title="Session statistics" subtitle={client.base} manageFocus onClose={() => setOpen(false)}>

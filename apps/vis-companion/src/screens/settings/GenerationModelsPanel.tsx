@@ -54,7 +54,7 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
 
   return (
     <>
-      <ModelDisclosure icon={<GenerationIcon className="size-4" />} label="Generation"
+      <ModelDisclosure icon={<GenerationIcon className="size-(--vis-icon-row)" />} label="Generation"
         count={catalog?.models.length} failed={failed}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (

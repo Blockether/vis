@@ -198,7 +198,7 @@ export const McpAppAttachment = memo(function McpAppAttachment({
       {mode === 'fullscreen' ? (
         <>
           <Item onClick={() => setMode('fullscreen')} title={name} aria-label={`MCP app ${name}`}>
-            <FullScreenIcon className="size-4 shrink-0 text-accent-ink" />
+            <FullScreenIcon className="size-(--vis-icon-row) shrink-0 text-accent-ink" />
             <span className="min-w-0 flex-1 truncate face-app type-detail text-muted">{name}</span>
           </Item>
           <OverlayScreen title={name} subtitle={subtitle} onClose={close}>
@@ -212,7 +212,7 @@ export const McpAppAttachment = memo(function McpAppAttachment({
               {name} · {subtitle}
             </span>
             <Button variant="ghost" size="icon" aria-label={`Open ${name} full screen`} onClick={() => setMode('fullscreen')}>
-              <FullScreenIcon className="size-3.5" />
+              <FullScreenIcon className="size-(--vis-icon-action)" />
             </Button>
           </div>
           <McpAppFrame client={client} sid={sid} attachment={attachment} envelope={envelope} mode="inline" onMode={setMode} />

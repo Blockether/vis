@@ -88,7 +88,7 @@ export function SearchResultRow({
       {author && (
         <SearchResultIcon
           kind={author === 'You' ? 'user' : 'vis'}
-          className={`size-(--layout-icon) shrink-0 ${isActive ? 'text-accent-ink' : 'text-dialog-hint'}`}
+          className={`size-(--vis-icon-row) shrink-0 ${isActive ? 'text-accent-ink' : 'text-dialog-hint'}`}
         />
       )}
       <span className="min-w-0 flex-1">

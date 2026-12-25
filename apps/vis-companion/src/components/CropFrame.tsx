@@ -42,7 +42,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
     <div role="group" aria-label="Crop options"
       className="absolute bottom-1 left-1/2 flex h-10 -translate-x-1/2 cursor-default items-center crop-tools bg-panel type-crop-options">
       <Button size="icon" variant="outline" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={cancel}>
-        <CloseIcon className="size-4" />
+        <CloseIcon className="size-(--vis-icon-action)" />
       </Button>
       <CropSeparator />
       <div className="flex items-center gap-(--layout-ratio-gap)">
@@ -64,7 +64,7 @@ export function CropTools({ options, change, area, onChange, imageRef, cancel, a
       </div>
       <CropSeparator />
       <Button size="icon" aria-label="Apply crop" title="Apply crop" disabled={busy} onClick={() => void apply()}>
-        {busy ? <Spinner /> : <CheckIcon className="size-4" />}
+        {busy ? <Spinner /> : <CheckIcon className="size-(--vis-icon-action)" />}
       </Button>
     </div>
   );

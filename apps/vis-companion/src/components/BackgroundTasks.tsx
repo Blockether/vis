@@ -258,7 +258,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
                   setSelectedId(task.id);
                   setDetail(choosing ? 'output' : 'list');
                 }}>
-                <ChevronIcon open={!choosing} className="size-3.5 shrink-0" />
+                <ChevronIcon open={!choosing} className="size-(--vis-icon-row) shrink-0" />
                 <span className="truncate">{name}</span>
               </Button>
               <span className="inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
@@ -400,7 +400,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
         {!expanded && (
           <Button variant="ghost" size="icon" aria-label="Expand output" title="Expand output" onClick={() => setExpanded(true)}>
-            <FullScreenIcon className="size-3.5" />
+            <FullScreenIcon className="size-(--vis-icon-action)" />
           </Button>
         )}
       </div>

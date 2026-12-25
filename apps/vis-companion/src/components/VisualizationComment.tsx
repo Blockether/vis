@@ -54,7 +54,7 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
           action={pick.comment && (
             <Button nativeClick type="button" variant="ghost" size="icon" className="enabled:hover:text-err-ink" onClick={remove}
               aria-label="Remove selection" title="Remove selection">
-              <TrashIcon className="size-3.5" />
+              <TrashIcon className="size-(--vis-icon-action)" />
             </Button>
           )}
           onSave={async body => {

@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { iconSize } from './components/ui/classes';
+import { buttonVariants } from './components/ui/button-variants';
+import { iconControlClass, iconSize } from './components/ui/classes';
 
 const tokens = readFileSync('src/tokens.css', 'utf8');
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*'] })
@@ -40,10 +41,6 @@ function handSizes(source: string) {
     .flat().filter((size) => !roles.has(size));
 }
 
-const SESSION = /^src\/(?:App|screens\/session\/.*|components\/(?:SessionHeader|ChatContent|TraceRow|AgentDock|AgentTeam|QueuedTurnsTray|UsageBar|ui\/button))\.tsx$/;
-/** Icons outside the session screen that still name a size. Lower it; never raise it. */
-const LEFT = 328;
-
 it('catches a hand-written icon size', () => {
   expect(handSizes('<PlusIcon className="size-4" />')).toEqual(['size-4']);
   expect(handSizes("import { Eye } from 'lucide-react'; <Eye className=\"mouse:size-3\" />")).toEqual(['size-3']);
@@ -51,13 +48,17 @@ it('catches a hand-written icon size', () => {
   expect(handSizes('<PlusIcon className="size-(--vis-icon-row)" />')).toEqual([]);
 });
 
-it('sizes the icons of the session screen by role', () => {
-  expect(sources.filter(({ file }) => SESSION.test(file))
+it('sizes each icon of Companion by role', () => {
+  expect(sources.filter(({ file }) => !/^src\/(?:look|prototypes|dev)\//.test(file))
     .flatMap(({ file, source }) => handSizes(source).map((size) => `${file} ${size}`))).toEqual([]);
 });
 
-it('adds no hand-written icon size anywhere else', () => {
-  const rest = sources.filter(({ file }) => !SESSION.test(file) && !/^src\/(?:look|prototypes|dev)\//.test(file))
-    .flatMap(({ file, source }) => handSizes(source).map((size) => `${file} ${size}`));
-  expect(rest.length, rest.join('\n')).toBe(LEFT);
+// User report: the search, header and composer icons had different sizes and gaps.
+it('gives the icon controls of every bar one size and one gap', () => {
+  expect(iconControlClass).toContain('[&_svg]:size-(--vis-icon-action)');
+  for (const variant of ['close', 'composer', 'composer-send', 'sidebar', 'external-link'] as const) {
+    expect(buttonVariants({ variant }), variant).toContain('size-(--vis-icon-action)');
+  }
+  expect(buttonVariants({ variant: 'ghost', size: 'icon' })).toContain('[&_svg]:size-(--vis-icon-action)');
+  expect(readFileSync('src/layout.css', 'utf8')).toContain('--layout-icon-gap: var(--vis-action-gap);');
 });

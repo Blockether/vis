@@ -75,7 +75,7 @@ describe('machine settings disclosures', () => {
     expect(await within(machines).findByRole('button', { name: 'MCP servers' })).toBeVisible();
     expect(tower).toHaveAttribute('aria-expanded', 'true');
     expect(tower).toHaveClass('project-row-height', 'type-navigation-detail', 'gap-(--layout-gap)');
-    expect(tower.querySelector('svg')).toHaveClass('size-(--layout-icon)');
+    expect(tower.querySelector('svg')).toHaveClass('size-(--vis-icon-row)');
     expect(within(machines).getByRole('button', { name: 'Models' }).closest('.settings-expanded')).toBeInTheDocument();
     expect(within(machines).getByRole('button', { name: 'Models' })).toHaveClass('session-row-height', 'type-navigation-detail');
     expect(band()).toHaveTextContent('Settings / tower / General');
@@ -91,8 +91,8 @@ describe('machine settings disclosures', () => {
     expect(band()).toHaveClass('rhythm-row');
     expect(within(band()).getByText('tower')).toHaveClass('truncate');
     const back = screen.getByRole('button', { name: 'All settings' });
-    expect(back.querySelector('svg')).toHaveClass('size-3.5');
-    expect(tower.querySelector('svg:last-child')).toHaveClass('size-3.5');
+    expect(back.querySelector('svg')).toHaveClass('size-(--vis-icon-action)');
+    expect(tower.querySelector('svg:last-child')).toHaveClass('size-(--vis-icon-row)');
     expect(band()).toHaveTextContent('Settings / tower / Models');
   });
 

@@ -133,7 +133,7 @@ export function ProviderSummary({
         </Text>
       )}
       {isOpen !== undefined && (
-        <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" aria-hidden />
+        <ChevronIcon open={isOpen} className="size-(--vis-icon-row) shrink-0 text-dialog-hint" aria-hidden />
       )}
     </>
   );
@@ -342,10 +342,10 @@ export function AddProviderButton({
       aria-expanded={isOpen}
       onClick={onToggle}
     >
-      <PlusIcon className="size-4 text-dialog-hint" />
+      <PlusIcon className="size-(--vis-icon-row) text-dialog-hint" />
       <Text variant="label">More providers</Text>
       <Text variant="setting-value" className="ml-auto">{presets.length} available</Text>
-      <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
     </Button>
   );
 }
@@ -432,7 +432,7 @@ function ProviderThinkingMenu({
           title={choice}
           isCurrent={choice === current}
           badge={choice === current ? 'in use' : undefined}
-          icon={<ThinkingLevelIcon className="size-4" />}
+          icon={<ThinkingLevelIcon className="size-(--vis-icon-row)" />}
           onSelect={() => onSelect(setting, choice)}
         />
       ))}
@@ -554,7 +554,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           actions.push({
             key: 'refresh',
             label: 'Refresh',
-            icon: <RefreshIcon isBusy={isProbing} className="size-4" />,
+            icon: <RefreshIcon isBusy={isProbing} className="size-(--vis-icon-row)" />,
             onSelect: () => {
               if (!pending) void auth.recheck(provider.id);
             },
@@ -563,7 +563,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           actions.push({
             key: 'sign-in-again',
             label: 'Reconnect',
-            icon: <ReconnectIcon className="size-4" />,
+            icon: <ReconnectIcon className="size-(--vis-icon-row)" />,
             onSelect: () => {
               if (!pending) void auth.signIn(provider);
             },
@@ -578,7 +578,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               cloud === 'linked'
                 ? 'Disconnect the Alibaba Cloud account'
                 : 'Connect the Alibaba Cloud account',
-            icon: <AccountKeyIcon className="size-4" />,
+            icon: <AccountKeyIcon className="size-(--vis-icon-row)" />,
             onSelect: () => {
               if (pending) return;
               if (cloud === 'linked') void auth.disconnectConsole(provider);
@@ -592,14 +592,14 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
             key: 'thinking',
             label: 'Thinking',
             name: 'Thinking level',
-            icon: <ThinkingLevelIcon className="size-4" />,
+            icon: <ThinkingLevelIcon className="size-(--vis-icon-row)" />,
             onSelect: (anchor) => openThinking(provider, anchor),
           });
         if (!provider.is_managed)
           actions.push({
             key: 'remove',
             label: 'Remove',
-            icon: <TrashIcon className="size-4" />,
+            icon: <TrashIcon className="size-(--vis-icon-row)" />,
             tone: 'danger',
             onSelect: () => setRemoving(provider.id),
           });
@@ -621,7 +621,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                       aria-label={`${rejected ? 'Connect' : 'Sign in to'} ${provider.label}`}
                       onClick={() => void auth.signIn(provider)}
                     >
-                      <SignInIcon className="size-4" />
+                      <SignInIcon className="size-(--vis-icon-action)" />
                     </Button>
                   </span>
                 )

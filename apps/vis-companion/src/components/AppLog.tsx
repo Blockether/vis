@@ -84,7 +84,7 @@ export function AppBandMenu({
         data-app-log-button
       >
         <span className="relative grid place-items-center">
-          <MoreIcon className="size-3.5" />
+          <MoreIcon className="size-(--vis-icon-row)" />
           {errors > 0 && (
             <span
               aria-hidden
@@ -102,14 +102,14 @@ export function AppBandMenu({
             <DropdownMenuItem
               title={isLogOpen ? 'Hide log' : 'Show log'}
               badge={errors > 0 ? `${errors} ${errors === 1 ? 'error' : 'errors'}` : undefined}
-              icon={<LogIcon className="size-3.5" />}
+              icon={<LogIcon className="size-(--vis-icon-row)" />}
               onSelect={() => pick(onToggleLog)}
             />
           )}
           {onFullScreen && (
             <DropdownMenuItem
               title="Full screen"
-              icon={<FullScreenIcon className="size-3.5" />}
+              icon={<FullScreenIcon className="size-(--vis-icon-row)" />}
               onSelect={() => pick(onFullScreen)}
             />
           )}
@@ -161,7 +161,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             className={cn('select-none app-focus-ring', ROW)}
           >
             <span className="grid h-4 w-(--layout-icon) shrink-0 place-items-center text-dialog-hint">
-              <ChevronIcon open={isOpen} className="size-3 opacity-70" />
+              <ChevronIcon open={isOpen} className="size-(--vis-icon-mark) opacity-70" />
             </span>
             {columns}
           </Button>

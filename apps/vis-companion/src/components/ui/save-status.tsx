@@ -16,10 +16,10 @@ export function SaveIndicator({ status = 'idle', label }: {
   const { message, ink } = feedback[status];
   return (
     <span role="status" aria-label={`${label}: ${message}`} title={message} data-save-status={status}
-      className={`inline-flex shrink-0 items-center justify-center align-middle ml-(--layout-xs) size-3.5 ${ink}`}>
-      {status === 'saving' ? <LoadingIcon className="size-3.5" />
-        : status === 'saved' ? <AppIcon name="cloud" className="size-3.5" />
-        : status === 'error' ? <AlertIcon className="size-3.5" />
+      className={`inline-flex shrink-0 items-center justify-center align-middle ml-(--layout-xs) size-(--vis-icon-row) ${ink}`}>
+      {status === 'saving' ? <LoadingIcon className="size-(--vis-icon-row)" />
+        : status === 'saved' ? <AppIcon name="cloud" className="size-(--vis-icon-row)" />
+        : status === 'error' ? <AlertIcon className="size-(--vis-icon-row)" />
         : <span aria-hidden="true" className="size-1.5 bg-current" />}
     </span>
   );

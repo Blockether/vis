@@ -35,7 +35,7 @@ export function SettingInfo({ label, hint }: { label: string; hint?: ReactNode }
           if (event.key === 'Tab') setAt(null);
         }}
       >
-        <InfoIcon className="size-3.5" />
+        <InfoIcon className="size-(--vis-icon-action)" />
       </Button>
       {at && (
         <PopoverContent id={id} role="note" size="menu" label={name} at={at} className="overflow-y-auto rounded-none border-edge-strong bg-panel-2 text-white p-(--layout-md)">

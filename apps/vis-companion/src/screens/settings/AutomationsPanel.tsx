@@ -62,7 +62,7 @@ export function AutomationsPanel({
           aria-expanded={isCreating}
           onClick={() => setForm(isCreating ? null : { id: null })}
         >
-          {isCreating ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
+          {isCreating ? <MinusIcon className="size-(--vis-icon-action)" /> : <PlusIcon className="size-(--vis-icon-action)" />}
         </Button>
       }
     >

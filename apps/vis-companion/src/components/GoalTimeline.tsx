@@ -116,7 +116,7 @@ function GoalRow({ entry, date, ink, label, onJump, note }: {
       <TraceRow trailingChevron open={expanded} toggle={() => setExpanded(value => !value)}
         action={`Go to message · ${label}`} onJump={onJump}
         preview={note ? () => <TraceProse className="text-dialog-hint">{note}</TraceProse> : undefined}>
-        <Icon className={`size-3.5 shrink-0 ${ink}`} aria-label={entry.status} />
+        <Icon className={`size-(--vis-icon-row) shrink-0 ${ink}`} aria-label={entry.status} />
         <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
       </TraceRow>
     </li>

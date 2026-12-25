@@ -47,7 +47,7 @@ export function MarkChip({
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
         className="inline-flex h-4 items-center gap-(--layout-xs) pl-(--layout-fixed-5) hover:text-dialog-foreground"
       >
-        <Icon className="size-3" />
+        <Icon className="size-(--vis-icon-mark)" />
         {design ? <span className="max-w-[46vw] truncate">{label}</span> : label}
       </Button>
       <Button variant="plain" nativeClick

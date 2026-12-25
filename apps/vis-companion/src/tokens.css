@@ -16,7 +16,7 @@
     /* === Controls === */
     /* The invisible reach of an icon control. */
     --vis-touch-target: --spacing(11);
-    /* The space between two icon controls of a header. */
+    /* The space between two icon controls of a bar. */
     --vis-action-gap: --spacing(3);
 
     /* === Bars === */

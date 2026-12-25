@@ -147,7 +147,7 @@ function TriggerFields({
                 disabled={busy}
                 onClick={onRemove}
               >
-                <TrashIcon className="size-3.5" />
+                <TrashIcon className="size-(--vis-icon-action)" />
               </Button>
             </span>
           )}
@@ -294,7 +294,7 @@ function TriggerFields({
                       onChange({ filters: filters.remove(index) })
                     }
                   >
-                    <TrashIcon className="size-3.5" />
+                    <TrashIcon className="size-(--vis-icon-action)" />
                   </Button>
                 </div>
               );

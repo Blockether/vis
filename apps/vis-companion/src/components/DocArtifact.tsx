@@ -544,7 +544,7 @@ export const DocPreview = memo(function DocPreview({
           {sizeLabel ? (
             <span className="shrink-0 face-app type-document-badge text-footer-muted">{sizeLabel}</span>
           ) : null}
-          <ChevronIcon className="size-3 shrink-0 text-footer-muted opacity-70" />
+          <ChevronIcon className="size-(--vis-icon-mark) shrink-0 text-footer-muted opacity-70" />
         </Item>
       )}
       {/* The opened document is a SCREEN, not a part of the transcript: it is

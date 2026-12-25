@@ -117,7 +117,7 @@ export function DictateButton({ client, sid, onText, onError, onBusy, onWaiting,
       title={label}
       onClick={() => void dictate()}
     >
-      <MicIcon className="size-4" />
+      <MicIcon className="size-(--vis-icon-action)" />
     </Button>
   );
 }

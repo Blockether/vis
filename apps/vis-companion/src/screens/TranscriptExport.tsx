@@ -69,7 +69,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
             aria-label="Back to the parent session"
             onClick={() => openDepth(opened.length - 1)}
           >
-            <ChevronIcon back className="size-4" aria-hidden />
+            <ChevronIcon back className="size-(--vis-icon-action)" aria-hidden />
           </Button>
           <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-(--layout-gap) self-center py-(--layout-compact) pr-(--layout-lg) type-pane-heading emphasis-heading text-white">
             {[LEADER_STEP, ...steps].map((step, depth) => (

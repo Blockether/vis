@@ -309,7 +309,7 @@ function FolderBrowser({
   const row = (entry: FsEntry) => (
     <DropdownMenuItem
       key={entry.path}
-      icon={<ProjectsIcon className="size-4" />}
+      icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
       title={`${entry.name}/`}
       meta={entryMeta(entry)}
       badge={knownRoots.has(entry.path) ? 'project' : undefined}
@@ -523,7 +523,7 @@ function FolderSearch({
             disabled={saving}
             onClick={create}
           >
-            <FolderPlusIcon className="size-3.5" />
+            <FolderPlusIcon className="size-(--vis-icon-row)" />
             Create
           </Button>
         )}
@@ -582,7 +582,7 @@ function FolderResults({
               {places.map(([place, count]) => (
                 <DropdownMenuItem
                   key={place}
-                  icon={<ProjectsIcon className="size-4" />}
+                  icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
                   title={`${homeify(place, home).replace(/\/$/, '')}/`}
                   meta={`${count} ${count === 1 ? 'project' : 'projects'}`}
                   isNavigation

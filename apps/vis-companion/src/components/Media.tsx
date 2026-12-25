@@ -416,7 +416,7 @@ function RecordingPlayButton({
       aria-busy={isLoading}
       aria-label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
     >
-      {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
+      {isLoading ? <Spinner variant="accent" /> : isPlaying ? <PauseIcon className="size-(--vis-icon-action)" /> : <PlayIcon className="size-(--vis-icon-action)" />}
     </Button>
   );
 }

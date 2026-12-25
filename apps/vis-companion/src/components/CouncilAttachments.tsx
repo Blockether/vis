@@ -343,7 +343,7 @@ function Destinations({ sessions, busy, choose }: {
         <li key={session.value}>
           <Button variant="plain" className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
             disabled={busy} onClick={() => choose(session)}>
-            <MessageIcon className="size-4 shrink-0" />
+            <MessageIcon className="size-(--vis-icon-row) shrink-0" />
             <bdi className="truncate">Attach to {session.label}</bdi>
           </Button>
         </li>

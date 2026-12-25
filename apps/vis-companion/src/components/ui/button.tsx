@@ -177,7 +177,7 @@ export const CloseButton = forwardRef<HTMLButtonElement, CloseButtonProps>(funct
       {size === 'band-leading' ? (
         <ChevronIcon back className="mx-(--layout-pixel) size-(--vis-icon-row)" />
       ) : (
-        <CloseIcon className={size === 'sm' ? iconSize.mark : undefined} />
+        <CloseIcon className={iconSize.action} />
       )}
     </Button>
   );

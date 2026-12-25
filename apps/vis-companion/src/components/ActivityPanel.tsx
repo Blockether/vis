@@ -85,7 +85,7 @@ const tallyMarks = { observation: 'files', verification: 'checklist', command: '
 function RunningCount({ count, className }: { count: number; className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-(--layout-xs) align-middle', className)} title={`${count} running`}>
-      <LoadingIcon className="size-3.5" />
+      <LoadingIcon className="size-(--vis-icon-row)" />
       {count > 1 && <span data-running-count aria-hidden="true">{count}</span>}
       <span className="sr-only">{count} running</span>
     </span>
@@ -270,7 +270,7 @@ function ActivityPath({ id, label, note, diff }: {
           className="inline-flex w-6 shrink-0 justify-center hover:text-accent-ink"
           onPress={() => review(shown)}
         >
-          <ArrowOutIcon className="size-3.5" />
+          <ArrowOutIcon className="size-(--vis-icon-row)" />
         </InlineButton>
       </span>
     );
@@ -1120,7 +1120,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
           aria-label="Running"
           className={`ml-auto shrink-0 emphasis-regular text-code-duration ${aside ? 'sm:ml-0' : ''}`}
         >
-          <LoadingIcon className="inline-block size-3.5 align-middle" />
+          <LoadingIcon className="inline-block size-(--vis-icon-row) align-middle" />
         </span>
       )}
     </>
@@ -1629,7 +1629,7 @@ function ActivityGroup({
       data-activity-arguments={argumentsId}
     >
       {!repeated && (
-        <span aria-hidden="true" className="pointer-events-none absolute top-[7px] left-0 flex size-3.5 items-center bg-ink">
+        <span aria-hidden="true" className="pointer-events-none absolute top-[7px] left-0 flex size-(--vis-icon-row) items-center bg-ink">
           <OperationIcon row={group.rows[0]} />
         </span>
       )}

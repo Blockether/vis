@@ -176,7 +176,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   onClick={() => setSelected(isOpen ? null : entry.name)}
                 >
                   <span className="flex w-full min-w-0 items-center gap-(--layout-gap) face-app type-caption">
-                    <ChevronIcon className={`size-(--layout-icon) shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
+                    <ChevronIcon className={`size-(--vis-icon-row) shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
                     <span className="min-w-0 flex-1 text-left whitespace-normal [overflow-wrap:anywhere]">{entry.name}</span>
                     <span className="shrink-0 figures-table text-dialog-hint">
                       {entry.encrypted ? 'encrypted' : attachmentBytes(entry.size)}

@@ -87,9 +87,8 @@
     --layout-field: var(--layout-action);
     --layout-field-inset: var(--layout-gutter);
     --layout-field-block: var(--layout-compact);
-    --layout-icon-gap: var(--layout-md);
+    --layout-icon-gap: var(--vis-action-gap);
     --layout-header: var(--vis-header-height);
-    --layout-action-gap: var(--vis-action-gap);
     @variant mouse {
       --layout-menu-row: --spacing(6);
       --layout-menu-padding: --spacing(0.5);

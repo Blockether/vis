@@ -153,7 +153,7 @@ function ListHeader({
         <SettingInfo label={label} hint={hint} />
       </span>
       <Button size="icon" variant="ghost" aria-label={label} title={label} onClick={(event) => onAdd(event.currentTarget)}>
-        <PlusIcon className="size-4" />
+        <PlusIcon className="size-(--vis-icon-action)" />
       </Button>
     </legend>
   );
@@ -186,7 +186,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
           </span>
           {/* The chevron stands on the trailing rail of the add marks under it. */}
           <span className="flex size-8 shrink-0 items-center justify-center mouse:size-7">
-            <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
+            <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
           </span>
         </Button>
         <SettingInfo label={setting.label} hint={setting.description} />
@@ -295,7 +295,7 @@ function StringList({
             variant="remove"
             onClick={() => onChange(entries.remove(index))}
           >
-            <TrashIcon className="size-3.5" />
+            <TrashIcon className="size-(--vis-icon-action)" />
           </Button>
         </div>
       ))}
@@ -345,7 +345,7 @@ function CardField({
       <div className="min-w-0 flex-1">{field}</div>
       <span className="flex shrink-0">
         <Button size="icon" aria-label={removeLabel ?? 'Remove'} variant="remove" onClick={onRemove}>
-          <TrashIcon className="size-3.5" />
+          <TrashIcon className="size-(--vis-icon-action)" />
         </Button>
       </span>
     </div>
@@ -488,7 +488,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                     title="Choose folder"
                     onClick={(event) => pick(index, event.currentTarget)}
                   >
-                    <ProjectsIcon className="size-4" />
+                    <ProjectsIcon className="size-(--vis-icon-action)" />
                   </Button>
                 )}
               </span>
@@ -614,7 +614,7 @@ function RequestRules({
               variant="remove"
               onClick={() => onChange(entries.remove(index))}
             >
-              <TrashIcon className="size-3.5" />
+              <TrashIcon className="size-(--vis-icon-action)" />
             </Button>
           </div>
         );

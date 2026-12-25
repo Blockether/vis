@@ -326,7 +326,7 @@ function AutomationHeader({ automation, pendingEnabled, onBack, busy, run, clien
   return (
     <div className="flex items-start gap-(--layout-gap)">
       <Button size="icon" aria-label="Back to automations" variant="outline" disabled={busy} onClick={onBack}>
-        <ChevronIcon back className="size-3.5" />
+        <ChevronIcon back className="size-(--vis-icon-action)" />
       </Button>
       <div className="min-w-0 flex-1 space-y-(--layout-xs) pt-(--layout-compact) mouse:pt-(--layout-xs)">
         <p role="status" className="face-app type-detail text-dialog-hint">

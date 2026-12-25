@@ -230,7 +230,7 @@ function RowActionMenu({
         aria-expanded={at !== null}
         onClick={(event) => openFrom(event.currentTarget.getBoundingClientRect())}
       >
-        <DotsIcon className="size-3.5" />
+        <DotsIcon className="size-(--vis-icon-action)" />
       </Button>
       {at && (
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={compact ? { ...at, width } : at}>

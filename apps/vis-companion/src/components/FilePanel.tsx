@@ -147,7 +147,7 @@ export function SessionFileView({
       className="aria-pressed:text-accent-ink"
       onClick={() => setPreview(!preview)}
     >
-      <VisibilityIcon shown={preview} className={onClose ? undefined : "size-3"} />
+      <VisibilityIcon shown={preview} className={onClose ? undefined : "size-(--vis-icon-action)"} />
     </Button>
   );
   return (
@@ -256,7 +256,7 @@ export function FilePanel({
       <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
         className={cn("disabled:opacity-30", back && "ml-(--layout-edge)")}>
-        <ChevronIcon back={back} className="size-3.5" />
+        <ChevronIcon back={back} className="size-(--vis-icon-action)" />
       </Button>
     );
   }
@@ -348,7 +348,7 @@ export function FilePanel({
                     className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     onClick={() => onSelect(file.path)}
                   >
-                    <FileTypeIcon path={file.path} className="size-3" />
+                    <FileTypeIcon path={file.path} className="size-(--vis-icon-mark)" />
                     <span className="min-w-0 truncate">{name}</span>
                     {counts.get(file.path) ? (
                       <span
@@ -380,7 +380,7 @@ export function FilePanel({
         {files.length > 1 && (
           <DropdownMenu label="List open files" align="end"
             className="text-dialog-hint"
-            icon={<ChevronIcon open className="size-3" />}
+            icon={<ChevronIcon open className="size-(--vis-icon-action)" />}
             items={files.map((file) => ({
               id: file.path,
               label: files.some((other) => other !== file && fileName(other.path) === fileName(file.path))

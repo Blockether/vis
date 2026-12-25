@@ -58,14 +58,14 @@ export function DraftActions({
       <div className="flex min-h-11 items-center justify-between text-muted mouse:min-h-8">
         <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8"
           aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
-          <CloseIcon className="size-3.5" />
+          <CloseIcon className="size-(--vis-icon-action)" />
         </Button>
         <div className="flex items-center icon-row">
           {mic}
           <Button nativeClick type="button" variant="ghost" size="icon"
             className="text-accent-ink" disabled={saving || disabled}
             aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard} onClick={onSave}>
-            <CheckIcon className="size-4" />
+            <CheckIcon className="size-(--vis-icon-action)" />
           </Button>
         </div>
       </div>

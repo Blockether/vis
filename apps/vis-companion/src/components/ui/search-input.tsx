@@ -8,7 +8,7 @@ const searchRow = 'rail-list-row min-w-0 shrink-0 rounded-none text-dialog-hint'
 function SearchMark() {
   return (
     <span className="rail-icon pointer-events-none">
-      <SearchIcon className="size-3.5 text-current" />
+      <SearchIcon className="size-(--vis-icon-row) text-current" />
     </span>
   );
 }

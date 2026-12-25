@@ -263,7 +263,7 @@ export const PdfReader = memo(function PdfReader({
         >
           <span className="hidden mouse:contents">
             <Button variant="pdf-pager" aria-label="Previous page" title="Previous page" disabled={page <= 1} onClick={() => turn(-1)}>
-              <ChevronIcon back className="size-3" />
+              <ChevronIcon back className="size-(--vis-icon-action)" />
             </Button>
           </span>
           <span
@@ -280,17 +280,17 @@ export const PdfReader = memo(function PdfReader({
               disabled={pageCount === 0 || page >= pageCount}
               onClick={() => turn(1)}
             >
-              <ChevronIcon className="size-3" />
+              <ChevronIcon className="size-(--vis-icon-action)" />
             </Button>
             <span aria-hidden="true" className="w-2" />
             <Button variant="pdf-pager" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / 1.35)}>
-              <MinusIcon className="size-3" />
+              <MinusIcon className="size-(--vis-icon-action)" />
             </Button>
             <Button variant="pdf-pager" size="inline" aria-label="Reset zoom" title="Reset zoom" onClick={reset}>
               <span ref={labelRef}>100%</span>
             </Button>
             <Button variant="pdf-pager" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1.35)}>
-              <PlusIcon className="size-3" />
+              <PlusIcon className="size-(--vis-icon-action)" />
             </Button>
           </span>
         </nav>

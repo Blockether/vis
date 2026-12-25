@@ -484,11 +484,11 @@ function SelectionTools({ isText, onEdit, onDelete }: {
   return (
     <div ref={strip} className="absolute flex h-9 items-center gap-(--layout-xl) bg-panel px-(--layout-md)" role="group" aria-label="Selection tools">
       <Button nativeClick size="icon" variant="outline" aria-label={editLabel} title={editLabel} onClick={onEdit}>
-        <EditIcon className="size-(--layout-icon)" />
+        <EditIcon className="size-(--vis-icon-action)" />
       </Button>
       <Button nativeClick size="icon" variant="destructive" aria-label="Delete selection" title="Delete"
         aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
-        <TrashIcon className="size-(--layout-icon)" />
+        <TrashIcon className="size-(--vis-icon-action)" />
       </Button>
     </div>
   );
@@ -684,7 +684,7 @@ function ImageActions({
           aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
           title={redrawing ? 'Cancel redraw' : 'Close'}
           onClick={redrawing ? () => setPanel(null) : onClose}>
-          <CloseIcon className="size-(--layout-icon)" />
+          <CloseIcon className="size-(--vis-icon-action)" />
         </Button>
       </div>
       <div data-slot="viewer-footer" inert={cropping}
@@ -704,7 +704,7 @@ function ImageActions({
             <Button size="icon" variant="outline" aria-label="Share" title="Share" aria-haspopup="menu"
               className="aria-expanded:text-accent-ink" aria-expanded={editor.panel === 'share'}
               onClick={() => editor.togglePanel('share')}>
-              <ShareIcon className="size-3.5" />
+              <ShareIcon className="size-(--vis-icon-action)" />
             </Button>
             {editor.panel === 'share' && (
               <DropdownMenuContent size="sm" label="Share image" style={{ width: COMPACT_MENU.width }}
@@ -732,7 +732,7 @@ function ImageActions({
                 <span role="separator" aria-orientation="vertical" className="pointer-events-none h-5 w-px bg-current opacity-30" />
                 <Button size="icon" nativeClick aria-label={applyName} title={applyName}
                   onClick={() => void applyEdit()} disabled={cropping || busy !== null}>
-                  {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-(--layout-icon)" />}
+                  {busy === 'apply' ? <Spinner /> : <SaveIcon className="size-(--vis-icon-action)" />}
                 </Button>
               </>
             )}
@@ -773,10 +773,10 @@ function ImageTools({ editor, beginCrop, editable, colours, busy }: {
             />
             <Button size="icon" variant="outline" className="aria-pressed:text-accent-ink" aria-pressed={!!crop}
               aria-label="Crop" title="Crop" disabled={busy !== null} onClick={beginCrop}>
-              <TrimIcon className="size-(--layout-icon)" />
+              <TrimIcon className="size-(--vis-icon-action)" />
             </Button>
             <Button size="icon" variant="outline" className="aria-expanded:outline aria-expanded:outline-offset-2 aria-expanded:outline-white" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-              <span aria-hidden="true" className="block size-(--layout-icon) border border-edge-strong" style={{ backgroundColor: editor.activeColor }} />
+              <span aria-hidden="true" className="block size-(--vis-icon-action) border border-edge-strong" style={{ backgroundColor: editor.activeColor }} />
             </Button>
           </>
         )}

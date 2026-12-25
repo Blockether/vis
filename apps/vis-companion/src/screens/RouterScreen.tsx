@@ -118,7 +118,7 @@ function InputMarks({ inputs, className }: { inputs?: string[]; className: strin
   const label = `Reads ${inputs.join(', ')}`;
   return (
     <span role="img" aria-label={label} title={label} className={`flex shrink-0 items-center gap-(--layout-gap) ${className}`}>
-      {inputs.map((kind) => <ModalityIcon key={kind} kind={kind} className="size-3.5" />)}
+      {inputs.map((kind) => <ModalityIcon key={kind} kind={kind} className="size-(--vis-icon-row)" />)}
     </span>
   );
 }
@@ -454,7 +454,7 @@ function ModelControls({ reasoning, knobs }: Pick<Props, 'reasoning' | 'knobs'>)
     <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-sm)">
       {footKnobs.map(({ key, Icon, knob }) => (
         <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
-          <Icon className="size-3.5 text-muted" />
+          <Icon className="size-(--vis-icon-row) text-muted" />
           <span className="text-muted max-sm:sr-only">{knob.label}</span>
           <div className="flex gap-(--layout-hairline)">
             {knob.choices.map((choice) => (
@@ -577,7 +577,7 @@ function PanelRow({
       <span className="min-w-0 truncate" title={model}>{model}</span>
       {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
       <span className="flex w-4 shrink-0 text-accent-ink" aria-hidden>
-        {isActive && <CheckIcon className="size-3.5" />}
+        {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
       </span>
       <span className="flex-1" />
       {aside && <span className="shrink-0 type-caption text-muted">{aside}</span>}
@@ -621,7 +621,7 @@ function ModelRow({
       )}
       <InputMarks inputs={inputs} className="text-muted" />
       <span className="flex w-4 shrink-0 justify-center text-accent-ink" aria-hidden>
-        {isActive && <CheckIcon className="size-4" />}
+        {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
       </span>
     </Item>
   );

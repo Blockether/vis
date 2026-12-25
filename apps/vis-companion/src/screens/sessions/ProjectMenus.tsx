@@ -120,7 +120,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
     <>
       <DropdownMenuItem
         title="Add to Space…"
-        icon={<FolderPlusIcon className="size-3.5" />}
+        icon={<FolderPlusIcon className="size-(--vis-icon-row)" />}
         isNavigation
         disabled={!hasSelection}
         onSelect={() => goTo({ kind: 'bulk-move', section: step.section })}
@@ -128,20 +128,20 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
       {step.section !== null && (
         <DropdownMenuItem
           title="Remove from Space"
-          icon={<ProjectsIcon className="size-3.5" />}
+          icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
           disabled={!hasSelection}
           onSelect={() => runBulk((ids) => void fileSessions(ids, step.section!, false))}
         />
       )}
       <DropdownMenuItem
         title="Archive"
-        icon={<ArchiveIcon className="size-3.5" />}
+        icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
         disabled={!hasSelection || !putAwaySession || !painted.some((row) => selectedSet.has(row.id) && !sessionIsArchived(row))}
         onSelect={() => runBulk((ids) => void archiveBulk(ids))}
       />
       <DropdownMenuItem
         title="Delete"
-        icon={<TrashIcon className="size-3.5" />}
+        icon={<TrashIcon className="size-(--vis-icon-row)" />}
         variant="destructive"
         disabled={!hasSelection}
         onSelect={() => runBulk((ids) => requestBatchDelete(ids, conn))}
@@ -160,7 +160,7 @@ function SpaceListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
       <>
         <DropdownMenuItem
           title="New Space"
-          icon={<NewSpaceIcon className="size-3.5" />}
+          icon={<NewSpaceIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             setTyped('');
             goTo({ kind: 'new' });
@@ -168,7 +168,7 @@ function SpaceListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
         />
         <DropdownMenuItem
           title={isSpaceRevealed ? 'Hide archived Spaces' : 'Show archived Spaces'}
-          icon={<ArchiveIcon className="size-3.5" />}
+          icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             revealSpaces(!isSpaceRevealed);
             setMenu(null);
@@ -223,7 +223,7 @@ function ArchiveMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep
       {count > 0 ? (
         <DropdownMenuItem
           title="Keep them"
-          icon={<ArchiveIcon className="size-3.5" />}
+          icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
           disabled={isBusy}
           onSelect={() => goTo({ kind: 'project' })}
         />
@@ -232,7 +232,7 @@ function ArchiveMenu({ view, step }: { view: ProjectView; step: Extract<MenuStep
         <DropdownMenuItem
           title={isBusy ? 'Archiving...' : `Archive ${count} ${count === 1 ? 'session' : 'sessions'}`}
           variant="destructive"
-          icon={<ArchiveIcon className="size-3.5" />}
+          icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
           disabled={isBusy}
           onSelect={() => void archiveAll(step.ids, step.preview)}
         />
@@ -257,7 +257,7 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
         <>
           <DropdownMenuItem {...projectItem}
             title="Rename project"
-            icon={<PencilIcon className="size-3.5" />}
+            icon={<PencilIcon className="size-(--vis-icon-row)" />}
             onSelect={() => {
               setMenu(null);
               setIsRenamingProject(true);
@@ -265,7 +265,7 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
           />
           <DropdownMenuItem {...projectItem}
             title="Change folder"
-            icon={<ProjectsIcon className="size-3.5" />}
+            icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
             onSelect={() => {
               // Place the wider browser from the same trigger, not the narrower menu's position.
               const width = PANEL_SIZES.browse.width;
@@ -320,7 +320,7 @@ function ArchivedItems({ view }: { view: ProjectView }) {
       <DropdownMenuSeparator className={COMPACT_MENU.separator} />
       <DropdownMenuItem {...projectItem}
         title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
-        icon={<ArchiveIcon className="size-3.5" />}
+        icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
         onSelect={() => {
           revealSessions(!isSessionRevealed);
           setMenu(null);
@@ -349,13 +349,13 @@ function ProjectMenu({ view }: { view: ProjectView }) {
       {listed.length > 0 && (
         <DropdownMenuItem {...projectItem}
           title="Select sessions"
-          icon={<SelectIcon className="size-3.5" />}
+          icon={<SelectIcon className="size-(--vis-icon-row)" />}
           onSelect={() => startSelectMode(null)}
         />
       )}
       <DropdownMenuItem {...projectItem}
         title="Import snapshot"
-        icon={<UploadIcon className="size-3.5" />}
+        icon={<UploadIcon className="size-(--vis-icon-row)" />}
         onSelect={() => {
           setMenu(null);
           importSnapshot(conn, root);
@@ -368,7 +368,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
       {canArchive && (
         <DropdownMenuItem {...projectItem}
           title={searching ? 'Archive all matches' : 'Archive all'}
-          icon={<ArchiveIcon className="size-3.5" />}
+          icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
           disabled={isBusy}
           onSelect={() =>
             void archiveAll(searching ? sessions.map((session) => session.id) : undefined)
@@ -379,7 +379,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
         <DropdownMenuItem {...projectItem}
           title={batch ? `Delete ${batch.length} projects` : 'Delete project'}
           variant="destructive"
-          icon={<TrashIcon className="size-3.5" />}
+          icon={<TrashIcon className="size-(--vis-icon-row)" />}
           onSelect={() => goTo({ kind: 'drop-project' })}
         />
       )}
@@ -396,14 +396,14 @@ function RemoveProjectMenu({ view }: { view: ProjectView }) {
     <>
       <DropdownMenuItem
         title={batch ? 'Keep them' : 'Keep the project'}
-        icon={<ProjectsIcon className="size-3.5" />}
+        icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
         onSelect={() => goTo({ kind: 'project' })}
       />
       {projectActions && (
         <DropdownMenuItem
           title="Delete"
           variant="destructive"
-          icon={<TrashIcon className="size-3.5" />}
+          icon={<TrashIcon className="size-(--vis-icon-row)" />}
           onSelect={removePicked}
         />
       )}
@@ -438,13 +438,13 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       <>
         <DropdownMenuItem
           title="Keep its sessions"
-          icon={<ProjectsIcon className="size-3.5" />}
+          icon={<ProjectsIcon className="size-(--vis-icon-row)" />}
           onSelect={() => drop('detach')}
         />
         <DropdownMenuItem
           title="Delete its sessions too"
           variant="destructive"
-          icon={<TrashIcon className="size-3.5" />}
+          icon={<TrashIcon className="size-(--vis-icon-row)" />}
           onSelect={() => drop('with-sessions')}
         />
         {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
@@ -509,27 +509,27 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       {!bandArchived && (
         <DropdownMenuItem
           title="New session…"
-          icon={<NewSessionIcon className="size-3.5" />}
+          icon={<NewSessionIcon className="size-(--vis-icon-row)" />}
           disabled={isCreatingInSpace(creating?.at, base, band.id)}
           onSelect={() => goTo({ kind: 'pick-project', id: band.id, to: 'create' })}
         />
       )}
       <DropdownMenuItem
         title="Select sessions"
-        icon={<SelectIcon className="size-3.5" />}
+        icon={<SelectIcon className="size-(--vis-icon-row)" />}
         disabled={!filed.bySpace.get(band.id)?.length}
         onSelect={() => startSelectMode(band.id)}
       />
       {!bandArchived && (
         <DropdownMenuItem
           title="Import snapshot…"
-          icon={<UploadIcon className="size-3.5" />}
+          icon={<UploadIcon className="size-(--vis-icon-row)" />}
           onSelect={() => goTo({ kind: 'pick-project', id: band.id, to: 'import' })}
         />
       )}
       <DropdownMenuItem
         title="Rename Space"
-        icon={<PencilIcon className="size-3.5" />}
+        icon={<PencilIcon className="size-(--vis-icon-row)" />}
         onSelect={() => {
           setMenu(null);
           setRenamingSpaceId(band.id);
@@ -537,12 +537,12 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       />
       <DropdownMenuItem
         title="Choose colour"
-        icon={<PaletteIcon className="size-3.5" />}
+        icon={<PaletteIcon className="size-(--vis-icon-row)" />}
         onSelect={() => goTo({ kind: 'colour', id: band.id })}
       />
       <DropdownMenuItem
         title={bandArchived ? 'Unarchive Space' : 'Archive Space'}
-        icon={<ArchiveIcon className="size-3.5" />}
+        icon={<ArchiveIcon className="size-(--vis-icon-row)" />}
         onSelect={() =>
           void attempt(async () => {
             const changed = await getClient(conn).updateSpace(band.id, {
@@ -562,7 +562,7 @@ function SpaceActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       <DropdownMenuItem
         title="Delete Space"
         variant="destructive"
-        icon={<TrashIcon className="size-3.5" />}
+        icon={<TrashIcon className="size-(--vis-icon-row)" />}
         // An empty Space, archived sessions included, has nothing to ask about (#361).
         onSelect={() =>
           band.count === 0

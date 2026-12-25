@@ -341,7 +341,7 @@ function Gutter({
             if (event.button === 0) onPress(line, 'comment', event);
           }}
         >
-          <PlusIcon className="size-3" />
+          <PlusIcon className="size-(--vis-icon-action)" />
         </Button>
       )}
     </td>
@@ -657,13 +657,13 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
   const renamed = file.old_path && file.new_path && file.old_path !== file.new_path;
   const label = (
     <>
-      <DiffChangeIcon kind={kind} className={`size-4 diff-change-${kind}`} />
+      <DiffChangeIcon kind={kind} className={`size-(--vis-icon-row) diff-change-${kind}`} />
       <span className="sr-only">{change.word}</span>
       <span className="diff-file-path">
         {renamed && (
           <>
             <span className="diff-old-path">{file.old_path}</span>
-            <RenameArrowIcon className="size-4" />
+            <RenameArrowIcon className="size-(--vis-icon-row)" />
           </>
         )}
         <span>{file.path}</span>
@@ -674,7 +674,7 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
     return (
       <header className="diff-file-header">
         <div className="diff-fold">
-          <span className="size-4 shrink-0" aria-hidden />
+          <span className="size-(--vis-icon-row) shrink-0" aria-hidden />
           {label}
         </div>
         <CopyButton
@@ -701,7 +701,7 @@ function FileHeader({ file, canFold, isOpen, onToggle }: FileHeaderProps) {
         aria-label={`${isOpen ? 'Fold' : 'Unfold'} ${file.path}`}
         onClick={onToggle}
       >
-        <ChevronIcon open={isOpen} className="size-4 text-dialog-hint" />
+        <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
         {label}
       </Button>
       <CopyButton
@@ -753,9 +753,9 @@ function ContextBand({ label, title, reach }: ContextBandProps) {
     <div className="diff-context" title={title}>
       <span className="diff-context-marker" aria-hidden>
         {reach === 'both' ? (
-          <ExpandAllIcon className="size-3.5" />
+          <ExpandAllIcon className="size-(--vis-icon-row)" />
         ) : (
-          <ChevronIcon open={reach === 'down'} className={reach === 'up' ? 'size-3.5 [&>path]:-rotate-90' : 'size-3.5'} />
+          <ChevronIcon open={reach === 'down'} className={reach === 'up' ? 'size-(--vis-icon-row) [&>path]:-rotate-90' : 'size-(--vis-icon-row)'} />
         )}
       </span>
       <span className="diff-hunk">{label}</span>
@@ -1402,7 +1402,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                   className="diff-tree-folder app-focus-ring"
                   style={{ paddingLeft: `calc(var(--layout-sm) + min(var(--layout-depth-limit), ${row.depth} * var(--layout-indent)))` }}
                 >
-                  <ChevronIcon open={!treeFolded.has(row.key)} className="size-3" />
+                  <ChevronIcon open={!treeFolded.has(row.key)} className="size-(--vis-icon-mark)" />
                   {row.name}
                 </Button>
               ) : (
@@ -1426,7 +1426,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                     refs.current.get(row.file.path)?.scrollIntoView({ block: 'nearest' });
                   }}
                 >
-                  <ReviewFileIcon path={row.file.path} className="size-3.5" />
+                  <ReviewFileIcon path={row.file.path} className="size-(--vis-icon-row)" />
                   <span className="min-w-0 flex-1 truncate" title={row.file.path}>
                     {row.name}
                   </span>
@@ -1558,7 +1558,7 @@ function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, LiveSh
     if (node.type === 'divider') return [{ id: node.id, label: '', hint: node.hint, isSeparator: true }];
     if (node.type !== 'menu' && node.type !== 'button') return [];
     const Icon = node.icon && COMMAND_ICONS[node.icon];
-    const item = { id: node.id, label: node.label, hint: node.hint, icon: Icon && <Icon className="size-3.5 shrink-0" /> };
+    const item = { id: node.id, label: node.label, hint: node.hint, icon: Icon && <Icon className="size-(--vis-icon-row) shrink-0" /> };
     if (node.type === 'menu') return [{ ...item, children: menuItems(node.children, keys) }];
     const shortcut = keys?.get(node.id);
     return [{ ...item, disabled: node.is_disabled, checked: node.is_selected, variant: node.variant === 'destructive' ? 'destructive' : undefined, shortcut: shortcut && ariaShortcut(shortcut.key) }];
@@ -1573,7 +1573,7 @@ export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffComman
       nodeId={node.id}
       hint={node.hint}
       label={node.label}
-      icon={Icon && <Icon className="size-4" />}
+      icon={Icon && <Icon className="size-(--vis-icon-action)" />}
       items={menuItems(node.children, keys)}
       disabled={isSettled || pending || !onActivate}
       onSelect={async (id) => {
@@ -1625,8 +1625,8 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
         });
       }}
     >
-      {Icon === RefreshIcon ? <RefreshIcon isBusy={pending} className="size-3.5" /> : Icon ? (
-        <Icon className="size-3.5" />
+      {Icon === RefreshIcon ? <RefreshIcon isBusy={pending} className="size-(--vis-icon-action)" /> : Icon ? (
+        <Icon className="size-(--vis-icon-action)" />
       ) : <span className="min-w-0 truncate">{node.label}</span>}
     </Button>
   );
@@ -1679,7 +1679,7 @@ function FoldAll({ allFolded, onFold }: Pick<DiffToolbarProps, 'allFolded' | 'on
       title={label}
       onClick={onFold}
     >
-      {allFolded ? <ExpandAllIcon className="size-3.5" /> : <CollapseAllIcon className="size-3.5" />}
+      {allFolded ? <ExpandAllIcon className="size-(--vis-icon-action)" /> : <CollapseAllIcon className="size-(--vis-icon-action)" />}
     </Button>
   );
 }
@@ -1787,7 +1787,7 @@ function DiffToolbar({
             aria-pressed={!split}
             onClick={() => onSplit(false)}
           >
-            <UnifiedDiffIcon className="size-3.5" />
+            <UnifiedDiffIcon className="size-(--vis-icon-action)" />
           </Button>
           <Button
             type="button"
@@ -1797,7 +1797,7 @@ function DiffToolbar({
             aria-pressed={split}
             onClick={() => onSplit(true)}
           >
-            <SideBySideIcon className="size-3.5" />
+            <SideBySideIcon className="size-(--vis-icon-action)" />
           </Button>
         </div>
         <Button
@@ -1808,7 +1808,7 @@ function DiffToolbar({
           aria-pressed={wrap}
           onClick={onWrap}
         >
-          <WrapIcon className="size-3.5" />
+          <WrapIcon className="size-(--vis-icon-action)" />
         </Button>
         <Button
           type="button"
@@ -1818,7 +1818,7 @@ function DiffToolbar({
           aria-pressed={hideWhitespace}
           onClick={onWhitespace}
         >
-          <WhitespaceIcon className="size-3.5" />
+          <WhitespaceIcon className="size-(--vis-icon-action)" />
         </Button>
         <Button
           type="button"
@@ -1828,7 +1828,7 @@ function DiffToolbar({
           aria-pressed={hideTests}
           onClick={onTests}
         >
-          <TestFilesIcon className="size-3.5" />
+          <TestFilesIcon className="size-(--vis-icon-action)" />
         </Button>
         <Button
           type="button"
@@ -1838,7 +1838,7 @@ function DiffToolbar({
           aria-pressed={tree}
           onClick={onTree}
         >
-          <FileTreeIcon className="size-3.5" />
+          <FileTreeIcon className="size-(--vis-icon-action)" />
         </Button>
         {!actionsSlot && iconMenus.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />

@@ -273,7 +273,7 @@ function AddressMenu({
         <DropdownMenuItem
           title="Automatic"
           hint="Follow the most durable address that answers"
-          icon={<SortIcon className="size-4" />}
+          icon={<SortIcon className="size-(--vis-icon-row)" />}
           onSelect={() =>
             onSelect(bestAddress(urls.filter((url) => reach[url] === 'online')) ?? conn.url, false)
           }
@@ -318,7 +318,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
       <Text variant="label">Address<SaveIndicator status={bind.status} label="Address" /></Text>
       <Text variant="setting-value" className="ml-auto truncate">{hostOf(conn.url)}</Text>
       {conn.pinned && <Text variant="meta">(pinned)</Text>}
-      {bindable && <DropdownChevronIcon className="size-3.5 text-dialog-hint" />}
+      {bindable && <DropdownChevronIcon className="size-(--vis-icon-row) text-dialog-hint" />}
     </>
   );
 
@@ -329,7 +329,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
           disabled={rename.status === 'saving'} onClick={() => setDraft(typedLabel(conn) ?? '')}>
           <Text variant="label">Name<SaveIndicator status={rename.status} label="Name" /></Text>
           <Text variant="setting-value" className="ml-auto truncate">{typedLabel(conn) || conn.name?.trim() || 'Automatic'}</Text>
-          <PencilIcon className="size-3.5 text-dialog-hint" />
+          <PencilIcon className="size-(--vis-icon-row) text-dialog-hint" />
         </Button>
       ) : (
         <div className="px-(--layout-gutter) py-(--layout-xs)">
@@ -497,9 +497,9 @@ export function MachineRows({
                   </span>
                 )}
                 {!isOnline ? (
-                  <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
+                  <RefreshIcon isBusy={isChecking} className="size-(--vis-icon-mark) shrink-0 text-dialog-hint" />
                 ) : renderPanel && !isStatic ? (
-                  <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" />
+                  <ChevronIcon open={isOpen} className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
                 ) : null}
               </Row>
             </div>
@@ -737,7 +737,7 @@ function PairingProgress({
           </Text>
         </span>
         <Button variant="ghost" size="icon" aria-label="Stop" title="Stop" onClick={onStop}>
-          <StopIcon className="size-4" />
+          <StopIcon className="size-(--vis-icon-action)" />
         </Button>
       </header>
       <ul>
@@ -1044,7 +1044,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             <ScanPairingIcon className={iconSize.action} />
           </Button>
         ) : (
-          <PairLinkIcon className="size-4 shrink-0 text-dialog-hint" />
+          <PairLinkIcon className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
         )}
         <Input
           inputClassName="bg-transparent px-0"
@@ -1072,7 +1072,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             aria-controls={helpId}
             onClick={() => setHelpOpen(!helpOpen)}
           >
-            <HelpIcon className="size-4" />
+            <HelpIcon className="size-(--vis-icon-action)" />
           </Button>
           <Button
             size="icon"

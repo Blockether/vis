@@ -282,7 +282,7 @@ export const Select = forwardRef<
         {asChild ? children : (
           <>
             <span className="min-w-0 truncate text-left">{content}</span>
-            <DropdownChevronIcon className={cn('size-3.5 shrink-0 text-dialog-hint transition-transform duration-150 motion-reduce:transition-none', isOpen && 'rotate-180')} />
+            <DropdownChevronIcon className={cn('size-(--vis-icon-row) shrink-0 text-dialog-hint transition-transform duration-150 motion-reduce:transition-none', isOpen && 'rotate-180')} />
           </>
         )}
       </ButtonBase>

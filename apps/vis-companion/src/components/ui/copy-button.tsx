@@ -264,11 +264,11 @@ function copyGlyph({ iconOnly, compact, type, status }: {
   // The filled face uses the border for status. Status ink on the fill has low contrast.
   const icon = {
     copying: <Spinner />,
-    copied: <CheckIcon className={cn('size-3', (iconOnly || compact) && 'text-ok')} />,
-    error: <AlertIcon className={cn('size-3', (iconOnly || compact) && 'text-err-ink')} />,
+    copied: <CheckIcon className={cn('size-(--vis-icon-mark)', (iconOnly || compact) && 'text-ok')} />,
+    error: <AlertIcon className={cn('size-(--vis-icon-mark)', (iconOnly || compact) && 'text-err-ink')} />,
     idle: iconOnly && type === 'image/png'
-      ? <ImageIcon className="size-3" />
-      : <CopyIcon className={cn('size-3', !iconOnly && 'opacity-60')} />,
+      ? <ImageIcon className="size-(--vis-icon-mark)" />
+      : <CopyIcon className={cn('size-(--vis-icon-mark)', !iconOnly && 'opacity-60')} />,
   }[status];
   return { icon };
 }

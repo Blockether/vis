@@ -236,7 +236,7 @@ function Mark({
 export const MARK_NUDGE = 'translate-y-[2px]';
 
 export function KeepAwakeIcon() {
-  return <Mark icon={Coffee} className="size-4" />;
+  return <Mark icon={Coffee} className="size-(--vis-icon-action)" />;
 }
 
 export function ScanPairingIcon({ className }: { className?: string }) {
@@ -265,13 +265,13 @@ export function HelpIcon({ className }: { className?: string }) {
 }
 
 export function FolderIcon({ open, hasNews }: { open: boolean; hasNews?: boolean }) {
-  return <Mark icon={open ? FolderOpen : Folder} className={hasNews ? 'size-4 text-status-new' : 'size-4 text-dialog-hint'} />;
+  return <Mark icon={open ? FolderOpen : Folder} className={hasNews ? 'size-(--vis-icon-row) text-status-new' : 'size-(--vis-icon-row) text-dialog-hint'} />;
 }
 
 const sidebarMarks = { files: FolderOpen, review: GitPullRequest, processes: Activity, live: Radio };
 
 export function SidebarTabIcon({ tab }: { tab: keyof typeof sidebarMarks }) {
-  return <Mark icon={sidebarMarks[tab]} className="size-3.5" />;
+  return <Mark icon={sidebarMarks[tab]} className="size-(--vis-icon-row)" />;
 }
 
 /** The mark of an ATTACHMENT. */
@@ -1076,13 +1076,13 @@ export function AppIcon({ name, className }: { name?: AppIconName; className?: s
 
 
 export function FlipIcon() {
-  return <Mark icon={FlipHorizontal} className="size-4" />;
+  return <Mark icon={FlipHorizontal} className="size-(--vis-icon-row)" />;
 }
 
 export function FlipVerticalIcon() {
-  return <Mark icon={FlipVertical} className="size-4" />;
+  return <Mark icon={FlipVertical} className="size-(--vis-icon-row)" />;
 }
 
 export function RotateLeftIcon() {
-  return <Mark icon={RotateCcw} className="size-4" />;
+  return <Mark icon={RotateCcw} className="size-(--vis-icon-row)" />;
 }

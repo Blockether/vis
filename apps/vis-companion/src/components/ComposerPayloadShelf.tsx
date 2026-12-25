@@ -106,7 +106,7 @@ export function ComposerPayloadShelf({
               ) : !attachment.media_type.startsWith('image/') ? (
                 <span className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs)">
                   {isAudioMediaType(attachment.media_type) ? (
-                    <MicIcon className="size-4 shrink-0" />
+                    <MicIcon className="size-(--vis-icon-row) shrink-0" />
                   ) : (
                     <span className="text-dialog-hint">{artifactMedia(attachment)}</span>
                   )}

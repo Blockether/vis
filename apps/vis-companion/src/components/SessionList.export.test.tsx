@@ -43,7 +43,7 @@ describe('the export action of a session row', () => {
     expect(menu.style.getPropertyValue('--menu-width')).toBe('216px');
     for (const item of within(menu).getAllByRole('button')) {
       expect(item.classList.contains('border-b')).toBe(false);
-      expect(item.classList.contains('[&_svg]:size-3')).toBe(true);
+      expect(item.classList.contains('[&_svg]:size-(--vis-icon-row)')).toBe(true);
     }
     const lines = screen.getAllByRole('separator');
     expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Spaces…', 'Fork', 'Archive']);

@@ -815,7 +815,7 @@ function CanvasToolbar({
             aria-expanded={isTalkOpen}
             onClick={(event) => toggleBoardTalk(event.currentTarget)}
           >
-            <AppIcon name="chat" className="size-3" />
+            <AppIcon name="chat" className="size-(--vis-icon-mark)" />
             {node.threads.length}
           </Button>
           {canComment && (
@@ -829,7 +829,7 @@ function CanvasToolbar({
               aria-pressed={isCommenting}
               onClick={() => setCommenting((held) => !held)}
             >
-              <PlusIcon className="size-3" />
+              <PlusIcon className="size-(--vis-icon-mark)" />
               Comment
             </Button>
           )}
@@ -842,7 +842,7 @@ function CanvasToolbar({
           className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
         >
           <Button size="icon" variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
-            <MinusIcon className="size-3" />
+            <MinusIcon className="size-(--vis-icon-action)" />
           </Button>
           <Button
             variant="ghost"
@@ -857,7 +857,7 @@ function CanvasToolbar({
             <span ref={label}>100%</span>
           </Button>
           <Button size="icon" variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
-            <PlusIcon className="size-3" />
+            <PlusIcon className="size-(--vis-icon-action)" />
           </Button>
           <Button
             variant="ghost"

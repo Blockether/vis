@@ -95,7 +95,7 @@ export function KeepAwake({ client, compact }: { client: GatewayClient; compact?
           <span className="emphasis-label text-fg">{label}</span>
           {about && <ButtonBase type="button" aria-label="What is this?" aria-expanded={isAboutShown} aria-controls="keep-awake-about"
             className="app-focus-ring flex size-6 shrink-0 items-center justify-center hover:text-fg aria-expanded:text-fg"
-            onClick={() => setAboutShown((shown) => !shown)}><HelpIcon className="size-4" /></ButtonBase>}
+            onClick={() => setAboutShown((shown) => !shown)}><HelpIcon className="size-(--vis-icon-action)" /></ButtonBase>}
         </div>
         {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-(--layout-md) py-(--layout-sm) text-justify type-caption text-muted">{about}</p>}
         <div className="overflow-y-auto">

@@ -20,7 +20,7 @@ export function LiveVoiceDock({ voice, onOpen }: { voice: LiveVoiceOwner; onOpen
       aria-label="Hands-free voice in another session"
       className="flex shrink-0 items-center gap-(--layout-gap) border-b border-field-edge px-(--layout-md) py-(--layout-compact) face-app type-detail"
     >
-      <MicIcon className="size-3.5 shrink-0" />
+      <MicIcon className="size-(--vis-icon-row) shrink-0" />
       <p role="status" className="min-w-0 flex-1 truncate">
         {TITLES[status.state]} <span className="text-muted">· {voice.title}</span>
       </p>
@@ -35,7 +35,7 @@ export function LiveVoiceDock({ voice, onOpen }: { voice: LiveVoiceOwner; onOpen
         aria-label="End voice mode"
         onClick={() => void voice.session.stop()}
       >
-        <CloseIcon className="size-3" />
+        <CloseIcon className="size-(--vis-icon-mark)" />
         End
       </Button>
     </section>

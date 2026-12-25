@@ -193,7 +193,7 @@ function RecordingActions({ recording, options }: { recording: ReturnType<typeof
       )}
       {capture && (
         <Button type="button" className="inline-flex items-center justify-center gap-(--layout-gap) whitespace-nowrap" onClick={capture.stop}>
-          <StopIcon className="size-3.5" /> Stop recording
+          <StopIcon className="size-(--vis-icon-row)" /> Stop recording
         </Button>
       )}
       {preview && (

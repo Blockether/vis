@@ -62,7 +62,7 @@ function SharingControls({ access }: { access: Access }) {
         <HeaderTitle name={<bdi>{project}</bdi>} mark={<FolderIcon open={step !== 'closed'} />} />
         <DropdownMenu
           label={`Actions for ${project}`}
-          variant="band" align="end" icon={<DotsIcon className="size-3.5" />}
+          variant="band" align="end" icon={<DotsIcon className="size-(--vis-icon-action)" />}
           disabled={busy || step === 'confirm' || step === 'review'}
           items={[{ id: 'sharing', label: step === 'shared' ? `Stop sharing with ${person}` : 'Manage sharing', icon: <ShareIcon /> }]}
           onSelect={() => {

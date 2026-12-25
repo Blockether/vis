@@ -84,7 +84,7 @@ export function SessionExportMenu({
           key={format.id}
           title={format.title}
           hint={format.hint}
-          icon={<DownloadIcon className="size-3.5" />}
+          icon={<DownloadIcon className="size-(--vis-icon-row)" />}
           onSelect={() => onPick(format.id)}
         />
       ))}
@@ -107,7 +107,7 @@ export function ExportChoices({ made, asked, drop, close, onKeep, onPick }: {
           key={way}
           title={way}
           hint={WAY_HINTS[way]}
-          icon={way === 'Share' ? <ShareIcon className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
+          icon={way === 'Share' ? <ShareIcon className="size-(--vis-icon-row)" /> : <DownloadIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             drop();
             onKeep(made, way);

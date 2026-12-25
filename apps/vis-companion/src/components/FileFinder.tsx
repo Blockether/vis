@@ -25,7 +25,7 @@ function GitBadge({ status }: { status?: string }) {
   return (
     <span role="img" aria-label={label} title={label}
       className={`ml-auto flex w-4 shrink-0 justify-center face-app type-caption emphasis-heading ${color}`}>
-      {mark || <CircleSlashIcon className="size-3.5" />}
+      {mark || <CircleSlashIcon className="size-(--vis-icon-row)" />}
     </span>
   );
 }
@@ -214,7 +214,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           onOpen(file.name);
           if (query) search('');
         }}>
-        <FileTypeIcon path={file.name} className="size-4 shrink-0 text-dialog-hint" />
+        <FileTypeIcon path={file.name} className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
         <span className="truncate">{name}</span>
         {query && <span className="min-w-0 flex-1 truncate type-caption text-dialog-hint">{file.name.slice(0, file.name.lastIndexOf('/') + 1)}</span>}
         <GitBadge status={file.status} />
@@ -236,7 +236,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
                   setExpanded(next);
                 }}>
                 <span className="rail-icon">
-                  <ChevronIcon open={open} className="size-3 text-dialog-hint" />
+                  <ChevronIcon open={open} className="size-(--vis-icon-mark) text-dialog-hint" />
                 </span>
                 <FolderIcon open={open} />
                 <span className="truncate">{name}</span>

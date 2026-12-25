@@ -132,7 +132,7 @@ function ItemPicture({ picture, isLoose = false }: { picture: LiveCanvasPicture;
       <span
         className={`flex items-center gap-(--layout-compact) ${edge} border-[var(--cv-edge)] px-(--layout-md) py-(--layout-sm) text-left type-media-caption ${HINT}`}
       >
-        <ImageIcon className="size-3.5 shrink-0" />
+        <ImageIcon className="size-(--vis-icon-row) shrink-0" />
         <span className="min-w-0 truncate">{picture.alt}</span>
         <span className="ml-auto shrink-0 face-app figures-table">{pictureFacts(picture)}</span>
       </span>
@@ -215,7 +215,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       >
         {media.alt}
       </span>
-      {!isVideo && <SpeakerIcon className={`size-3.5 shrink-0 ${HINT}`} />}
+      {!isVideo && <SpeakerIcon className={`size-(--vis-icon-row) shrink-0 ${HINT}`} />}
     </Button>
   );
 }
@@ -287,7 +287,7 @@ function TalkMark({
         style={corner}
         onClick={onOpen}
       >
-        <PlusIcon className="size-3" />
+        <PlusIcon className="size-(--vis-icon-action)" />
       </Button>
     );
   }
@@ -305,11 +305,11 @@ function TalkMark({
       onClick={onOpen}
     >
       {state === 'resolved' ? (
-        <CheckIcon className="size-3" />
+        <CheckIcon className="size-(--vis-icon-mark)" />
       ) : state === 'draft' ? (
-        <PencilIcon className="size-3" />
+        <PencilIcon className="size-(--vis-icon-mark)" />
       ) : (
-        <AppIcon name="chat" className="size-3" />
+        <AppIcon name="chat" className="size-(--vis-icon-mark)" />
       )}
       {count}
     </Button>
@@ -381,7 +381,7 @@ function Heading({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-(--layout-compact)">
-      {card.icon && <AppIcon name={card.icon} className={`size-3.5 shrink-0 ${INK}`} />}
+      {card.icon && <AppIcon name={card.icon} className={`size-(--vis-icon-row) shrink-0 ${INK}`} />}
       {card.tone && mark(card.tone)}
       <span className={`min-w-0 truncate emphasis-heading ${titleClass}`}>{card.title}</span>
       {card.meta && <ItemMeta meta={card.meta} className="ml-auto max-w-[45%] pl-(--layout-sm)" />}
@@ -472,7 +472,7 @@ function TextFace({ card }: { card: LiveCanvasCard }) {
   return (
     <span className={`block ${MOVES}`}>
       <span className="flex min-w-0 items-center gap-(--layout-gap)">
-        {card.icon && <AppIcon name={card.icon} className={`size-4 shrink-0 ${INK}`} />}
+        {card.icon && <AppIcon name={card.icon} className={`size-(--vis-icon-row) shrink-0 ${INK}`} />}
         <span
           className={`min-w-0 [overflow-wrap:anywhere] ${HEADING_SIZE[card.size]} ${card.color ? INK : TITLE}`}
         >
@@ -498,7 +498,7 @@ function ShapeFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark 
   return (
     <span className={`relative flex min-w-0 max-w-full flex-col items-center text-center ${MOVES}`}>
       <span className={`flex min-w-0 max-w-full items-center gap-(--layout-compact) ${NEAR}`}>
-        {card.icon && <AppIcon name={card.icon} className={`size-3.5 shrink-0 ${INK}`} />}
+        {card.icon && <AppIcon name={card.icon} className={`size-(--vis-icon-row) shrink-0 ${INK}`} />}
         {card.tone && mark(card.tone)}
         <span className={`min-w-0 emphasis-heading [overflow-wrap:anywhere] ${TITLE_SIZE[card.size]} ${TITLE}`}>
           {card.title}

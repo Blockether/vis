@@ -61,11 +61,11 @@ function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionP
         <>
           <Button variant="ghost" size="icon"
             aria-label="Add to prompt" title="Add to prompt" onClick={prepare} disabled={picking && !picks.length}>
-            <MessageIcon className="size-3.5" />
+            <MessageIcon className="size-(--vis-icon-action)" />
           </Button>
           <Button variant="ghost" size="icon" className="aria-pressed:text-accent-ink"
             aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
-            <SelectIcon className="size-3.5" />
+            <SelectIcon className="size-(--vis-icon-action)" />
           </Button>
           {picks.length > 0 && (
             <span aria-live="polite" title={picks.map(pick => pick.label).join(', ')}
@@ -90,7 +90,7 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
   const reset = (group: number) => (
     <Button variant="ghost" size="icon" aria-label="Reset" title="Reset"
       onClick={() => edit({ group, reset: true })}>
-      <UndoIcon className="size-3.5" />
+      <UndoIcon className="size-(--vis-icon-action)" />
     </Button>
   );
   const move = (offset: number) => edit({ variant: (view.active + offset + count) % count });
@@ -102,7 +102,7 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
         {count > 1 && (
           <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center icon-row">
             <Button variant="ghost" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
-              <ChevronIcon back className="size-3" />
+              <ChevronIcon back className="size-(--vis-icon-action)" />
             </Button>
             <DropdownMenu
               label="Choose variant"
@@ -110,13 +110,13 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
               icon={<>
                 <span className="shrink-0 figures-table text-muted">{view.active + 1} / {count}</span>
                 <span className="truncate" aria-live="polite">{view.variants[view.active]}</span>
-                <ChevronIcon open className="size-3 shrink-0" />
+                <ChevronIcon open className="size-(--vis-icon-mark) shrink-0" />
               </>}
               items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
               onSelect={id => edit({ variant: Number(id) })}
             />
             <Button variant="ghost" size="icon" aria-label="Next variant" onClick={() => move(1)}>
-              <ChevronIcon className="size-3" />
+              <ChevronIcon className="size-(--vis-icon-action)" />
             </Button>
           </nav>
         )}
@@ -125,13 +125,13 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
           {view.groups.length > 0 && (
             <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
               onClick={() => setOpen(!open)} aria-label="Design settings" aria-expanded={open} title="Design settings">
-              <ViewOptionsIcon className="size-3.5" />
+              <ViewOptionsIcon className="size-(--vis-icon-action)" />
             </Button>
           )}
           {expand && (
             <Button variant="ghost" size="icon"
               aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
-              <FullScreenIcon className="size-3.5" />
+              <FullScreenIcon className="size-(--vis-icon-action)" />
             </Button>
           )}
         </div>

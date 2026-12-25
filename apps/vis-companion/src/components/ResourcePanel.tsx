@@ -109,7 +109,7 @@ function ProcessRow({ name, title, pid, tty, depth = 1, cpu_percent, rss_bytes }
   return (
     <div className={`${columns} min-h-7 text-muted`}>
       <span title={title ?? name} className={`flex min-w-0 items-center gap-(--layout-compact) text-left ${({ 1: 'pl-(--layout-lg)', 2: 'pl-(--layout-action)', 3: 'pl-(--layout-touch)' } as const)[depth]}`}>
-        {tty && <AppIcon name="terminal" className="size-3 shrink-0" />}
+        {tty && <AppIcon name="terminal" className="size-(--vis-icon-mark) shrink-0" />}
         <span className="truncate text-fg">{name}</span>
         {pid !== null && <span className="ml-auto shrink-0 pl-(--layout-sm) type-caption">{pid}</span>}
       </span>
@@ -161,7 +161,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-(--layout-xs)">
       <ButtonBase type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}
         className={`${columns} app-focus-ring min-h-7 w-full emphasis-label hover:bg-hover`}>
-        <span className="flex items-center gap-(--layout-xs)"><ChevronIcon open={isOpen} className="size-3 text-muted" />Vis</span>
+        <span className="flex items-center gap-(--layout-xs)"><ChevronIcon open={isOpen} className="size-(--vis-icon-mark) text-muted" />Vis</span>
         <span>{cpu(total(all, 'cpu_percent'))}</span><span>{memory(total(all, 'rss_bytes'))}</span>
       </ButtonBase>
       {isOpen && <>
@@ -169,7 +169,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
         <ButtonBase type="button" aria-expanded={isSessionsOpen} onClick={() => setSessionsOpen(!isSessionsOpen)}
           className={`${columns} app-focus-ring min-h-7 w-full hover:bg-hover`}>
           <span className="flex min-w-0 items-center gap-(--layout-xs) pl-(--layout-lg) text-left">
-            <ChevronIcon open={isSessionsOpen} className="size-3 shrink-0 text-muted" />Sessions
+            <ChevronIcon open={isSessionsOpen} className="size-(--vis-icon-mark) shrink-0 text-muted" />Sessions
           </span>
           <span>{cpu(total(work, 'cpu_percent'))}</span><span>{memory(total(work, 'rss_bytes'))}</span>
         </ButtonBase>
@@ -187,7 +187,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
                   setClosed(next);
                 }}>
                 <span className="flex min-w-0 items-center gap-(--layout-xs) pl-(--layout-action) text-left">
-                  <ChevronIcon open={!closed.has(sid)} className="size-3 shrink-0 text-muted" />
+                  <ChevronIcon open={!closed.has(sid)} className="size-(--vis-icon-mark) shrink-0 text-muted" />
                   {title ? <span className="truncate">{title}</span>
                     : <span className="truncate"><span className="text-muted">Session</span> {sid.slice(0, 8)}</span>}
                 </span>
@@ -266,7 +266,7 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
     <ButtonBase type="button" aria-label="Memory and CPU utilization" title="Memory and CPU utilization" aria-haspopup="dialog" aria-expanded={open}
       className="app-focus-ring ml-auto flex h-full shrink-0 items-center text-dialog-hint transition-colors hover:text-white aria-expanded:text-white"
       onClick={() => { setSnapshot(undefined); setFailed(false); setOpen(true); }}>
-      <AppIcon name="activity" className="size-4" />
+      <AppIcon name="activity" className="size-(--vis-icon-action)" />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Memory and CPU utilization" size="browse"
@@ -274,7 +274,7 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
         <div className="flex min-h-10 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter)">
           <span className="emphasis-label">Memory and CPU utilization</span>
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
-            className="app-focus-ring ml-auto grid size-8 place-items-center text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
+            className="app-focus-ring ml-auto grid size-8 place-items-center text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-(--vis-icon-action)" /></ButtonBase>
         </div>
         {failed && <p role="alert" className="px-(--layout-gutter) py-(--layout-sm) text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
         {snapshot ? <ProcessList client={client} snapshot={shareOfCores(snapshot)} /> : !failed && <p className="p-(--layout-md) text-muted">Loading resources…</p>}

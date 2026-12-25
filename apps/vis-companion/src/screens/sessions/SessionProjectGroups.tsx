@@ -115,7 +115,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
         />
         <span className="pointer-events-none face-app type-navigation-section emphasis-label text-dialog-hint">Pinned</span>
         <span className={`pointer-events-none ml-(--layout-sm) ${LIST_MARK} ${HOVER_MARK}`}>
-          <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
+          <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
         </span>
         <span className="pointer-events-none ml-auto min-w-3.5 text-center face-app type-badge text-dialog-hint">{rows.length}</span>
       </div>
@@ -507,7 +507,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
           }}
         >
           Spaces
-          <ChevronIcon open={open} className="size-3.5" />
+          <ChevronIcon open={open} className="size-(--vis-icon-row)" />
         </Button>
         <HeaderActions align="center">
           <Button
@@ -519,7 +519,7 @@ export const MachineSpaces = memo(function MachineSpaces({ projects, ...props }:
             aria-expanded={menu?.step.kind === 'root'}
             onClick={(event) => openMenu(event.currentTarget, { kind: 'root' })}
           >
-            <DotsIcon className="size-3.5" />
+            <DotsIcon className="size-(--vis-icon-action)" />
           </Button>
         </HeaderActions>
       </div>

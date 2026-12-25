@@ -293,7 +293,7 @@ function MemoryHeading({
       >
         {open ? (
           <span className="inline-flex items-center gap-(--layout-gap)">
-            <MinusIcon className="size-4" />
+            <MinusIcon className="size-(--vis-icon-row)" />
             <span>Minimize</span>
           </span>
         ) : (

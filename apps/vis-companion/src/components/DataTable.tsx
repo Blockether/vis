@@ -106,7 +106,7 @@ function TableHead({ header, aligns, sort, toggleSort, toggleAll, hasSelection }
               <span className="truncate">{cellLabel || ' '}</span>
               <SortIcon
                 dir={sort?.index === index ? sort.dir : undefined}
-                className={sort?.index === index ? 'size-3' : 'size-3 opacity-50'}
+                className={sort?.index === index ? 'size-(--vis-icon-mark)' : 'size-(--vis-icon-mark) opacity-50'}
               />
             </Button>
           </th>
@@ -403,7 +403,7 @@ export const DataTable = memo(function DataTable({
                         aria-label={`Select row ${range.first + offset}`}
                         onClick={() => toggleRow(row.key)}
                       >
-                        {picked ? <CheckIcon className="size-3" /> : range.first + offset}
+                        {picked ? <CheckIcon className="size-(--vis-icon-action)" /> : range.first + offset}
                       </Button>
                     </td>
                     {header.map((_, index) => {

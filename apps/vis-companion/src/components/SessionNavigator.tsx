@@ -73,7 +73,7 @@ export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<H
         } ${isArmed ? 'bg-accent-surface text-accent-ink' : 'bg-level-project text-dialog-hint'}`}
       >
         <SearchIcon
-          className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
+          className={`size-(--vis-icon-row) shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
             isArmed ? 'scale-125' : 'scale-100'
           }`}
         />
@@ -95,7 +95,7 @@ const LIST_TRAIL = 'flex shrink-0 items-stretch gap-(--layout-gap) self-stretch 
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
 
 /** Machine and project headers align their identity and disclosure marks. */
-export const LIST_MARK = 'grid size-(--layout-icon) shrink-0 place-items-center';
+export const LIST_MARK = 'grid size-(--vis-icon-row) shrink-0 place-items-center';
 
 /** A mark a pointer sees only while it is over its header (`group/header`), or focused in it. */
 export const HOVER_MARK =
@@ -379,7 +379,7 @@ export function ProjectCrumb({
         />
       )}
       <span role={hasNews ? 'img' : undefined} aria-label={hasNews ? 'New' : undefined} aria-hidden={!hasNews}
-        className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
+        className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-(--vis-icon-row)`}>
         <FolderIcon open={disclosure?.isOpen ?? false} hasNews={hasNews} />
       </span>
       <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-detail emphasis-heading text-white" title={name}>
@@ -426,7 +426,7 @@ export function Pager({
       onClick={() => onPage(target)}
       disabled={disabled || target < 1 || target > pageCount}
     >
-      <ChevronIcon back={isBack} className="mx-auto size-3.5" />
+      <ChevronIcon back={isBack} className="mx-auto size-(--vis-icon-action)" />
     </Button>
   );
   return (
@@ -779,7 +779,7 @@ export function NewSessionButton({
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      {isBusy ? <LoadingIcon className="size-4" /> : <PlusIcon className="size-4" />}
+      {isBusy ? <LoadingIcon className="size-(--vis-icon-action)" /> : <PlusIcon className="size-(--vis-icon-action)" />}
     </Button>
   );
 }
@@ -811,7 +811,7 @@ export function MachineProjectsButton({
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      <FolderPlusIcon className="size-3.5" />
+      <FolderPlusIcon className="size-(--vis-icon-action)" />
     </Button>
   );
 }
@@ -844,7 +844,7 @@ export function NewSessionRow({
       className="flex min-h-11 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
-        {isBusy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
+        {isBusy ? <LoadingIcon className="size-(--vis-icon-row)" /> : <NewSessionIcon className="size-(--vis-icon-row)" />}
       </span>
       New session
     </Button>
@@ -884,10 +884,10 @@ export function ProjectsHeader({
           variant="band"
           align="start"
           className="gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
-          icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-3" /></span>}
+          icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-(--vis-icon-mark)!" /></span>}
           items={[
-            { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-3.5" /> },
-            { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-3.5" /> },
+            { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-(--vis-icon-row)" /> },
+            { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-(--vis-icon-row)" /> },
           ]}
           onSelect={(id) => onFoldAll(id === 'expand')}
         />

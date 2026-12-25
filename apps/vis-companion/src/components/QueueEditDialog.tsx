@@ -248,7 +248,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
           {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
           <div className="flex-1" />
           <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}
-            disabled={!paste && blocked} onClick={apply}><SendIcon className="size-4" /></Button>
+            disabled={!paste && blocked} onClick={apply}><SendIcon className="size-(--vis-icon-action)" /></Button>
         </footer>
       </dialog>
     </Dialog>

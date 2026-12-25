@@ -169,7 +169,7 @@ export function MemberHome({ call }: { call: Call }) {
                 <Button variant="plain" aria-pressed={open?.project === id && open.session === row.id}
                   className="flex min-h-11 w-full items-center gap-(--layout-gap) text-left mouse:min-h-8 mouse:hover:bg-hover"
                   onClick={() => setOpen({ project: id, session: row.id })}>
-                  <MessageIcon className="size-4 shrink-0" />
+                  <MessageIcon className="size-(--vis-icon-row) shrink-0" />
                   <bdi className="truncate">{sessionTitle(row.title)}</bdi>
                 </Button>
               </li>

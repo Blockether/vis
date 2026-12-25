@@ -80,7 +80,7 @@ export function ModelsField({
     const Icon = toggle.id === 'subagent_models' ? SubagentsIcon : AgentIcon;
     return (
       <div>
-        <SettingsDisclosure icon={<Icon className="size-4" />} label={toggle.label}
+        <SettingsDisclosure icon={<Icon className="size-(--vis-icon-row)" />} label={toggle.label}
           value={value.mode === 'custom' ? summary ?? 'Custom' : `Recommended · ${summary}`}
           isOpen={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)} />
         <CollapsibleContent id={body} open={expanded} className="settings-expanded pl-(--layout-indent)">{content}</CollapsibleContent>
@@ -94,7 +94,7 @@ export function ModelsField({
           {toggle.label}<SettingTag />
         </Text>
         <Text variant="setting-value">{summary}</Text>
-        <ChevronIcon open={expanded} className="size-3.5 shrink-0 text-dialog-hint" />
+        <ChevronIcon open={expanded} className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
       </Item>
       <CollapsibleContent id={body} open={expanded} className="settings-expanded">
         {content}

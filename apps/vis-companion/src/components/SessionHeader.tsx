@@ -384,7 +384,7 @@ export function SessionHeader({
           className="shrink-0"
           onClick={openMenu}
         >
-          <DropdownChevronIcon className="size-(--vis-icon-row)" />
+          <DropdownChevronIcon className="size-(--vis-icon-row)!" />
         </Button>
         </div>
         {model.route && (
@@ -393,7 +393,7 @@ export function SessionHeader({
           </div>
         )}
       </div>
-      <div className="edge-end flex min-w-0 shrink items-center gap-(--layout-action-gap) self-center pl-(--layout-xs)">
+      <div className="edge-end flex min-w-0 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs)">
         {model.goal && <GoalMark key={model.goal.id} goal={model.goal} isPast={model.isGoalPast} commands={commands} />}
         {panel && (
           <Button size="icon" variant="ghost"

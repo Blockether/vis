@@ -446,7 +446,7 @@ function useSettingsDialog({
         }}
         className="rail-list-row session-row-height w-full min-w-0 text-left type-navigation-detail emphasis-label text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:text-foreground"
       >
-        <Icon className="size-(--layout-icon) shrink-0" />
+        <Icon className="size-(--vis-icon-row) shrink-0" />
         <span className="truncate">{label}</span>
       </Button>
     );
@@ -493,9 +493,9 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}
               className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-heading text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
-              <AddressIcon className="size-(--layout-icon) shrink-0" />
+              <AddressIcon className="size-(--vis-icon-row) shrink-0" />
               <span className="min-w-0 truncate">{label}</span>
-              <ChevronIcon open={open} className="size-3.5 shrink-0" />
+              <ChevronIcon open={open} className="size-(--vis-icon-row) shrink-0" />
             </Button>
           )}
           {unavailable && (
@@ -512,7 +512,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
                 canExpand ? 'max-w-[40%] gap-(--layout-xs)' : 'flex-1')}>
               {!canExpand && <span className="truncate">{label}</span>}
               {problem && <Text variant="meta" className="truncate">{problem}</Text>}
-              <RefreshIcon isBusy={checking} className="size-(--layout-icon) shrink-0" />
+              <RefreshIcon isBusy={checking} className="size-(--vis-icon-row) shrink-0" />
             </Button>
           )}
         </div>
@@ -558,7 +558,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
           clearSearchText();
         }}
       >
-        {isAdding ? <MinusIcon className="size-(--layout-icon) shrink-0" /> : <PlusIcon className="size-(--layout-icon) shrink-0" />}
+        {isAdding ? <MinusIcon className="size-(--vis-icon-row) shrink-0" /> : <PlusIcon className="size-(--vis-icon-row) shrink-0" />}
         {isAdding ? 'Cancel adding a machine' : 'Add machine'}
       </Button>
       {isAdding && (
@@ -747,7 +747,7 @@ function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogM
     <span className="flex min-w-0 items-center gap-(--layout-gap)">
       {showPage && !needle && (
         <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
-          <ChevronIcon back className="mx-(--layout-pixel) size-3.5" />
+          <ChevronIcon back className="mx-(--layout-pixel) size-(--vis-icon-action)" />
         </Button>
       )}
       <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">

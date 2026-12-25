@@ -387,9 +387,9 @@ function sessionNavigation(
     <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    isScreenUp && <div className="edge-start flex shrink-0 items-center gap-(--layout-action-gap)">{sidebarToggle}{arrows}</div>
+    isScreenUp && <div className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap)">{sidebarToggle}{arrows}</div>
   ) : (
-    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-action-gap) window-top:pl-(--layout-sheet)">
+    <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap) window-top:pl-(--layout-sheet)">
       {canSplit ? (
         sidebarToggle
       ) : (
@@ -428,7 +428,7 @@ function sessionNavigation(
           disabled={!sessionsMounted}
           onClick={openSearch}
         >
-          <SearchIcon className="size-(--vis-icon-row)" />
+          <SearchIcon className="size-(--vis-icon-action)" />
         </Button>
       </div>
     </div>

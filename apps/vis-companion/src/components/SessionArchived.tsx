@@ -15,7 +15,7 @@ export function SessionArchivedBar({ archivedAt, isUnarchiving, error, onUnarchi
   const at = archivedAt == null ? null : new Date(archivedAt);
   return (
     <div className="flex items-center gap-(--layout-control) border-t border-edge bg-panel-2 px-(--layout-lg) py-(--layout-md) face-app type-copy text-dialog-foreground">
-      <ArchiveIcon aria-hidden className="size-4 shrink-0 text-accent-ink" />
+      <ArchiveIcon aria-hidden className="size-(--vis-icon-row) shrink-0 text-accent-ink" />
       <div className="min-w-0 flex-1">
         <div role="status" aria-label="Archived" className="type-detail text-dialog-hint">
           {at && (
@@ -31,7 +31,7 @@ export function SessionArchivedBar({ archivedAt, isUnarchiving, error, onUnarchi
         disabled={isUnarchiving}
         onClick={onUnarchive}
       >
-        <ArchiveRestoreIcon aria-hidden className="size-4" />
+        <ArchiveRestoreIcon aria-hidden className="size-(--vis-icon-row)" />
         {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
       </Button>
     </div>

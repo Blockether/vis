@@ -18,7 +18,7 @@ const TONE_MARK: Record<LiveTone, typeof CircleDotIcon> = {
   error: CircleXIcon,
 };
 
-export function ToneMark({ tone, className = 'size-3' }: { tone: LiveTone; className?: string }) {
+export function ToneMark({ tone, className = 'size-(--vis-icon-mark)' }: { tone: LiveTone; className?: string }) {
   const Drawn = TONE_MARK[tone];
   return <Drawn className={`${className} shrink-0 ${MARK_INK[tone]}`} />;
 }
@@ -31,7 +31,7 @@ export function ToneMark({ tone, className = 'size-3' }: { tone: LiveTone; class
  */
 export function LineMark({
   tone,
-  className = 'size-3',
+  className = 'size-(--vis-icon-mark)',
   boxClassName = '',
 }: {
   tone: LiveTone;

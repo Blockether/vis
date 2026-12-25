@@ -459,7 +459,7 @@ function Thumb({
               className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
             <span className="absolute right-1 bottom-1 grid place-items-center bg-dialog-title p-(--layout-hairline) text-dialog-title-foreground">
-              <PlayIcon className="size-3" />
+              <PlayIcon className="size-(--vis-icon-mark)" />
             </span>
           </>
         ) : (
@@ -525,7 +525,7 @@ function Tile({
         aria-haspopup="menu"
         onClick={() => onVersions(artifact)}
       >
-        <DotsIcon className="size-3" />
+        <DotsIcon className="size-(--vis-icon-action)" />
       </Button>
     </span>
   );

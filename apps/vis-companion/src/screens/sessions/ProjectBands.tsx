@@ -203,7 +203,7 @@ function SetHeader({
               aria-expanded={action.expanded}
               onClick={(event) => action.open(event.currentTarget)}
             >
-              <DotsIcon className="size-3.5" />
+              <DotsIcon className="size-(--vis-icon-action)" />
             </Button>
           )}
           {selection && <SelectAll name={label} selection={selection} />}
@@ -446,7 +446,7 @@ function SpaceBand({
             <span className="flex min-w-0 flex-1 items-center">
               <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
               <span aria-hidden className={cn(LIST_MARK, isOpen && HOVER_MARK)}>
-                <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
+                <ChevronIcon open={isOpen} className="size-(--vis-icon-row) text-dialog-hint" />
               </span>
               {selection && <SelectedCount count={selection.count} />}
             </span>
@@ -479,7 +479,7 @@ function SpaceBand({
           aria-haspopup="dialog"
           onClick={(event) => onActions(event.currentTarget)}
         >
-          <DotsIcon className="size-3.5" />
+          <DotsIcon className="size-(--vis-icon-action)" />
         </Button>
         {/* Select all stands in the column of the row checkboxes, after the menu. */}
         {selection && <SelectAll name={name} selection={selection} />}
@@ -507,7 +507,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
     >
       {isRenamingProject && projectActions ? (
         <span className="flex min-w-0 flex-1 items-center pl-(--layout-gutter) pr-(--layout-xs)">
-          <span aria-hidden className={`mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
+          <span aria-hidden className={`mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-(--vis-icon-row)`}>
             <FolderIcon open={isShowing} />
           </span>
           <NameField
@@ -541,8 +541,8 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           onClick={() => void onNewSession(conn, root)}
         >
           {creating?.at === creationKey(base, root)
-            ? <LoadingIcon className="size-3.5" />
-            : <NewSessionIcon className="size-3.5" />}
+            ? <LoadingIcon className="size-(--vis-icon-action)" />
+            : <NewSessionIcon className="size-(--vis-icon-action)" />}
         </Button>
         <Button
           size="icon"
@@ -553,7 +553,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           aria-expanded={menu?.step.kind === 'project' || fromProjectMenu(menu?.step)}
           onClick={(event) => openMenu(event.currentTarget, { kind: 'project' })}
         >
-          <DotsIcon className="size-3.5" />
+          <DotsIcon className="size-(--vis-icon-action)" />
         </Button>
       </span>
     </SectionHeader>
@@ -619,7 +619,7 @@ export function ProjectBands({ view }: { view: ProjectView }) {
                 <Button size="icon" variant="ghost" aria-label={`New session in ${band.name}`}
                   disabled={busy} aria-busy={busy || undefined} aria-haspopup="dialog"
                   onClick={(event) => openMenu(event.currentTarget, { kind: 'pick-project', id: band.id, to: 'create' })}>
-                  {busy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
+                  {busy ? <LoadingIcon className="size-(--vis-icon-action)" /> : <NewSessionIcon className="size-(--vis-icon-action)" />}
                 </Button>
               )}
               isRenaming={renamingSpaceId === band.id}

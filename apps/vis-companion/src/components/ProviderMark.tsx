@@ -64,7 +64,7 @@ const logos = new Map([
 const monochrome = new Set([openai, copilot, zai, ollama, lmstudio, opencode, moonshot, kimi, xai, xiaomimimo, groq, vercel]);
 
 /** The provider's logo, or its first letter. */
-export function ProviderMark({ provider, className = 'size-4' }: { provider: Pick<RouterProvider, 'id' | 'label'>; className?: string }) {
+export function ProviderMark({ provider, className = 'size-(--vis-icon-row)' }: { provider: Pick<RouterProvider, 'id' | 'label'>; className?: string }) {
   const logo = logos.get(provider.id);
   const size = `${className} shrink-0`;
   if (!logo) return <span aria-hidden="true" className={`${size} grid place-items-center`}>{provider.label.slice(0, 1)}</span>;

@@ -19,6 +19,6 @@ export const MENU_WIDTH = PANEL_SIZES.menu.width;
 /** Session and project context menus share the same spacing. */
 export const COMPACT_MENU = {
   width: 216,
-  item: '[&_svg]:size-3',
+  item: '[&_svg]:size-(--vis-icon-row)',
   separator: 'mx-(--layout-sm) border-edge',
 } as const;

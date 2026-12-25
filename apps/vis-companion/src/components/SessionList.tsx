@@ -367,10 +367,10 @@ function SessionStatusMark({ status, inProject, renameBusy }: {
           ? "Unsent message waiting in this session's composer"
           : inputDescription ?? status
       }
-      className={`grid shrink-0 place-items-center ${inProject ? 'size-3.5' : 'size-1.5'} ${sessionStatusTone(status)}`}
+      className={`grid shrink-0 place-items-center ${inProject ? 'size-(--vis-icon-row)' : 'size-1.5'} ${sessionStatusTone(status)}`}
     >
       {inProject && status === 'LIVE' ? (
-        <LoadingIcon className="size-3.5 text-dialog-hint" />
+        <LoadingIcon className="size-(--vis-icon-row) text-dialog-hint" />
       ) : (
         <SessionStatusDot status={status} />
       )}
@@ -410,12 +410,12 @@ function SessionRowContent({
         <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-(--layout-gap) justify-self-end">
           <span
             data-session-favorite-slot
-            className="grid size-3.5 shrink-0 place-items-center"
+            className="grid size-(--vis-icon-row) shrink-0 place-items-center"
             aria-hidden={!isStarred}
           >
             {isStarred && (
               <>
-                <PinIcon filled className="size-3" />
+                <PinIcon filled className="size-(--vis-icon-mark)" />
                 <span className="sr-only">Pinned</span>
               </>
             )}
@@ -1072,7 +1072,7 @@ function filingActions({ commands, space, isPutAway, toggleArchive, session, con
           key: 'archive',
           menuGroup: 3,
           label: isPutAway ? 'Unarchive' : 'Archive',
-          icon: <ArchiveIcon className="size-4" />,
+          icon: <ArchiveIcon className="size-(--vis-icon-row)" />,
           onSelect: toggleArchive,
         },
       ]
@@ -1082,14 +1082,14 @@ function filingActions({ commands, space, isPutAway, toggleArchive, session, con
     key: 'spaces',
     menuGroup: 1,
     label: 'Spaces…',
-    icon: <FolderPlusIcon className="size-4" />,
+    icon: <FolderPlusIcon className="size-(--vis-icon-row)" />,
     onSelect: (anchor, onBack) => commands.chooseSpaces?.(session, conn, anchor, onBack),
   });
   if (space && commands.leaveSpace) filing.push({
     key: 'leave-space',
     menuGroup: 1,
     label: 'Remove from Space',
-    icon: <ProjectsIcon className="size-4" />,
+    icon: <ProjectsIcon className="size-(--vis-icon-row)" />,
     onSelect: () => commands.leaveSpace?.(session, conn, space.id),
   });
   // WHAT THIS ROW STANDS, measured as the question is asked. The two answers carry
@@ -1397,7 +1397,7 @@ function useRowActions({
       {
         key: 'favorite',
         label: isStarred ? 'Unpin' : 'Pin',
-        icon: <PinIcon filled={isStarred} className="size-4" />,
+        icon: <PinIcon filled={isStarred} className="size-(--vis-icon-row)" />,
         // The favorite keeps its accent fill; the caption uses readable ink.
         tone: 'accent',
         onSelect: toggleFavorite,
@@ -1405,7 +1405,7 @@ function useRowActions({
       {
         key: 'rename',
         label: 'Rename',
-        icon: <PencilIcon className="size-4" />,
+        icon: <PencilIcon className="size-(--vis-icon-row)" />,
         onSelect: beginRename,
       },
       ...(commands.fork
@@ -1414,7 +1414,7 @@ function useRowActions({
               key: 'fork',
               menuGroup: 2,
               label: forkBusy ? 'Forking...' : 'Fork',
-              icon: <ForkIcon className="size-4" />,
+              icon: <ForkIcon className="size-(--vis-icon-row)" />,
               onSelect: () => void forkSession(),
             },
           ]
@@ -1425,7 +1425,7 @@ function useRowActions({
             {
               key: 'export',
               label: 'Export',
-              icon: <DownloadIcon className="size-4" />,
+              icon: <DownloadIcon className="size-(--vis-icon-row)" />,
               onSelect: (anchor: HTMLElement, onBack?: () => void) => commands.exportSession?.(session, conn, anchor, onBack),
             },
           ]
@@ -1434,7 +1434,7 @@ function useRowActions({
         key: 'copy-id',
         label: 'Copy ID',
         name: 'Copy session id',
-        icon: <CopyIcon className="size-4" />,
+        icon: <CopyIcon className="size-(--vis-icon-row)" />,
         onSelect: () => void copySessionId(),
       },
       ...filing,
@@ -1443,7 +1443,7 @@ function useRowActions({
         key: 'delete',
         menuGroup: 3,
         label: 'Delete',
-        icon: <TrashIcon className="size-4" />,
+        icon: <TrashIcon className="size-(--vis-icon-row)" />,
         tone: 'danger',
         onSelect: requestDelete,
       },

@@ -153,7 +153,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         >
           {item.icon}
           <span className="min-w-0 flex-1 break-words">{item.label}</span>
-          {item.children && <ChevronIcon className="size-3 shrink-0" />}
+          {item.children && <ChevronIcon className="size-(--vis-icon-mark) shrink-0" />}
         </DropdownMenuItem>
       ))}
     </DropdownMenuContent>
@@ -293,7 +293,7 @@ function DropdownMenuWithItems({
           setOpen(true);
         }}
       >
-        {icon ?? <><span className="truncate">{label}</span><ChevronIcon open className="size-3 shrink-0 opacity-70" /></>}
+        {icon ?? <><span className="truncate">{label}</span><ChevronIcon open className="size-(--vis-icon-mark) shrink-0 opacity-70" /></>}
       </Button>
       {isOpen && createPortal(
         <div
@@ -391,7 +391,7 @@ function DropdownMenuItemText({ title, meta, note, hint, badge, icon, isNavigati
         </span>
       )}
       {isNavigation && (
-        <ChevronIcon className="size-3 shrink-0 text-dialog-hint mouse:group-hover/menu-item:text-accent-ink" />
+        <ChevronIcon className="size-(--vis-icon-mark) shrink-0 text-dialog-hint mouse:group-hover/menu-item:text-accent-ink" />
       )}
     </>
   );
@@ -459,7 +459,7 @@ export function DropdownMenuBack({ onSelect, disabled, menuItem }: {
         tabIndex={menuItem ? -1 : undefined}
         variant="back"
         title="Back"
-        icon={<ChevronIcon back className="size-3" />}
+        icon={<ChevronIcon back className="size-(--vis-icon-mark)" />}
         disabled={disabled}
         onSelect={onSelect}
       />

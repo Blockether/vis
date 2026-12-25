@@ -63,8 +63,8 @@ function Removal({ access, shown, collapsible }: { access: Access; shown: Access
       if (step === 'confirm') setStep('ready');
       setExpanded(!open);
     }} className="rail-list-row session-row-height w-full text-left type-navigation-detail emphasis-label">
-      <ChevronIcon open={open} className="size-(--layout-icon)" />
-      <AppIcon name="users" className="size-(--layout-icon)" />
+      <ChevronIcon open={open} className="size-(--vis-icon-row)" />
+      <AppIcon name="users" className="size-(--vis-icon-row)" />
       People
     </Button>}
     {open && <section aria-label="Gateway members" aria-busy={busy} className="flex flex-col gap-(--layout-gap) [overflow-wrap:anywhere]">

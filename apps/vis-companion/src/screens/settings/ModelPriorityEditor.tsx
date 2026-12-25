@@ -55,22 +55,22 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
                 </span>
                 <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} up`}
                   disabled={index === 0} onClick={() => move(index, -1)}>
-                  <MoveUpIcon className="size-4" />
+                  <MoveUpIcon className="size-(--vis-icon-action)" />
                 </Button>
                 <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} down`}
                   disabled={index === models.length - 1} onClick={() => move(index, 1)}>
-                  <MoveDownIcon className="size-4" />
+                  <MoveDownIcon className="size-(--vis-icon-action)" />
                 </Button>
                 <Button size="icon" variant="remove" aria-label={`Remove ${provider}/${model}`}
                   onClick={() => update(models.filter((_, at) => at !== index))}>
-                  <TrashIcon className="size-4" />
+                  <TrashIcon className="size-(--vis-icon-action)" />
                 </Button>
               </li>
             ))}
           </ol>
           {!models.length && <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-lg)">No models available in this list.</Text>}
           <Item className="gap-(--layout-gap)" onClick={onAdd}>
-            <PlusIcon className="size-4" /> Add model
+            <PlusIcon className="size-(--vis-icon-row)" /> Add model
           </Item>
         </>
       )}

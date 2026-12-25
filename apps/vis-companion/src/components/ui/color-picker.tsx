@@ -174,7 +174,7 @@ function ColourEditor({ color, onColor, onPick }: {
       </div>
       <div className="flex items-center gap-(--layout-md)">
         {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
-          className="mx-(--layout-xs) after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-4" /></Button>}
+          className="mx-(--layout-xs) after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-(--vis-icon-action)" /></Button>}
         <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
           className="min-h-6 flex-1 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
           onPointerDown={() => { draggingHue.current = true; }}

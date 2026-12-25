@@ -20,7 +20,7 @@ export function ErrorFallback({ message, onReload }: { message: string; onReload
           </pre>
         )}
         <Button type="button" className="inline-flex items-center gap-(--layout-sm)" nativeClick onClick={onReload}>
-          <RotateCw aria-hidden className="size-3.5" />
+          <RotateCw aria-hidden className="size-(--vis-icon-row)" />
           Reload {name}
         </Button>
       </div>

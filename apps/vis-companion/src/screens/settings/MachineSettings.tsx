@@ -539,8 +539,8 @@ function SettingLabel({ model }: { model: SettingEditorModel }) {
   return (
     <div className="min-w-0">
       <div className="flex items-center">
-        {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
-        {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
+        {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-(--vis-icon-row) text-dialog-hint" />}
+        {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-(--vis-icon-row) text-dialog-hint" />}
         <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
         <SaveIndicator status={status} label={toggle.label} />
         {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
@@ -1789,14 +1789,14 @@ function serverActions(server: McpServer, model: McpServersModel, idle: boolean,
             key: 'auth',
             label: 'Cancel',
             name: `Cancel signing in to ${server.name}`,
-            icon: <CircleSlashIcon className="size-4" />,
+            icon: <CircleSlashIcon className="size-(--vis-icon-row)" />,
             onSelect: rowActions.cancelAuth,
           }
         : {
             key: 'auth',
             label: server.is_authorized ? 'Re-auth' : 'Sign in',
             name: server.is_authorized ? `Sign in to ${server.name} again` : `Sign in to ${server.name} with OAuth`,
-            icon: <ArrowOutIcon className="size-4" />,
+            icon: <ArrowOutIcon className="size-(--vis-icon-row)" />,
             onSelect: () => {
               if (idle) void rowActions.authorize(server);
             },
@@ -1807,7 +1807,7 @@ function serverActions(server: McpServer, model: McpServersModel, idle: boolean,
       key: 'signout',
       label: 'Sign out',
       name: `Sign out of ${server.name}`,
-      icon: <CircleSlashIcon className="size-4" />,
+      icon: <CircleSlashIcon className="size-(--vis-icon-row)" />,
       onSelect: () => confirmAction(server.name, 'signout'),
     });
   if (!isScoped) actions.push({
@@ -1817,9 +1817,9 @@ function serverActions(server: McpServer, model: McpServersModel, idle: boolean,
       ? `Start ${server.name}`
       : `Kill ${server.name} until it is started again`,
     icon: server.is_killed ? (
-      <PlayIcon className="size-4" />
+      <PlayIcon className="size-(--vis-icon-row)" />
     ) : (
-      <StopIcon className="size-4" />
+      <StopIcon className="size-(--vis-icon-row)" />
     ),
     onSelect: () => {
       if (idle) void rowActions.setRunning(server, server.is_killed);
@@ -1830,7 +1830,7 @@ function serverActions(server: McpServer, model: McpServersModel, idle: boolean,
       key: 'remove',
       label: isScoped ? 'Use inherited' : 'Remove',
       name: isScoped ? `Use inherited definition for ${server.name}` : `Remove ${server.name} from this machine`,
-      icon: <TrashIcon className="size-4" />,
+      icon: <TrashIcon className="size-(--vis-icon-row)" />,
       tone: 'danger',
       onSelect: () => confirmAction(server.name, 'remove'),
     });
@@ -1852,7 +1852,7 @@ function McpServerIdentity({ server, model, expanded, idle }: {
       <span className="flex min-w-0 items-center gap-(--layout-xs)">
         <Text variant="label" ink="inherit" className="truncate">{server.name}</Text>
         <SaveIndicator status={expanded && editorStatus !== 'idle' ? editorStatus : statusName === server.name ? status : 'idle'} label={server.name} />
-        {server.is_managed && <ChevronIcon open={expanded} className="size-3.5 shrink-0" />}
+        {server.is_managed && <ChevronIcon open={expanded} className="size-(--vis-icon-row) shrink-0" />}
       </span>
     </>
   );
@@ -1887,7 +1887,7 @@ function McpServerStatus({ server, model, state, idle, needsSignIn }: {
         <Button variant="plain" aria-label={`Sign in to ${server.name}`} disabled={!idle}
           className={`${statusClass} text-warn transition-colors hover:text-accent-ink focus-visible:underline`}
           onClick={() => void rowActions.authorize(server)}>
-          <AccountKeyIcon className="size-3 shrink-0" />
+          <AccountKeyIcon className="size-(--vis-icon-mark) shrink-0" />
           <span className="@max-[350px]:hidden">Sign in required</span>
           <span className="@min-[350px]:hidden">Sign in</span>
         </Button>
@@ -1895,12 +1895,12 @@ function McpServerStatus({ server, model, state, idle, needsSignIn }: {
         <Button variant="plain" aria-label={`Reconnect ${server.name}`} title={`Reconnect ${server.name}`}
           className={`${statusClass} ${state.tone} hover:text-accent-ink focus-visible:underline`}
           disabled={!idle} onClick={() => void rowActions.setRunning(server, true)}>
-          <StatusIcon className="size-3" />
+          <StatusIcon className="size-(--vis-icon-mark)" />
           <span>{state.word}</span>
         </Button>
       ) : server.enabled && (
         <span className={`${statusClass} ${state.tone}`} title={state.label}>
-          <StatusIcon className="size-3" />
+          <StatusIcon className="size-(--vis-icon-mark)" />
           <span>{state.word}</span>
         </span>
       )}
@@ -2021,7 +2021,7 @@ export function McpServersPanel(props: McpServersPanelProps) {
           <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null || writes.closing}
             className="mt-(--layout-xs) flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
             onClick={() => editing ? submitServer(true, () => openForm(null)) : openForm(null)}>
-            <PlusIcon className="size-4 shrink-0" />
+            <PlusIcon className="size-(--vis-icon-row) shrink-0" />
             Add server
           </Button>
         )}
@@ -2100,9 +2100,9 @@ function mcpServerState(
 
 function TransportIcon({ transport, favicon }: { transport: McpTransport; favicon?: string }) {
   if (transport !== 'stdio' && favicon?.startsWith('data:image/png;base64,')) {
-    return <img alt="" className="size-4 shrink-0" src={favicon} />;
+    return <img alt="" className="size-(--vis-icon-row) shrink-0" src={favicon} />;
   }
-  const size = 'size-4 shrink-0 text-dialog-hint';
+  const size = 'size-(--vis-icon-row) shrink-0 text-dialog-hint';
   return transport === 'stdio' ? <AppIcon name="terminal" className={size} /> : <AddressIcon className={size} />;
 }
 
@@ -2195,7 +2195,7 @@ function IdleTimeout({ defaultOpen, children }: { defaultOpen: boolean; children
   const [open, setOpen] = useState(defaultOpen);
   return (
     <>
-      <SettingsDisclosure icon={<TimerIcon className="size-4" />} label="Idle timeout" value="Per engine"
+      <SettingsDisclosure icon={<TimerIcon className="size-(--vis-icon-row)" />} label="Idle timeout" value="Per engine"
         isOpen={open} onClick={() => setOpen(!open)} />
       {open && <SettingsItemList className="settings-expanded pl-(--layout-indent)">{children}</SettingsItemList>}
     </>

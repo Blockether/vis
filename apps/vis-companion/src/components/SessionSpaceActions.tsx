@@ -90,11 +90,11 @@ export function SessionSpaceActions({ spaces, onClose }: { spaces: SessionSpaces
   const isFiled = sessionSpaces(spaces.session).length > 0;
   return (
     <>
-      <DropdownMenuItem size="sm" title="Spaces…" icon={<NewSpaceIcon className="size-3.5" />}
+      <DropdownMenuItem size="sm" title="Spaces…" icon={<NewSpaceIcon className="size-(--vis-icon-row)" />}
         aria-expanded={isOpen} onSelect={() => setIsOpen(!isOpen)} />
       {isOpen && <SpaceChoices client={spaces.client} session={spaces.session} update={spaces.update} />}
       {isFiled && spaces.show && <DropdownMenuItem size="sm" title="Show in Spaces"
-        icon={<ProjectsIcon className="size-3.5" />} onSelect={() => { onClose(); spaces.show?.(); }} />}
+        icon={<ProjectsIcon className="size-(--vis-icon-row)" />} onSelect={() => { onClose(); spaces.show?.(); }} />}
     </>
   );
 }

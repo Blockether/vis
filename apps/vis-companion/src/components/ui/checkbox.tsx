@@ -28,8 +28,8 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
             checked ? 'border-accent bg-accent text-accent-foreground' : 'border-field-edge bg-transparent text-transparent',
           )}
         >
-          {checked === 'indeterminate' ? <MinusIcon className="size-3" /> : (
-            <CheckIcon className={cn('size-3 transition-transform duration-150 motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
+          {checked === 'indeterminate' ? <MinusIcon className="size-(--vis-icon-mark)" /> : (
+            <CheckIcon className={cn('size-(--vis-icon-mark) transition-transform duration-150 motion-reduce:transition-none', checked ? 'scale-100' : 'scale-75')} />
           )}
         </CheckboxPrimitive.Indicator>
       </span>

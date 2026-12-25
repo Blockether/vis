@@ -204,10 +204,10 @@ export function Calendar({
           aria-label="Previous month"
           onClick={() => setFocus(addMonths(focus, -1))}
         >
-          <ChevronIcon back className="size-3.5" />
+          <ChevronIcon back className="size-(--vis-icon-action)" />
         </Button>
         <Button variant="calendar-nav" aria-label="Next month" onClick={() => setFocus(addMonths(focus, 1))}>
-          <ChevronIcon className="size-3.5" />
+          <ChevronIcon className="size-(--vis-icon-action)" />
         </Button>
       </div>
       <div ref={gridRef} role="grid" aria-labelledby={titleId} onKeyDown={onGridKeyDown}>
@@ -500,7 +500,7 @@ export function DateTimeField({
           setOpen(true);
         }}
       >
-        <CalendarIcon className="size-3.5 shrink-0 text-dialog-hint" />
+        <CalendarIcon className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
         <span className={`min-w-0 flex-1 truncate ${day ? '' : 'text-dialog-hint'}`}>
           {day ? (
             <>
@@ -514,7 +514,7 @@ export function DateTimeField({
             'Choose a date and time'
           )}
         </span>
-        <ChevronIcon open className={`size-3 shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronIcon open className={`size-(--vis-icon-mark) shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
       </Button>
       {isOpen &&
         createPortal(
