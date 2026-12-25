@@ -562,7 +562,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
   return (
     <div
       ref={listRef}
-      className={`@container project-list min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable_both-edges]'}`}
+      className={`@container project-list min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--vis-color-dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable_both-edges]'}`}
     >
       {/* The caption over every project, with the plus that adds one. Above it, the
           one verb a person opens this list for: start a session, no menu in the way. */}

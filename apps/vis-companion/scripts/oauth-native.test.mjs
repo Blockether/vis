@@ -13,8 +13,8 @@ it('uses the Companion auto palettes and primary link on the standalone page', (
     const palette = catalog.split(`[data-theme='blockether-${mode}'] {`)[1].split('}')[0];
     const root = css.split(':root {')[1].split('}')[0];
     for (const token of ['bg', 'fg', 'dialog-hint', 'line', 'primary', 'primary-fg', 'code-error']) {
-      const declaration = palette.split('\n').find((line) => line.trim().startsWith(`--${token}:`));
-      expect(root).toContain(declaration.trim());
+      const declaration = palette.split('\n').find((line) => line.trim().startsWith(`--vis-color-${token}:`));
+      expect(root).toContain(declaration.trim().replace('--vis-color-', '--'));
     }
   }
   const link = page.split('\na {')[1].split('}')[0];

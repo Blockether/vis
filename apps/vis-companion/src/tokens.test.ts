@@ -4,26 +4,37 @@ import { buttonVariants } from './components/ui/button-variants';
 import { iconControlClass, iconSize } from './components/ui/classes';
 
 const tokens = readFileSync('src/tokens.css', 'utf8');
+const palettes = readFileSync('src/lib/themes.generated.css', 'utf8');
+const names = (css: string) => new Set(Array.from(css.matchAll(/(--vis-[\w-]+):/g), ([, name]) => name));
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], { exclude: ['**/*.test.*'] })
   .map((file) => ({ file: file.replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 const values = (css: string) =>
   new Map(Array.from(css.matchAll(/(--vis-[\w-]+): --spacing\(([\d.]+)\);/g), ([, name, value]) => [name, Number(value)]));
 const [touch, mouse] = tokens.split('@variant mouse').map(values);
 
-it('sets each public variable in tokens.css only, and uses each one', () => {
-  const names = new Set(Array.from(tokens.matchAll(/(--vis-[\w-]+):/g), ([, name]) => name));
+it('sets each public variable in tokens.css or a theme, and uses each one', () => {
+  const known = new Set([...names(tokens), ...names(palettes)]);
   const used = new Set<string>();
   const wrong: string[] = [];
   for (const { file, source } of sources) {
-    if (file === 'src/tokens.css') continue;
+    if (file === 'src/tokens.css' || file === 'src/lib/themes.generated.css') continue;
     if (/--vis-[\w-]+['"]?\s*:|setProperty\(\s*['"]--vis-/.test(source)) wrong.push(`${file} sets a public variable`);
-    for (const [name] of source.matchAll(/--vis-[\w-]+/g)) {
+    for (const [name] of source.matchAll(/--vis-[\w-]*\w(?![\w-])/g)) {
       used.add(name);
-      if (!names.has(name)) wrong.push(`${file} ${name} is not in tokens.css`);
+      if (!known.has(name)) wrong.push(`${file} ${name} is not public`);
     }
   }
   expect(wrong).toEqual([]);
-  expect([...names].filter((name) => !used.has(name))).toEqual([]);
+  expect([...known].filter((name) => !used.has(name))).toEqual([]);
+});
+
+it('keeps colours in the themes, and the same names in the gateway', () => {
+  const colours = names(palettes);
+  expect([...colours].filter((name) => !name.startsWith('--vis-color-'))).toEqual([]);
+  expect([...names(tokens)].filter((name) => name.startsWith('--vis-color-'))).toEqual([]);
+  const gateway = readFileSync('../../crates/gateway/vis-gateway-core/src/routes/web.rs', 'utf8');
+  const accepted = /const COLORS: &str = "([^"]*)"/.exec(gateway)![1].split(' ');
+  expect(accepted.map((name) => `--vis-color-${name}`).sort()).toEqual([...colours].sort());
 });
 
 it('gives each size two densities, and a finger never gets the smaller one', () => {

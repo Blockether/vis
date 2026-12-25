@@ -851,8 +851,8 @@ function formatDuration(value?: number): string {
 
 // The list has nothing to paint yet. Two rules keep this honest:
 //
-// 1. Colour: the previous skeleton was drawn in panel tints — and `--panel2`
-//    EQUALS `--surface` in the shipped themes (light: both #faf3eb), so it
+// 1. Colour: the previous skeleton was drawn in panel tints — and `--vis-color-panel2`
+//    EQUALS `--vis-color-surface` in the shipped themes (light: both #faf3eb), so it
 //    rendered as invisible boxes. Bars use `--color-muted`, a mid grey that
 //    separates from every gateway surface, and the Braille spinner says it in
 //    words — the same one the transcript and the TUI use.

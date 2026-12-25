@@ -6629,7 +6629,7 @@ const SELECTED_CHIP = [
   'not-supports-[-webkit-touch-callout:none]:data-[selected]:rounded-none',
   'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
   'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
-  'not-supports-[-webkit-touch-callout:none]:data-[selected]:shadow-[2px_0_0_var(--primary)]',
+  'not-supports-[-webkit-touch-callout:none]:data-[selected]:shadow-[2px_0_0_var(--vis-color-primary)]',
   'supports-[-webkit-touch-callout:none]:data-[selected]:bg-transparent',
 ].join(' ');
 

@@ -152,8 +152,8 @@ export function SectionHeader({
       ref={headerRef}
       className={`${HEADER_BAND} group/header sticky top-0 flex ${
         isSelected
-          ? 'bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-project-header))] [--hover:color-mix(in_srgb,var(--color-accent)_20%,var(--color-project-header))]'
-          : 'bg-panel [--hover:color-mix(in_srgb,var(--fg)_5%,var(--color-panel))]'
+          ? 'bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-project-header))] [--row-hover:color-mix(in_srgb,var(--color-accent)_20%,var(--color-project-header))]'
+          : 'bg-panel [--row-hover:color-mix(in_srgb,var(--vis-color-fg)_5%,var(--color-panel))]'
       } mouse:focus-within:bg-hover mouse:has-[[aria-haspopup=dialog][aria-expanded=true]]:bg-hover`}
       onContextMenu={onContextMenu}
     >

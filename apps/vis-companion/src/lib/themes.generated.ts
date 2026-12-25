@@ -4,7 +4,7 @@ export interface ThemeChoice {
   readonly id: string;
   readonly label: string;
   readonly mode: 'light' | 'dark';
-  /** This palette's `--bg`, for the browser chrome's `theme-color` meta. */
+  /** This palette's `--vis-color-bg`, for the browser chrome's `theme-color` meta. */
   readonly chrome: string;
 }
 

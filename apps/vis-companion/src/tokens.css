@@ -1,4 +1,5 @@
-/* THE PUBLIC VARIABLES of Companion. This file is the one place that sets a `--vis-*` name.
+/* THE PUBLIC VARIABLES of Companion. This file is the one place that sets a `--vis-*` name,
+   except the colours: each theme sets `--vis-color-*` in `lib/themes.generated.css`.
    A name says the role of a thing, never its value. The other style files read these names
    and keep their own variables private. Keep one section for each subject.
 

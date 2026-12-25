@@ -76,7 +76,7 @@ const appIconOk = iconFiles.every(([path, data]) => existsSync(path) && readFile
 // Capacitor's launch screen aspect-fills ONE 2732² image carrying its own logo, so the mark
 // on screen is both the wrong mark and a size that depends on which scale the asset catalog
 // serves the device. The tracked one is the picture the web layer paints a frame later
-// (`App.tsx` `<Splash/>`: the mark at `h-16` = 64 pt on `--bg`), drawn at its intrinsic size
+// (`App.tsx` `<Splash/>`: the mark at `h-16` = 64 pt on `--vis-color-bg`), drawn at its intrinsic size
 // on the same colour — so the handover from launch image to first paint moves nothing.
 //
 // It is declared with `UILaunchScreen`, NOT `UILaunchStoryboardName`, because SplashBoard

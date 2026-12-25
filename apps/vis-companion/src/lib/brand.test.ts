@@ -35,7 +35,7 @@ describe('the white label of the web app', () => {
       { name: 'Acme', logo: 'http://example.test/logo.png' },
       { name: 'Acme', links: [{ ...link, icon: 'no-such-icon' }] },
       { name: 'Acme', theme: { base: 'a-theme-this-app-does-not-ship' } },
-      { name: 'Acme', theme: { base: dark.id, colors: { '--bg': 'url(https://example.test)' } } },
+      { name: 'Acme', theme: { base: dark.id, colors: { '--vis-color-bg': 'url(https://example.test)' } } },
     ];
     for (const brand of faults) {
       expect(brandFault(brand)).toEqual(expect.any(String));
@@ -59,7 +59,7 @@ describe('the white label of the web app', () => {
 });
 
 describe('the theme of a white label', () => {
-  const theme = { base: dark.id, label: 'Acme Night', colors: { '--bg': '#101010' } };
+  const theme = { base: dark.id, label: 'Acme Night', colors: { '--vis-color-bg': '#101010' } };
 
   it('is the only palette while the brand has it, and leaves no color behind', () => {
     localStorage.setItem('vis.themePref', light.id);
@@ -68,11 +68,11 @@ describe('the theme of a white label', () => {
     setGatewayBrand({ theme });
     expect(paintStoredTheme()).toEqual({ ...dark, label: 'Acme Night' });
     expect(root.dataset.theme).toBe(dark.id);
-    expect(root.style.getPropertyValue('--bg')).toBe('#101010');
+    expect(root.style.getPropertyValue('--vis-color-bg')).toBe('#101010');
 
     setGatewayBrand({});
     expect(paintStoredTheme()).toEqual(light);
-    expect(root.style.getPropertyValue('--bg')).toBe('');
+    expect(root.style.getPropertyValue('--vis-color-bg')).toBe('');
   });
 
   it('paints from the saved brand during parse, before the bundle loads', () => {
@@ -85,6 +85,6 @@ describe('the theme of a white label', () => {
     new Function('document', 'localStorage', inline)(document, localStorage);
 
     expect(root.dataset.theme).toBe(dark.id);
-    expect(root.style.getPropertyValue('--bg')).toBe('#101010');
+    expect(root.style.getPropertyValue('--vis-color-bg')).toBe('#101010');
   });
 });

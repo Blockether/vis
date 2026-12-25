@@ -18,7 +18,7 @@ A brand is a JSON object with optional keys.
   "theme": {
     "base": "tokyonight-night",
     "label": "Acme Night",
-    "colors": {"--bg": "#101010", "--primary": "#e11d48"}
+    "colors": {"--vis-color-bg": "#101010", "--vis-color-primary": "#e11d48"}
   }
 }
 ```
@@ -73,7 +73,7 @@ Removing the brand theme restores each person's last theme choice.
 | Key | Value |
 |---|---|
 | `base` | Required. Choose `blockether-light`, `blockether-dark`, `high-contrast-dark`, `paper`, `solarized-dark`, `solarized-light`, `tokyonight-day`, `tokyonight-moon`, `tokyonight-night`, `tokyonight-storm`, `vis-dark`, or `vis-light`. |
-| `colors` | Use CSS variables from the base theme and `#rrggbb` values. See `apps/vis-companion/src/lib/themes.generated.css` for names like `--bg`, `--fg`, `--primary`, `--accent`, and `--link-fg`. On phones, `--bg` also sets the browser bar color. |
+| `colors` | Use `--vis-color-*` variables and `#rrggbb` values. See `apps/vis-companion/src/lib/themes.generated.css` for names like `--vis-color-bg`, `--vis-color-fg`, `--vis-color-primary`, `--vis-color-accent`, and `--vis-color-link-fg`. On phones, `--vis-color-bg` also sets the browser bar color. |
 | `label` | Your name for the theme. |
 
 ## Where to set the brand
@@ -113,5 +113,5 @@ You need a Vis checkout, Node.js, and npm.
 | --- | --- |
 | The page shows the old brand | Reload the page. |
 | The build stops with a `VIS_WEB_BRAND` error | Fix the key named in the error. |
-| The gateway rejects the theme | Check that `base` names a Vis theme and that every key in `colors` belongs to that theme. |
+| The gateway rejects the theme | Check that `base` names a Vis theme and that every key in `colors` is a `--vis-color-*` name from the list. Older names such as `--bg` need the `--vis-color-` prefix. |
 | The header has no icon links | Widen the window past 640 pixels. |

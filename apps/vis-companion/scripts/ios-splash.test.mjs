@@ -25,7 +25,7 @@ const header = (path) => {
 
 /** The page colour the web layer paints, as the generated theme declares it. */
 const pageColour = () => {
-  const found = /--bg:\s*#([0-9a-f]{6})/i.exec(
+  const found = /--vis-color-bg:\s*#([0-9a-f]{6})/i.exec(
     readFileSync(join(root, 'src', 'lib', 'themes.generated.css'), 'utf8'),
   );
   expect(found).not.toBeNull();
@@ -38,7 +38,7 @@ const darkPageColour = () => {
     readFileSync(join(root, 'src', 'lib', 'themes.generated.ts'), 'utf8'),
   );
   expect(dark).not.toBeNull();
-  const found = new RegExp(`\\[data-theme='${dark[1]}'\\] \\{[^}]*?--bg:\\s*#([0-9a-f]{6})`, 'i').exec(
+  const found = new RegExp(`\\[data-theme='${dark[1]}'\\] \\{[^}]*?--vis-color-bg:\\s*#([0-9a-f]{6})`, 'i').exec(
     readFileSync(join(root, 'src', 'lib', 'themes.generated.css'), 'utf8'),
   );
   expect(found).not.toBeNull();

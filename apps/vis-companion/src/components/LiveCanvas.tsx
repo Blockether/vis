@@ -45,9 +45,9 @@ const ZOOM_SETTLE_MS = 120;
 
 /** The paper of the board for each pattern. `plain` has none. */
 const PAPER: Record<CanvasPattern, string | undefined> = {
-  dots: 'radial-gradient(var(--line2) 1px, transparent 1px)',
-  grid: 'linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px)',
-  lines: 'linear-gradient(var(--line) 1px, transparent 1px)',
+  dots: 'radial-gradient(var(--vis-color-line2) 1px, transparent 1px)',
+  grid: 'linear-gradient(var(--vis-color-line) 1px, transparent 1px), linear-gradient(90deg, var(--vis-color-line) 1px, transparent 1px)',
+  lines: 'linear-gradient(var(--vis-color-line) 1px, transparent 1px)',
   plain: undefined,
 };
 
@@ -849,7 +849,7 @@ function CanvasToolbar({
             size="sm"
             pressEffect="none"
             className="min-w-11 figures-table"
-            style={{ color: 'var(--fg)' }}
+            style={{ color: 'var(--vis-color-fg)' }}
             aria-label="Full size"
             title="Full size"
             onClick={() => zoomBy()}
@@ -864,7 +864,7 @@ function CanvasToolbar({
             size="sm"
             pressEffect="none"
             className="min-w-11"
-            style={{ color: 'var(--fg)' }}
+            style={{ color: 'var(--vis-color-fg)' }}
             aria-label="Fit the board"
             title="Fit the board"
             onClick={fit}

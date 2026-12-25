@@ -441,7 +441,7 @@ function ActivityError({ evidence }: { evidence: Exclude<ActivityEvidence, { kin
           still reads as one. */}
       <div className="grid min-w-0 px-(--layout-sm) py-(--layout-xs)">
         {/* Two inks, both measured on THIS tinted paper: the machine's first line
-            wears the error's own red, the trace under it the message ink. --dialog-hint
+            wears the error's own red, the trace under it the message ink. --vis-color-dialog-hint
             is a DIALOG ink and lands 4.4:1 here in both solarized palettes, under the
             4.5 a small line owes; the message ink reads 6.0:1 to 13.4:1. The size is
             meta, not chip: chip is a short tag beside other copy, and here the

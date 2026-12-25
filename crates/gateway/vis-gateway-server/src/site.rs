@@ -44,9 +44,13 @@ fn optional_read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
 fn brand(path: &Path, change: Option<Option<Value>>) -> io::Result<Value> {
     let Some(change) = change else {
         let bytes = optional_read(path, 2 * 1024 * 1024)?;
-        return Ok(bytes
+        let mut value = bytes
             .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_else(|| json!({})));
+            .unwrap_or_else(|| json!({}));
+        if rename_colors(&mut value) {
+            write_brand(path, &value)?;
+        }
+        return Ok(value);
     };
     let Some(value) = change else {
         match fs::remove_file(path) {
@@ -56,6 +60,47 @@ fn brand(path: &Path, change: Option<Option<Value>>) -> io::Result<Value> {
         }
         return Ok(json!({}));
     };
+    write_brand(path, &value)?;
+    Ok(value)
+}
+
+/// Moves the colors of an older brand to their public names. True when a name changed.
+fn rename_colors(brand: &mut Value) -> bool {
+    /// Older names that painted nothing.
+    const DROPPED: &[&str] = &[
+        "--answer-sep-bg",
+        "--dialog-shadow",
+        "--iteration-header-bg",
+        "--iteration-header-fg",
+        "--link-arrow-fg",
+        "--link-hover-bg",
+        "--link-url-fg",
+        "--md-summary-bg",
+        "--md-summary-fg",
+        "--result-highlight-fg",
+        "--secondary",
+    ];
+    let Some(colors) = brand
+        .pointer_mut("/theme/colors")
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    if colors.keys().all(|name| name.starts_with("--vis-color-")) {
+        return false;
+    }
+    *colors = std::mem::take(colors)
+        .into_iter()
+        .filter(|(name, _)| !DROPPED.contains(&name.as_str()))
+        .map(|(name, color)| match name.strip_prefix("--") {
+            Some(role) if !role.starts_with("vis-color-") => (format!("--vis-color-{role}"), color),
+            _ => (name, color),
+        })
+        .collect();
+    true
+}
+
+fn write_brand(path: &Path, value: &Value) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -72,15 +117,32 @@ fn brand(path: &Path, change: Option<Option<Value>>) -> io::Result<Value> {
     }
     let result = (|| {
         let mut file = opts.open(&temp)?;
-        file.write_all(vis_codec::wire::canonical_json_str(&value).as_bytes())?;
+        file.write_all(vis_codec::wire::canonical_json_str(value).as_bytes())?;
         drop(file);
         fs::rename(&temp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result?;
-    Ok(value)
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn a_saved_brand_moves_to_the_public_color_names_once() {
+    let dir = std::env::temp_dir().join(format!("vis-brand-{}", std::process::id()));
+    let path = dir.join("web-brand.json");
+    fs::create_dir_all(&dir).unwrap();
+    let old = json!({"name": "Acme", "theme": {"base": "vis-dark", "colors": {
+        "--bg": "#101010", "--link-fg": "#202020", "--secondary": "#303030"}}});
+    fs::write(&path, old.to_string()).unwrap();
+    let new = json!({"name": "Acme", "theme": {"base": "vis-dark", "colors": {
+        "--vis-color-bg": "#101010", "--vis-color-link-fg": "#202020"}}});
+    assert_eq!(brand(&path, None).unwrap(), new);
+    let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved, new);
+    assert!(!rename_colors(&mut saved.clone()));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 impl SiteHost for NativeSite {

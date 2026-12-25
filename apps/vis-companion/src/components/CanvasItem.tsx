@@ -445,7 +445,7 @@ function NoteFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }
       />
       <span
         aria-hidden="true"
-        className="absolute bottom-0 right-0 bg-[color-mix(in_oklab,var(--cv-fill)_72%,var(--fg))]"
+        className="absolute bottom-0 right-0 bg-[color-mix(in_oklab,var(--cv-fill)_72%,var(--vis-color-fg))]"
         style={{ width: fold, height: fold, clipPath: 'polygon(0 0, 100% 0, 0 100%)' }}
       />
       <span className="relative block">

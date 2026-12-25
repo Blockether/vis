@@ -45,7 +45,7 @@ export function applyTheme(theme: ThemeChoice): void {
   brandColors = Object.keys(colors);
 
   paintAppearance(loadAppearance());
-  const chrome = colors['--bg'] ?? theme.chrome;
+  const chrome = colors['--vis-color-bg'] ?? theme.chrome;
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta && themeMeta.content !== chrome) themeMeta.content = chrome;
 }

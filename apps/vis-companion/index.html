@@ -57,7 +57,7 @@
           for (var name in theme.colors || {}) {
             if (name.indexOf('--') === 0) root.style.setProperty(name, String(theme.colors[name]));
           }
-          chrome = (theme.colors || {})['--bg'] || null;
+          chrome = (theme.colors || {})['--vis-color-bg'] || null;
         }
       } catch (e) {
         /* A damaged brand: `paintStoredTheme()` decides. */

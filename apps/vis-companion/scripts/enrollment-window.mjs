@@ -34,13 +34,13 @@ const html = `<!doctype html><html lang="en" data-theme="blockether-light" data-
 <title>Companion · Enrollment simulation</title>
 <link rel="stylesheet" href="/${css}">
 <style>
-#preview {height:100%; overflow:auto; background:var(--bg); color:var(--fg)}
+#preview {height:100%; overflow:auto; background:var(--vis-color-bg); color:var(--vis-color-fg)}
 .sandbox {max-width:60rem; margin:auto; padding:clamp(1rem,4vw,3rem); display:grid; gap:1.25rem}
 .sandbox header,.actions {display:flex; flex-wrap:wrap; gap:.75rem; align-items:center}
-.sandbox header {position:sticky; top:0; z-index:1; background:var(--bg); padding-block:.6rem; border-bottom:1px solid; justify-content:space-between}
+.sandbox header {position:sticky; top:0; z-index:1; background:var(--vis-color-bg); padding-block:.6rem; border-bottom:1px solid; justify-content:space-between}
 .sandbox h1 {font-size:clamp(1.25rem,3vw,1.8rem); line-height:1.2}
 .panels {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:1rem}
-.panels article {border:1px solid var(--code-border); padding:1rem; display:flex; flex-direction:column; gap:1rem; align-items:flex-start; min-width:0; scroll-margin-top:5rem}
+.panels article {border:1px solid var(--vis-color-code-border); padding:1rem; display:flex; flex-direction:column; gap:1rem; align-items:flex-start; min-width:0; scroll-margin-top:5rem}
 .panels h2 {font-weight:600}
 .panels canvas {max-width:100%; height:auto}
 .panels details,.panels p,.panels dl {max-width:100%; overflow-wrap:anywhere}

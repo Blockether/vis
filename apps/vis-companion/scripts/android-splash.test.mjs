@@ -50,7 +50,7 @@ describe('android launch screen assets', () => {
 
   it('paints the colour the web layer paints a frame later', () => {
     const colours = readFileSync(join(resources, 'values', 'vis_splash_color.xml'), 'utf8');
-    const page = /--bg:\s*(#[0-9a-f]{6})/i.exec(
+    const page = /--vis-color-bg:\s*(#[0-9a-f]{6})/i.exec(
       readFileSync(join(root, 'src', 'lib', 'themes.generated.css'), 'utf8'),
     );
     expect(page).not.toBeNull();
@@ -65,7 +65,7 @@ describe('android launch screen assets', () => {
       readFileSync(join(root, 'src', 'lib', 'themes.generated.ts'), 'utf8'),
     );
     expect(dark).not.toBeNull();
-    const page = new RegExp(`\\[data-theme='${dark[1]}'\\] \\{[^}]*?--bg:\\s*(#[0-9a-f]{6})`, 'i').exec(
+    const page = new RegExp(`\\[data-theme='${dark[1]}'\\] \\{[^}]*?--vis-color-bg:\\s*(#[0-9a-f]{6})`, 'i').exec(
       readFileSync(join(root, 'src', 'lib', 'themes.generated.css'), 'utf8'),
     );
     expect(page).not.toBeNull();

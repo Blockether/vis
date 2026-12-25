@@ -31,7 +31,7 @@ saved = brand.set(
     theme={
         "base": "tokyonight-night",
         "label": "Acme Night",
-        "colors": {"--bg": "#101010", "--primary": "#e11d48"},
+        "colors": {"--vis-color-bg": "#101010", "--vis-color-primary": "#e11d48"},
     },
 )
 print(saved["name"])

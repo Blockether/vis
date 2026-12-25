@@ -42,7 +42,7 @@ section[data-project-root] > header [class*="spacing-"] { letter-spacing: var(--
 section[data-project-root] .bg-set-spaces.min-h-11 { display: none; }
 /* Loose sessions: a quiet caption instead of a full band. */
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 1.75rem; background: transparent; border-bottom-color: transparent; }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-size: var(--preview-caption); letter-spacing: var(--preview-group-spacing); text-transform: uppercase; color: var(--dialog-hint); font-weight: var(--preview-label); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-size: var(--preview-caption); letter-spacing: var(--preview-group-spacing); text-transform: uppercase; color: var(--vis-color-dialog-hint); font-weight: var(--preview-label); }
 /* Group band: taller than its rows, the name one step heavier. */
 section[data-project-root] .bg-set-spaces.items-stretch { min-height: 2.25rem; }
 section[data-project-root] .bg-set-spaces.items-stretch [title] { font-weight: var(--preview-strong); }
@@ -60,28 +60,28 @@ const SEPARATE: Record<string, string> = {
   /* A strip of page paper cuts the groups from the loose sessions; the caption keeps its menu. */
   gap: `
 section[data-project-root] .bg-set-sessions.min-h-11 { margin-top: var(--layout-md); min-height: 2rem; border-top: 1px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge); box-shadow: 0 -0.75rem 0 0 var(--color-page); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-heading); color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-heading); color: var(--vis-color-fg); }
 `,
   /* No gap: a band as tall as a group band, with a heavy top rule, in the project header's ink. */
   next: `
 [role=group][aria-label=Machines] button .slant-aside { display: none; }
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--vis-color-fg); }
 `,
   /* Machine tab: square, solid paper, no frame. The chosen one is darker and bold; the others are
      a lighter paper, and their count is a pale yellow so only the chosen machine's news is loud. */
   chip: `
 [role=group][aria-label=Machines] { gap: var(--layout-compact); }
 [role=group][aria-label=Machines] button .slant-aside { display: none; }
-[role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: var(--layout-md); font-weight: var(--preview-label); color: var(--dim); background: color-mix(in oklab, var(--fg) 5%, var(--surface)); }
-[role=group][aria-label=Machines] button:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 9%, var(--surface)); }
+[role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: var(--layout-md); font-weight: var(--preview-label); color: var(--vis-color-dim); background: color-mix(in oklab, var(--vis-color-fg) 5%, var(--vis-color-surface)); }
+[role=group][aria-label=Machines] button:hover { color: var(--vis-color-fg); background: color-mix(in oklab, var(--vis-color-fg) 9%, var(--vis-color-surface)); }
 [role=group][aria-label=Machines] button::before { border-radius: 0; }
-[role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--fg); background: color-mix(in oklab, var(--fg) 14%, var(--surface)); }
-[role=group][aria-label=Machines] button[aria-pressed=false]::before { background: color-mix(in oklab, var(--fg) 30%, var(--surface)); }
+[role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--vis-color-fg); background: color-mix(in oklab, var(--vis-color-fg) 14%, var(--vis-color-surface)); }
+[role=group][aria-label=Machines] button[aria-pressed=false]::before { background: color-mix(in oklab, var(--vis-color-fg) 30%, var(--vis-color-surface)); }
 [role=group][aria-label=Machines] button .bg-accent { border-radius: 0; height: 1rem; min-width: 1rem; padding-inline: var(--layout-xs); font-size: var(--preview-detail); line-height: var(--preview-badge-line); }
-[role=group][aria-label=Machines] button[aria-pressed=false] .bg-accent { background: color-mix(in oklab, var(--primary) 28%, var(--surface)); color: var(--fg); font-weight: var(--preview-heading); }
+[role=group][aria-label=Machines] button[aria-pressed=false] .bg-accent { background: color-mix(in oklab, var(--vis-color-primary) 28%, var(--vis-color-surface)); color: var(--vis-color-fg); font-weight: var(--preview-heading); }
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--vis-color-fg); }
 `,
   /* Rows A: no Groups band, no hash, no turn count. Two lines stay; the second is the time only. */
   rowsA: `
@@ -119,8 +119,8 @@ section[data-project-root] > header { min-height: 3rem; }
   /* Rail: loose sessions and their band get a neutral rail, as groups get a coloured one.
      One machine: nothing to choose, so the tab is a plain name with its status mark. */
   rail: `
-section[data-project-root] [class*="border-t-2"].bg-project-header { background: color-mix(in oklab, var(--fg) 9%, var(--surface)); box-shadow: inset 0.25rem 0 0 0 color-mix(in oklab, var(--fg) 40%, var(--surface)); }
-section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)) { box-shadow: inset 0.25rem 0 0 0 color-mix(in oklab, var(--fg) 40%, var(--surface)); }
+section[data-project-root] [class*="border-t-2"].bg-project-header { background: color-mix(in oklab, var(--vis-color-fg) 9%, var(--vis-color-surface)); box-shadow: inset 0.25rem 0 0 0 color-mix(in oklab, var(--vis-color-fg) 40%, var(--vis-color-surface)); }
+section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)) { box-shadow: inset 0.25rem 0 0 0 color-mix(in oklab, var(--vis-color-fg) 40%, var(--vis-color-surface)); }
 `,
   /* Plain: the Sessions band is drawn as a group band (same paper, height and rule); loose rows have no rail. */
   plain: `
@@ -129,9 +129,9 @@ section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-
 `,
   /* Ink: the same band, and the loose set carries a rail in text ink, so it reads as the set without a colour. */
   ink: `
-section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-spaces); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; box-shadow: inset 0.25rem 0 0 0 var(--fg); }
+section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-spaces); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; box-shadow: inset 0.25rem 0 0 0 var(--vis-color-fg); }
 section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: var(--preview-strong); }
-section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)) { box-shadow: inset 0.25rem 0 0 0 var(--fg); }
+section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)) { box-shadow: inset 0.25rem 0 0 0 var(--vis-color-fg); }
 `,
   /* Mark: the chosen machine wears the app's own "you are here" paper (--color-standing), not grey. */
   mark: `
@@ -139,7 +139,7 @@ section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)
 `,
   band: `
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--vis-color-fg); }
 `,
 };
 

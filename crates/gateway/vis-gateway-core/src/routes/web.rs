@@ -256,15 +256,16 @@ fn theme_fault(value: &Value) -> Option<String> {
                     "theme.colors - expected CSS variable names and six-digit hex colors".into(),
                 );
             }
-            if !COLORS.split_ascii_whitespace().any(|color| color == k)
-                && !(base == "high-contrast-dark" && HIGH_CONTRAST.contains(&k.as_str()))
+            if !k
+                .strip_prefix("--vis-color-")
+                .is_some_and(|name| COLORS.split_ascii_whitespace().any(|color| color == name))
             {
                 unknown.push(k.as_str());
             }
         }
         if !unknown.is_empty() {
             return Some(format!(
-                "theme.colors - the theme {base} has no variable {}",
+                "theme.colors - the web app has no color variable {}",
                 unknown.join(", ")
             ));
         }
@@ -329,15 +330,8 @@ fn brand_fault(value: &Value) -> Option<String> {
     None
 }
 
-const HIGH_CONTRAST: &[&str] = &[
-    "--ok-surface",
-    "--err-surface",
-    "--err-edge",
-    "--level-machine",
-    "--level-project",
-    "--page",
-];
-const COLORS: &str = "--bg --fg --box-bg --box-fg --surface --panel2 --dialog-fg --dialog-title-bg --dialog-title-fg --dialog-border --dialog-shadow --dialog-hint --dim --dialog-hint-key --input-field-bg --button-bg --button-fg --user-bubble-bg --user-bubble-fg --user-role-fg --turn-separator-bg --turn-separator-fg --ai-bubble-bg --ai-bubble-fg --ai-role-fg --iteration-header-fg --iteration-header-bg --answer-bg --answer-fg --answer-sep-bg --answer-sep-fg --md-h1-fg --md-h2-fg --md-h3-fg --md-summary-bg --md-summary-fg --code-bg --code-fg --code-ok-bg --code-err-bg --code-success --code-error --code-syntax-keyword --code-syntax-special --code-syntax-string --code-syntax-number --code-syntax-comment --code-border --code-duration --code-result --code-error-result --result-bg --result-path-bg --result-path-fg --result-highlight-fg --warning --warning-bg --warning-border --cancelled-bg --cancelled-fg --ok --err --primary --primary-fg --accent --secondary --link-fg --link-arrow-fg --link-url-fg --link-hover-bg --link-hover-fg --footer-fg --footer-muted --footer-strong --footer-spinner --footer-warning --footer-error --hover --line --line2 --field-edge";
+/// The public colors of `themes.generated.css`, without the `--vis-color-` prefix.
+const COLORS: &str = "bg fg box-bg box-fg surface panel2 dialog-fg dialog-title-bg dialog-title-fg dialog-border dialog-hint dim dialog-hint-key input-field-bg button-bg button-fg user-bubble-bg user-bubble-fg user-role-fg turn-separator-bg turn-separator-fg ai-bubble-bg ai-bubble-fg ai-role-fg answer-bg answer-fg answer-sep-fg md-h1-fg md-h2-fg md-h3-fg code-bg code-fg code-ok-bg code-err-bg code-success code-error code-syntax-keyword code-syntax-special code-syntax-string code-syntax-number code-syntax-comment code-border code-duration code-result code-error-result result-bg result-path-bg result-path-fg warning warning-bg warning-border cancelled-bg cancelled-fg ok err primary primary-fg accent link-fg link-hover-fg footer-fg footer-muted footer-strong footer-spinner footer-warning footer-error hover line line2 field-edge ok-surface err-surface err-edge level-machine level-project page project-header project-header-active project-header-border set-sessions set-spaces standing";
 
 #[cfg(test)]
 mod tests {
@@ -427,7 +421,9 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            brand_fault(&json!({"theme":{"base":"vis-dark","colors":{"--bg":"#112233"}}})),
+            brand_fault(
+                &json!({"theme":{"base":"vis-dark","colors":{"--vis-color-bg":"#112233"}}})
+            ),
             None
         );
     }

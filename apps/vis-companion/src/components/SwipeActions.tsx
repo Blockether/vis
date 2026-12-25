@@ -73,8 +73,8 @@ export interface SwipeAction {
    * means nothing in colour, so it takes the row's own hover paper and the
    * theme's ink, and ONE rule — the list's `edge-strong` — divides every cell.
    *
-   * Neither slab lends its own colour to the 9px caption on it. `--accent`
-   * (#ffc420) and `--err` (#dc2626) are FILLS: as text on their own 15% tint
+   * Neither slab lends its own colour to the 9px caption on it. `--vis-color-accent`
+   * (#ffc420) and `--vis-color-err` (#dc2626) are FILLS: as text on their own 15% tint
    * they measure 1.37:1 and 3.50:1, under the 4.5:1 a caption owes, and the
    * amber one arrived as a smear rather than a word. The palette splits each
    * one for exactly this — `accent-ink` reads 6.4:1 and `err-ink` 5.4:1 on the

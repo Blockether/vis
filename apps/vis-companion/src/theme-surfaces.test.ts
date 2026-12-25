@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(new URL('./colors.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('./lib/themes.generated.css', import.meta.url), 'utf8');
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function rule(selector: string): string {
@@ -12,8 +12,8 @@ function rule(selector: string): string {
 describe('blockether-dark set surfaces', () => {
   it('does not wash set headers with the amber accent', () => {
     // Amber mixed into the dark paper reads as brown.
-    const spaces = /--set-spaces:\s*([^;]+);/.exec(rule("[data-theme='blockether-dark']"))?.[1];
+    const spaces = /--vis-color-set-spaces:\s*([^;]+);/.exec(rule("[data-theme='blockether-dark']"))?.[1];
     expect(spaces).toBeDefined();
-    expect(spaces).not.toContain('--primary');
+    expect(spaces).not.toContain('--vis-color-primary');
   });
 });

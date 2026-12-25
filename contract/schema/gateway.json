@@ -12644,7 +12644,7 @@
       }
     },
     "web_brand_theme": {
-      "description": "The only theme of the web app. While a brand has one, the app shows no theme choice. `base` names a theme that the app ships. `colors` replaces CSS variables of that theme.",
+      "description": "The only theme of the web app. While a brand has one, the app shows no theme choice. `base` names a theme that the app ships. `colors` replaces public `--vis-color-*` variables of that theme.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -12665,7 +12665,7 @@
           "type": "object",
           "maxProperties": 128,
           "propertyNames": {
-            "pattern": "^--[a-z0-9]+(-[a-z0-9]+)*$"
+            "pattern": "^--vis-color-[a-z0-9]+(-[a-z0-9]+)*$"
           },
           "additionalProperties": {
             "type": "string",

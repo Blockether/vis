@@ -141,7 +141,7 @@ export const BRAND_THEME_PROPERTIES = {
     "type": "object",
     "maxProperties": 128,
     "propertyNames": {
-      "pattern": "^--[a-z0-9]+(-[a-z0-9]+)*$"
+      "pattern": "^--vis-color-[a-z0-9]+(-[a-z0-9]+)*$"
     },
     "additionalProperties": {
       "type": "string",
