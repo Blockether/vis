@@ -12,13 +12,16 @@ vi.mock('@capacitor/app', () => ({
 }));
 
 let visibility: DocumentVisibilityState;
+let isOnline: boolean;
 const stops: Array<() => void> = [];
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-09-08T12:00:00Z'));
   visibility = 'visible';
+  isOnline = true;
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => isOnline);
 });
 afterEach(async () => {
   for (const stop of stops.splice(0)) stop();
@@ -77,7 +80,7 @@ describe('foreground wake signals', () => {
     window.dispatchEvent(new Event('focus'));
     vi.advanceTimersByTime(250);
     expect(away).toHaveBeenCalledOnce();
-    expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_250 });
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_000 });
   });
 
   it('resumes through stale native visibility without reloading again on later focus', async () => {
@@ -147,7 +150,100 @@ describe('foreground wake signals', () => {
     window.dispatchEvent(new Event('focus'));
     window.dispatchEvent(new Event('pageshow'));
     vi.advanceTimersByTime(250);
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_000 });
+  });
+});
+
+// Each return waited 250 ms for the rest of its signals before the app opened its stream.
+describe('the first signal of a return', () => {
+  const show = () => {
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const hide = () => {
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  it('wakes the app at once, and the rest of the burst adds no second wake', async () => {
+    const { wake } = await subscribe();
+    hide();
+    vi.advanceTimersByTime(1_000);
+    show();
+    vi.advanceTimersByTime(1);
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_000 });
+
+    const restored = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(restored, 'persisted', { value: true });
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(restored);
+    vi.advanceTimersByTime(100);
+    native.get('appStateChange')!({ isActive: true });
+    vi.advanceTimersByTime(100);
+    native.get('resume')!();
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(800);
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
+  it('wakes again when the app leaves and returns inside one burst', async () => {
+    const { wake, away } = await subscribe();
+    for (let round = 1; round <= 3; round += 1) {
+      hide();
+      vi.advanceTimersByTime(20);
+      show();
+      vi.advanceTimersByTime(20);
+      expect(away).toHaveBeenCalledTimes(round);
+      expect(wake).toHaveBeenCalledTimes(round);
+    }
+  });
+
+  it('waits for the network when it is not up yet', async () => {
+    const { wake } = await subscribe();
+    hide();
+    isOnline = false;
+    vi.advanceTimersByTime(1_000);
+    show();
+    vi.advanceTimersByTime(120);
+    expect(wake).not.toHaveBeenCalled();
+    isOnline = true;
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(1);
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_120 });
+    vi.advanceTimersByTime(800);
+    expect(wake).toHaveBeenCalledOnce();
+  });
+
+  it('does not wait longer than one burst, and still hears a late network', async () => {
+    const { wake } = await subscribe();
+    hide();
+    isOnline = false;
+    vi.advanceTimersByTime(1_000);
+    show();
+    vi.advanceTimersByTime(250);
     expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_250 });
+    vi.advanceTimersByTime(100);
+    isOnline = true;
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(1);
+    expect(wake).toHaveBeenCalledTimes(2);
+    expect(wake).toHaveBeenLastCalledWith({ awayMs: 0 });
+  });
+
+  it('waits for a page that native resume finds hidden, until it is visible', async () => {
+    const { wake } = await subscribe();
+    hide();
+    native.get('pause')!();
+    vi.advanceTimersByTime(1_000);
+    native.get('resume')!();
+    vi.advanceTimersByTime(60);
+    expect(wake).not.toHaveBeenCalled();
+    show();
+    vi.advanceTimersByTime(1);
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ awayMs: 1_060 });
+    native.get('appStateChange')!({ isActive: true });
+    vi.advanceTimersByTime(800);
+    expect(wake).toHaveBeenCalledOnce();
   });
 });
 

@@ -11,8 +11,12 @@ export type WakeInfo = { awayMs: number; foregroundGapMs?: number };
 type WakeListener = (info: WakeInfo) => void;
 type AwayListener = () => void;
 
-/** Collapse the burst of wake signals the platforms fire together. */
-const COALESCE_MS = 250;
+/**
+ * The platforms fire several wake signals together. The first one wakes the app, and the
+ * others of this time do not wake it again. It is also the longest wait for a page that is
+ * not ready yet (`isReady`).
+ */
+const BURST_MS = 250;
 const CLOCK_CHECK_MS = 5_000;
 // Allow for normal timer delays, but do not wait for the SSE stall timeout.
 const FOREGROUND_GAP_MS = 15_000;
@@ -22,6 +26,8 @@ const awayListeners = new Set<AwayListener>();
 let installed = false;
 let uninstallNative: (() => void) | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+// The end of the burst that already woke the app.
+let quietUntil = 0;
 let clockCheck: ReturnType<typeof setInterval> | null = null;
 let lastClockCheckAt = 0;
 let foregroundGapMs = 0;
@@ -53,9 +59,16 @@ export function checkForegroundClock(): void {
   if (foregroundGapMs > 0) schedule();
 }
 
+/** The page is on the screen and the device has a network, so a request can work now. */
+function isReady(): boolean {
+  return document.visibilityState !== 'hidden' && navigator.onLine !== false;
+}
+
 function emit(): void {
   timer = null;
   const now = Date.now();
+  // After a wake that did not wait for a late network, the network signal wakes again.
+  quietUntil = isReady() ? now + BURST_MS : 0;
   checkClock(now);
   const info: WakeInfo = sleptAt === null && foregroundGapMs > 0
     ? { awayMs: foregroundGapMs, foregroundGapMs }
@@ -78,6 +91,7 @@ function markAway(): void {
   if (sleptAt !== null) return;
   if (timer !== null) clearTimeout(timer);
   timer = null;
+  quietUntil = 0;
   foregroundGapMs = 0;
   sleptAt = Date.now();
   for (const listener of [...awayListeners]) {
@@ -95,10 +109,16 @@ function markAway(): void {
 // native signal on it threw away the one wake event the platform guarantees,
 // and the app reconnected only when a tap/focus finally flipped the DOM. DOM
 // signals keep the guard: `online`/`pageshow` do fire in the background.
+//
+// The first signal can come before the page is visible or the network is up. The wake then
+// waits for the signal that says so, but not longer than one burst: both facts can stay wrong.
 function schedule(force = false): void {
-  if (!force && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-  if (timer !== null) return;
-  timer = setTimeout(emit, COALESCE_MS);
+  if (!force && document.visibilityState === 'hidden') return;
+  const ready = isReady();
+  if (timer === null ? Date.now() < quietUntil : !ready) return;
+  if (timer !== null) clearTimeout(timer);
+  // Not in this call: a stream read can bring the signal, and a wake replaces that stream.
+  timer = setTimeout(emit, ready ? 0 : BURST_MS);
 }
 
 // Listeners are wired to these, never to `schedule` itself: a DOM handler is
@@ -180,6 +200,7 @@ function uninstall(): void {
   uninstallNative = null;
   if (clockCheck !== null) clearInterval(clockCheck);
   clockCheck = null;
+  quietUntil = 0;
   foregroundGapMs = 0;
   if (timer !== null) {
     clearTimeout(timer);

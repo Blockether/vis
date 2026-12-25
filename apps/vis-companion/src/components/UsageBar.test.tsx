@@ -103,7 +103,7 @@ it('catches up once on wake and starts the next three minutes there', async () =
   expect(router).toHaveBeenCalledTimes(1);
   window.dispatchEvent(new Event('pageshow'));
   window.dispatchEvent(new Event('online'));
-  await act(async () => vi.advanceTimersByTimeAsync(250));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(router).toHaveBeenCalledTimes(2);
   await act(async () => vi.advanceTimersByTimeAsync(179_999));
   expect(router).toHaveBeenCalledTimes(2);
