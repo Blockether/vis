@@ -2,7 +2,7 @@
 //! from its cache. The gateway, the store and the model driver are real. The provider is a
 //! model of the prompt cache of Anthropic (marks) and of OpenAI (the longest equal start).
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use vis_llm::{Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved};
 use vis_llm_providers::ports::{
     Abort, ByteStream, ClockPort, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
@@ -43,6 +43,8 @@ struct Vendor {
     aim: Lock<Option<String>>,
     now: AtomicU64,
     calls: AtomicU64,
+    /// How far the wall clock of the driver is behind the real one.
+    behind_ms: AtomicI64,
 }
 
 /// The body, and if the provider goes silent after it.
@@ -317,7 +319,7 @@ impl ClockPort for Vendor {
     fn wall_ms(&self) -> i64 {
         // The store compares the age of a checkpoint with the real clock.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        i64::try_from(now.unwrap().as_millis()).unwrap()
+        i64::try_from(now.unwrap().as_millis()).unwrap() - self.behind_ms.load(Ordering::SeqCst)
     }
     fn monotonic_ms(&self) -> u64 {
         self.now.fetch_add(1, Ordering::SeqCst)
@@ -361,6 +363,8 @@ impl Inference for Words {
     }
 }
 
+/// With this limit the third turn gets full after its first request.
+const FULL_IN_NEXT_TURN: u64 = 3_000;
 const SUMMARY: &str = "summary";
 const RULES: &str = "rules";
 const AIM: &str = "Keep the wire stable";
@@ -665,6 +669,8 @@ impl Place {
 const CODEX: &str = "gpt-6.3-astra";
 const ANTHROPIC: &str = "anthropic-coding-plan";
 const OPENAI: &str = "openai-codex";
+/// The API key of Anthropic. Its marks live only 5 minutes.
+const API_KEY: &str = "anthropic";
 
 struct World {
     home: Home,
@@ -722,6 +728,7 @@ impl World {
         let config = Configured {
             providers: vec![
                 definition(ANTHROPIC, ApiStyle::Messages, CLAUDE),
+                definition(API_KEY, ApiStyle::Messages, CLAUDE),
                 definition(OPENAI, ApiStyle::Responses, CODEX),
             ],
             ..Configured::default()
@@ -1401,6 +1408,55 @@ fn run_all(jobs: Vec<(Place, Vec<Act>)>) {
         eprintln!("{place:?} {acts:?}\n{reason}");
         let (acts, reason) = shortest(*place, acts);
         panic!("{place:?} {acts:?}\n{reason}");
+    }
+}
+
+/// A pause below one hour changes no message, also no thinking, and moves no fold.
+#[test]
+fn a_pause_below_an_hour_moves_no_message_and_no_fold() {
+    let requests = |place: Place, minutes: i64| {
+        let mut requests = Vec::new();
+        run(async {
+            let mut world = World::new(place, false).await;
+            let vendor = world.vendor.clone();
+            // The store reads the real clock, so the first turns are in the past.
+            vendor.behind_ms.store(minutes * 60_000, Ordering::SeqCst);
+            world.run(Act::Steps).await;
+            world.run(Act::FoldNew).await;
+            vendor.behind_ms.store(0, Ordering::SeqCst);
+            // The context gets full inside the turn after the pause.
+            world.limit.store(FULL_IN_NEXT_TURN, Ordering::SeqCst);
+            world.run(Act::Steps).await;
+            world.limit.store(1_000_000, Ordering::SeqCst);
+            world.run(Act::Steps).await;
+            world.close().await;
+            for seen in vendor.seen.lock().iter() {
+                // The first unit has the cache key of the session.
+                let units = seen.units[1..].iter().map(|unit| without_ids(unit));
+                requests.push((seen.is_summary, units.collect::<Vec<_>>()));
+            }
+        });
+        requests
+    };
+    // Three calls and an answer, then the same with a fold.
+    let before_pause = 9;
+    let api_key = Place {
+        provider: API_KEY,
+        model: CLAUDE,
+        kind: Kind::Web,
+    };
+    for place in places().into_iter().chain([api_key]) {
+        let at_once = requests(place, 0);
+        let fold = at_once.iter().position(|(is_summary, _)| *is_summary);
+        assert!(
+            fold.is_some_and(|at| at > before_pause),
+            "{place:?}: {fold:?}"
+        );
+        // This pause is longer than each limit below one hour, also the 5 minutes of the marks.
+        let later = requests(place, 59);
+        let same = at_once.iter().zip(&later).take_while(|(a, b)| a == b);
+        assert_eq!(same.count(), at_once.len(), "{place:?}");
+        assert_eq!(later.len(), at_once.len(), "{place:?}");
     }
 }
 
