@@ -48,6 +48,8 @@ jobs:
   rust-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v6
       - uses: Swatinem/rust-cache@v2
@@ -155,7 +157,7 @@ jobs:
           CARGO_FIXTURES: ${{ steps.cargo_fixtures.outcome }}
         run: python3 tools/release/license_ci.py record
       - run: cargo shear
-      - run: cargo hack check --locked -j2 --each-feature -p vis-gateway-server
+      - run: cargo hack check --locked --each-feature -p vis-gateway-server
   vis-agent:
     name: vis-agent install, update and uninstall (${{ matrix.name }})
     strategy:
@@ -172,6 +174,7 @@ jobs:
     timeout-minutes: 45
     env:
       VIS_BUILD_JOBS: 2
+      CARGO_PROFILE_TEST_DEBUG: 0
       # The runner is disposable, so the Windows test also changes the user Path.
       VIS_AGENT_TEST_USER_PATH: 1
     steps:
@@ -187,6 +190,8 @@ jobs:
             echo "HOME=$home"
           } >> "$GITHUB_ENV"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          # Leave the other cores to the user of this Mac.
+          echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
       # On the local Mac, CARGO_HOME is the shared home of the user. Its registry
       # is already on disk, and a saved copy is many GB.
       - uses: Swatinem/rust-cache@v2
@@ -202,7 +207,7 @@ jobs:
           case "$RUNNER_OS" in Windows) pattern='*-windows-x64.msi' ;; *) pattern='*-macos-universal.dmg' ;; esac
           gh release download v0.9.2 -R Blockether/vis -p "$pattern" -D "$RUNNER_TEMP/desktop"
           echo "VIS_AGENT_TEST_DESKTOP=$(ls "$RUNNER_TEMP"/desktop/*)" >> "$GITHUB_ENV"
-      - run: cargo test --locked -j2 -p vis-agent
+      - run: cargo test --locked -p vis-agent
   miri:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
