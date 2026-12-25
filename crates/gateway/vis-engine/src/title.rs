@@ -20,7 +20,9 @@ use vis_gateway_core::{
     Gateway,
     store::{SessionPatch, SettingOwner},
 };
-use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, MessageKind, Role, Route};
+use vis_llm_providers::canonical::{
+    CanonicalRequest, Content, FinalResponse, Message, MessageKind, Role, Route,
+};
 
 const MAX_CHARS: usize = 80;
 /// The model call has a hard limit, also when the transport does not stop.
@@ -381,6 +383,10 @@ async fn background_text(titler: &Titler, call: CallRequest) -> Option<String> {
             ProviderFrame::Event(_) | ProviderFrame::Cache(_) | ProviderFrame::Retry(_) => {}
         }
     };
+    // No tool runs here, so an answer that waits for one is no answer.
+    if has_call(&reply) {
+        return None;
+    }
     let answer: String = reply
         .parts
         .iter()
@@ -396,6 +402,11 @@ async fn background_text(titler: &Titler, call: CallRequest) -> Option<String> {
         })
         .collect();
     Some(answer)
+}
+
+fn has_call(reply: &FinalResponse) -> bool {
+    let mut parts = reply.parts.iter();
+    parts.any(|part| matches!(part.content, Content::ToolCall(_)))
 }
 
 fn small_model(name: &str) -> bool {
@@ -432,64 +443,73 @@ Set suggestion to exactly one natural user message, one line, at most 240 charac
 
 Return only JSON matching this schema: {"type":"object","properties":{"suggestion":{"type":["string","null"]}},"required":["suggestion"],"additionalProperties":false}."#;
 
-/// Keep the final send after compaction and routing. Sampling never writes to the thread.
+/// The final send of a turn, after compaction and routing, and its answer. Sampling never
+/// writes to the thread.
 #[derive(Debug)]
 pub struct ThreadSample {
-    route: Route,
-    request: Arc<CanonicalRequest>,
+    call: CallRequest,
     assistant: Message,
 }
 
 impl ThreadSample {
-    pub fn from_reply(
-        call: &CallRequest,
-        reply: &vis_llm_providers::canonical::FinalResponse,
-    ) -> Option<Self> {
-        if reply
-            .parts
-            .iter()
-            .any(|part| matches!(part.content, Content::ToolCall(_)))
-        {
+    pub fn from_reply(call: &CallRequest, reply: &FinalResponse) -> Option<Self> {
+        if has_call(reply) {
             return None;
         }
         let route = reply.route.as_ref().or(call.route.as_ref())?.clone();
+        let mut call = call.clone();
+        call.route = Some(route.clone());
+        // Only the route and the account that answered have the conversation in their cache.
+        let features = call.turn_features.get_or_insert_default();
+        for name in ["model_priority", "prefer_providers", "pin_account"] {
+            features.remove(name);
+        }
+        if let Some(account) = &reply.continuation.account {
+            features.insert("pin_account".into(), json!(account));
+        }
+        features.insert("provider_fallback".into(), json!(false));
+        // Do not retry cosmetic work on a busy provider.
+        features.insert("retry".into(), json!(false));
         Some(Self {
             assistant: Message {
                 role: Role::Assistant,
                 parts: reply.parts.clone().into(),
-                origin: Some(route.clone()),
+                origin: Some(route),
                 finish: reply.finish.clone(),
             }
             .with_kind(MessageKind::AssistantResponse),
-            route,
-            request: call.request.clone(),
+            call,
         })
     }
 
+    /// The final send again, with its answer and a question at the end. All else stays, also
+    /// the tools and the effort: the provider then reads the conversation from its cache.
     fn prediction(self, tid: &str) -> CallRequest {
-        let mut messages = Arc::unwrap_or_clone(self.request).messages;
-        messages.push(self.assistant);
-        messages.push(
-            Message::new(
-                Role::User,
-                vec![
-                    Content::Text {
-                        text: PREDICTION_PROMPT.into(),
-                    }
-                    .into(),
-                ],
-            )
-            .with_kind(MessageKind::ContextUpdate),
-        );
-        // Keep the sample out of the parent provider thread and its cursor.
-        let mut call = background_call(
-            format!("next-prompt-{tid}"),
-            Some(self.route),
-            serde_json::Map::from_iter([("provider_fallback".into(), json!(false))]),
-            messages,
-        );
-        call.reasoning_default = json!("auto");
-        call.request_mut().reasoning_effort = Some("auto".into());
+        let Self {
+            mut call,
+            assistant,
+        } = self;
+        // A run of its own keeps the sample out of the provider thread and cursor of the turn.
+        let id = format!("next-prompt-{tid}");
+        call.run = Run {
+            session_id: id.clone(),
+            turn_id: id.clone(),
+            run_id: id,
+        };
+        call.iteration = 0;
+        call.attempt = 0;
+        call.history = None;
+        let question = Content::Text {
+            text: PREDICTION_PROMPT.into(),
+        };
+        let question =
+            Message::new(Role::User, vec![question.into()]).with_kind(MessageKind::ContextUpdate);
+        let added = [assistant, question];
+        let request = call.request_mut();
+        request.evicted_image = None;
+        request.background = true;
+        request.aside = added.len();
+        request.messages.extend(added);
         call
     }
 

@@ -1672,16 +1672,18 @@ impl ModelDriver {
         // that policy to compatible Messages servers. An explicit marker wins.
         if style == ApiStyle::Messages
             && !request.short_answer
-            // Nothing reads the prefix of a call that Vis starts for itself again.
-            && !request.background
+            // Nothing reads the prefix of a call that Vis starts for itself again. But a
+            // question about a turn reads the prefix of that turn.
+            && (!request.background || request.aside > 0)
             && prompt_cache_ttl(id) == Some(CacheTtl::OneHour)
             && request
                 .messages
                 .iter()
                 .all(|m| m.parts.iter().all(|p| p.cache.is_none()))
         {
+            let lasting = request.lasting();
             vis_engine::prompt::mark_cache(
-                &mut request.messages,
+                request.messages.get_mut(..lasting).unwrap_or_default(),
                 CacheTtl::OneHour,
                 call.standing_context.as_deref(),
             );

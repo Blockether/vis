@@ -2,15 +2,25 @@
 use super::*;
 use crate::Resolved;
 use serde_json::json;
-use vis_engine::{cache::Prefix, transcript::text_message};
+use std::sync::atomic::AtomicBool;
+use vis_engine::{
+    cache::Prefix,
+    title::{ThreadSample, Titler},
+    transcript::text_message,
+};
 use vis_llm_providers::{
-    canonical::{Message, MessageKind, Role, ToolCall},
+    canonical::{Message, MessageKind, Role, ToolCall, ToolDefinition},
     ports::{Abort, ByteStream, HttpResponse, PortError},
 };
 
-/// The model answers each request with a signed thought and one text.
+/// The model answers each request with a signed thought and one text. It answers the question
+/// for the next message with a suggestion, and can add a call to it.
 #[derive(Default)]
-struct Host(Lock<Vec<Value>>);
+struct Host {
+    bodies: Lock<Vec<Value>>,
+    headers: Lock<Vec<Headers>>,
+    calls: AtomicBool,
+}
 struct Bytes(Option<Vec<u8>>);
 struct Close;
 
@@ -54,13 +64,43 @@ impl Credentials for Host {
 }
 impl HttpPort for Host {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
-        self.0
+        self.bodies
             .lock()
             .push(serde_json::from_slice(&request.body).unwrap());
-        let reply = json!({"type":"message","model":MODEL,"stop_reason":"end_turn",
-            "content":[{"type":"thinking","thinking":"","signature":"signed"},
-                       {"type":"text","text":"answer"}],
-            "usage":{"input_tokens":9,"output_tokens":2}});
+        self.headers.lock().push(request.headers);
+        let is_guess = String::from_utf8_lossy(&request.body).contains(QUESTION);
+        let text = if is_guess {
+            r#"{"suggestion":"Go on"}"#
+        } else {
+            "answer"
+        };
+        let calls = is_guess && self.calls.load(Ordering::SeqCst);
+        let reply = if request.url.ends_with("/responses") {
+            let mut output = vec![
+                json!({"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"signed"}),
+                json!({"type":"message","id":"msg_1","role":"assistant",
+                    "content":[{"type":"output_text","text":text}]}),
+            ];
+            if calls {
+                output.push(
+                    json!({"type":"function_call","id":"fc_1","call_id":"call_1",
+                    "name":"shell","arguments":"{}"}),
+                );
+            }
+            json!({"id":"resp_1","status":"completed","output":output,
+                "usage":{"input_tokens":9,"output_tokens":2}})
+        } else {
+            let mut content = vec![
+                json!({"type":"thinking","thinking":"","signature":"signed"}),
+                json!({"type":"text","text":text}),
+            ];
+            if calls {
+                content.push(json!({"type":"tool_use","id":"toolu_1","name":"shell","input":{}}));
+            }
+            let stop = if calls { "tool_use" } else { "end_turn" };
+            json!({"type":"message","model":MODEL,"stop_reason":stop,"content":content,
+                "usage":{"input_tokens":9,"output_tokens":2}})
+        };
         Box::pin(async move {
             Ok(HttpResponse {
                 status: 200,
@@ -73,21 +113,27 @@ impl HttpPort for Host {
 }
 
 const MODEL: &str = "claude-opus-5-6";
+const QUESTION: &str = "Predict the single message";
 
 struct Session {
     driver: ModelDriver,
     host: Arc<Host>,
     cache: Prefix,
+    route: Route,
 }
 
 impl Session {
     fn new() -> Self {
+        Self::on("anthropic", ApiStyle::Messages, MODEL)
+    }
+
+    fn on(provider: &str, style: ApiStyle, model: &str) -> Self {
         let host = Arc::new(Host::default());
         let config = Configured {
             providers: vec![Definition {
-                id: "anthropic".into(),
-                style: Some(ApiStyle::Messages),
-                models: vec![Model::from_name(MODEL)],
+                id: provider.into(),
+                style: Some(style),
+                models: vec![Model::from_name(model)],
                 ..Definition::default()
             }],
             ..Configured::default()
@@ -104,28 +150,29 @@ impl Session {
             driver,
             host,
             cache: Prefix::default(),
+            route: Route {
+                provider: provider.into(),
+                model: model.into(),
+            },
         }
     }
 
-    /// Send one step of `turn`. Return the messages on the wire.
-    fn send(&mut self, turn: u64, messages: &[Message]) -> Vec<Value> {
+    /// One step of `turn`.
+    fn call(&self, turn: u64, messages: &[Message]) -> CallRequest {
         let request = CanonicalRequest {
             messages: messages.to_vec(),
             max_tokens: Some(4096),
             stream: true,
             ..Default::default()
         };
-        let call = CallRequest {
+        CallRequest {
             run: Run {
                 session_id: "session".into(),
                 turn_id: format!("turn-{turn}"),
                 run_id: "run".into(),
             },
             iteration: 1,
-            route: Some(Route {
-                provider: "anthropic".into(),
-                model: MODEL.into(),
-            }),
+            route: Some(self.route.clone()),
             attempt: 0,
             request: request.into(),
             reasoning_default: Value::Null,
@@ -134,7 +181,18 @@ impl Session {
             turn_features: None,
             cache: Some(self.cache.clone()),
             history: None,
-        };
+        }
+    }
+
+    /// Send one step of `turn`. Return the messages on the wire.
+    fn send(&mut self, turn: u64, messages: &[Message]) -> Vec<Value> {
+        let call = self.call(turn, messages);
+        self.post(call);
+        let sent = self.host.bodies.lock().pop().unwrap();
+        sent["messages"].as_array().unwrap().clone()
+    }
+
+    fn post(&mut self, call: CallRequest) -> FinalResponse {
         let mut cx = Context::from_waker(std::task::Waker::noop());
         let mut future = self.driver.request(call);
         let Poll::Ready(Ok(mut stream)) = Pin::new(&mut future).poll(&mut cx) else {
@@ -145,13 +203,11 @@ impl Session {
                 Poll::Ready(Some(ProviderFrame::Cache(sent))) => {
                     self.cache.last = Some(Arc::new(*sent));
                 }
-                Poll::Ready(Some(ProviderFrame::Reply(_))) => break,
+                Poll::Ready(Some(ProviderFrame::Reply(reply))) => return *reply,
                 Poll::Ready(Some(ProviderFrame::Event(_))) => {}
                 frame => panic!("unexpected frame: {frame:?}"),
             }
         }
-        let sent = self.host.0.lock().pop().unwrap();
-        sent["messages"].as_array().unwrap().clone()
     }
 
     /// Save the last request in the store and read it again.
@@ -276,4 +332,101 @@ fn a_turn_after_an_image_sends_the_same_history_again() {
     assert!(image(&first)["data"].is_string());
     assert_eq!(image(&next), image(&first));
     assert_eq!(next[1]["content"][0]["signature"], "signed");
+}
+
+/// Guess the next message of the user after this call.
+fn suggest(session: &Session, call: &CallRequest, reply: &FinalResponse) -> Option<String> {
+    let titler = Titler {
+        provider: Arc::new(session.driver.clone()),
+        fleet: Vec::new(),
+    };
+    let sample = ThreadSample::from_reply(call, reply).unwrap();
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(sample.next_prompt(&titler, "turn")).poll(&mut cx) {
+        Poll::Ready(text) => text,
+        Poll::Pending => panic!("expected an answer"),
+    }
+}
+
+/// The places on the wire where the request asks for a cache entry.
+fn marks(items: &[Value]) -> Vec<usize> {
+    let is_marked = |item: &Value| {
+        let text = item.to_string();
+        text.contains("cache_control") || text.contains("prompt_cache_breakpoint")
+    };
+    (0..items.len())
+        .filter(|&at| is_marked(&items[at]))
+        .collect()
+}
+
+/// The provider has the last request in its cache. A suggestion that changes one byte before
+/// its end pays for the whole conversation again.
+#[test]
+fn a_suggestion_is_the_last_request_with_the_answer_and_a_question() {
+    let places = [
+        ("anthropic", ApiStyle::Messages, MODEL),
+        ("openai", ApiStyle::Responses, "gpt-6.3-astra"),
+        ("openai-codex", ApiStyle::Responses, "gpt-6.3-astra"),
+    ];
+    for (provider, style, model) in places {
+        let mut session = Session::on(provider, style, model);
+        let mut messages = vec![text_message(Role::System, "Rules."), user("one")];
+        for turn in 1..=3 {
+            // The last turn has no tool step.
+            let steps = if turn == 3 { 0 } else { 2 };
+            messages.extend((1..=steps).flat_map(|index| step(turn, index)));
+            let mut call = session.call(turn, &messages);
+            call.reasoning_default = json!("high");
+            call.standing_context = Some("The project is in /work.".into());
+            let request = call.request_mut();
+            request.cache_key = Some("vis-ws-root".into());
+            request.tools = vec![ToolDefinition {
+                name: "shell".into(),
+                description: Some("Run code.".into()),
+                schema: json!({"type":"object","properties":{"code":{"type":"string"}},
+                    "required":["code"],"additionalProperties":false}),
+            }];
+            let reply = session.post(call.clone());
+            assert_eq!(suggest(&session, &call, &reply).as_deref(), Some("Go on"));
+
+            let mut bodies = std::mem::take(&mut *session.host.bodies.lock());
+            let headers = std::mem::take(&mut *session.host.headers.lock());
+            let field = if style == ApiStyle::Messages {
+                "messages"
+            } else {
+                "input"
+            };
+            let [last, guess] = [0, 1].map(|at| bodies[at][field].take());
+            let place = format!("{provider} turn {turn}");
+            assert_eq!(bodies[1], bodies[0], "{place}: tools, rules or effort");
+            assert_eq!(headers[1].get("session-id"), headers[0].get("session-id"));
+            // Codex finds its cache by this header.
+            let has_id = headers[0].contains_key("session-id");
+            assert_eq!(has_id, provider == "openai-codex");
+            let (last, guess) = (last.as_array().unwrap(), guess.as_array().unwrap());
+            // Codex takes no marks.
+            assert_eq!(marks(last).is_empty(), provider == "openai-codex");
+            assert_eq!(guess[..last.len()], last[..], "{place}");
+            let added = &guess[last.len()..];
+            assert!(marks(added).is_empty(), "{place}: nobody reads the end");
+            let text = json!(added).to_string();
+            assert!(text.contains("signed"), "{place}: the thought is gone");
+            assert!(text.contains("answer") && text.contains(QUESTION));
+
+            // The next turn does not know about the suggestion.
+            session.end_turn();
+            messages.push(text_message(Role::Assistant, "answer"));
+            messages.push(user("next"));
+        }
+    }
+}
+
+/// The request has the tools of the turn, so the model can answer with a call. Vis never runs it.
+#[test]
+fn a_suggestion_that_calls_a_tool_is_dropped() {
+    let mut session = Session::new();
+    let call = session.call(1, &[user("one")]);
+    let reply = session.post(call.clone());
+    session.host.calls.store(true, Ordering::SeqCst);
+    assert_eq!(suggest(&session, &call, &reply), None);
 }

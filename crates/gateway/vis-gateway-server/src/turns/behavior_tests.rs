@@ -1651,13 +1651,22 @@ fn prediction_samples_the_last_send_and_reply_without_changing_the_thread() {
             let calls = script.calls.lock();
             let predictions = script.predictions.lock();
             let sample = &predictions[1];
-            assert_eq!(sample.route, calls[1].route);
-            assert_eq!(sample.reasoning_default, "auto");
-            assert_eq!(sample.request.reasoning_effort.as_deref(), Some("auto"));
-            assert!(sample.request.background && sample.request.tools.is_empty());
+            // The same request with two more messages, in a run of its own.
+            let last = &calls[1];
+            assert_ne!(sample.run, last.run);
+            assert_eq!(sample.route, last.route);
+            assert_eq!(sample.reasoning_default, last.reasoning_default);
+            assert_eq!(sample.standing_context, last.standing_context);
+            assert_eq!(sample.extra_body, last.extra_body);
+            assert_eq!(sample.cache, last.cache);
+            assert!(sample.request.background);
             let messages = &sample.request.messages;
             let n = messages.len();
-            assert_eq!(messages[..n - 2], calls[1].request.messages);
+            let mut request = sample.request.as_ref().clone();
+            request.messages.truncate(n - 2);
+            request.background = false;
+            request.aside = 0;
+            assert_eq!(request, *last.request);
             assert!(
                 serde_json::to_string(messages)
                     .unwrap()

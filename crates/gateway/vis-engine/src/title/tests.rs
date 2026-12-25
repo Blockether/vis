@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Map;
 
 #[test]
 fn next_prompt_is_short_optional_and_not_a_command() {
@@ -254,5 +255,34 @@ mod tests_support {
         > {
             unreachable!("Route choice sends nothing.")
         }
+    }
+}
+
+/// Another account or model has no cache of the conversation.
+#[test]
+fn a_suggestion_asks_the_route_and_the_account_that_answered() {
+    let route = |model: &str| Route {
+        provider: "openai-codex".into(),
+        model: model.into(),
+    };
+    let mut call = background_call("turn".into(), Some(route("first")), Map::new(), Vec::new());
+    let features = json!({"model_priority":[{"provider":"openai-codex","model":"first"}],
+        "prefer_providers":["zai"],"pin_account":"a","thinking_display":"omitted"});
+    call.turn_features = features.as_object().cloned();
+    for (account, pinned) in [(Some("b"), json!("b")), (None, Value::Null)] {
+        let mut reply = FinalResponse {
+            route: Some(route("second")),
+            ..FinalResponse::default()
+        };
+        reply.continuation.account = account.map(str::to_owned);
+        let sample = ThreadSample::from_reply(&call, &reply).unwrap();
+        let sent = sample.prediction("t1");
+        assert_eq!(sent.route, reply.route);
+        let mut expected =
+            json!({"provider_fallback":false,"retry":false,"thinking_display":"omitted"});
+        if !pinned.is_null() {
+            expected["pin_account"] = pinned;
+        }
+        assert_eq!(sent.turn_features, expected.as_object().cloned());
     }
 }

@@ -193,6 +193,7 @@ fn request_parts(
         && let Some(message) = messages
             .iter_mut()
             .rev()
+            .skip(request.aside)
             .filter(|m| m.role != Role::Assistant && m.parts.iter().any(eligible))
             .nth(1)
         && let Some(part) = message.parts.iter_mut().rev().find(|p| eligible(p))

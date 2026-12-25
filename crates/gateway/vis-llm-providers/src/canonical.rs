@@ -456,6 +456,17 @@ pub struct CanonicalRequest {
     /// GitHub Copilot then bills it as started by an agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+    /// The number of messages at the end that no later request has. They get no cache mark:
+    /// the marks stay where the request before this one has them.
+    #[serde(skip)]
+    pub aside: usize,
+}
+
+impl CanonicalRequest {
+    /// The number of messages that a later request can have too.
+    pub fn lasting(&self) -> usize {
+        self.messages.len().saturating_sub(self.aside)
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
