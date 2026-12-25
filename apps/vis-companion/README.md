@@ -74,6 +74,10 @@ owner instead of re-exporting them through a component file. A changed literal
 can still make Vite reload an importer. Run `node scripts/refresh-lint.mjs`
 to check just these boundaries.
 
+The start chunk must not hold the chat engine, because the session list waits for it.
+`node scripts/start-chunk-lint.mjs` follows the static imports of `src/main.tsx` and
+prints the import that brings the engine in. Load such a screen with `splitScreen`.
+
 ## Testing
 
 ```sh

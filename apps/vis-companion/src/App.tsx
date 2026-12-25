@@ -44,6 +44,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/component
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { menuPosition, type MenuPosition } from './lib/anchored-menu';
 import { GlobalApps } from './components/GlobalApps';
+import { warmGlobalAppSurface } from './components/GlobalAppSurface';
 import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
 import { canOpenApp } from './lib/app-view';
@@ -86,6 +87,7 @@ function prefetchScreens() {
   sessionScreen.warm();
   settingsDialog.warm();
   warmScopedSettings();
+  warmGlobalAppSurface();
 }
 
 /**

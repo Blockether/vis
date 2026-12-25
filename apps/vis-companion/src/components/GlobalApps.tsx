@@ -7,7 +7,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import { SessionEventsContext } from '../lib/session-events';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import { AppSurface } from './AppAttachment';
+import { GlobalAppSurface } from './GlobalAppSurface';
 
 interface GlobalAppsProps {
   client: GatewayClient;
@@ -29,7 +29,7 @@ export function GlobalApps({ client, hub, apps, openId, onClose }: GlobalAppsPro
   return (
     <SessionEventsContext.Provider value={hub}>
       {picked && (
-        <AppSurface key={picked.id} client={client} sid={null} viewId={picked.id} fallbackTitle={picked.title} onClose={onClose} />
+        <GlobalAppSurface key={picked.id} client={client} sid={null} viewId={picked.id} fallbackTitle={picked.title} onClose={onClose} />
       )}
     </SessionEventsContext.Provider>
   );
