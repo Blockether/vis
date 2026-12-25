@@ -4,14 +4,15 @@ import { ArrowOutIcon, CircleXIcon, DownloadIcon, ShareIcon } from './icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { COMPACT_MENU } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
+import { iconSize } from '@/components/ui/classes';
 
 /** The verb a running or failed press belongs to. */
 export type Press = { verb: FileVerb; isFailed: boolean } | null;
 
-function verbIcon(verb: FileVerb): ReactNode {
-  if (verb === 'Share') return <ShareIcon />;
-  if (verb === 'Open in app') return <ArrowOutIcon />;
-  return <DownloadIcon />;
+function verbIcon(verb: FileVerb, className?: string): ReactNode {
+  if (verb === 'Share') return <ShareIcon className={className} />;
+  if (verb === 'Open in app') return <ArrowOutIcon className={className} />;
+  return <DownloadIcon className={className} />;
 }
 
 export function FileActionCells({ verbs, press, isBusy, inMenu, run }: {
@@ -41,21 +42,20 @@ export function FileActionCells({ verbs, press, isBusy, inMenu, run }: {
       );
     }
     return (
-      <Button key={verb} variant="band" size="default"
+      <Button key={verb} variant="ghost" size="icon"
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
         title={text}
-        className={isFailed ? 'bg-warn-surface' : undefined}
+        aria-label={text}
+        className={isFailed ? 'text-err-ink' : undefined}
         onClick={() => run(verb)}
       >
-        <span className="flex items-center gap-(--layout-gap)">
-          {isFailed ? <CircleXIcon /> : verbIcon(verb)}
-          <span className="sr-only">{text}</span>
-        </span>
+        {isFailed ? <CircleXIcon className={iconSize.action} /> : verbIcon(verb, iconSize.action)}
       </Button>
     );
   });
-  return <>{cells}</>;
+  if (inMenu) return <>{cells}</>;
+  return <div className="flex shrink-0 items-center gap-(--layout-icon-gap) self-center px-(--layout-gutter)">{cells}</div>;
 }
 
 export function FileActionNotice({ status, error }: { status: string; error: string }) {

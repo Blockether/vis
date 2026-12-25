@@ -87,11 +87,12 @@ export function OverlayScreen({
   const { position } = overlayLayer();
   return (
     <div
-      className={`${position} inset-0 z-50 flex h-full min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain bg-panel pt-(--layout-safe-top)`}
+      className={`${position} inset-0 z-50 flex h-full min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain bg-panel`}
     >
       <DialogHeader
         isCloseLeading
         isWindowTop
+        className="pt-(--layout-safe-top)"
         title={title}
         isTitleTruncated
         subtitle={subtitle}

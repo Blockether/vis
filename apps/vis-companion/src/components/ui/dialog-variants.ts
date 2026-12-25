@@ -34,7 +34,6 @@ export const dialogHeaderVariants = cva(
         band: 'min-h-(--layout-header)',
         default: 'min-h-(--layout-header)',
       },
-      isStacked: { true: 'border-t' },
       wrapActions: { true: 'app-header-wrap' },
     },
   },

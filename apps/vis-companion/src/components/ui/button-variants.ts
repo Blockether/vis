@@ -178,7 +178,7 @@ export const buttonVariants = cva('', {
     },
     // Keep the close mark on the same rail as the section and row chevrons.
     { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch [&>svg]:mr-(--layout-gutter) mouse:w-9' },
-    { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch [&>svg]:ml-(--layout-gutter) mouse:w-9' },
+    { variant: 'close', size: 'band-leading', class: 'justify-items-start self-stretch [&>svg]:ml-(--layout-gutter)' },
     { variant: ['load-more', 'load-more-error'], class: 'mt-(--layout-compact) flex w-full min-w-0 items-center gap-(--layout-gap) face-app type-control-caption' },
     {
       variant: ['load-more', 'load-more-error'], size: 'default',

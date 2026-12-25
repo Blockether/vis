@@ -647,7 +647,6 @@ function DetailOverlay({
       <DialogHeader
         isUnderNotch
         isWindowTop
-        isStacked
         isCloseLeading
         title={name}
         isTitleTruncated

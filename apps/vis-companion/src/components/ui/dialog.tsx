@@ -178,9 +178,7 @@ type DialogHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onC
   actions?: ReactNode;
   /** Keep the close button below the safe-area inset. */
   isUnderNotch?: boolean;
-  /** Draw a thin line between this band and the band below it. */
-  isStacked?: boolean;
-  /** Put Back before a file name to keep it clear of the Share action. */
+  /** A full screen that opens over a session: Back comes first and the row matches the session header. */
   isCloseLeading?: boolean;
   /** Match the app bar, clear the macOS window controls and let the reader drag the window. */
   isWindowTop?: boolean;
@@ -195,9 +193,46 @@ type DialogHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onC
 
 // Align the title at the start to make room for a subtitle. Match the list band height
 // and keep a full-width edge where the scrolling body meets the header.
-function headerHeight(screen: boolean, band: ReactNode) {
-  if (screen) return 'screen';
+function headerHeight(isPaneTall: boolean, band: ReactNode) {
+  if (isPaneTall) return 'screen';
   return band ? 'band' : 'default';
+}
+
+type HeaderHeadingProps = Pick<DialogHeaderProps, 'title' | 'titleId' | 'subtitle' | 'subtitleId' | 'isTitleHidden'
+  | 'isTitleTruncated' | 'isCloseLeading' | 'isWindowTop' | 'band'>;
+
+function headingInset({ isCloseLeading, subtitle }: HeaderHeadingProps) {
+  if (!isCloseLeading) return LIST_EDGE;
+  return subtitle ? 'px-(--layout-md)' : 'px-(--layout-md) mouse:py-0';
+}
+
+function titleClass({ isTitleHidden, band, isCloseLeading, isTitleTruncated }: HeaderHeadingProps) {
+  if (isTitleHidden || band) return 'sr-only';
+  return cn(
+    isCloseLeading
+      ? 'type-navigation-copy emphasis-heading text-white'
+      : 'face-app type-control-detail emphasis-label spacing-default text-foreground',
+    // File names use one row. Questions can wrap to three.
+    isTitleTruncated ? 'truncate' : 'line-clamp-3',
+  );
+}
+
+function HeaderHeading(props: HeaderHeadingProps) {
+  const { title, titleId, subtitle, subtitleId, isWindowTop, band } = props;
+  return (
+    <div data-tauri-drag-region={isWindowTop || undefined}
+      className={cn('min-w-0 flex-1 self-center py-(--layout-xs)', headingInset(props), band && 'flex items-center text-foreground')}>
+      <DialogTitle id={titleId} className={titleClass(props)} title={typeof title === 'string' ? title : undefined}>
+        {title}
+      </DialogTitle>
+      {band}
+      {subtitle && (
+        <DialogDescription id={subtitleId} className="truncate">
+          {subtitle}
+        </DialogDescription>
+      )}
+    </div>
+  );
 }
 
 export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function DialogHeader({
@@ -212,7 +247,6 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   closeLabel,
   onClose,
   isUnderNotch = false,
-  isStacked = false,
   isCloseLeading = false,
   isWindowTop = false,
   leading,
@@ -220,9 +254,9 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   className,
   ...props
 }, ref) {
-  const height = headerHeight(useContext(IsScreen), band);
+  const height = headerHeight(useContext(IsScreen) || isCloseLeading, band);
   const close = onClose
-    ? <CloseButton className="w-9" size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
+    ? <CloseButton className={isCloseLeading ? undefined : 'w-9'} size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
   return (
     <header
@@ -232,30 +266,13 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
       data-slot="dialog-header"
       data-tauri-drag-region={isWindowTop || undefined}
       className={cn(
-        dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions, height }),
+        dialogHeaderVariants({ isUnderNotch, isWindowTop, wrapActions, height }),
         className,
       )}
     >
       {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-(--layout-xs)', !isCloseLeading && LIST_EDGE, band && 'flex items-center text-foreground')}>
-        {/* File names use one row. Questions can wrap to three. */}
-        <DialogTitle
-          id={titleId}
-          className={isTitleHidden || band
-            ? 'sr-only'
-            : cn('face-app type-control-detail emphasis-label spacing-default text-foreground', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
-          title={typeof title === 'string' ? title : undefined}
-        >
-          {title}
-        </DialogTitle>
-        {band}
-        {subtitle && (
-          <DialogDescription id={subtitleId} className="truncate">
-            {subtitle}
-          </DialogDescription>
-        )}
-      </div>
+      <HeaderHeading {...{ title, titleId, subtitle, subtitleId, isTitleHidden, isTitleTruncated, isCloseLeading, isWindowTop, band }} />
       {actions}
       {!isCloseLeading && close}
     </header>
