@@ -195,7 +195,7 @@ impl Invocation {
         }
         let result = tokio::select! {
             biased;
-            () = crate::host::callbacks::cancelled(&self.cancel) => return,
+            () = self.cancel.cancelled() => return,
             result = state.call(self.worker, &self.owner, &self.name, self.args) => result,
         };
         if !self.cancel.is_cancelled() {

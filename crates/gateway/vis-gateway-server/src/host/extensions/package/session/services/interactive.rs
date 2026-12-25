@@ -276,7 +276,7 @@ async fn run(
             Owner::Extension(owner.into()),
             body,
             Box::pin(async {
-                crate::host::callbacks::cancelled(cancel).await;
+                cancel.cancelled().await;
                 if let Some(gw) = gw.upgrade() {
                     relay.after_turn(&gw, sid).await;
                 }

@@ -209,7 +209,7 @@ impl Route<'_> {
             biased;
             () = async {
                 if let Some(cancel) = self.cancel {
-                    crate::host::callbacks::cancelled(cancel).await;
+                    cancel.cancelled().await;
                 } else {
                     pending::<()>().await;
                 }

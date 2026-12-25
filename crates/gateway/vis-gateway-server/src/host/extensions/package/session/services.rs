@@ -466,7 +466,7 @@ impl HostCalls for Services {
                 .attachments
                 .as_ref()
                 .ok_or(HostFailure)?
-                .call(door, request, payload, cancel);
+                .call(door, request, payload, &cancel);
         }
         if matches!(service, Service::Interactive(interactive::Door::Activity))
             && self.interactive.is_none()

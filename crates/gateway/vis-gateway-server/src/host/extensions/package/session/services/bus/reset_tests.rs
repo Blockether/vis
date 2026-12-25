@@ -34,8 +34,8 @@ async fn reset_fences_queued_call_owned_requests() {
                     call: Some(CallId("call".into())),
                     origin: CallId("call".into()),
                     payload: Value::Null,
-                    closed: cancel.weak_flag(),
-                    generation: Arc::downgrade(&bus.peer_closed.lock().unwrap()),
+                    closed: cancel.downgrade(),
+                    generation: bus.peer_closed.lock().unwrap().downgrade(),
                     cancel: cancel.clone(),
                     reply,
                 }))

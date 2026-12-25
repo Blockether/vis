@@ -44,7 +44,7 @@ impl Services {
         scope: &EvalScope,
         gw: &Arc<Gateway>,
         reply: &dyn Reply,
-        cancel: &Cancellation,
+        cancel: &CallbackCancel,
     ) -> Result<Output, ApiError> {
         let Invoke {
             id,
@@ -54,7 +54,7 @@ impl Services {
             ..
         } = call;
         let tool = scope.catalog.admit(&requested, &args)?;
-        if !reply.live() || cancel.flag.is_cancelled() {
+        if !reply.live() || cancel.is_cancelled() {
             return Err(stale());
         }
         if crate::host::input::claims(tool) {
@@ -66,7 +66,7 @@ impl Services {
                     &self.dispatch.sid,
                     Owner::Guest,
                     body,
-                    Box::pin(cancel.wait()),
+                    Box::pin(cancel.cancelled()),
                     Box::new(|waiting| reply.waiting(waiting)),
                 )
                 .await
@@ -304,7 +304,7 @@ impl Services {
             named(args),
             bindings,
             Control {
-                cancel: &request.cancel.flag,
+                cancel: request.cancel,
                 waiting: &|waiting| request.reply.waiting(waiting),
                 fold_span,
             },
@@ -331,7 +331,7 @@ impl Services {
             _ => Some(self.file_writes.lock().await),
         };
         self.scope.recheck(request.scope)?;
-        if request.cancel.flag.is_cancelled() {
+        if request.cancel.is_cancelled() {
             return Err(stale());
         }
         if tool == "session.attach"
@@ -360,7 +360,7 @@ impl Services {
             },
         };
         let native = self.native.clone();
-        let cancel = request.cancel.flag.clone();
+        let cancel = request.cancel.clone();
         tokio::task::spawn_blocking(move || {
             let result = native.call(req, cancel).map_err(|_| failed())?;
             finish(native_answer(name, result)?)
@@ -373,7 +373,7 @@ impl Services {
     /// shell that the block awaits. A wait for several shells watches them, so they stay.
     async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
         let answer = self.first_exit(request, &mut args).await;
-        if request.cancel.flag.is_cancelled() && (request.scope.stopped)() {
+        if request.cancel.is_cancelled() && (request.scope.stopped)() {
             let mut handles = foreign::view::<Awaited>(&args).handles;
             let awaited = handles.pop().filter(|_| handles.is_empty());
             let ids = awaited.and_then(|handle| handle.id).into_iter().collect();
@@ -421,7 +421,7 @@ impl Services {
             request.reply.waiting(true);
             tokio::select! {
                 biased;
-                () = request.cancel.wait() => return Err(stale()),
+                () = request.cancel.cancelled() => return Err(stale()),
                 () = &mut input, if steerable => {
                     request.reply.waiting(false);
                     result.as_object_mut().ok_or_else(invalid)?
@@ -521,7 +521,7 @@ impl Services {
                 body,
                 &|waiting| request.reply.waiting(waiting),
                 &|| {
-                    if request.cancel.flag.is_cancelled() || !request.reply.live() {
+                    if request.cancel.is_cancelled() || !request.reply.live() {
                         return Err(stale());
                     }
                     self.scope.recheck(request.scope)
@@ -538,13 +538,13 @@ impl Services {
 }
 
 fn interruptible<'a>(
-    cancel: &'a Cancellation,
+    cancel: &'a CallbackCancel,
     pending: impl Future<Output = Answer> + Send + 'a,
 ) -> vis_gateway_core::ports::BoxFuture<'a, Answer> {
     Box::pin(async move {
         tokio::select! {
             biased;
-            () = cancel.wait() => Err(stale()),
+            () = cancel.cancelled() => Err(stale()),
             result = pending => result,
         }
     })
@@ -554,7 +554,7 @@ struct Request<'a> {
     scope: &'a EvalScope,
     gw: &'a Arc<Gateway>,
     id: u64,
-    cancel: &'a Cancellation,
+    cancel: &'a CallbackCancel,
     reply: &'a dyn Reply,
 }
 
@@ -767,7 +767,7 @@ async fn wait_tasks(
             &ids,
             end,
             &|waiting| request.reply.waiting(waiting),
-            request.cancel.wait(),
+            request.cancel.cancelled(),
         )
         .await?
         .ok_or_else(stale)

@@ -1,5 +1,5 @@
 //! Pure codecs for Vis gateway wire and storage boundaries, and the
-//! shared lock and future types.
+//! shared lock, signal and future types.
 
 #![cfg_attr(
     not(test),
@@ -19,5 +19,6 @@ pub mod etag;
 pub mod future;
 pub mod id;
 pub mod lock;
+pub mod signal;
 pub mod sse;
 pub mod wire;

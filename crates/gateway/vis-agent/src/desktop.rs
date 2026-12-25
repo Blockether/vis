@@ -21,6 +21,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
+#[cfg(unix)]
+use vis_guest::native::exit;
 
 /// The bundle identifiers of the desktop app: release and beta share one, dev has its own.
 pub(crate) const BUNDLE_ID: &str = "com.blockether.viscompanion.desktop";
@@ -683,8 +685,8 @@ pub(crate) fn is_other_desktop(
 }
 
 #[cfg(unix)]
-fn stop_process(ctx: &Ctx, pid: u32, command: &str) {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
+fn stop_process(ctx: &Ctx, id: u32, command: &str) {
+    let Ok(pid) = libc::pid_t::try_from(id) else {
         return;
     };
     // SAFETY: SIGTERM to a process that this user started.
@@ -692,12 +694,8 @@ fn stop_process(ctx: &Ctx, pid: u32, command: &str) {
         return;
     }
     ctx.say(&format!("closed the desktop app still running ({command})"));
-    for _ in 0..10 {
-        // SAFETY: signal 0 only checks that the process exists.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+    if exit::wait(id, std::time::Duration::from_secs(5)).unwrap_or_default() {
+        return;
     }
     // SAFETY: SIGKILL to the same process after it ignored SIGTERM.
     unsafe { libc::kill(pid, libc::SIGKILL) };

@@ -365,7 +365,7 @@ impl Shells {
         self.runtime.block_on(async {
             tokio::select! {
                 biased;
-                () = crate::host::callbacks::cancelled(cancel) => Err(problem(499, "cancelled", "The extension call ended.")),
+                () = cancel.cancelled() => Err(problem(499, "cancelled", "The extension call ended.")),
                 result = self.actor.shell(call) => result,
             }
         })

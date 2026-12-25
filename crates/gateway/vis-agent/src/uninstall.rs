@@ -10,8 +10,9 @@ use std::{
     io::{self, BufRead, IsTerminal},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use vis_guest::native::exit;
 
 const DESKTOP_IDS: [&str; 2] = [
     "com.blockether.viscompanion.desktop",
@@ -211,17 +212,13 @@ fn stop_gateway(ctx: &Ctx) -> bool {
     else {
         return true;
     };
-    let deadline = Instant::now().checked_add(Duration::from_secs(30));
-    while alive(pid) {
-        if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
-            ctx.warn(&format!(
-                "uninstall: the gateway (pid {pid}) is still running"
-            ));
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(500));
+    let has_ended = exit::wait(pid, Duration::from_secs(30)).unwrap_or_else(|_| !alive(pid));
+    if !has_ended {
+        ctx.warn(&format!(
+            "uninstall: the gateway (pid {pid}) is still running"
+        ));
     }
-    true
+    has_ended
 }
 
 #[cfg(unix)]

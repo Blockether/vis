@@ -15,13 +15,10 @@ use std::{
     collections::{BTreeMap, VecDeque},
     future::poll_fn,
     pin::Pin,
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Weak},
     task::{Context, Poll, Waker},
 };
-use vis_codec::lock::Lock;
+use vis_codec::{lock::Lock, signal::WeakSignal};
 use vis_contract::{
     event::{Notification, Payload},
     gateway::{NoticeLevel, Reach},
@@ -40,7 +37,7 @@ enum Owner {
         name: String,
         peer: String,
         call: Option<String>,
-        closed: Option<Weak<AtomicBool>>,
+        closed: Option<WeakSignal>,
     },
 }
 
@@ -57,11 +54,8 @@ impl Owner {
     }
 }
 
-fn stopped(flag: Option<&Weak<AtomicBool>>) -> bool {
-    flag.is_some_and(|flag| {
-        flag.upgrade()
-            .is_none_or(|flag| flag.load(Ordering::Acquire))
-    })
+fn stopped(closed: Option<&WeakSignal>) -> bool {
+    closed.is_some_and(WeakSignal::is_set)
 }
 
 #[derive(Debug)]

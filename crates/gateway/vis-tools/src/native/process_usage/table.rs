@@ -2,7 +2,12 @@ use super::ResourceTable;
 #[cfg(unix)]
 use super::{Command, Read, Stdio, Usage, parse};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+#[cfg(unix)]
+use vis_guest::native::exit;
 
 pub(crate) fn resource_table(roots: &[u32]) -> ResourceTable {
     #[cfg(unix)]
@@ -93,19 +98,17 @@ pub(super) fn snapshot() -> Option<(u32, String)> {
     ps("pid=,ppid=,rss=,pcpu=,time=")
 }
 
-/// Does `leader` or a process in its group still run? One that waits for its reap does not.
-/// True too when the system does not tell.
+/// A process of the group of `leader` that still runs. One that waits for its reap does not.
 #[cfg(unix)]
-pub(crate) fn group_runs(leader: u32) -> bool {
-    let Some((_, rows)) = ps("pid=,pgid=,stat=") else {
-        return true;
-    };
-    rows.lines().any(|line| {
+pub(crate) fn group_member(leader: u32) -> io::Result<Option<u32>> {
+    let (_, rows) = ps("pid=,pgid=,stat=").ok_or(io::ErrorKind::TimedOut)?;
+    Ok(rows.lines().find_map(|line| {
         let mut cells = line.split_ascii_whitespace();
         let mut id = || cells.next().and_then(|id| id.parse().ok());
-        let is_ours = [id(), id()].contains(&Some(leader));
-        is_ours && cells.next().is_some_and(|state| !state.starts_with('Z'))
-    })
+        let (pid, group) = (id()?, id()?);
+        let runs = [pid, group].contains(&leader) && !cells.next()?.starts_with('Z');
+        runs.then_some(pid)
+    }))
 }
 
 #[cfg(unix)]
@@ -159,13 +162,9 @@ fn read_output(child: &mut std::process::Child, deadline: Instant) -> Option<Str
         bytes.extend_from_slice(buf.get(..n)?);
     }
     // Closing stdout need not mean the child has exited.
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        if let Some(status) = child.try_wait().ok()? {
-            return status.success().then(|| String::from_utf8(bytes).ok())?;
-        }
-        std::thread::sleep(remaining.min(Duration::from_millis(1)));
-    }
-    None
+    let left = deadline.saturating_duration_since(Instant::now());
+    let status = exit::reap(child, left).ok()??;
+    status.success().then(|| String::from_utf8(bytes).ok())?
 }
 
 #[cfg(target_os = "macos")]

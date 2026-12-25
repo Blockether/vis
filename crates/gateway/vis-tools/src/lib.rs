@@ -47,6 +47,7 @@ pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
 use page::{Door, Page, PageCall, Pages, Replay, Window, page_count};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use vis_codec::signal::Signal;
 use vis_contract::{activity::Row, shell::ShellResult};
 
 /// The peer verifies the namespace and call before dispatch. Never use payload
@@ -229,7 +230,8 @@ pub struct Tools<'a> {
     tasks: shell::Tasks,
     task_number: Option<&'a TaskNumber>,
     library: Option<&'a dyn Library>,
-    cancel: Option<Box<dyn Fn() -> bool>>,
+    /// Each of them ends the call that runs.
+    cancel: Vec<Signal>,
 }
 
 impl<'a> Tools<'a> {
@@ -248,7 +250,7 @@ impl<'a> Tools<'a> {
             tasks: shell::Tasks::default(),
             task_number: None,
             library: None,
-            cancel: None,
+            cancel: Vec::new(),
         }
     }
 
@@ -302,20 +304,20 @@ impl<'a> Tools<'a> {
     }
 
     fn cancelled(&self) -> bool {
-        self.cancel.as_ref().is_some_and(|check| check())
+        self.cancel.iter().any(Signal::is_set)
     }
 
-    /// Use the same cancellation flag as the admitted worker callback.
+    /// Each signal of `cancel` ends the call.
     pub fn call_with_cancel(
         &mut self,
         caller: &Caller,
         tool: &str,
         args: HostArguments,
-        cancel: impl Fn() -> bool + 'static,
+        cancel: impl IntoIterator<Item = Signal>,
     ) -> Option<HostResult> {
-        self.cancel = Some(Box::new(cancel));
+        self.cancel.extend(cancel);
         let answer = self.call(caller, tool, args);
-        self.cancel = None;
+        self.cancel.clear();
         answer
     }
 
@@ -379,11 +381,11 @@ impl<'a> Tools<'a> {
         &mut self,
         caller: &Caller,
         request: vis_gateway_core::services::ShellCall,
-        cancel: impl Fn() -> bool + 'static,
+        cancel: impl IntoIterator<Item = Signal>,
     ) -> Result<Value, vis_gateway_core::ApiError> {
-        self.cancel = Some(Box::new(cancel));
+        self.cancel.extend(cancel);
         let answer = shell::sdk::call(self, caller, request);
-        self.cancel = None;
+        self.cancel.clear();
         answer
     }
 

@@ -2,13 +2,11 @@
 
 use crate::{CallId, FrameId, HostArguments, HostResult, Namespace};
 use serde_json::Value;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use vis_codec::signal::{Signal, Wait, WeakSignal};
 
+/// Tells the host that the guest no longer waits for its callback.
 #[derive(Clone, Debug, Default)]
-pub struct CallbackCancel(Arc<AtomicBool>);
+pub struct CallbackCancel(Signal);
 
 impl CallbackCancel {
     pub(crate) fn new() -> Self {
@@ -16,17 +14,27 @@ impl CallbackCancel {
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.is_set()
     }
-    /// A registration can check if the call ended without keeping it alive.
-    /// A flag set to true means the call is closed.
-    pub fn weak_flag(&self) -> std::sync::Weak<AtomicBool> {
-        Arc::downgrade(&self.0)
+
+    /// Ends when the call is cancelled or gone.
+    pub fn cancelled(&self) -> Wait {
+        self.0.wait()
+    }
+
+    /// The signal behind this flag, for a wait on more than one.
+    pub fn signal(&self) -> Signal {
+        self.0.clone()
+    }
+
+    /// A registration can see that the call ended without keeping it alive.
+    pub fn downgrade(&self) -> WeakSignal {
+        self.0.downgrade()
     }
 
     /// Wake or fence work dispatched by a host-owned callback lease.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.set();
     }
 }
 

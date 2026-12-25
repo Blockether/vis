@@ -14,7 +14,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::{mpsc, oneshot};
-use vis_codec::base64::base64_decode;
+use vis_codec::{
+    base64::base64_decode,
+    signal::{Signal, WeakSignal, first},
+};
 use vis_gateway_core::{
     ApiError, Gateway,
     events::ExtensionSignalOwner,
@@ -166,26 +169,26 @@ struct Request {
     origin: CallId,
     payload: Value,
     cancel: CallbackCancel,
-    closed: Weak<AtomicBool>,
-    generation: Weak<AtomicBool>,
+    closed: WeakSignal,
+    generation: WeakSignal,
     reply: oneshot::Sender<HostResult>,
 }
 
 impl Request {
     fn current(&self) -> bool {
-        !self.cancel.is_cancelled() && generation_current(&self.generation)
+        !self.cancel.is_cancelled() && !self.generation.is_set()
     }
 
     /// The same test for a call that takes parts of the request.
     fn current_later(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         let (generation, cancel) = (self.generation.clone(), self.cancel.clone());
-        Arc::new(move || generation_current(&generation) && !cancel.is_cancelled())
+        Arc::new(move || !generation.is_set() && !cancel.is_cancelled())
     }
-}
 
-fn generation_current(flag: &Weak<AtomicBool>) -> bool {
-    flag.upgrade()
-        .is_some_and(|flag| !flag.load(Ordering::Acquire))
+    /// Ends when the request is no longer current.
+    fn ended(&self) -> impl Future<Output = ()> + use<> {
+        first([self.generation.wait(), self.cancel.cancelled()])
+    }
 }
 
 enum Event {
@@ -200,7 +203,7 @@ enum Event {
 pub(in super::super) struct Bus {
     send: mpsc::UnboundedSender<Event>,
     call_owned: Arc<AtomicBool>,
-    peer_closed: Arc<Mutex<Arc<AtomicBool>>>,
+    peer_closed: Arc<Mutex<Signal>>,
     gateway_stream: Arc<AtomicBool>,
     installed_services: bool,
     shell: Arc<Mutex<ExtensionShell>>,
@@ -266,17 +269,13 @@ impl Bus {
                         let _ = request.reply.send(reply);
                         return;
                     }
-                    let current = request.current_later();
+                    let (current, ended) = (request.current_later(), request.ended());
                     let reply = {
                         let mut result =
                             std::pin::pin!(binding.answer(&gateway, &streams, &mut request));
                         tokio::select! {
                             biased;
-                            () = async {
-                                while current() {
-                                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                                }
-                            } => return,
+                            () = ended => return,
                             reply = std::future::poll_fn(|cx| {
                                 if current() { result.as_mut().poll(cx) } else { std::task::Poll::Ready(None) }
                             }) => reply,
@@ -340,7 +339,7 @@ impl Bus {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if shutdown {
-            flag.store(true, Ordering::Release);
+            flag.set();
         }
         let _ = self.send.send(Event::Close { call, shutdown });
     }
@@ -351,12 +350,12 @@ impl Bus {
             .peer_closed
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        flag.store(true, Ordering::Release);
+        flag.set();
         drop(self.send.send(Event::Close {
             call: None,
             shutdown: false,
         }));
-        *flag = Arc::default();
+        *flag = Signal::default();
     }
 
     pub(super) fn call(
@@ -380,9 +379,9 @@ impl Bus {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let closed = if owned {
-            cancel.weak_flag()
+            cancel.downgrade()
         } else {
-            Arc::downgrade(&flag)
+            flag.downgrade()
         };
         self.send
             .send(Event::Call(Request {
@@ -392,7 +391,7 @@ impl Bus {
                 payload,
                 cancel,
                 closed,
-                generation: Arc::downgrade(&flag),
+                generation: flag.downgrade(),
                 reply,
             }))
             .map_err(|_| HostFailure)?;

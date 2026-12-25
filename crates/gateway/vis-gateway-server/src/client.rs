@@ -21,6 +21,7 @@ use std::{
 };
 use vis_cli::{Arguments, GatewayClient, GatewayCommand, Globals, Output};
 use vis_codec::id::is_uuid;
+use vis_guest::native::exit;
 
 mod media;
 mod peer;
@@ -505,16 +506,10 @@ impl<'a> Target<'a> {
                 return Ok((endpoint, peer));
             }
             endpoint.request::<IgnoredAny>(Method::POST, "/v1/admin/stop", None)?;
-            let deadline = Instant::now() + Duration::from_secs(8);
-            while (endpoint.local_pid.is_some_and(discovery::pid_alive)
-                || listening(&endpoint.authority))
-                && Instant::now() < deadline
-            {
-                thread::sleep(Duration::from_millis(100));
-            }
-            if listening(&endpoint.authority)
-                || endpoint.local_pid.is_some_and(discovery::pid_alive)
-            {
+            let pid = endpoint.local_pid.and_then(|pid| u32::try_from(pid).ok());
+            let has_ended =
+                pid.is_none_or(|pid| exit::wait(pid, Duration::from_secs(8)).unwrap_or_default());
+            if !has_ended || listening(&endpoint.authority) {
                 return Err(io::Error::other("The old gateway did not stop."));
             }
         }

@@ -114,7 +114,7 @@ impl Processes for Fake<'_> {
         self.input.lock().extend_from_slice(data);
         Ok(())
     }
-    fn pause(&self, ms: u64) {
+    fn await_end(&self, _: &[&str], _: &[Signal], ms: u64) {
         self.clock
             .0
             .store(self.clock.wall_ms() + ms, Ordering::SeqCst);
@@ -660,7 +660,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
                 is_jailed: true,
                 ..ShellStart::new("FOO=1 /bin/tool run")
             }),
-            || false,
+            [],
         )
         .unwrap();
     assert_eq!(first["name"], "demo");
@@ -671,7 +671,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
                 id: Some("demo".into()),
                 ..ShellStart::new("FOO=1 /bin/tool run")
             }),
-            || false,
+            [],
         )
         .unwrap_err();
     assert!(format!("{refusal:?}").contains("different trust origin"));
@@ -683,7 +683,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
                 id: task.clone(),
                 wait_ms: 1800,
             },
-            || false,
+            [],
         )
         .unwrap();
     assert_eq!(result["exit"], 7);
@@ -693,7 +693,7 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
     ] {
         let (id, range) = (task.clone(), ShellRange::new(stream));
         let part = tools
-            .sdk_shell(&owner, ShellCall::Output { id, range }, || false)
+            .sdk_shell(&owner, ShellCall::Output { id, range }, [])
             .unwrap();
         assert_schema("gateway", "shell_text", &part);
         assert_eq!(part["text"], text);
@@ -729,7 +729,7 @@ fn sdk_shell_missing_cwd_is_public() {
                 is_jailed: true,
                 ..ShellStart::new("true")
             }),
-            || false,
+            [],
         )
         .unwrap_err();
     assert_eq!(error.status, 400);
@@ -754,7 +754,7 @@ fn sdk_shell_missing_program_names_the_program() {
         Tools::new(&file, &super::tests::TestPolicy, &id).with_processes(&process, &clock);
     let start = ShellStart::new("vis-no-such-program");
     let error = tools
-        .sdk_shell(&caller("owner"), ShellCall::Start(start), || false)
+        .sdk_shell(&caller("owner"), ShellCall::Start(start), [])
         .unwrap_err();
     let body = error.envelope();
     assert_schema("gateway", "error_response", &body);
@@ -777,7 +777,7 @@ fn sdk_shell_launch_failure_keeps_its_message() {
         Tools::new(&file, &super::tests::TestPolicy, &id).with_processes(&process, &clock);
     let start = ShellStart::new("vis-no-jail-profile");
     let error = tools
-        .sdk_shell(&caller("owner"), ShellCall::Start(start), || false)
+        .sdk_shell(&caller("owner"), ShellCall::Start(start), [])
         .unwrap_err();
     assert_eq!(
         error.envelope(),
@@ -804,7 +804,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
         })
     };
 
-    let live = tools.sdk_shell(&owner, start("live"), || false).unwrap();
+    let live = tools.sdk_shell(&owner, start("live"), []).unwrap();
     assert_schema("gateway", "sdk_shell", &live);
     assert_eq!(live["id"], "p1");
     assert_eq!(live["status"], "running");
@@ -814,7 +814,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     assert_eq!(live["attach"], "vis-agent extension bash attach live");
 
     clock.0.store(1500, Ordering::SeqCst);
-    let done = tools.sdk_shell(&owner, start("done"), || false).unwrap();
+    let done = tools.sdk_shell(&owner, start("done"), []).unwrap();
     assert_schema("gateway", "sdk_shell", &done);
     assert_eq!(done["id"], "p2");
     assert_eq!(done["status"], "exited");
@@ -843,7 +843,7 @@ fn shell_task_names_the_tool_without_exposing_its_arguments() {
         .into(),
     );
     tools
-        .sdk_shell(&owner, ShellCall::Start(start), || false)
+        .sdk_shell(&owner, ShellCall::Start(start), [])
         .unwrap();
     let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
     assert_eq!(list["tasks"][0]["label"], "cargo");
@@ -863,7 +863,7 @@ fn shell_task_names_the_repl_without_exposing_its_arguments() {
     start.args = vec!["/bin/node".into(), "/private/driver.mjs".into()];
     start.env = Some([("VIS_LANG_RENDEZVOUS".into(), Some("/private".into()))].into());
     tools
-        .sdk_shell(&owner, ShellCall::Start(start), || false)
+        .sdk_shell(&owner, ShellCall::Start(start), [])
         .unwrap();
     let list = tools.managed_work(&owner.session, WorkCall::Tasks).unwrap();
     assert_eq!(list["tasks"][0]["label"], "Node.js REPL");

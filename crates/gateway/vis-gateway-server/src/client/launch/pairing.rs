@@ -4,8 +4,9 @@
 use std::{
     io::{self, Read},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use vis_guest::native::exit;
 
 const START: &str = "vis-agent gateway start --host 0.0.0.0 --require-token --pair";
 const TAILNET: &str = "   # your Tailscale IP — reachable from the phone on your tailnet";
@@ -221,19 +222,10 @@ fn command_stdout(program: &str) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < Duration::from_secs(2) => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
+    if !matches!(exit::reap(&mut child, Duration::from_secs(2)), Ok(Some(_))) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
     }
     let mut out = String::new();
     child.stdout.take()?.read_to_string(&mut out).ok()?;

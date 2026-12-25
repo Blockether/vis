@@ -11,7 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter};
+use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter, exit};
 use vis_guest::runtime::package::Interpreter;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
@@ -722,21 +722,15 @@ fn wait_for_probe(
     start: Instant,
 ) -> io::Result<String> {
     let timeout = || io::Error::new(io::ErrorKind::TimedOut, "probe timed out");
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                return Err(io::Error::other(format!("probe returned {status}")));
-            }
-            return receive
-                .recv_timeout(PROBE_TIMEOUT.saturating_sub(start.elapsed()))
-                .map_err(|_| timeout())?
-                .map(|text| text.trim_end().into());
-        }
-        if start.elapsed() >= PROBE_TIMEOUT {
-            return Err(timeout());
-        }
-        thread::sleep(Duration::from_millis(10));
+    let left = || PROBE_TIMEOUT.saturating_sub(start.elapsed());
+    let status = exit::reap(child, left())?.ok_or_else(timeout)?;
+    if !status.success() {
+        return Err(io::Error::other(format!("probe returned {status}")));
     }
+    receive
+        .recv_timeout(left())
+        .map_err(|_| timeout())?
+        .map(|text| text.trim_end().into())
 }
 
 // macOS framework launchers start the app binary from the same install.

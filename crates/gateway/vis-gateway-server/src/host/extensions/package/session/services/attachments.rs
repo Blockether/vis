@@ -173,7 +173,7 @@ impl AttachmentAccess {
         door: Door,
         request: HostRequest,
         payload: Value,
-        cancel: CallbackCancel,
+        cancel: &CallbackCancel,
     ) -> Result<HostResult, HostFailure> {
         let (tool, args) = door.arguments(payload).ok_or(HostFailure)?;
         let caller = Caller {
@@ -191,7 +191,7 @@ impl AttachmentAccess {
         let native = NativeFiles::new(&authority, &NativeRandom);
         let result = Tools::new(&native, &authority, &NativeRandom)
             .with_attachments(&self.files)
-            .call_with_cancel(&caller, tool, args, move || cancel.is_cancelled())
+            .call_with_cancel(&caller, tool, args, [cancel.signal()])
             .ok_or(HostFailure)?;
         if let HostResult::Value { value } = &result
             && matches!(door, Door::Attach)

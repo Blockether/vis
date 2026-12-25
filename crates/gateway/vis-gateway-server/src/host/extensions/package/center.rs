@@ -5,6 +5,7 @@ use crate::server::Canonical;
 use serde::Deserialize;
 use std::process::{Command, Stdio};
 use vis_contract::open::or_default;
+use vis_guest::native::exit;
 use vis_llm_providers::ports::HttpPort;
 
 /// One approved release of Extension Center.
@@ -380,17 +381,11 @@ fn git(root: &Path, args: &[&str], capture: bool, protocol: &str) -> io::Result<
         })
         .spawn()
         .map_err(|_| fail())?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(fail());
-            }
-        }
+    let status = exit::reap(&mut child, Duration::from_secs(120));
+    if !matches!(status, Ok(Some(status)) if status.success()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(fail());
     }
     let mut out = String::new();
     if let Some(stdout) = child.stdout {

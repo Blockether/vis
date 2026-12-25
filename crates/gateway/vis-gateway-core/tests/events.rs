@@ -770,16 +770,12 @@ fn extension_call_close_wakes_its_pending_poll_and_frees_the_cap() {
 
 #[test]
 fn a_closed_extension_call_stops_delivery_before_host_cleanup() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
     let (gateway, _) = setup();
     let owner = ("example", "peer-a", Some("call-a"), None);
-    let closed = Arc::new(AtomicBool::new(false));
+    let closed = vis_codec::signal::Signal::default();
     let receipt = ready(gateway.extension_signal(
         vis_gateway_core::events::ExtensionSignalOwner {
-            closed: Some(Arc::downgrade(&closed)),
+            closed: Some(closed.downgrade()),
             ..signal_owner(owner)
         },
         false,
@@ -792,7 +788,7 @@ fn a_closed_extension_call_stops_delivery_before_host_cleanup() {
         extension_signal(&gateway, sender, data()).unwrap()["delivered"],
         1
     );
-    closed.store(true, Ordering::Release);
+    closed.set();
     assert_eq!(
         extension_signal(&gateway, sender, data()).unwrap()["delivered"],
         0

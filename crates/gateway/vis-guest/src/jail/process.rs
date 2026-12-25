@@ -5,7 +5,11 @@ mod leaf;
 use super::abi::{Jail, LaunchPolicy, Started, invalid};
 use crate::native::{
     CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment,
-    PackageOperation, StopScope, WorkerProcess,
+    PackageOperation, StopScope, WorkerProcess, exit,
+};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
 };
 use std::{
     fmt,
@@ -575,6 +579,29 @@ fn package_timeout() -> io::Error {
     )
 }
 
+/// Sleep until a stream is ready. Without a stream only the end of the tool is left.
+fn await_streams(child: &Child, streams: &Streams, time: Duration) -> io::Result<()> {
+    let output = [&streams.stdout, &streams.stderr];
+    let mut files: Vec<_> = output
+        .into_iter()
+        .flatten()
+        .map(|file| PollFd::new(file, PollFlags::IN))
+        .chain(
+            streams
+                .stdin
+                .iter()
+                .map(|file| PollFd::new(file, PollFlags::OUT)),
+        )
+        .collect();
+    if files.is_empty() {
+        return exit::wait(child.id(), time).map(drop);
+    }
+    match poll(&mut files, Timespec::try_from(time).ok().as_ref()) {
+        Ok(_) | Err(Errno::INTR) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn exchange_package(
     child: &mut Child,
     mut streams: Streams,
@@ -634,7 +661,7 @@ fn exchange_package(
             return Ok((output, status));
         }
         if stdout == 0 && stderr == 0 && written == 0 {
-            thread::sleep(remaining.min(Duration::from_millis(5)));
+            await_streams(child, &streams, remaining)?;
         }
     }
 }

@@ -10,7 +10,6 @@ use std::{
     collections::BTreeMap,
     sync::{Mutex as SyncMutex, PoisonError},
 };
-use tokio::sync::Notify;
 use vis_codec::lock::Lock;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_guest::native::session_peer::supervise::{PreparedReply, ReplyEncoder};
@@ -69,32 +68,12 @@ pub(in crate::host) struct Invoke {
     pub fold_span: Option<std::ops::Range<usize>>,
 }
 
-#[derive(Default)]
-struct Cancellation {
-    flag: CallbackCancel,
-    signal: Notify,
-}
-
-impl Cancellation {
-    async fn wait(&self) {
-        let notified = self.signal.notified();
-        if !self.flag.is_cancelled() {
-            notified.await;
-        }
-    }
-
-    fn cancel(&self) {
-        self.flag.cancel();
-        self.signal.notify_one();
-    }
-}
-
-type Pending = Arc<SyncMutex<BTreeMap<Key, Arc<Cancellation>>>>;
+type Pending = Arc<SyncMutex<BTreeMap<Key, CallbackCancel>>>;
 
 struct Admission {
     key: Key,
     pending: Pending,
-    cancel: Arc<Cancellation>,
+    cancel: CallbackCancel,
 }
 
 impl Drop for Admission {
@@ -126,7 +105,7 @@ impl Bridge {
             if pending.len() >= IN_FLIGHT || pending.contains_key(&key) {
                 None
             } else {
-                let cancel = Arc::new(Cancellation::default());
+                let cancel = CallbackCancel::default();
                 pending.insert(key, cancel.clone());
                 Some(Admission {
                     key,
@@ -307,7 +286,7 @@ impl Services {
             Err(error) => (None, Err(error)),
         };
         reply.waiting(false);
-        if reply.live() && !admission.cancel.flag.is_cancelled() {
+        if reply.live() && !admission.cancel.is_cancelled() {
             // Re-read authority after waits and before sending a result.
             let result = match scope {
                 Some(scope) => self
@@ -317,7 +296,7 @@ impl Services {
                     .and(result),
                 None => result,
             };
-            if reply.live() && !admission.cancel.flag.is_cancelled() {
+            if reply.live() && !admission.cancel.is_cancelled() {
                 reply.finish(result);
             }
         }

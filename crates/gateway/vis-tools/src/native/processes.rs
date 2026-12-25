@@ -8,7 +8,7 @@ use crate::{
 };
 mod workers;
 #[cfg(unix)]
-use rustix::process::{Pid, Signal, getpgid, kill_process_group};
+use rustix::process::{Pid, getpgid, kill_process_group};
 use std::{
     collections::BTreeMap,
     fmt,
@@ -24,6 +24,11 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_codec::{
+    future::wait_at_most,
+    signal::{Signal, first},
+};
+use vis_guest::native::exit;
 pub use workers::track_workers;
 pub(in crate::native) use workers::workers;
 
@@ -236,8 +241,9 @@ impl OwnedShell for GroupChild {
         self.0.id()
     }
     fn signal_tree(&mut self, force: bool) -> io::Result<()> {
-        kill_process_group(self.1, if force { Signal::KILL } else { Signal::TERM })
-            .map_err(Into::into)
+        use rustix::process::Signal;
+        let signal = if force { Signal::KILL } else { Signal::TERM };
+        kill_process_group(self.1, signal).map_err(Into::into)
     }
     fn wait(&mut self) -> io::Result<ExitStatus> {
         self.0.wait()
@@ -389,6 +395,9 @@ impl Drop for ResourceWatch {
 
 struct Active {
     state: Arc<Mutex<Life>>,
+    stop_asked: Signal,
+    /// Set when the state is settled.
+    ended: Signal,
     pid: u32,
     tty: bool,
     usage: Arc<UsageCache>,
@@ -520,10 +529,13 @@ fn log_error(e: io::Error) -> Error {
 #[cfg(unix)]
 fn await_group(leader: u32, grace: Duration) {
     let started = Instant::now();
-    let mut wait = FIRST_WAIT;
-    while process_usage::group_runs(leader) && started.elapsed() < grace {
-        thread::sleep(wait);
-        wait = next_wait(wait, false);
+    let left = || grace.saturating_sub(started.elapsed());
+    // Mostly the leader ends last. A list of the processes takes 10 ms, so it comes second.
+    let mut next = Some(leader);
+    while let Some(member) = next
+        && exit::wait(member, left()).unwrap_or_default()
+    {
+        next = process_usage::group_member(leader).ok().flatten();
     }
 }
 
@@ -558,60 +570,17 @@ fn poll_shell(child: &mut dyn OwnedShell, life: &mut Life) -> io::Result<Option<
     Ok(status)
 }
 
-/// Tells the supervisor at once that the process ended. It does not reap the process, so the
-/// PID stays with its owner. Where no such wait exists, the supervisor asks at its own pace.
-struct Exit(Option<Receiver<()>>);
-
-impl Exit {
-    #[cfg(unix)]
-    fn watch(id: u32) -> Self {
-        use rustix::process::{WaitId, WaitIdOptions, waitid};
-        let Some(pid) = i32::try_from(id).ok().and_then(Pid::from_raw) else {
-            return Self(None);
-        };
-        let (ended, exit) = mpsc::channel();
-        let watch = move || {
-            let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-            if rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), options)).is_ok() {
-                ended.send(()).ok();
-            }
-        };
-        let thread = thread::Builder::new().name("vis-bash-exit".into());
-        Self(thread.spawn(watch).is_ok().then_some(exit))
-    }
-
-    #[cfg(windows)]
-    fn watch(_id: u32) -> Self {
-        Self(None)
-    }
-
-    /// Wait for `time` at most. True when the process ended in this time.
-    fn wait(&mut self, time: Duration) -> bool {
-        match self.0.as_ref().map(|exit| exit.recv_timeout(time)) {
-            Some(Ok(())) => {
-                self.0 = None;
-                true
-            }
-            Some(Err(mpsc::RecvTimeoutError::Timeout)) => false,
-            Some(Err(mpsc::RecvTimeoutError::Disconnected)) | None => {
-                self.0 = None;
-                thread::sleep(time);
-                false
-            }
-        }
-    }
-}
-
 /// Wait for the end of the process, and say how it ended. The caller settles the state.
 fn supervise(
     mut child: Box<dyn OwnedShell>,
     state: &Mutex<Life>,
+    stop_asked: &Signal,
     timeout_ms: Option<u64>,
     mut bridge: Option<(Bridge, Input)>,
 ) -> ProcessState {
     let started = Instant::now();
-    let mut wait = FIRST_WAIT;
-    let mut ended = Exit::watch(child.id());
+    let mut drain = DRAIN;
+    let ended = exit::watch(child.id()).ok();
     loop {
         {
             let Ok(mut current) = state.lock() else {
@@ -651,12 +620,21 @@ fn supervise(
         {
             bridge.tick(input);
         }
-        if ended.wait(wait) {
-            // The output of the process can still be on its way.
-            wait = FIRST_WAIT;
-        } else {
-            wait = next_wait(wait, bridge.is_some());
+        let left = timeout_ms.map(|ms| Duration::from_millis(ms).saturating_sub(started.elapsed()));
+        let mut pause = left.unwrap_or(Duration::MAX);
+        if bridge.is_some() {
+            pause = pause.min(BRIDGE_TICK);
         }
+        let mut wakes = vec![stop_asked.wait()];
+        match &ended {
+            Some(ended) if !ended.is_set() => wakes.push(ended.wait()),
+            // The output of the process can still be on its way.
+            _ => {
+                pause = pause.min(drain);
+                drain = drain.saturating_mul(2).min(LONGEST_DRAIN);
+            }
+        }
+        wait_at_most(first(wakes), pause);
     }
 }
 
@@ -689,23 +667,17 @@ fn record_exit(path: &std::path::Path, state: &ProcessState, is_silent: bool) {
     let _ = std::fs::write(path, row.to_string());
 }
 
-const FIRST_WAIT: Duration = Duration::from_millis(10);
-const LONGEST_WAIT: Duration = Duration::from_millis(250);
+/// A terminal bridge moves typed input at this pace.
+const BRIDGE_TICK: Duration = Duration::from_millis(10);
+/// The looks for the last output of an ended process, first and at most.
+const DRAIN: Duration = Duration::from_millis(1);
+const LONGEST_DRAIN: Duration = Duration::from_millis(250);
 
-/// A terminal bridge moves typed input, so it keeps the short wait. A
-/// process without one is checked less often the longer it runs.
-fn next_wait(wait: Duration, bridged: bool) -> Duration {
-    if bridged {
-        FIRST_WAIT
-    } else {
-        wait.saturating_mul(2).min(LONGEST_WAIT)
-    }
-}
-
-fn request_stop(state: &Mutex<Life>) -> Result<bool, Error> {
-    let mut life = state.lock().map_err(|_| unavailable())?;
+fn request_stop(entry: &Active) -> Result<bool, Error> {
+    let mut life = entry.state.lock().map_err(|_| unavailable())?;
     if matches!(*life, Life::Running) {
         *life = Life::StopRequested;
+        entry.stop_asked.set();
         Ok(true)
     } else {
         Ok(false)
@@ -754,7 +726,7 @@ fn write_patiently(input: &mut (dyn Write + Send), mut data: &[u8]) -> io::Resul
 
 impl Active {
     fn stop(&mut self) -> Option<JoinHandle<()>> {
-        drop(request_stop(&self.state));
+        drop(request_stop(self));
         self.thread.take()
     }
 }
@@ -980,6 +952,8 @@ impl Processes for NativeProcesses<'_> {
             )
         });
         let worker = Arc::clone(&state);
+        let (stop_asked, ended) = (Signal::default(), Signal::default());
+        let (asked, done) = (stop_asked.clone(), ended.clone());
         // A kept log gets its outcome beside it, for read_session.
         let exit_file = self.log_files.map(|_| path.with_extension("exit"));
         let files = [path.clone(), streams[0].clone(), streams[1].clone()];
@@ -993,7 +967,7 @@ impl Processes for NativeProcesses<'_> {
                 let _watch = watch;
                 let child = thread_slot.lock().ok().and_then(|mut slot| slot.take());
                 if let Some(child) = child {
-                    let state = supervise(child, &worker, timeout, bridge);
+                    let state = supervise(child, &worker, &asked, timeout, bridge);
                     if let Some(path) = &exit_file {
                         record_exit(path, &state, is_empty_file(&files[0]));
                     }
@@ -1003,6 +977,7 @@ impl Processes for NativeProcesses<'_> {
                         *current = Life::Settled(state);
                     }
                 }
+                done.set();
             });
         let thread = match thread {
             Ok(thread) => thread,
@@ -1022,6 +997,8 @@ impl Processes for NativeProcesses<'_> {
             id.clone(),
             Active {
                 state,
+                stop_asked,
+                ended,
                 pid,
                 tty: request.tty,
                 usage: Arc::new(Mutex::new(None)),
@@ -1094,7 +1071,7 @@ impl Processes for NativeProcesses<'_> {
 
     fn cancel(&self, process: &str) -> Result<bool, Error> {
         let active = self.active.lock().map_err(|_| unavailable())?;
-        request_stop(&active.get(process).ok_or_else(missing)?.state)
+        request_stop(active.get(process).ok_or_else(missing)?)
     }
 
     fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error> {
@@ -1116,8 +1093,13 @@ impl Processes for NativeProcesses<'_> {
         result.map_err(|e| Error::tool(format!("Could not write bash input: {e}")))
     }
 
-    fn pause(&self, millis: u64) {
-        thread::sleep(Duration::from_millis(millis.min(20)));
+    fn await_end(&self, processes: &[&str], cancel: &[Signal], millis: u64) {
+        let mut wakes: Vec<_> = cancel.iter().map(Signal::wait).collect();
+        if let Ok(active) = self.active.lock() {
+            let found = processes.iter().filter_map(|process| active.get(*process));
+            wakes.extend(found.map(|entry| entry.ended.wait()));
+        }
+        wait_at_most(first(wakes), Duration::from_millis(millis));
     }
 
     fn retire(&self, process: &str) {
@@ -1179,7 +1161,7 @@ impl Drop for NativeProcesses<'_> {
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for entry in active.values() {
-            let _ = request_stop(&entry.state);
+            let _ = request_stop(entry);
         }
         for entry in std::mem::take(active).into_values() {
             retire(entry);
@@ -1289,20 +1271,6 @@ mod wait_tests {
                 .is_none()
         );
         assert!(!root.live());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_exit_wakes_the_supervisor_and_leaves_the_status_to_the_owner() {
-        let spawn = |args: [&str; 2]| std::process::Command::new("/bin/sh").args(args).spawn();
-        let mut ended = spawn(["-c", "exit 3"]).unwrap();
-        let mut exit = Exit::watch(ended.id());
-        assert!(exit.wait(Duration::from_secs(30)));
-        assert_eq!(ended.wait().unwrap().code(), Some(3));
-        let mut live = spawn(["-c", "exec sleep 60"]).unwrap();
-        assert!(!Exit::watch(live.id()).wait(Duration::from_millis(5)));
-        live.kill().unwrap();
-        live.wait().unwrap();
     }
 
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-use crate::native::{Error, Result};
+use crate::native::{Error, Result, exit};
 use std::{
     fmt,
     fs::File,
@@ -17,7 +17,6 @@ fn after(limit: Duration) -> Instant {
     let now = Instant::now();
     now.checked_add(limit).unwrap_or(now)
 }
-const POLL: Duration = Duration::from_millis(10);
 
 include!("launch.rs");
 
@@ -97,17 +96,11 @@ impl Process {
         phase: &'static str,
     ) -> Result<ExitStatus> {
         let child = self.child.as_mut().expect("owned process");
-        loop {
-            if let Some(status) = child.try_wait()? {
-                self.child = None;
-                self.spawn_thread.take();
-                return Ok(status);
-            }
-            if Instant::now() >= deadline {
-                return Err(Error::Deadline(phase));
-            }
-            thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
-        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let status = exit::settle(&mut **child, left)?.ok_or(Error::Deadline(phase))?;
+        self.child = None;
+        self.spawn_thread.take();
+        Ok(status)
     }
 
     /// Stop the worker and return its status. The status is its own if it ended
@@ -161,15 +154,9 @@ impl Process {
 }
 
 fn wait_reaped(child: &mut dyn WorkerProcess, deadline: Instant) -> Option<ExitStatus> {
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        thread::sleep(POLL.min(deadline.saturating_duration_since(Instant::now())));
-    }
+    let mut settle = || exit::settle(child, deadline.saturating_duration_since(Instant::now()));
+    // The first error can be about a child slot that is already gone.
+    settle().or_else(|_| settle()).ok().flatten()
 }
 
 impl Drop for Process {

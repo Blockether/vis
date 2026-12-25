@@ -10,9 +10,9 @@ use std::{
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    thread,
     time::{Duration, Instant},
 };
+use vis_guest::native::exit;
 
 /// A login shell that does not answer within this time is stopped.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -159,34 +159,46 @@ fn collect(child: &mut std::process::Child) -> io::Result<Vec<u8>> {
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("no stdout"))?;
-    let fd = stdout.as_raw_fd();
-    // SAFETY: fd is the open read end of the child's stdout pipe.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    // SAFETY: as above; only O_NONBLOCK is added.
-    unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    let left = || LIMIT.saturating_sub(started.elapsed());
     let mut out = Vec::new();
     let mut buffer = vec![0u8; 65536];
     loop {
+        if !readable(&stdout, left())? {
+            return Err(late());
+        }
         match stdout.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => out.extend_from_slice(buffer.get(..count).unwrap_or_default()),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                if started.elapsed() >= LIMIT {
-                    return Err(late());
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
             Err(error) => return Err(error),
         }
     }
-    while child.try_wait()?.is_none() {
-        if started.elapsed() >= LIMIT {
-            return Err(late());
+    exit::reap(child, left())?.ok_or_else(late).map(|_| out)
+}
+
+/// Sleep until `pipe` has bytes or closes, for `time` at most.
+fn readable(pipe: &impl AsRawFd, time: Duration) -> io::Result<bool> {
+    let end = Instant::now() + time;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        let mut file = libc::pollfd {
+            fd: pipe.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let left = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: `file` is one live record, and its descriptor stays open during the call.
+        match unsafe { libc::poll(&raw mut file, 1, left) } {
+            0 => return Ok(false),
+            1.. => return Ok(true),
+            _ => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
         }
-        thread::sleep(Duration::from_millis(5));
     }
-    Ok(out)
 }
 
 /// The `env -0` records between the first two marks. Startup files may print around them.

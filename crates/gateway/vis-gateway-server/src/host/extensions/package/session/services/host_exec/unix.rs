@@ -12,9 +12,14 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use vis_guest::native::{StopScope, WorkerProcess};
+use vis_codec::signal::{Signal, first};
+use vis_guest::native::{StopScope, WorkerProcess, exit};
 
 const OUTPUT_BYTES: u64 = 512 * 1024;
+/// How often a running program is held to `OUTPUT_BYTES`.
+const SIZE_LOOK: Duration = Duration::from_millis(50);
+/// The last output of a program that ended can still be on its way.
+const DRAIN: Duration = Duration::from_millis(1);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +203,13 @@ enum Running {
 }
 
 impl Running {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Jailed(child) => child.id(),
+            Self::Host { child, .. } => child.id(),
+        }
+    }
+
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         match self {
             Self::Jailed(child) => child.try_wait(),
@@ -300,6 +312,7 @@ async fn execute(
         .await;
     }
     let mut running = start(approved, pin, dirs, command, &io, &network)?;
+    let ended = exit::watch(running.id()).ok();
     let status = loop {
         let failure = if cancel.is_cancelled() {
             Some(cancelled())
@@ -319,7 +332,18 @@ async fn execute(
         }
         match running.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => tokio::time::sleep(Duration::from_millis(10)).await,
+            Ok(None) => {
+                let ended = ended.as_ref().filter(|ended| !ended.is_set());
+                // Only the size of the output has no signal.
+                let look = if ended.is_some() { SIZE_LOOK } else { DRAIN };
+                let look = look.min(timeout.saturating_sub(begin.elapsed()));
+                let wakes: Vec<_> = ended.map(Signal::wait).into_iter().collect();
+                tokio::select! {
+                    () = cancel.cancelled() => {},
+                    () = first(wakes) => {},
+                    () = tokio::time::sleep(look) => {},
+                }
+            }
             Err(error) => {
                 running.kill();
                 return Err(error);

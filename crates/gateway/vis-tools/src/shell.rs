@@ -3,7 +3,7 @@ use options::{Ask, ByteRange, Handle, Input, Launch, ListRange, STREAM_CHUNK, se
 use serde::{Deserialize as _, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use vis_codec::lock::Lock;
+use vis_codec::{lock::Lock, signal::Signal};
 use vis_contract::{
     nullable::Nullable,
     refs::Ref,
@@ -161,7 +161,8 @@ pub trait Processes {
     }
     fn cancel(&self, process: &str) -> Result<bool, Error>;
     fn send(&self, process: &str, data: &[u8], last: bool) -> Result<(), Error>;
-    fn pause(&self, millis: u64);
+    /// Wait until one of the processes ends, a signal is set, or `millis` are over.
+    fn await_end(&self, processes: &[&str], cancel: &[Signal], millis: u64);
     fn retire(&self, process: &str);
     /// Drop the host's record and the files it owns for a finished process.
     /// The port owns the log location, so only the port deletes a file.
@@ -508,6 +509,10 @@ fn observe(
 fn settle_first(tools: &crate::Tools<'_>, tasks: &[Task], millis: u64) -> Result<Vec<bool>, Error> {
     let (clock, processes) = wall_and_processes(tools)?;
     let end = clock.monotonic_ms().saturating_add(millis);
+    let names: Vec<_> = tasks
+        .iter()
+        .map(|task| task.started.process.as_str())
+        .collect();
     loop {
         if tools.cancelled() {
             return Err(cancel_error());
@@ -522,7 +527,8 @@ fn settle_first(tools: &crate::Tools<'_>, tasks: &[Task], millis: u64) -> Result
         if running.contains(&false) || clock.monotonic_ms() >= end {
             return Ok(running);
         }
-        processes.pause(end.saturating_sub(clock.monotonic_ms()).min(250));
+        let left = end.saturating_sub(clock.monotonic_ms());
+        processes.await_end(&names, &tools.cancel, left);
     }
 }
 

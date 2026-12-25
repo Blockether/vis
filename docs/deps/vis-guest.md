@@ -10,7 +10,7 @@
 | vis-testkit (test only) | Contract checks for descriptors and frames. Load the session descriptor fixture | None in releases. |
 | vis-codec (`native`) | Worker chunks, streamed seal checks and the staged jail library digest | Already linked by the gateway. |
 | vis-policy (`native`) | File access and jail profiles | Shared Rust policy code. |
-| rustix (`native`) | Check the open runtime directory’s filesystem before using change times | Shared. |
+| rustix (`native`) | Check the open runtime directory’s filesystem before using change times. Wait for the end of a process (kqueue, pidfd) | Shared. |
 | windows-sys (`native`) | Watch verified Windows package trees (`ReadDirectoryChangesW`) and Windows jail file access | Shared bindings only |
 | uds_windows (`native`) | Local Windows worker sockets | Shared with `vis-tools`. |
 | libc (`native`) | Unix socket ownership, private temp directories, listener polling, jail C ABI, process pipes and directory-relative opens | Types and system calls only |

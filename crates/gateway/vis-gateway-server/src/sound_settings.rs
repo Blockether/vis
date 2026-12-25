@@ -8,7 +8,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::task::JoinHandle;
 use vis_codec::lock::Lock;
@@ -16,6 +16,7 @@ use vis_config::settings::SOUND_BUILTINS;
 #[cfg(any(unix, windows))]
 use vis_contract::settings::SoundPresets;
 use vis_gateway_core::{ApiError, services::ApiFuture};
+use vis_guest::native::exit;
 
 fn file_path(value: &str) -> Option<PathBuf> {
     let path = Path::new(value);
@@ -166,11 +167,11 @@ impl PreviewPlayer {
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|_| invalid("Cannot start the sound player".into()))?;
-            let mut playing = Playing(child);
+            let playing = Playing(child);
             let task = tokio::spawn(async move {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while Instant::now() < deadline && matches!(playing.0.try_wait(), Ok(None)) {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                // The end of this task stops a player that is still busy.
+                if let Ok(ended) = exit::watch(playing.0.id()) {
+                    drop(tokio::time::timeout(Duration::from_secs(10), ended.wait()).await);
                 }
             });
             self.0.replace(Some(task));

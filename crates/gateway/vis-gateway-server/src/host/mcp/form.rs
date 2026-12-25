@@ -82,7 +82,7 @@ async fn show(
                 Box::pin(async {
                     tokio::select! {
                         () = send.closed() => (),
-                        () = super::super::callbacks::cancelled(&cancel) => (),
+                        () = cancel.cancelled() => (),
                     }
                 }),
             )

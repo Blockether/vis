@@ -180,7 +180,7 @@ impl Inputs {
                 let clock = &*gw.ports().clock;
                 let delivery = tokio::select! {
                     biased;
-                    _ = crate::host::callbacks::cancelled(cancel) => return Err(stopped()),
+                    _ = cancel.cancelled() => return Err(stopped()),
                     delivery = receipt.input.poll(clock, wait_ms) => delivery,
                 };
                 if InputAnswer::deserialize(&delivery.value).is_ok() {

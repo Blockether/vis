@@ -15,15 +15,15 @@ use std::{
     process::{Command, ExitStatus},
     sync::Arc,
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
-use vis_guest::native::ControlPipes;
 use vis_guest::native::{
     CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
     StopScope, WorkerProcess, windows_python_jail_error,
 };
+use vis_guest::native::{ControlPipes, exit};
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -482,16 +482,15 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
             stdout.take(limit as u64 + 1).read_to_end(&mut bytes)?;
             Ok(bytes)
         })?;
-    let status = loop {
-        if let Some(status) = process.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= tool.deadline {
-            let _ = process.signal(StopScope::Tree, true);
-            let _ = process.wait();
-            return Err(timeout());
-        }
-        thread::sleep(Duration::from_millis(10));
+    let left = tool.deadline.saturating_duration_since(Instant::now());
+    let status = match process.try_wait()? {
+        None if exit::wait(process.id(), left)? => process.try_wait()?,
+        status => status,
+    };
+    let Some(status) = status else {
+        let _ = process.signal(StopScope::Tree, true);
+        let _ = process.wait();
+        return Err(timeout());
     };
     let bytes = reader
         .join()
@@ -1565,8 +1564,7 @@ impl crate::native::Launcher for JailedShell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::io::BufRead;
+    use std::{fs, io::BufRead, time::Duration};
 
     #[test]
     fn launch_ops_map_to_the_jail_abi() {
@@ -1900,15 +1898,10 @@ mod tests {
         });
         // Each refused connection may take five seconds, in up to four processes.
         let deadline = Instant::now() + Duration::from_secs(90);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.signal(StopScope::Tree, true);
-                panic!("worker probe timed out");
-            }
-            thread::sleep(Duration::from_millis(10));
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Some(status) = exit::settle(&mut *child, left).unwrap() else {
+            let _ = child.signal(StopScope::Tree, true);
+            panic!("worker probe timed out");
         };
         let output = receive
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))

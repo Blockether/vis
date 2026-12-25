@@ -19,7 +19,7 @@ use std::{
     task::{Context, Poll, Waker},
     thread,
 };
-use vis_codec::{future::BoxFuture, lock::Lock};
+use vis_codec::{future::BoxFuture, lock::Lock, signal::Signal};
 use vis_contract::{
     activity::{Projection, Row, State},
     shell::ShellResult,
@@ -185,13 +185,13 @@ impl PendingActivity {
 
 struct Lease {
     id: CallId,
-    revoked: AtomicBool,
+    revoked: Signal,
     activity: Mutex<PendingActivity>,
     attachments: Mutex<Vec<Value>>,
 }
 impl Lease {
     fn revoked(&self) -> bool {
-        self.revoked.load(Ordering::Acquire)
+        self.revoked.is_set()
     }
 }
 
@@ -221,7 +221,7 @@ enum ActorCall {
 struct Sdk {
     call: ActorCall,
     reply: Arc<Mutex<Reply>>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: Signal,
 }
 
 #[derive(Default)]
@@ -560,7 +560,7 @@ fn serve_state(
     while let Ok(command) = input.recv() {
         let command = match command {
             Command::Sdk(sdk) => {
-                if !sdk.cancelled.load(Ordering::Acquire) {
+                if !sdk.cancelled.is_set() {
                     serve_sdk(&mut dispatcher, scope, &sdk, &sample, processes.as_ref());
                 }
                 continue;
@@ -613,11 +613,10 @@ fn serve_sdk(
         namespace: scope.namespace.clone(),
         call: None,
     };
-    let cancelled = Arc::clone(&sdk.cancelled);
     let result = match &sdk.call {
-        ActorCall::Shell(call) => dispatcher.sdk_shell(&caller, call.clone(), move || {
-            cancelled.load(Ordering::Acquire)
-        }),
+        ActorCall::Shell(call) => {
+            dispatcher.sdk_shell(&caller, call.clone(), [sdk.cancelled.clone()])
+        }
         ActorCall::ShellIdle => Ok(Value::Bool(processes.is_none_or(NativeProcesses::is_idle))),
         ActorCall::ShellRuns(id) => dispatcher.sdk_shell_runs(&caller, id).map(Value::Bool),
         ActorCall::SampleShells => {
@@ -650,11 +649,9 @@ fn run_call(
     if lease.revoked() || cancel.is_cancelled() {
         return None;
     }
-    let (check, flag) = (Arc::clone(lease), cancel.clone());
+    let ends = [lease.revoked.clone(), cancel.signal()];
     tools
-        .call_with_cancel(caller, name, args, move || {
-            check.revoked() || flag.is_cancelled()
-        })
+        .call_with_cancel(caller, name, args, ends)
         .map(|mut result| {
             crate::tilde_result(&mut result, &scope.home);
             result
@@ -868,12 +865,12 @@ impl Dispatcher {
 
     async fn ask(commands: &mpsc::Sender<Command>, call: ActorCall) -> Result<Value, ApiError> {
         let reply = Arc::new(Mutex::new(Reply::default()));
-        let cancelled = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+        let cancelled = CancelOnDrop(Signal::default());
         commands
             .send(Command::Sdk(Box::new(Sdk {
                 call,
                 reply: Arc::clone(&reply),
-                cancelled: Arc::clone(&cancelled.0),
+                cancelled: cancelled.0.clone(),
             })))
             .map_err(|_| unavailable())?;
         std::future::poll_fn(move |cx| {
@@ -904,7 +901,7 @@ struct InvocationGuard<'a> {
 }
 impl Drop for InvocationGuard<'_> {
     fn drop(&mut self) {
-        self.lease.revoked.store(true, Ordering::Release);
+        self.lease.revoked.set();
         // Stop first: the next call then sees a busy or a stopped session.
         if !self.finished {
             self.session.stop_now();
@@ -957,7 +954,7 @@ impl Session {
                 invocation.iteration,
                 invocation.index.saturating_add(1)
             )),
-            revoked: AtomicBool::new(false),
+            revoked: Signal::default(),
             activity: Mutex::default(),
             attachments: Mutex::default(),
         });
@@ -1031,10 +1028,10 @@ impl Session {
     }
 }
 
-struct CancelOnDrop(Arc<AtomicBool>);
+struct CancelOnDrop(Signal);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.set();
     }
 }
 
@@ -1163,7 +1160,7 @@ mod evaluation_tests {
         let mut cx = Context::from_waker(&waker);
         let lease = Arc::new(Lease {
             id: CallId("block".into()),
-            revoked: AtomicBool::new(false),
+            revoked: Default::default(),
             activity: Mutex::default(),
             attachments: Mutex::default(),
         });
@@ -1424,7 +1421,7 @@ mod tests {
         };
         let lease = Arc::new(Lease {
             id: CallId("eval".into()),
-            revoked: AtomicBool::new(false),
+            revoked: Signal::default(),
             activity: Mutex::default(),
             attachments: Mutex::default(),
         });

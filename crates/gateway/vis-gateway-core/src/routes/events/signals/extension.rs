@@ -45,8 +45,8 @@ pub struct ExtensionSignalOwner<'a> {
     pub session: Option<&'a str>,
     /// Legacy peers omit this field and close streams when the connection ends.
     pub call: Option<&'a str>,
-    /// When present, a set or dropped flag makes the stream immediately inactive.
-    pub closed: Option<Weak<AtomicBool>>,
+    /// When present, a set or dropped signal makes the stream immediately inactive.
+    pub closed: Option<WeakSignal>,
 }
 
 impl Gateway {

@@ -420,12 +420,6 @@ impl Bindings {
     }
 }
 
-pub(super) async fn cancelled(cancel: &CallbackCancel) {
-    while !cancel.is_cancelled() {
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-}
-
 /// The id of a Council Task handle: a subagent task `a2` or a watch `w1`.
 fn task(id: &Value) -> Option<&str> {
     let id = id.as_str()?;

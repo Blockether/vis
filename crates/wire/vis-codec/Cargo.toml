@@ -1,6 +1,6 @@
 [package]
 name = "vis-codec"
-description = "Vis wire JSON, hashes, storage frames, SSE and the shared lock. No I/O."
+description = "Vis wire JSON, hashes, storage frames, SSE, the shared lock and the shared signal. No I/O."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
