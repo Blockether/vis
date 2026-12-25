@@ -224,6 +224,17 @@ describe('SessionHeader', () => {
       expect(mark?.closest(`.${ink}`)).toBeInTheDocument();
     }
   });
+  it('spins only the present interval of the goal history', () => {
+    const start = { status: 'active' as const, changed_at: 1000, actor: 'user' as const, reason: 'goal_set' as const };
+    const end = { status: 'complete' as const, changed_at: 5000, actor: 'model' as const, reason: 'model_complete' as const };
+    const show = (goal: SessionGoal) => <SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn() }} />;
+    const { rerender } = render(show({ ...STORY_GOAL, history: [start] }));
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    const mark = () => within(screen.getByRole('dialog')).getByLabelText('active').querySelector('svg');
+    expect(mark()).toHaveClass('motion-safe:animate-spin');
+    rerender(show({ ...STORY_GOAL, status: 'complete', history: [start, end] }));
+    expect(mark()).not.toHaveClass('motion-safe:animate-spin');
+  });
   it('counts the iterations of a goal without a limit', () => {
     render(<SessionHeader model={{ ...model, goal: { ...STORY_GOAL, iteration_budget: null, iterations_used: 1 } }}
       commands={{ toggleArtifacts: vi.fn() }} />);

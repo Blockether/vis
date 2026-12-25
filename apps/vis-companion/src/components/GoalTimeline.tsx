@@ -91,15 +91,16 @@ export function GoalTimeline({ goal, now, jump, excerpt }: {
         <p className="type-trace-detail text-dialog-hint">Earlier changes unavailable</p>
       )}
       <ol className="-mx-(--layout-md) face-app type-team">
-        {rows.map(({ key, entry, date, ink, label, open, note }) => (
-          <GoalRow key={key} entry={entry} date={date} ink={ink} label={label} onJump={open} note={note} />
+        {rows.map(({ key, entry, date, ink, label, open, note }, index) => (
+          <GoalRow key={key} isPast={index < rows.length - 1} entry={entry} date={date} ink={ink} label={label} onJump={open} note={note} />
         ))}
       </ol>
     </div>
   );
 }
 
-function GoalRow({ entry, date, ink, label, onJump, note }: {
+function GoalRow({ entry, isPast, date, ink, label, onJump, note }: {
+  isPast: boolean;
   entry: GoalTransition;
   date: Date;
   ink: string;
@@ -113,7 +114,7 @@ function GoalRow({ entry, date, ink, label, onJump, note }: {
       <TraceRow trailingChevron open={expanded} toggle={() => setExpanded(value => !value)}
         action={`Go to message · ${label}`} onJump={onJump}
         preview={note ? () => <TraceProse className="text-dialog-hint">{note}</TraceProse> : undefined}>
-        <span role="img" aria-label={entry.status} className={`shrink-0 ${ink}`}><StateIcon state={GOAL_MARKS[entry.status].state} /></span>
+        <span role="img" aria-label={entry.status} className={`shrink-0 ${ink}`}><StateIcon state={GOAL_MARKS[entry.status].state} isPast={isPast} /></span>
         <TimeLabel className="text-dialog-hint">{stamp.format(date)}</TimeLabel>
       </TraceRow>
     </li>
