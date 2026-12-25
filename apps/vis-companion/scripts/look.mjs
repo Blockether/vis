@@ -31,7 +31,7 @@ const root = resolve(import.meta.dirname, '..');
 const out = resolve(process.env.LOOK_OUT || resolve(root, 'look'));
 mkdirSync(out, { recursive: true });
 
-// vite.config.ts reads this: warm up look.html, not the app, and skip the React Compiler.
+// vite.config.ts reads this: warm up look.html, not the app.
 process.env.VIS_LOOK = '1';
 // On a machine busy with other builds the first page can take well over Playwright's 30 s.
 const TIMEOUT_MS = Number(process.env.LOOK_TIMEOUT_MS) || 120_000;

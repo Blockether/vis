@@ -47,8 +47,11 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `@fontsource/dm-mono@5.3.1` | Offline code face for the DM Mono preset | 133 KB of font files |
 | `@fontsource/ibm-plex-mono@5.3.2` | Offline code face for the IBM Plex Mono preset | 326 KB of font files |
 
-## Build types
+## Build
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| `@types/babel__core@7.20.5` | Check the Babel plugin and React Compiler declarations with TypeScript | 236 KiB on disk including three transitive type packages, zero bundled bytes |
+| `oxc-transform-react@0.164.0` | React Compiler in Rust for the app build, its unit tests and `scripts/react-compiler-lint.mjs`. The web build takes 0.8 s, not 13 s with Babel. | 11.6 MB on disk with the binary of one platform, zero bundled bytes |
+
+`oxc-transform-react` is new, so its version is exact. Before an update, read its fixes for wrong code
+and run all unit tests: they run compiled code.

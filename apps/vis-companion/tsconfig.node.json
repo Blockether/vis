@@ -21,6 +21,7 @@
     "vite.config.ts",
     "vitest.config.ts",
     "capacitor.config.mts",
-    "scripts/build-info.ts"
+    "scripts/build-info.ts",
+    "scripts/react-compiler.ts"
   ]
 }

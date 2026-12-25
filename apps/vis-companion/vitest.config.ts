@@ -1,14 +1,17 @@
 import { resolve } from 'node:path';
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 import pkg from './package.json' with { type: 'json' };
 import { companionBuildInfo } from './scripts/build-info.ts';
+import { REACT_COMPILER } from './scripts/react-compiler.ts';
 
 const buildInfo = companionBuildInfo();
 
 // Deliberately NOT an extension of `vite.config.ts`: the app config exists to
-// build a browser bundle (React Compiler, Tailwind, the dev gateway proxy), and
-// none of that helps these suites, which run in node and jsdom.
+// build a browser bundle (Tailwind, the dev gateway proxy), and none of that
+// helps these suites, which run in node and jsdom. The React Compiler does:
+// a value that it caches too long is a bug only in compiled code.
 export default defineConfig({
   // `compat.ts` reads the release string the app build injects; the tests need
   // the SAME source of truth, not a hand-written stand-in.
@@ -27,6 +30,7 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        plugins: [react({ compiler: REACT_COMPILER })],
         test: {
           name: 'unit',
           // Pure logic modules only. Anything needing a DOM says so per file

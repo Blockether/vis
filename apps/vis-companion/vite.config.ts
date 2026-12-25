@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { constants, deflateRawSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
-import babel from '@rolldown/plugin-babel';
-import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin, type PreviewServer } from 'vite';
 import pkg from './package.json' with { type: 'json' };
 import {
@@ -14,6 +13,7 @@ import {
   scriptLiteral,
 } from './scripts/dev-gateway.ts';
 import { companionBuildInfo } from './scripts/build-info.ts';
+import { REACT_COMPILER } from './scripts/react-compiler.ts';
 import { brandFault, type Brand } from './src/lib/brand-record.ts';
 
 const buildInfo = companionBuildInfo();
@@ -230,22 +230,7 @@ export default defineConfig(async ({ command, mode }) => {
         },
       },
       ...(mode === 'export' ? [inlineExportPage()] : []),
-      react(),
-      // React Compiler is this app's React checker AND its optimizer: it runs the
-      // full Rules-of-React static analysis (purity, immutability, hook rules,
-      // preserved manual memoization) on every build. `panicThreshold:
-      // 'critical_errors'` makes a real Rules-of-React violation FAIL the build
-      // instead of silently bailing out of memoization, while still tolerating
-      // syntax the compiler simply cannot lower yet (e.g. try/finally).
-      // Look only takes screenshots. The compiler memoizes and checks, it draws nothing, and it
-      // is most of look's first page (about 18 of 20 s), so look runs without it.
-      ...(look
-        ? []
-        : [
-            babel({
-              presets: [reactCompilerPreset({ target: '19', panicThreshold: 'critical_errors' })],
-            }),
-          ]),
+      react({ compiler: REACT_COMPILER }),
       tailwindcss(),
     ],
     optimizeDeps: {
@@ -274,9 +259,8 @@ export default defineConfig(async ({ command, mode }) => {
       // on loopback; a deliberate CLI --host may still override it.
       host: '127.0.0.1',
       port: 5273,
-      // The React Compiler makes the first transform of the app slow (about 6 s for 250
-      // modules). The server does it at start, so the first page waits 0.7 s, not 8 s.
-      // Look warms its own page instead: on a busy machine the app's warmup doubles its wait.
+      // The first transform of the app takes about a second, so the server does it at start.
+      // Look opens its own page, so it warms that one.
       warmup: { clientFiles: [look ? './src/look/main.tsx' : './src/main.tsx'] },
     },
   };

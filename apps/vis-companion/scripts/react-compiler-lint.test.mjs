@@ -10,32 +10,42 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function project() {
+function lint(source) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vis-compiler-lint-')));
   roots.push(root);
-  for (const folder of ['scripts', 'src', 'node_modules/@babel']) mkdirSync(path.join(root, folder), { recursive: true });
-  for (const name of ['@babel/core', 'babel-plugin-react-compiler']) {
-    symlinkSync(path.resolve('node_modules', name), path.join(root, 'node_modules', name), 'junction');
+  for (const folder of ['scripts', 'src', 'node_modules']) mkdirSync(path.join(root, folder));
+  symlinkSync(path.resolve('node_modules/oxc-transform-react'), path.join(root, 'node_modules/oxc-transform-react'), 'junction');
+  for (const name of ['react-compiler-lint.mjs', 'react-compiler.ts']) {
+    copyFileSync(new URL(`./${name}`, import.meta.url), path.join(root, 'scripts', name));
   }
-  const script = path.join(root, 'scripts/react-compiler-lint.mjs');
-  copyFileSync(new URL('./react-compiler-lint.mjs', import.meta.url), script);
-  return {
-    write: (source) => writeFileSync(path.join(root, 'src/Example.tsx'), source),
-    lint: () => spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8' }),
-  };
+  writeFileSync(path.join(root, 'src/Example.tsx'), source);
+  return spawnSync(process.execPath, [path.join(root, 'scripts/react-compiler-lint.mjs')], { cwd: root, encoding: 'utf8' });
 }
 
-const clean = 'export function Example({ name }) {\n  return <p>{name}</p>;\n}\n';
-const broken = 'export function Example({ name }) {\n  name.x = 1;\n  return <p>{name}</p>;\n}\n';
+it('accepts a component that keeps the rules of React', () => {
+  expect(lint('export function Example({ name }) {\n  return <p>{name}</p>;\n}\n')).toMatchObject({ status: 0, stderr: '' });
+});
 
-it('remembers a clean file by its content and never remembers a failure', () => {
-  const { write, lint } = project();
-  write(clean);
-  expect([lint().status, lint().status]).toEqual([0, 0]);
-  write(broken);
-  const failures = [lint(), lint()];
-  expect(failures.map(({ status }) => status)).toEqual([1, 1]);
-  expect(failures[1].stderr).toContain('src/Example.tsx');
-  write(clean);
-  expect(lint().status).toBe(0);
-}, 30_000);
+it('names the file and the line of a broken rule', () => {
+  const { status, stderr } = lint('export function Example({ name }) {\n  name.x = 1;\n  return <p>{name}</p>;\n}\n');
+  expect(status).toBe(1);
+  expect(stderr).toContain('src/Example.tsx');
+  expect(stderr).toContain('name.x = 1');
+});
+
+it('names a memo whose list is not what it reads', () => {
+  const { status, stderr } = lint(
+    "import { useMemo } from 'react';\nexport function useNames(a, b) {\n  return useMemo(() => [a, b], [a]);\n}\n",
+  );
+  expect(status).toBe(1);
+  expect(stderr).toContain('missing memoization dependencies');
+});
+
+// The build only leaves such a function without its cache.
+it('names a function that the compiler skipped', () => {
+  const { status, stderr } = lint(
+    "import { useCallback } from 'react';\nexport function useRun(run) {\n  return useCallback((only) => {\n    (() => {\n      only = 1;\n      run(only);\n    })();\n  }, [run]);\n}\n",
+  );
+  expect(status).toBe(1);
+  expect(stderr).toMatch(/src\/Example\.tsx:2 function skipped/);
+});
