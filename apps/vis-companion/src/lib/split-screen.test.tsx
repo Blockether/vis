@@ -4,7 +4,8 @@
 // although the warm-up had loaded the chunk, and React held that fallback.
 import { act, render, screen } from '@testing-library/react';
 import { Component, type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, vi } from 'vitest';
 
 import { splitScreen } from './split-screen';
 
@@ -40,6 +41,30 @@ describe('splitScreen', () => {
 
     expect(screen.getByText('session')).toBeTruthy();
     expect(shown).toEqual([]);
+  });
+
+  // Regression: a tap before the warm-up ended stood on the fallback for 300 ms after the
+  // chunk was in, because React holds a Suspense fallback that it just showed.
+  it('mounts the screen as soon as a late chunk is in', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    let arrive: (screen: typeof Ready) => void = () => undefined;
+    const split = splitScreen(() => new Promise<typeof Ready>((resolve) => { arrive = resolve; }), <p>waiting</p>);
+    const box = document.createElement('div');
+    const root = createRoot(box);
+    const rest = async () => { for (let turn = 0; turn < 20; turn += 1) { await new Promise((done) => setImmediate(done)); } };
+    try {
+      root.render(<split.Screen name="session" />);
+      await rest();
+      expect(box.textContent).toBe('waiting');
+      arrive(Ready);
+      await rest();
+      expect(box.textContent).toBe('session');
+    } finally {
+      root.unmount();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('asks again for a chunk that failed at a mount', async () => {
