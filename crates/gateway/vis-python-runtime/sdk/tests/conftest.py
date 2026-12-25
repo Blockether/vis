@@ -13,3 +13,9 @@ def counted_downloads(monkeypatch):
         extension_package, "_count_download", lambda *source: counted.append(source)
     )
     return counted
+
+
+@pytest.fixture(autouse=True)
+def outside_home(monkeypatch, tmp_path_factory):
+    """Keep the state and the shell logs of the host out of the real `~/.vis`."""
+    monkeypatch.setenv("VIS_OUTSIDE_HOME", str(tmp_path_factory.mktemp("outside")))

@@ -451,8 +451,8 @@ impl fmt::Debug for NativeProcesses<'_> {
 }
 
 impl<'a> NativeProcesses<'a> {
-    /// `logs` is a private directory managed by the host. The adapter leaves
-    /// completed logs there for the host's retention policy.
+    /// `logs` is a private directory managed by the host. The adapter leaves the
+    /// log of each command there for the host's retention policy.
     pub fn new(launcher: &'a dyn Launcher, logs: PathBuf) -> Self {
         Self {
             launcher,
@@ -736,11 +736,16 @@ impl Active {
     }
 }
 
+/// End the process and drop its stream files. Only an active entry can read them, and the
+/// log has both streams.
 fn retire(mut entry: Active) {
     entry
         .stop()
         .into_iter()
         .for_each(|thread| drop(thread.join()));
+    for stream in &entry.streams {
+        std::fs::remove_file(stream).ok();
+    }
 }
 
 /// Open the file of one output stream next to the log, as `<log>.<stream>`.

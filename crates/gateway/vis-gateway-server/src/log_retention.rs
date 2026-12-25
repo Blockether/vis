@@ -15,7 +15,6 @@ const MB: u64 = 1024 * 1024;
 /// Keep files that changed in the last ten minutes. A process can still write them.
 const ACTIVE_MS: u64 = 600_000;
 pub(crate) const DEFAULT_DAYS: u64 = 14;
-pub(crate) const OUTPUT_DAYS: u64 = 30;
 pub(crate) const OUTPUT_DIR: &str = "tool-output";
 /// The session events of older gateways. Nothing writes or reads them now. They can be the
 /// last trace of a deleted session, so only `doctor --purge` deletes them.
@@ -23,7 +22,10 @@ const OLD_EVENTS: [&str; 3] = ["gateway/events", "gateway/live", "gateway/waitin
 
 fn output_policy() -> Policy {
     Policy {
-        days: number(std::env::var("VIS_OUTPUT_RETENTION_DAYS").ok(), OUTPUT_DAYS),
+        days: number(
+            std::env::var("VIS_OUTPUT_RETENTION_DAYS").ok(),
+            DEFAULT_DAYS,
+        ),
         max_bytes: 0,
     }
 }

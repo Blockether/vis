@@ -324,6 +324,49 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
 }
 
 #[test]
+fn a_closed_session_keeps_one_log_per_command() {
+    let root = Scratch::new();
+    let ids = Ids::default();
+    let clock = Time(Instant::now());
+    let launcher = TestLauncher(&root.0);
+    let logs = root.0.join("logs");
+    fs::create_dir(&logs).unwrap();
+    let kept = logs.clone();
+    let log_file = move |_: &Caller, _: &str, _: u64| {
+        let path = kept.join("both.log");
+        fs::File::create(&path).map(|file| (path, file))
+    };
+    let processes = NativeProcesses::new(&launcher, logs.clone()).with_log_files(Some(&log_file));
+    let files = NativeFiles::new(&root, &ids);
+    let mut tools = Tools::new(&files, &root, &ids).with_processes(&processes, &clock);
+    let owner = caller("owner");
+    let started = call(
+        &mut tools,
+        &owner,
+        "session.shell",
+        json!([]),
+        json!({"options":{"command":"printf out1; printf err1 >&2; printf out2"}}),
+    );
+    let handle = json!({"id":started["id"],"token":started["token"]});
+    call(
+        &mut tools,
+        &owner,
+        "session.shell_wait",
+        json!([]),
+        json!({"handles":[handle],"timeout":3}),
+    );
+    drop(tools);
+    drop(processes);
+    let mut names: Vec<_> = fs::read_dir(&logs)
+        .unwrap()
+        .map(|row| row.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["both.exit", "both.log"]);
+    assert_eq!(fs::read(logs.join("both.log")).unwrap().len(), 12);
+}
+
+#[test]
 fn a_finished_shell_reports_each_stream_and_the_merged_log() {
     let root = Scratch::new();
     let ids = Ids::default();

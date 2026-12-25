@@ -62,7 +62,7 @@ Bash writes to the same execution log tree. Its `out` field is at most 64 KiB. `
 more from that task's original log. `read_session()` shows retained
 Bash logs on the block that started them, and `block.stdout` reads the whole runtime output.
 
-Full output expires after 30 days. The transcript and its shortened result stay. The gateway
+Full output expires after 14 days. The transcript and its shortened result stay. The gateway
 cleans up at startup and every 6 hours. Set `VIS_OUTPUT_RETENTION_DAYS` before startup to change
 the age limit, or set it to `0` to disable expiry. This does not rewrite output already stored
 inline by older versions.

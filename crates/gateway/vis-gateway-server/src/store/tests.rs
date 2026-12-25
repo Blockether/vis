@@ -730,17 +730,17 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     let root = home.0.join("tool-output");
     let now = crate::log_retention::now_ms();
     let policy = crate::log_retention::Policy {
-        days: 30,
+        days: 14,
         max_bytes: 0,
     };
     let day = 86_400_000;
     assert!(
-        crate::log_retention::sweep(&root, policy, now + 29 * day, false)
+        crate::log_retention::sweep(&root, policy, now + 13 * day, false)
             .removed
             .is_empty()
     );
     assert_eq!(
-        crate::log_retention::sweep(&root, policy, now + 31 * day, false)
+        crate::log_retention::sweep(&root, policy, now + 15 * day, false)
             .removed
             .len(),
         1
