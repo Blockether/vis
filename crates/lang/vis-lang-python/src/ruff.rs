@@ -4,6 +4,8 @@
 //! same way here as in its CI. A bare directory uses Ruff from PATH.
 
 use std::{
+    collections::HashMap,
+    iter::Peekable,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -122,6 +124,20 @@ pub fn format_check_argv(ruff: &str, names: &[String]) -> Vec<String> {
         ruff.to_owned(),
         "format".into(),
         "--check".into(),
+        "--no-cache".into(),
+        "--force-exclude".into(),
+    ];
+    argv.extend(names.iter().cloned());
+    argv
+}
+
+/// The argv that shows what ruff would change in `names`, without writing.
+#[must_use]
+pub fn format_diff_argv(ruff: &str, names: &[String]) -> Vec<String> {
+    let mut argv = vec![
+        ruff.to_owned(),
+        "format".into(),
+        "--diff".into(),
         "--no-cache".into(),
         "--force-exclude".into(),
     ];
@@ -257,7 +273,31 @@ pub async fn format_source(
     name: &str,
 ) -> Result<FormatResult, Error> {
     let ruff = path(cx, root).await?;
-    let done = vis_lang::run(cx, format_stdin_argv(&ruff, name))
+    let formatted = format_text(cx, &ruff, source, root, name).await?;
+    let (lines_added, lines_removed) = changed_lines(source, &formatted);
+    Ok(FormatResult {
+        language: "python".into(),
+        source: formatted,
+        lines_added,
+        lines_removed,
+        ..FormatResult::default()
+    })
+}
+
+fn changed_lines(before: &str, after: &str) -> (u64, u64) {
+    let (added, removed) = line_changes(before, after);
+    (added as u64, removed as u64)
+}
+
+/// `source` as ruff formats it on stdin.
+async fn format_text(
+    cx: &CallContext,
+    ruff: &str,
+    source: &str,
+    root: &Path,
+    name: &str,
+) -> Result<String, Error> {
+    let done = vis_lang::run(cx, format_stdin_argv(ruff, name))
         .env("RAYON_NUM_THREADS", "2")
         .cwd(root)
         .stdin(source)
@@ -269,22 +309,133 @@ pub async fn format_source(
             done.err.trim()
         )));
     }
-    let (added, removed) = line_changes(source, &done.out);
-    Ok(FormatResult {
-        language: "python".into(),
-        source: done.out,
-        lines_added: added as u64,
-        lines_removed: removed as u64,
-        ..FormatResult::default()
-    })
+    Ok(done.out)
 }
 
-/// Files that one call formats at the same time.
+/// The new text of each file in `diff`, which `ruff format --diff` printed, by the name there.
+///
+/// `None` if a part does not fit the text in `old` exactly: a notebook, a line that ends
+/// with a lone carriage return, or a release with other output.
+fn rebuilt<'a>(diff: &'a str, old: &HashMap<String, &str>) -> Option<HashMap<&'a str, String>> {
+    let mut lines = diff.split_inclusive('\n').peekable();
+    let mut texts = HashMap::new();
+    // One empty line follows each file.
+    while let Some(line) = lines.by_ref().find(|line| *line != "\n") {
+        let name = line.strip_prefix("--- ")?.strip_suffix('\n')?;
+        lines.next_if(|line| line.strip_prefix("+++ ") == Some(&format!("{name}\n")))?;
+        texts.insert(name, patched(&mut lines, old.get(name)?)?);
+    }
+    Some(texts)
+}
+
+/// `before` with the hunks at the start of `lines`.
+fn patched<'a>(
+    lines: &mut Peekable<impl Iterator<Item = &'a str>>,
+    before: &str,
+) -> Option<String> {
+    // Ruff ends a line at a lone carriage return too.
+    if before.matches('\r').count() != before.matches("\r\n").count() {
+        return None;
+    }
+    let mut old = before.split_inclusive('\n');
+    let (mut after, mut taken) = (String::new(), 0);
+    while let Some(head) = lines.next_if(|line| line.starts_with("@@ ")) {
+        let (start, gone, come) = hunk(head)?;
+        for _ in 0..usize::checked_sub(start, taken)? {
+            after.push_str(old.next()?);
+        }
+        taken = start.checked_add(gone)?;
+        apply(lines, &mut old, &mut after, (gone, come))?;
+    }
+    after.extend(old);
+    Some(after)
+}
+
+/// Take the lines of one hunk: `gone` lines leave the old text and `come` lines join the new one.
+fn apply<'a, 'b>(
+    lines: &mut Peekable<impl Iterator<Item = &'a str>>,
+    old: &mut impl Iterator<Item = &'b str>,
+    after: &mut String,
+    (mut gone, mut come): (usize, usize),
+) -> Option<()> {
+    while (gone, come) != (0, 0) {
+        let (sign, mut text) = lines.next()?.split_at_checked(1)?;
+        // `\ No newline at end of file`
+        if lines.next_if(|line| line.starts_with('\\')).is_some() {
+            text = text.strip_suffix('\n')?;
+        }
+        if !matches!(sign, " " | "+" | "-") {
+            return None;
+        }
+        if sign != "+" {
+            old.next().filter(|line| *line == text)?;
+            gone = gone.checked_sub(1)?;
+        }
+        if sign != "-" {
+            after.push_str(text);
+            come = come.checked_sub(1)?;
+        }
+    }
+    Some(())
+}
+
+/// The old lines before a hunk, and the old and new lines in it: `@@ -3,2 +3 @@` is (2, 2, 1).
+fn hunk(head: &str) -> Option<(usize, usize, usize)> {
+    let (old, new) = head.strip_prefix("@@ -")?.split_once(" +")?;
+    let range = |text: &str| -> Option<(usize, usize)> {
+        let (line, count) = text.split_once(',').unwrap_or((text, "1"));
+        Some((line.parse().ok()?, count.parse().ok()?))
+    };
+    let (line, gone) = range(old)?;
+    let (_, come) = range(new.split_once(" @@")?.0)?;
+    // An empty range names the line before it.
+    Some((line.checked_sub(usize::from(gone > 0))?, gone, come))
+}
+
+/// Files that a preview without a readable diff formats at the same time.
 const FORMAT_JOBS: usize = 8;
+
+/// The texts that ruff would give `files`, a name and its old text each. Writes nothing.
+async fn preview(
+    cx: &CallContext,
+    ruff: &str,
+    files: &[(String, String)],
+    root: &Path,
+) -> Result<Vec<String>, Error> {
+    let names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
+    let done = vis_lang::run(cx, format_diff_argv(ruff, &names))
+        .env("RAYON_NUM_THREADS", "2")
+        .cwd(root)
+        .timeout(RUFF_TIMEOUT)
+        .await?;
+    let old = files
+        .iter()
+        .map(|(name, before)| (display_path(name, root), before.as_str()))
+        .collect();
+    if done.exit_code == 1
+        && let Some(texts) = rebuilt(&done.out, &old).filter(|texts| !texts.is_empty())
+    {
+        let text = |(name, before): &(String, String)| {
+            let after = texts.get(display_path(name, root).as_str());
+            after.unwrap_or(before).clone()
+        };
+        return Ok(files.iter().map(text).collect());
+    }
+    let mut texts = Vec::with_capacity(files.len());
+    for batch in files.chunks(FORMAT_JOBS) {
+        let runs = batch
+            .iter()
+            .map(|(name, before)| format_text(cx, ruff, before, root, name));
+        for text in vis_lang::join_all(runs).await {
+            texts.push(text?);
+        }
+    }
+    Ok(texts)
+}
 
 /// Report, and optionally apply, ruff's formatting to `files`.
 ///
-/// Each file is compared with the text ruff formats it into, so the answer does
+/// The old text of each file is compared with the new one, so the answer does
 /// not depend on how ruff words its own report.
 ///
 /// # Errors
@@ -321,31 +472,15 @@ pub async fn format_files(
             ..FormatResult::default()
         });
     }
-    let mut changed = Vec::new();
-    let (mut added, mut removed) = (0_u64, 0_u64);
-    let found = mentioned(&format!("{}{}", done.out, done.err), &names, root);
-    for batch in found.chunks(FORMAT_JOBS) {
-        let runs = batch.iter().map(|name| async move {
-            let before = shell::read_text(Path::new(name))?;
-            let formatted = format_source(cx, &before, root, name).await?;
-            Ok::<_, Error>((formatted.source != before).then_some((*name, formatted)))
-        });
-        for one in vis_lang::join_all(runs).await {
-            if let Some((name, formatted)) = one? {
-                added += formatted.lines_added;
-                removed += formatted.lines_removed;
-                changed.push(name.clone());
-            }
-        }
-    }
-    let unchanged = names
-        .iter()
-        .filter(|name| !changed.contains(name))
-        .cloned()
-        .collect();
-    let wrote = !dry && !changed.is_empty();
-    if wrote {
-        let done = vis_lang::run(cx, format_write_argv(&ruff, &changed))
+    let files = mentioned(&format!("{}{}", done.out, done.err), &names, root)
+        .into_iter()
+        .map(|name| Ok((name.clone(), shell::read_text(Path::new(name))?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let texts = if dry {
+        preview(cx, &ruff, &files, root).await?
+    } else {
+        let found: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
+        let done = vis_lang::run(cx, format_write_argv(&ruff, &found))
             .env("RAYON_NUM_THREADS", "2")
             .cwd(root)
             .timeout(RUFF_TIMEOUT)
@@ -356,7 +491,25 @@ pub async fn format_files(
                 done.err.trim()
             )));
         }
+        let read = |name: &String| shell::read_text(Path::new(name));
+        found.iter().map(read).collect::<Result<_, _>>()?
+    };
+    let mut changed = Vec::new();
+    let (mut added, mut removed) = (0_u64, 0_u64);
+    for ((name, before), after) in files.into_iter().zip(texts) {
+        if before != after {
+            let lines = changed_lines(&before, &after);
+            added += lines.0;
+            removed += lines.1;
+            changed.push(name);
+        }
     }
+    let unchanged = names
+        .iter()
+        .filter(|name| !changed.contains(name))
+        .cloned()
+        .collect();
+    let wrote = !dry && !changed.is_empty();
     Ok(FormatResult {
         language: "python".into(),
         changed,
@@ -456,6 +609,59 @@ mod tests {
         assert_eq!(found("").len(), 3);
     }
 
+    /// What `ruff format --diff` prints for the files that it changes, cut from a real run.
+    const DIFF: &str = "\
+--- a.py\n+++ a.py\n@@ -1,2 +1,2 @@\n x = 1\n-y=2\n\\ No newline at end of file\n+y = 2\n\n\
+--- pkg/crlf.py\n+++ pkg/crlf.py\n@@ -1,2 +1,2 @@\n-x=1\r\n+x = 1\r\n y = 2\r\n\n\
+--- text.py\n+++ text.py\n@@ -1,5 +1,5 @@\n-s=\"\"\"\n+s = \"\"\"\n --- a.py\n--- b\n +++ a.py\n \"\"\"\n+\n\
+@@ -7 +7,0 @@\n-\n\n";
+
+    #[test]
+    fn a_diff_gives_the_new_text_of_each_file() {
+        let old = HashMap::from([
+            ("a.py".to_owned(), "x = 1\ny=2"),
+            ("pkg/crlf.py".to_owned(), "x=1\r\ny = 2\r\n"),
+            (
+                "text.py".to_owned(),
+                "s=\"\"\"\n--- a.py\n-- b\n+++ a.py\n\"\"\"\nkept\n\nkept = 2\n",
+            ),
+            ("clean.py".to_owned(), "z = 1\n"),
+        ]);
+        let new = rebuilt(DIFF, &old).unwrap();
+        assert_eq!(new.len(), 3);
+        assert_eq!(new["a.py"], "x = 1\ny = 2\n");
+        assert_eq!(new["pkg/crlf.py"], "x = 1\r\ny = 2\r\n");
+        assert_eq!(
+            new["text.py"],
+            "s = \"\"\"\n--- a.py\n+++ a.py\n\"\"\"\n\nkept\nkept = 2\n"
+        );
+    }
+
+    #[test]
+    fn a_diff_that_does_not_fit_gives_no_text() {
+        fn given<'a>(diff: &'a str, text: &str) -> Option<HashMap<&'a str, String>> {
+            rebuilt(diff, &HashMap::from([("a.py".to_owned(), text)]))
+        }
+        let diff = "--- a.py\n+++ a.py\n@@ -2 +2 @@\n-y=2\n+y = 2\n";
+        assert_eq!(given(diff, "x\ny=2\n").unwrap()["a.py"], "x\ny = 2\n");
+        assert!(given("", "x\n").unwrap().is_empty());
+        for text in ["x\ny=3\n", "y=2\n", "x\n", "x\ny=2", "# \r\nx\ry\ny=2\n"] {
+            assert!(given(diff, text).is_none(), "{text:?}");
+        }
+        for diff in [
+            "--- a.ipynb:cell 1\n+++ a.ipynb:cell 1\n",
+            "\u{1b}[31m--- a.py\n",
+            "error: unexpected argument\n",
+            "--- a.py\n+++ b.py\n",
+            "--- a.py\n+++ a.py\n@@ -2,2 +2 @@\n-y=2\n+y = 2\n",
+            "--- a.py\n+++ a.py\n@@ -2 +2 @@\n-y=2\n",
+            "--- a.py\n+++ a.py\n@@ -2 +2 @@\n*y=2\n",
+            "--- a.py\n+++ a.py\n@@ -5,0 +6 @@\n+y = 2\n",
+        ] {
+            assert!(given(diff, "x\ny=2\n").is_none(), "{diff:?}");
+        }
+    }
+
     #[test]
     fn a_syntax_error_and_a_broken_name_are_errors_and_style_is_a_warning() {
         assert_eq!(level_of(""), Level::Error);
@@ -504,6 +710,7 @@ mod tests {
     fn a_ruff_check_never_writes() {
         let names = vec!["/p/a.py".to_owned()];
         assert!(format_check_argv("ruff", &names).contains(&"--check".to_owned()));
+        assert!(format_diff_argv("ruff", &names).contains(&"--diff".to_owned()));
         for argv in [check_argv("ruff", &names), check_stdin_argv("ruff", "")] {
             for flag in ["--no-fix", "--no-fix-only"] {
                 assert!(argv.contains(&flag.to_owned()), "{argv:?}");
