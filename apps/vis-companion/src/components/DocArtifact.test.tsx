@@ -366,14 +366,14 @@ describe('DocPreview', () => {
     expect(document.body.textContent).not.toContain(name);
     expect(document.body.textContent).not.toContain('HTML');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Close Visualization' }));
-    expect(digestCaption('', [], [], [iterationAttachment({ index: 0, filename: name, media_type: 'text/html' })]).title)
+    expect(digestCaption('', [], [], [iterationAttachment({ index: 0, filename: name, media_type: 'text/html' })]))
       .toBe('Visualization');
   });
 
   it('names a collapsed visualization attempt before a file exists', () => {
     const form = { id: 'step-1:0', index: 0, status: 'failed' as const, code: 'await visualize(html)', error: 'invalid name' };
-    expect(digestCaption('', [], [form], []).title).toBe('Visualization');
-    expect(digestCaption('', [], [{ id: 'step-1:0', index: 0, status: 'done', code: 'attach(data, filename="vis.visualize.html")' }], []).title)
+    expect(digestCaption('', [], [form], [])).toBe('Visualization');
+    expect(digestCaption('', [], [{ id: 'step-1:0', index: 0, status: 'done', code: 'attach(data, filename="vis.visualize.html")' }], []))
       .toBe('Visualization');
   });
 

@@ -8,7 +8,7 @@ import { TeamView } from './team-view';
 import { TeamDigest, TeamLine, TurnAgents, type TeamProps } from './AgentTeam';
 import { useTeamStages } from './team-stages';
 import { currentTurn, dockTeams, formatAgentTime, hasTimeline, longestClock } from './agent-team';
-import { ChevronIcon, LoadingIcon, MARK_NUDGE, TimelineIcon } from './icons';
+import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 
@@ -23,13 +23,12 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
   return (
     <div data-live-phase className="min-w-0 select-none border border-b-0 border-edge-strong px-(--layout-gutter) face-app type-turn-meta emphasis-regular slant-aside text-code-duration">
       <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
-        <LoadingIcon className="size-3.5 shrink-0 text-white" />
-        <span className="truncate">{phase}...</span>
+        <span className="shimmer-text truncate text-white">{phase}...</span>
         {startedAt !== undefined && (
           <TimeLabel clock transcript className="ml-auto shrink-0">{formatAgentTime(Math.max(0, now - startedAt))}</TimeLabel>
         )}
       </div>
-      {detail && <div aria-hidden="true" className="truncate pb-(--layout-xs) pl-(--layout-counter) type-trace-detail text-footer-muted">{detail}</div>}
+      {detail && <div aria-hidden="true" className="truncate pb-(--layout-xs) type-trace-detail text-footer-muted">{detail}</div>}
       <span className="sr-only" role="status">{phase}</span>
     </div>
   );

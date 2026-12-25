@@ -114,7 +114,7 @@ describe('execution grouping', () => {
     }]))} />);
     const row = view.getByRole('button', { name: /Collapse steps/ });
     expect(row).toHaveAttribute('title', 'Code execution');
-    expect(row.querySelector('svg')?.nextElementSibling).toHaveTextContent('Code execution');
+    expect(row.firstElementChild).toHaveTextContent('Code execution');
     expect(row).not.toHaveTextContent(/RAW EXECUTION|publish failed|message/);
     expect(row.parentElement).toHaveTextContent('1m 7s');
   });
@@ -124,10 +124,14 @@ describe('execution grouping', () => {
     const view = renderOpenSteps(trace({ status: 'running', code: 'wait_for_runner()' }));
     const row = view.getByRole('button', { name: /Running code: 1 running/ });
     expect(row).toHaveTextContent('Running code');
+    // User report: no icon and no spinner, the running title shimmers instead.
+    expect(row.querySelector('svg:not(.lucide-chevron-right)')).toBeNull();
+    expect(view.getByText('Running code')).toHaveClass('shimmer-text');
     view.rerender(trace({ status: 'running', code: 'wait_for_runner()', activity: titled('running', 'Checking runners') }));
     expect(row).toHaveTextContent('Checking runners');
     view.rerender(trace({ status: 'failed', code: 'wait_for_runner()', error: 'private' }));
     expect(row).toHaveTextContent('Execution failed');
+    expect(view.getByText('Execution failed')).not.toHaveClass('shimmer-text');
     expect(row).not.toHaveTextContent('private');
   });
 
@@ -139,7 +143,6 @@ describe('execution grouping', () => {
     const row = view.getByRole('button', { name: 'Collapse steps: Attaching file: 1 failed' });
     expect(row).toHaveTextContent('Attaching file');
     expect(row).not.toHaveTextContent('private');
-    expect(row.querySelector('svg.lucide-image')).toBeTruthy();
     expect(view.queryByText(/private.html/)).toBeNull();
   });
 
@@ -147,7 +150,7 @@ describe('execution grouping', () => {
     ['rg --files src', 'folder'],
     ['git grep needle', 'search'],
     ['cargo build', 'square-terminal'],
-  ])('uses the operation icon for %s in the digest and Activity', (command, icon) => {
+  ])('uses the operation icon for %s in Activity, not in the digest', (command, icon) => {
     const shell = activity('succeeded', command);
     shell.rows[0].presenter = 'shell';
     shell.rows[0].operation = 'bash';
@@ -155,7 +158,7 @@ describe('execution grouping', () => {
       { code: 'check()', activity: shell, stdout: 'done' },
     ]))} />);
     const mark = 'svg.lucide-' + icon;
-    expect(view.container.querySelector('[data-step-digest]')?.querySelector(mark)).toBeTruthy();
+    expect(view.container.querySelector('[data-step-digest]')?.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
     expect(view.container.querySelector('[data-activity-chronology]')?.querySelector(mark)).toBeTruthy();
   });
 

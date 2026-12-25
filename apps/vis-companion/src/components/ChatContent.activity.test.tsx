@@ -308,11 +308,11 @@ it('shows a started block until its first operation takes over', () => {
   expect(activityPanel().getByLabelText('Running')).not.toBeVisible();
   expect(screen.getByText('1 running')).toHaveClass('sr-only');
   expect(activityPanel().queryByText('Running')).toBeNull();
-  expect(spinners()).toHaveLength(2);
+  expect(spinners()).toHaveLength(1);
   view.rerender(trace(activityEvent(turn, snapshot('running'))));
   expect(activityPanel().getByText('Checking suite')).toBeVisible();
   expect(activityPanel().getByLabelText('Running')).toBeVisible();
-  expect(spinners()).toHaveLength(2);
+  expect(spinners()).toHaveLength(1);
   view.rerender(trace(withBlock(turn, { status: 'done', activity: snapshot('succeeded') })));
   expect(spinners()).toHaveLength(0);
 });
@@ -334,15 +334,13 @@ it('counts the time of a running step before its result arrives', () => {
   }
 });
 
-it('counts concurrent calls in the digest and leaves only the circle for one', () => {
+// User report: the digest has no spinner, the shimmer of its title shows the running work.
+it('names concurrent calls in the digest without a running mark', () => {
   const parallel = snapshot('running');
   parallel.rows.push({ ...parallel.rows[0], id: 'other', sequence: 2 });
   parallel.counts.running = 2;
-  const turn = start();
-  const view = render(trace(activityEvent(turn, parallel)));
+  render(trace(activityEvent(start(), parallel)));
   const digest = screen.getByRole('button', { name: /Expand steps.*2 running/ });
-  expect(within(digest).getByText('2', { selector: '[data-running-count]' })).toBeVisible();
-  view.rerender(trace(activityEvent(turn, snapshot('running'))));
-  expect(digest.querySelector('[data-running-count]')).toBeNull();
-  expect(digest.querySelector('svg.animate-spin')).toBeVisible();
+  expect(digest.querySelector('svg.animate-spin, [data-running-count]')).toBeNull();
+  expect(digest.querySelector('.shimmer-text')).toBeVisible();
 });

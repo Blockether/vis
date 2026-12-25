@@ -70,7 +70,7 @@ import { digestCaption } from '../lib/digest-caption';
 import { useLiveText } from '../lib/use-live-text';
 import { LiveText } from './LiveText';
 import { ShareToCouncil } from './ShareToCouncil';
-import { AlertIcon, CircleCheckIcon, CircleXIcon, AppIcon, NewSpaceIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, CircleCheckIcon, CircleXIcon, NewSpaceIcon, OutputIcon, ThinkingLevelIcon, ArrowOutIcon, LoadingIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -103,7 +103,6 @@ import { THINKING_LABEL, iconSize } from '@/components/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
-import { Spinner } from '@/components/ui/spinner';
 import { PROSE, Text } from '@/components/ui/text';
 import { defaultUrlTransform } from 'react-markdown';
 import { markdownRenderer } from '../lib/markdown-render';
@@ -3227,16 +3226,17 @@ function StepDigest({
   };
   // A gateway stop is no cancel.
   const stopWord = blocks.some((block) => block.status === 'interrupted') ? 'interrupted' : 'cancelled';
+  // The shimmer of the title shows work in progress, so no mark counts the running steps.
   const parts = [
     ...activityCostParts(activity),
-    ...(['running', 'failed', 'cancelled'] as const).flatMap((state) =>
+    ...(['failed', 'cancelled'] as const).flatMap((state) =>
       counts[state]
-        ? [activityStatePart(counts[state], state === 'cancelled' ? stopWord : state, state === 'running' ? '' : 'text-err-ink')]
+        ? [activityStatePart(counts[state], state === 'cancelled' ? stopWord : state, 'text-err-ink')]
         : [],
     ),
     ...(counts.notRun ? [activityStatePart(counts.notRun, 'not run')] : []),
   ];
-  const { icon, title } = digestCaption(thinking, activity.rows, blocks, attachments, counts);
+  const title = digestCaption(thinking, activity.rows, blocks, attachments, counts);
   return (
     <div
       className={cn(
@@ -3263,7 +3263,7 @@ function StepDigest({
         aria-label={[
           `${isOpen ? 'Collapse' : 'Expand'} steps`,
           title,
-          parts.map((part) => part.text).join(' · '),
+          [...parts.map((part) => part.text), ...(counts.running ? [`${counts.running} running`] : [])].join(' · '),
         ]
           .filter(Boolean)
           .join(': ')}
@@ -3271,10 +3271,10 @@ function StepDigest({
         data-step-digest
         onClick={(event) => onToggle(event.currentTarget)}
       >
-        {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name={icon} />}
-        <LiveText as="span" live={live} rewrites className="min-w-0 truncate text-code-duration">{title}</LiveText>
+        <LiveText as="span" live={live} rewrites className={cn('min-w-0 truncate', counts.running ? 'shimmer-text text-white' : 'text-code-duration')}>{title}</LiveText>
       </CollapsibleTrigger>
       {children}
+      {counts.running ? <span className="sr-only">{counts.running} running</span> : null}
       {/* The live control continues the counts, so only the time stands at the right. */}
       <DigestTime blocks={blocks} live={live} divided={parts.length > 0} />
     </div>
@@ -4481,7 +4481,7 @@ function waitDetail(now: number, wait?: ProviderWait, busy?: BlockBusy): string 
 /**
  * The phase line under a turn that has not answered yet.
  *
- * `still` is the same line with the spinner and the clock taken off: the screen
+ * `still` is the same line with the shimmer and the clock taken off: the screen
  * has stopped FOLLOWING this turn (see `settled`), which is never a reason to
  * stop SAYING what it is. Silence there is what put a bare "Vis" — no phase, no
  * clock, no trace — under a message that had just been sent.
@@ -4522,8 +4522,7 @@ export function TurnPhaseLine({
         className={`${docked ? '' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) face-app type-turn-meta emphasis-regular slant-aside text-vis-message`}
         aria-hidden="true"
       >
-        {ticking ? <Spinner /> : null}
-        <span className="min-w-0 truncate">
+        <span className={cn('min-w-0 truncate', ticking && 'shimmer-text')}>
           {phase}
           {terminal ? null : '...'}
         </span>
@@ -4531,7 +4530,7 @@ export function TurnPhaseLine({
       </div>
       {ticking && (wait || busy) ? (
         <div
-          className="mt-(--layout-xs) select-none truncate whitespace-nowrap pl-(--layout-counter) face-app type-trace-detail text-footer-muted"
+          className="mt-(--layout-xs) select-none truncate whitespace-nowrap face-app type-trace-detail text-footer-muted"
           aria-hidden="true"
         >
           {waitDetail(now, wait, busy)}

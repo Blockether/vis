@@ -255,6 +255,30 @@
   }
 }
 
+/* Text of work in progress: a band of light runs along it, as in Codex. The mask keeps
+   the text colour and works over any inner spans. Reduced motion leaves plain text. */
+@theme {
+  --animate-shimmer: shimmer 2000ms linear infinite;
+
+  @keyframes shimmer {
+    from {
+      mask-position: 100% 0;
+    }
+    to {
+      mask-position: 0 0;
+    }
+  }
+}
+
+@utility shimmer-text {
+  @media (prefers-reduced-motion: no-preference) {
+    --shimmer-dim: color-mix(in srgb, black 45%, transparent);
+    mask-image: linear-gradient(90deg, var(--shimmer-dim) 35%, black 50%, var(--shimmer-dim) 65%);
+    mask-size: 300% 100%;
+    animation: var(--animate-shimmer);
+  }
+}
+
 /* An arrow of a live canvas with work on it: the dashes run toward the card where the
    arrow ends. One period of the dash pattern, so the loop has no seam. The other
    motions draw the eye to one item or one arrow of the board. */

@@ -1950,7 +1950,7 @@ describe('steps between progress notes', () => {
     );
     const digest = painted.getByRole('button', { name: /^Expand steps/ });
     expect(digest).toHaveAttribute('aria-expanded', 'false');
-    expect(digest.textContent).toContain('running');
+    expect(digest).toHaveAccessibleName(/running/);
     expect(painted.container.textContent).not.toContain('wait_for_seal()');
     expect(painted.queryByRole('button', { name: /code$/ })).toBeNull();
     painted.rerender(

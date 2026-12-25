@@ -196,7 +196,7 @@ describe('gateway runs', () => {
     view.rerender(trace(first + '\n\n**Bumping'));
     const digest = view.getByRole('button', { name: /Expand steps: Checking Git status.*1 command/ });
     expect(digest.closest('[data-digest-row]')).toHaveClass('py-(--layout-fixed-7)', 'mouse:py-(--layout-fixed-5)');
-    expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
+    expect(digest.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
     expect(digest.parentElement).toHaveTextContent('49ms');
     expect(digest.nextElementSibling).toHaveClass('border-l');
     expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
@@ -250,12 +250,12 @@ describe('gateway runs', () => {
     };
     const view = render(<StepTrace whole steps={storySteps([step])} />);
     const digest = view.getByRole('button', { name: /Edited lib.rs.*1 mutation/ });
-    expect(digest.querySelector('svg.lucide-pencil')).toBeTruthy();
+    expect(digest.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
     expect(view.container).not.toHaveTextContent('Ordinary prose');
     const attachments = [iterationAttachment({ media_type: 'image/png', filename: 'preview.png' })];
     view.rerender(<StepTrace whole steps={storySteps([{ ...step, attachments }])} />);
     const updated = view.getByRole('button', { name: /Attached preview.png.*1 mutation/ });
-    expect(updated.querySelector('svg.lucide-image')).toBeTruthy();
+    expect(updated.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
   });
 
   it('paints one digest per run of the gateway', () => {

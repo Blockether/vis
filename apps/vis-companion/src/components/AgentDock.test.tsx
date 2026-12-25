@@ -132,18 +132,17 @@ describe('AgentDock', () => {
   });
 });
 
-// User report: the spinner sat off the line and the text did not match the "Vis" label.
+// User report: the text did not match the "Vis" label, and no spinner belongs on the line.
 describe('phase line', () => {
   it.each([
     ['standalone', <TurnPhaseLine phase="Vis is working" />],
     ['joined to the team', <TeamPhase phase="Vis is working" />],
-  ])('centres the spinner and types the %s line like the turn labels', (_, line) => {
+  ])('shimmers the %s line without a spinner and types it like the turn labels', (_, line) => {
     const { container } = render(line);
-    const icon = container.querySelector('svg')!;
-    const mark = icon.closest('[data-slot="spinner"]') ?? icon;
-    expect(mark.parentElement).toHaveClass('flex', 'items-center');
-    expect(icon).not.toHaveClass('align-middle');
-    expect(icon.closest('.face-app')).toHaveClass('type-turn-meta', 'emphasis-regular', 'slant-aside');
+    expect(container.querySelector('svg')).toBeNull();
+    const text = screen.getByText('Vis is working...');
+    expect(text).toHaveClass('shimmer-text');
+    expect(text.closest('.face-app')).toHaveClass('type-turn-meta', 'emphasis-regular', 'slant-aside');
   });
 });
 

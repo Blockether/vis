@@ -87,12 +87,12 @@ export function digestCaption(
   blocks: HeldBlock[],
   attachments: IterationAttachment[],
   counts?: { running: number; failed: number; cancelled: number; notRun?: number },
-): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
+): string {
   if (thinking && !blocks.length && !rows.length && !attachments.length) {
     const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
     const label = summaryHeading(first) || first || 'Thinking';
     const comma = label.length > 64 ? label.search(/,(?!\d)/) : -1;
-    return { icon: 'terminal', title: comma > 0 ? label.slice(0, comma).trimEnd() : label };
+    return comma > 0 ? label.slice(0, comma).trimEnd() : label;
   }
   const source = blockSource(blocks.at(-1));
   const heading = summaryHeading(thinking);
@@ -103,17 +103,17 @@ export function digestCaption(
   const attempt = !file && !row && /^\s*(?:await\s+)?(visualize|attach)\s*\(/m.exec(source)?.[1];
   if (isVisualization(file?.filename, file?.media_type) || operation === 'visualize' ||
       attempt === 'visualize' || (attempt === 'attach' && source.includes('.visualize.html'))) {
-    return { icon: 'image', title: 'Visualization' };
+    return 'Visualization';
   }
-  if (attempt === 'attach') return { icon: 'image', title: 'Attaching file' };
+  if (attempt === 'attach') return 'Attaching file';
   if (file || operation === 'attach') {
-    return { icon: 'image', title: heading || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
+    return heading || (file?.filename ? `Attached ${file.filename}` : 'Attachment');
   }
   const active = rows.filter((item) => item.state === 'running');
   const current = active.length ? active : rows;
   if (row && testTitle(row)) {
     const tests = [...new Set(current.map(testTitle).filter((test): test is string => Boolean(test)))];
-    return { icon: 'terminal', title: 'Testing ' + testNames.format(tests) };
+    return 'Testing ' + testNames.format(tests);
   }
   const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');
@@ -128,9 +128,6 @@ export function digestCaption(
     else fallback = counts.failed ? 'Execution failed'
       : blocks.some((block) => block.status === 'interrupted') ? 'Execution interrupted' : 'Execution cancelled';
   } else if (counts?.notRun && counts.notRun === blocks.length) fallback = 'Code not run';
-  return {
-    icon: edit ? 'edit' : operationIcon(row),
-    // The tools name the work. A thinking heading only fills in before the first operation.
-    title: (row && workTitle(row, current)) || activityTitle(row) || heading || fallback,
-  };
+  // The tools name the work. A thinking heading only fills in before the first operation.
+  return (row && workTitle(row, current)) || activityTitle(row) || heading || fallback;
 }

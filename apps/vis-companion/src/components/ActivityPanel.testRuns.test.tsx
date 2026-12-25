@@ -113,7 +113,7 @@ it('groups language checks and formats by language, as plain rows', () => {
 
 it('names concurrent test tools and shows the language marks beside the results', () => {
   const rows = [run('r', 'rs.run_tests', 1, 0, 1), run('c', 'clj.run_tests', 1, 0, 2)];
-  expect(digestCaption('', rows, [], []).title).toBe('Testing Rust and Clojure');
+  expect(digestCaption('', rows, [], [])).toBe('Testing Rust and Clojure');
   paint(rows);
   fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   for (const id of ['r', 'c']) {
@@ -131,9 +131,9 @@ it.each([
   ['js.format', 'format', 'Formatting JavaScript'],
 ] as const)('names %s by its work in the digest and in Activity', (operation, presenter, title) => {
   const row = check('a', operation, presenter, 'no findings', true, 1);
-  expect(digestCaption('', [row], [], []).title).toBe(title);
+  expect(digestCaption('', [row], [], [])).toBe(title);
   row.presentation!.headline = `${operation} · vis-engine`;
-  expect(digestCaption('', [row], [], []).title).toBe(`${title} · vis-engine`);
+  expect(digestCaption('', [row], [], [])).toBe(`${title} · vis-engine`);
   paint([row]);
   fireEvent.click(screen.getByRole('button', { name: /^(Checks|Format) / }));
   expect(document.body).toHaveTextContent(`${title} · vis-engine`);
@@ -144,9 +144,9 @@ it('keeps test targets while the tools run and prefers them to a thinking headin
   const row = run('r', 'rs.run_tests', 0, 0, 1);
   row.state = 'running';
   row.presentation = { headline: 'Rust · vis-lang', summary: '', content: [] };
-  expect(digestCaption('', [row], [], []).title).toBe('Testing Rust · vis-lang');
-  expect(digestCaption('**Verify packages**', [row], [], []).title).toBe('Testing Rust · vis-lang');
-  expect(digestCaption('**Verify packages**', [], [{ id: 'step-1:0', index: 0, status: 'done', code: 'run()' }], []).title).toBe('Verify packages');
+  expect(digestCaption('', [row], [], [])).toBe('Testing Rust · vis-lang');
+  expect(digestCaption('**Verify packages**', [row], [], [])).toBe('Testing Rust · vis-lang');
+  expect(digestCaption('**Verify packages**', [], [{ id: 'step-1:0', index: 0, status: 'done', code: 'run()' }], [])).toBe('Verify packages');
 });
 
 it('uses a distinct mark for every built-in language and shows only the count beside it', () => {
