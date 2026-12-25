@@ -154,19 +154,18 @@ try {
         };
         const add = (kind, node, box) => boxes.push({ kind, text: node.textContent.trim(), top: box.top, bottom: box.bottom, left: box.left });
         for (const part of document.querySelectorAll('section[data-transcript-part]')) {
-          for (const el of part.children) {
+          // An open step holds its row and its fold in one box.
+          for (const el of [...part.children].flatMap((node) => node.matches('[data-step-fold]') ? [...node.children] : [node])) {
             if (el.matches('[data-transcript-user-input]')) {
               // The visible background includes the request's inner padding.
               add('queued', el, el.getBoundingClientRect());
               continue;
             }
-            const row = el.matches('[data-digest-row]') ? el : el.querySelector(':scope > [data-digest-row]');
-            if (row) {
+            if (el.matches('[data-digest-row]')) {
               // A range over the whole button includes clipped screen-reader labels.
-              const mark = row.querySelector('[data-step-digest] > svg:first-child');
-              add('digest', row, mark.getBoundingClientRect());
-              boxes.at(-1).isClosed = !!row.querySelector(':scope > button:first-child[aria-expanded="false"]');
-              if (row !== el && el.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom) add('panel', el, el.getBoundingClientRect());
+              const mark = el.querySelector('[data-step-digest] > svg:first-child');
+              add('digest', el, mark.getBoundingClientRect());
+              boxes.at(-1).isClosed = !!el.querySelector(':scope > button:first-child[aria-expanded="false"]');
               continue;
             }
             // The fold holds the space around an open step, so that it slides with it. Measure its content.
