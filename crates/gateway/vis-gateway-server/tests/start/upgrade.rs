@@ -1,4 +1,4 @@
-use super::{TestHome, install_toy, send_json, start_ready};
+use super::{TestHome, install_toy, send_json, wait_for};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
 use vis_gateway_core::ports::identity::StoreError;
@@ -135,25 +135,20 @@ fn seed_turn(port: u16, sid: &str) {
 
 fn settled_turns(port: u16, sid: &str) -> Vec<Value> {
     let path = format!("/v1/sessions/{sid}/turns");
-    for _ in 0..500 {
+    wait_for("the end of each turn", || {
         let page = send_json(port, "GET", &path, Value::Null, 200);
         let turns = page["turns"].as_array().unwrap();
-        if turns
+        let is_settled = turns
             .iter()
             .all(|t| matches!(t["status"].as_str(), Some("completed" | "failed")))
-            && turns.iter().any(|t| t["request"] == "Keep this request")
-        {
-            return turns
+            && turns.iter().any(|t| t["request"] == "Keep this request");
+        is_settled.then(|| {
+            turns
                 .iter()
                 .map(|t| json!([t["turn_id"], t["request"], t["status"], t["content"]]))
-                .collect();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!(
-        "turns did not settle: {}",
-        send_json(port, "GET", &path, Value::Null, 200)
-    );
+                .collect()
+        })
+    })
 }
 
 fn check_private_read(committed: &Activation, inventory: &Value, session: &Value) {
@@ -521,8 +516,7 @@ fn rehearse(prior: Option<&Path>) {
             assert_eq!(snapshot(), prepared);
         }
         let before = interrupted.then(snapshot);
-        let (daemon, port) = start_ready(&test.root, &project);
-        test.daemon = Some(daemon);
+        let port = test.start(&project);
         settings::awake(port, true);
         check(port, false);
         stop(&mut test);

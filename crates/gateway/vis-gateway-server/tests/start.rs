@@ -5,17 +5,89 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 struct TestHome {
     root: PathBuf,
     daemon: Option<Child>,
 }
+
+impl TestHome {
+    /// An empty folder that no other test and no other run uses.
+    fn new(name: &str) -> Self {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "vis-{name}-{}-{}",
+            std::process::id(),
+            now.as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self { root, daemon: None }
+    }
+
+    /// Start a gateway in `folder` and wait until its store is ready. Returns its port.
+    fn start(&mut self, folder: &Path) -> u16 {
+        self.start_command(cli(&self.root), folder)
+    }
+
+    fn start_command(&mut self, command: Command, folder: &Path) -> u16 {
+        let (daemon, port) = start_command(command, &self.root, folder);
+        self.daemon = Some(daemon);
+        port
+    }
+
+    /// Wait until the gateway ended without an error.
+    fn wait_end(&mut self) {
+        let daemon = self.daemon.as_mut().unwrap();
+        let status = wait_for("the end of the gateway", || daemon.try_wait().unwrap());
+        assert!(status.success(), "{status}");
+    }
+
+    /// Install a runtime whose session program ends at once. Returns its id.
+    fn install_ended_runtime(&self) -> String {
+        let manifest = session_peer_manifest();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+        let id = text(&manifest["id"]);
+        let package = self
+            .root
+            .join("vis-home/runtimes")
+            .join(&id)
+            .join(text(&manifest["version"]));
+        let program = package.join(text(&manifest["commands"]["session"][0]));
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+        id
+    }
+
+    /// Write a configuration with one provider at `port` and the lines of `more`.
+    fn use_provider(&self, port: u16, more: &str) {
+        let state = self.root.join("vis-home");
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{port}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n{more}")).unwrap();
+    }
+}
+
+/// Ask `check` until it has an answer. The limit is long because a busy machine runs many
+/// tests at once.
+fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + LIMIT;
+    loop {
+        if let Some(value) = check() {
+            return value;
+        }
+        assert!(Instant::now() < end, "waited too long for {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+const LIMIT: Duration = Duration::from_secs(60);
 
 impl Drop for TestHome {
     fn drop(&mut self) {
@@ -27,17 +99,23 @@ impl Drop for TestHome {
     }
 }
 
-fn cli(home: &std::path::Path) -> Command {
-    isolated_cli(home, std::path::Path::new(env!("CARGO_BIN_EXE_vis")))
+fn cli(home: &Path) -> Command {
+    isolated_cli(home, Path::new(env!("CARGO_BIN_EXE_vis")))
 }
 
-fn isolated_cli(home: &std::path::Path, executable: &std::path::Path) -> Command {
+fn isolated_cli(home: &Path, executable: &Path) -> Command {
     let mut cmd = Command::new(executable);
     cmd.env_clear()
         .env("VIS_LOGIN_ENV", "0")
         .env("HOME", home)
         .env("VIS_HOME", home.join("vis-home"));
     cmd
+}
+
+fn signal(process: &Child, name: &str) {
+    let id = process.id().to_string();
+    let sent = Command::new("kill").args([name, &id]).status().unwrap();
+    assert!(sent.success());
 }
 
 fn send_json(
@@ -59,16 +137,14 @@ fn send_json(
 
 fn exchange(port: u16, request: &[u8]) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
     stream.write_all(request).unwrap();
     let mut wire = String::new();
     stream.read_to_string(&mut wire).unwrap();
     wire
 }
 
-fn exercise_automation_cli(home: &std::path::Path, port: u16) {
+fn exercise_automation_cli(home: &Path, port: u16) {
     let run = |args: &[&str]| {
         let output = cli(home)
             .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
@@ -116,7 +192,7 @@ fn exercise_automation_cli(home: &std::path::Path, port: u16) {
 }
 
 /// Without local inference, speech commands show the gateway's typed absence.
-fn exercise_speech_cli(home: &std::path::Path, port: u16) {
+fn exercise_speech_cli(home: &Path, port: u16) {
     let run = |args: &[&str]| {
         cli(home)
             .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
@@ -151,11 +227,7 @@ fn exercise_speech_cli(home: &std::path::Path, port: u16) {
 
 #[test]
 fn infer_cli_posts_the_systemone_contract() {
-    let home = TestHome {
-        root: std::env::temp_dir().join(format!("vis-infer-cli-{}", std::process::id())),
-        daemon: None,
-    };
-    fs::create_dir_all(&home.root).unwrap();
+    let home = TestHome::new("infer-cli");
     let png = home.root.join("first photo.png");
     let jpeg = home.root.join("second.jpg");
     let wav = home.root.join("clip.wav");
@@ -271,11 +343,7 @@ fn infer_cli_posts_the_systemone_contract() {
 
 #[test]
 fn decision_download_requires_consent_for_liquid_models() {
-    let home = TestHome {
-        root: std::env::temp_dir().join(format!("vis-decision-license-{}", std::process::id())),
-        daemon: None,
-    };
-    fs::create_dir(&home.root).unwrap();
+    let home = TestHome::new("decision-license");
     // A file as the model root prevents a download even if the license check regresses.
     let models = home.root.join("models");
     fs::write(&models, []).unwrap();
@@ -317,7 +385,7 @@ fn decision_download_requires_consent_for_liquid_models() {
     );
 }
 
-fn exercise_mcp_cli(home: &std::path::Path, port: u16) {
+fn exercise_mcp_cli(home: &Path, port: u16) {
     let run = |args: &[&str]| {
         cli(home)
             .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
@@ -391,7 +459,7 @@ fn session_peer_manifest() -> serde_json::Value {
     any(target_os = "macos", target_os = "linux"),
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
-fn install_toy(home: &std::path::Path) {
+fn install_toy(home: &Path) {
     let package = home.join("runtimes/toy/1.0.0");
     fs::create_dir_all(package.join("bin")).unwrap();
     fs::write(package.join("bin/toy"), "not started in this test").unwrap();
@@ -419,9 +487,7 @@ mod upgrade;
 ))]
 fn native_gateway_reports_legacy_proxy_settings_as_disabled() {
     use serde_json::{Value, json};
-    let root = std::env::temp_dir().join(format!("vis-legacy-proxy-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let mut test = TestHome { root, daemon: None };
+    let mut test = TestHome::new("legacy-proxy");
     let home = test.root.join("vis-home");
     fs::create_dir(&home).unwrap();
     let config = home.join("config.yml");
@@ -434,8 +500,7 @@ gateway:
     port: 7891
 ";
     fs::write(&config, yaml).unwrap();
-    let (daemon, port) = start_ready(&test.root, &test.root);
-    test.daemon = Some(daemon);
+    let port = test.start(&test.root.clone());
     // A disabled response alone would also pass if the gateway missed config.yml.
     let page = send_json(
         port,
@@ -461,15 +526,10 @@ gateway:
 ))]
 fn gateway_discovers_declared_runtime_before_ready() {
     use serde_json::{Value, json};
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!("vis-owned-catalog-{}", std::process::id())),
-        daemon: None,
-    };
-    fs::create_dir(&test.root).unwrap();
+    let mut test = TestHome::new("owned-catalog");
     let home = test.root.join("vis-home");
     install_toy(&home);
-    let (daemon, port) = start_ready(&test.root, &test.root);
-    test.daemon = Some(daemon);
+    let port = test.start(&test.root.clone());
     let mut session = String::new();
     for (runtime, status) in [("toy", 201), ("not-installed", 400)] {
         let create = json!({"title": "Owned runtime", "runtime_id": runtime, "root": test.root});
@@ -503,18 +563,7 @@ fn gateway_discovers_declared_runtime_before_ready() {
 
 #[test]
 fn gateway_keeps_serving_after_the_launcher_closes_its_output() {
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-pipe-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
-    fs::create_dir(&test.root).unwrap();
+    let mut test = TestHome::new("gateway-pipe");
     let port = std::net::TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
         .local_addr()
@@ -529,39 +578,21 @@ fn gateway_keeps_serving_after_the_launcher_closes_its_output() {
     drop(process.stdout.take());
     test.daemon = Some(process);
     let request = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    let mut answer = String::new();
-    for _ in 0..400 {
-        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
-            answer.clear();
-            if stream.write_all(request).is_ok()
-                && stream.read_to_string(&mut answer).is_ok()
-                && answer.starts_with("HTTP/1.1 200 ")
-            {
-                break;
-            }
-        }
+    wait_for("an answer of the gateway", || {
         if let Some(status) = test.daemon.as_mut().unwrap().try_wait().unwrap() {
             panic!("the gateway stopped after its output closed: {status}");
         }
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        let mut answer = String::new();
+        stream.write_all(request).ok()?;
+        stream.read_to_string(&mut answer).ok()?;
+        answer.starts_with("HTTP/1.1 200 ").then_some(())
+    });
 }
 
 #[test]
 fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
-    fs::create_dir(&test.root).unwrap();
+    let mut test = TestHome::new("gateway");
     let mut process = Command::new(env!("CARGO_BIN_EXE_vis"))
         .arg(format!("-Duser.home={}", test.root.display()))
         .args(["gateway", "start", "--port", "0"])
@@ -583,7 +614,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
         }
     });
     let line = receive
-        .recv_timeout(Duration::from_secs(8))
+        .recv_timeout(LIMIT)
         .expect("gateway banner")
         .unwrap();
     let port: u16 = line
@@ -593,10 +624,7 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
         .unwrap();
     assert_ne!(port, 0);
     assert_eq!(
-        receive
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap()
-            .unwrap(),
+        receive.recv_timeout(LIMIT).unwrap().unwrap(),
         "auth: disabled (loopback default; pass --require-token to enable)"
     );
     banner.join().unwrap();
@@ -674,12 +702,9 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
     );
 
     let ready = b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while !exchange(port, ready).starts_with("HTTP/1.1 200 ") {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "store startup took too long"
-        );
+        assert!(Instant::now() < deadline, "store startup took too long");
         thread::sleep(Duration::from_millis(25));
     }
     check_settings(port, &test.root);
@@ -762,22 +787,11 @@ fn engine_help_and_version_have_the_pinned_shape() {
 /// fix, the nested request runtime stopped the process with an abort.
 #[test]
 fn doctor_reads_a_running_gateway() {
-    let root = std::env::temp_dir().join(format!(
-        "vis-doctor-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let root_dir = root.join("project");
-    fs::create_dir_all(&root_dir).unwrap();
-    let (daemon, port) = start_ready(&root, &root_dir);
-    let test = TestHome {
-        root: root.clone(),
-        daemon: Some(daemon),
-    };
-    let result = cli(&root)
+    let mut test = TestHome::new("doctor");
+    let root_dir = test.root.join("project");
+    fs::create_dir(&root_dir).unwrap();
+    let port = test.start(&root_dir);
+    let result = cli(&test.root)
         .current_dir(&root_dir)
         .env("VIS_GATEWAY_URL", format!("http://127.0.0.1:{port}"))
         .arg("doctor")
@@ -791,7 +805,6 @@ fn doctor_reads_a_running_gateway() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(stdout.starts_with("vis-agent doctor"), "{stdout}");
-    drop(test);
 }
 
 #[test]
@@ -810,31 +823,22 @@ fn runtime_dir_refusal_precedes_version() {
 
 #[test]
 fn launcher_spawns_attaches_leases_and_stops_an_isolated_gateway() {
-    let root = std::env::temp_dir().join(format!(
-        "vis-cli-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&root).unwrap();
+    let home = TestHome::new("cli");
+    let root = home.root.clone();
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let _ = cli(&self.0).args(["gateway", "stop"]).output();
             // Stop is asynchronous. Let the server close its store before deleting it.
             let dir = self.0.join("vis-home/gateway/registry");
-            let start = std::time::Instant::now();
-            while start.elapsed() < Duration::from_secs(3)
-                && dir.read_dir().is_ok_and(|d| {
-                    d.filter_map(Result::ok)
-                        .any(|p| p.path().extension().is_some_and(|ext| ext == "json"))
-                })
-            {
-                thread::sleep(Duration::from_millis(40));
-            }
-            let _ = fs::remove_dir_all(&self.0);
+            wait_for("the gateway to leave its registry", || {
+                let is_empty = dir.read_dir().map_or(true, |entries| {
+                    !entries
+                        .flatten()
+                        .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                });
+                is_empty.then_some(())
+            });
         }
     }
     let _cleanup = Cleanup(root.clone());
@@ -852,20 +856,12 @@ fn launcher_spawns_attaches_leases_and_stops_an_isolated_gateway() {
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     // Keep the child alive until the status and idle check have observed its lease.
     let mut input = helper.stdin.take().unwrap();
-    let mut status = String::new();
-    for _ in 0..100 {
+    let status = wait_for("the lease of the helper", || {
         let output = cli(&root).args(["gateway", "status"]).output().unwrap();
-        if output.status.success() {
-            status = String::from_utf8(output.stdout).unwrap();
-            if status.contains(" clients=1 ") {
-                break;
-            }
-        }
-        if helper.try_wait().unwrap().is_some() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(30));
-    }
+        let status = String::from_utf8(output.stdout).unwrap();
+        let is_over = status.contains(" clients=1 ") || helper.try_wait().unwrap().is_some();
+        is_over.then_some(status)
+    });
     let idle = cli(&root)
         .args(["gateway", "stop", "--if-idle"])
         .output()
@@ -902,10 +898,7 @@ fn launcher_spawns_attaches_leases_and_stops_an_isolated_gateway() {
 
 #[test]
 fn mcp_clients_hold_separate_leases_until_eof() {
-    let test = TestHome {
-        root: std::env::temp_dir().join(format!("vis-mcp-leases-{}", std::process::id())),
-        daemon: None,
-    };
+    let test = TestHome::new("mcp-leases");
     let package = test.root.join("vis-home/runtimes/toy/1.0.0");
     fs::create_dir_all(package.join("bin")).unwrap();
     fs::write(package.join("bin/toy"), "not started in this test").unwrap();
@@ -957,17 +950,7 @@ fn mcp_clients_hold_separate_leases_until_eof() {
 
 #[test]
 fn launcher_retries_a_missed_probe_without_spawning() {
-    let test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-cli-probe-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
+    let test = TestHome::new("cli-probe");
     let home = test.root.join("vis-home");
     let registry = home.join("gateway/registry");
     fs::create_dir_all(&registry).unwrap();
@@ -985,9 +968,9 @@ fn launcher_retries_a_missed_probe_without_spawning() {
     listener.set_nonblocking(true).unwrap();
     let (observed, requests) = mpsc::channel();
     let server = thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + Duration::from_secs(8);
         let mut missed = false;
-        while std::time::Instant::now() < deadline {
+        while Instant::now() < deadline {
             let (mut client, _) = match listener.accept() {
                 Ok(pair) => pair,
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1059,7 +1042,7 @@ fn launcher_retries_a_missed_probe_without_spawning() {
     assert!(!registry.join(format!("{key}.boot.json")).exists());
 }
 
-fn check_settings(port: u16, home: &std::path::Path) {
+fn check_settings(port: u16, home: &Path) {
     use serde_json::json;
     let root = home.join("project");
     let outside = home.join("outside");
@@ -1134,17 +1117,7 @@ fn check_settings(port: u16, home: &std::path::Path) {
 #[test]
 fn a_session_starts_no_git_process() {
     use serde_json::{Value, json};
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-vc-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
+    let mut test = TestHome::new("gateway-vc");
     let repos: Vec<PathBuf> = ["one", "two", "three"]
         .iter()
         .map(|name| test.root.join(name))
@@ -1163,46 +1136,11 @@ fn a_session_starts_no_git_process() {
     )
     .unwrap();
     fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
-    let state = test.root.join("vis-home");
-    let manifest = session_peer_manifest();
-    let id = manifest["id"].as_str().unwrap();
-    let package = state
-        .join("runtimes")
-        .join(id)
-        .join(manifest["version"].as_str().unwrap());
-    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
-    fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
-    fs::write(state.join("config.yml"), "providers:\n  - id: local\n    base_url: http://127.0.0.1:9/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n").unwrap();
-    let mut daemon = cli(&test.root)
-        .env("PATH", &shims)
-        .env("VIS_GATEWAY_RESOURCES", &test.root)
-        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = daemon.stdout.take().unwrap();
-    test.daemon = Some(daemon);
-    let mut line = String::new();
-    BufReader::new(stdout).read_line(&mut line).unwrap();
-    let port = line
-        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    for _ in 0..100 {
-        let wire = exchange(
-            port,
-            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        );
-        if wire.starts_with("HTTP/1.1 200 ") {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    let id = test.install_ended_runtime();
+    test.use_provider(9, "");
+    let mut command = cli(&test.root);
+    command.env("PATH", &shims);
+    let port = test.start_command(command, &test.root.clone());
     let create = |root: &PathBuf| -> String {
         let created = send_json(
             port,
@@ -1266,58 +1204,14 @@ fn a_session_starts_no_git_process() {
 #[test]
 fn a_session_refusal_names_the_missing_jail_resources() {
     use serde_json::{Value, json};
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-resources-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
-    let state = test.root.join("vis-home");
-    let manifest = session_peer_manifest();
-    let id = manifest["id"].as_str().unwrap();
-    let package = state
-        .join("runtimes")
-        .join(id)
-        .join(manifest["version"].as_str().unwrap());
-    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
-    fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
-    fs::write(state.join("config.yml"), "providers:\n  - id: local\n    base_url: http://127.0.0.1:9/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n").unwrap();
+    let mut test = TestHome::new("gateway-resources");
+    let id = test.install_ended_runtime();
+    test.use_provider(9, "");
     // A relative path resolves against the gateway folder, so it can name nothing.
     let missing = test.root.join("no-jail-resources");
-    let mut daemon = cli(&test.root)
-        .env("VIS_GATEWAY_RESOURCES", &missing)
-        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = daemon.stdout.take().unwrap();
-    test.daemon = Some(daemon);
-    let mut line = String::new();
-    BufReader::new(stdout).read_line(&mut line).unwrap();
-    let port = line
-        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    for _ in 0..100 {
-        let wire = exchange(
-            port,
-            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        );
-        if wire.starts_with("HTTP/1.1 200 ") {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    let mut command = cli(&test.root);
+    command.env("VIS_GATEWAY_RESOURCES", &missing);
+    let port = test.start_command(command, &test.root.clone());
     let project_config = test.root.join("vis.yml");
     let runtime = vis_config::distribution_runtime();
     fs::write(
@@ -1355,17 +1249,7 @@ fn a_session_refusal_names_the_missing_jail_resources() {
 #[test]
 fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
     use serde_json::{Value, json};
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-cd-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
+    let mut test = TestHome::new("gateway-cd");
     let root_dir = test.root.join("project");
     let child = root_dir.join("child folder");
     let outside = test.root.join("outside");
@@ -1373,55 +1257,9 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
     fs::create_dir_all(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, child.join("link")).unwrap();
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let state = test.root.join("vis-home");
-    let manifest = session_peer_manifest();
-    let id = manifest["id"].as_str().unwrap();
-    let version = manifest["version"].as_str().unwrap();
-    let package = state.join("runtimes").join(id).join(version);
-    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
-    fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
-    fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\n", provider.local_addr().unwrap().port())).unwrap();
-    let mut daemon = cli(&test.root)
-        .current_dir(&root_dir)
-        .env("VIS_GATEWAY_RESOURCES", &test.root)
-        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = daemon.stdout.take().unwrap();
-    test.daemon = Some(daemon);
-    let (send, receive) = mpsc::channel();
-    let banner = thread::spawn(move || {
-        let mut line = String::new();
-        let _ = BufReader::new(stdout).read_line(&mut line);
-        let _ = send.send(line);
-    });
-    let line = receive
-        .recv_timeout(Duration::from_secs(8))
-        .expect("gateway banner");
-    banner.join().unwrap();
-    let port = line
-        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let mut ready = false;
-    for _ in 0..100 {
-        let wire = exchange(
-            port,
-            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        );
-        if wire.starts_with("HTTP/1.1 200 ") {
-            ready = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert!(ready, "gateway store did not get ready");
+    let id = test.install_ended_runtime();
+    test.use_provider(provider.local_addr().unwrap().port(), "");
+    let port = test.start(&root_dir);
     let session = send_json(
         port,
         "POST",
@@ -1455,16 +1293,14 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
         );
         let id = turn["turn_id"].as_str().unwrap();
         let path = format!("{base}/turns/{id}");
-        for _ in 0..50 {
+        wait_for(request, || {
             let row = send_json(port, "GET", &path, Value::Null, 200);
-            if row["status"] == "completed" {
+            (row["status"] == "completed").then(|| {
                 assert_eq!(row["iteration_count"], 1);
                 assert_eq!(row["tokens"]["input"], 0);
-                return row["content"][0]["markdown"].as_str().unwrap().to_owned();
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        panic!("host command did not finish: {request}");
+                row["content"][0]["markdown"].as_str().unwrap().to_owned()
+            })
+        })
     };
     assert!(call("/cd").starts_with("**Root:"));
     assert!(call("/cd child folder").contains("Root changed"));
@@ -1486,17 +1322,7 @@ fn cd_slash_is_local_and_does_not_follow_links_outside_the_root() {
 /// and `project`.
 #[test]
 fn mcp_add_from_claude_desktop_imports_into_file_scopes() {
-    let test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-desktop-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
+    let test = TestHome::new("gateway-desktop");
     let root_dir = test.root.join("project");
     fs::create_dir_all(&root_dir).unwrap();
     let run = |args: &[&str]| {
@@ -1593,35 +1419,16 @@ fn mcp_add_from_claude_desktop_imports_into_file_scopes() {
 /// before any turn, against an isolated gateway.
 #[test]
 fn cli_settings_mcp_files_and_print_checks_follow_vis() {
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-cli-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
+    let mut test = TestHome::new("gateway-cli");
     let root_dir = test.root.join("project");
     fs::create_dir_all(&root_dir).unwrap();
     let state = test.root.join("vis-home");
-    let manifest = session_peer_manifest();
-    let id = manifest["id"].as_str().unwrap().to_owned();
-    let package = state
-        .join("runtimes")
-        .join(&id)
-        .join(manifest["version"].as_str().unwrap());
-    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
-    fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
+    let id = test.install_ended_runtime();
+    let root = test.root.clone();
     let run = |args: &[&str]| {
-        let output = cli(&test.root)
+        let output = cli(&root)
             .current_dir(&root_dir)
-            .env("VIS_GATEWAY_RESOURCES", &test.root)
+            .env("VIS_GATEWAY_RESOURCES", &root)
             .args(args)
             .output()
             .unwrap();
@@ -1737,40 +1544,11 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     // Toggles are checked against the gateway catalog before the turn.
     // No retry delays: the failed turn below ends at once and does not wait for the backoff.
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    fs::write(
-        state.join("config.yml"),
-        format!(
-            "providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\nrouter:\n  rate_limit:\n    same_provider_delays_ms: []\n",
-            provider.local_addr().unwrap().port()
-        ),
-    )
-    .unwrap();
-    let mut daemon = cli(&test.root)
-        .current_dir(&root_dir)
-        .env("VIS_GATEWAY_RESOURCES", &test.root)
-        .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = daemon.stdout.take().unwrap();
-    test.daemon = Some(daemon);
-    let mut line = String::new();
-    BufReader::new(stdout).read_line(&mut line).unwrap();
-    let port: u16 = line
-        .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let ready = b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !exchange(port, ready).starts_with("HTTP/1.1 200 ") {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "gateway did not get ready"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    test.use_provider(
+        provider.local_addr().unwrap().port(),
+        "router:\n  rate_limit:\n    same_provider_delays_ms: []\n",
+    );
+    let port = test.start(&root_dir);
     let gateway = format!("http://127.0.0.1:{port}");
     for (pair, error) in [
         ("unknown_toggle_x=1", "Unknown toggle: unknown_toggle_x"),
@@ -1842,7 +1620,7 @@ fn cli_settings_mcp_files_and_print_checks_follow_vis() {
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         lines[1]["result"]["tools"][0]["name"],
-        manifest["session"]["tool"]["name"]
+        session_peer_manifest()["session"]["tool"]["name"]
     );
     assert_eq!(
         lines[1]["result"]["tools"][0]["inputSchema"]["required"],
@@ -1862,10 +1640,7 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
         serde_json::from_slice(&fs::read(runtime.join("vis-runtime.json")).unwrap()).unwrap();
     let id = descriptor["id"].as_str().unwrap();
     let resources = input("VIS_TEST_EXTENSION_RESOURCES");
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!("vis-installed-slash-{}", std::process::id())),
-        daemon: None,
-    };
+    let mut test = TestHome::new("installed-slash");
     let home = test.root.join("vis-home");
     let package = home.join("runtimes").join(id);
     fs::create_dir_all(&package).unwrap();
@@ -1924,8 +1699,7 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
         "{}",
         String::from_utf8_lossy(&installed.stderr)
     );
-    let (daemon, port) = start_ready(&test.root, &project);
-    test.daemon = Some(daemon);
+    let port = test.start(&project);
     let session = send_json(
         port,
         "POST",
@@ -1965,16 +1739,14 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
             202,
         );
         let id = turn["turn_id"].as_str().unwrap();
-        for _ in 0..250 {
+        wait_for(request, || {
             let row = send_json(port, "GET", &format!("{base}/turns/{id}"), Value::Null, 200);
-            if matches!(row["status"].as_str(), Some("completed" | "failed")) {
+            matches!(row["status"].as_str(), Some("completed" | "failed")).then(|| {
                 assert_eq!(row["status"], status, "{row}");
                 assert_eq!(row["tokens"]["input"], 0, "{row}");
-                return row;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        panic!("slash turn did not finish: {request}");
+                row
+            })
+        })
     };
     assert!(
         catalog()["slashes"]["commands"]
@@ -2019,25 +1791,15 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
             200,
         );
         assert_eq!(answer["is_accepted"], true, "{answer}");
-        for _ in 0..100 {
-            let row = send_json(
-                port,
-                "GET",
-                &format!("{base}/views/live/{view}"),
-                Value::Null,
-                200,
-            );
-            if row["view"]["nodes"]
-                .as_array()
-                .unwrap()
+        wait_for(expected, || {
+            let path = format!("{base}/views/live/{view}");
+            let row = send_json(port, "GET", &path, Value::Null, 200);
+            let nodes = row["view"]["nodes"].as_array().unwrap();
+            nodes
                 .iter()
                 .any(|node| node["text"] == expected)
-            {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        panic!("action did not reach the owning worker: {expected}");
+                .then_some(())
+        });
     };
     action(view, "Delivered 2");
     call("/reload", "completed");
@@ -2049,27 +1811,25 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
 }
 
 /// Start `vis` for `root` and return it with its port once it is ready.
-fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u16) {
-    start_command(cli(root), root, root_dir)
-}
-
-fn start_command(
-    command: Command,
-    root: &std::path::Path,
-    root_dir: &std::path::Path,
-) -> (Child, u16) {
+fn start_command(command: Command, root: &Path, root_dir: &Path) -> (Child, u16) {
     start_with_auth(command, root, root_dir, false)
 }
 
 fn start_with_auth(
     mut command: Command,
-    root: &std::path::Path,
-    root_dir: &std::path::Path,
+    root: &Path,
+    root_dir: &Path,
     require_token: bool,
 ) -> (Child, u16) {
+    // The test of missing resources names its own folder.
+    if !command
+        .get_envs()
+        .any(|(key, _)| key == "VIS_GATEWAY_RESOURCES")
+    {
+        command.env("VIS_GATEWAY_RESOURCES", root);
+    }
     let mut daemon = command
         .current_dir(root_dir)
-        .env("VIS_GATEWAY_RESOURCES", root)
         .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
         .args(require_token.then_some("--require-token"))
         .stdout(Stdio::piped())
@@ -2079,7 +1839,7 @@ fn start_with_auth(
     (daemon, port)
 }
 
-fn wait_ready(daemon: &mut Child, root: &std::path::Path, require_token: bool) -> u16 {
+fn wait_ready(daemon: &mut Child, root: &Path, require_token: bool) -> u16 {
     let stdout = daemon.stdout.take().unwrap();
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
@@ -2087,9 +1847,7 @@ fn wait_ready(daemon: &mut Child, root: &std::path::Path, require_token: bool) -
         let _ = BufReader::new(stdout).read_line(&mut line);
         let _ = send.send(line);
     });
-    let line = receive
-        .recv_timeout(Duration::from_secs(8))
-        .expect("gateway banner");
+    let line = receive.recv_timeout(LIMIT).expect("gateway banner");
     let port = line
         .strip_prefix("vis-agent gateway listening on http://127.0.0.1:")
         .unwrap()
@@ -2108,101 +1866,47 @@ fn wait_ready(daemon: &mut Child, root: &std::path::Path, require_token: bool) -
     };
     let probe =
         format!("GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{auth}\r\n");
-    for _ in 0..200 {
-        let wire = exchange(port, probe.as_bytes());
-        if wire.starts_with("HTTP/1.1 200 ") {
-            return port;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    let _ = daemon.kill();
-    let _ = daemon.wait();
-    panic!("gateway store did not get ready");
+    wait_for("the store of the gateway", || {
+        exchange(port, probe.as_bytes())
+            .starts_with("HTTP/1.1 200 ")
+            .then_some(())
+    });
+    port
 }
 
 #[test]
 fn gateway_exits_after_persistent_store_loss() {
-    let root = std::env::temp_dir().join(format!("vis-lost-db-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let (child, _) = start_ready(&root, &root);
-    let mut home = TestHome {
-        root,
-        daemon: Some(child),
-    };
-    let db = home.root.join("vis-home/vis.mdb/store.db");
-    fs::remove_file(db).unwrap();
-    for _ in 0..600 {
-        if let Some(status) = home.daemon.as_mut().unwrap().try_wait().unwrap() {
-            assert!(status.success());
-            return;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    panic!("gateway still listening after its store was removed");
+    let mut home = TestHome::new("lost-db");
+    home.start(&home.root.clone());
+    fs::remove_file(home.root.join("vis-home/vis.mdb/store.db")).unwrap();
+    home.wait_end();
 }
 
 #[cfg(unix)]
 #[test]
 fn gateway_follows_test_owner_lifetime() {
-    let root = std::env::temp_dir().join(format!("vis-test-owner-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let mut owner = Command::new("sleep").arg("15").spawn().unwrap();
-    let mut command = cli(&root);
+    let mut home = TestHome::new("test-owner");
+    let mut owner = Command::new("sleep").arg("60").spawn().unwrap();
+    let mut command = cli(&home.root);
     command.env("VIS_GATEWAY_OWNER_PID", owner.id().to_string());
-    let (child, _) = start_command(command, &root, &root);
-    let mut home = TestHome {
-        root,
-        daemon: Some(child),
-    };
+    home.start_command(command, &home.root.clone());
     owner.kill().unwrap();
     owner.wait().unwrap();
-    for _ in 0..50 {
-        if let Some(status) = home.daemon.as_mut().unwrap().try_wait().unwrap() {
-            assert!(status.success());
-            return;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    panic!("gateway outlived its test owner");
+    home.wait_end();
 }
 
 #[test]
 fn gateway_started_in_task_scratch_is_managed() {
-    let root = std::env::temp_dir().join(format!("vis-task-test-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let mut command = cli(&root);
-    command.env("VIS_SESSION_TMPDIR", &root);
-    let (child, port) = start_command(command, &root, &root);
-    let home = TestHome {
-        root,
-        daemon: Some(child),
-    };
+    let mut home = TestHome::new("task-test");
+    let mut command = cli(&home.root);
+    command.env("VIS_SESSION_TMPDIR", &home.root);
+    let port = home.start_command(command, &home.root.clone());
     assert_eq!(
         send_json(port, "GET", "/healthz", serde_json::Value::Null, 200)["managed"],
         true
     );
-    #[cfg(unix)]
-    {
-        let mut home = home;
-        let child = home.daemon.as_mut().unwrap();
-        assert!(
-            Command::new("kill")
-                .args(["-INT", &child.id().to_string()])
-                .status()
-                .unwrap()
-                .success()
-        );
-        for _ in 0..50 {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success());
-                return;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        panic!("task gateway ignored SIGINT");
-    }
-    #[cfg(not(unix))]
-    drop(home);
+    signal(home.daemon.as_ref().unwrap(), "-INT");
+    home.wait_end();
 }
 
 /// A gateway that dies during a turn leaves its queued turn. The next gateway
@@ -2210,37 +1914,17 @@ fn gateway_started_in_task_scratch_is_managed() {
 #[test]
 fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     use serde_json::{Value, json};
-    let mut test = TestHome {
-        root: std::env::temp_dir().join(format!(
-            "vis-gateway-restart-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
-        daemon: None,
-    };
+    let mut test = TestHome::new("gateway-restart");
     let root_dir = test.root.join("project");
     fs::create_dir_all(&root_dir).unwrap();
     // The provider takes the call and never answers, so the turn stays open.
     let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let state = test.root.join("vis-home");
-    fs::create_dir_all(&state).unwrap();
-    let manifest = session_peer_manifest();
-    let id = manifest["id"].as_str().unwrap().to_owned();
-    let package = state
-        .join("runtimes")
-        .join(&id)
-        .join(manifest["version"].as_str().unwrap());
-    let program = package.join(manifest["commands"]["session"][0].as_str().unwrap());
-    fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(package.join("vis-runtime.json"), manifest.to_string()).unwrap();
-    fs::write(state.join("config.yml"), format!("providers:\n  - id: local\n    base_url: http://127.0.0.1:{}/v1\n    api_style: openai-compatible-chat\n    models:\n      - name: test\ntitling:\n  mode: disabled\n", provider.local_addr().unwrap().port())).unwrap();
-    let (daemon, port) = start_ready(&test.root, &root_dir);
-    test.daemon = Some(daemon);
+    let id = test.install_ended_runtime();
+    test.use_provider(
+        provider.local_addr().unwrap().port(),
+        "titling:\n  mode: disabled\n",
+    );
+    let port = test.start(&root_dir);
     let session = send_json(
         port,
         "POST",
@@ -2264,7 +1948,7 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
         }
     });
     let held = held
-        .recv_timeout(Duration::from_secs(20))
+        .recv_timeout(LIMIT)
         .expect("the turn reached the provider");
     let queued = send_json(
         port,
@@ -2276,27 +1960,10 @@ fn a_new_gateway_keeps_the_queued_turn_of_a_dead_one() {
     assert_eq!(queued["status"], "queued", "{queued}");
     let path = format!("{base}/turns?status=queued");
     let before = send_json(port, "GET", &path, Value::Null, 200);
-    let dead = test.daemon.as_mut().unwrap();
-    Command::new("kill")
-        .args(["-TERM", &dead.id().to_string()])
-        .status()
-        .unwrap();
+    signal(test.daemon.as_ref().unwrap(), "-TERM");
     drop(held);
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(status) = dead.try_wait().unwrap() {
-            assert!(status.success(), "gateway shutdown failed: {status}");
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "gateway did not stop after SIGTERM"
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
-    thread::sleep(Duration::from_millis(1100));
-    let (daemon, port) = start_ready(&test.root, &root_dir);
-    test.daemon = Some(daemon);
+    test.wait_end();
+    let port = test.start(&root_dir);
     let after = send_json(port, "GET", &path, Value::Null, 200);
     assert_eq!(after["turns"], before["turns"], "{after}");
     let all = send_json(port, "GET", &format!("{base}/turns"), Value::Null, 200);
@@ -2395,7 +2062,7 @@ fn fake_gateway(streaming_reads: usize) -> FakeGateway {
     FakeGateway { port, log }
 }
 
-fn one_shot(port: u16, home: &std::path::Path) -> Command {
+fn one_shot(port: u16, home: &Path) -> Command {
     let mut cmd = cli(home);
     cmd.args([
         "-p",
@@ -2411,10 +2078,9 @@ fn one_shot(port: u16, home: &std::path::Path) -> Command {
 /// ends first, and prints one JSON object.
 #[test]
 fn one_shot_json_waits_for_the_final_record() {
-    let home = std::env::temp_dir().join(format!("vis-oneshot-{}", std::process::id()));
-    fs::create_dir_all(&home).unwrap();
+    let home = TestHome::new("oneshot");
     let gateway = fake_gateway(3);
-    let output = one_shot(gateway.port, &home).output().unwrap();
+    let output = one_shot(gateway.port, &home.root).output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
@@ -2430,31 +2096,24 @@ fn one_shot_json_waits_for_the_final_record() {
             .any(|entry| entry.starts_with(&format!("GET /v1/events?sids={FAKE_SID}:7&")))
     );
     assert!(!log.iter().any(|entry| entry.ends_with("/seq")));
-    let _ = fs::remove_dir_all(&home);
 }
 
 /// Ctrl-C during `-p` cancels the turn of this client.
 #[test]
 fn one_shot_interrupt_cancels_its_turn() {
-    let home = std::env::temp_dir().join(format!("vis-oneshot-int-{}", std::process::id()));
-    fs::create_dir_all(&home).unwrap();
+    let home = TestHome::new("oneshot-int");
     let gateway = fake_gateway(usize::MAX);
-    let mut child = one_shot(gateway.port, &home)
+    let mut child = one_shot(gateway.port, &home.root)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let turn = format!("GET /v1/sessions/{FAKE_SID}/turns/{FAKE_TID}");
-    for _ in 0..200 {
-        if gateway.log.lock().unwrap().contains(&turn) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(25));
-    }
-    Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .unwrap();
+    wait_for("the first read of the turn", || {
+        let log = gateway.log.lock().unwrap();
+        log.contains(&turn).then_some(())
+    });
+    signal(&child, "-INT");
     let status = child.wait().unwrap();
     assert!(!status.success());
     let cancel = format!("POST /v1/sessions/{FAKE_SID}/turns/{FAKE_TID}/cancel");
@@ -2463,20 +2122,18 @@ fn one_shot_interrupt_cancels_its_turn() {
         "{:?}",
         gateway.log.lock().unwrap()
     );
-    let _ = fs::remove_dir_all(&home);
 }
 
 /// A gateway that does not answer is an error with the words of Vis, also for
 /// `speech models status`, which once printed "unavailable" and exit 0.
 #[test]
 fn unanswered_gateway_is_an_error() {
-    let home = std::env::temp_dir().join(format!("vis-unanswered-{}", std::process::id()));
-    fs::create_dir_all(&home).unwrap();
+    let home = TestHome::new("unanswered");
     for args in [
         &["speech", "models", "status"][..],
         &["gateway", "status"][..],
     ] {
-        let output = cli(&home)
+        let output = cli(&home.root)
             .env("VIS_GATEWAY_URL", "http://127.0.0.1:9")
             .args(args)
             .output()
@@ -2488,23 +2145,11 @@ fn unanswered_gateway_is_an_error() {
             "{args:?}"
         );
     }
-    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
 fn invalid_configuration_stops_print_and_desktop_with_status_2_and_doctor_names_it() {
-    let root = std::env::temp_dir().join(format!(
-        "vis-config-refusal-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let home = TestHome {
-        root: root.clone(),
-        daemon: None,
-    };
+    let home = TestHome::new("config-refusal");
     fs::create_dir_all(home.root.join("project/.vis")).unwrap();
     let project = home.root.join("project").canonicalize().unwrap();
     fs::create_dir_all(home.root.join("vis-home")).unwrap();
