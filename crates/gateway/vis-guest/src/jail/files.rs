@@ -393,7 +393,7 @@ fn private_tmp(policy: &Policy, scope: Scope<'_>, requested: &Path) -> Option<Pa
                 [&policy.deny_write, &policy.deny_read, &policy.deny_exec]
                     .into_iter()
                     .flatten()
-                    .map(vis_policy::Rule::root),
+                    .map(Rule::root),
             )
             .any(|path| path.starts_with(tmp));
     let is_plain = !rest.components().any(|part| part == Component::ParentDir);
