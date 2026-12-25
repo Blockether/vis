@@ -367,6 +367,12 @@ fn reads_the_pin_and_clears_it_for_the_next_turn() {
         )["model_settings"]["model"],
         pin
     );
+    // A model alone is one of the default provider: a pin without a provider would run nowhere.
+    let alone = request("PATCH", &path, json!({"model":"m"}));
+    assert_eq!(
+        success(&g, alone, "session_model")["model"],
+        json!({"provider":"openai-codex","model":"m"})
+    );
     assert!(
         success(
             &g,

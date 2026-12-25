@@ -42,7 +42,7 @@ use vis_llm_providers::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, FinalResponse, FinishReason, Route,
         StreamEvent, StreamFailure, TerminalKind,
     },
-    catalog::{Catalog, Model},
+    catalog::{self, Catalog, Model},
     codec::{
         FieldCache, ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses,
     },
@@ -50,11 +50,13 @@ use vis_llm_providers::{
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
     ports::{BoxFuture, ClockPort, Headers, HttpPort, HttpRequest, TimerPort},
-    presets::{ApiStyle, CodexTier, prompt_cache_ttl},
+    presets::{ApiStyle, CodexTier, preset, prompt_cache_ttl},
     router::{self, Admission, Health, Pick, ProbeCache, ProbeKey, RoutePolicy},
     sse::{Event, Reader},
 };
 
+/// The error type of a chosen model that no turn can run, as providers name it.
+const UNKNOWN_MODEL: &str = "model_not_found";
 const BACKOFF: [u64; 6] = [1000, 2000, 4000, 8000, 15000, 15000];
 /// Waits for a new credential to reach the whole provider.
 const AUTH_DELAYS: [u64; 4] = [0, 2400, 3600, 4800];
@@ -1015,6 +1017,16 @@ struct Fallback<'a> {
     elapsed_ms: Option<u64>,
 }
 
+fn is_model_missing(failed: &Failed) -> bool {
+    failed.class.category == Category::ModelUnavailable
+}
+
+/// The provider says that the chosen model does not exist. That is an answer, not an outage:
+/// no other model takes its place.
+fn replaces_missing(chosen: Option<&Pick>, next: &Pick, last: Option<&Failed>) -> bool {
+    chosen.is_some_and(|chosen| !chosen.same_model(next)) && last.is_some_and(is_model_missing)
+}
+
 fn fallback_event(
     from: &Pick,
     to: &Pick,
@@ -1284,6 +1296,68 @@ impl ModelDriver {
         if self.now() >= at { Err(()) } else { Ok(data) }
     }
 
+    /// Whether the kept list of the provider has this model.
+    pub fn lists(&self, route: &Route) -> bool {
+        self.listed(route).is_some()
+    }
+
+    fn listed(&self, route: &Route) -> Option<Model> {
+        self.with_rows(|rows| {
+            let row = rows.iter().find(|row| row.id == route.provider)?;
+            row.models.iter().find(|m| m.name == route.model).cloned()
+        })
+    }
+
+    /// Why this model does not exist here, or `None`. This is only what Vis knows for certain:
+    /// a name that no list has can still run until the provider has given its own list, and a
+    /// custom provider can serve names that it does not list.
+    pub fn refusal(&self, route: &Route) -> Option<String> {
+        let Route { provider, model } = route;
+        let config = self.config();
+        let Some(def) = config.providers.iter().find(|def| def.id == *provider) else {
+            return Some(format!(
+                "The provider {provider} is not configured on this gateway."
+            ));
+        };
+        let preset = preset(provider).copied();
+        let found = self.listed(route).or_else(|| {
+            let known = self.0.catalog.lookup(def.preset_or_custom(), model);
+            let is_unknown = known == Model::from_name(model);
+            let has_list = || {
+                let live = self.0.live.lock();
+                live.get(provider).is_some_and(|models| !models.is_empty())
+            };
+            (!is_unknown || preset.is_none() || !has_list()).then_some(known)
+        });
+        let is_offered = found.is_some_and(|found| catalog::offered(preset, &found));
+        (!is_offered).then(|| format!("{provider} does not offer the model {model}."))
+    }
+
+    /// Fail when no turn can run the model that the session names.
+    fn check_chosen(&self, call: &CallRequest, features: &Features<'_>) -> Result<(), Failed> {
+        let Some(route) = features.chosen(call) else {
+            return Ok(());
+        };
+        let message = self.refusal(route).or_else(|| {
+            let has_no_tools = !call.request.tools.is_empty()
+                && self
+                    .listed(route)
+                    .is_some_and(|m| m.tool_call == Some(false));
+            let Route { provider, model } = route;
+            has_no_tools.then(|| format!("The model {model} of {provider} cannot use tools."))
+        });
+        message.map_or(Ok(()), |message| {
+            Err(self.failed(
+                Evidence {
+                    message: &message,
+                    error_type: Some(UNKNOWN_MODEL),
+                    ..Evidence::default()
+                },
+                UNKNOWN_MODEL,
+            ))
+        })
+    }
+
     /// Add the model of an explicit route to its provider. The fleet and the config come
     /// from the same configuration.
     fn offer(&self, route: &Route, config: &Configured, fleet: &mut [router::Provider]) {
@@ -1326,6 +1400,7 @@ impl ModelDriver {
         let features = Features::of(call);
         // A managed turn names its routes in priority order; only those run.
         let models = features.priority();
+        self.check_chosen(call, &features)?;
         // The route runs on the pinned account, else on the account that the first
         // priority entry names for it: the account the session stays on (rule 3).
         // An account is a Vis account id; the primary's id means the primary.
@@ -1360,11 +1435,13 @@ impl ModelDriver {
                 "budget_exhausted",
             ));
         }
+        let chosen = pin.as_ref().filter(|_| features.chosen(call).is_some());
         let order = router::candidates(
             &fleet,
             config.tags.view(),
             &RoutePolicy {
                 pin: pin.as_ref(),
+                chosen,
                 fallback: features.provider_fallback,
                 prefer_providers: &preferred,
                 excluded_models,
@@ -1387,7 +1464,10 @@ impl ModelDriver {
         for (index, pick) in order.iter().enumerate() {
             // One failed account skips only that account (rule 2).
             let key = pick.key();
-            if tried.contains(&key) || tried.contains(&router::model_key(&key, &pick.model)) {
+            if replaces_missing(chosen, pick, last.as_ref())
+                || tried.contains(&key)
+                || tried.contains(&router::model_key(&key, &pick.model))
+            {
                 continue;
             }
             let (Some(def), Some(model)) = (
@@ -1470,7 +1550,7 @@ impl ModelDriver {
             if self.ends_routing(&failed) {
                 return Err(failed);
             }
-            if failed.class.category != Category::ModelUnavailable {
+            if !is_model_missing(&failed) {
                 // A block of one model leaves the account's other models (step 5).
                 tried.insert(if self.model_blocked(pick) {
                     router::model_key(&key, &pick.model)

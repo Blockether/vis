@@ -6235,7 +6235,7 @@
           "request_schema": "session_model_write",
           "tag": "mutation",
           "summary": "Set the session model",
-          "description": "Pin the session to a provider and model, or clear the pin to use the default. An unknown provider returns 400. An archived session returns 409.",
+          "description": "Pin the session to a provider and model, or clear the pin to use the default. An unknown provider or model returns 400. An archived session returns 409.",
           "section": "Models",
           "statuses": {
             "200": {
@@ -11458,7 +11458,7 @@
       "properties": {
         "provider": {
           "$ref": "#/$defs/session_model_text",
-          "description": "The provider to pin. Omit it or send null to leave the provider unpinned."
+          "description": "The provider to pin. Omit it or send null to use the default provider."
         },
         "model": {
           "$ref": "#/$defs/session_model_text",

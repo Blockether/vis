@@ -30,6 +30,7 @@ use vis_gateway_core::{
 };
 use vis_llm_providers::{
     alibaba_console::{AccessKey, ConsoleToken},
+    canonical::Route,
     catalog::{self, Model},
     limits::{self, empty_report, present_report},
     ports::{ClockPort, HttpPort, HttpRequest, PortError},
@@ -297,6 +298,15 @@ impl Routes {
             .unwrap_or_else(|| def.row(&catalog::Catalog::default(), &[]).models);
         let preset = def.preset_or_custom();
         catalog::model_names(preset, &all_models, all)
+    }
+    /// Read the list of the provider again now: a new model can be missing from the kept one.
+    async fn read_models(&self, def: &Definition) {
+        if openrouter::stock(def) {
+            self.reread_openrouter().await;
+        } else {
+            self.catalog_at.lock().remove(&def.id);
+            self.models(def, true).await;
+        }
     }
     /// A report without limits that says why.
     fn note_report(&self, id: &str, status: ReportStatus, note: &str) -> LimitsReport {
@@ -1186,13 +1196,29 @@ impl Routing for Routes {
 
     fn validate_pin(&self, pin: ModelPin) -> ApiFuture<'_, ModelPin> {
         Box::pin(async move {
-            if self.lookup(&pin.provider).is_some() {
-                Ok(pin)
-            } else {
+            let Some(def) = self.lookup(&pin.provider) else {
                 let message = "Select a provider configured on this gateway.";
-                Err(sdk_error("unknown-provider", message)
+                return Err(sdk_error("unknown-provider", message)
                     .public(message)
-                    .extra("provider_id", pin.provider))
+                    .extra("provider_id", pin.provider));
+            };
+            // A client can name a provider without a model.
+            if pin.model.is_empty() {
+                return Ok(pin);
+            }
+            let route = Route {
+                provider: pin.provider.clone(),
+                model: pin.model.clone(),
+            };
+            if !self.driver.lists(&route) {
+                self.read_models(&def).await;
+            }
+            match self.driver.refusal(&route) {
+                None => Ok(pin),
+                Some(message) => Err(sdk_error("unknown-model", &message)
+                    .public(message)
+                    .extra("provider_id", pin.provider)
+                    .extra("model", pin.model)),
             }
         })
     }

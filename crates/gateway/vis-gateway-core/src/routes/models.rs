@@ -52,34 +52,43 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 _ if body.account.is_null() => None,
                 _ => return Err(invalid("account needs a provider and a model")),
             };
-            if let Some(provider) = provider {
-                g.services()
-                    .routing
-                    .validate_pin_scoped(
-                        ModelPin {
-                            provider: provider.into(),
-                            model: model.unwrap_or_default().into(),
-                        },
-                        &found.session.id,
-                    )
-                    .await?;
-            }
-            let pin = model.map(|model| ModelPin {
-                provider: provider.unwrap_or_default().into(),
-                model: model.into(),
+            let provider = match (provider, model) {
+                (None, Some(_)) => Some(default_provider(g, &found).await?),
+                (provider, _) => provider.map(Into::into),
+            };
+            let pin = provider.map(|provider| ModelPin {
+                provider,
+                model: model.unwrap_or_default().into(),
             });
+            let pin = match pin {
+                Some(pin) => {
+                    let routing = &g.services().routing;
+                    let pin = routing.validate_pin_scoped(pin, &found.session.id).await?;
+                    (!pin.model.is_empty()).then_some(pin)
+                }
+                None => None,
+            };
             host.session_pin(found.session.id.clone(), pin.clone(), account.clone())
                 .await?;
-            pin.map(|pin| {
-                let value = json!({"provider": if pin.provider.is_empty() {None} else {Some(pin.provider)}, "model":pin.model});
-                with_account(value, account)
-            })
-            .unwrap_or_default()
+            pin.map(|pin| with_account(json!(pin), account))
+                .unwrap_or_default()
         };
         Ok(Response::json(
             200,
             &json!({"model":model,"default":preview_default(g, &found).await?}),
         ))
+    })
+}
+
+/// The provider of a model that the client names alone.
+async fn default_provider(
+    g: &Gateway,
+    facts: &crate::store::SessionFacts,
+) -> Result<String, ApiError> {
+    let services = g.services();
+    Ok(match services.providers.session_default(facts).await? {
+        Some(pin) => pin.provider,
+        None => services.routing.default_model().await?.provider,
     })
 }
 

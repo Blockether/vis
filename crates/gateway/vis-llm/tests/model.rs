@@ -1480,6 +1480,87 @@ async fn codex_catalog_and_picker_hide_crossed_out_models() {
     assert_eq!(all["hidden_count"], 0);
 }
 
+/// The choice of a model is the place to refuse it: later a turn has only an error to give.
+#[tokio::test]
+async fn a_chosen_model_must_exist() {
+    let home = tempfile::tempdir().unwrap();
+    let served = Arc::new(Lock::new(vec!["listed"]));
+    let http = {
+        let served = served.clone();
+        Arc::new(fake::Http::new(
+            move |request: &vis_llm_providers::ports::HttpRequest| {
+                if request.url.contains("z.ai") {
+                    return (500, Value::Null);
+                }
+                let rows: Vec<_> = served.lock().iter().map(|id| json!({"id":id})).collect();
+                (200, json!({"data":rows}))
+            },
+        ))
+    };
+    let provider = |id: &str, base_url: Option<&str>| ConfiguredProvider {
+        id: id.into(),
+        api_key: Some("one".into()),
+        base_url: base_url.map(Into::into),
+        ..ConfiguredProvider::default()
+    };
+    let hub = vis_llm::native::native_providers_with_http(
+        ProviderConfig {
+            providers: vec![
+                provider("opencode-go", None),
+                provider("anthropic-coding-plan", None),
+                provider("zai", None),
+                provider("own-server", Some("http://own.test/v1")),
+            ],
+            ..ProviderConfig::default()
+        },
+        NativeOptions::new(home.path().to_owned()),
+        http.clone(),
+    );
+    let choose = async |provider: &str, model: &str| {
+        hub.routing
+            .validate_pin(vis_gateway_core::store::ModelPin {
+                provider: provider.into(),
+                model: model.into(),
+            })
+            .await
+    };
+    for (provider, model) in [
+        ("opencode-go", "listed"),
+        ("anthropic-coding-plan", "claude-opus-5-6"),
+        // The provider did not give its list, so only a turn can tell.
+        ("zai", "glm-new"),
+        // An own server can serve names that it does not list.
+        ("own-server", "my-model"),
+        // A client can name the provider alone.
+        ("opencode-go", ""),
+    ] {
+        assert!(choose(provider, model).await.is_ok(), "{provider}/{model}");
+    }
+    for provider in ["opencode-go", "anthropic-coding-plan"] {
+        let error = choose(provider, "no-such-model").await.unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(
+            error.envelope()["error"],
+            json!({
+                "type":"unknown-model", "is_public":true, "provider_id":provider,
+                "model":"no-such-model",
+                "message":format!("{provider} does not offer the model no-such-model.")
+            })
+        );
+    }
+
+    // The provider added a model after Vis read its list.
+    served.lock().push("new-model");
+    assert!(choose("opencode-go", "new-model").await.is_ok());
+    let reads = http.seen.lock().len();
+    assert!(choose("opencode-go", "new-model").await.is_ok());
+    assert_eq!(
+        http.seen.lock().len(),
+        reads,
+        "a listed model costs no request"
+    );
+}
+
 #[tokio::test]
 async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
     let home = tempfile::tempdir().unwrap();

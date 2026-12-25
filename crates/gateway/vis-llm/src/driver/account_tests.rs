@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use vis_codec::lock::Lock;
 use vis_engine::transcript::text_message;
 use vis_llm_providers::{
-    canonical::Role,
+    canonical::{Role, ToolDefinition},
     ports::{Abort, ByteStream, HttpResponse, PortError},
 };
 
@@ -408,6 +408,94 @@ fn a_pinned_account_goes_first() {
     let reply = ready(driver.run(&pinned(&primary), &Slot::silent()));
     assert_eq!(*accounts.sent.lock(), ["A/astra"]);
     assert!(reply.is_ok_and(|reply| reply.continuation.account.is_none()));
+}
+
+/// A call that the person's chosen model answers, with a tool as each turn has.
+fn chosen(provider: &str, model: &str) -> CallRequest {
+    let mut call = CallRequest {
+        route: Some(Route {
+            provider: provider.into(),
+            model: model.into(),
+        }),
+        turn_features: serde_json::from_value(serde_json::json!({"is_model_chosen": true})).ok(),
+        ..call()
+    };
+    call.request_mut().tools = vec![ToolDefinition::py3()];
+    call
+}
+
+/// A chosen model that no turn can run gives an error that names it. No other model answers.
+#[test]
+fn a_chosen_model_that_does_not_exist_is_refused_before_a_request() {
+    let accounts = Arc::new(Accounts::default());
+    let driver = driver_for(&accounts, "p");
+    let mut config = driver.config();
+    config.providers.extend(
+        ["anthropic-coding-plan", "opencode-go"].map(|id| Definition {
+            id: id.into(),
+            ..Definition::default()
+        }),
+    );
+    driver.configure(config);
+    driver.live_models("opencode-go", vec![Model::from_name("new-model")]);
+    for (provider, model, why) in [
+        (
+            "anthropic-coding-plan",
+            "no-such-model",
+            "anthropic-coding-plan does not offer the model no-such-model.",
+        ),
+        (
+            "opencode-go",
+            "no-such-model",
+            "opencode-go does not offer the model no-such-model.",
+        ),
+        (
+            "removed",
+            "astra",
+            "The provider removed is not configured on this gateway.",
+        ),
+    ] {
+        let Err(failed) = ready(driver.run(&chosen(provider, model), &Slot::silent())) else {
+            panic!(
+                "another model answered for {provider}/{model}: {:?}",
+                accounts.sent
+            );
+        };
+        assert_eq!(failed.failure.message, why);
+        assert_eq!(failed.class.category, Category::ModelUnavailable);
+    }
+    assert!(accounts.sent.lock().is_empty(), "{:?}", accounts.sent);
+}
+
+/// The provider lists the model but says nothing about its tools: the model itself answers.
+#[test]
+fn a_chosen_model_with_unknown_abilities_runs() {
+    let accounts = Arc::new(Accounts::default());
+    let driver = driver_for(&accounts, "opencode-go");
+    driver.live_models("opencode-go", vec![Model::from_name("new-model")]);
+    let reply = ready(driver.run(&chosen("opencode-go", "new-model"), &Slot::silent()));
+    assert!(reply.is_ok());
+    assert_eq!(*accounts.sent.lock(), ["A/new-model"]);
+}
+
+/// "This model does not exist" is an answer, not an outage. Quota is an outage.
+#[test]
+fn a_chosen_model_gives_way_to_another_model_only_in_an_outage() {
+    let accounts = Arc::new(Accounts::default());
+    let gone = ["A/astra".to_owned(), "B/astra".to_owned()];
+    accounts.missing.lock().extend(gone.clone());
+    let driver = driver_for(&accounts, "p");
+    let Err(failed) = ready(driver.run(&chosen("p", "astra"), &Slot::silent())) else {
+        panic!("another model answered: {:?}", accounts.sent);
+    };
+    assert_eq!(failed.class.category, Category::ModelUnavailable);
+    assert_eq!(*accounts.sent.lock(), gone);
+
+    accounts.missing.lock().clear();
+    accounts.sent.lock().clear();
+    accounts.model_spent.lock().extend(gone);
+    assert!(ready(driver.run(&chosen("p", "astra"), &Slot::silent())).is_ok());
+    assert_eq!(*accounts.sent.lock(), ["A/astra", "B/astra", "A/opus"]);
 }
 
 /// OpenCode keys its cache session per account, as Vis keys thread state.

@@ -404,7 +404,7 @@ async fn validate_pair(gw: &Gateway, owner: &str, pair: ModelPin) -> Result<Mode
         .routing
         .validate_pin_scoped(pair, owner)
         .await
-        .map_err(|_| invalid("Provider/model is not available on the shared router"))
+        .map_err(|error| invalid(error.message()))
 }
 
 fn put(args: &mut Value, key: &str, value: Value) {

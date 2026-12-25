@@ -8,7 +8,7 @@ use vis_contract::{
     provider::Pricing,
 };
 use vis_engine::driver::CallRequest;
-use vis_llm_providers::{catalog::configured_rates, router::Pick};
+use vis_llm_providers::{canonical::Route, catalog::configured_rates, router::Pick};
 
 /// `router.rate_limit`.
 #[derive(Default, Deserialize)]
@@ -106,6 +106,9 @@ pub(super) struct Features<'a> {
     /// The Vis id of the account that the person chose.
     #[serde(borrow, deserialize_with = "word")]
     pub(super) pin_account: Option<Cow<'a, str>>,
+    /// The session names its model. Only an outage gives the turn to another one.
+    #[serde(deserialize_with = "flag")]
+    pub(super) is_model_chosen: Option<bool>,
     #[serde(deserialize_with = "words")]
     pub(super) prefer_providers: Vec<String>,
     #[serde(deserialize_with = "flag")]
@@ -137,6 +140,14 @@ impl<'a> Features<'a> {
             .as_ref()
             .map(foreign::view)
             .unwrap_or_default()
+    }
+
+    /// The model that the session names. A disabled fallback has no other model to refuse.
+    pub(super) fn chosen<'c>(&self, call: &'c CallRequest) -> Option<&'c Route> {
+        let is_chosen = self.is_model_chosen == Some(true)
+            && self.model_priority.is_empty()
+            && self.provider_fallback != Some(false);
+        call.route.as_ref().filter(|_| is_chosen)
     }
 
     /// The routes of a managed turn, the first one first.

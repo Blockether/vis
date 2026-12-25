@@ -48,7 +48,7 @@ impl Pick {
         account_key(&self.provider, self.account.as_deref())
     }
 
-    fn same_model(&self, other: &Self) -> bool {
+    pub fn same_model(&self, other: &Self) -> bool {
         self.provider == other.provider && self.model == other.model
     }
 }
@@ -130,6 +130,8 @@ pub fn selections(fleet: &[Provider], tags: Tags<'_>) -> (Option<Pick>, Option<P
 #[derive(Clone, Debug, Default)]
 pub struct RoutePolicy<'a> {
     pub pin: Option<&'a Pick>,
+    /// The model that the session names. It runs also when nobody knows if it can use tools.
+    pub chosen: Option<&'a Pick>,
     pub fallback: Option<bool>,
     pub prefer_providers: &'a [&'a str],
     pub scores: BTreeMap<Pick, i32>,
@@ -150,18 +152,19 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
             continue;
         }
         for (mi, m) in p.models.iter().enumerate() {
-            // Custom models can omit capability metadata. Only an explicit
-            // refusal excludes them from turns that offer tools.
-            let lacks_tools = policy.needs_tools
-                && match m.tool_call {
-                    Some(supported) => !supported,
-                    None => preset(&p.id).is_some(),
-                };
             let group = Pick {
                 provider: p.id.clone(),
                 account: None,
                 model: m.name.clone(),
             };
+            let is_chosen = policy.chosen.is_some_and(|pick| pick.same_model(&group));
+            // Custom models can omit capability metadata. Only an explicit
+            // refusal excludes them from turns that offer tools.
+            let lacks_tools = policy.needs_tools
+                && match m.tool_call {
+                    Some(supported) => !supported,
+                    None => !is_chosen && preset(&p.id).is_some(),
+                };
             // A disabled fallback must return the pinned route's own error.
             if policy.fallback != Some(false)
                 && (!p.reachable

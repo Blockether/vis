@@ -985,6 +985,7 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
         h.until(async || script.calls.lock().len() == 2).await;
         let features = script.calls.lock()[1].turn_features.clone().unwrap();
         assert_eq!(features["model_priority"][0]["model"], "first");
+        assert!(features.get("is_model_chosen").is_none(), "{features:?}");
         h.stop().await;
     });
 }
@@ -1022,6 +1023,8 @@ fn a_pinned_child_runs_on_its_pin() {
             .clone()
             .unwrap_or_default();
         assert!(features.get("model_priority").is_none(), "{features:?}");
+        // The driver then gives an error when the model does not exist, not another model.
+        assert_eq!(features["is_model_chosen"], true);
         h.stop().await;
     });
 }

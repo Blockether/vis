@@ -174,6 +174,13 @@ impl Routes {
         }
     }
 
+    pub(super) async fn reread_openrouter(&self) {
+        let cache = &self.openrouter;
+        let _guard = cache.refresh.lock().await;
+        cache.next_ms.store(0, Ordering::SeqCst);
+        self.refresh_openrouter().await;
+    }
+
     async fn refresh_openrouter(&self) {
         let cache = &self.openrouter;
         let now = self.time.monotonic_ms();

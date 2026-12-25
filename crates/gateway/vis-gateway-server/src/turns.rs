@@ -1069,6 +1069,13 @@ impl NativeTurns {
         if let Some(features) = &mut turn.input.turn_features {
             features.remove("model_priority");
             features.remove("pin_account");
+            features.remove("is_model_chosen");
+        }
+        if facts.session.model_pref.is_some() && routes.is_none() {
+            turn.input
+                .turn_features
+                .get_or_insert_with(Default::default)
+                .insert("is_model_chosen".into(), json!(true));
         }
         // A pin can name an account; the driver runs it there first.
         if let Some(account) = facts
