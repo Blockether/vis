@@ -383,12 +383,12 @@ function sessionNavigation(
     </>
   );
   const sidebarToggle = (
-    <SidebarToggle className="w-auto! ml-(--layout-fixed-7) mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
+    <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    isScreenUp && <div className="flex shrink-0 items-center gap-(--layout-gap)">{sidebarToggle}{arrows}</div>
+    isScreenUp && <div className="flex shrink-0 items-center gap-(--layout-gap) pl-(--layout-safe-left-lg)">{sidebarToggle}{arrows}</div>
   ) : (
-    <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet) ${canSplit ? '' : 'pl-(--layout-md)'}`}>
+    <div data-window-top data-tauri-drag-region className="flex shrink-0 items-center gap-(--layout-gap) pl-(--layout-safe-left-lg) window-top:pl-(--layout-sheet)">
       {canSplit ? (
         sidebarToggle
       ) : (

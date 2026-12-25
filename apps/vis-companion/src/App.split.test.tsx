@@ -186,6 +186,10 @@ describe('a desk keeps the list beside the conversation', () => {
     // With the sidebar up, the toggle and the arrows stand in the session band.
     const hide = screen.getByRole('button', { name: 'Hide the session list' });
     expect(hide.closest('[data-session-header]')).not.toBeNull();
+    // User report: the band has the same inset on the left and on the right.
+    const panel = screen.getByRole('button', { name: 'Right sidebar' });
+    expect(panel.parentElement).toHaveClass('pr-(--layout-safe-right-lg)');
+    expect(hide.parentElement).toHaveClass('pl-(--layout-safe-left-lg)');
     expect(screen.getByRole('button', { name: 'Vis menu' })).toBeVisible();
     for (const name of ['Previous session', 'Next session']) {
       expect(screen.getByRole('button', { name }).closest('[data-session-header]')).not.toBeNull();
