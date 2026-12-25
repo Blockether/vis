@@ -363,7 +363,7 @@
       "vis-lang-rust": 38,
       "vis-llm": 2,
       "vis-schema": 5,
-      "vis-store-sqlite": 57,
+      "vis-store-sqlite": 56,
       "vis-tools": 2
     },
     "unused_qualifications": {
