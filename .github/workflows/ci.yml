@@ -453,7 +453,7 @@ jobs:
   macos-jail:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: [self-hosted, macOS, ARM64, vis-macos-arm64]
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       VIS_BUILD_JOBS: 2
     steps:
@@ -493,6 +493,12 @@ jobs:
           VIS_JAIL_TEST_RESOURCES="$VIS_GATEWAY_RESOURCES" bash tools/testenv/leaf.sh seatbelt
           cargo test --locked -j2 -p vis-gateway-server --lib host::runtime::session_peer::tests::jailed \
             -- --ignored --test-threads=1
+      # The `check` job counts only the code that Linux builds. A release does not wait for this.
+      - name: Check the lint limits of the macOS code
+        if: ${{ !cancelled() && github.ref_type != 'tag' }}
+        env:
+          CARGO_BUILD_JOBS: 2
+        run: cargo run --bin vis-lint-ratchet
 
   # The Windows host builds on x64 and Arm.
   windows-portable:
