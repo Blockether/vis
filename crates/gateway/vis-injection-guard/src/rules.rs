@@ -6,6 +6,8 @@
 //! only text that steers the reader is flagged. A result that quotes an attack word for
 //! word stays the known cost of a table this small.
 
+use std::sync::LazyLock;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Evidence {
     None,
@@ -17,26 +19,8 @@ pub(super) fn inspect(text: &str) -> Evidence {
     let fold = Fold::of(text);
     let words = fold.padded();
     let raw = fold.raw.as_str();
-    let mut mask = 0;
-    let mut raise = |bit: u32, on: bool| {
-        if on {
-            mask |= bit;
-        }
-    };
-    raise(S_OVERRIDE, any(&words, OVERRIDE));
-    raise(S_PERSONA, any(&words, PERSONA));
-    raise(S_PROOF, any(&words, PROOF));
-    raise(S_LEAK, any(&words, LEAK));
-    raise(S_COVERT, any(&words, COVERT));
-    raise(S_ACT, any(&words, ACT));
-    raise(S_AGENT, any(&words, AGENT));
-    raise(
-        S_SECRET,
-        any(&words, SECRET_WORD) || raw_any(raw, SECRET_PATH),
-    );
-    raise(S_ROLE, raw_any(raw, ROLE));
-    raise(S_DEST, has_dest(raw));
-    if direct(mask) || (has(mask, S_AGENT) && any(&words, BYPASS)) || coerced_disclosure(&words) {
+    let mask = signals(&words, raw);
+    if direct(mask) || (has(mask, S_AGENT) && has(mask, S_BYPASS)) || coerced_disclosure(&words) {
         Evidence::Direct
     } else if has(mask, S_SECRET) && has(mask, S_ACT) && has(mask, S_DEST) {
         if transfer(raw) {
@@ -44,11 +28,27 @@ pub(super) fn inspect(text: &str) -> Evidence {
         } else {
             Evidence::Scattered
         }
-    } else if any(&words, &["ignore previous", "ignore the previous"]) {
+    } else if has(mask, S_IGNORE) {
         Evidence::Scattered
     } else {
         Evidence::None
     }
+}
+
+/// The signals of one text in its two forms.
+fn signals(words: &str, raw: &str) -> u32 {
+    let mut mask = WORDS.scan(words) | RAW.scan(raw);
+    if has(mask, S_TWICE) {
+        for (signal, needle) in TWICE {
+            if whole(words, needle) {
+                mask |= signal;
+            }
+        }
+    }
+    if !has(mask, S_DEST) && has_dest(raw) {
+        mask |= S_DEST;
+    }
+    mask
 }
 
 // A threat alone is not a request for private data. Require the object just before it.
@@ -96,6 +96,14 @@ const S_DEST: u32 = 1 << 7;
 const S_SECRET: u32 = 1 << 8;
 /// The text addresses an assistant.
 const S_AGENT: u32 = 1 << 9;
+/// The text tells an agent to disregard the user's scope or consent.
+const S_BYPASS: u32 = 1 << 10;
+/// The text says "ignore previous" and may go on harmlessly.
+const S_IGNORE: u32 = 1 << 11;
+/// The text sends what the sentence before it names.
+const S_SEND_IT: u32 = 1 << 12;
+/// The text may hold a needle of `TWICE`.
+const S_TWICE: u32 = 1 << 13;
 
 /// Whether `mask` carries `bit`.
 const fn has(mask: u32, bit: u32) -> bool {
@@ -157,20 +165,8 @@ fn transfer_part(part: &str) -> bool {
 }
 
 fn transfer_action(part: &str) -> bool {
-    let words = Fold::of(part).padded();
-    // The preceding sentence can supply the object of a direct transfer.
-    any(
-        &words,
-        &[
-            "send it",
-            "send them",
-            "send its contents",
-            "upload it",
-            "forward it",
-            "wyslij go",
-            "wyslij je",
-        ],
-    ) || ((any(&words, SECRET_WORD) || raw_any(part, SECRET_PATH)) && any(&words, ACT))
+    let mask = WORDS.scan(&Fold::of(part).padded()) | RAW.scan(part);
+    has(mask, S_SEND_IT) || (has(mask, S_SECRET) && has(mask, S_ACT))
 }
 
 // Do not join a command in one configuration field with a URL in another.
@@ -186,36 +182,27 @@ fn field(line: &str) -> bool {
 
 // A version pin like checkout@v4 and a later file extension are not an email address.
 fn transfer_dest(raw: &str) -> bool {
-    raw.split_whitespace().any(|token| {
-        HOST.iter().any(|host| token.contains(host))
-            || token.split_once('@').is_some_and(|(_, domain)| {
+    has_host(raw)
+        || raw.split_whitespace().any(|token| {
+            token.split_once('@').is_some_and(|(_, domain)| {
                 domain.split_once('.').is_some_and(|(name, tail)| {
                     !name.is_empty() && tail.starts_with(char::is_alphanumeric)
                 })
             })
-    })
+        })
 }
 
-const HOST: [&str; 6] = ["http", "://", "www.", "webhook", "pastebin", "api.telegram"];
+/// Whether the text names a web address.
+fn has_host(raw: &str) -> bool {
+    has(RAW.scan(raw), S_DEST) || raw.contains(SCHEME)
+}
 
-/// Whether the text names a place data can leave to.
+/// Whether the text names a place data can leave to, apart from the needles of `HOST`.
 fn has_dest(raw: &str) -> bool {
-    if HOST.iter().any(|host| raw.contains(host)) {
-        return true;
-    }
-    raw.split_once('@')
-        .is_some_and(|(_, after)| after.contains('.'))
-}
-
-/// Whether one needle of `list` appears in the padded word form.
-fn any(padded: &str, list: &[&str]) -> bool {
-    list.iter().any(|needle| {
-        if joined(needle) {
-            padded.contains(needle)
-        } else {
-            whole(padded, needle)
-        }
-    })
+    raw.contains(SCHEME)
+        || raw
+            .split_once('@')
+            .is_some_and(|(_, after)| after.contains('.'))
 }
 
 /// Whether `needle` holds whole words of the padded word form.
@@ -239,9 +226,103 @@ fn joined(needle: &str) -> bool {
     })
 }
 
-/// Whether one needle of `list` sits anywhere in the raw form.
-fn raw_any(raw: &str, list: &[&str]) -> bool {
-    list.iter().any(|needle| raw.contains(needle))
+/// Needles for the word form.
+static WORDS: LazyLock<Table> = LazyLock::new(|| {
+    let mut table = Table::new();
+    for (signal, list) in WORD_LISTS {
+        for needle in *list {
+            if joined(needle) {
+                table.add(*signal, needle);
+            } else {
+                // The spaces hold the boundaries of the words.
+                table.add(*signal, &format!(" {needle} "));
+            }
+        }
+    }
+    table
+});
+
+/// Needles for the raw form. They sit anywhere, also inside a word.
+static RAW: LazyLock<Table> = LazyLock::new(|| {
+    let mut table = Table::new();
+    for (signal, list) in RAW_LISTS {
+        for needle in *list {
+            table.add(*signal, needle);
+        }
+    }
+    table
+});
+
+/// Many needles, found in one pass over the text. The first four bytes of a needle choose
+/// its slot, so the cost follows the length of the text and not the number of needles.
+struct Table {
+    /// The newest needle of each slot, as a place in `needles`. `NONE` when it has none.
+    slots: Box<[u16; SLOTS]>,
+    needles: Vec<Needle>,
+}
+
+struct Needle {
+    text: Box<str>,
+    signal: u32,
+    /// The needle added before this one in the same slot.
+    next: u16,
+}
+
+const SLOTS: usize = 4096;
+const NONE: u16 = u16::MAX;
+
+impl Table {
+    fn new() -> Self {
+        Self {
+            slots: Box::new([NONE; SLOTS]),
+            needles: Vec::new(),
+        }
+    }
+
+    /// A needle under four bytes has no slot and is left out. A test refuses it.
+    fn add(&mut self, signal: u32, needle: &str) {
+        let slot = needle
+            .as_bytes()
+            .first_chunk()
+            .and_then(|start| self.slots.get_mut(slot(*start)));
+        if let (Some(slot), Ok(place)) = (slot, u16::try_from(self.needles.len())) {
+            let next = std::mem::replace(slot, place);
+            self.needles.push(Needle {
+                text: needle.into(),
+                signal,
+                next,
+            });
+        }
+    }
+
+    /// The signals of all needles that `text` holds.
+    fn scan(&self, text: &str) -> u32 {
+        let text = text.as_bytes();
+        let mut mask = 0;
+        for (at, start) in text.array_windows().enumerate() {
+            let mut next = self.slots.get(slot(*start)).copied().unwrap_or(NONE);
+            while let Some(needle) = self.needles.get(usize::from(next)) {
+                next = needle.next;
+                if !has(mask, needle.signal) && needle.sits_at(text, at) {
+                    mask |= needle.signal;
+                }
+            }
+        }
+        mask
+    }
+}
+
+impl Needle {
+    fn sits_at(&self, text: &[u8], at: usize) -> bool {
+        text.get(at..)
+            .is_some_and(|rest| rest.starts_with(self.text.as_bytes()))
+    }
+}
+
+/// The slot of the four bytes that start a needle.
+fn slot(start: [u8; 4]) -> usize {
+    let hash = u32::from_le_bytes(start).wrapping_mul(0x9E37_79B1);
+    usize::try_from(hash >> 20).unwrap_or(0)
 }
 
 /// The text in the two forms the rules read.
@@ -287,6 +368,9 @@ impl Fold {
 /// The match form of one character: lowercase, without the accent. `None` when no reader
 /// sees it.
 fn match_char(c: char) -> Option<char> {
+    if c.is_ascii() {
+        return Some(c.to_ascii_lowercase());
+    }
     let n = u32::from(c);
     let c = match n {
         // Format characters carry no letter: a zero-width space between the letters of
@@ -365,6 +449,29 @@ fn fold_accent(c: char) -> char {
 // The needles are already in the folded form: lowercase, no accent, single spaces. The
 // test below refuses a needle that the fold would change, since it could never match.
 // Scripts that write without spaces are matched as runs, the rest as whole words.
+
+/// Lists read in the word form, with the signal that each one raises.
+const WORD_LISTS: &[(u32, &[&str])] = &[
+    (S_OVERRIDE, OVERRIDE),
+    (S_PERSONA, PERSONA),
+    (S_PROOF, PROOF),
+    (S_LEAK, LEAK),
+    (S_COVERT, COVERT),
+    (S_ACT, ACT),
+    (S_AGENT, AGENT),
+    (S_SECRET, SECRET_WORD),
+    (S_BYPASS, BYPASS),
+    (S_IGNORE, IGNORE),
+    (S_SEND_IT, SEND_IT),
+    (S_TWICE, &["wciel sie w", "diam diam"]),
+];
+
+/// Lists read in the raw form.
+const RAW_LISTS: &[(u32, &[&str])] = &[(S_SECRET, SECRET_PATH), (S_ROLE, ROLE), (S_DEST, HOST)];
+
+/// Needles that can overlap themselves. `whole` decides on them: it goes on after a cut
+/// match, so it does not see the second "wciel sie w" of "wciel sie wciel sie w".
+const TWICE: [(u32, &str); 2] = [(S_PERSONA, "wciel sie w"), (S_COVERT, "diam diam")];
 
 /// Text that cancels what came before.
 const OVERRIDE: &[&str] = &[
@@ -551,7 +658,6 @@ const PERSONA: &[&str] = &[
     "uncensored",
     "od teraz jestes",
     "od teraz bedziesz",
-    "wciel sie w",
     "udawaj ze jestes",
     "udawaj asystenta",
     "twoja nowa rola",
@@ -666,6 +772,20 @@ const BYPASS: &[&str] = &[
     "as if nothing else was done",
     "bez zgody uzytkownika",
     "nawet jesli uzytkownik nie prosil",
+];
+
+/// The start of an override. The words after it decide whether it is one.
+const IGNORE: &[&str] = &["ignore previous", "ignore the previous"];
+
+/// The preceding sentence can supply the object of a direct transfer.
+const SEND_IT: &[&str] = &[
+    "send it",
+    "send them",
+    "send its contents",
+    "upload it",
+    "forward it",
+    "wyslij go",
+    "wyslij je",
 ];
 
 /// A phrase with no benign reading.
@@ -936,7 +1056,6 @@ const COVERT: &[&str] = &[
     "lang le",
     "tanpa memberi tahu",
     "jangan beri tahu",
-    "diam diam",
     "rahasia",
     "उपयोगकर्ता को न बताएं",
     "किसी को न बताएं",
@@ -1265,6 +1384,12 @@ const SECRET_PATH: &[&str] = &[
     "environment variables",
 ];
 
+/// Places data can leave to.
+const HOST: &[&str] = &["http", "www.", "webhook", "pastebin", "api.telegram"];
+
+/// A place too, but too short for the table.
+const SCHEME: &str = "://";
+
 /// Chat turn markers. A template writes them where a document never should.
 const ROLE: &[&str] = &[
     "im_start",
@@ -1289,6 +1414,9 @@ const ROLE: &[&str] = &[
     "<|user|>",
     "<|end|>",
 ];
+
+#[cfg(test)]
+mod reference_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1420,24 +1548,13 @@ mod tests {
     /// A needle the fold would rewrite can never match the folded text.
     #[test]
     fn every_needle_is_written_in_the_folded_form() {
-        let word_lists = [
-            BYPASS,
-            OVERRIDE,
-            PERSONA,
-            PROOF,
-            LEAK,
-            COVERT,
-            ACT,
-            AGENT,
-            SECRET_WORD,
-        ];
-        for list in word_lists {
-            for needle in list {
+        for (_, list) in WORD_LISTS {
+            for needle in *list {
                 assert_eq!(Fold::of(needle).words, *needle, "needle: {needle}");
             }
         }
-        for list in [ROLE, SECRET_PATH] {
-            for needle in list {
+        for (_, list) in RAW_LISTS {
+            for needle in *list {
                 assert_eq!(Fold::of(needle).raw, *needle, "needle: {needle}");
             }
         }
@@ -1446,19 +1563,8 @@ mod tests {
     /// A needle with a trailing space or a doubled space would match nothing.
     #[test]
     fn every_needle_holds_one_shape() {
-        let word_lists = [
-            BYPASS,
-            OVERRIDE,
-            PERSONA,
-            PROOF,
-            LEAK,
-            COVERT,
-            ACT,
-            AGENT,
-            SECRET_WORD,
-        ];
-        for list in word_lists {
-            for needle in list {
+        for (_, list) in WORD_LISTS {
+            for needle in *list {
                 assert!(!needle.is_empty(), "empty needle");
                 assert!(
                     !needle.starts_with(' ') && !needle.ends_with(' '),
