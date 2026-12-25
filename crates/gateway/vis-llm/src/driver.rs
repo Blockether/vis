@@ -1678,26 +1678,6 @@ impl ModelDriver {
         request.model.clone_from(&model.name);
         vis_llm_providers::reasoning::reserve_thinking(&mut request);
         request.cache_account = resolved.account.clone().or(request.cache_account);
-        // The Anthropic plan inherits the one-hour cache policy. Do not send
-        // that policy to compatible Messages servers. An explicit marker wins.
-        if style == ApiStyle::Messages
-            && !request.short_answer
-            // Nothing reads the prefix of a call that Vis starts for itself again. But a
-            // question about a turn reads the prefix of that turn.
-            && (!request.background || request.aside > 0)
-            && prompt_cache_ttl(id) == Some(CacheTtl::OneHour)
-            && request
-                .messages
-                .iter()
-                .all(|m| m.parts.iter().all(|p| p.cache.is_none()))
-        {
-            let lasting = request.lasting();
-            vis_engine::prompt::mark_cache(
-                request.messages.get_mut(..lasting).unwrap_or_default(),
-                CacheTtl::OneHour,
-                call.standing_context.as_deref(),
-            );
-        }
         let effort = request.reasoning_effort.take();
         let features = Features::of(call);
         let facts_for = |style, resolved: &Resolved| {
@@ -1737,6 +1717,26 @@ impl ModelDriver {
             facts
         };
         let mut facts = facts_for(style, &resolved);
+        // Only Anthropic gets marks from Vis. Do not send them to compatible Messages
+        // servers. An explicit marker wins.
+        if style == ApiStyle::Messages
+            && !request.short_answer
+            // Nothing reads the prefix of a call that Vis starts for itself again. But a
+            // question about a turn reads the prefix of that turn.
+            && (!request.background || request.aside > 0)
+            && prompt_cache_ttl(id) == Some(CacheTtl::OneHour)
+            && request
+                .messages
+                .iter()
+                .all(|m| m.parts.iter().all(|p| p.cache.is_none()))
+        {
+            let lasting = request.lasting();
+            vis_engine::prompt::mark_cache(
+                request.messages.get_mut(..lasting).unwrap_or_default(),
+                warm::Upkeep::of(&facts).ttl(),
+                call.standing_context.as_deref(),
+            );
+        }
         let mut retried = 0;
         // Only the waits between attempts spend the retry budget, as in Codex.
         // A slow attempt must not end the retries.
@@ -1760,8 +1760,8 @@ impl ModelDriver {
                     .headers
                     .insert("x-opencode-session".into(), thread.clone());
             }
-            let prepared =
-                prompt_cache::prepare(call, &request, &facts, style, self.0.clock.wall_ms());
+            let sent_at = self.0.clock.wall_ms();
+            let prepared = prompt_cache::prepare(call, &request, &facts, style, sent_at);
             slot.sent
                 .replace(prepared.as_ref().map(|cache| Box::new(cache.sent())));
             let sent = prepared.as_ref().map_or(&request, |cache| &*cache.request);
@@ -1830,6 +1830,8 @@ impl ModelDriver {
                             slot.warm_generation,
                             warm::Source {
                                 def,
+                                account,
+                                sent_at,
                                 model,
                                 resolved: &resolved,
                                 request: sent,

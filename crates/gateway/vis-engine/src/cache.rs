@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use vis_codec::etag::sha256_hex;
 pub use vis_llm_providers::canonical::Fingerprint;
-use vis_llm_providers::canonical::{Message, MessageKind, Role, Route};
+use vis_llm_providers::canonical::{Message, MessageKind, Role, Route, Usage};
 
 pub const ROUTE_LIMIT: usize = 8;
 pub const MESSAGE_LIMIT: usize = 4096;
@@ -194,8 +194,19 @@ fn same(sent: &Message, message: &Message) -> bool {
                     .all(|(a, b)| replay::same_content(&a.content, &b.content))))
 }
 
-/// How long a provider keeps a prefix. Vis asks Anthropic for one hour. OpenAI promises
-/// less, but it read more than 90 % again after pauses of 5 to 60 minutes.
+const SHORT_MARKS_MS: u64 = 300_000;
+
+/// Whether a pause of `age_ms` was too long for marks of 5 minutes. The call says itself
+/// which marks it wrote: the same provider can get short and long ones.
+pub fn outlived_short_marks(usage: &Usage, age_ms: u64) -> bool {
+    usage.cache_write_5m > 0 && usage.cache_write_1h == 0 && age_ms > SHORT_MARKS_MS
+}
+
+/// How long Vis sends the same bytes again. For the plan of Anthropic and for OpenAI this is
+/// also how long the provider keeps the prefix. OpenAI promises less, but it read more than
+/// 90 % again after pauses of 5 to 60 minutes. An Anthropic API key can lose the prefix
+/// sooner, but the next request must stay the same: the saved history has no thinking, so
+/// its input is smaller, and a fold would come at another step.
 pub fn ttl_ms(provider: &str) -> u64 {
     if matches!(
         provider,

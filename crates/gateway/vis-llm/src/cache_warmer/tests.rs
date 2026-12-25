@@ -71,8 +71,14 @@ struct Harness {
 
 impl Harness {
     fn new(tokens: u64) -> Self {
+        Self::answered(tokens, 0)
+    }
+
+    /// The request goes out at 0 and the answer comes at `replied_at`.
+    fn answered(tokens: u64, replied_at: i64) -> Self {
         let warmer = CacheWarmer::default();
         let time = Arc::new(ManualTime::default());
+        time.set(replied_at);
         let task = warmer
             .schedule(
                 warmer.request_started(),
@@ -80,6 +86,7 @@ impl Harness {
                     ttl: CacheTtl::FiveMinutes,
                     savings: Savings::new(&rates(), tokens, tokens, Some(CacheTtl::FiveMinutes))
                         .unwrap(),
+                    from: 0,
                 },
                 time.clone(),
                 time.clone(),
@@ -114,6 +121,22 @@ fn delay_and_lateness() {
     assert_eq!(late.tick(0), Poll::Pending);
     assert_eq!(late.tick(285_001), Poll::Ready(()));
     assert!(late.warmer.take_costs().is_empty());
+}
+
+/// The provider counts the 5 minutes from the start of the request, not from the answer.
+#[test]
+fn the_first_refresh_counts_from_the_start_of_the_request() {
+    for replied_at in [0, 60_000, 240_000] {
+        let mut h = Harness::answered(100_000, replied_at);
+        assert_eq!(h.tick(269_999), Poll::Pending);
+        assert!(h.warmer.take_costs().is_empty());
+        assert_eq!(h.tick(270_000), Poll::Pending);
+        assert_eq!(h.warmer.take_costs().len(), 1, "answer at {replied_at}");
+    }
+    // The prefix is gone, and a refresh would write all of it.
+    let mut h = Harness::answered(100_000, 360_000);
+    assert_eq!(h.tick(360_000), Poll::Ready(()));
+    assert!(h.warmer.take_costs().is_empty());
 }
 
 #[test]
@@ -161,6 +184,7 @@ fn invalidated_generation_cannot_send_or_rearm() {
                 ttl: CacheTtl::FiveMinutes,
                 savings: Savings::new(&rates(), 100_000, 100_000, Some(CacheTtl::FiveMinutes))
                     .unwrap(),
+                from: 0,
             },
             h.time.clone(),
             h.time.clone(),
@@ -192,6 +216,7 @@ fn starting_a_real_request_drops_an_in_flight_warm() {
                 ttl: CacheTtl::FiveMinutes,
                 savings: Savings::new(&rates(), 100_000, 100_000, Some(CacheTtl::FiveMinutes))
                     .unwrap(),
+                from: 0,
             },
             h.time.clone(),
             h.time.clone(),

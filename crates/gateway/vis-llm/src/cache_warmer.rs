@@ -73,6 +73,8 @@ impl Drop for Active {
 pub(crate) struct Plan {
     pub ttl: CacheTtl,
     pub savings: Savings,
+    /// The moment from which the lifetime of the prefix counts.
+    pub from: i64,
 }
 
 pub(crate) struct Savings(f64);
@@ -175,7 +177,7 @@ impl CacheWarmer {
             return None;
         }
         let stop = Arc::new(Cancel::default());
-        let from = clock.wall_ms();
+        let replied_at = clock.wall_ms();
         state.active = Some(Active(stop.clone()));
         let state = Arc::downgrade(&self.0);
         let task = WarmLoop {
@@ -185,10 +187,10 @@ impl CacheWarmer {
             timer,
             delay,
             late: (ttl - delay) / 2,
-            until: from.saturating_add(RUNNING_MS),
+            until: replied_at.saturating_add(RUNNING_MS),
         };
         Some(Box::pin(async move {
-            stop.race(task.run(from, send)).await;
+            stop.race(task.run(plan.from, send)).await;
             task.clear();
         }))
     }

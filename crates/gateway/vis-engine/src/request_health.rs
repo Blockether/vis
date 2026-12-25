@@ -1,7 +1,7 @@
 //! Keep estimates separate from provider-reported input and output.
 
 use crate::{
-    cache::{Namespace, Reuse, Sample, Samples},
+    cache::{Namespace, Reuse, Sample, Samples, outlived_short_marks},
     context::Budget,
     driver::CallRequest,
     image_tokens,
@@ -176,9 +176,11 @@ pub fn observe_cache(
             Some(Reuse::Exact(tokens)) => {
                 // A zero read on an otherwise exact, over-age prefix is an
                 // expiry. Keep its reusable weight separate from billing.
+                let age = now.saturating_sub(prior.at_ms);
                 let expired = tokens > 0
                     && usage.cache_read == 0
-                    && now.saturating_sub(prior.at_ms) > cache_window_ms(route, &request.messages);
+                    && (age > cache_window_ms(route, &request.messages)
+                        || outlived_short_marks(usage, age));
                 (tokens, if expired { "expired" } else { "append-only" })
             }
             Some(Reuse::Estimated(tokens)) => (tokens.max(usage.cache_read), "rewrite"),

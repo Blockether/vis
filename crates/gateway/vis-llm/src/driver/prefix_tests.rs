@@ -64,9 +64,9 @@ impl Credentials for Host {
 }
 impl HttpPort for Host {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, PortError>> {
-        self.bodies
-            .lock()
-            .push(serde_json::from_slice(&request.body).unwrap());
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let model = body["model"].clone();
+        self.bodies.lock().push(body);
         self.headers.lock().push(request.headers);
         let is_guess = String::from_utf8_lossy(&request.body).contains(QUESTION);
         let text = if is_guess {
@@ -98,7 +98,7 @@ impl HttpPort for Host {
                 content.push(json!({"type":"tool_use","id":"toolu_1","name":"shell","input":{}}));
             }
             let stop = if calls { "tool_use" } else { "end_turn" };
-            json!({"type":"message","model":MODEL,"stop_reason":stop,"content":content,
+            json!({"type":"message","model":model,"stop_reason":stop,"content":content,
                 "usage":{"input_tokens":9,"output_tokens":2}})
         };
         Box::pin(async move {
@@ -419,6 +419,70 @@ fn a_suggestion_is_the_last_request_with_the_answer_and_a_question() {
             messages.push(user("next"));
         }
     }
+}
+
+/// The lifetime of each mark on the wire, in the order of the request.
+fn lifetimes(body: &Value) -> Vec<String> {
+    let rows = |key: &str| body[key].as_array().cloned().unwrap_or_default();
+    let messages = rows("messages").into_iter();
+    let blocks = messages.flat_map(|m| m["content"].as_array().cloned().unwrap_or_default());
+    let all = rows("tools")
+        .into_iter()
+        .chain(rows("system"))
+        .chain(blocks);
+    all.filter_map(|block| {
+        let mark = block.get("cache_control")?;
+        Some(mark["ttl"].as_str().unwrap_or("5m").to_owned())
+    })
+    .collect()
+}
+
+/// A prefix with short marks needs a refresh. Two lifetimes in one session would write the
+/// whole prefix again and again.
+#[test]
+fn a_turn_and_its_suggestion_have_the_lifetime_that_a_refresh_can_keep() {
+    let budget = json!({"type":"enabled","budget_tokens":2048});
+    let places = [
+        ("anthropic", MODEL, None, None, "5m"),
+        // These run on a server thread, or cannot answer with one token.
+        ("anthropic", MODEL, Some(false), None, "1h"),
+        ("anthropic", "claude-haiku-5-5", None, None, "1h"),
+        ("anthropic", MODEL, None, Some(budget), "1h"),
+        ("anthropic-coding-plan", MODEL, None, None, "1h"),
+    ];
+    for (provider, model, fallback, thinking, ttl) in places {
+        let mut session = Session::on(provider, ApiStyle::Messages, model);
+        let mut messages = vec![text_message(Role::System, "Rules."), user("one")];
+        for turn in 1..=3 {
+            messages.extend(step(turn, 1));
+            let mut call = session.call(turn, &messages);
+            call.request_mut().cache_key = Some("vis-ws-root".into());
+            let features = call.turn_features.get_or_insert_default();
+            features.extend(fallback.map(|on| ("refusal_fallback".into(), json!(on))));
+            let thinking = thinking.clone().map(|value| ("thinking".into(), value));
+            call.extra_body = thinking.map(|field| serde_json::Map::from_iter([field]));
+            let reply = session.post(call.clone());
+            suggest(&session, &call, &reply);
+            for body in std::mem::take(&mut *session.host.bodies.lock()) {
+                let marks = lifetimes(&body);
+                let place = format!("{provider} {model} turn {turn}: {marks:?}");
+                assert!(!marks.is_empty(), "{place}");
+                assert!(marks.iter().all(|mark| mark == ttl), "{place}");
+            }
+            session.end_turn();
+            messages.push(text_message(Role::Assistant, "answer"));
+            messages.push(user("next"));
+        }
+    }
+}
+
+#[test]
+fn a_compatible_server_gets_no_mark_of_the_conversation() {
+    let mut session = Session::on("zai", ApiStyle::Messages, "glm-5");
+    let mut call = session.call(1, &[text_message(Role::System, "Rules."), user("one")]);
+    call.request_mut().cache_key = Some("vis-ws-root".into());
+    session.post(call);
+    assert!(lifetimes(&session.host.bodies.lock()[0]).is_empty());
 }
 
 /// The request has the tools of the turn, so the model can answer with a call. Vis never runs it.

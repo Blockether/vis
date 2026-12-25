@@ -8,14 +8,52 @@ use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 use vis_codec::etag::sha256_hex;
 use vis_contract::foreign::{self, filled, maybe, object, rows};
+use vis_llm_providers::presets::refreshes_short_marks;
 
 pub(super) struct Binding {
     warmer: CacheWarmer,
     spawn: fn(BoxFuture<'static, ()>),
 }
 
+/// How Vis keeps the prefix of a session in the cache of Anthropic. The marks and the
+/// refresh come from this one place: with short marks and no refresh, a long tool costs the
+/// whole prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Upkeep {
+    /// Marks of one hour. A refresh helps only a turn that waits longer.
+    LongMarks,
+    /// Marks of 5 minutes, which cost less to write. A refresh keeps the prefix while the
+    /// turn runs.
+    Refresh,
+}
+
+impl Upkeep {
+    /// A suggestion has the fields of its turn, so both get the same answer.
+    pub(super) fn of(facts: &ProviderFacts) -> Self {
+        let marks: Marks = foreign::view(&facts.extra_body);
+        if refreshes_short_marks(&facts.provider)
+            && thread::Pool::is_bypassed(&facts.extra_body)
+            && !marks.thinking.has_budget()
+        {
+            Self::Refresh
+        } else {
+            Self::LongMarks
+        }
+    }
+
+    pub(super) fn ttl(self) -> CacheTtl {
+        match self {
+            Self::LongMarks => CacheTtl::OneHour,
+            Self::Refresh => CacheTtl::FiveMinutes,
+        }
+    }
+}
+
 pub(super) struct Source<'a> {
     pub def: &'a Definition,
+    pub account: Option<&'a str>,
+    /// When the request went out. The provider counts the lifetime of the prefix from there.
+    pub sent_at: i64,
     pub model: &'a Model,
     pub resolved: &'a Resolved,
     pub request: &'a CanonicalRequest,
@@ -27,6 +65,9 @@ pub(super) struct Source<'a> {
 }
 
 struct Replay {
+    upkeep: Upkeep,
+    /// The Vis id of the account that has the prefix. `None` is the primary account.
+    account: Option<String>,
     route: Route,
     wire: HttpRequest,
     style: ApiStyle,
@@ -52,15 +93,21 @@ impl ModelDriver {
         let Some((binding, generation)) = self.1.as_ref().zip(generation) else {
             return;
         };
+        let sent_at = source.sent_at;
         let Some((replay, ttl, savings)) = Replay::new(source) else {
             return;
         };
+        let from = match replay.upkeep {
+            Upkeep::LongMarks => self.0.clock.wall_ms(),
+            Upkeep::Refresh => sent_at,
+        };
+        let plan = Plan { ttl, savings, from };
         // The task must not keep the session warmer alive.
         let driver = Self(self.0.clone(), None);
         let replay = Arc::new(replay);
         if let Some(task) = binding.warmer.schedule(
             generation,
-            Plan { ttl, savings },
+            plan,
             self.0.clock.clone(),
             self.0.timer.clone(),
             move |at| {
@@ -74,8 +121,9 @@ impl ModelDriver {
 
     async fn replay_warm(&self, replay: &Replay, started_at: i64) -> Option<WarmCost> {
         let id = &replay.route.provider;
-        // A warm replay signs with the primary account; the scope check below drops others.
-        let key = &self.health_key(id, None);
+        // The scope check below drops an account that is not the one of the request.
+        let account = replay.account.as_deref();
+        let key = &self.health_key(id, account);
         let health = self.health(key);
         let def = self
             .0
@@ -85,18 +133,9 @@ impl ModelDriver {
             .iter()
             .find(|def| &def.id == id)?
             .clone();
-        let trial = match health.lock().claim(key, self.now(), true) {
-            Admission::Ready => false,
-            Admission::Trial => true,
-            _ => return None,
-        };
-        let _claim = Claim {
-            health,
-            keys: [key, key],
-            trials: [trial, false],
-        };
+        let _claim = replay.claim(health, key, self.now())?;
         let resolved = self
-            .resolve(id, None, None, replay.timeouts.headers)
+            .resolve(id, account, None, replay.timeouts.headers)
             .await
             .ok()?;
         let facts = def.facts(replay.style, &resolved);
@@ -132,9 +171,30 @@ impl ModelDriver {
 }
 
 impl Replay {
+    /// Take the account for one refresh, if it is free.
+    fn claim<'a>(&self, health: &'a Lock<Health>, key: &'a str, now: u64) -> Option<Claim<'a>> {
+        let mut state = health.lock();
+        // After a limit one request tries the account and the others wait for it. The next
+        // turn must not wait for a refresh.
+        if self.upkeep == Upkeep::Refresh && state.admission(key, now, true) != Admission::Ready {
+            return None;
+        }
+        let trial = match state.claim(key, now, true) {
+            Admission::Ready => false,
+            Admission::Trial => true,
+            _ => return None,
+        };
+        Some(Claim {
+            health,
+            keys: [key, key],
+            trials: [trial, false],
+        })
+    }
+
     fn new(source: Source<'_>) -> Option<(Self, CacheTtl, Savings)> {
         let Source {
             def,
+            account,
             model,
             resolved,
             request,
@@ -143,6 +203,7 @@ impl Replay {
             reply,
             style,
             timeouts,
+            ..
         } = source;
         if style == ApiStyle::Responses
             || facts.disable_explicit_cache
@@ -209,8 +270,14 @@ impl Replay {
         }
         wire.headers.retain(|name, _| !auth_header(name));
         let scope = scope(&def.facts(style, resolved), resolved);
+        let upkeep = Upkeep::of(facts);
         Some((
             Self {
+                upkeep,
+                // With long marks only the primary account gets a refresh.
+                account: account
+                    .filter(|_| upkeep == Upkeep::Refresh)
+                    .map(str::to_owned),
                 wire,
                 route: route.clone(),
                 style,

@@ -156,6 +156,12 @@ impl Pool {
         self.plan_body(session, wire, serde_json::from_slice(&wire.body).ok()?, now)
     }
 
+    /// Whether a request with these fields goes out in full, without a thread. Only such a
+    /// request can be sent again to refresh its prefix.
+    pub(super) fn is_bypassed(body: &Map<String, Value>) -> bool {
+        body.get("thread").is_some_and(Value::is_null) || body.contains_key("fallbacks")
+    }
+
     pub(super) fn plan_body(
         &self,
         session: &str,
@@ -163,8 +169,8 @@ impl Pool {
         mut body: Map<String, Value>,
         now: u64,
     ) -> Option<Plan> {
-        let flags = body.remove("thread");
-        let bypass = flags == Some(Value::Null) || body.contains_key("fallbacks");
+        let bypass = Self::is_bypassed(&body);
+        body.remove("thread");
         if bypass {
             self.states.lock().remove(session);
         }

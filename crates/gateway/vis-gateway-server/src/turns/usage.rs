@@ -195,6 +195,47 @@ mod tests {
         }
     }
 
+    /// The API key of Anthropic gets marks of 5 minutes or of one hour.
+    #[test]
+    fn cache_expiry_uses_the_marks_that_the_call_wrote() {
+        let mut call = request();
+        call.request_mut()
+            .messages
+            .push(text_message(Role::User, "First"));
+        let route = Route {
+            provider: "anthropic".into(),
+            model: "m".into(),
+        };
+        let written = Usage {
+            input: 24,
+            cache_write: 20,
+            ..Default::default()
+        };
+        let short = Usage {
+            cache_write_5m: 20,
+            ..written
+        };
+        let long = Usage {
+            cache_write_1h: 20,
+            ..written
+        };
+        let minute = 60_000;
+        for (usage, pause, label) in [
+            (&short, 4, "append-only"),
+            (&short, 6, "expired"),
+            (&long, 6, "append-only"),
+            (&long, 61, "expired"),
+        ] {
+            let mut samples = Samples::default();
+            observe_cache(&mut samples, &call, &route, usage, 0);
+            assert_eq!(
+                observe_cache(&mut samples, &call, &route, usage, pause * minute),
+                (24, label),
+                "{pause} minutes"
+            );
+        }
+    }
+
     #[test]
     fn uses_actual_prefix_and_rotates_when_the_cache_key_changes() {
         let mut call = request();

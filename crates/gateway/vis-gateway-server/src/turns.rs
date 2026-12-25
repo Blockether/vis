@@ -2605,7 +2605,7 @@ impl TurnPolicy {
         reusable: i64,
         now: u64,
     ) {
-        use vis_engine::cache::{Loss, Prefix};
+        use vis_engine::cache::{Loss, Prefix, outlived_short_marks};
         let Some(Prefix { prior, last }) = &request.cache else {
             return;
         };
@@ -2616,10 +2616,14 @@ impl TurnPolicy {
         if is_half(usage.input) {
             return;
         }
-        let loss = sent.loss(route, now, &request.request.messages);
+        let mut loss = sent.loss(route, now, &request.request.messages);
         // A long new message is not a loss.
         if loss == Loss::Provider && is_half(u64::try_from(reusable).unwrap_or_default()) {
             return;
+        }
+        let age = now.saturating_sub(sent.at_ms);
+        if loss == Loss::Provider && outlived_short_marks(usage, age) {
+            loss = Loss::Expired;
         }
         let (read, input) = (usage.cache_read, usage.input);
         glog!(session = self.sid; "Step {}: {read} of {input} input tokens came from the prompt cache: {loss}", request.iteration);

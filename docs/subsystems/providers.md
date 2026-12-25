@@ -21,9 +21,19 @@ Each request starts with the messages of the last accepted request, as they were
 | Answer, tool, image, recording, stop, error, restart of the gateway | Only the new messages. |
 | Fold or summary | All after its place. |
 | More than 96 images or 8 MB of them | All after the first image. The older half leaves at once. |
-| Other model, a pause over one hour, voice on or off | All. |
+| Other model, a pause longer than the prefix lives, voice on or off | All. |
 
 A request can carry four cache marks. The end of the messages that the provider already read gets one, because the provider looks only 20 blocks back from a mark. The shared rules and the newest messages get the others.
+
+`Upkeep` in `vis-llm/src/driver/warm.rs` decides how long the marks of Anthropic live and if a refresh keeps them:
+
+| Account | Marks | Prefix lives |
+| --- | --- | --- |
+| `anthropic`, full request | 5 minutes. A write costs 1.25 times the input. | 5 minutes after the last request, and through a turn that waits up to one hour. |
+| `anthropic`, server thread or budget thinking | One hour. A write costs 2 times the input. | One hour. A refresh cannot run here. |
+| `anthropic-coding-plan` | One hour | One hour. Nobody knows how a plan counts a refresh. `refreshes_short_marks` can add the plan. |
+
+Vis sends the same messages again for one hour in each case (`cache::ttl_ms`), so a pause moves no fold.
 
 When less than half of a request comes from the cache, the gateway log gives the reason: `input tokens came from the prompt cache`.
 
@@ -35,8 +45,8 @@ On an active turn, the host warms explicit-breakpoint routes that report cache r
 
 | Timing | Rule |
 | --- | --- |
-| Due | 90% of TTL and at least 10 seconds before expiry. |
-| Stop | Late timer, expected savings below USD 0.05, endpoint or account change, real request, new turn, cancel or session release. |
+| Due | 90% of TTL and at least 10 seconds before expiry. The time counts from the reply; for `anthropic` with 5-minute marks from the start of the request. |
+| Stop | Late timer, provider error, expected savings below USD 0.05, endpoint or account change, real request, new turn, cancel or session release. |
 | Window | 60 minutes from the last real reply, only while the turn runs. No setting. |
 
 The next saved iteration records the warm. It adds cost to the turn alone, leaves model iteration tokens unchanged, emits no turn events, and appears as an ATIF `is_cache_warm` step.

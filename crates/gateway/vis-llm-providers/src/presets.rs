@@ -742,6 +742,13 @@ pub fn prompt_cache_ttl(provider: &str) -> Option<CacheTtl> {
     }
 }
 
+/// Whether Vis gives the prefix of a session 5-minute marks here and refreshes them. That
+/// needs the list price: nobody knows how a plan counts a refresh. To let the plan follow,
+/// add `anthropic-coding-plan`.
+pub fn refreshes_short_marks(provider: &str) -> bool {
+    provider == "anthropic"
+}
+
 impl Preset {
     pub fn model_style(
         self,
