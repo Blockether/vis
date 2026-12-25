@@ -54,9 +54,9 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   const chooser = screen.getByRole('button', { name: 'Choose variant' });
   // User report: the arrows moved with the length of the name, so quick clicks missed them.
   expect([...chooser.querySelectorAll('[data-reserve]')].map(node => node.getAttribute('data-reserve')))
-    .toEqual(['Compact', 'Full', '2 / 2']);
+    .toEqual(['Compact', 'Full']);
   expect(chooser).toHaveTextContent(/^Full\s*2 \/ 2$/);
-  expect(chooser).toHaveClass('type-control-detail', 'gap-(--layout-sm)');
+  expect(chooser).toHaveClass('type-control-detail');
   expect(chooser).not.toHaveClass('type-media-caption');
   // On a phone a long name gets shorter instead of pushing the arrows under the other icons.
   expect(chooser).toHaveClass('min-w-0', 'shrink');
@@ -114,6 +114,24 @@ it('counts every quick click before the frame answers', () => {
   view.rerender(bar(1));
   fireEvent.click(next);
   expect(edit).toHaveBeenLastCalledWith({variant: 2});
+});
+
+// User report: the arrows looked smaller than the other icons, and full screen had another bar.
+it('draws the bar at one icon size and leaves full screen from the place that opened it', () => {
+  const close = vi.fn();
+  const bar = {view: {variants: ['A', 'B'], active: 0, groups: []}, edit: vi.fn(), prepare: vi.fn(),
+    picking: false, picks: [], togglePicking: vi.fn()};
+  const {container, rerender} = render(<VisualizationControls {...bar} expand={vi.fn()} />);
+  const glyphs = () => [...container.querySelectorAll('button svg')];
+  const count = glyphs().length;
+  // A tighter view box draws the small Lucide chevron as large as its neighbours.
+  const width = (name: string) => Number(screen.getByRole('button', {name}).querySelector('svg')!.getAttribute('viewBox')!.split(' ')[2]);
+  expect(width('Next variant')).toBe(width('Previous variant'));
+  expect(12 / width('Next variant')).toBeCloseTo(18 / width('Expand visualization'), 1);
+  rerender(<VisualizationControls {...bar} collapse={close} />);
+  expect(glyphs()).toHaveLength(count);
+  fireEvent.click(screen.getByRole('button', {name: 'Exit full screen'}));
+  expect(close).toHaveBeenCalledOnce();
 });
 
 // User report: the preview changed its height with each variant.
@@ -286,11 +304,12 @@ it.each([false, true])('fills a 2x sandbox without doubling the space reserved f
   expect(frame.style.width).toBe('');
   send(probe!.contentWindow, {previewWidth: 150});
   expect(frame).toHaveAttribute('data-scaled-visualization');
-  expect(frame.parentElement).not.toHaveClass('my-auto');
   expect(frame.style.width).toBe('200%');
   expect(frame.style.height).toBe('200%');
   expect(frame.style.clipPath).toBe('inset(0px 50% 50% 0px)');
   expect(frame.parentElement!.style.height).toBe('408px');
+  // User report: full screen placed the preview elsewhere than the chat does.
+  expect(frame.parentElement).not.toHaveClass('my-auto');
   const post = vi.spyOn(frame.contentWindow!, 'postMessage');
   vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(15, 55, 690, 816));
   frame.dispatchEvent(new MouseEvent('click', {clientX: 266, clientY: 224, bubbles: true}));

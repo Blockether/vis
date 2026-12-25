@@ -101,6 +101,7 @@ import {
   ChartNoAxesColumn,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
   ChevronsDownUp,
@@ -535,15 +536,33 @@ export function RedoIcon({ className }: { className?: string }) {
 
 // Match the pen's 20-unit ink span and 2-unit stroke in a 24-unit view box.
 // The pointer, T and sliders have different built-in margins in Lucide.
-function EditorGlyph({ icon: Icon, span, center = 12, className }: {
+function EditorGlyph({ icon: Icon, span, center = 12, middle = center, className }: {
   icon: LucideIcon;
   span: number;
   center?: number;
+  /** The vertical center, when it differs from the horizontal one. */
+  middle?: number;
   className?: string;
 }) {
   const size = span * 24 / 20;
-  const start = center - size / 2;
-  return <Icon aria-hidden="true" className={className} viewBox={`${start} ${start} ${size} ${size}`} strokeWidth={span / 10} />;
+  return <Icon aria-hidden="true" className={className} viewBox={`${center - size / 2} ${middle - size / 2} ${size} ${size}`} strokeWidth={span / 10} />;
+}
+
+const PREVIEW_GLYPHS = {
+  comment: { icon: MessageSquarePlus, span: 22, middle: 12.5 },
+  select: { icon: SquareDashedMousePointer, span: 21, center: 12.5 },
+  previous: { icon: ChevronLeft, span: 13.3 },
+  next: { icon: ChevronRight, span: 13.3 },
+  choose: { icon: ChevronDown, span: 13.3 },
+  reset: { icon: Undo2, span: 19.5, center: 11.75, middle: 11.5 },
+  settings: { icon: SlidersHorizontal, span: 20 },
+  expand: { icon: Maximize2, span: 20 },
+  collapse: { icon: Minimize2, span: 20 },
+};
+
+/** The marks of the bar under a visualization. Their ink has one size, the arrows too. */
+export function PreviewBarIcon({ name }: { name: keyof typeof PREVIEW_GLYPHS }) {
+  return <EditorGlyph {...PREVIEW_GLYPHS[name]} className="size-(--vis-icon-action) shrink-0" />;
 }
 
 export function EditorAdjustmentsIcon({ className }: { className?: string }) {

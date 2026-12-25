@@ -50,11 +50,7 @@ export function VisualizationPreview({ url, failed, open, source, retry }: {
   );
 }
 
-// Chrome also offsets emulated taps by the frame's distance from the top.
-function frameLayout(fill: boolean, scaled: boolean) {
-  if (!fill) return 'max-h-[75dvh]';
-  return scaled ? 'shrink-0' : 'my-auto shrink-0';
-}
+const frameLayout = (fill: boolean) => fill ? 'shrink-0' : 'max-h-[75dvh]';
 
 export function Visualization({ name, url, source = name, fill = false, expand, onClose }: {
   name: string;
@@ -160,10 +156,10 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
 
   if (page === '') return <p role="alert">Could not load preview.</p>;
   return page ? (
-    <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden pb-(--layout-safe-bottom)' : 'contents'}>
+    <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden bg-ink pb-(--layout-safe-bottom)' : 'contents'}>
       <div className={fill ? 'flex min-h-0 w-full flex-1 flex-col overflow-auto overscroll-contain' : 'contents'}>
         <div
-          className={`relative w-full overflow-clip ${frameLayout(fill, !!viewport)}`}
+          className={`relative w-full overflow-clip ${frameLayout(fill)}`}
           style={{ height }}
         >
           <iframe
@@ -188,7 +184,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
             setEditor(undefined);
           }} />
       )}
-      <VisualizationControls view={controls ?? emptyView} expand={expand}
+      <VisualizationControls view={controls ?? emptyView} expand={expand} collapse={onClose}
         picking={picking} picks={picks} togglePicking={() => setPicking(!picking)}
         edit={edits.edit}
         prepare={prepare && controls ? () => {

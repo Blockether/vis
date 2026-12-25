@@ -1,8 +1,8 @@
 import type { VisualPick } from '../lib/visualization-selection';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '../lib/visualization-settings';
 import { SettingsItemList } from '../screens/settings/SettingsSection';
-import { ChevronIcon, FullScreenIcon, SelectIcon, UndoIcon, MessageIcon, ViewOptionsIcon } from './icons';
+import { PreviewBarIcon } from './icons';
 import { Button } from './ui/button';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { ColorPicker } from './ui/color-picker';
@@ -47,15 +47,15 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
   }
 }
 
-/** Text as wide as its longest option, so the controls beside it stay in place. */
-function SteadyText({ options, className, children }: { options: string[]; className: string; children: ReactNode }) {
+/** One row of the picker. A reserve row only holds the width of its name. */
+function VariantLabel({ name, count, isReserve = false }: { name: string; count: string; isReserve?: boolean }) {
+  const text = isReserve ? 'truncate before:content-[attr(data-reserve)]' : 'truncate';
   return (
-    <span className={`grid grid-cols-[minmax(0,auto)] text-left ${className}`}>
-      {options.map((option, index) => (
-        <span key={index} aria-hidden="true" data-reserve={option}
-          className="invisible col-start-1 row-start-1 h-0 truncate before:content-[attr(data-reserve)]" />
-      ))}
-      {children}
+    <span aria-hidden={isReserve || undefined}
+      className={`col-start-1 row-start-1 flex min-w-0 items-center justify-center gap-(--layout-sm) ${isReserve ? 'invisible h-0 overflow-hidden' : ''}`}>
+      <span className={text} data-reserve={isReserve ? name : undefined} aria-live={isReserve ? undefined : 'polite'}>{!isReserve && name}</span>
+      <span className={`shrink-0 figures-table text-muted ${isReserve ? 'before:content-[attr(data-count)]' : ''}`} data-count={count}>{!isReserve && count}</span>
+      <span className="flex shrink-0 text-muted"><PreviewBarIcon name="choose" /></span>
     </span>
   );
 }
@@ -78,11 +78,11 @@ function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionP
         <>
           <Button variant="ghost" size="icon"
             aria-label="Add to prompt" title="Add to prompt" onClick={prepare} disabled={picking && !picks.length}>
-            <MessageIcon className="size-(--vis-icon-action)" />
+            <PreviewBarIcon name="comment" />
           </Button>
           <Button variant="ghost" size="icon" className="aria-pressed:text-accent-ink"
             aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
-            <SelectIcon className="size-(--vis-icon-action)" />
+            <PreviewBarIcon name="select" />
           </Button>
           {picks.length > 0 && (
             <span aria-live="polite" title={picks.map(pick => pick.label).join(', ')}
@@ -111,25 +111,23 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
   return (
     <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center icon-row">
       <Button variant="ghost" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
-        <ChevronIcon back className="size-(--vis-icon-action)" />
+        <PreviewBarIcon name="previous" />
       </Button>
       <DropdownMenu
         label="Choose variant"
-        className="min-w-0 shrink gap-(--layout-sm) border-0 bg-transparent p-0 emphasis-regular type-control-detail rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
-        icon={<>
-          <SteadyText options={view.variants} className="min-w-0">
-            <span className="col-start-1 row-start-1 truncate" aria-live="polite">{view.variants[view.active]}</span>
-          </SteadyText>
-          <SteadyText options={[`${count} / ${count}`]} className="shrink-0 figures-table text-muted">
-            <span className="col-start-1 row-start-1 text-right">{view.active + 1} / {count}</span>
-          </SteadyText>
-          <ChevronIcon open className="size-(--vis-icon-mark) shrink-0" />
-        </>}
+        className="min-w-0 shrink border-0 bg-transparent p-0 emphasis-regular type-control-detail rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
+        icon={
+          // Each name takes part in the width. The arrows stay put and the shown row is centered between them.
+          <span className="grid min-w-0 grid-cols-[minmax(0,auto)]">
+            {[...new Set(view.variants)].map(name => <VariantLabel key={name} name={name} count={`${count} / ${count}`} isReserve />)}
+            <VariantLabel name={view.variants[view.active]} count={`${view.active + 1} / ${count}`} />
+          </span>
+        }
         items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
         onSelect={id => choose(Number(id))}
       />
       <Button variant="ghost" size="icon" aria-label="Next variant" onClick={() => move(1)}>
-        <ChevronIcon className="size-(--vis-icon-action)" />
+        <PreviewBarIcon name="next" />
       </Button>
     </nav>
   );
@@ -138,15 +136,16 @@ function VariantPicker({ view, edit }: { view: VisualControls; edit: (edit: Visu
 function ResetButton({ reset }: { reset: () => void }) {
   return (
     <Button variant="ghost" size="icon" aria-label="Reset" title="Reset" onClick={reset}>
-      <UndoIcon className="size-(--vis-icon-action)" />
+      <PreviewBarIcon name="reset" />
     </Button>
   );
 }
 
-function ViewActions({ view, edit, expand, open, toggle }: {
+function ViewActions({ view, edit, expand, collapse, open, toggle }: {
   view: VisualControls;
   edit: (edit: VisualEdit) => void;
   expand?: () => void;
+  collapse?: () => void;
   open: boolean;
   toggle: () => void;
 }) {
@@ -160,34 +159,39 @@ function ViewActions({ view, edit, expand, open, toggle }: {
       {view.groups.length > 0 && (
         <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
           onClick={toggle} aria-label="Design settings" aria-expanded={open} title="Design settings">
-          <ViewOptionsIcon className="size-(--vis-icon-action)" />
+          <PreviewBarIcon name="settings" />
         </Button>
       )}
       {expand && (
-        <Button variant="ghost" size="icon"
-          aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
-          <FullScreenIcon className="size-(--vis-icon-action)" />
+        <Button variant="ghost" size="icon" aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
+          <PreviewBarIcon name="expand" />
+        </Button>
+      )}
+      {collapse && (
+        <Button variant="ghost" size="icon" aria-label="Exit full screen" title="Exit full screen" onClick={collapse}>
+          <PreviewBarIcon name="collapse" />
         </Button>
       )}
     </div>
   );
 }
 
-export function VisualizationControls({ view, edit, prepare, expand, picking, picks, togglePicking }: SelectionProps & {
+export function VisualizationControls({ view, edit, prepare, expand, collapse, picking, picks, togglePicking }: SelectionProps & {
   view: VisualControls;
   edit: (edit: VisualEdit) => void;
   expand?: () => void;
+  collapse?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const count = view.variants.length;
   const single = view.groups.length === 1 ? view.groups[0] : undefined;
-  if (!view.groups.length && count < 2 && !prepare && !expand) return null;
+  if (!view.groups.length && count < 2 && !prepare && !expand && !collapse) return null;
   return (
     <div role="group" aria-label="Visualization controls" className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
       <div className="grid min-h-8 px-(--layout-sm) grid-cols-[1fr_minmax(0,auto)_1fr] gap-x-(--layout-icon-gap) items-center">
         <SelectionActions prepare={prepare} picking={picking} picks={picks} togglePicking={togglePicking} />
         {count > 1 && <VariantPicker view={view} edit={edit} />}
-        <ViewActions view={view} edit={edit} expand={expand} open={open} toggle={() => setOpen(!open)} />
+        <ViewActions view={view} edit={edit} expand={expand} collapse={collapse} open={open} toggle={() => setOpen(!open)} />
       </div>
       {open && view.groups.map(group => (
         <SettingsItemList key={group.id} className="border-t border-edge">
