@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer};
 use vis_extension::{CallContext, Error};
 use vis_lang::{Diagnostic, Level, LintResult};
 
-use crate::{errors, or_default, ruff, shell};
+use crate::{errors, mypy_cache::MypyCache, or_default, ruff, shell};
 
 pub(crate) const SOURCE_SKIPPED: &str = "ruff; type check skipped: source has no project file";
 const MISSING: &str = "ruff; type check skipped: no usable project pyright, mypy, or ty";
@@ -144,14 +144,25 @@ impl Checker {
             .map(|p| p.to_string_lossy().into_owned())
     }
 
-    fn argv(self, executable: String, files: &[PathBuf], root: &Path) -> Vec<String> {
+    fn argv(
+        self,
+        executable: String,
+        files: &[PathBuf],
+        root: &Path,
+        cache: Option<&Path>,
+    ) -> Vec<String> {
         let mut argv = vec![executable];
-        let flags: &[&str] = match self {
-            Self::Pyright => &["--outputjson"],
-            Self::Mypy => &["--output=json", "--no-incremental"],
-            Self::Ty => &["check", "--output-format", "concise", "--color", "never"],
+        let flags: &[&str] = match (self, cache) {
+            (Self::Pyright, _) => &["--outputjson"],
+            (Self::Mypy, None) => &["--output=json", "--no-incremental"],
+            // One database file: its entries keep their times in a copy.
+            (Self::Mypy, Some(_)) => &["--output=json", "--sqlite-cache", "--cache-dir"],
+            (Self::Ty, _) => &["check", "--output-format", "concise", "--color", "never"],
         };
         argv.extend(flags.iter().map(|flag| (*flag).to_owned()));
+        if let (Self::Mypy, Some(cache)) = (self, cache) {
+            argv.push(cache.to_string_lossy().into_owned());
+        }
         if self == Self::Pyright && files.len() >= THREADS_FROM {
             argv.extend(THREADS.map(str::to_owned));
         }
@@ -265,17 +276,35 @@ pub(crate) async fn run(
     let Some((checker, program)) = select(cx, root).await? else {
         return Ok(None);
     };
-    let argv = checker.argv(program, files, root);
+    let cache = if checker == Checker::Mypy {
+        take_cache(cx, root).await
+    } else {
+        None
+    };
+    let argv = checker.argv(
+        program.clone(),
+        files,
+        root,
+        cache.as_ref().map(MypyCache::path),
+    );
     let mut run = start(cx, root, argv.clone()).await?;
     if run.exit_code == PYRIGHT_BAD_OPTION && argv.iter().any(|arg| arg == THREADS[0]) {
         // Older releases have no threads.
         let argv = argv.into_iter().filter(|arg| !THREADS.contains(&&**arg));
         run = start(cx, root, argv.collect()).await?;
     }
-    let found = checker.parse(&run.out, root);
-    let Some(found) =
-        found.filter(|found| run.exit_code == 0 || (run.exit_code == 1 && !found.is_empty()))
-    else {
+    let mut found = checker.parse(&run.out, root);
+    if let Some(cache) = &cache {
+        if is_result(&run, found.as_deref()) {
+            cache.keep(root, files);
+        } else if crashed(&run) {
+            // A broken cache, or an interpreter without SQLite, must not fail the check.
+            cache.forget();
+            run = start(cx, root, checker.argv(program, files, root, None)).await?;
+            found = checker.parse(&run.out, root);
+        }
+    }
+    let Some(found) = found.filter(|found| is_result(&run, Some(found))) else {
         return Err(errors::failed(format!(
             "{} type check failed: {}",
             checker.name(),
@@ -287,6 +316,24 @@ pub(crate) async fn run(
         command: run.command,
         found,
     }))
+}
+
+/// Whether the checker ran to its end. Exit code 1 without a finding is a crash.
+fn is_result(run: &vis_lang::ToolRun, found: Option<&[Diagnostic]>) -> bool {
+    found.is_some_and(|found| run.exit_code == 0 || (run.exit_code == 1 && !found.is_empty()))
+}
+
+/// Whether mypy itself broke. It explains a wrong option or a syntax error without a traceback.
+fn crashed(run: &vis_lang::ToolRun) -> bool {
+    ["INTERNAL ERROR", "Traceback (most recent call last)"]
+        .iter()
+        .any(|sign| run.err.contains(sign))
+}
+
+/// Without a cache folder the check is slower, not wrong.
+async fn take_cache(cx: &CallContext, root: &Path) -> Option<MypyCache> {
+    let (state, scratch) = (cx.state_dir().await.ok()?, cx.temp_dir().await.ok()?);
+    MypyCache::take(&state, &scratch, root).ok()
 }
 
 async fn start(
@@ -343,12 +390,24 @@ mod tests {
     fn pyright_gets_threads_only_for_many_files() {
         let files = vec![PathBuf::from("a.py"); THREADS_FROM];
         let threads = |checker: Checker, files: &[PathBuf]| {
-            let argv = checker.argv("checker".into(), files, Path::new("/none"));
+            let argv = checker.argv("checker".into(), files, Path::new("/none"), None);
             argv.windows(2).any(|pair| pair == THREADS)
         };
         assert!(threads(Checker::Pyright, &files));
         assert!(!threads(Checker::Pyright, &files[1..]));
         assert!(!threads(Checker::Mypy, &files) && !threads(Checker::Ty, &files));
+    }
+
+    #[test]
+    fn mypy_reads_the_cache_of_earlier_checks() {
+        let argv = |cache| {
+            let files = [PathBuf::from("a.py")];
+            Checker::Mypy.argv("mypy".into(), &files, Path::new("/none"), cache)
+        };
+        let cached = argv(Some(Path::new("/scratch/mypy-1")));
+        assert!(!cached.iter().any(|arg| arg == "--no-incremental"));
+        assert!(cached.ends_with(&["--cache-dir", "/scratch/mypy-1", "a.py"].map(str::to_owned)));
+        assert!(argv(None).iter().any(|arg| arg == "--no-incremental"));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod environment;
 pub mod errors;
 pub mod interpreter;
 pub mod junit;
+mod mypy_cache;
 pub mod policy;
 pub mod project;
 pub mod provision;
