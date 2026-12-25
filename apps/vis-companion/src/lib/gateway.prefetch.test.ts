@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import type { Session } from './wire.generated';
 import './gateway';
 import { sessionRow } from '../test-wire';
@@ -55,16 +56,14 @@ describe('preparing NEW sessions before opening', () => {
     async (surface) => {
       let release!: (response: Response) => void;
       const body = new Promise<Response>((resolve) => { release = resolve; });
-      const reads: string[] = [];
-      vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-        const path = new URL(String(input)).pathname;
-        reads.push(path);
-        return path.endsWith('/transcript') ? body : new Response(JSON.stringify({
+      const gateway = mockGateway({
+        transcript: () => body,
+        listSessions: {
           sessions: surface === 'space' ? [] : [row],
           space_sessions: surface === 'space' ? [row] : [],
           total: 1,
-        }));
-      }));
+        },
+      });
       const { GatewayClient } = await import('./gateway');
       const client = new GatewayClient(conn);
       let published = false;
@@ -78,7 +77,7 @@ describe('preparing NEW sessions before opening', () => {
         return result;
       });
 
-      await vi.waitFor(() => expect(reads).toContain('/v1/sessions/news-session/transcript'));
+      await vi.waitFor(() => expect(gateway.to('transcript')[0]?.params).toEqual({ sid: row.id }));
       await vi.waitFor(() => expect(published).toBe(true));
       expect(client.cachedTranscript(row.id)).toBeNull();
       release(page());
@@ -86,7 +85,7 @@ describe('preparing NEW sessions before opening', () => {
       await vi.waitFor(() => expect(client.cachedTranscript(row.id)).toEqual(turns));
       await expect(client.transcriptIfMoved(row.id, row)).resolves.toBeNull();
       await read();
-      expect(reads.filter((path) => path.endsWith('/transcript'))).toHaveLength(1);
+      expect(gateway.to('transcript')).toHaveLength(1);
     },
   );
 

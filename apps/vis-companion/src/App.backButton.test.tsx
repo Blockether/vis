@@ -107,8 +107,7 @@ describe("the phone's back button", () => {
         {
           sessions: [lead],
           routes: {
-            '/v1/sessions/lead': { ...lead, queued_turns: [] },
-            '/v1/sessions/child': { ...child, queued_turns: [] },
+            session: ({ params }) => ({ ...(params.sid === 'lead' ? lead : child), queued_turns: [] }),
           },
         },
       ],
@@ -144,8 +143,7 @@ describe("the phone's back button", () => {
         {
           sessions: [lead],
           routes: {
-            '/v1/sessions/lead': { ...lead, queued_turns: [] },
-            '/v1/sessions/child': { ...child, queued_turns: [] },
+            session: ({ params }) => ({ ...(params.sid === 'lead' ? lead : child), queued_turns: [] }),
           },
         },
       ],
@@ -187,13 +185,12 @@ describe("the phone's back button", () => {
         {
           sessions: [lead],
           routes: {
-            '/v1/sessions/lead': {
+            session: ({ params }) => params.sid === 'child' ? { ...child, queued_turns: [] } : {
               ...lead, queued_turns: [], transcript: {
                 turns: [{ turn_id: 'turn-1', request: 'Go', status: 'done', content: [{ id: 'answer', type: 'prose', markdown: 'Done.' }], steps: [], revisions: [], agents: [agent] }],
                 offset: 0, total: 1, has_more: false,
               },
             },
-            '/v1/sessions/child': { ...child, queued_turns: [] },
           },
         },
       ],

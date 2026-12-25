@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../lib/wire.generated';
+import { gatewayCall, type GatewayCall } from '../test-gateway';
 import { listSession, renderSessionsScreen, searchAnswer } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -60,17 +61,15 @@ const machines = (found: Session[]) => [
   {
     label: 'alpha',
     sessions: [first],
-    routes: { '/v1/sessions/actions/search': { sessions: found, total: found.length } },
+    routes: { searchSessions: { sessions: found, total: found.length } },
   },
 ];
 
 /** One query parameter of every search request, in the order they were sent. */
-const searchParams = (requests: { path: string }[], name: string) =>
-  requests
-    .filter((request) => request.path.startsWith('/v1/sessions/actions/search'))
-    .map((request) => new URLSearchParams(request.path.split('?')[1]).get(name));
+const searchParams = (requests: GatewayCall[], name: string) =>
+  requests.filter(({ route }) => route === 'searchSessions').map(({ query }) => query[name] ?? null);
 
-const searches = (requests: { path: string }[]) => searchParams(requests, 'q');
+const searches = (requests: GatewayCall[]) => searchParams(requests, 'q');
 
 // Search is one ranked FTS query on the active machine and the gateway spends real
 // time in SQLite before it answers, so the ONE thing this screen owes the network is
@@ -118,12 +117,12 @@ describe('search asks the active gateway once per pause', () => {
 
     await search(view, 'first');
     expect(searches(view.requests)).toEqual(['first']);
-    const superseded = view.requests.find((request) => request.path.includes('/actions/search?q=first'))!;
+    const superseded = view.requests.find(({ route, query }) => route === 'searchSessions' && query.q === 'first')!;
     await search(view, 'second');
     expect(searches(view.requests)).toEqual(['first', 'second']);
     // A response that outran its own cancellation must not be written on top of the
     // query the user is now looking at.
-    expect(superseded.signal?.aborted).toBe(true);
+    expect(superseded.init?.signal?.aborted).toBe(true);
   });
 
   it('says a machine has no hit, never "No sessions yet"', async () => {
@@ -156,7 +155,7 @@ describe('search asks the active gateway once per pause', () => {
     const response = new Promise<void>((resolve) => { release = resolve; });
     globalThis.fetch = async (input, init) => {
       const answer = await fetch(input, init);
-      if (String(input).includes('/actions/search?q=needle')) await response;
+      if (gatewayCall(input, init).query.q === 'needle') await response;
       return answer;
     };
     await search(view, 'needle');
@@ -289,7 +288,7 @@ describe('typing does not redraw the list under the thumb', () => {
         listSession({ id: 'a1', title: 'First' }),
         listSession({ id: 'a2', title: 'Later' }),
       ],
-      routes: { '/v1/sessions/actions/search': { sessions: [matched] } },
+      routes: { searchSessions: { sessions: [matched] } },
     },
   ];
 
@@ -376,7 +375,7 @@ describe('search results are ordered by freshness', () => {
       label: 'alpha',
       sessions: [ancient, today],
       routes: {
-        '/v1/sessions/actions/search': {
+        searchSessions: {
           // The gateway's own order: today's session first, matched in a REPLY
           // (band 2); the ancient one second, matched in its very TITLE (band 0).
           sessions: [
@@ -410,7 +409,7 @@ describe('search lists each session as one flat row', () => {
       label: 'alpha',
       sessions: [a1, a2],
       routes: {
-        '/v1/sessions/actions/search': {
+        searchSessions: {
           sessions: [
             {
               ...a1,
@@ -483,7 +482,7 @@ describe('the search dialog opens on the recent sessions', () => {
     {
       label: 'alpha',
       sessions: [older, newer],
-      routes: { '/v1/sessions/actions/search': { query: '', sessions, total: sessions.length } },
+      routes: { searchSessions: { query: '', sessions, total: sessions.length } },
     },
   ];
   const current = () =>
@@ -600,7 +599,7 @@ describe('the search starts on the session the reader is in', () => {
     {
       label: 'desk',
       sessions: [fresh, inUse],
-      routes: { '/v1/sessions/actions/search': { sessions, total: sessions.length } },
+      routes: { searchSessions: { sessions, total: sessions.length } },
     },
   ];
   const row = (sid: string) =>
@@ -674,10 +673,8 @@ describe('search results page as they scroll', () => {
     const fetch = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       const answer = await fetch(input, init);
-      const url = new URL(String(input));
-      if (url.pathname !== '/v1/sessions/actions/search') return answer;
-      url.searchParams.set('limit', '2');
-      return Response.json(searchAnswer(rows, url));
+      const { route, query } = gatewayCall(input, init);
+      return route === 'searchSessions' ? Response.json(searchAnswer(rows, { ...query, limit: '2' })) : answer;
     };
   }
   const jsdomObserver = globalThis.IntersectionObserver;
@@ -722,7 +719,7 @@ describe('search results page as they scroll', () => {
     expect(searchParams(view.requests, 'after').filter(Boolean)).toEqual(['2']);
     // The last page leaves nothing more to ask for.
     await reachEnd();
-    expect(view.requests.filter((request) => request.path.includes('after=')).length).toBe(1);
+    expect(view.requests.filter(({ query }) => 'after' in query).length).toBe(1);
   });
 
   it('loads the next page when the end mark appears after the reader reaches it', async () => {
@@ -734,7 +731,8 @@ describe('search results page as they scroll', () => {
     let release: (() => void) | undefined;
     globalThis.fetch = async (input, init) => {
       const answer = await fetch(input, init);
-      if (String(input).includes('/actions/search') && !String(input).includes('after=')) {
+      const { route, query } = gatewayCall(input, init);
+      if (route === 'searchSessions' && !('after' in query)) {
         return new Promise<Response>((resolve) => { release = () => resolve(answer); });
       }
       return answer;
@@ -763,7 +761,7 @@ describe('search results page as they scroll', () => {
     const fetch = globalThis.fetch;
     let refusals = 1;
     globalThis.fetch = async (input, init) => {
-      if (String(input).includes('after=') && refusals-- > 0) throw new TypeError('Failed to fetch');
+      if ('after' in gatewayCall(input, init).query && refusals-- > 0) throw new TypeError('Failed to fetch');
       return fetch(input, init);
     };
     await reachEnd();
@@ -782,8 +780,8 @@ it('moves across transcript and session results in one keyboard order', async ()
   const onOpen = vi.fn();
   const view = renderSessionsScreen({ machines: [{
     label: 'one', routes: {
-      '/v1/sessions/actions/search': { sessions: [{ ...first, title: 'First needle' }], total: 1 },
-      '/v1/sessions/current/transcript/search': {
+      searchSessions: { sessions: [{ ...first, title: 'First needle' }], total: 1 },
+      transcriptSearch: {
         hits: [{ turn_id: 't1', turn_position: 1, side: 'request', occurrence: 0, snippet: 'my needle', offsets: [] }],
         total: 1, next_offset: null,
       },

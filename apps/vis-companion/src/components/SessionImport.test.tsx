@@ -3,6 +3,7 @@ import { SessionImport } from './SessionImport';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway, reply } from '../test-gateway';
 
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import type { Session } from '../lib/wire.generated';
@@ -51,8 +52,7 @@ describe('the session import of a screen', () => {
   it('can pick and import an ATIF file', async () => {
     const atif = new File(['{"schema_version":"ATIF-v1.8","steps":[]}'], 'shop.json', { type: 'application/json' });
     const made = { id: 'new-1', title: 'Shop work' } as Session;
-    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json(made, { status: 201 }));
-    vi.stubGlobal('fetch', fetch);
+    const gateway = mockGateway({ importSession: reply(201, made) });
     const client = new GatewayClient({ url: 'http://localhost:7331' });
     const onImported = vi.fn();
     render(<Screen client={client} onImported={onImported} />);
@@ -60,12 +60,10 @@ describe('the session import of a screen', () => {
     await userEvent.upload(screen.getByLabelText(/file to import/i), atif);
 
     await waitFor(() => expect(onImported).toHaveBeenCalledExactlyOnceWith(made));
-    expect(fetch).toHaveBeenCalledOnce();
-    const [url, init] = fetch.mock.calls[0]!;
-    expect(new URL(url).pathname).toBe('/v1/sessions/actions/import');
-    expect(Object.fromEntries(new URL(url).searchParams)).toEqual({ root: target.root, space_id: target.spaceId });
-    expect(init.method).toBe('POST');
-    expect(init.body).toBe(atif);
+    expect(gateway.calls.map(({ route, query }) => ({ route, query }))).toEqual([
+      { route: 'importSession', query: { root: target.root, space_id: target.spaceId } },
+    ]);
+    expect(gateway.calls[0]?.body).toBe(atif);
   });
 
   it('says why the gateway refused a file, and opens no session', async () => {

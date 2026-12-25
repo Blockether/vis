@@ -96,7 +96,7 @@ describe('typing in the composer', () => {
   it('does not reload the hidden fleet when a draft first becomes dirty', async () => {
     const { view, composer } = await openFirstSession();
     const listReads = () =>
-      view.requests.filter((request) => new URL(request).pathname === '/v1/sessions').length;
+      view.requests.filter(({ route }) => route === 'listSessions').length;
     const before = listReads();
 
     await type(composer, 'h');
@@ -126,12 +126,11 @@ describe('typing in the composer', () => {
     skipWaits();
     const { view, composer } = await openFirstSession();
     await type(composer, 'keep these words');
-    const reads = (section: string) => view.requests.filter((request) => {
-      const url = new URL(request);
-      if (section === 'transcript' && url.pathname === '/v1/sessions/s0/transcript') return true;
-      return url.pathname === '/v1/sessions/s0' &&
-        url.searchParams.get('include')?.split(',').includes(section);
-    }).length;
+    const reads = (section: string) => view.requests.filter(({ route, params, query }) =>
+      params.sid === 's0' && (
+        (section === 'transcript' && route === 'transcript') ||
+        (route === 'session' && query.include?.split(',').includes(section))
+      )).length;
     await waitFor(() => expect(reads('transcript')).toBeGreaterThan(0));
     const before = { transcript: reads('transcript'), slashes: reads('slashes') };
     expect(before.slashes).toBe(0);

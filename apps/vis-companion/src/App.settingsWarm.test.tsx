@@ -8,9 +8,8 @@ it('does not warm unopened panels or duplicate the primary health read', async (
   const view = renderApp({ machines: [{ label: 'laptop' }, { label: 'buildbox' }] });
   try {
     await waitFor(() => expect(screen.getAllByText('laptop').length).toBeGreaterThan(0));
-    const requests = view.requests.map((href) => new URL(href));
-    expect(requests.filter(({ pathname }) => ['/v1/settings', '/v1/mcp/servers', '/v1/automations', '/v1/router'].includes(pathname))).toHaveLength(0);
-    expect(requests.filter(({ origin, pathname }) => origin === view.conns[0]?.url && pathname === '/healthz')).toHaveLength(1);
+    expect(view.requests.filter(({ route }) => ['settings', 'mcpServers', 'automations', 'router'].includes(route ?? ''))).toHaveLength(0);
+    expect(view.requests.filter(({ origin, route }) => origin === view.conns[0]?.url && route === 'health')).toHaveLength(1);
   } finally {
     view.unmount();
     view.restore();

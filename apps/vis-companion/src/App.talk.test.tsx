@@ -43,7 +43,7 @@ describe('a Talk link', () => {
     expect(await screen.findByLabelText('Message Vis')).toBeInTheDocument();
     await waitFor(() =>
       expect(
-        view.requests.some((href) => href.startsWith(`${new URL(view.conns[1]!.url).origin}/v1/sessions/s2`)),
+        view.requests.some(({ origin, params }) => origin === view.conns[1]!.url && params.sid === 's2'),
       ).toBe(true),
     );
     view.unmount();
@@ -55,12 +55,12 @@ describe('a Talk link', () => {
         {
           label: 'laptop',
           sessions: [listSession({ id: 's1', title: 'Session one' })],
-          routes: { '/v1/sessions': { id: 's-new', model_settings: { model: null, default: null }, sessions: [], has_more: false } },
+          routes: { createSession: { id: 's-new', model_settings: { model: null, default: null } } },
         },
       ],
     });
     restore = view.restore;
-    await waitFor(() => expect(view.requests.some((href) => href.includes('/v1/sessions'))).toBe(true));
+    await waitFor(() => expect(view.requests.some(({ route }) => route === 'listSessions')).toBe(true));
 
     await act(async () => {
       links.receive(talkLink(view.conns[0]!.url, 'new', 2));
@@ -69,7 +69,7 @@ describe('a Talk link', () => {
     expect(await screen.findByLabelText('Message Vis')).toBeInTheDocument();
     await waitFor(() =>
       expect(
-        view.requests.some((href) => href.startsWith(`${new URL(view.conns[0]!.url).origin}/v1/sessions/s-new`)),
+        view.requests.some(({ origin, params }) => origin === view.conns[0]!.url && params.sid === 's-new'),
       ).toBe(true),
     );
     view.unmount();

@@ -2,6 +2,7 @@
 import { ReadableStream } from 'node:stream/web';
 import { TextEncoder } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import type { AttachControl } from './gateway';
 import { attached, attachTransport } from './attach-test-fixture';
@@ -53,22 +54,20 @@ it('takes a missed completion after a silent foreground freeze', async () => {
   const { SessionSubscriptionHub } = await import('./subscriptions');
   const controls: AttachControl[] = [];
   const attempts: { signal: AbortSignal; send: (event: SseEvent) => void }[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    if (init.method === 'POST') {
-      const body = JSON.parse(String(init.body)) as AttachControl;
-      controls.push(body);
-      return Response.json({ attached: body.attach, detached: body.detach, missing: [] });
-    }
-    expect(new URL(url).pathname).toBe('/v1/attach');
-    const signal = init.signal!;
-    return { ok: true, status: 200, body: new ReadableStream<Uint8Array>({
+  mockGateway({
+    updateAttach: ({ body }) => {
+      const control = body as AttachControl;
+      controls.push(control);
+      return { attached: control.attach, detached: control.detach, missing: [] };
+    },
+    streamAttach: ({ init }) => new Response(new ReadableStream<Uint8Array>({
       start(controller) {
         const send = (event: SseEvent) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
-        attempts.push({ signal, send });
+        attempts.push({ signal: init.signal!, send });
         send({ type: 'stream.ready', stream_id: `stream-${attempts.length}`, epoch: 'epoch-1', max_sessions: 32 });
       },
-    }) };
-  }));
+    }) as unknown as BodyInit),
+  });
   const hub = new SessionSubscriptionHub(new GatewayClient({ url: 'https://gateway.example.com', token: 'test' }));
   try {
     const listener = vi.fn();

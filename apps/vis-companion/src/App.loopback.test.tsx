@@ -8,6 +8,7 @@ import { waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderApp } from './app-harness';
+import type { GatewayCall } from './test-gateway';
 import type { GatewayConn } from './lib/types';
 
 const LAN = 'http://192.168.0.150:7890';
@@ -23,8 +24,8 @@ function stubDesktopHost() {
 /** The pairing as this device has it saved, after the app has had its way. */
 const saved = (): GatewayConn[] => JSON.parse(localStorage.getItem('vis.connections') ?? '[]');
 
-const asked = (requests: string[], address: string) =>
-  requests.filter((href) => href.startsWith(`${address}/`));
+const asked = (requests: GatewayCall[], address: string) =>
+  requests.filter(({ origin }) => origin === address);
 
 afterEach(() => {
   delete (window as DesktopWindow).__TAURI__;

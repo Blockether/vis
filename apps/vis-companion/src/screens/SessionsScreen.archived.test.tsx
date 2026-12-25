@@ -60,9 +60,9 @@ describe('the sessions list', () => {
 
     await waitFor(() => expect(screen.queryByText('Open session')).not.toBeInTheDocument());
     expect(screen.getByText('Other session')).toBeInTheDocument();
-    const stamped = view.requests.filter((request) => request.method === 'PATCH');
+    const stamped = view.requests.filter(({ route }) => route === 'updateSession');
     expect(stamped).toHaveLength(1);
-    expect(stamped[0].path).toContain('/v1/sessions/open');
+    expect(stamped[0].params).toEqual({ sid: 'open' });
     expect(stamped[0].body).toEqual({ archived: true });
   });
 
@@ -140,7 +140,7 @@ describe('the sessions list', () => {
     const confirm = await screen.findByRole('button', { name: 'Archive 3 sessions' });
     expect(screen.getByText('1 working session stays in the list.')).toBeInTheDocument();
     const bulk = () =>
-      view.requests.filter((request) => request.path.startsWith('/v1/sessions/actions/archive'));
+      view.requests.filter(({ route }) => route === 'archiveSessions');
     expect(bulk().map((request) => request.body)).toEqual([
       { root: '/Users/dev/alpha', loose: true, dry_run: true },
     ]);

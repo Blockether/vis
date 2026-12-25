@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import { GatewayClient } from './gateway';
 import { formatCost, turnUsage } from './usage';
@@ -16,32 +17,27 @@ afterEach(() => vi.unstubAllGlobals());
 it('reads session and global composer controls with one request', async () => {
   const toggle = { id: 'reasoning_level', type: 'choice', value: 'high' };
   const global = { id: 'simplified_thinking_modes', type: 'boolean', enabled: false };
-  const fetcher = vi.fn(async (_input: string) => json({ items: {
+  const gateway = mockGateway({ settings: { items: {
     reasoning_level: { setting: toggle },
     verbosity: { status: 404, error: { type: 'not-found' } },
     simplified_thinking_modes: { setting: global },
-  } }));
-  vi.stubGlobal('fetch', fetcher);
+  } } });
   const client = new GatewayClient({ url });
   const target = { scope: 'session', target_id: session.id } as const;
   expect(await client.settingsItems(['reasoning_level', 'verbosity'], ['simplified_thinking_modes'], target))
     .toEqual({ reasoning_level: toggle, simplified_thinking_modes: global });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  const request = new URL(fetcher.mock.calls[0]![0]);
-  expect(request.pathname).toBe('/v1/settings');
-  expect(Object.fromEntries(request.searchParams)).toEqual({
+  expect(gateway.calls.map(({ route, query }) => ({ route, query }))).toEqual([{ route: 'settings', query: {
     ids: 'reasoning_level,verbosity', global_ids: 'simplified_thinking_modes', scope: 'session', target_id: session.id,
-  });
+  } }]);
   expect(client.cachedSetting(global.id)).toEqual(global);
   expect(client.cachedSetting(toggle.id, target)).toEqual(toggle);
 });
 
 it('shares one cold response between the screen and both view consumers', async () => {
-  const fetcher = vi.fn(async (_input: string) => json({ ...session, attach: floor, queued_turns: [],
+  const gateway = mockGateway({ session: { ...session, attach: floor, queued_turns: [],
     transcript: { turns: [], offset: 0, total: 0 }, live_views: { views: [] }, input_views: { requests: [] },
     model_settings: { model: null, default: { model: 'default' } },
-  }));
-  vi.stubGlobal('fetch', fetcher);
+  } });
   const client = new GatewayClient({ url });
   const signal = new AbortController().signal;
   const [opened, live, input] = await Promise.all([
@@ -53,12 +49,9 @@ it('shares one cold response between the screen and both view consumers', async 
   expect(opened.session.id).toBe(session.id);
   expect(live).toEqual([]);
   expect(input).toEqual([]);
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  const request = new URL(fetcher.mock.calls[0]![0]);
-  expect(request.pathname).toBe('/v1/sessions/opened');
-  expect(request.searchParams.get('limit')).toBe('2');
-  expect(request.searchParams.get('attachments')).toBe('descriptors');
-  expect(request.searchParams.get('include')).toBe('queued,transcript,live_views,input_views,model');
+  expect(gateway.calls).toMatchObject([{ route: 'session', params: { sid: 'opened' }, query: {
+    limit: '2', attachments: 'descriptors', include: 'queued,transcript,live_views,input_views,model',
+  } }]);
 });
 
 it('does not restore an archive flag from a cold read that crossed an unarchive', async () => {

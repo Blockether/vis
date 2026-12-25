@@ -9,6 +9,7 @@ import { loadOpenSession } from './lib/storage';
 import { draftMessageKey, peekDraftMessage } from './lib/draft-messages';
 import type { SseEvent } from './lib/types';
 import { listSession } from './screens/sessions-screen-harness';
+import type { GatewayCall } from './test-gateway';
 
 let restore = () => {};
 afterEach(() => {
@@ -38,7 +39,7 @@ describe('remotely deleted app conversations', () => {
     const second = listSession({ id: 's2', title: 'Second conversation' });
     const machine = {
       sessions: [first, second],
-      routes: { '/v1/sessions/s1': first, '/v1/sessions/s2': second },
+      routes: { session: ({ params }: GatewayCall) => (params.sid === 's1' ? first : second) },
     };
     const view = renderApp({ machines: [machine] });
     restore = view.restore;

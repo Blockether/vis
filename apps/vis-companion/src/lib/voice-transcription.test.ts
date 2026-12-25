@@ -4,33 +4,15 @@
 // result. These pin the replacement — bytes reported while they upload, then the
 // gateway PUSHING the job's own phase and percentage until the transcript
 // arrives in the closing frame. Nothing here may poll.
-import { afterEach, beforeEach, expect, it, describe } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall, mockGateway, reply, type GatewayCall } from '../test-gateway';
+import { GatewayClient, GatewayError, onTurnSending } from './gateway';
 import type { GatewayConn, VoiceJob, VoiceProgress } from './types';
 
-// Same reason as `gateway-providers.test.ts`: `gateway.ts` arms timers and reads
-// storage at import time, so the browser shims exist BEFORE the dynamic import.
-const memory = new Map<string, string>();
-Object.defineProperty(globalThis, 'localStorage', {
-  configurable: true,
-  value: {
-    getItem: (key: string) => memory.get(key) ?? null,
-    setItem: (key: string, value: string) => void memory.set(key, String(value)),
-    removeItem: (key: string) => void memory.delete(key),
-    clear: () => memory.clear(),
-    key: () => null,
-    length: 0,
-  },
-});
-(globalThis as { window?: unknown }).window ??= globalThis;
+// `gateway.ts` arms its request timeouts on `window`, which the node environment lacks.
+vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= globalThis; });
 
-const { GatewayClient, GatewayError, onTurnSending } = await import('./gateway');
-
-const CONN = {
-  id: 'gw',
-  name: 'workstation',
-  url: 'http://gateway.example.com:7777',
-  token: 'secret',
-} as unknown as GatewayConn;
+const CONN: GatewayConn = { id: 'gw', url: 'http://gateway.example.com:7777', token: 'secret' };
 
 /** What the fake upload answers, and what it recorded. */
 const upload = {
@@ -38,7 +20,7 @@ const upload = {
   body: {} as unknown,
   headers: {} as Record<string, string>,
   sentBytes: 0,
-  url: '',
+  call: undefined as GatewayCall | undefined,
 };
 
 class FakeXhr {
@@ -52,13 +34,9 @@ class FakeXhr {
   onerror: (() => void) | null = null;
   ontimeout: (() => void) | null = null;
   onabort: (() => void) | null = null;
-  method = '';
-  url = '';
 
   open(method: string, url: string): void {
-    this.method = method;
-    this.url = url;
-    upload.url = url;
+    upload.call = gatewayCall(url, { method });
   }
 
   setRequestHeader(key: string, value: string): void {
@@ -85,14 +63,6 @@ class FakeXhr {
   }
 }
 
-interface Call {
-  url: string;
-  method: string;
-}
-
-let calls: Call[];
-let realFetch: typeof globalThis.fetch;
-
 /** One `voice.job` frame, exactly as the gateway writes it. */
 function frame(job: Partial<VoiceJob>): string {
   return `event: voice.job\ndata: ${JSON.stringify(job)}\n\n`;
@@ -113,38 +83,22 @@ function sseBody(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-/** The job's event stream for `…/events`, plain JSON for everything else. */
-function gatewayStreams(...chunks: string[]): void {
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    calls.push({ url, method: init?.method ?? 'GET' });
-    if (url.endsWith('/events')) {
-      return {
-        ok: true,
-        status: 200,
-        body: sseBody(chunks),
-      } as unknown as Response;
-    }
-    return new Response(JSON.stringify({ is_forgotten: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }) as typeof globalThis.fetch;
-}
+/** A gateway that streams the job and forgets it when asked. */
+const gatewayStreams = (...chunks: string[]) => mockGateway({
+  voiceJobEvents: () => new Response(sseBody(chunks)),
+  deleteVoiceJob: { is_forgotten: true },
+});
 
 beforeEach(() => {
-  calls = [];
-  realFetch = globalThis.fetch;
   upload.status = 202;
   upload.body = {};
   upload.headers = {};
   upload.sentBytes = 0;
-  upload.url = '';
+  upload.call = undefined;
   (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = FakeXhr;
 });
 
 afterEach(() => {
-  globalThis.fetch = realFetch;
   delete (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest;
 });
 
@@ -176,7 +130,7 @@ describe('transcribeVoice', () => {
       is_done: true,
       text: 'add this to the prompt',
     });
-    gatewayStreams(
+    const gateway = gatewayStreams(
       ': ping\n\n',
       frame({
         id: 'vj_1',
@@ -209,9 +163,9 @@ describe('transcribeVoice', () => {
     expect(upload.sentBytes).toBe(4096);
     expect(upload.headers['content-type']).toBe('audio/wav');
     expect(upload.headers['authorization']).toBe('Bearer secret');
-    expect(upload.url).toBe(
-      'http://gateway.example.com:7777/v1/sessions/s1/voice?preserve_audio=true&engine=gigaam-local',
-    );
+    expect(upload.call).toMatchObject({
+      route: 'transcribeVoice', params: { sid: 's1' }, query: { preserve_audio: 'true', engine: 'gigaam-local' },
+    });
     // SENDING is distinct from TRANSCRIBING, and each carries its own number.
     expect(seen.map((p) => `${p.phase}:${p.progress}`)).toEqual([
       'uploading:0',
@@ -224,13 +178,10 @@ describe('transcribeVoice', () => {
     ]);
     expect(seen.at(-1)?.engine).toBe('gigaam-local');
     // ONE GET, and it is the job's own stream: the client never asks again.
-    expect(calls.filter((call) => call.method === 'GET')).toHaveLength(1);
-    expect(calls[0]?.url).toBe(
-      'http://gateway.example.com:7777/v1/voice/jobs/vj_1/events',
-    );
-    expect(calls.at(-1)).toMatchObject({
-      method: 'DELETE', url: 'http://gateway.example.com:7777/v1/voice/jobs/vj_1',
-    });
+    expect(gateway.calls).toMatchObject([
+      { route: 'voiceJobEvents', params: { 'job-id': 'vj_1' } },
+      { route: 'deleteVoiceJob', params: { 'job-id': 'vj_1' } },
+    ]);
   });
 
   it('ignores every frame that is not named `voice.job`', async () => {
@@ -308,39 +259,29 @@ describe('transcribeVoice', () => {
         model: { status: 'downloading', progress: 12 },
       },
     };
-    gatewayStreams();
+    const gateway = gatewayStreams();
 
     const client = new GatewayClient(CONN);
     const failure = await client.transcribeVoice('s1', wav()).catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(GatewayError);
-    expect((failure as InstanceType<typeof GatewayError>).status).toBe(425);
-    expect((failure as InstanceType<typeof GatewayError>).message).toBe(
+    expect((failure as GatewayError).status).toBe(425);
+    expect((failure as GatewayError).message).toBe(
       'the transcription engine is not ready (downloading)',
     );
     // Nothing was streamed: there is no job to watch.
-    expect(calls).toEqual([]);
+    expect(gateway.calls).toEqual([]);
   });
 });
 
 describe('submitTurn with an attached recording', () => {
   const memo = { filename: 'memo.m4a', media_type: 'audio/mp4', base64: btoa('x'.repeat(3000)) };
 
-  function turnsEndpoint(bodies: unknown[]): void {
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), method: init?.method ?? 'GET' });
-      bodies.push(JSON.parse(String(init?.body)));
-      return new Response(JSON.stringify({ turn_id: 't1', status: 'running' }), {
-        status: 202,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }) as typeof globalThis.fetch;
-  }
+  const turnsEndpoint = () => mockGateway({ submitTurn: reply(202, { turn_id: 't1', status: 'running' }) });
 
   it('reports the upload percent and marks the session as sending before the turn exists', async () => {
     upload.status = 201;
     upload.body = { upload_id: 'u1', size: 3000 };
-    const bodies: unknown[] = [];
-    turnsEndpoint(bodies);
+    const gateway = turnsEndpoint();
     const heard: boolean[] = [];
     const stop = onTurnSending((_sid, _gateway, isSending) => heard.push(isSending));
     const seen: number[] = [];
@@ -354,15 +295,14 @@ describe('submitTurn with an attached recording', () => {
     }
     expect(seen).toEqual([50, 100]);
     expect(heard).toEqual([true]);
-    expect(upload.url).toContain('/v1/sessions/s1/attachments?');
-    expect((bodies[0] as { attachments: { upload_id: string }[] }).attachments[0]?.upload_id).toBe('u1');
+    expect(upload.call).toMatchObject({ route: 'uploadAttachment', params: { sid: 's1' } });
+    expect(gateway.to('submitTurn')[0]?.body).toMatchObject({ attachments: [{ upload_id: 'u1' }] });
   });
 
   it('tells the list when the upload failed, and sends no turn', async () => {
     upload.status = 500;
     upload.body = { error: { message: 'disk full' } };
-    const bodies: unknown[] = [];
-    turnsEndpoint(bodies);
+    const gateway = turnsEndpoint();
     const heard: boolean[] = [];
     const stop = onTurnSending((_sid, _gateway, isSending) => heard.push(isSending));
     try {
@@ -373,6 +313,6 @@ describe('submitTurn with an attached recording', () => {
       stop();
     }
     expect(heard).toEqual([true, false]);
-    expect(bodies).toEqual([]);
+    expect(gateway.calls).toEqual([]);
   });
 });

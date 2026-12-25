@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SseEvent } from '../lib/types';
 import { STORY_GOAL } from '../dev/story-data';
 import { GatewayClient } from '../lib/gateway';
-import { listSession, renderSessionsScreen, sessionsWindow } from './sessions-screen-harness';
+import { listSession, pageReads, renderSessionsScreen, sessionsWindow, windowReads } from './sessions-screen-harness';
+import { gatewayCall, type Answers, type GatewayCall } from '../test-gateway';
 import { spaceRow } from '../test-wire';
 
 /** Let every poll, repaint and effect that fits inside `ms` happen. */
@@ -15,12 +16,7 @@ const settle = async (ms = 0) => {
   });
 };
 
-// The read this list owns is the fleet window — the one WITHOUT a `root=`, since a
-// project's page is a read of its own (`GatewayClient.listProjectPage`).
-const listReads = (requests: { path: string }[]) =>
-  requests.filter(
-    (request) => request.path.startsWith('/v1/sessions?') && !request.path.includes('root='),
-  ).length;
+const listReads = (requests: GatewayCall[]) => windowReads(requests).length;
 
 /**
  * A test hub for fleet events from `GET /v1/attach?fleet=true`.
@@ -180,11 +176,10 @@ describe('a session list carried by the fleet stream', () => {
     // Only an open project reads its page.
     fireEvent.click(screen.getByLabelText('Expand beta'));
     await settle(200);
-    const pageReads = (root: string) =>
-      view.requests.filter((request) =>
-        request.path.includes(`root=${encodeURIComponent(root)}`)).length;
-    const alpha = pageReads('/work/alpha');
-    const beta = pageReads('/work/beta');
+    const projectReads = (root: string) =>
+      pageReads(view.requests).filter(({ query }) => query.root === root).length;
+    const alpha = projectReads('/work/alpha');
+    const beta = projectReads('/work/beta');
     const read = listReads(view.requests);
 
     view.setRows(0, [
@@ -196,9 +191,9 @@ describe('a session list carried by the fleet stream', () => {
     await settle(200);
 
     expect(listReads(view.requests)).toBe(read + 1);
-    expect(pageReads('/work/alpha')).toBeGreaterThan(alpha);
+    expect(projectReads('/work/alpha')).toBeGreaterThan(alpha);
     expect(beta).toBeGreaterThan(0);
-    expect(pageReads('/work/beta')).toBe(beta);
+    expect(projectReads('/work/beta')).toBe(beta);
     expect(screen.getByText('Alpha fork')).toBeVisible();
   });
   it('does not let an older in-flight window resurrect a deleted row', async () => {
@@ -601,7 +596,7 @@ describe('a session list carried by the fleet stream', () => {
   it('does not overwrite a reconnect snapshot with an older cold response', async () => {
     const fleet = fleetHub();
     const row = listSession({ id: 's1', title: 'First', live: false, goal: STORY_GOAL });
-    const routes: Record<string, unknown> = {};
+    const routes: Answers = {};
     const view = renderSessionsScreen({
       machines: [{ sessions: [row], holdsList: true, routes }],
       subscriptions: fleet.hub as never,
@@ -609,9 +604,8 @@ describe('a session list carried by the fleet stream', () => {
     restore = view.restore;
     fleet.hub.gatewayUrl = view.conns[0]!.url;
     await settle();
-    routes['/v1/sessions'] = sessionsWindow(
-      [{ ...row, live: true }],
-      new URL('http://gateway.example.com/v1/sessions'),
+    routes.listSessions = sessionsWindow(
+      [{ ...row, live: true }]
     );
     await fleet.emit({ type: 'stream.ready' });
     await settle(200);
@@ -688,7 +682,7 @@ describe('a session list carried by the fleet stream', () => {
   it.each([false, true])('does not let a stale list erase a goal start (cold=%s)', async (cold) => {
     const fleet = fleetHub();
     const row = listSession({ id: 's1', title: 'First', live: false, goal: STORY_GOAL });
-    const routes: Record<string, unknown> = {};
+    const routes: Answers = {};
     const view = renderSessionsScreen({
       machines: [{ sessions: [row], holdsList: cold, routes }],
       subscriptions: fleet.hub as never,
@@ -710,10 +704,8 @@ describe('a session list carried by the fleet stream', () => {
     });
     // The held response already passed the routes seam and still carries IDLE.
     // A read begun after the start receives the gateway's current LIVE row.
-    const url = new URL('http://gateway.example.com/v1/sessions');
-    routes['/v1/sessions'] = sessionsWindow(
+    routes.listSessions = sessionsWindow(
       [{ ...row, live: true, current_turn_id: 'goal-turn' }],
-      url,
     );
     const read = listReads(view.requests);
     if (cold) view.releasePages();
@@ -723,7 +715,7 @@ describe('a session list carried by the fleet stream', () => {
     expect(listReads(view.requests)).toBe(read);
     await settle(200);
 
-    routes['/v1/sessions'] = sessionsWindow([row], url);
+    routes.listSessions = sessionsWindow([row]);
     await fleet.emit({
       type: 'session.status',
       session_id: 's1',
@@ -745,8 +737,7 @@ describe('a session list carried by the fleet stream', () => {
     let announce = true;
     globalThis.fetch = async (input, init) => {
       const response = await fetch(input, init);
-      const url = new URL(String(input));
-      if (url.pathname === '/v1/sessions' && !url.searchParams.has('root')) {
+      if (windowReads([gatewayCall(input, init)]).length) {
         reads += 1;
         // Every returning snapshot crosses a newer status. Cap the fixture at three
         // announcements so the former retry loop fails a count rather than hanging.
@@ -775,7 +766,7 @@ describe('a session list carried by the fleet stream', () => {
   it('keeps a terminal resync queued behind a slow poll', async () => {
     const fleet = fleetHub();
     const row = listSession({ id: 's1', title: 'First', live: true });
-    const routes: Record<string, unknown> = {};
+    const routes: Answers = {};
     const view = renderSessionsScreen({
       machines: [{ sessions: [row], routes }],
       subscriptions: fleet.hub as never,
@@ -787,9 +778,8 @@ describe('a session list carried by the fleet stream', () => {
     await settle(30_000);
     const read = listReads(view.requests);
     await fleet.emit({ type: 'session.status', session_id: 's1', is_live: false });
-    routes['/v1/sessions'] = sessionsWindow(
-      [{ ...row, live: false }],
-      new URL('http://gateway.example.com/v1/sessions'),
+    routes.listSessions = sessionsWindow(
+      [{ ...row, live: false }]
     );
     await settle(200);
     expect(screen.getByText('LIVE')).toBeVisible();
@@ -837,7 +827,7 @@ describe('a session list carried by the fleet stream', () => {
   };
   const machineReads = (view: ReturnType<typeof twoMachines>, index: number) =>
     listReads(
-      view.requests.filter((request) => request.machine === new URL(view.conns[index]!.url).origin),
+      view.requests.filter((request) => request.origin === view.conns[index]!.url),
     );
 
   it('keeps the five-second poll for a machine that the stream does not carry', async () => {

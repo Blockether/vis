@@ -44,7 +44,7 @@ describe('the running app compatibility listener', () => {
       machines: [
         {
           routes: {
-            '/healthz': {
+            health: {
               status: 'ok',
               protocol: {
                 protocol: APP_PROTOCOL,
@@ -69,7 +69,7 @@ describe('the running app compatibility listener', () => {
     expect(gatewayEvent.listener).toBeTypeOf('function');
 
     const healthReads = () =>
-      view.requests.filter((href) => new URL(href).pathname === '/healthz').length;
+      view.requests.filter(({ route }) => route === 'health').length;
     const before = healthReads();
 
     await act(async () => {

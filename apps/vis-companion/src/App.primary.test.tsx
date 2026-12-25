@@ -55,8 +55,8 @@ describe('the primary machine owns the first sessions scope', () => {
     expect((await loadConnections()).map((conn) => conn.label)).toEqual(['alpha', 'gamma', 'beta']);
     expect(
       view.requests
-        .filter((url) => url.endsWith('/v1/machines/order'))
-        .every((url) => url.startsWith(view.conns[0]!.url)),
+        .filter(({ route }) => route === 'machineOrder')
+        .every(({ origin }) => origin === view.conns[0]!.url),
     ).toBe(true);
   });
   // Audit of Companion polls: the order sync ran every 30 s and each run takes the
@@ -65,7 +65,7 @@ describe('the primary machine owns the first sessions scope', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const view = renderApp({ machines: [{ label: 'alpha' }, { label: 'beta' }] });
     restore = view.restore;
-    const orderSyncs = () => view.requests.filter((url) => url.endsWith('/v1/machines/order')).length;
+    const orderSyncs = () => view.requests.filter(({ route }) => route === 'machineOrder').length;
     await screen.findByLabelText('Machines');
     await waitFor(() => expect(orderSyncs()).toBeGreaterThan(0));
     // Startup can sync once for each connections change; count after it settles.

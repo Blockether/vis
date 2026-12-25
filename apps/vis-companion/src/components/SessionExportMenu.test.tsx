@@ -2,6 +2,7 @@
 import { ExportChoices } from './SessionExportMenu';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import { useNotices } from '../lib/use-notices';
@@ -59,18 +60,14 @@ describe('the export choice of a session', () => {
     const json = '{"schema_version":"ATIF-v1.8","steps":[]}';
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export');
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const fetch = vi.fn(async () => new Response(json, { headers: { 'Content-Type': 'application/json' } }));
-    vi.stubGlobal('fetch', fetch);
+    const gateway = mockGateway({ trajectory: new Response(json, { headers: { 'Content-Type': 'application/json' } }) });
     const client = new GatewayClient({ url: 'http://localhost:7331' });
     render(<Screen client={client} />);
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     fireEvent.click(formats().getByRole('button', { name: /^ATIF/ }));
 
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
-    expect(fetch).toHaveBeenCalledWith(
-      'http://localhost:7331/v1/sessions/123e4567-e89b-12d3-a456-426614174000/trajectory.json',
-      expect.anything(),
-    );
+    expect(gateway.calls).toMatchObject([{ route: 'trajectory', params: { sid: session.id } }]);
     expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('stalled-stream-123e4567.json');
     const [file] = createUrl.mock.calls[0]!;
     if (!('text' in file)) throw new Error('Expected a file download');

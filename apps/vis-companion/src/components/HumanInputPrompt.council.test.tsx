@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { attached } from '../lib/attach-test-fixture';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import fixture from '../../../../contract/fixtures/view.json';
+import { mockGateway, type GatewayCall } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
 import { HumanInputPrompt } from './HumanInputPrompt';
 
 const leader = 'council-leader';
-const sessionPath = `/v1/sessions/${leader}`;
 
 function question(n: number) {
   return {
@@ -45,24 +45,27 @@ function deferredResponse() {
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
 function harness() {
   const client = new GatewayClient({ url: 'https://council.example.com' });
   const reads: ReturnType<typeof deferredResponse>[] = [];
-  const posts: { path: string; body: unknown; reply: ReturnType<typeof deferredResponse> }[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    const { pathname: path, searchParams } = new URL(url);
-    const reply = deferredResponse();
-    if (init.method === 'GET' && searchParams.get('include') === 'live_views,input_views') {
+  const posts: { params: GatewayCall['params']; body: unknown; reply: ReturnType<typeof deferredResponse> }[] = [];
+  mockGateway({
+    session: ({ params, query }) => {
+      if (query.include !== 'live_views,input_views') return new Response(null, { status: 404 });
       const projections = (input_views: unknown) => ({ live_views: { views: [] }, input_views });
-      if (path !== sessionPath) return Response.json(projections({ requests: [] }));
+      if (params.sid !== leader) return projections({ requests: [] });
+      const reply = deferredResponse();
       reads.push({ ...reply, resolve: (value) => reply.resolve(projections(value)) });
-    } else if (init.method === 'POST') posts.push({ path, body: JSON.parse(String(init.body)), reply });
-    else return new Response(null, { status: 404 });
-    return reply.promise;
-  }));
+      return reply.promise;
+    },
+    viewAction: ({ params, body }) => {
+      const reply = deferredResponse();
+      posts.push({ params, body, reply });
+      return reply.promise;
+    },
+  });
   const listeners = new Map<(event: SseEvent) => void, string>();
   const subscriptions = {
     subscribeSession: (sid: string, receive: (event: SseEvent) => void) => {
@@ -100,8 +103,8 @@ it('keeps three child forms in order when a list read overlaps open and close ev
   expect(answer()).toHaveFocus();
   fireEvent.change(answer(), { target: { value: 'Ada' } });
   fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-  expect(h.posts.map(({ path, body }) => ({ path, body }))).toEqual([{
-    path: `/v1/sessions/${leader}/views/${one.id}/actions`,
+  expect(h.posts.map(({ params, body }) => ({ params, body }))).toEqual([{
+    params: { sid: leader, 'view-id': one.id },
     body: { action: 'submit', values: fixture.answer.values },
   }]);
   await h.emit(close(one));
@@ -113,7 +116,7 @@ it('keeps three child forms in order when a list read overlaps open and close ev
   expect(screen.queryByText('Late refusal')).toBeNull();
   expect(answer()).toHaveValue('Grace');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(h.posts[1].path).toBe(`/v1/sessions/${leader}/views/${three.id}/actions`);
+  expect(h.posts[1].params).toEqual({ sid: leader, 'view-id': three.id });
   expect(h.posts[1].body).toEqual({ action: 'cancel' });
   await h.emit(close(four));
   expectQuestion(3);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import { attachTransport } from './attach-test-fixture';
 import { GatewayClient } from './gateway';
@@ -26,17 +27,7 @@ describe('session deletion across app clients', () => {
         { id: 's1', title: 'Deleted' },
         { id: 's2', title: 'Kept' },
       ];
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(
-          async (input: string) =>
-            new Response(
-              JSON.stringify(
-                new URL(input).pathname === '/v1/sessions' ? { sessions: rows } : rows[0],
-              ),
-            ),
-        ),
-      );
+      mockGateway({ listSessions: { sessions: rows }, session: rows[0]! });
       await client.listSessions();
       await client.session('s1');
       client.rememberRunningTurn('s1', { id: 'turn-1' });

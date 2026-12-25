@@ -4,7 +4,8 @@ import { TextEncoder } from 'node:util';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GatewayClient } from '../lib/gateway';
+import { mockGateway } from '../test-gateway';
+import { GatewayClient, type AttachControl } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import { attached } from '../lib/attach-test-fixture';
 import type { AttachTranscript, TurnSteps } from '../lib/wire.generated';
@@ -34,25 +35,14 @@ it('paints the open step 3 on the first attach commit while the other reads wait
   let body!: ReadableStreamDefaultController<Uint8Array>;
   const sent = (event: object) => body.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
   const abort = vi.fn();
-  const controls: unknown[] = [];
-  const getStreams: URL[] = [];
-  const pending = new Promise<Response>(() => {});
-  const fetch = vi.fn((input: string, init?: RequestInit): Promise<Response> => {
-    const url = new URL(input);
-    if (url.pathname === '/v1/attach' && (!init?.method || init.method === 'GET')) {
-      getStreams.push(url);
-      init?.signal?.addEventListener('abort', abort);
-      const stream = new ReadableStream<Uint8Array>({ start(controller) { body = controller; } });
-      return Promise.resolve({ ok: true, status: 200, body: stream } as unknown as Response);
-    }
-    if (init?.method === 'POST' && url.pathname === `/v1/attach/${streamId}`) {
-      const control = JSON.parse(String(init.body));
-      controls.push(control);
-      return Promise.resolve(Response.json({ attached: control.attach, detached: [], missing: [] }));
-    }
-    return pending;
+  const gateway = mockGateway({
+    streamAttach: ({ init }) => {
+      init.signal?.addEventListener('abort', abort);
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }) as unknown as BodyInit);
+    },
+    updateAttach: ({ body: control }) => ({ attached: (control as AttachControl).attach, detached: [], missing: [] }),
   });
-  vi.stubGlobal('fetch', fetch);
+  const controls = () => gateway.to('updateAttach').map((call) => call.body);
   const client = new GatewayClient({ url: 'https://paint-on-attach.example.com' });
   const subscriptions = hub = new SessionSubscriptionHub(client);
   const target = document.createElement('div');
@@ -63,7 +53,7 @@ it('paints the open step 3 on the first attach commit while the other reads wait
     <SessionScreen client={client} subscriptions={subscriptions} sid={sid} onBack={() => {}} onOpenSession={() => {}} />
   </Profiler>, { container: target });
   await act(async () => sent({ type: 'stream.ready', stream_id: streamId, epoch: snapshot.epoch, max_sessions: 32 }));
-  await waitFor(() => expect(controls).toEqual([{ attach: [{ session_id: sid, attach_id: 1 }], detach: [] }]));
+  await waitFor(() => expect(controls()).toEqual([{ attach: [{ session_id: sid, attach_id: 1 }], detach: [] }]));
 
   await act(async () => {
     record = true;
@@ -72,10 +62,10 @@ it('paints the open step 3 on the first attach commit while the other reads wait
   expect(commits[0]).toMatch(/is running .*code \(iter 3\)/i);
   expect(commits[0]).toContain('Prose of step 3');
   expect(commits[0]).not.toMatch(/Vis sent your message/);
-  expect(getStreams.map((url) => url.search)).toEqual(['?fleet=true&app_patches=elided&app_opens=summary']);
-  expect(controls).toHaveLength(1);
-  const removedRoute = ['/events', 'since'].join('-');
-  expect(fetch.mock.calls.some(([url]) => url.includes(removedRoute))).toBe(false);
+  expect(gateway.to('streamAttach').map((call) => call.query)).toEqual([
+    { fleet: 'true', app_patches: 'elided', app_opens: 'summary' },
+  ]);
+  expect(controls()).toHaveLength(1);
   expect(abort).not.toHaveBeenCalled();
 });
 
@@ -131,19 +121,15 @@ it('paints image chips from the attached start before the attachment read finish
 
 it('reads every attachment that a cut start leaves out', async () => {
   const tid = 'bounded-files';
-  const path = `/v1/sessions/s1/turns/${tid}`;
   const first = { id: 'notes', filename: 'notes.txt', media_type: 'text/plain' };
   const second = { id: 'summary', filename: 'summary.txt', media_type: 'text/plain' };
   const image = { filename: 'diagram.png', media_type: 'image/png' };
   const clip = { id: 'clip', filename: 'clip.mp4', media_type: 'video/mp4' };
   const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=';
-  const fetch = vi.fn(async (input: string) => {
-    const url = new URL(input);
-    if (url.pathname !== `${path}/attachments`) throw new Error(`Unexpected read: ${input}`);
-    return Response.json({ attachments: [first, { ...image, base64 }, second,
-      url.search ? clip : { ...clip, base64: 'AAAA' }] });
+  mockGateway({
+    turnAttachments: ({ query }) => ({ attachments: [first, { ...image, base64 }, second,
+      Object.keys(query).length ? clip : { ...clip, base64: 'AAAA' }] }),
   });
-  vi.stubGlobal('fetch', fetch);
   const client = new GatewayClient({ url: 'https://bounded-files.example.com' });
   const subscriptions = subscriptionHub();
   renderSessionScreen({ subscriptions, client: {

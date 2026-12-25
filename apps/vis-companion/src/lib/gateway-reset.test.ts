@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { inOrder, mockGateway } from '../test-gateway';
 import { GatewayClient } from './gateway';
 import type { GatewayConn } from './types';
 
@@ -40,17 +41,9 @@ it('retains a reset attempt across retries over non-secure HTTP', async () => {
 });
 
 it('retains one account-scoped attempt across an unknown response and a new client', async () => {
-  const bodies: unknown[] = [];
-  const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
-    bodies.push(JSON.parse(String(init?.body)));
-    return new Response(
-      JSON.stringify(
-        bodies.length === 1 ? { outcome: 'unknown' } : { outcome: 'already_redeemed' },
-      ),
-      { status: 200 },
-    );
+  const gateway = mockGateway({
+    consumeProviderResetCredit: inOrder({ outcome: 'unknown' }, { outcome: 'already_redeemed' }),
   });
-  vi.stubGlobal('fetch', fetch);
   const first = new GatewayClient(conn('reset-retry'));
   await expect(first.consumeProviderResetCredit('openai-codex', 'account-1')).rejects.toThrow(
     /confirm/i,
@@ -61,12 +54,14 @@ it('retains one account-scoped attempt across an unknown response and a new clie
   await expect(retry.consumeProviderResetCredit('openai-codex', 'account-1')).resolves.toBe(
     'already_redeemed',
   );
-  expect(bodies[0]).toEqual(bodies[1]);
-  expect(bodies[0]).toMatchObject({ account_id: 'account-1', idempotency_key: expect.any(String) });
+  const [sent, again] = gateway.calls;
+  expect(again?.body).toEqual(sent?.body);
+  expect(sent?.body).toMatchObject({ account_id: 'account-1', idempotency_key: expect.any(String) });
   expect(retry.hasPendingProviderReset('openai-codex', 'account-1')).toBe(false);
-  expect(fetch.mock.calls[0][0]).toBe(
-    'https://reset-retry.example.com/v1/providers/openai-codex/reset-credits/consume',
-  );
+  expect(gateway.calls).toMatchObject([
+    { route: 'consumeProviderResetCredit', params: { 'provider-id': 'openai-codex' } },
+    { route: 'consumeProviderResetCredit' },
+  ]);
 });
 
 it('coalesces double presses but creates a new key for a later confirmed reset', async () => {

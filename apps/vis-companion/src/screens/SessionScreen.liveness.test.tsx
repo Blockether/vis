@@ -2,6 +2,7 @@
 import { ReadableStream } from 'node:stream/web';
 import { TextEncoder } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
@@ -147,16 +148,11 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
   let body!: ReadableStreamDefaultController<Uint8Array>;
   const write = (value: string) => body.enqueue(new TextEncoder().encode(value));
   const frame = (value: object) => write(`data: ${JSON.stringify(value)}\n\n`);
-  const open = vi.fn(() => ({ ok: true, status: 200, body: new ReadableStream<Uint8Array>({
+  const open = vi.fn(() => new Response(new ReadableStream<Uint8Array>({
     start(controller) { body = controller; },
-  }) }));
-  const control = vi.fn((data: AttachControl) => Response.json({ attached: data.attach, detached: [], missing: [] }));
-  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
-    const path = new URL(input).pathname;
-    if (path === '/v1/attach' && (!init?.method || init.method === 'GET')) return open();
-    if (path === '/v1/attach/original-stream' && init?.method === 'POST') return control(JSON.parse(String(init.body)));
-    throw new Error(`Unexpected request: ${init?.method} ${path}`);
-  });
+  }) as unknown as BodyInit));
+  const control = vi.fn((data: AttachControl) => ({ attached: data.attach, detached: [], missing: [] }));
+  mockGateway({ streamAttach: open, updateAttach: ({ body: data }) => control(data as AttachControl) });
   const transport = new GatewayClient({ url: 'https://silent-submit.example.com' });
   hub = new SessionSubscriptionHub(transport);
   const submitTurn = vi.fn()
@@ -786,14 +782,16 @@ it.each([false, true])('checks proof at the HTTP slot and keeps unrelated attach
   const t = attachTransport({ updateAttach: client.updateAttach.bind(client) });
   const posts: AttachControl[] = [];
   const slots: (() => void)[] = [];
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    if (new URL(url).pathname.startsWith('/v1/attach/hold-')) {
-      await new Promise<void>((resolve) => slots.push(resolve));
-      return Response.json({ attached: [], detached: [], missing: [] });
-    }
-    const body = JSON.parse(String(init?.body)) as AttachControl;
-    posts.push(body);
-    return Response.json({ attached: body.attach, detached: body.detach, missing: [] });
+  mockGateway({
+    updateAttach: async ({ params, body }) => {
+      if (params.stream_id!.startsWith('hold-')) {
+        await new Promise<void>((resolve) => slots.push(resolve));
+        return { attached: [], detached: [], missing: [] };
+      }
+      const control = body as AttachControl;
+      posts.push(control);
+      return { attached: control.attach, detached: control.detach, missing: [] };
+    },
   });
   hub = new SessionSubscriptionHub(t.client);
   const releaseOld = other ? hub.subscribeSession('old', () => {}) : undefined;

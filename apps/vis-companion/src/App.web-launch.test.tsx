@@ -27,7 +27,7 @@ describe('vis-agent web launch', () => {
           {
             url: origin,
             routes: {
-              '/v1/web/launches/redeem': {
+              redeemWebLaunch: {
                 gateway_id: 'launched-gateway',
                 token: 'launch-token',
                 require_token: true,
@@ -45,9 +45,9 @@ describe('vis-agent web launch', () => {
     });
     // The app opens the launched gateway's sessions, not the pairing screen.
     await waitFor(() => {
-      expect(view!.requests.some((url) => url.startsWith(`${origin}/v1/sessions`))).toBe(true);
+      expect(view!.requests.some((call) => call.origin === origin && call.route === 'listSessions')).toBe(true);
     });
-    expect(view!.requests).toContain(`${origin}/v1/web/launches/redeem`);
+    expect(view!.requests).toContainEqual(expect.objectContaining({ origin, route: 'redeemWebLaunch' }));
     expect(view!.queryByText(/Add a machine/i)).toBeNull();
   });
 
@@ -56,7 +56,7 @@ describe('vis-agent web launch', () => {
     await act(async () => {
       view = renderApp({
         initiallyPaired: false,
-        machines: [{ url: origin, routes: { '/v1/web/launches/redeem': { gateway_id: 'someone-else' } } }],
+        machines: [{ url: origin, routes: { redeemWebLaunch: { gateway_id: 'someone-else' } } }],
         launch: { code: 'one-time-code', gatewayId: 'launched-gateway' },
       });
     });
@@ -72,7 +72,7 @@ describe('vis-agent web launch', () => {
     const origin = window.location.origin;
     await act(async () => {
       view = renderApp({
-        machines: [{ url: origin, routes: { '/v1/web/launches/redeem': { gateway_id: 'someone-else' } } }],
+        machines: [{ url: origin, routes: { redeemWebLaunch: { gateway_id: 'someone-else' } } }],
         launch: { code: 'one-time-code', gatewayId: 'launched-gateway' },
       });
     });

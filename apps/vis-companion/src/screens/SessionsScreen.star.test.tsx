@@ -3,7 +3,8 @@ import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, renderSessionsScreen, windowReads } from './sessions-screen-harness';
+import { gatewayCall } from '../test-gateway';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -66,17 +67,15 @@ describe('starring a session', () => {
     let window: string | null = null;
     let starred = false;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-      );
-      const head = url.pathname === '/v1/sessions' && !url.searchParams.has('root')
-        && (init?.method ?? 'GET') === 'GET';
+      const call = gatewayCall(input, init);
+      const head = windowReads([call]).length > 0;
+      const isStar = call.route === 'updateSession';
       if (head && starred && window !== null) return new Response(window);
       // A slow link: the page read that the tap starts lands before the star is saved.
-      if (init?.method === 'PATCH') await new Promise((resolve) => setTimeout(resolve, 150));
+      if (isStar) await new Promise((resolve) => setTimeout(resolve, 150));
       const response = await base(input, init);
       if (head && !starred) window = await response.clone().text();
-      if (init?.method === 'PATCH') starred = true;
+      if (isStar) starred = true;
       return response;
     }) as typeof fetch;
     restore = () => {
@@ -105,12 +104,12 @@ describe('starring a session', () => {
     restore = view.restore;
     await screen.findByText('Older session');
     const cell = () => screen.getByRole('group', { name: 'Older session actions' });
-    const patched = () => view.requests.filter((request) => request.method === 'PATCH');
+    const patched = () => view.requests.filter(({ route }) => route === 'updateSession');
 
     await userEvent.click(cell().querySelector('button[aria-label="Pin"]')!);
 
-    expect(patched().map((request) => [request.path, request.body])).toEqual([
-      ['/v1/sessions/older', { is_favorite: true }],
+    expect(patched().map(({ params, body }) => [params.sid, body])).toEqual([
+      ['older', { is_favorite: true }],
     ]);
     // The mark the row wears is the rank that came BACK — there is no local copy of
     // the tap left over to disagree with it.

@@ -44,11 +44,11 @@ describe('dictation across sessions', () => {
       label: 'laptop',
       sessions: [listSession({ id: 'one', title: 'Alpha one' }), listSession({ id: 'two', title: 'Beta two' })],
       routes: {
-        '/v1/capabilities': { version: 1, features: {
+        capabilities: { version: 1, features: {
           voice: { enabled: true, model: { status: 'ready' } },
           attachments: { max_files: 8, media_types: ['image/*'] },
         } },
-        '/v1/voice/model': { status: 'ready' },
+        voiceModel: { status: 'ready' },
       },
     }] });
     restore = () => { view.restore(); reset(); };

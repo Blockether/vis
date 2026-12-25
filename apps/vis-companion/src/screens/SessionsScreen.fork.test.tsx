@@ -29,7 +29,7 @@ describe('forking a session from its list row', () => {
           spaces: [
             spaceRow({ id: spaceId, name: 'Forks', color: 'blue', session_count: 1 }),
           ],
-          routes: { '/v1/sessions/s1/forks': { session: copy } },
+          routes: { forkSession: { session: copy } },
         },
       ],
       onOpen: (conn, sid, fresh) => {
@@ -47,8 +47,8 @@ describe('forking a session from its list row', () => {
     await userEvent.click(actions.getByRole('button', { name: 'Fork' }));
 
     await waitFor(() => expect(opened).toEqual([['forked', true]]));
-    expect(view.requests.filter((request) => request.path === '/v1/sessions/s1/forks')).toEqual([
-      expect.objectContaining({ method: 'POST', body: {} }),
+    expect(view.requests.filter(({ route }) => route === 'forkSession')).toEqual([
+      expect.objectContaining({ params: { sid: 's1' }, body: {} }),
     ]);
     expect(await screen.findByText('A session (fork)')).toBeVisible();
     expect(screen.queryByRole('button', { name: /newer session/ })).toBeNull();

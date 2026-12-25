@@ -6,6 +6,7 @@
 // bytes this DEVICE has, then and only then the gateway — so an artifact the
 // device has already seen is never downloaded twice.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall, mockGateway } from '../test-gateway';
 import type { GatewayConn } from './types';
 import { clearAttachmentCache } from './attachment-cache';
 import {
@@ -101,14 +102,14 @@ describe('downloading one produced artifact', () => {
   });
 
   it('asks the endpoint the descriptors index, with the bearer it demands', async () => {
+    const gateway = mockGateway({ attachment: new Response(new Uint8Array(8), { headers: { 'Content-Type': 'image/png' } }) });
     const client = new GatewayClient(CONN);
     await client.attachmentUrl('s 1', 'i/1', 3);
 
-    expect(asked).toEqual([
-      'http://gateway.example.com:7777/v1/sessions/s%201/iterations/i%2F1/attachments/3',
-    ]);
-    expect(auth).toEqual(['Bearer secret']);
-    expect(client.attachmentEndpoint('s 1', 'i/1', 3)).toBe(asked[0]);
+    const asked = { route: 'attachment', params: { sid: 's 1', iid: 'i/1', idx: '3' } };
+    expect(gateway.calls).toMatchObject([asked]);
+    expect(gateway.calls[0]?.headers.get('Authorization')).toBe('Bearer secret');
+    expect(gatewayCall(client.attachmentEndpoint('s 1', 'i/1', 3))).toMatchObject({ ...asked, origin: CONN.url });
   });
 
   it('downloads it ONCE per document, however many tiles ask', async () => {

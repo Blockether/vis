@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { mockGateway } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import type { RouterProvider } from '../lib/types';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
@@ -822,30 +823,29 @@ describe('composer response controls', () => {
   // Regression, session 75371ea8-06af-4853-9d13-1056672df5db: a failed
   // initial read left Astra's verbosity absent after the connection recovered.
   it.each([
-    ['/v1/settings', 'reconnect'],
-    ['/v1/router', 'wake'],
-    ['/v1/settings', 'session switch'],
-  ])('recovers %s on %s through the real gateway client', async (failedPath, recovery) => {
+    ['settings', 'reconnect'],
+    ['router', 'wake'],
+    ['settings', 'session switch'],
+  ] as const)('recovers %s on %s through the real gateway client', async (failed, recovery) => {
     const user = userEvent.setup();
     const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };
     const fleet = [routerProvider(pref.provider)];
     let verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
     let offline = true;
-    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-      const path = new URL(url).pathname;
-      if (offline && init?.method !== 'POST' && path.endsWith(failedPath)) throw new TypeError('Network unavailable');
-      if (path.endsWith('/v1/router')) return Response.json({ providers: fleet });
-      if (path.endsWith('/v1/settings') && init?.method === 'POST') {
-        expect(JSON.parse(String(init.body))).toMatchObject({ id: 'verbosity', action: 'value' });
+    const read = (route: typeof failed, answer: () => object) => () => {
+      if (offline && route === failed) throw new TypeError('Network unavailable');
+      return answer();
+    };
+    const http = mockGateway({
+      router: read('router', () => ({ providers: fleet })),
+      settings: read('settings', () => ({ items: { verbosity: { setting: verbosity } } })),
+      setSetting: ({ body }) => {
+        expect(body).toMatchObject({ id: 'verbosity', action: 'value' });
         verbosity = { ...verbosity, value: 'medium' };
-        return Response.json(verbosity);
-      }
-      return Response.json({ items: { verbosity: { setting: verbosity } } });
+        return verbosity;
+      },
     });
-    vi.stubGlobal('fetch', fetcher);
-    const gateway = new GatewayClient({
-      url: `http://gateway.example.com/${recovery}${failedPath}`,
-    });
+    const gateway = new GatewayClient({ url: `http://gateway.example.com/${recovery}` });
     const submitTurn = turnSubmitter();
     let connectionState = false;
     const connectionListeners = new Set<(connected: boolean) => void>();
@@ -869,14 +869,11 @@ describe('composer response controls', () => {
         },
       },
     });
-    // The base path names the failed route; match the path after it.
-    const base = new URL(`http://gateway.example.com/${recovery}${failedPath}`).pathname;
-    const settingsReads = () => fetcher.mock.calls.filter(([url, init]) =>
-      (init?.method ?? 'GET') === 'GET' && /^\/v1\/settings(?:\/|$)/.test(new URL(url).pathname.slice(base.length)));
+    const settingsReads = () => http.to('settings');
     await act(async () => {});
-    if (failedPath !== '/v1/settings') expect(settingsReads()).toHaveLength(1);
+    if (failed !== 'settings') expect(settingsReads()).toHaveLength(1);
     const settingsBeforeRecovery = settingsReads().length;
-    expect(fetcher.mock.calls.some(([url]) => new URL(url).pathname.endsWith(failedPath))).toBe(true);
+    expect(http.to(failed)).not.toHaveLength(0);
     offline = false;
     act(() => {
       if (recovery === 'reconnect') {
@@ -896,13 +893,9 @@ describe('composer response controls', () => {
     // A later failed refresh must retain the recovered, chosen value.
     gateway.invalidateRouter();
     offline = true;
-    const attempts = fetcher.mock.calls.filter(([url]) => new URL(url).pathname.endsWith(failedPath)).length;
+    const attempts = http.to(failed).length;
     act(() => window.dispatchEvent(new Event('online')));
-    await waitFor(() =>
-      expect(fetcher.mock.calls.filter(([url]) => new URL(url).pathname.endsWith(failedPath)).length).toBeGreaterThan(
-        attempts,
-      ),
-    );
+    await waitFor(() => expect(http.to(failed).length).toBeGreaterThan(attempts));
     await openPicker(user);
     expect(knobValue('Verbosity')).toBe('medium');
     await user.keyboard('{Escape}');
@@ -919,15 +912,9 @@ describe('composer response controls', () => {
     const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };
     const fleet = [routerProvider(pref.provider)];
     const verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
-    const fetcher = vi.fn(async (url: string) => {
-      const path = new URL(url).pathname;
-      if (path.endsWith('/v1/router')) return Response.json({ providers: fleet });
-      return Response.json({ items: { verbosity: { setting: verbosity } } });
-    });
-    vi.stubGlobal('fetch', fetcher);
+    const http = mockGateway({ router: { providers: fleet }, settings: { items: { verbosity: { setting: verbosity } } } });
     const gateway = new GatewayClient({ url: 'http://gateway.example.com/first-connect' });
-    const verbosityReads = () =>
-      fetcher.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/v1/settings')).length;
+    const verbosityReads = () => http.to('settings').length;
     const connectionListeners = new Set<(connected: boolean) => void>();
     const emit = (connected: boolean) =>
       act(() => {
@@ -972,15 +959,10 @@ describe('composer response controls', () => {
       routerProvider('anthropic-coding-plan', { default_model: 'claude-opus-5-5', models: ['claude-opus-5-5'] }),
       routerProvider('openai-codex', { is_default: false, models: ['gpt-6-astra', 'gpt-6-luna'] }),
     ];
-    const fetcher = vi.fn(async (url: string) => {
-      const { pathname, searchParams } = new URL(url);
-      if (pathname.endsWith('/v1/router')) return Response.json({ providers: fleet });
-      if (pathname.endsWith('/v1/sessions/s1') && searchParams.get('include') === 'model') {
-        return Response.json({ model_settings: { model: null, default: own } });
-      }
-      return Response.json(null);
+    mockGateway({
+      router: { providers: fleet },
+      session: ({ query }) => (query.include === 'model' ? { model_settings: { model: null, default: own } } : null),
     });
-    vi.stubGlobal('fetch', fetcher);
     const gateway = new GatewayClient({ url: 'http://gateway.example.com/session-default' });
     renderSessionScreen({
       client: {

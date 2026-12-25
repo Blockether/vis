@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import { abortableDelay, GatewayClient, linkSignals } from './gateway';
 
@@ -144,20 +145,18 @@ it('shares a health request without letting one reader abort the other', async (
 it('shares a session model read between the pin and default', async () => {
   const model = { provider: 'own', model: 'pinned' };
   const fallback = { provider: 'project', model: 'default' };
-  const fetchModel = vi.fn(async (_url: string) => Response.json({ model_settings: { model, default: fallback } }));
-  vi.stubGlobal('fetch', fetchModel);
+  const gateway = mockGateway({ session: { model_settings: { model, default: fallback } } });
   const client = new GatewayClient({ url: 'https://shared-model.example.com' });
   await expect(Promise.all([client.sessionModel('s1'), client.defaultModel(undefined, 's1')]))
     .resolves.toEqual([model, fallback]);
-  expect(fetchModel).toHaveBeenCalledExactlyOnceWith(
-    'https://shared-model.example.com/v1/sessions/s1?include=model', expect.anything(),
-  );
+  expect(gateway.calls).toEqual([expect.objectContaining({ route: 'session', params: { sid: 's1' }, query: { include: 'model' } })]);
 });
 
 it('keeps the session-model 404 and lets the default fall back to the router', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('?include=model')
-    ? new Response(null, { status: 404 })
-    : Response.json({ providers: [{ id: 'global', is_default: true, default_model: 'fallback' }] })));
+  mockGateway({
+    session: new Response(null, { status: 404 }),
+    router: { providers: [{ id: 'global', is_default: true, default_model: 'fallback' }] },
+  });
   const client = new GatewayClient({ url: 'https://missing-model.example.com' });
   await expect(client.sessionModel('missing')).rejects.toMatchObject({ status: 404 });
   await expect(client.defaultModel(undefined, 'missing')).resolves.toEqual({ provider: 'global', model: 'fallback' });

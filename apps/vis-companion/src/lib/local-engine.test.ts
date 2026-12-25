@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../test-gateway';
 
 type Host = (command: string) => Promise<unknown>;
 type DesktopWindow = Window & { __TAURI__?: unknown };
@@ -23,7 +24,7 @@ function computer(start: {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!world.isUp) throw new TypeError('connection refused');
     // The health route answers each client, also one that the gateway refuses.
-    if (String(input).includes('/healthz')) {
+    if (gatewayCall(input, init).route === 'health') {
       return Response.json({ id: 'gw-local', require_token: Boolean(start.token) });
     }
     const sent = new Headers(init?.headers).get('Authorization');

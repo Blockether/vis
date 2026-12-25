@@ -5,6 +5,7 @@
 // a memory-only map that dies with the webview, MCP from no cache at all, and
 // Notifications from a capability refusal nothing remembered.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import type { McpServer, RouterProvider } from './types';
 
@@ -146,30 +147,23 @@ describe('settings panels across a cold start', () => {
 
 describe('reading the provider fleet on demand', () => {
   it('reuses the live answer after the panel opens', async () => {
-    const asked: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        asked.push(String(url));
-        return Promise.resolve(json({ providers }));
-      }),
-    );
+    const gateway = mockGateway({ router: { providers } });
     const mod = await import('./gateway');
     const client = new mod.GatewayClient(conn);
-    const routerReads = () => asked.filter((url) => new URL(url).pathname === '/v1/router');
+    const routerReads = () => gateway.to('router');
 
     expect(routerReads()).toHaveLength(0);
     await client.router(undefined, { live: true });
     await client.router(undefined, { live: true });
     await client.router();
     expect(routerReads()).toHaveLength(1);
-    expect(new URL(routerReads()[0]!).searchParams.get('probe')).toBeNull();
+    expect(routerReads()[0]?.query).not.toHaveProperty('probe');
 
     // The reload button wants a new check. The gateway can reuse a recent one for a
     // plain read, so the button must not join it.
     client.invalidateRouter();
     await Promise.all([client.router(), client.router(undefined, { probe: 'all' })]);
-    expect(routerReads().map((url) => new URL(url).searchParams.get('probe'))).toEqual([null, null, 'all']);
+    expect(routerReads().map(({ query }) => query.probe)).toEqual([undefined, undefined, 'all']);
   });
 });
 

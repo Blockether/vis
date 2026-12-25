@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { mockGateway, reply } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import { SettingsDialog } from './SettingsScreen';
 import type { GatewayConn } from '../lib/types';
@@ -9,53 +10,33 @@ import type { GatewayConn } from '../lib/types';
 const URL_A = 'http://10.0.0.5:7890';
 const URL_B = 'http://10.0.0.6:7890';
 
-/**
- * A machine that answers every read with an empty body, so the bands can paint. Its
- * settings catalog still names a revision, because the client refuses one that does not.
- */
-const quiet = (input?: RequestInfo | URL) =>
-  Promise.resolve(
-    new Response(
-      JSON.stringify(
-        input && new URL(String(input), URL_A).pathname === '/v1/settings'
-          ? { revision: 'quiet-1', groups: [] }
-          : {},
-      ),
-      {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      },
-    ),
-  );
-
-/** A reachable gateway whose protocol floor excludes this app build. */
-const incompatibleSettings = (input: RequestInfo | URL) => {
-  const path = new URL(String(input), URL_A).pathname;
-  if (path !== '/v1/settings') return quiet(input);
-  return Promise.resolve(
-    new Response(
-      JSON.stringify({
-        error: {
-          type: 'incompatible_protocol',
-          title: 'Update this client',
-          message: 'The gateway speaks protocol 4 and no longer serves clients below protocol 4.',
-        },
-      }),
-      { status: 426, headers: { 'Content-Type': 'application/json' } },
-    ),
-  );
+/** A machine that has nothing to show. Its settings name a revision, which the client requires. */
+const QUIET = {
+  settings: { revision: 'quiet-1', groups: [] },
+  router: { providers: [] },
+  mcpServers: { servers: [] },
+  automations: { automations: [] },
+  capabilities: {},
+  health: {},
 };
 
-let previousFetch: typeof fetch;
+/** A reachable gateway whose protocol floor excludes this app build. */
+const incompatible = reply(426, {
+  error: {
+    type: 'incompatible_protocol',
+    title: 'Update this client',
+    message: 'The gateway speaks protocol 4 and no longer serves clients below protocol 4.',
+  },
+});
+
+let gateway: ReturnType<typeof mockGateway>;
 
 beforeEach(() => {
-  previousFetch = globalThis.fetch;
-  globalThis.fetch = vi.fn(quiet) as unknown as typeof fetch;
+  gateway = mockGateway(QUIET);
 });
 
 afterEach(() => {
   cleanup();
-  globalThis.fetch = previousFetch;
   globalThis.localStorage?.clear();
   vi.restoreAllMocks();
 });
@@ -183,16 +164,7 @@ describe('machine settings disclosures', () => {
       fallback_model: null,
       status: { is_authenticated: false, auth_state: 'unverified' },
     });
-    globalThis.fetch = vi.fn((input?: RequestInfo | URL) =>
-      input && new URL(String(input), URL_C).pathname === '/v1/router'
-        ? Promise.resolve(
-            new Response(
-              JSON.stringify({ providers: [signedOut('oauth-plan', 'oauth'), signedOut('token-plan', 'api-key')] }),
-              { status: 200, headers: { 'Content-Type': 'application/json' } },
-            ),
-          )
-        : quiet(input),
-    ) as unknown as typeof fetch;
+    gateway.answer({ router: { providers: [signedOut('oauth-plan', 'oauth'), signedOut('token-plan', 'api-key')] } });
     const view = open([{ url: URL_C, token: 't', id: 'de2c15686eaef0f4' }], URL_C, 'token-plan');
 
     const token = await screen.findByRole('button', { name: /^TOKEN-PLAN/ });
@@ -205,7 +177,7 @@ describe('machine settings disclosures', () => {
   // Regression, issue #ea166d2d-d22f-4a89-b117-d058641b7422: a protocol refusal
   // proves the machine answered, so no unreachable-machine panel may follow it.
   it('does not call a protocol-incompatible machine unreachable', async () => {
-    globalThis.fetch = vi.fn(incompatibleSettings) as unknown as typeof fetch;
+    gateway.answer({ settings: incompatible });
     const view = open([{ url: URL_A, token: 't', id: 'be2c15686eaef0f4' }]);
 
     await waitFor(() =>
@@ -219,14 +191,11 @@ describe('machine settings disclosures', () => {
   // painted before the catalog answered, so a refusal shrank the sheet from full height.
   it('mounts no settings section before the machine answers with its catalog', async () => {
     let refuse!: () => void;
-    const fetcher = vi.fn((input: RequestInfo | URL) => {
-      const url = new URL(String(input), URL_A);
-      if (url.pathname !== '/v1/settings' || url.searchParams.has('ids')) return quiet(input);
-      return new Promise<Response>((resolve) => {
-        refuse = () => void incompatibleSettings(input).then(resolve);
-      });
+    gateway.answer({
+      settings: ({ query }) => 'ids' in query ? QUIET.settings : new Promise<Response>((resolve) => {
+        refuse = () => resolve(incompatible.clone());
+      }),
     });
-    globalThis.fetch = fetcher as unknown as typeof fetch;
     // A machine no earlier case has read, so no cached catalog paints first.
     const view = open([{ url: 'http://10.0.0.7:7890', token: 't', id: 'd41f7a9e03b2c5e8' }]);
 
@@ -239,9 +208,8 @@ describe('machine settings disclosures', () => {
       expect(screen.getAllByText(/gateway speaks protocol 4/i).length).toBeGreaterThan(0),
     );
     expect(screen.queryByText('Models')).toBeNull();
-    const paths = fetcher.mock.calls.map(([input]) => new URL(String(input), URL_A).pathname);
-    expect(paths).not.toContain('/v1/mcp/servers');
-    expect(paths).not.toContain('/v1/automations');
+    expect(gateway.to('mcpServers')).toEqual([]);
+    expect(gateway.to('automations')).toEqual([]);
     view.unmount();
   });
 
@@ -261,6 +229,7 @@ describe('machine settings disclosures', () => {
 
   it('retries an offline machine without fetching or expanding its settings', async () => {
     const conn = { url: 'http://10.0.0.5:7891', label: 'laptop' };
+    const online = globalThis.fetch;
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
     globalThis.fetch = fetcher;
     const view = open([conn]);
@@ -287,8 +256,8 @@ describe('machine settings disclosures', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('MCP servers')).toBeNull();
 
-    fetcher.mockImplementation(quiet);
-    await act(async () => answer(await quiet()));
+    fetcher.mockImplementation(online);
+    await act(async () => answer(Response.json({})));
     const laptop = within(screen.getByRole('navigation')).getByRole('button', { name: 'laptop', expanded: false });
     expect(screen.queryByText('MCP servers')).toBeNull();
     fireEvent.click(laptop);

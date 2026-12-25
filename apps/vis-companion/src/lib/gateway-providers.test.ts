@@ -3,7 +3,7 @@
 // to list what could be added, add one, or remove one — so the URLs, the shape
 // they unwrap, and the router cache they must drop are all worth pinning.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mockGateway } from '../test-gateway';
+import { inOrder, mockGateway } from '../test-gateway';
 import { GatewayClient } from './gateway';
 import type { GatewayConn } from './types';
 
@@ -11,12 +11,6 @@ import type { GatewayConn } from './types';
 vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= globalThis; });
 
 const CONN: GatewayConn = { id: 'gw', url: 'http://gateway.example.com:7777', token: 'secret' };
-
-/** An answer that changes with each call and then stays at the last one. */
-function inOrder(...answers: unknown[]) {
-  let next = 0;
-  return () => answers[Math.min(next++, answers.length - 1)];
-}
 
 afterEach(() => {
   vi.useRealTimers();

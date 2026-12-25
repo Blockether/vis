@@ -3,11 +3,15 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, renderSessionsScreen, windowReads } from './sessions-screen-harness';
+import { gatewayCall, reply } from '../test-gateway';
 import { projectTally } from '../test-wire';
 
 let restore = () => {};
 afterEach(() => restore());
+
+const deletedSessions = (view: ReturnType<typeof renderSessionsScreen>) =>
+  view.requests.filter(({ route }) => route === 'deleteSession').map(({ params }) => params.sid).sort();
 
 const machines = () => [
   {
@@ -39,7 +43,7 @@ describe('deleting one session confirms inside its own row', () => {
     await waitFor(() =>
       expect(
         view.requests.some(
-          (request) => request.method === 'DELETE' && request.path === '/v1/sessions/a1',
+          ({ route, params }) => route === 'deleteSession' && params.sid === 'a1',
         ),
       ).toBe(true),
     );
@@ -62,7 +66,7 @@ describe('deleting one session confirms inside its own row', () => {
 
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Delete First?' })).toBeNull());
     expect(screen.getByText('First')).toBeVisible();
-    expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
+    expect(view.requests.some(({ route }) => route?.startsWith('delete'))).toBe(false);
   });
 });
 
@@ -82,14 +86,11 @@ describe('a project band holds only its own menu', () => {
           project_id: 'p-busy', root: '/Users/dev/project', name: 'project',
           session_count: 1, live_count: 1, awaiting_count: 0, last_activity_ms: 0,
         })],
+        routes: { deleteProject: reply(409, { error: { type: 'session-busy' } }) },
       }],
     });
     restore = view.restore;
     await screen.findByText('First');
-    const gateway = globalThis.fetch;
-    globalThis.fetch = async (input, init) => init?.method === 'DELETE'
-      ? new Response(JSON.stringify({ error: { type: 'session-busy' } }), { status: 409 })
-      : gateway(input, init);
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for project' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
@@ -101,6 +102,10 @@ describe('a project band holds only its own menu', () => {
   });
 
   it('clears the completed confirmation when the root group stays mounted', async () => {
+    let complete!: () => void;
+    const response = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
     const view = renderSessionsScreen({
       machines: [
         {
@@ -117,22 +122,13 @@ describe('a project band holds only its own menu', () => {
               last_activity_ms: 0,
             }),
           ],
-          routes: { '/v1/projects/p-project': { deleted_session_ids: [] } },
+          routes: { deleteProject: () => response.then(() => ({ deleted_session_ids: [] })) },
         },
       ],
     });
     restore = view.restore;
     await screen.findByText('Unassigned session');
     view.requests.length = 0;
-    let complete!: () => void;
-    const response = new Promise<void>((resolve) => {
-      complete = resolve;
-    });
-    const gateway = globalThis.fetch;
-    globalThis.fetch = async (input, init) => {
-      if (init?.method === 'DELETE') await response;
-      return gateway(input, init);
-    };
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for project' }));
     const menu = await screen.findByRole('dialog', { name: 'project' });
@@ -146,8 +142,8 @@ describe('a project band holds only its own menu', () => {
     expect(screen.queryByText('Deleting...')).toBeNull();
     expect(screen.getByText('Unassigned session')).toBeInTheDocument();
     expect(
-      view.requests.filter((request) => request.method === 'DELETE').map((request) => request.path),
-    ).toEqual(['/v1/projects/p-project?is_recursive=true']);
+      view.requests.filter(({ route }) => route?.startsWith('delete')),
+    ).toMatchObject([{ route: 'deleteProject', params: { pid: 'p-project' }, query: { is_recursive: 'true' } }]);
   });
 });
 
@@ -180,7 +176,7 @@ describe('deleting a project asks inside its own menu', () => {
     expect(confirm).toHaveClass('enabled:hover:text-err');
     expect(confirm.parentElement).toHaveClass('py-(--layout-sm)');
     expect(screen.getAllByRole('dialog')).toEqual([sheet]);
-    expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
+    expect(view.requests.some(({ route }) => route?.startsWith('delete'))).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep the project' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
@@ -189,7 +185,7 @@ describe('deleting a project asks inside its own menu', () => {
     await waitFor(() =>
       expect(
         view.requests.some(
-          (request) => request.method === 'DELETE' && request.path === '/v1/sessions/a1',
+          ({ route, params }) => route === 'deleteSession' && params.sid === 'a1',
         ),
       ).toBe(true),
     );
@@ -223,11 +219,8 @@ describe('deleting a folder-only project', () => {
 
     await waitFor(() =>
       expect(
-        view.requests
-          .filter((request) => request.method === 'DELETE')
-          .map((request) => request.path)
-          .sort(),
-      ).toEqual(['/v1/sessions/a1', '/v1/sessions/a2']),
+        deletedSessions(view),
+      ).toEqual(['a1', 'a2']),
     );
   });
 });
@@ -248,15 +241,6 @@ describe('deleting a session does not re-download the fleet', () => {
     { label: 'beta', sessions: [listSession({ id: 'b1', title: 'Elsewhere' })] },
   ];
 
-  const listReads = (view: { requests: { method: string; path: string }[] }) =>
-    view.requests.filter(
-      (request) =>
-        request.method === 'GET' &&
-        request.path.startsWith('/v1/sessions?') &&
-        // A project's page is a read of ITS own (`GatewayClient.listProjectPage`).
-        !request.path.includes('root='),
-    );
-
   it('drops the active row locally and re-lists nothing', async () => {
     const view = renderSessionsScreen({ machines: fleet() });
     restore = view.restore;
@@ -275,7 +259,7 @@ describe('deleting a session does not re-download the fleet', () => {
     await waitFor(() => expect(screen.queryByText('First')).toBeNull());
     expect(screen.getByText('Second')).toBeVisible();
     expect(screen.queryByText('Elsewhere')).toBeNull();
-    expect(listReads(view)).toEqual([]);
+    expect(windowReads(view.requests)).toEqual([]);
   });
 
   it("renames from the gateway's own answer, re-listing nothing", async () => {
@@ -284,7 +268,7 @@ describe('deleting a session does not re-download the fleet', () => {
         {
           label: 'alpha',
           sessions: [listSession({ id: 'a1', title: 'First' })],
-          routes: { '/v1/sessions/a1': listSession({ id: 'a1', title: 'Renamed' }) },
+          routes: { updateSession: listSession({ id: 'a1', title: 'Renamed' }) },
         },
         { label: 'beta', sessions: [listSession({ id: 'b1', title: 'Elsewhere' })] },
       ],
@@ -307,11 +291,11 @@ describe('deleting a session does not re-download the fleet', () => {
     await waitFor(() => expect(screen.getByText('Renamed')).toBeVisible());
     expect(
       view.requests
-        .filter((request) => request.method === 'PATCH')
-        .map((request) => [request.path, request.body]),
-    ).toEqual([['/v1/sessions/a1', { title: 'Renamed' }]]);
+        .filter(({ route }) => route === 'updateSession')
+        .map(({ params, body }) => [params.sid, body]),
+    ).toEqual([['a1', { title: 'Renamed' }]]);
     expect(screen.queryByText('Elsewhere')).toBeNull();
-    expect(listReads(view)).toEqual([]);
+    expect(windowReads(view.requests)).toEqual([]);
   });
 });
 
@@ -329,11 +313,6 @@ describe('deleting a Shift-selected batch of sessions', () => {
   ];
   const surface = (sid: string) =>
     document.querySelector(`[data-session-id="${sid}"]`) as HTMLElement;
-  const deletes = (view: ReturnType<typeof renderSessionsScreen>) =>
-    view.requests
-      .filter((request) => request.method === 'DELETE')
-      .map((request) => request.path)
-      .sort();
 
   async function selectAll() {
     const matchMedia = window.matchMedia;
@@ -362,10 +341,10 @@ describe('deleting a Shift-selected batch of sessions', () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     globalThis.fetch = async (input, init) => {
-      if (init?.method === 'DELETE') {
+      if (gatewayCall(input, init).route === 'deleteSession') {
         await pending;
-        if (String(input).includes('/sessions/b2')) {
-          return new Response(JSON.stringify({ error: { type: 'session-busy' } }), { status: 409 });
+        if (gatewayCall(input, init).params.sid === 'b2') {
+          return reply(409, { error: { type: 'session-busy' } });
         }
       }
       return gateway(input, init);
@@ -385,10 +364,10 @@ describe('deleting a Shift-selected batch of sessions', () => {
     const view = await selectAll();
     fireEvent.keyDown(window, { key: 'Delete' });
     await screen.findByRole('group', { name: 'Delete 3 selected sessions?' });
-    expect(deletes(view)).toEqual([]);
+    expect(deletedSessions(view)).toEqual([]);
     fireEvent.click(await screen.findByText('Yes, delete'));
     await waitFor(() =>
-      expect(deletes(view)).toEqual(['/v1/sessions/b1', '/v1/sessions/b2', '/v1/sessions/b3']),
+      expect(deletedSessions(view)).toEqual(['b1', 'b2', 'b3']),
     );
     expect(await screen.findByText('Deleted 3 sessions.')).toBeVisible();
     await waitFor(() => expect(screen.queryByText('Two')).toBeNull());
@@ -403,7 +382,7 @@ describe('deleting a Shift-selected batch of sessions', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     fireEvent.click(await screen.findByText('Yes, delete'));
     await waitFor(() =>
-      expect(deletes(view)).toEqual(['/v1/sessions/b1', '/v1/sessions/b2', '/v1/sessions/b3']),
+      expect(deletedSessions(view)).toEqual(['b1', 'b2', 'b3']),
     );
   });
 
@@ -414,7 +393,7 @@ describe('deleting a Shift-selected batch of sessions', () => {
     fireEvent.keyDown(field, { key: 'Backspace' });
     field.remove();
     expect(screen.queryByRole('group', { name: 'Delete 3 selected sessions?' })).toBeNull();
-    expect(deletes(view)).toEqual([]);
+    expect(deletedSessions(view)).toEqual([]);
   });
 });
 
@@ -456,13 +435,13 @@ describe('archiving a Shift-selected batch of sessions', () => {
     await waitFor(() =>
       expect(
         view.requests
-          .filter((request) => request.method === 'PATCH')
-          .map((request) => [request.path, request.body])
+          .filter(({ route }) => route === 'updateSession')
+          .map(({ params, body }) => [params.sid, body])
           .sort(),
       ).toEqual([
-        ['/v1/sessions/c1', { archived: true }],
-        ['/v1/sessions/c2', { archived: true }],
-        ['/v1/sessions/c3', { archived: true }],
+        ['c1', { archived: true }],
+        ['c2', { archived: true }],
+        ['c3', { archived: true }],
       ]),
     );
     await waitFor(() => expect(screen.queryByText('Two')).toBeNull());
@@ -508,7 +487,7 @@ describe('deleting a selected batch of projects', () => {
 
     fireEvent.keyDown(window, { key: 'Delete' });
     const sheet = await screen.findByRole('dialog', { name: 'one' });
-    expect(view.requests.some((request) => request.method === 'DELETE')).toBe(false);
+    expect(view.requests.some(({ route }) => route?.startsWith('delete'))).toBe(false);
     fireEvent.click(within(sheet).getByRole('button', { name: 'Delete' }));
     expect(screen.queryByRole('dialog', { name: 'one' })).toBeNull();
     expect(screen.queryByRole('region', { name: /^one sessions/ })).toBeNull();
@@ -516,11 +495,8 @@ describe('deleting a selected batch of projects', () => {
 
     await waitFor(() =>
       expect(
-        view.requests
-          .filter((request) => request.method === 'DELETE')
-          .map((request) => request.path)
-          .sort(),
-      ).toEqual(['/v1/sessions/o1', '/v1/sessions/t1']),
+        deletedSessions(view),
+      ).toEqual(['o1', 't1']),
     );
     await waitFor(() => expect(screen.queryByRole('region', { name: /^two sessions/ })).toBeNull());
     expect(screen.queryByRole('region', { name: /^one sessions/ })).toBeNull();

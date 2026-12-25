@@ -10,7 +10,8 @@ const badge = vi.hoisted(() => ({
 }));
 vi.mock('../lib/badge', () => badge);
 
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, pageReads, renderSessionsScreen, windowReads } from './sessions-screen-harness';
+import type { GatewayCall } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 
 import { forgetListScroll, parkedListScroll, rememberListScroll } from '../lib/list-scroll';
@@ -22,12 +23,7 @@ const settle = async (ms = 0) => {
   });
 };
 
-// A project's page is a read of ITS own now (`GatewayClient.listProjectPage`), so
-// the FLEET read — the one this poll owns — is the one without a `root=`.
-const listReads = (requests: { path: string }[]) =>
-  requests.filter(
-    (request) => request.path.startsWith('/v1/sessions?') && !request.path.includes('root='),
-  ).length;
+const listReads = (requests: GatewayCall[]) => windowReads(requests).length;
 let restore = () => {};
 
 // Regression, user report (paraphrased: "entering the session list makes it flicker, and
@@ -78,9 +74,8 @@ describe('a poll that changes nothing leaves the list alone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand beta' }));
     await settle(50);
 
-    const pages = (root: string) => view.requests.filter(({ path }) =>
-      path.startsWith('/v1/sessions?') && path.includes(`root=${encodeURIComponent(root)}`),
-    ).length;
+    const pages = (root: string) =>
+      pageReads(view.requests).filter(({ query }) => query.root === root).length;
     const before = [pages('/work/alpha'), pages('/work/beta')];
     expect(before).toEqual([1, 1]);
 
@@ -157,14 +152,14 @@ describe('the list parked behind an open session', () => {
         {
           label: 'beta',
           sessions: [listSession({ id: 'same', title: 'Second' })],
-          routes: { '/v1/sessions/same/turns': { turn_id: 'turn-1', status: 'queued' } },
+          routes: { submitTurn: { turn_id: 'turn-1', status: 'queued' } },
         },
       ],
     });
     restore = view.restore;
     await settle(50);
     const reads = () => view.conns.map((conn) =>
-      listReads(view.requests.filter(({ machine }) => machine === conn.url)),
+      listReads(view.requests.filter(({ origin }) => origin === conn.url)),
     );
     expect(reads()).toEqual([1, 1]);
 
@@ -211,7 +206,7 @@ it('backs off unchanged heads only on the inactive machine', async () => {
   });
   try {
     const reads = () => view.conns.map((conn) =>
-      listReads(view.requests.filter(({ machine }) => machine === conn.url)),
+      listReads(view.requests.filter(({ origin }) => origin === conn.url)),
     );
     await settle(50);
     for (let poll = 0; poll < 3; poll += 1) await settle(5_000);

@@ -27,7 +27,7 @@ describe('the addresses a resumed app asks about', () => {
       machines: [{ label: 'tower', url: HERE, alts: [GONE] }],
       unreachable: [GONE],
     });
-    const probes = () => view.requests.filter((href) => href.startsWith(GONE)).length;
+    const probes = () => view.requests.filter(({ origin }) => origin === GONE).length;
     try {
       // The app does try it once — an address is only silent after it has been
       // asked.

@@ -84,8 +84,8 @@ describe('the NEW badge', () => {
     const machine = {
       sessions: [row],
       routes: {
-        '/v1/sessions/s1': arrived,
-        '/v1/sessions/s1/read': { is_unread: false, seen_answers: 3 },
+        session: arrived,
+        markRead: { is_unread: false, seen_answers: 3 },
       },
     };
     const view = renderSessionsScreen({ machines: [machine] });

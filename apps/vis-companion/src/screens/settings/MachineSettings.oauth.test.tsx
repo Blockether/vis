@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { mockGateway } from '../../test-gateway';
 import { renderOpenBands } from '../../test-settings';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { McpServersPanel } from './MachineSettings';
@@ -212,16 +213,7 @@ function pairedHttpClient() {
 }
 it('starts native MCP sign-in on a paired HTTP gateway without another consent dialog', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const fetch = vi.fn().mockImplementation(
-    async (url: string) =>
-      new Response(
-        JSON.stringify({
-          ...flow,
-          status: url.endsWith('/complete') ? 'ok' : 'pending',
-        }),
-      ),
-  );
-  vi.stubGlobal('fetch', fetch);
+  const http = mockGateway({ mcpAuthStart: flow, mcpAuthPoll: flow, mcpAuthCancel: {}, mcpAuthComplete: { ...flow, status: 'ok' } });
   const { returns } = browser();
   const gateway = pairedHttpClient();
   renderOpenBands(<McpServersPanel client={gateway} />);
@@ -230,16 +222,12 @@ it('starts native MCP sign-in on a paired HTTP gateway without another consent d
   expect(confirm).not.toHaveBeenCalled();
   await returns();
   await waitFor(() => expect(screen.queryByText('signing in')).toBeNull());
-  const start = fetch.mock.calls.find(([url]) => url.endsWith('/start'))!;
-  expect(JSON.parse(start[1].body)).toEqual({ callback_mode: 'loopback' });
-  const completion = fetch.mock.calls.find(([url]) => url.endsWith('/complete'))!;
-  expect(completion[0]).toBe('http://10.0.0.5:7890/v1/mcp/servers/work/auth/complete');
-  expect(JSON.parse(completion[1].body)).toEqual({ flow_id: 'test-flow', input: callback });
-  for (const [url, options] of fetch.mock.calls) {
-    expect(url).toMatch(/^http:\/\/10\.0\.0\.5:7890\/v1\/mcp\/servers\/work\/auth\//);
-    expect(options.headers.get('Authorization')).toBe('Bearer test-paired-token');
-    expect(options.redirect).toBe('error');
-    expect(options.cache).toBe('no-store');
+  expect(http.to('mcpAuthStart')[0]?.body).toEqual({ callback_mode: 'loopback' });
+  expect(http.to('mcpAuthComplete')[0]?.body).toEqual({ flow_id: 'test-flow', input: callback });
+  for (const call of http.calls) {
+    expect(call).toMatchObject({ route: expect.stringMatching(/^mcpAuth/), origin: 'http://10.0.0.5:7890', params: { name: 'work' } });
+    expect(call.headers.get('Authorization')).toBe('Bearer test-paired-token');
+    expect(call.init).toMatchObject({ redirect: 'error', cache: 'no-store' });
   }
   expect(confirm).not.toHaveBeenCalled();
 });

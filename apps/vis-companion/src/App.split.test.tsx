@@ -108,8 +108,7 @@ describe('a desk keeps the list beside the conversation', () => {
       machines: [{
         sessions: [lead],
         routes: {
-          '/v1/sessions/lead': { ...lead, queued_turns: [] },
-          '/v1/sessions/child': { ...child, queued_turns: [] },
+          session: ({ params }) => ({ ...(params.sid === 'lead' ? lead : child), queued_turns: [] }),
         },
       }],
     });

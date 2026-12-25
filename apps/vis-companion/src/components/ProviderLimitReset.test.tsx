@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { mockGateway, reply } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import type { GatewayConn, ProviderResetOutcome, RouterProvider } from '../lib/types';
 import { ProviderRows } from './ProviderAuth';
@@ -9,7 +10,6 @@ import { ProviderLimitReset } from './ProviderLimitReset';
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
   localStorage.clear();
 });
 const credits = { status: 'ok' as const, account_id: 'account-1', available_count: 2 };
@@ -169,7 +169,6 @@ it('refreshes missing reset data from the row action without consuming a reset',
 it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a lost response after reopening', async () => {
   let count = 1;
   let failRefresh = false;
-  const calls: { path: string; body?: { account_id: string; idempotency_key: string } }[] = [];
   const provider: RouterProvider = {
     id: 'openai-codex',
     label: 'OpenAI Codex',
@@ -188,34 +187,17 @@ it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a 
       limits: [{ label: 'Weekly', used_percent: 100 }],
     },
   });
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url, init) => {
-      const path = new URL(String(url)).pathname;
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ path, body });
-      if (path.endsWith('/consume')) {
-        count = 0;
-        return new Response(
-          JSON.stringify(
-            calls.filter((call) => call.body).length === 1
-              ? { error: 'reset-unconfirmed' }
-              : { outcome: 'already_redeemed' },
-          ),
-          { status: calls.filter((call) => call.body).length === 1 ? 502 : 200 },
-        );
-      }
-      if (path === '/v1/router')
-        return new Response(JSON.stringify({ providers: [{ ...provider, limits: limits() }] }));
-      if (path.endsWith('/status'))
-        return new Response(JSON.stringify({ status: provider.status }));
-      if (path.endsWith('/limits'))
-        return new Response(JSON.stringify({ report: limits() }), {
-          status: failRefresh ? 503 : 200,
-        });
-      throw new Error(`Unexpected endpoint ${path}`);
-    }),
-  );
+  const gateway = mockGateway({
+    consumeProviderResetCredit: () => {
+      count = 0;
+      return gateway.to('consumeProviderResetCredit').length === 1
+        ? reply(502, { error: 'reset-unconfirmed' })
+        : { outcome: 'already_redeemed' };
+    },
+    router: () => ({ providers: [{ ...provider, limits: limits() }] }),
+    providerStatus: { status: provider.status },
+    providerLimits: () => reply(failRefresh ? 503 : 200, { report: limits() }),
+  });
   const client = new GatewayClient({
     id: 'ui-reset',
     url: 'https://gateway.example.com',
@@ -239,10 +221,11 @@ it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a 
   fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
   await screen.findByText(/already processed/);
   expect(screen.getByText('Available resets could not be checked.')).toBeVisible();
-  const posts = calls.filter((call) => call.body);
+  const posts = gateway.to('consumeProviderResetCredit');
   expect(posts).toHaveLength(2);
-  expect(posts[0].body).toEqual(posts[1].body);
-  expect(calls.filter((call) => call.path.endsWith('/limits')).length).toBeGreaterThanOrEqual(4);
+  expect(posts[0]?.body).toMatchObject({ account_id: 'account-1' });
+  expect(posts[0]?.body).toEqual(posts[1]?.body);
+  expect(gateway.to('providerLimits').length).toBeGreaterThanOrEqual(4);
   expect(client.hasPendingProviderReset('openai-codex', 'account-1')).toBe(false);
 });
 
@@ -281,24 +264,15 @@ it.each([false, true])(
         }],
       },
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url) => {
-        const path = new URL(String(url)).pathname;
-        if (path.endsWith('/consume')) {
-          used = 0;
-          return new Response(JSON.stringify({ outcome: 'reset' }));
-        }
-        if (path === '/v1/router')
-          return new Response(JSON.stringify({ providers: [{ ...provider, limits: limits() }] }));
-        if (path.endsWith('/status'))
-          return new Response(JSON.stringify({ status: provider.status }), {
-            status: failStatus && used === 0 ? 503 : 200,
-          });
-        if (path.endsWith('/limits')) return new Response(JSON.stringify({ report: limits() }));
-        throw new Error(`Unexpected endpoint ${path}`);
-      }),
-    );
+    mockGateway({
+      consumeProviderResetCredit: () => {
+        used = 0;
+        return { outcome: 'reset' };
+      },
+      router: () => ({ providers: [{ ...provider, limits: limits() }] }),
+      providerStatus: () => reply(failStatus && used === 0 ? 503 : 200, { status: provider.status }),
+      providerLimits: () => ({ report: limits() }),
+    });
     const connection = {
       id: 'reset-live',
       url: `https://reset-live-${failStatus}.example.com`,

@@ -3,19 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderApp } from '../app-harness';
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, renderSessionsScreen, windowReads } from './sessions-screen-harness';
 import { draftMessageKey, flushDraftMessages, writeDraftMessage } from '../lib/draft-messages';
 import { GatewayClient } from '../lib/gateway';
 
 const settle = (ms = 0) => new Promise((done) => setTimeout(done, ms));
-
-/** A read of the fleet's own list — not a search, not one session. */
-// A project's page is a read of ITS own (`GatewayClient.listProjectPage`); the
-// FLEET read this screen owns is the one asked without a `root=`.
-const isListRead = (request: { method: string; path: string }) =>
-  request.method === 'GET' &&
-  (request.path === '/v1/sessions' ||
-    (request.path.startsWith('/v1/sessions?') && !request.path.includes('root=')));
 
 const fleet = () => [
   {
@@ -43,10 +35,10 @@ describe('a sessions list that is not on the glass', () => {
 
     // ONE read: the warm-up that gives this list rows to arrive on. The poll is what
     // may not run off the glass, and it is pinned in `SessionsScreen.poll.test.tsx`.
-    expect(view.requests.filter(isListRead)).toHaveLength(1);
+    expect(windowReads(view.requests)).toHaveLength(1);
 
     view.setVisible(true);
-    await waitFor(() => expect(view.requests.filter(isListRead).length).toBeGreaterThan(1));
+    await waitFor(() => expect(windowReads(view.requests).length).toBeGreaterThan(1));
     // Shown means CURRENT: the load is the first thing coming back does.
     expect(await screen.findByText('A session')).toBeVisible();
     view.unmount();
@@ -70,16 +62,16 @@ describe('a sessions list that is not on the glass', () => {
       expect(await screen.findByText('Visible draft')).toBeVisible();
 
       view.setVisible(false);
-      const before = view.requests.filter(isListRead).length;
+      const before = windowReads(view.requests).length;
       await save('Changed while hidden');
       // An unrelated shell render can read the latest snapshot even while unsubscribed.
       view.setVisible(false);
       await settle();
-      expect(view.requests.filter(isListRead)).toHaveLength(before);
+      expect(windowReads(view.requests)).toHaveLength(before);
 
       view.setVisible(true);
       expect(await screen.findByText('Changed while hidden')).toBeVisible();
-      await waitFor(() => expect(view.requests.filter(isListRead)).toHaveLength(before + 1));
+      await waitFor(() => expect(windowReads(view.requests)).toHaveLength(before + 1));
       await save('Visible again');
       expect(await screen.findByText('Visible again')).toBeVisible();
     } finally {
@@ -99,7 +91,7 @@ describe('a sessions list that is not on the glass', () => {
         {
           label: 'laptop',
           sessions: [newer, older],
-          routes: { '/v1/sessions/s2/turns': { turn_id: 'turn-1', status: 'running' } },
+          routes: { submitTurn: { turn_id: 'turn-1', status: 'running' } },
         },
       ],
     });
@@ -111,7 +103,7 @@ describe('a sessions list that is not on the glass', () => {
       await waitFor(() => expect(order()).toEqual(['s1', 's2']));
       view.setVisible(false);
       await settle(60);
-      const before = view.requests.filter(isListRead).length;
+      const before = windowReads(view.requests).length;
       // The gateway ranks the session by the message as soon as it accepts it.
       view.setRows(0, [{ ...older, modified_at: Date.parse('2026-01-03T00:00:00Z') }, newer]);
       await act(async () => {
@@ -120,7 +112,7 @@ describe('a sessions list that is not on the glass', () => {
       await waitFor(() => expect(order()).toEqual(['s2', 's1']));
       // One read for the message, and no poll behind the open session.
       await settle(60);
-      expect(view.requests.filter(isListRead)).toHaveLength(before + 1);
+      expect(windowReads(view.requests)).toHaveLength(before + 1);
     } finally {
       view.unmount();
       view.restore();
@@ -133,30 +125,17 @@ describe('a sessions list that is not on the glass', () => {
       matches: query === '(prefers-reduced-motion: reduce)',
     }));
     const view = renderApp({ machines: fleet() });
-    const inner = globalThis.fetch;
-    let listReads = 0;
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const href =
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      const asked = new URL(href);
-      if (
-        (init?.method ?? 'GET') === 'GET' &&
-        asked.pathname === '/v1/sessions' &&
-        !asked.searchParams.has('root')
-      )
-        listReads += 1;
-      return inner(input, init);
-    }) as typeof fetch;
+    const listReads = () => windowReads(view.requests).length;
 
     try {
       fireEvent.click(await screen.findByText('A session'));
       await screen.findByLabelText('Message Vis');
       await settle(60);
-      const whileReading = listReads;
+      const whileReading = listReads();
 
       fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
 
-      await waitFor(() => expect(listReads).toBeGreaterThan(whileReading));
+      await waitFor(() => expect(listReads()).toBeGreaterThan(whileReading));
     } finally {
       view.unmount();
       view.restore();

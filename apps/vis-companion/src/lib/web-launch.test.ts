@@ -14,6 +14,7 @@ import {
 import { parseRoute } from './router';
 import { pendingRevocations } from './storage';
 import type { GatewayConn } from './types';
+import { gatewayCall, type GatewayCall } from '../test-gateway';
 
 const GATEWAY = 'b3f1c2d4e5f60718';
 const OTHER = '0123456789abcdef';
@@ -36,12 +37,11 @@ function gateway({
   machineName = undefined as string | undefined,
 } = {}) {
   let used = false;
-  const calls: { url: string; init?: RequestInit }[] = [];
+  const calls: GatewayCall[] = [];
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    calls.push({ url, init });
-    const body = JSON.parse(String(init?.body ?? '{}')) as { code?: string };
-    if (!url.endsWith('/v1/web/launches/redeem') || body.code !== code || used)
+    const call = gatewayCall(input, init);
+    calls.push(call);
+    if (call.route !== 'redeemWebLaunch' || (call.body as { code?: string }).code !== code || used)
       return new Response(JSON.stringify({ error: { type: 'launch_not_found' } }), { status: 404 });
     used = true;
     return new Response(
@@ -99,8 +99,7 @@ describe('connecting a launched browser', () => {
     expect(conn).toEqual({ url: LOCAL, label: 'localhost:7890', id: GATEWAY, token: 'gateway-token' });
     expect(saved()).toEqual([conn]);
     // The code travels in a POST body, never in a URL.
-    expect(calls.map((call) => call.url)).toEqual([`${LOCAL}/v1/web/launches/redeem`]);
-    expect(calls[0]!.init?.method).toBe('POST');
+    expect(calls).toMatchObject([{ origin: LOCAL, route: 'redeemWebLaunch', query: {}, body: { code: 'one-time-code' } }]);
   });
 
   it('saves the machine name that the gateway reports, and removes it when the name is gone', async () => {

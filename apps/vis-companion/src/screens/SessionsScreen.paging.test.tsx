@@ -2,7 +2,7 @@
 import { fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, pageReads, renderSessionsScreen } from './sessions-screen-harness';
 
 const at = (rank: number) => new Date(Date.UTC(2024, 4, 1, 10, 0, rank)).toISOString();
 
@@ -19,11 +19,7 @@ const rows = Array.from({ length: 40 }, (_, index) =>
 
 type View = ReturnType<typeof renderSessionsScreen>;
 const shown = (view: View) => view.queryAllByText(/^alpha \d\d$/).map((node) => node.textContent);
-const pageReads = (view: View) =>
-  view.requests
-    // Reads of a project's PAGE: a project's groups are asked for with `?root=` too.
-    .filter(({ path }) => path.startsWith('/v1/sessions?') && path.includes('root='))
-    .map(({ path }) => decodeURIComponent(path));
+const steps = (view: View) => pageReads(view.requests).map(({ query }) => query);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 afterEach(() => {
@@ -57,9 +53,9 @@ describe('gateway-backed project pages', () => {
     try {
       fireEvent.click(await first.findByLabelText('Expand beta'));
       // Both requests are in flight while neither project's page has answered.
-      await waitFor(() => expect(pageReads(first)).toHaveLength(2));
+      await waitFor(() => expect(steps(first)).toHaveLength(2));
       expect(
-        pageReads(first).map((read) => new URL(read, conns[0].url).searchParams.get('root')),
+        steps(first).map((query) => query.root),
       ).toEqual(['/Users/dev/alpha', '/Users/dev/beta']);
       expect(first.queryByText('Beta session')).not.toBeInTheDocument();
       first.releasePages();
@@ -99,12 +95,12 @@ describe('gateway-backed project pages', () => {
       fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
       await waitFor(() => expect(shown(view)).toHaveLength(30));
       await settle();
-      const reads = pageReads(view).length;
+      const reads = steps(view).length;
 
       fireEvent.click(view.getByLabelText('Collapse alpha'));
       await settle();
       expect(shown(view)).toHaveLength(0);
-      expect(pageReads(view)).toHaveLength(reads);
+      expect(steps(view)).toHaveLength(reads);
 
       fireEvent.click(view.getByLabelText('Expand alpha'));
       await waitFor(() => expect(shown(view)).toHaveLength(30));
@@ -122,12 +118,12 @@ describe('gateway-backed project pages', () => {
       await settle();
 
       // Opening the list reads only the first step.
-      const first = pageReads(view);
+      const first = steps(view);
       expect(first).toHaveLength(1);
       // Spaces stand over the projects, so a project asks for no rows filed in them.
-      expect(first[0]).toBe(
-        '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&spaces=aside&shelf_limit=0',
-      );
+      expect(first[0]).toEqual({
+        order: 'recent', root: '/Users/dev/alpha', limit: '15', spaces: 'aside', shelf_limit: '0',
+      });
       expect(shown(view)[0]).toBe('alpha 00');
 
       // Each step asks from the top again, one step deeper, with no cursor.
@@ -140,9 +136,9 @@ describe('gateway-backed project pages', () => {
       expect(shown(view).at(-1)).toBe('alpha 39');
       // The whole project is on the glass: nothing is left to ask for.
       expect(view.queryByRole('button', { name: 'Show more sessions' })).toBeNull();
-      expect(pageReads(view).some((read) => read.includes('after='))).toBe(false);
-      expect(pageReads(view).some((read) => read.includes('limit=30&'))).toBe(true);
-      expect(pageReads(view).some((read) => read.includes('limit=45&'))).toBe(true);
+      expect(steps(view).some((query) => 'after' in query)).toBe(false);
+      expect(steps(view).some((query) => query.limit === '30')).toBe(true);
+      expect(steps(view).some((query) => query.limit === '45')).toBe(true);
     } finally {
       view.unmount();
       view.restore();
@@ -158,10 +154,10 @@ describe('gateway-backed project pages', () => {
     });
     try {
       await waitFor(() => expect(shown(view)).toHaveLength(15));
-      await waitFor(() => expect(pageReads(view)).toHaveLength(1));
+      await waitFor(() => expect(steps(view)).toHaveLength(1));
 
       fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
-      await waitFor(() => expect(pageReads(view).some((read) => read.includes('limit=30&'))).toBe(true));
+      await waitFor(() => expect(steps(view).some((query) => query.limit === '30')).toBe(true));
       // Until the slow answer lands, the first step stays as it was.
       expect(shown(view)).toHaveLength(15);
       expect(shown(view)[0]).toBe('alpha 00');

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { gatewayCall, mockGateway, reply, type GatewayCall } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import { renderSessionScreen } from './session-screen-harness';
@@ -24,7 +25,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
   const uploads: Upload[] = [];
   const turns: { idempotency_key: string; attachments: { upload_id: string }[] }[] = [];
   class Upload {
-    path = '';
+    call?: GatewayCall;
     status = 0;
     responseText = '';
     onload?: () => void;
@@ -33,7 +34,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
     upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number }) => void } = {};
     size = 0;
 
-    open(_method: string, url: string) { this.path = new URL(url).pathname; }
+    open(method: string, url: string) { this.call = gatewayCall(url, { method }); }
     setRequestHeader() {}
     send(body: Blob) {
       this.size = body.size;
@@ -51,16 +52,15 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
     }
   }
   vi.stubGlobal('XMLHttpRequest', Upload);
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method !== 'POST' || !url.endsWith('/turns')) return new Response('{}');
-    turns.push(JSON.parse(String(init.body)));
-    if (turns.length === unavailable) {
-      return Response.json({ error: { message: 'Try again' } }, { status: 503 });
-    }
-    return turns.length <= expired
-      ? Response.json({ error: { type: 'invalid-upload', message: 'attachment upload is missing or expired', upload_ids: missingIds } }, { status: 400 })
-      : Response.json({ turn_id: 't1', status: queued ? 'queued' : 'running' }, { status: 202 });
-  }));
+  mockGateway({
+    submitTurn: ({ body }) => {
+      turns.push(body as (typeof turns)[number]);
+      if (turns.length === unavailable) return reply(503, { error: { message: 'Try again' } });
+      return turns.length <= expired
+        ? reply(400, { error: { type: 'invalid-upload', message: 'attachment upload is missing or expired', upload_ids: missingIds } })
+        : reply(202, { turn_id: 't1', status: queued ? 'queued' : 'running' });
+    },
+  });
   const client = new GatewayClient({ url: BASE });
   const mount = () => renderSessionScreen({
     client: {
@@ -97,7 +97,7 @@ it('starts the upload at pick time and joins it with the existing Send progress'
   const { uploads, turns } = gateway();
   await pick();
   expect(uploads).toHaveLength(1);
-  expect(uploads[0]?.path).toBe('/v1/sessions/s1/attachments');
+  expect(uploads[0]?.call).toMatchObject({ route: 'uploadAttachment', params: { sid: 's1' } });
   expect(turns).toHaveLength(0);
   uploads[0]?.progress();
   send();

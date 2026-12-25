@@ -25,43 +25,28 @@ describe('reading a session on a phone', () => {
       is_unread: true,
       unread_answers: 2,
     });
-    const machine = { sessions: [row] };
-    const view = renderApp({ machines: [machine] });
-    const baseFetch = globalThis.fetch;
+    let seenAnswers = 1;
+    const marks: (number | undefined)[] = [];
+    const view = renderApp({ machines: [{
+      sessions: [row],
+      routes: {
+        session: ({ init }) => new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+        }),
+        markRead: ({ body }) => {
+          const { seen_answers } = body as { seen_answers?: number };
+          marks.push(seen_answers);
+          seenAnswers = Math.max(seenAnswers, seen_answers ?? 3);
+          row.is_unread = seenAnswers < 3;
+          row.unread_answers = 3 - seenAnswers;
+          return { seen_answers: seenAnswers, is_unread: row.is_unread };
+        },
+      },
+    }] });
     restore = () => {
       view.unmount();
       view.restore();
     };
-    let seenAnswers = 1;
-    const marks: (number | undefined)[] = [];
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-      );
-      if (url.pathname === '/v1/sessions/unread' && (init?.method ?? 'GET') === 'GET') {
-        return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener(
-            'abort',
-            () => reject(new DOMException('Aborted', 'AbortError')),
-            { once: true },
-          );
-        });
-      }
-      if (url.pathname === '/v1/sessions/unread/read' && init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body)) as { seen_answers?: number };
-        marks.push(body.seen_answers);
-        seenAnswers = Math.max(seenAnswers, body.seen_answers ?? 3);
-        row.is_unread = seenAnswers < 3;
-        row.unread_answers = 3 - seenAnswers;
-        return Promise.resolve(
-          new Response(JSON.stringify({ seen_answers: seenAnswers, is_unread: row.is_unread }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-        );
-      }
-      return baseFetch(input, init);
-    }) as typeof fetch;
 
     expect(await screen.findByText('NEW ×2')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Unread session'));

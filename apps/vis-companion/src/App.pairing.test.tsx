@@ -55,8 +55,8 @@ describe('gateway pairing deeplinks', () => {
         }),
       ]);
     });
-    expect(view!.requests).toContain(`${DOMAIN}/v1/capabilities`);
-    expect(view!.requests.some((url) => url.startsWith(TAILNET))).toBe(false);
+    expect(view!.requests).toContainEqual(expect.objectContaining({ origin: DOMAIN, route: 'capabilities' }));
+    expect(view!.requests.some(({ origin }) => origin === TAILNET)).toBe(false);
     expect(localStorage.getItem('vis.primaryConnection')).toBe(DOMAIN);
   });
 

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { renderOpenBands } from '../../test-settings';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway, reply } from '../../test-gateway';
 import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import type { Toggle } from '../../lib/types';
@@ -386,18 +387,15 @@ describe('typed settings', () => {
 
   it('shows the gateway number refusal inside its field form', async () => {
     const gatewayMessage = 'Invalid setting action or value';
-    const fetchGateway = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/v1/settings')
-      ? Response.json({ error: { type: 'invalid-setting', message: gatewayMessage, id: 'max_turns' } }, { status: 400 })
-      : Response.json({}));
-    vi.stubGlobal('fetch', fetchGateway);
+    const machine = mockGateway({
+      setSetting: reply(400, { error: { type: 'invalid-setting', message: gatewayMessage, id: 'max_turns' } }),
+    });
     const { field, form } = await renderTyped('Maximum turns', 'spinbutton');
     await userEvent.clear(field);
     await userEvent.type(field, '0');
     expect(form.queryByRole('alert')).toBeNull();
     fireEvent.blur(field);
-    const saves = fetchGateway.mock.calls.filter(([url]) => url.endsWith('/v1/settings'));
-    expect(saves).toHaveLength(1);
-    expect(JSON.parse(String(saves[0]?.[1]?.body))).toMatchObject({ id: 'max_turns', action: 'value', value: 0 });
+    expect(machine.to('setSetting')).toMatchObject([{ body: { id: 'max_turns', action: 'value', value: 0 } }]);
     expect(await screen.findAllByText(gatewayMessage)).toHaveLength(1);
     expect(form.getByRole('alert')).toHaveTextContent(gatewayMessage);
     fireEvent.keyDown(field, { key: 'Escape' });

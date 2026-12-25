@@ -38,18 +38,6 @@ describe('opening a session keeps the recency order', () => {
       view.unmount();
       view.restore();
     };
-    const baseFetch = globalThis.fetch;
-    const rowWrites: string[] = [];
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(
-        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-      );
-      if (url.pathname === '/v1/sessions/older' && init?.method === 'PATCH') {
-        rowWrites.push(String(init.body));
-      }
-      return baseFetch(input, init);
-    }) as typeof fetch;
-
     await screen.findByText('Newer conversation');
     fireEvent.click(screen.getByRole('button', { name: 'Search sessions' }));
     await waitFor(() => expect(recentOrder()).toEqual(['newer', 'older']));
@@ -60,6 +48,6 @@ describe('opening a session keeps the recency order', () => {
     await screen.findByRole('button', { name: 'Search sessions' });
     fireEvent.click(screen.getByRole('button', { name: 'Search sessions' }));
     await waitFor(() => expect(recentOrder()).toEqual(['newer', 'older']));
-    expect(rowWrites).toEqual([]);
+    expect(view.requests.filter(({ route }) => route === 'updateSession')).toEqual([]);
   });
 });

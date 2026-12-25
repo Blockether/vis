@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import type { FileHost } from './artifact-save';
 import {
@@ -32,14 +33,14 @@ function link(content_url = TICKET, expires_at = NOW + 12 * 3_600_000): Attachme
 describe('GatewayClient.attachmentLink', () => {
   it('asks the link route of one attachment and reads the contract shape', async () => {
     const answer = link();
-    const fetches = vi.fn(async (_input: string, _init?: RequestInit) => new Response(JSON.stringify(answer)));
-    vi.stubGlobal('fetch', fetches);
+    const gateway = mockGateway({ attachmentLink: answer });
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.test:7890', token: 'secret' });
     expect(await client.attachmentLink('s1', 'it-1', 2)).toEqual(answer);
-    const [url, init] = fetches.mock.calls[0]!;
-    expect(url).toBe('http://gateway.test:7890/v1/sessions/s1/iterations/it-1/attachments/2/link');
-    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer secret');
+    expect(gateway.calls[0]).toMatchObject({
+      route: 'attachmentLink', origin: 'http://gateway.test:7890', params: { sid: 's1', iid: 'it-1', idx: '2' },
+    });
+    expect(gateway.calls[0]?.headers.get('Authorization')).toBe('Bearer secret');
     expect(client.gatewayUrl(answer.content_url)).toBe(`http://gateway.test:7890${TICKET}`);
   });
 

@@ -2,16 +2,11 @@
 // and caches nothing, so a stale gateway cannot fill the settings screen.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { mockGateway, reply } from '../test-gateway';
 import type { SettingsResponse, SettingsTarget } from './types';
 
 const conn = { url: 'http://gateway.example.com:7890' };
 const target: SettingsTarget = { scope: 'session', target_id: 'a/b' };
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
 
 const catalog = (revision: string | undefined, enabled: boolean) =>
   ({
@@ -29,9 +24,8 @@ const catalog = (revision: string | undefined, enabled: boolean) =>
     ],
   }) as SettingsResponse;
 
-async function relaunch(fetching: typeof fetch) {
+async function relaunch() {
   vi.resetModules();
-  vi.stubGlobal('fetch', fetching);
   return await import('./gateway');
 }
 
@@ -49,8 +43,8 @@ afterEach(() => {
 
 describe('settings catalog revision', () => {
   it('refuses a catalog without a revision and caches nothing', async () => {
-    const fetching = vi.fn(() => Promise.resolve(json(catalog(undefined, false))));
-    const { GatewayClient } = await relaunch(fetching as unknown as typeof fetch);
+    mockGateway({ settings: catalog(undefined, false) });
+    const { GatewayClient } = await relaunch();
     const client = new GatewayClient(conn);
 
     await expect(client.settings(undefined, target)).rejects.toThrow(
@@ -62,11 +56,8 @@ describe('settings catalog revision', () => {
 
 describe('extension reload', () => {
   it('only refreshes the session that requested a reload', async () => {
-    const fetching = vi.fn((url: RequestInfo | URL) =>
-      Promise.resolve(new URL(String(url)).pathname === '/v1/router'
-        ? json({ providers: [] }) : json({ reload_id: 'only-a' })),
-    );
-    const { GatewayClient, onExtensionsReloaded } = await relaunch(fetching as unknown as typeof fetch);
+    const gateway = mockGateway({ router: { providers: [] }, reloadExtensions: { reload_id: 'only-a' } });
+    const { GatewayClient, onExtensionsReloaded } = await relaunch();
     const client = new GatewayClient(conn);
     const a = vi.fn();
     const b = vi.fn();
@@ -75,16 +66,15 @@ describe('extension reload', () => {
     await client.reloadExtensions(target);
     expect(a).toHaveBeenCalledOnce();
     expect(b).not.toHaveBeenCalled();
-    const reads = fetching.mock.calls.map(([url]) => new URL(String(url))).filter(u => u.pathname === '/v1/router');
-    expect(reads.map(u => u.searchParams.get('context_session_id'))).toEqual(['a/b']);
+    expect(gateway.to('router').map((call) => call.query.context_session_id)).toEqual(['a/b']);
     offA();
     offB();
   });
 
   // #302: reload sends only the settings owner; reading the catalog never runs code.
   it('posts the settings target and returns the load counts', async () => {
-    const fetching = vi.fn(() => Promise.resolve(json({ loaded: 2, failed: 1 })));
-    const { GatewayClient } = await relaunch(fetching as unknown as typeof fetch);
+    const gateway = mockGateway({ reloadExtensions: { loaded: 2, failed: 1 } });
+    const { GatewayClient } = await relaunch();
     const client = new GatewayClient(conn);
 
     await expect(
@@ -92,11 +82,9 @@ describe('extension reload', () => {
     ).resolves.toEqual({ loaded: 2, failed: 1 });
     await client.reloadExtensions();
 
-    const calls = fetching.mock.calls as unknown as [RequestInfo | URL, RequestInit][];
-    const posts = calls.filter(([url]) => String(url).endsWith('/v1/extensions/reload'));
-    expect(posts.map(([, init]) => [init.method, JSON.parse(String(init.body))])).toEqual([
-      ['POST', { scope: 'project', target_id: 'p' }],
-      ['POST', { scope: 'global' }],
+    expect(gateway.to('reloadExtensions').map((call) => call.body)).toEqual([
+      { scope: 'project', target_id: 'p' },
+      { scope: 'global' },
     ]);
   });
 
@@ -106,22 +94,15 @@ describe('extension reload', () => {
   it('reads only the changed providers after a reload, also when the reload fails', async () => {
     let fleet = ['anthropic'];
     let reloadStatus = 200;
-    const fetching = vi.fn((url: RequestInfo | URL) =>
-      Promise.resolve(
-        new URL(String(url)).pathname === '/v1/router'
-          ? json({ providers: fleet.map((id) => ({ id })) })
-          : json({ loaded: 1, failed: 0 }, reloadStatus),
-      ),
-    );
-    const { GatewayClient, onRouterRefresh } = await relaunch(fetching as unknown as typeof fetch);
+    const gateway = mockGateway({
+      router: () => ({ providers: fleet.map((id) => ({ id })) }),
+      reloadExtensions: () => reply(reloadStatus, { loaded: 1, failed: 0 }),
+    });
+    const { GatewayClient, onRouterRefresh } = await relaunch();
     const client = new GatewayClient(conn);
     const painted: string[][] = [];
     const stop = onRouterRefresh(client.base, (rows) => painted.push(rows.map((row) => row.id)));
-    const routerReads = () =>
-      (fetching.mock.calls as unknown as [RequestInfo | URL][])
-        .map(([url]) => new URL(String(url)))
-        .filter((url) => url.pathname === '/v1/router')
-        .map((url) => url.search);
+    const routerReads = () => gateway.to('router').map((call) => call.query);
 
     expect((await client.router()).map((row) => row.id)).toEqual(['anthropic']);
     fleet = ['anthropic', 'token-provider'];
@@ -131,13 +112,13 @@ describe('extension reload', () => {
     expect(client.isRouterFresh()).toBe(false);
     expect((await client.router()).map((row) => row.id)).toEqual(['anthropic', 'token-provider']);
     expect(painted).toEqual([['anthropic', 'token-provider']]);
-    expect(routerReads()).toEqual(['', '?probe=changed']);
+    expect(routerReads()).toEqual([{}, { probe: 'changed' }]);
     expect(client.isRouterFresh()).toBe(true);
 
     reloadStatus = 500;
     await expect(client.reloadExtensions()).rejects.toThrow();
     await vi.waitFor(() => expect(painted).toHaveLength(2));
-    expect(routerReads()).toEqual(['', '?probe=changed', '?probe=changed']);
+    expect(routerReads()).toEqual([{}, { probe: 'changed' }, { probe: 'changed' }]);
 
     stop();
     await client.reloadExtensions().catch(() => undefined);
@@ -148,19 +129,13 @@ describe('extension reload', () => {
   // #393: the gateway sends `extensions.reloaded` to every client, also to the client that
   // asked for the reload, on the fleet feed and on each session stream. One reload reads once.
   it('reads the fleet once for each reload id', async () => {
-    const fetching = vi.fn((url: RequestInfo | URL) =>
-      Promise.resolve(
-        new URL(String(url)).pathname === '/v1/router'
-          ? json({ providers: [{ id: 'anthropic' }] })
-          : json({ loaded: 1, failed: 0, scopes: [], reload_id: 'r1' }),
-      ),
-    );
-    const { GatewayClient } = await relaunch(fetching as unknown as typeof fetch);
+    const gateway = mockGateway({
+      router: { providers: [{ id: 'anthropic' }] },
+      reloadExtensions: { loaded: 1, failed: 0, scopes: [], reload_id: 'r1' },
+    });
+    const { GatewayClient } = await relaunch();
     const client = new GatewayClient(conn);
-    const routerReads = () =>
-      (fetching.mock.calls as unknown as [RequestInfo | URL][]).filter(
-        ([url]) => new URL(String(url)).pathname === '/v1/router',
-      ).length;
+    const routerReads = () => gateway.to('router').length;
 
     await client.reloadExtensions();
     await vi.waitFor(() => expect(routerReads()).toBe(1));

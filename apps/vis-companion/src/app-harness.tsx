@@ -19,6 +19,7 @@ await import('./screens/SessionScreen').catch(() => {});
 await import('./screens/SettingsScreen').catch(() => {});
 import { App } from './App';
 import type { WebLaunch } from './lib/web-launch';
+import { answerTo, gatewayCall, type Answers, type GatewayCall } from './test-gateway';
 import { attached } from './lib/attach-test-fixture';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL } from './lib/compat';
 import { searchAnswer, sessionsWindow } from './screens/sessions-screen-harness';
@@ -30,8 +31,8 @@ export interface AppMachine {
   requireFirstToken?: boolean;
   label?: string;
   sessions?: Session[];
-  /** Extra routes, by pathname: whatever they return is the JSON body. */
-  routes?: Record<string, unknown>;
+  /** Answers by route name. A function that returns undefined leaves the usual answer. */
+  routes?: Answers;
   /** The saved address, when the test needs a real LAN/tailnet shape. */
   url?: string;
   /** Every other address the SAME gateway answers on, as the app saved them. */
@@ -101,35 +102,33 @@ export function renderApp({
   }
 
   const answer = (body: unknown) =>
-    new Response(JSON.stringify(body), {
+    body instanceof Response ? body : new Response(JSON.stringify(body), {
       status: 200,
       headers: { 'Content-Type': 'application/json', ETag: `"${origins}"` },
     });
 
-  /** Every request the fakes answered, newest last, as hrefs. */
-  const requests: string[] = [];
+  /** Every request the fakes answered, newest last. */
+  const requests: GatewayCall[] = [];
   const previousFetch = globalThis.fetch;
   let streamNumber = 0;
   const streams = new Map<string, (event: object) => void>();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(
-      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-    );
-    requests.push(url.href);
+    const call = gatewayCall(input, init);
+    const { origin, query, route } = call;
+    requests.push(call);
     // An address that answers NOTHING fails the way a dead LAN address does:
     // a network error, never a status, so failover has to see it as one.
-    if (dead.has(url.origin)) throw new TypeError('Failed to fetch');
-    const entry = byOrigin.get(url.origin);
+    if (dead.has(origin)) throw new TypeError('Failed to fetch');
+    const entry = byOrigin.get(origin);
     if (!entry) return answer({});
     const machine = entry.machine;
-    if (machine.requireFirstToken && url.pathname.startsWith('/v1/') &&
-        !new Headers(init?.headers).get('authorization')) {
+    if (machine.requireFirstToken && route !== 'health' && !call.headers.get('authorization')) {
       return Response.json({ error: { type: 'unauthorized', message: 'Token required' } }, { status: 401 });
     }
-    const sections = new Set(url.searchParams.get('include')?.split(','));
-    const sid = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname)?.[1];
-    if (sid && sections.size) {
-      const row = machine.sessions?.find((session) => session.id === decodeURIComponent(sid));
+    const sections = new Set(query.include?.split(','));
+    const row = machine.sessions?.find((session) => session.id === call.params.sid);
+    const given = route && machine.routes?.[route] !== undefined ? await answerTo(machine.routes, call) : undefined;
+    if (route === 'session' && sections.size) {
       return answer({
         ...row,
         attach: { epoch: 'epoch-1', cursor: 0 },
@@ -139,13 +138,12 @@ export function renderApp({
         ...(sections.has('input_views') && { input_views: { requests: [] } }),
         ...(sections.has('model') && { model_settings: { model: row?.model_pref ?? null, default: null } }),
         ...(sections.has('slashes') && { slashes: { commands: [] } }),
-        ...(machine.routes?.[url.pathname] as object | undefined),
+        ...(given as object | undefined),
       });
     }
-    if (machine.routes && url.pathname in machine.routes)
-      return answer(machine.routes[url.pathname]);
-    if (url.pathname === '/v1/router') return answer({ providers: [] });
-    if (url.pathname === '/v1/attach') {
+    if (given !== undefined) return answer(given);
+    if (route === 'router') return answer({ providers: [] });
+    if (route === 'streamAttach') {
       const id = `test-stream-${++streamNumber}`;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -157,17 +155,17 @@ export function renderApp({
       });
       return { ok: true, status: 200, body } as unknown as Response;
     }
-    if (url.pathname.startsWith('/v1/attach/') && init?.method === 'POST') {
-      const send = streams.get(url.pathname.slice('/v1/attach/'.length));
+    if (route === 'updateAttach') {
+      const send = streams.get(call.params.stream_id!);
       if (!send) return new Response(null, { status: 404 });
-      const control = JSON.parse(String(init.body)) as Partial<AttachControl> | null;
+      const control = call.body as Partial<AttachControl> | null;
       if (!Array.isArray(control?.attach) || !Array.isArray(control.detach)) return new Response(null, { status: 400 });
       const { attach, detach } = control;
       for (const { session_id, attach_id } of attach) send(attached(session_id, { attach_id }));
       return answer({ attached: attach, detached: detach, missing: [] });
     }
-    if (sid) return answer(machine.sessions?.find((row) => row.id === decodeURIComponent(sid)) ?? {});
-    if (url.pathname === '/v1/machines/order')
+    if (route === 'session') return answer(row ?? {});
+    if (route === 'machineOrder')
       return answer({
         machine_ids: (
           machineOrder ?? [
@@ -176,9 +174,9 @@ export function renderApp({
           ]
         ).map((index) => conns[index]!.id),
       });
-    if (url.pathname === '/v1/sessions') return answer(sessionsWindow(machine.sessions ?? [], url));
-    if (url.pathname === '/v1/sessions/actions/search')
-      return answer(searchAnswer(machine.sessions ?? [], url));
+    if (route === 'listSessions') return answer(sessionsWindow(machine.sessions ?? [], query));
+    if (route === 'searchSessions')
+      return answer(searchAnswer(machine.sessions ?? [], query));
     // The handshake every screen waits on: a gateway speaking this build's wire.
     const protocol = {
       protocol: APP_PROTOCOL,
@@ -186,7 +184,7 @@ export function renderApp({
       min_gateway: APP_MIN_GATEWAY_PROTOCOL,
       version: '0.0.0-test',
     };
-    if (url.pathname === '/healthz')
+    if (route === 'health')
       return answer({
         status: 'ok',
         id: entry.conn.id,
@@ -195,7 +193,7 @@ export function renderApp({
     // A capabilities answer a session screen can actually mount against: it
     // reads `features` on its first frame, so a gateway without one is not a
     // gateway this app runs on.
-    if (url.pathname === '/v1/capabilities')
+    if (route === 'capabilities')
       return answer({
         version: 1,
         addresses: [entry.conn.url, ...(entry.conn.alts ?? [])],

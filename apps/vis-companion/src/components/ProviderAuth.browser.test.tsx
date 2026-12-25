@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import type { AuthFlow, RouterProvider } from '../lib/types';
 import { useProviderAuth } from './provider-auth';
@@ -47,8 +48,7 @@ function deferred<T>() {
 it('starts provider sign-in on a paired HTTP gateway without another consent dialog', async () => {
   vi.spyOn(window, 'open').mockReturnValue(null);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify(flow)));
-  vi.stubGlobal('fetch', fetch);
+  const gateway = mockGateway({ startProviderAuth: flow });
   const client = new GatewayClient({ url: 'http://10.0.0.5:7890', token: 'test-paired-token' });
   vi.spyOn(client, 'cachedRouter').mockReturnValue([]);
   vi.spyOn(client, 'router').mockResolvedValue([]);
@@ -56,7 +56,9 @@ it('starts provider sign-in on a paired HTTP gateway without another consent dia
   const { result } = renderHook(() => useProviderAuth(client));
   await act(async () => result.current.signIn(provider));
   expect(confirm).not.toHaveBeenCalled();
-  expect(fetch.mock.calls[0]![0]).toBe('http://10.0.0.5:7890/v1/providers/openai-codex/auth/start');
+  expect(gateway.calls[0]).toMatchObject({
+    route: 'startProviderAuth', origin: 'http://10.0.0.5:7890', params: { 'provider-id': 'openai-codex' },
+  });
   expect(result.current.flow?.flow_id).toBe('test-flow');
   expect(window.open).toHaveBeenCalledOnce();
 });

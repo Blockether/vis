@@ -4,8 +4,8 @@ import { afterEach, expect, describe, it, vi } from 'vitest';
 
 import { GatewayClient } from '../lib/gateway';
 import { rememberMachineOutage } from '../lib/fleet-outage';
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
-import type { FleetRequest } from './sessions-screen-harness';
+import { listSession, pageReads, renderSessionsScreen, windowReads } from './sessions-screen-harness';
+import type { GatewayCall } from '../test-gateway';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -17,21 +17,9 @@ const settle = async (ms = 0) => {
   });
 };
 
-/** The fleet window this list owns: the `/v1/sessions` read WITHOUT a `root=`. */
-const windowReads = (requests: FleetRequest[]) =>
-  requests.filter(
-    (request) => request.path.startsWith('/v1/sessions?') && !request.path.includes('root='),
-  ).length;
-
-/** One project's own page of its own history — the read a prefetch multiplies. */
-const projectReads = (requests: FleetRequest[]) =>
-  requests.filter(
-    (request) => request.path.startsWith('/v1/sessions?') && request.path.includes('root='),
-  ).length;
-
 /** The wall of bands inside a project, which no fleet frame announces. */
-const spaceReads = (requests: FleetRequest[]) =>
-  requests.filter((request) => request.path.startsWith('/v1/spaces')).length;
+const spaceReads = (requests: GatewayCall[]) =>
+  requests.filter(({ route }) => route === 'listSpaces').length;
 
 /** The machine switch over the list: the only place a machine's own state is spoken. */
 const strip = () => within(screen.getByLabelText('Machines'));
@@ -154,15 +142,15 @@ describe('session list during the first read', () => {
     };
     await settle(200);
     expect(screen.getByText('First')).toBeVisible();
-    const windows = windowReads(view.requests);
-    const pages = projectReads(view.requests);
+    const windows = windowReads(view.requests).length;
+    const pages = pageReads(view.requests).length;
     const walls = spaceReads(view.requests);
     expect(pages).toBeGreaterThan(0);
 
     // Thirty seconds of the safety-net poll, every tick answering with the list on screen.
     await settle(30_000);
-    expect(windowReads(view.requests)).toBeGreaterThan(windows);
-    expect(projectReads(view.requests)).toBe(pages);
+    expect(windowReads(view.requests).length).toBeGreaterThan(windows);
+    expect(pageReads(view.requests).length).toBe(pages);
     expect(spaceReads(view.requests)).toBe(walls);
   });
 });

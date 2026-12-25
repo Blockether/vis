@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 import { AssistantMessage, AttachmentRail } from './ChatContent';
 import { earlierStepsPendingInView } from './chat-content';
 import { GatewayClient } from '../lib/gateway';
@@ -85,13 +86,9 @@ describe('a windowed turn trace', () => {
   // behind the polls that the same session switch started.
   it('reads the steps in view ahead of waiting polls, and gives the slots back to them', async () => {
     const near = stubNearness();
-    const paths: string[] = [];
     const held: (() => void)[] = [];
-    vi.stubGlobal('fetch', vi.fn((input: string) => new Promise<Response>((resolve) => {
-      const { pathname } = new URL(input);
-      paths.push(pathname);
-      held.push(() => resolve(pathname.endsWith('/steps') ? stepsAnswer([earliest, newest]) : Response.json({})));
-    })));
+    const hold = (body: () => unknown) => () => new Promise((resolve) => { held.push(() => resolve(body())); });
+    const gateway = mockGateway({ status: hold(() => ({})), turnSteps: hold(() => stepsAnswer([earliest, newest])) });
     const client = new GatewayClient({ url: 'http://trace-urgent.example.com' });
     const polls = Array.from({ length: 6 }, () => client.status().catch(() => null));
     render(<AssistantMessage turn={turn} client={client} sid="s1" />);
@@ -99,12 +96,12 @@ describe('a windowed turn trace', () => {
     near(true);
 
     // Two polls are on the wire and four wait. The steps take a slot that polls may not use.
-    expect(paths.slice(2)).toEqual(['/v1/sessions/s1/turns/t1/steps']);
+    expect(gateway.calls.slice(2)).toMatchObject([{ route: 'turnSteps', params: { sid: 's1', tid: 't1' } }]);
     held[2]!();
     expect(await screen.findByText('Earlier progress')).toBeVisible();
     await act(async () => { for (let next = 0; next < held.length; next += 1) { held[next]!(); await new Promise((done) => setTimeout(done, 0)); } });
     await Promise.all(polls);
-    expect(paths).toHaveLength(7);
+    expect(gateway.calls).toHaveLength(7);
   });
 
   it('keeps visible steps and offers a retry when the gateway cannot read the steps', async () => {

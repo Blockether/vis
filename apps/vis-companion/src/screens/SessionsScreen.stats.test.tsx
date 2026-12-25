@@ -63,7 +63,7 @@ describe('session statistics', () => {
       machines: [
         {
           sessions: [listSession({ id: 's1', title: 'Chat session' })],
-          routes: { '/v1/sessions/s1/usage': { usage: body } },
+          routes: { sessionUsage: { usage: body } },
         },
       ],
     });
@@ -85,7 +85,7 @@ describe('session statistics', () => {
     await userEvent.click(screen.getByRole('button', { name: /Context breakdown/ }));
     expect(screen.getByText('/work/AGENTS.md')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: /Linked filesystems/ }));
-    expect(view.requests.filter((r) => r.path.endsWith('/usage'))).toHaveLength(1);
+    expect(view.requests.filter(({ route }) => route === 'sessionUsage')).toHaveLength(1);
   });
 
   it('splits the cost between the session and its subagents', async () => {
@@ -141,14 +141,14 @@ describe('session statistics', () => {
 
 it('counts all pages and reads costs only on request', async () => {
   const sessions = Array.from({ length: 51 }, (_, i) => listSession({ id: String(i), title: `Test ${i}`, turn_count: 2 }));
-  const routes = Object.fromEntries(sessions.map(row => [`/v1/sessions/${row.id}/usage`, { usage: { cost_usd: 1, total_cost_usd: 2 } }]));
+  const routes = { sessionUsage: { usage: { cost_usd: 1, total_cost_usd: 2 } } };
   const view = renderSessionsScreen({ machines: [{ sessions, routes }] });
   restore = view.restore;
   render(<SessionStatistics client={new GatewayClient(view.conns[0])} />);
   await userEvent.click(screen.getByRole('button', { name: 'Session statistics' }));
   const panel = within(screen.getByRole('dialog', { name: 'Session statistics' }));
   expect(await panel.findByText('102')).toBeVisible();
-  expect(view.requests.some(row => row.path.endsWith('/usage'))).toBe(false);
+  expect(view.requests.some(({ route }) => route === 'sessionUsage')).toBe(false);
   await userEvent.click(panel.getByText('Load token and cost totals'));
   expect(await panel.findByText('$102.00')).toBeVisible();
   await userEvent.type(panel.getByRole('searchbox'), 'Test 50');

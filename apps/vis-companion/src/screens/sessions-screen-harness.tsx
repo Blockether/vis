@@ -13,6 +13,7 @@ import { SessionsScreen } from './SessionsScreen';
 import type { ProjectOverview, Session, Space } from '../lib/wire.generated';
 import type { GatewayConn } from '../lib/types';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
+import { answerTo, gatewayCall, type Answers, type GatewayCall } from '../test-gateway';
 import type { SharedPayload } from '../lib/share-intake';
 import { projectTally, spaceRow, sessionRow } from '../test-wire';
 
@@ -64,17 +65,8 @@ export interface MachineFixture {
   projects?: ProjectOverview['projects'][number][];
   /** Gateway-owned bands, whose rows ride beside a project page. */
   spaces?: Space[];
-  routes?: Record<string, unknown>;
-}
-
-export interface FleetRequest {
-  machine: string;
-  method: string;
-  path: string;
-  /** Parsed JSON body when the request carried one. */
-  body?: unknown;
-  /** The caller's cancellation, so a test can see a superseded flight aborted. */
-  signal?: AbortSignal | null;
+  /** Answers by route name. A function that returns undefined leaves the usual answer. */
+  routes?: Answers;
 }
 
 let origins = 0;
@@ -199,19 +191,19 @@ function overviewFor(rows: Session[], saved: ProjectOverview['projects'][number]
  */
 export function sessionsWindow(
   rows: Session[],
-  url: URL,
+  query: GatewayCall['query'] = {},
   projects: ProjectOverview['projects'][number][] = [],
   spaces: Space[] = [],
 ) {
   // The device sends the ONE fact this gateway cannot know: which of its sessions
   // are holding words typed here. Everything else about the order is answered.
-  const dirty = new Set((url.searchParams.get('dirty') ?? '').split(',').filter((id) => id !== ''));
+  const dirty = new Set((query.dirty ?? '').split(',').filter((id) => id !== ''));
   // WHICH SIDE OF THE ARCHIVE this read asks for (`archived=`): a list leaves out the rows
   // a human put away, a reveal reads ONLY those, and `include` answers the whole project.
-  const view = url.searchParams.get('archived') ?? 'exclude';
+  const view = query.archived ?? 'exclude';
   const standing =
     view === 'include' ? rows : rows.filter((row) => sessionIsArchived(row) === (view === 'only'));
-  const recent = url.searchParams.get('order') === 'recent';
+  const recent = query.order === 'recent';
   // Recency still keeps the starred band first, as `state/session-ranking` does.
   const recentBand = (row: Session) => (typeof row.favorite_rank === 'number' ? FAVORITE_BAND : REST_BAND);
   const ranked = recent
@@ -221,23 +213,23 @@ export function sessionsWindow(
       return band || recency || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1);
     })
     : rankSessions(standing, dirty);
-  const root = url.searchParams.get('root');
+  const root = query.root;
   const inProject = root ? ranked.filter((row) => projectPath(row) === root) : ranked;
-  const aside = url.searchParams.get('spaces') === 'aside';
-  const offset = Number(url.searchParams.get('space_offset') ?? 0);
-  const count = Number(url.searchParams.get('space_limit') ?? spaces.length);
+  const aside = query.spaces === 'aside';
+  const offset = Number(query.space_offset ?? 0);
+  const count = Number(query.space_limit ?? spaces.length);
   const bandIds = new Set(spaces.slice(offset, offset + count).map((group) => group.id));
   const listed = aside ? inProject.filter((row) => !row.space_ids?.length) : inProject;
   // A project asks for no shelf rows: only the Spaces of the machine paint them.
-  const spaceSessions = aside && url.searchParams.get('shelf_limit') !== '0'
+  const spaceSessions = aside && query.shelf_limit !== '0'
     ? inProject.filter((row) => row.space_ids?.some((id) => bandIds.has(id))) : [];
   // A real gateway answers a WINDOW, and a machine with more history than one page
   // makes the client come back for the rest — which is what paints a second
   // machine's rows a beat after the first machine's. The window is a KEYSET:
   // `after` is the cursor of the last row the client holds, so the page after it is
   // the same page however much the fleet moved meanwhile.
-  const limit = Number(url.searchParams.get('limit') ?? listed.length);
-  const after = url.searchParams.get('after');
+  const limit = Number(query.limit ?? listed.length);
+  const after = query.after;
   const from = after ? listed.findIndex((row) => listCursor(row, dirty, recent) === after) + 1 : 0;
   const window = after && from === 0 ? [] : listed.slice(from, from + (limit || listed.length));
   const last = window[window.length - 1];
@@ -267,23 +259,23 @@ export function sessionsWindow(
  * it, as title matches. A test names transcript hits, with their `match`, through its
  * machine's `routes`.
  */
-export function searchAnswer(rows: Session[], url: URL) {
-  const query = url.searchParams.get('q')?.trim() ?? '';
+export function searchAnswer(rows: Session[], asked: GatewayCall['query'] = {}) {
+  const query = asked.q?.trim() ?? '';
   const needle = query.toLowerCase();
-  const projectId = url.searchParams.get('project_id');
-  const root = url.searchParams.get('root');
-  const spaceIds = url.searchParams.has('space_ids')
-    ? new Set((url.searchParams.get('space_ids') ?? '').split(',').filter(Boolean)) : null;
+  const projectId = asked.project_id;
+  const root = asked.root;
+  const spaceIds = 'space_ids' in asked
+    ? new Set((asked.space_ids ?? '').split(',').filter(Boolean)) : null;
   const scoped = rows.filter((row) =>
-    (projectId === null || row.project_id === projectId) &&
-    (root === null || (root === '' ? !row.project_id && !projectPath(row) : projectPath(row) === root)) &&
+    (projectId === undefined || row.project_id === projectId) &&
+    (root === undefined || (root === '' ? !row.project_id && !projectPath(row) : projectPath(row) === root)) &&
     (spaceIds === null || row.space_ids?.some((id) => spaceIds.has(id))));
   const matched = needle
     ? scoped.filter((row) => (row.title ?? '').toLowerCase().includes(needle))
       .map((row) => ({ ...row, match: { rank: 0, is_in_title: true } }))
     : scoped;
-  const limit = Number(url.searchParams.get('limit') ?? 50);
-  const offset = Number(url.searchParams.get('after') ?? 0);
+  const limit = Number(asked.limit ?? 50);
+  const offset = Number(asked.after ?? 0);
   const sessions = matched.slice(offset, offset + limit);
   const hasMore = offset + sessions.length < matched.length;
   return {
@@ -291,6 +283,14 @@ export function searchAnswer(rows: Session[], url: URL) {
     next_cursor: hasMore ? String(offset + sessions.length) : null, has_more: hasMore,
   };
 }
+
+/** The reads of the whole list. A read with `root` is one project's own page. */
+export const windowReads = (requests: GatewayCall[]) =>
+  requests.filter(({ route, query }) => route === 'listSessions' && !('root' in query));
+
+/** The reads of a project's own page. */
+export const pageReads = (requests: GatewayCall[]) =>
+  requests.filter(({ route, query }) => route === 'listSessions' && 'root' in query);
 
 export function renderSessionsScreen({
   machines = [{}] as MachineFixture[],
@@ -338,7 +338,7 @@ export function renderSessionsScreen({
    */
   subscriptions?: SessionSubscriptionHub | null;
 } = {}) {
-  const requests: FleetRequest[] = [];
+  const requests: GatewayCall[] = [];
   const conns: GatewayConn[] =
     at ??
     machines.map((machine, index) => ({
@@ -357,7 +357,7 @@ export function renderSessionsScreen({
   );
 
   const answer = (body: unknown) =>
-    new Response(JSON.stringify(body), {
+    body instanceof Response ? body : new Response(JSON.stringify(body), {
       status: 200,
       headers: { 'Content-Type': 'application/json', ETag: `"${origins}"` },
     });
@@ -376,11 +376,11 @@ export function renderSessionsScreen({
   const listReads = new Map<MachineFixture, number>();
   // The first page limit each machine was asked for; a larger one reads deeper.
   const firstLimits = new Map<MachineFixture, number>();
-  const isDeeper = (machine: MachineFixture, url: URL): boolean => {
-    const limit = Number(url.searchParams.get('limit') ?? 0);
+  const isDeeper = (machine: MachineFixture, query: GatewayCall['query']): boolean => {
+    const limit = Number(query.limit ?? 0);
     const first = firstLimits.get(machine) ?? limit;
     firstLimits.set(machine, first);
-    return url.searchParams.has('after') || limit > first;
+    return 'after' in query || limit > first;
   };
   let release: (() => void) | null = null;
 
@@ -388,51 +388,41 @@ export function renderSessionsScreen({
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     // An aborted read never reaches the gateway, even if it resumes after remount.
     init?.signal?.throwIfAborted();
-    const url = new URL(
-      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-    );
-    const machine = byOrigin.get(url.origin);
-    const sent = typeof init?.body === 'string' ? init.body : undefined;
-    requests.push({
-      machine: url.origin,
-      method: init?.method ?? 'GET',
-      path: url.pathname + url.search,
-      body: sent === undefined ? undefined : (JSON.parse(sent) as unknown),
-      signal: init?.signal,
-    });
+    const call = gatewayCall(input, init);
+    const { query, route } = call;
+    const machine = byOrigin.get(call.origin);
+    requests.push(call);
     if (!machine) return answer({});
     // Kept as an explicit fixture seam for endpoint-specific tests. The screen itself
     // receives these same totals on the session-list head below.
-    if (url.pathname === '/v1/projects/overview') {
+    if (route === 'projectsOverview') {
       if (machine.down || machine.hangs) throw new TypeError('Failed to fetch');
-      if (machine.routes && url.pathname in machine.routes)
-        return answer(machine.routes[url.pathname]);
-      return answer(overviewFor(machine.sessions ?? [], machine.projects));
+      return answer(await answerTo(machine.routes, call) ?? overviewFor(machine.sessions ?? [], machine.projects));
     }
     // A project's page is a read of ITS OWN (`GatewayClient.listProjectPage`) and it
     // rides on whatever the machine is doing. What a fixture COUNTS is the fleet read
     // the poll makes, so `drops`, `hangs` and `heals` still name the reads they were
     // written for.
-    const isPage = url.searchParams.has('root');
-    const seen = (reads.get(url.origin) ?? 0) + (isPage ? 0 : 1);
-    if (!isPage) reads.set(url.origin, seen);
+    const isPage = 'root' in query;
+    const seen = (reads.get(call.origin) ?? 0) + (isPage ? 0 : 1);
+    if (!isPage) reads.set(call.origin, seen);
     if (machine.hangs && seen > 1) return blackhole(init?.signal);
     if (machine.drops?.includes(seen)) throw new TypeError('Failed to fetch');
     // Alive to the list, dark to the search: the machine whose transcripts nobody is
     // reading answers everything else, so its darkness is something only a search can
     // discover — and something the next search has to remember.
-    if (machine.searchHangs && url.pathname === '/v1/sessions/actions/search')
+    if (machine.searchHangs && route === 'searchSessions')
       return blackhole(init?.signal);
     if (machine.down && !(machine.heals && seen > 1)) throw new TypeError('Failed to fetch');
-    if (machine.routes && url.pathname in machine.routes)
-      return answer(machine.routes[url.pathname]);
-    if (url.pathname === '/v1/projects') {
+    const given = route && machine.routes?.[route] !== undefined ? await answerTo(machine.routes, call) : undefined;
+    if (given !== undefined) return answer(given);
+    if (route === 'listProjectCatalog') {
       return answer({ projects: (machine.projects ?? []).map((project) => ({
         id: project.project_id, name: project.name, root: project.root,
       })) });
     }
-    if (url.pathname === '/v1/projects/actions/ensure' && (init?.method ?? 'GET') === 'POST') {
-      const body = (sent ? JSON.parse(sent) : {}) as Record<string, unknown>;
+    if (route === 'ensureProject') {
+      const body = (call.body ?? {}) as Record<string, unknown>;
       const root = typeof body.root === 'string' ? body.root : '';
       let project = machine.projects?.find((entry) => entry.root === root);
       if (!project) {
@@ -441,10 +431,10 @@ export function renderSessionsScreen({
       }
       return answer({ id: project.project_id });
     }
-    // POST /v1/sessions/actions/archive — the bulk archive (#387). It archives the active
+    // The bulk archive (#387). It archives the active
     // rows of the scope and answers a running row under `working`; a dry run changes nothing.
-    if (url.pathname === '/v1/sessions/actions/archive' && init?.method === 'POST') {
-      const body = (sent ? JSON.parse(sent) : {}) as {
+    if (route === 'archiveSessions') {
+      const body = (call.body ?? {}) as {
         root?: string;
         ids?: string[];
         loose?: boolean;
@@ -467,15 +457,14 @@ export function renderSessionsScreen({
       }
       return answer({ archived, working, dry_run: Boolean(body.dry_run) });
     }
-    // PATCH /v1/sessions/:sid — the gateway OWNS what this changes: it applies the
+    // The gateway OWNS what this changes: it applies the
     // star (the rename, the archive) to its own row, echoes the row back, and every
     // later list read from this machine tells the same story.
-    const one = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
-    if (one && (init?.method ?? 'GET') === 'PATCH') {
+    if (route === 'updateSession') {
       const rows = machine.sessions ?? [];
-      const index = rows.findIndex((row) => row.id === decodeURIComponent(one[1]));
+      const index = rows.findIndex((row) => row.id === call.params.sid);
       if (index < 0) return answer({});
-      const body = (sent ? JSON.parse(sent) : {}) as Record<string, unknown>;
+      const body = (call.body ?? {}) as Record<string, unknown>;
       const ranks = rows
         .map((row) => (typeof row.favorite_rank === 'number' ? row.favorite_rank : 0))
         .concat(0);
@@ -487,15 +476,15 @@ export function renderSessionsScreen({
       rows[index] = row;
       return answer(row);
     }
-    if (url.pathname === '/v1/spaces' && init?.method === 'POST') {
-      const body = (sent ? JSON.parse(sent) : {}) as { name?: string };
+    if (route === 'createSpace') {
+      const body = (call.body ?? {}) as { name?: string };
       const group = spaceRow({ id: `space-${++created}`, name: body.name ?? '' });
       machine.spaces = [...(machine.spaces ?? []), group];
       return answer(group);
     }
-    if (url.pathname === '/v1/spaces' && machine.spaces) {
-      const offset = Number(url.searchParams.get('offset') ?? 0);
-      const limit = Number(url.searchParams.get('limit') ?? machine.spaces.length);
+    if (route === 'listSpaces' && machine.spaces) {
+      const offset = Number(query.offset ?? 0);
+      const limit = Number(query.limit ?? machine.spaces.length);
       const spaces = machine.spaces.map((group) => ({
         ...group,
         session_count: (machine.sessions ?? []).filter((row) => row.space_ids?.includes(group.id)).length,
@@ -509,19 +498,19 @@ export function renderSessionsScreen({
         has_more: offset + limit < spaces.length,
       });
     }
-    if (url.pathname === '/v1/sessions') {
-      // The create answers a session with an id, the way the gateway's 201 does:
-      // without one the screen has nothing to open.
-      if ((init?.method ?? 'GET') === 'POST') {
-        if ((machine.failCreates ?? 0) > 0) {
-          machine.failCreates = (machine.failCreates ?? 0) - 1;
-          throw new TypeError('Failed to fetch');
-        }
-        return answer({
-          id: `created-${++created}`, channel: 'web', title: null,
-          ...(url.searchParams.get('include') === 'model' && { model_settings: { model: null, default: null } }),
-        });
+    // The create answers a session with an id, the way the gateway's 201 does:
+    // without one the screen has nothing to open.
+    if (route === 'createSession') {
+      if ((machine.failCreates ?? 0) > 0) {
+        machine.failCreates = (machine.failCreates ?? 0) - 1;
+        throw new TypeError('Failed to fetch');
       }
+      return answer({
+        id: `created-${++created}`, channel: 'web', title: null,
+        ...(query.include === 'model' && { model_settings: { model: null, default: null } }),
+      });
+    }
+    if (route === 'listSessions') {
       if (held) await held;
       const reads = (listReads.get(machine) ?? 0) + 1;
       listReads.set(machine, reads);
@@ -529,7 +518,7 @@ export function renderSessionsScreen({
         !pagesReleased &&
         (machine.holdsList ||
           (machine.holdsPages && reads > 1) ||
-          (machine.holdsDeeperPages && isPage && isDeeper(machine, url)))
+          (machine.holdsDeeperPages && isPage && isDeeper(machine, query)))
       ) {
         if (!heldPages)
           heldPages = new Promise<void>((resolve) => {
@@ -537,10 +526,9 @@ export function renderSessionsScreen({
           });
         await heldPages;
       }
-      return answer(sessionsWindow(machine.sessions ?? [], url, machine.projects, machine.spaces));
+      return answer(sessionsWindow(machine.sessions ?? [], query, machine.projects, machine.spaces));
     }
-    if (url.pathname === '/v1/sessions/actions/search')
-      return answer(searchAnswer(machine.sessions ?? [], url));
+    if (route === 'searchSessions') return answer(searchAnswer(machine.sessions ?? [], query));
     return answer({});
   }) as typeof fetch;
 

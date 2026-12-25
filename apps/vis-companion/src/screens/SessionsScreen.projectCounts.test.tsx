@@ -2,7 +2,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, renderSessionsScreen, windowReads } from './sessions-screen-harness';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -25,7 +25,7 @@ describe('what a project header names', () => {
             label: 'alpha',
             sessions: [session],
             routes: {
-              '/v1/sessions': {
+              listSessions: {
                 sessions: [session],
                 total: 1,
                 has_more: false,
@@ -92,11 +92,9 @@ describe('a fleet far deeper than one window', () => {
     expect(view.getByLabelText('Expand alpha-p7')).toBeVisible();
 
     // ONE fleet read per machine, for the head window alone — no `after`, no walk.
-    const fleetReads = view.requests.filter(
-      ({ path }) => path.startsWith('/v1/sessions?') && !path.includes('root='),
-    );
+    const fleetReads = windowReads(view.requests);
     expect(fleetReads).toHaveLength(2);
-    expect(fleetReads.every(({ path }) => !path.includes('after='))).toBe(true);
-    expect(new Set(fleetReads.map(({ machine }) => machine)).size).toBe(2);
+    expect(fleetReads.every(({ query }) => !('after' in query))).toBe(true);
+    expect(new Set(fleetReads.map(({ origin }) => origin)).size).toBe(2);
   });
 });

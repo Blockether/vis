@@ -6,10 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import type { ProjectOverview } from '../lib/wire.generated';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { ROUTES, type GatewayCall } from '../test-gateway';
 import { projectTally } from '../test-wire';
 
 let restore = () => {};
 afterEach(() => restore());
+
+const isCreate = ({ route, query }: GatewayCall) => route === 'createSession' && query.include === 'model';
+const isWrite = ({ init }: GatewayCall) => (init?.method ?? 'GET') !== 'GET';
 
 const named = (pattern: RegExp) =>
   screen.queryAllByRole('button').filter((button) => {
@@ -116,7 +120,7 @@ describe('where "New session" lives', () => {
 
     // ...and SENDS the real one.
     const create = view.requests.find(
-      (request) => request.method === 'POST' && request.path === '/v1/sessions?include=model',
+      isCreate,
     );
     expect(create?.body).toEqual({
       channel: 'web',
@@ -138,7 +142,7 @@ describe('where "New session" lives', () => {
 
     const createKeys = () =>
       view.requests
-        .filter((request) => request.method === 'POST' && request.path === '/v1/sessions?include=model')
+        .filter(isCreate)
         .map((request) => (request.body as { idempotency_key: string }).idempotency_key);
 
     view.requests.length = 0;
@@ -194,7 +198,7 @@ describe('where "New session" lives', () => {
 
     await waitFor(() =>
       expect(
-        view.requests.find((request) => request.method === 'POST' && request.path === '/v1/sessions?include=model')
+        view.requests.find(isCreate)
           ?.body,
       ).toEqual({
         channel: 'web',
@@ -211,7 +215,7 @@ describe('where "New session" lives', () => {
       machines: [{
         ...alpha()[0],
         routes: {
-          '/v1/fs': {
+          browse: {
             path: '/Users/dev',
             parent: '/Users',
             home: '/Users/dev',
@@ -250,10 +254,10 @@ describe('where "New session" lives', () => {
       }
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(opened).toEqual([]);
-      const writes = view.requests.filter(({ method }) => method !== 'GET');
+      const writes = view.requests.filter(isWrite);
       expect(writes).toHaveLength(failure === 'denied' ? 0 : 2);
       for (const write of writes) {
-        expect(write).toMatchObject({ method: 'POST', path: '/v1/projects/actions/ensure', body: { root } });
+        expect(write).toMatchObject({ route: 'ensureProject', body: { root } });
       }
       await userEvent.click(within(screen.getByLabelText('project sessions')).getByText('First'));
       expect(opened).toEqual(['a1']);
@@ -275,7 +279,7 @@ describe('where "New session" lives', () => {
     const client = new GatewayClient(conn);
     const saved = await client.ensureProject(root);
     expect(client.cachedProjectsOverview()?.projects.map((p) => p.root)).toEqual(['/Users/dev/project']);
-    const response = await fetch(new URL('/v1/projects/overview', conn.url));
+    const response = await fetch(new URL(ROUTES.projectsOverview.replace('GET ', ''), conn.url));
     const { projects }: ProjectOverview = await response.json();
     expect(projects).toContainEqual(expect.objectContaining({ root, project_id: saved.id }));
     first.restore();
@@ -292,13 +296,13 @@ describe('where "New session" lives', () => {
     const notes = await screen.findByLabelText('Notes sessions');
     expect(screen.getByRole('button', { name: 'New project on alpha' })).toBeVisible();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(again.requests.filter(({ method }) => method !== 'GET')).toEqual([]);
+    expect(again.requests.filter(isWrite)).toEqual([]);
     expect(opened).toEqual([]);
     await userEvent.click(within(screen.getByLabelText('project sessions')).getByText('First'));
     expect(opened).toEqual(['a1']);
     await userEvent.click(within(notes).getByRole('button', { name: 'New session in Notes' }));
-    expect(again.requests.filter(({ method }) => method !== 'GET')).toMatchObject([
-      { method: 'POST', path: '/v1/sessions?include=model', body: { root } },
+    expect(again.requests.filter(isWrite)).toMatchObject([
+      { route: 'createSession', query: { include: 'model' }, body: { root } },
     ]);
   });
 
@@ -312,7 +316,7 @@ describe('where "New session" lives', () => {
           label: 'alpha',
           sessions: [listSession({ id: 'a1', title: 'First' })],
           routes: {
-            '/v1/fs': {
+            browse: {
               path: '/Users/dev',
               parent: '/Users',
               home: '/Users/dev',
@@ -335,12 +339,12 @@ describe('where "New session" lives', () => {
     await waitFor(() =>
       expect(
         view.requests.find(
-          (request) => request.method === 'POST' && request.path === '/v1/projects/actions/ensure',
+          ({ route }) => route === 'ensureProject',
         )?.body,
       ).toEqual({ root: '/Users/dev' }),
     );
     expect(
-      view.requests.some((request) => request.method === 'POST' && request.path.split('?')[0] === '/v1/sessions'),
+      view.requests.some(({ route }) => route === 'createSession'),
     ).toBe(false);
     expect(opened).toEqual([]);
   });
@@ -355,7 +359,7 @@ describe('where "New session" lives', () => {
           label: 'alpha',
           sessions: [],
           routes: {
-            '/v1/fs': {
+            browse: {
               path: '/Users/dev',
               parent: '/Users',
               home: '/Users/dev',

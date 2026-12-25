@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { listSession, renderSessionsScreen } from './sessions-screen-harness';
+import { listSession, renderSessionsScreen, windowReads } from './sessions-screen-harness';
 import type { MachineFixture } from './sessions-screen-harness';
 import { machineOutage, rememberMachineOutage } from '../lib/fleet-outage';
 
@@ -133,15 +133,7 @@ describe('the machine scope always has one active machine', () => {
 // scope back to the whole fleet (`resolveScope`), then took it back a poll later.
 describe('a machine that misses one read is not an outage', () => {
   const betaReads = (view: ReturnType<typeof renderSessionsScreen>) => {
-    const origin = new URL(view.conns[1].url).origin;
-    // A project's page is a read of ITS own (`GatewayClient.listProjectPage`); a
-    // FLEET read is the one asked without a `root=`.
-    return view.requests.filter(
-      (request) =>
-        request.machine === origin &&
-        request.path.startsWith('/v1/sessions?') &&
-        !request.path.includes('root='),
-    ).length;
+    return windowReads(view.requests).filter(({ origin }) => origin === view.conns[1].url).length;
   };
 
   /** Park the list behind a transcript and come back to it, as leaving a session does. */
@@ -296,7 +288,7 @@ describe('a machine known to be dark reconnects in the background', () => {
     expect(screen.queryByLabelText('beta projects')).toBeNull();
     // Still being asked, though — quietly. Dropping it from the view is not giving up on it.
     const betaOrigin = new URL(view.conns[1].url).origin;
-    expect(again.requests.some((request) => request.machine === betaOrigin)).toBe(true);
+    expect(again.requests.some((request) => request.origin === betaOrigin)).toBe(true);
   });
 
   // Regression, user report ("gateways that are not active should not show up in All —
@@ -346,16 +338,8 @@ describe('a machine known to be dark reconnects in the background', () => {
       });
     };
 
-    const listReads = (view: {
-      requests: { machine: string; path: string }[];
-      conns: { url: string }[];
-    }) =>
-      view.requests.filter(
-        (request) =>
-          request.machine === alphaOrigin(view.conns) &&
-          request.path.startsWith('/v1/sessions?') &&
-          !request.path.includes('root='),
-      ).length;
+    const listReads = (view: ReturnType<typeof renderSessionsScreen>) =>
+      windowReads(view.requests).filter(({ origin }) => origin === alphaOrigin(view.conns)).length;
 
     it('lets the machines that answer keep their ten seconds', async () => {
       const view = renderSessionsScreen({

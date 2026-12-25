@@ -20,6 +20,7 @@ vi.mock('./lib/fleet', async (importOriginal) => {
 
 import { renderApp } from './app-harness';
 import { listSession } from './screens/sessions-screen-harness';
+import type { GatewayCall } from './test-gateway';
 
 let restore = () => {};
 afterEach(() => {
@@ -35,8 +36,8 @@ const rowOrder = () =>
 
 const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const readsOfTheList = (requests: string[]) =>
-  requests.filter((href) => href.includes('/v1/sessions?'));
+const readsOfTheList = (requests: GatewayCall[]) =>
+  requests.filter(({ route }) => route === 'listSessions');
 
 // One project whose LAST row is an empty session: no title of its own, no turn
 // ever taken. Only the device that holds words for it knows about those words.
@@ -87,7 +88,7 @@ describe('a session holding unsent words', () => {
 
     // What travelled is the fact, and the fact is the id. A draft is not a sent
     // message, so the row keeps its recency place.
-    await waitFor(() => expect(readsOfTheList(view.requests).at(-1)).toContain('dirty=blank'));
+    await waitFor(() => expect(readsOfTheList(view.requests).at(-1)?.query.dirty).toBe('blank'));
     expect(rowOrder()).toEqual(['one', 'two', 'blank']);
     // Not one pass over the rows on this side: no filter, no band, no sort.
     expect(counters.ordered).toBe(0);

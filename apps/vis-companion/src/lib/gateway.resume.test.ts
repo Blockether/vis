@@ -1,6 +1,7 @@
 // What a reconnect and a relaunch must not throw away: the facts only the list
 // row carries.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockGateway } from '../test-gateway';
 
 import type { Session } from './wire.generated';
 import { sessionRow } from '../test-wire';
@@ -76,17 +77,7 @@ describe('a lean single-session payload', () => {
   }
 
   async function warmed(detail: Record<string, unknown>) {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async (input: string) =>
-          new Response(
-            JSON.stringify(
-              new URL(input).pathname === '/v1/sessions' ? { sessions: [listRow] } : detail,
-            ),
-          ),
-      ),
-    );
+    mockGateway({ listSessions: { sessions: [listRow] }, session: detail, updateSession: detail });
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
     await client.listSessions();
