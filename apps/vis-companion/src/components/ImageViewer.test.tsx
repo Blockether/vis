@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttachImageContext } from '../lib/attach-image';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
-import { MediaGrid, MediaTile } from './Media';
+import { MediaCarousel, MediaTile } from './Media';
 
 // The viewer is now a COMPOSITION: the geometry comes from `lib/zoom-pan`, the
 // strokes from `AnnotationLayer`, the sheets from `lib/image-share`. These
@@ -1376,11 +1376,35 @@ it('dismisses the composer keyboard when opening a transcript image', () => {
   expect(document.activeElement).not.toBe(composer);
 });
 
-describe('the grid is the gallery', () => {
+describe('the carousel is the gallery', () => {
+  it('moves by whole pictures and stops at each end', () => {
+    act(() => root.render(
+      <MediaCarousel summary="3 images"><MediaTile>a</MediaTile><MediaTile>b</MediaTile><MediaTile>c</MediaTile></MediaCarousel>,
+    ));
+    const strip = host.querySelector<HTMLElement>('[role="group"][aria-label="3 images"]')!;
+    const previous = () => host.querySelector<HTMLButtonElement>('[aria-label="Previous images"]')!;
+    const next = () => host.querySelector<HTMLButtonElement>('[aria-label="Next images"]')!;
+    expect([previous().disabled, next().disabled]).toEqual([true, true]);
+
+    Object.defineProperties(strip, { clientWidth: { value: 400 }, scrollWidth: { value: 900 } });
+    Object.defineProperty(strip.children[1], 'offsetLeft', { value: 300 });
+    strip.scrollBy = ((options: ScrollToOptions) => {
+      strip.scrollLeft = Math.min(500, Math.max(0, strip.scrollLeft + (options.left ?? 0)));
+      strip.dispatchEvent(new Event('scroll', { bubbles: true }));
+    }) as typeof strip.scrollBy;
+    act(() => { strip.dispatchEvent(new Event('scroll', { bubbles: true })); });
+    expect([previous().disabled, next().disabled]).toEqual([true, false]);
+    act(() => next().click());
+    expect(strip.scrollLeft).toBe(300);
+    expect([previous().disabled, next().disabled]).toEqual([false, false]);
+    act(() => next().click());
+    expect([previous().disabled, next().disabled]).toEqual([false, true]);
+  });
+
   it('hands a tapped tile the pictures laid out beside it', () => {
     act(() =>
       root.render(
-        <MediaGrid summary="2 images · 16B">
+        <MediaCarousel summary="2 images · 16B">
           {[0, 1].map((at) => (
             <MediaTile key={at}>
               <ExpandableImage
@@ -1391,7 +1415,7 @@ describe('the grid is the gallery', () => {
               />
             </MediaTile>
           ))}
-        </MediaGrid>,
+        </MediaCarousel>,
       ),
     );
 
@@ -1411,7 +1435,7 @@ describe('the grid is the gallery', () => {
   it('does not step an editable picture', () => {
     act(() =>
       root.render(
-        <MediaGrid summary="2 images · 16B">
+        <MediaCarousel summary="2 images · 16B">
           {[0, 1].map((at) => (
             <MediaTile key={at}>
               <ExpandableImage
@@ -1423,7 +1447,7 @@ describe('the grid is the gallery', () => {
               />
             </MediaTile>
           ))}
-        </MediaGrid>,
+        </MediaCarousel>,
       ),
     );
 

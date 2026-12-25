@@ -122,14 +122,14 @@ export function ExpandableImage({
   // megabytes for every keystroke of the message being typed beside it.
   const overlayKey = useMemo(() => (overlayId ? `image:attachment:${overlayId}` : `image:${src}`), [overlayId, src]);
   const [open, setOpen] = useStickyOverlay(overlayKey);
-  // A picture laid out in a grid is one step of that grid's gallery. An
+  // A picture laid out in a carousel is one step of its gallery. An
   // EDITABLE one is not: `onApply` hands the flattened result back to the slot
   // THIS trigger owns, so a viewer that had walked to a neighbour would send
   // the wrong picture back to it.
   const step = useGalleryStep(onApply ? undefined : galleryAt, {
     src,
     name: alt,
-  });
+  }, open);
   const imageFrame = cn(children ? 'flex min-w-0 items-center gap-(--layout-compact)' : 'block', frameClassName);
 
   return (

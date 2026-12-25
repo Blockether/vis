@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { type GalleryPicture, type GalleryRegistrar, RegistrarContext, PicturesContext } from './gallery-state';
+import { type GalleryPicture, type GalleryRegistrar, GalleryOpenedContext, RegistrarContext, PicturesContext } from './gallery-state';
 
 /**
  * The pictures under it are ONE gallery: opening any of them can walk to the
@@ -9,11 +9,12 @@ import { type GalleryPicture, type GalleryRegistrar, RegistrarContext, PicturesC
  * produced artifact is a descriptor until its tile fetches an object URL, so
  * the list a viewer can step through only exists once the tiles are mounted.
  * Each picture carries the ORDINAL its call site laid it out with, so the order
- * is the reading order of the grid and never the order in which slow bytes
+ * is the reading order of the carousel and never the order in which slow bytes
  * happened to land.
  */
 export function ImageGallery({ children }: { children: ReactNode }) {
   const [pictures, setPictures] = useState<ReadonlyMap<number, GalleryPicture>>(() => new Map());
+  const [isOpened, setIsOpened] = useState(false);
   const registrar = useMemo<GalleryRegistrar>(
     () => ({
       register(at, picture) {
@@ -39,13 +40,18 @@ export function ImageGallery({ children }: { children: ReactNode }) {
           return next;
         });
       },
+      open() {
+        setIsOpened(true);
+      },
     }),
     [],
   );
 
   return (
     <RegistrarContext.Provider value={registrar}>
-      <PicturesContext.Provider value={pictures}>{children}</PicturesContext.Provider>
+      <GalleryOpenedContext.Provider value={isOpened}>
+        <PicturesContext.Provider value={pictures}>{children}</PicturesContext.Provider>
+      </GalleryOpenedContext.Provider>
     </RegistrarContext.Provider>
   );
 }

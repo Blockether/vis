@@ -310,4 +310,34 @@ describe('attachment visibility', () => {
     expect(release).toHaveBeenCalledOnce();
     expect(disconnect).toHaveBeenCalled();
   });
+
+  // User report: a step with many pictures was a tall grid with a "Load more" row.
+  it('puts every picture in one carousel and loads the rest when the viewer opens', async () => {
+    const seen = new Map<Element, IntersectionObserverCallback>();
+    vi.stubGlobal('IntersectionObserver', class {
+      private readonly callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) { this.callback = callback; }
+      observe = (node: Element) => { seen.set(node, this.callback); };
+      disconnect = () => {};
+    });
+    const attachmentUrl = vi.fn(async (_sid: string, _step: string, index: number) => `blob:picture-${index}`);
+    const client = { attachmentUrl, retainAttachment: () => () => {} } as unknown as GatewayClient;
+    render(<AttachmentRail client={client} sid="s1" attachments={Array.from({ length: 10 }, (_, index) =>
+      iterationAttachment({
+        iteration_id: 'i1', index, filename: `shot-${index}.png`, media_type: 'image/png', size: 4 * 1024 * 1024,
+      }))} />);
+
+    expect(seen.size).toBe(10);
+    expect(screen.queryByRole('button', { name: /^Load/ })).toBeNull();
+    expect(screen.getByRole('group', { name: '10 images · 40.0MB' })).toBeVisible();
+    expect(attachmentUrl).not.toHaveBeenCalled();
+
+    const [target, notify] = [...seen][0];
+    act(() => notify([{ target, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    const first = await screen.findByRole('button', { name: 'Open shot-0.png full screen' });
+    expect(attachmentUrl).toHaveBeenCalledOnce();
+    fireEvent.click(first);
+    expect(await screen.findAllByText('1 of 10')).not.toHaveLength(0);
+    expect(attachmentUrl).toHaveBeenCalledTimes(10);
+  });
 });

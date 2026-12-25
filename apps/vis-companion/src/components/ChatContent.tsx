@@ -161,18 +161,18 @@ import { speechOutput } from '../lib/speech';
 import { wavePeaks } from '../lib/waveform';
 import type { SpokenTrack } from '../lib/speech';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
+import { GalleryOpenedContext } from '../lib/gallery-state';
 import {
   mediaContentClass,
   mediaGroupLayout,
   mediaPendingClass,
-  mediaTileContentClass,
   type MediaLayout,
 } from '../lib/media-frame';
 import { mediaStreamSrc } from '../lib/media-stream';
 import {
   AudioWaveform,
   ClipVideo,
-  MediaGrid,
+  MediaCarousel,
   MediaPlate,
   MediaRecording,
   MediaShareButton,
@@ -2196,7 +2196,7 @@ type AttachmentTileProps = {
   sid: string;
   attachment: IterationAttachment;
   // A lone artifact is a PLATE with its own caption; from the second one the
-  // rail is a gallery and this is one square tile in it (`mediaGroupLayout`).
+  // rail is a carousel and this is one tile in it (`mediaGroupLayout`).
   layout: MediaLayout;
   // Where this picture sits in the rail's gallery, so the viewer it opens can
   // step to the ones beside it.
@@ -2209,7 +2209,10 @@ type AttachmentTileProps = {
 function useAttachmentMedia({ client, sid, attachment, captions }: AttachmentTileProps) {
   const [url, setUrl] = useState<string | null>(null);
   const placeholderRef = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [isSeen, setIsSeen] = useState(() => typeof IntersectionObserver === 'undefined');
+  // The viewer steps through the whole gallery, also the pictures not scrolled to yet.
+  const isGalleryOpened = useContext(GalleryOpenedContext);
+  const visible = isSeen || isGalleryOpened;
   // Bumped when the browser refuses the URL we handed it — the client's object
   // URL cache is bounded, so a picture parked off-screen long enough can have
   // been revoked under it. Re-asking repopulates the cache; it is not a retry
@@ -2226,7 +2229,7 @@ function useAttachmentMedia({ client, sid, attachment, captions }: AttachmentTil
     if (visible || !node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
+        setIsSeen(true);
         observer.disconnect();
       }
     }, { rootMargin: '200px' });
@@ -2368,7 +2371,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
 // which is why nothing below can change it.
 function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
   const { failed, url, placeholderRef, isVideo, setFailed, attempt, setUrl, setAttempt } = media;
-  const isTile = layout === 'grid';
+  const isTile = layout === 'carousel';
   if (failed) return (
     <div
       className={`flex h-full w-full items-center gap-(--layout-compact) bg-thinking-surface face-app type-trace-badge text-footer-muted ${
@@ -2408,7 +2411,7 @@ function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
         setUrl(null);
         setAttempt((current) => current + 1);
       }}
-      className={isTile ? mediaTileContentClass : mediaContentClass}
+      className={mediaContentClass}
     />
   );
 }
@@ -2416,7 +2419,7 @@ function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
 function PictureTile(props: MediaTileProps) {
   const { client, sid, attachment, name, media, layout } = props;
   const { failed, isVideo, iterationId, index } = media;
-  const isTile = layout === 'grid';
+  const isTile = layout === 'carousel';
   const body = <PictureContent {...props} />;
 
   if (isTile) return <MediaTile>{body}</MediaTile>;
@@ -2627,17 +2630,19 @@ export const AttachmentRail = memo(function AttachmentRail({
   );
   const media = threads.map((thread) => thread[0]);
   const threadOf = new Map(media.map((head, at) => [head, threads[at]]));
-  const page = pageBySize(media, (entry) => entry.size, pages, RAIL_PAGE);
+  // Pictures are never paged: their row has one height, and each one loads when it
+  // scrolls into view. The rest stacks down the column, so it keeps its pages.
+  const isPicture = (entry: IterationAttachment) =>
+    attachmentIsPlayable(entry) && !attachmentIsVideo(entry) && !attachmentIsAudio(entry);
+  const pictures = media.filter(isPicture);
+  const page = pageBySize(media.filter((entry) => !isPicture(entry)), (entry) => entry.size, pages, RAIL_PAGE);
   const playable = page.shown.filter(attachmentIsPlayable);
   // A clip is never a gallery tile: at ~183px the platform's own controls do not
   // fit, and a still frame with no way to start it is a picture that lies. Clips
-  // keep the plate; the pictures beside them still become the gallery. A recording
+  // keep the plate; the pictures beside them still become the carousel. A recording
   // has no frame at all, so it leaves the picture rail entirely.
   const recordings = playable.filter(attachmentIsAudio);
   const clips = playable.filter(attachmentIsVideo);
-  const pictures = playable.filter(
-    (entry) => !attachmentIsVideo(entry) && !attachmentIsAudio(entry),
-  );
   const layout = mediaGroupLayout(pictures.length);
   const gallery = pictures.map((attachment, at) => (
     <AttachmentTile
@@ -2716,8 +2721,8 @@ export const AttachmentRail = memo(function AttachmentRail({
           layout="plate"
         />
       ))}
-      {layout === 'grid' ? (
-        <MediaGrid summary={mediaSummary(pictures)}>{gallery}</MediaGrid>
+      {layout === 'carousel' ? (
+        <MediaCarousel summary={mediaSummary(pictures)}>{gallery}</MediaCarousel>
       ) : (
         gallery
       )}

@@ -70,40 +70,29 @@ export const mediaCaptionClass =
  * screenshots into four 60svh boxes stacked down the column — a wall to scroll
  * past rather than something to look at. A lone picture still gets its plate
  * and its caption, because that is the whole content of the message; from the
- * second one the rail becomes a grid of square tiles and the names move into
+ * second one the rail becomes one carousel row and the names move into
  * the viewer, where there is room for them.
  */
-export type MediaLayout = 'plate' | 'grid';
+export type MediaLayout = 'plate' | 'carousel';
 
 /** The layout a rail of `count` pictures takes. The rule is the same on BOTH
  *  rails: what the human sent and what the model produced read alike. */
 export function mediaGroupLayout(count: number): MediaLayout {
-  return count > 1 ? 'grid' : 'plate';
+  return count > 1 ? 'carousel' : 'plate';
 }
 
 /**
- * The gallery itself: two columns on a phone, more when there is room.
- *
- * Columns are the only thing width decides. A 390px phone gives ~183px tiles
- * and the widest desktop still gives ~160px, so no tile ever approaches a hit
- * box worth policing — and no `sm:` utility here shrinks one, because adding a
- * column is not the same as pinning a smaller box.
+ * The carousel: one row, however many pictures there are. Its height never depends
+ * on their number, and a scroll always stops at the start of a picture.
  */
-export const mediaGridClass = 'grid grid-cols-2 gap-(--layout-gap) sm:grid-cols-3 mouse:grid-cols-4';
+export const mediaCarouselClass =
+  'flex min-w-0 snap-x snap-mandatory gap-(--layout-gap) overflow-x-auto overscroll-x-contain [scrollbar-width:none] motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden';
 
-/** One gallery cell: square, reserved before its bytes land, same paper and
- *  same edge as the plate — a tile is the plate at gallery size, not a
- *  different control. */
+/** One picture of the carousel, reserved before its bytes land. Its width leaves a
+ *  part of the next picture in view, which shows that the row scrolls. It holds the
+ *  whole picture (`mediaContentClass`): a crop hides what a screenshot shows. */
 export const mediaTileFrameClass =
-  'block w-full aspect-square overflow-hidden border border-code-edge bg-code';
-
-/**
- * A picture inside a tile FILLS it. The plate mats a tall screenshot because it
- * is the message; a contact sheet is read by what each frame is OF, and a grid
- * of letterboxed slivers separated by their own empty paper answers that worse
- * than a crop does. Full pixels stay one tap away in the viewer.
- */
-export const mediaTileContentClass = 'block h-full w-full object-cover object-center';
+  'block aspect-[4/3] w-4/5 shrink-0 snap-start overflow-hidden border border-code-edge bg-code sm:w-[45%] mouse:w-[40%]';
 
 /**
  * The size of a picture whose bytes are INLINE (bare base64 or a `data:` URL), read

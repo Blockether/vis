@@ -17,14 +17,14 @@ import { isZipMedia } from '../lib/artifacts';
 import {
   mediaCaptionClass,
   mediaFrameClass,
-  mediaGridClass,
+  mediaCarouselClass,
   mediaTileFrameClass,
   plateFit,
   type PictureSize,
 } from '../lib/media-frame';
 import { ImageGallery } from '../lib/gallery';
 import type { TranscriptionSegment, TurnAttachment } from '@/lib/wire.generated';
-import { ArrowOutIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
+import { ArrowOutIcon, ChevronIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -667,31 +667,66 @@ export function MediaRecording({
 }
 
 /**
- * Several pictures as a gallery.
+ * Several pictures as one row that scrolls sideways.
  *
- * The names leave the tiles and come back as ONE line under the grid: a caption
- * per tile is two rows of chrome around a 183px thumbnail, and the name of each
- * picture is already in the viewer that a tap opens. The line says what the
- * whole group is instead — `3 images · 1.2MB`.
+ * The name of each picture is in the viewer that a tap opens. The line under the
+ * row says what the whole group is — `3 images · 1.2MB` — and holds the arrows.
  *
- * The grid is also the GALLERY: every picture in it registers with
+ * The carousel is also the GALLERY: every picture in it registers with
  * {@link ImageGallery}, so opening one tile can walk to the others with the
  * arrow keys instead of closing the viewer once per picture.
  */
-export function MediaGrid({ summary, children }: { summary?: string; children: ReactNode }) {
+export function MediaCarousel({ summary, children }: { summary: string; children: ReactNode }) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ back: false, forward: false });
+  const measure = () => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const back = strip.scrollLeft > 1;
+    const forward = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+    setRoom((old) => (old.back === back && old.forward === forward ? old : { back, forward }));
+  };
+  // A new picture or a new column width changes what is out of view.
+  useEffect(() => {
+    measure();
+    const strip = stripRef.current;
+    if (!strip || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(strip);
+    return () => watch.disconnect();
+  }, [children]);
+  const move = (direction: 1 | -1) => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    // Whole pictures only: WebKit does not snap a scroll that a script made.
+    const [first, second] = strip.querySelectorAll<HTMLElement>(':scope > *');
+    if (!first || !second) return;
+    const pitch = second.offsetLeft - first.offsetLeft;
+    strip.scrollBy({ left: direction * pitch * Math.max(1, Math.floor(strip.clientWidth / pitch)) });
+  };
+
   return (
     <div className="mt-(--layout-control) min-w-0 first:mt-0">
-      <div className={mediaGridClass}>
+      <div ref={stripRef} role="group" aria-label={summary} className={mediaCarouselClass} onScroll={measure}>
         <ImageGallery>{children}</ImageGallery>
       </div>
-      {summary ? (
-        <p className="mt-(--layout-xs) min-w-0 truncate face-app type-media-badge text-footer-muted">{summary}</p>
-      ) : null}
+      <div className="mt-(--layout-xs) flex min-w-0 items-center gap-(--layout-gap)">
+        <p className="min-w-0 flex-1 truncate face-app type-media-badge text-footer-muted">{summary}</p>
+        {/* The arrows keep their place when all pictures fit, so the row keeps its height. */}
+        <div className={cn('flex shrink-0 icon-row', !room.back && !room.forward && 'invisible')}>
+          <Button variant="ghost" size="icon" aria-label="Previous images" title="Previous images" disabled={!room.back} onClick={() => move(-1)}>
+            <ChevronIcon back />
+          </Button>
+          <Button variant="ghost" size="icon" aria-label="Next images" title="Next images" disabled={!room.forward} onClick={() => move(1)}>
+            <ChevronIcon />
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
 
-/** ONE cell of a {@link MediaGrid}: the plate's own paper and edge, square, and
+/** ONE picture of a {@link MediaCarousel}: the plate's own paper and edge, and
  *  reserved before its bytes land for exactly the same reason the plate is. */
 export function MediaTile({ children }: { children: ReactNode }) {
   return <div className={mediaTileFrameClass}>{children}</div>;

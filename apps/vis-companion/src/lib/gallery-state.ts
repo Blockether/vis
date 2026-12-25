@@ -15,9 +15,13 @@ export type GalleryPicture = { src: string; name: string };
 export type GalleryRegistrar = {
   register: (at: number, picture: GalleryPicture) => void;
   forget: (at: number) => void;
+  /** A picture opened full screen, so the viewer needs all the others too. */
+  open: () => void;
 };
 
 export const RegistrarContext = createContext<GalleryRegistrar | null>(null);
+/** True once a picture of the gallery was opened: tiles then load without being seen. */
+export const GalleryOpenedContext = createContext(false);
 export const PicturesContext = createContext<ReadonlyMap<number, GalleryPicture> | null>(null);
 
 /**
@@ -28,6 +32,7 @@ export const PicturesContext = createContext<ReadonlyMap<number, GalleryPicture>
 export function useGalleryStep(
   at: number | undefined,
   picture: GalleryPicture,
+  isOpen: boolean,
 ): { pictures: GalleryPicture[]; at: number } | null {
   const registrar = useContext(RegistrarContext);
   const registered = useContext(PicturesContext);
@@ -38,6 +43,10 @@ export function useGalleryStep(
     registrar.register(at, { src, name });
     return () => registrar.forget(at);
   }, [registrar, at, src, name]);
+
+  useEffect(() => {
+    if (isOpen && at !== undefined) registrar?.open();
+  }, [registrar, at, isOpen]);
 
   return useMemo(() => {
     if (!registered || at === undefined || registered.size < 2) return null;
