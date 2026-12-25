@@ -40,6 +40,12 @@ const LONG_TOKEN = 18;
  * as the terminal client does. At 5, a line beside a long path showed holes of 4 spaces.
  */
 const MAX_GAP = 2;
+/**
+ * A column that holds fewer natural spaces than this is narrow, as on a phone. A few short
+ * words can then fill a line with only two or three gaps, so every line is checked. A wider
+ * column has gaps enough, and only a risky token is worth a read there.
+ */
+const NARROW_COLUMN = 72;
 
 /** Attributes that may change how inline markup measures; callbacks and parser nodes cannot. */
 function shapeOf(props: object): string {
@@ -90,8 +96,8 @@ function inlineContent(children: ReactNode): InlineContent | null {
     text.length > 16_384 ||
     /[\u00a0\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(text) ||
     words.length > 400 ||
-    // Native justification already handles prose without a wide token or an atomic box.
-    (!boxed && !words.some(([word]) => word.length >= LONG_TOKEN))
+    // One word has no gap to stretch.
+    (!boxed && words.length < 2)
   )
     return null;
   return {
@@ -240,8 +246,8 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
   };
   const words = [...measured.matchAll(/[^ \t\r\n\f]+/g)];
 
-  // Each read costs tens of microseconds. Wide gaps open only beside a risky token: on
-  // its own line, or on the line above it. Read those first. `text-wrap: pretty` can move
+  // Each read costs tens of microseconds. In a wide column, wide gaps open only beside a risky
+  // token: on its own line, or on the line above it. Read those first. `text-wrap: pretty` can move
   // words before the token down beside it, so the line above ends at the last earlier
   // word that stands higher than the token, not always at the word just before it.
   const risky = [
@@ -250,7 +256,10 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
       .filter(([word]) => word.length >= LONG_TOKEN)
       .map(({ index, 0: word }): [number, number] => [index, index + word.length]),
   ];
-  const suspects = new Set<number>();
+  const narrow = column < NARROW_COLUMN * space;
+  const suspects = new Set<number>(
+    narrow ? words.slice(0, -1).map(({ index, 0: word }) => index + word.length) : [],
+  );
   for (const [start, end] of risky) {
     suspects.add(end);
     suspects.add(start - 1);

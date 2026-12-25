@@ -140,6 +140,7 @@ beforeEach(() => {
     setTimeout(callback, 0),
   );
   vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
   vi.stubGlobal('getComputedStyle', (element: Element) => {
     const style = nativeStyle(element);
     const overrides: Partial<CSSStyleDeclaration> = {
@@ -149,6 +150,8 @@ beforeEach(() => {
       whiteSpace: 'normal',
       textTransform: 'none',
       textIndent: '0px',
+      paddingLeft: '0px',
+      paddingRight: '0px',
       hyphens: 'manual',
       wordBreak: 'normal',
       overflowWrap: 'normal',
@@ -208,7 +211,19 @@ function endings(prose: Element) {
 }
 
 describe('justified prose', () => {
-  it('leaves ordinary prose native without reading a single line', async () => {
+  // Regression, user report: on a phone, short words left holes across a user message.
+  it('sets a hole between short words ragged in a narrow column', async () => {
+    width = 320;
+    const text = 'dawaj poprawiaj, lecimy typowanie, rozkminianie optymalizowane';
+    const view = render(<UserMessage>{text}</UserMessage>);
+    await settle();
+    const prose = view.getByText(/rozkminianie/).closest('p')!;
+    expect(endings(prose)).toEqual(['start', 'start']);
+    expect(prose.textContent).toBe(text);
+  });
+
+  it('leaves ordinary prose in a wide column native without reading a single line', async () => {
+    width = 800;
     const view = render(<Markdown>{paragraph}</Markdown>);
     await settle();
     const prose = view.getByRole('paragraph');

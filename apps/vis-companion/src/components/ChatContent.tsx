@@ -118,7 +118,7 @@ import { NARROW_SCREEN } from '../lib/transcript-outline';
 import { MENU_WIDTH } from './ui/menu-sizes';
 import { framedPosition, menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Popover, PopoverContent } from '@/components/ui/popover';
-import { linkedSessionId, remarkBareLinks } from '../lib/message-links';
+import { linkedSessionId, messageLinkParts, remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, FileUrlLink, LinkedText, SessionLink, WebLink, type OpenPath } from './linked-text';
 import { repeatsUrl } from '../lib/web-links';
@@ -6292,7 +6292,10 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
     const prose = line && !literal && line.trim() === line && !/[\t\r]/.test(line);
     return prose && ordinarySpacing ? (
       <JustifiedProse key={key} className={`${PROSE} whitespace-normal break-words`}>
-        <LinkedText text={line} openPath={openPath} />
+        {/* `JustifiedProse` reads strings, not a component: a line without links stays a string. */}
+        {messageLinkParts(line).some((part) => typeof part !== 'string')
+          ? <LinkedText text={line} openPath={openPath} />
+          : line}
       </JustifiedProse>
     ) : (
       <p
