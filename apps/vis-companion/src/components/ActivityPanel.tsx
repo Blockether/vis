@@ -61,8 +61,9 @@ function moreCount(n: number, noun: string) {
 const TEAM_CALLS: ReadonlySet<string> = new Set(['council.run', 'council.wait', 'council.resume']);
 
 function formatActivityDuration(value?: number): string | null {
-  if (value == null || !Number.isFinite(value) || value <= 0) return null;
+  if (value == null || !Number.isFinite(value) || value < 0) return null;
   const milliseconds = Math.trunc(value);
+  if (milliseconds < 1) return '<1ms';
   if (milliseconds < 1_000) return `${milliseconds}ms`;
   if (milliseconds < 60_000) return `${(milliseconds / 1_000).toFixed(1)}s`;
   const minutes = Math.floor(milliseconds / 60_000);
@@ -916,9 +917,10 @@ function ActivityDuration({ duration, className }: { duration: string; className
 
 /** The summed time of a group, once each of its rows has a measured time. */
 function groupDuration(rows: readonly ActivityRow[]): string | null {
-  return rows.every((row) => row.state !== 'running' && row.duration_ms !== undefined)
-    ? formatActivityDuration(rows.reduce((sum, row) => sum + row.duration_ms!, 0))
-    : null;
+  if (!rows.every((row) => row.state !== 'running' && row.duration_ms !== undefined)) return null;
+  const total = rows.reduce((sum, row) => sum + row.duration_ms!, 0);
+  // A stopped command has 0 until a time is measured.
+  return total === 0 && rows.some((row) => row.state === 'cancelled') ? null : formatActivityDuration(total);
 }
 
 function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
@@ -996,7 +998,9 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // A failed command says why on its own line: the reason is the news, and the head is full.
   const commandError = row.presenter === 'shell' && tone === 'error' && captionIsOutcome && !rich;
   const delta = activityStepDelta(row);
-  const duration = testRun ? null : formatActivityDuration(row.duration_ms);
+  // A running or stopped command has 0 until a time is measured.
+  const unmeasured = row.duration_ms === 0 && (running || cancelled);
+  const duration = testRun || unmeasured ? null : formatActivityDuration(row.duration_ms);
   // One Shell handle is ONE command: its receipt already joins every call on that handle,
   // so listing the calls again showed the same command two or three times.
   const shellHandle = row.presenter === 'shell' && row.handle_id !== undefined;

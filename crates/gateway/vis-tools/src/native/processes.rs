@@ -941,6 +941,8 @@ impl Processes for NativeProcesses<'_> {
             remove(&streams);
             return Err(log_error(error.into()));
         }
+        // Read before the launch. A short command can end before the launcher returns.
+        let started_at = now();
         let ShellChild { child, stdin } = match self.launcher.launch(caller, request, output) {
             Ok(child) => child,
             Err(error) => {
@@ -977,7 +979,6 @@ impl Processes for NativeProcesses<'_> {
         let worker = Arc::clone(&state);
         // A kept log gets its outcome beside it, for read_session.
         let exit_file = self.log_files.map(|_| path.with_extension("exit"));
-        let started_at = now();
         let timeout = request.timeout_ms;
         // Keep ownership if a process cannot create its supervisor thread.
         let slot = Arc::new(Mutex::new(Some(child)));
@@ -1331,6 +1332,66 @@ mod wait_tests {
         let ignores = "trap '' TERM; printf r; while :; do sleep 0.01; done";
         let short = Duration::from_millis(50);
         assert_eq!(stopped(ignores, short), (Some(137), String::new(), false));
+    }
+
+    // A short command under load could end before its start time was read, and then it took 0 ms.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_starts_before_its_launcher_runs_it() {
+        struct Slow(Mutex<u64>);
+        impl Launcher for Slow {
+            fn launch(&self, _: &Caller, _: &ShellRequest, _: Output) -> Result<ShellChild, Error> {
+                use std::os::unix::process::CommandExt as _;
+                *self.0.lock().unwrap() = now();
+                let child = std::process::Command::new("/bin/sh")
+                    .args(["-c", "exit 0"])
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
+                let child = ShellChild::from_group(child)?;
+                thread::sleep(Duration::from_millis(100));
+                Ok(child)
+            }
+        }
+        let logs = std::env::temp_dir().join(format!("vis-start-{}", std::process::id()));
+        std::fs::create_dir_all(&logs).unwrap();
+        let launcher = Slow(Mutex::new(0));
+        let processes = NativeProcesses::new(&launcher, logs.clone());
+        let caller = Caller {
+            session: "s".into(),
+            namespace: crate::Namespace("ns".into()),
+            call: None,
+        };
+        let request = ShellRequest {
+            mode: crate::ShellMode::Script,
+            door: crate::ShellDoor::Sandbox,
+            id: "1".into(),
+            command: "exit 0".into(),
+            cwd: crate::PathGrant {
+                path: logs.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            environment: crate::ShellEnvironment::Inherit,
+            env: serde_json::Map::new(),
+            allow_read_write: Vec::new(),
+            tty: false,
+            session: crate::ShellSession::Default,
+            stdin: None,
+            stdin_open: false,
+            args: Vec::new(),
+            timeout_ms: None,
+            launch_ops: Vec::new(),
+            pass_fds: Vec::new(),
+        };
+        let started = processes.start(&caller, &request).unwrap();
+        let launched = *launcher.0.lock().unwrap();
+        drop(processes);
+        std::fs::remove_dir_all(logs).unwrap();
+        assert!(
+            started.started_at <= launched,
+            "started {} ms after the launch",
+            started.started_at - launched
+        );
     }
 
     #[test]

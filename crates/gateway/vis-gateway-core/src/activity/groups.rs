@@ -134,7 +134,7 @@ fn grouped(rows: &[&Record], is_observation: bool) -> Option<Row> {
         presenter: row.presenter,
         state,
         resources,
-        duration_ms: Some(durations.fold(0, u64::saturating_add)),
+        duration_ms: durations.reduce(u64::saturating_add),
         summary_format: head.summary_format,
         result_summary: head.result_summary.clone(),
         result_format: head.result_format,
@@ -250,5 +250,22 @@ mod tests {
         assert_eq!(run.state, State::Succeeded);
         assert_eq!(run.presentation.as_ref().unwrap().summary, "end");
         assert_eq!(children(run), ["start", "end"]);
+    }
+
+    // Clients show 0 ms as a measured time, so a group without one must not have it.
+    #[test]
+    fn a_group_has_the_time_of_its_rows_and_none_without_one() {
+        let time = |first: Option<u64>, second: Option<u64>| {
+            let mut records = [
+                observation(1, State::Succeeded, "first"),
+                observation(2, State::Succeeded, "second"),
+            ];
+            records[0].row.duration_ms = first;
+            records[1].row.duration_ms = second;
+            rows(records.iter())[0].duration_ms
+        };
+        assert_eq!(time(None, None), None);
+        assert_eq!(time(Some(0), None), Some(0));
+        assert_eq!(time(Some(2), Some(3)), Some(5));
     }
 }

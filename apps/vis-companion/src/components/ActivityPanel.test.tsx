@@ -1182,6 +1182,27 @@ it('sums the time of a finished Shell group in its heading', () => {
   expect(within(head()).queryByLabelText(/^Duration /)).toBeNull();
 });
 
+it('shows <1ms for a settled command that took 0 ms, and nothing while it runs or after a stop', () => {
+  const activity = activityProjection();
+  const paint = (state: 'succeeded' | 'failed' | 'running' | 'cancelled') => {
+    activity.rows = [{
+      ...activity.rows[0], operation: 'bash', presenter: 'shell', state, duration_ms: 0,
+      children: undefined, resources: [], evidence: [],
+      presentation: { headline: 'git show HEAD:a.ts', summary: '', content: [] },
+    }];
+    cleanup();
+    paintActivity({ activity });
+  };
+  for (const state of ['succeeded', 'failed'] as const) {
+    paint(state);
+    expect(screen.getByLabelText('Duration <1ms')).toBeVisible();
+  }
+  for (const state of ['running', 'cancelled'] as const) {
+    paint(state);
+    expect(screen.queryByLabelText(/^Duration /)).toBeNull();
+  }
+});
+
 it('draws running as a bare spinner, without a dot or a word before it', () => {
   const { container } = render(
     <ActivityTally parts={[{ text: '3 observations', icon: 'observation', tone: '' }, activityStatePart(1, 'running')]} />,
