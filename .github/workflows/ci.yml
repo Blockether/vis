@@ -348,6 +348,29 @@ jobs:
             SKIP:PASS) bash tools/testenv/leaf.sh landlock ;;
             *) echo "Expected exactly one completed Linux policy test" >&2; exit 1 ;;
           esac
+      - name: Check that jailed sessions, MCP servers and extensions share no temp files
+        run: |
+          # Production code, not a model. Keep these tests: they are evidence for USER-23.
+          export VIS_GATEWAY_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
+          export VIS_UPSYNC_RUNTIME_HOME="$VIS_GATEWAY_RESOURCES"
+          setting=kernel.apparmor_restrict_unprivileged_userns
+          before=$(sysctl -n "$setting")
+          trap 'sudo sysctl -q -w "$setting=$before"' EXIT
+          # 1 selects Landlock, 0 selects user namespaces.
+          for restricted in 1 0; do
+            sudo sysctl -q -w "$setting=$restricted"
+            for name in \
+              two_real_sessions_do_not_share_temp_files \
+              two_jailed_servers_do_not_share_temp_files \
+              two_jailed_extensions_do_not_share_temp_files; do
+              home=$(mktemp -d "$RUNNER_TEMP/vis-temp.XXXXXX")
+              log="$home.log"
+              VIS_HOME="$home" cargo test --locked -j2 -p vis-gateway-server --lib "$name" -- --ignored --test-threads=1 > "$log" 2>&1 || { cat "$log"; exit 1; }
+              # A filter that finds no test also exits with 0.
+              grep -E "^test .*::$name \.\.\. ok$" "$log" || { cat "$log"; exit 1; }
+            done
+            echo "Temp files stay private: $setting=$restricted" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - name: Check the installed runtime upgrade, fallback and jailed bundled session
         run: |
           export VIS_GATEWAY_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
