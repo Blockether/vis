@@ -188,8 +188,9 @@ describe('a desk keeps the list beside the conversation', () => {
     expect(hide.closest('[data-session-header]')).not.toBeNull();
     // User report: the band has the same inset on the left and on the right.
     const panel = screen.getByRole('button', { name: 'Right sidebar' });
-    expect(panel.parentElement).toHaveClass('pr-(--layout-safe-right-lg)');
-    expect(hide.parentElement).toHaveClass('pl-(--layout-safe-left-lg)');
+    // Both insets are those of the reading column (`.transcript-column`).
+    expect(panel.parentElement).toHaveClass('pr-(--layout-safe-right-wide)', 'sm:pr-(--layout-safe-right-xxl)');
+    expect(hide.parentElement).toHaveClass('pl-(--layout-safe-left-wide)', 'sm:pl-(--layout-safe-left-xxl)');
     expect(screen.getByRole('button', { name: 'Vis menu' })).toBeVisible();
     for (const name of ['Previous session', 'Next session']) {
       expect(screen.getByRole('button', { name }).closest('[data-session-header]')).not.toBeNull();
