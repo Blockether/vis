@@ -579,6 +579,8 @@ describe('a reader who scrolls while the older steps of a turn mount', () => {
     const resize = installObserver();
     const clock = { now: Date.now(), above: 0, below: 0 };
     vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    // A slow frame mounts fewer steps. Here each frame is fast, also on a busy machine.
+    vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
     const steps = Array.from({ length: 72 }, (_, at) => turnStep('t-long', at + 1, {
       status: 'done', assistant_prose: `Step ${at + 1}`,
     }));
