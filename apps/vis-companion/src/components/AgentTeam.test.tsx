@@ -171,6 +171,14 @@ it('places a late independent input beside the other input to the final stage', 
   expect(graph.levels.map(level => level.map(node => node.label))).toEqual([['A3', 'A4'], ['A5', 'A6'], ['A7']]);
 });
 
+it('keeps agents without dependencies in the first stage', () => {
+  const agents = [[], [], [], [], ['a5', 'a6']].map((after, i) => ({
+    ...child, session_id: String(i), id: 'a' + (i + 3), after, created_at: T0 + i,
+  }));
+  const graph = stageGraph(agents);
+  expect(graph.levels.map(level => level.map(node => node.label))).toEqual([['A3', 'A4', 'A5', 'A6'], ['A7']]);
+});
+
 it('keeps aligned links straight and rounds only the ends of diagonal links', () => {
   const agents = [[], [], ['a1'], ['a1', 'a2']].map((after, i) => ({
     ...child, session_id: String(i), id: 'a' + (i + 1), after,

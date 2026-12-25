@@ -34,9 +34,9 @@ export function stageGraph(rows: readonly AgentsAgent[]) {
     linked.add(target);
     for (const input of target.inputs) linked.add(input);
   }
-  const stages = [...nodes.values()].filter(node => linked.has(node));
+  const stages = [...nodes.values()];
   // Work back from the outputs so short branches meet the next stage without a detour.
-  const pending = new Set(stages);
+  const pending = new Set(linked);
   const levels: Stage[][] = [];
   while (pending.size) {
     const inputs = new Set([...pending].flatMap(node => node.inputs));
@@ -44,6 +44,11 @@ export function stageGraph(rows: readonly AgentsAgent[]) {
     if (!ready.length) break;
     for (const node of ready) pending.delete(node);
     levels.unshift(ready);
+  }
+  // Agents without a dependency link still belong to the team, so they start with the first stage.
+  if (levels.length) {
+    const first = new Set(levels[0]);
+    levels[0] = stages.filter(node => !linked.has(node) || first.has(node));
   }
   for (const [level, group] of levels.entries()) {
     for (const [slot, node] of group.entries()) {
