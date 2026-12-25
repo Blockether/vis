@@ -711,10 +711,11 @@ export function SessionsScreen(props: Props) {
   const loadError = fleetError(view.fleet.machines);
   const { newSessionAtTop, newSessionRow } = view.layout;
   if (loadError) return null;
+  // The list is navigation: a drag or select-all must not paint it. Its fields still select.
   return (
     <section
       aria-label="Sessions"
-      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
+      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none select-none [&_input]:select-text`}
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (

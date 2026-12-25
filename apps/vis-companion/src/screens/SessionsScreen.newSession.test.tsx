@@ -34,6 +34,14 @@ const startSession = async (project = 'project') => {
 
 // Regression, user report (new sessions belong to a project, not a machine): the create
 // action must use the project's canonical root, never a home-shortened display path.
+// Regression, user report: a drag or select-all painted the sidebar with selection bands.
+it('keeps the list out of the page selection, but not its fields', async () => {
+  const view = renderSessionsScreen({ machines: alpha() });
+  restore = view.restore;
+  await screen.findByText('First');
+  expect(screen.getByRole('region', { name: 'Sessions' })).toHaveClass('select-none', '[&_input]:select-text');
+});
+
 describe('where "New session" lives', () => {
   // Reported (paraphrased: on a phone, starting a session through the ⋮ menu is awful):
   // the list opens with a New session row, and each project carries its own plus.
