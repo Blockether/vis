@@ -240,9 +240,10 @@ mod tests {
     #[test]
     fn a_process_that_is_no_child_can_be_awaited() {
         use std::io::{BufRead, BufReader};
-        // The shell tells the PID of its own child, which ends with the shared input.
+        // The shell tells the PID of its own child, which ends with the shared input. Some
+        // shells give a background child /dev/null as input 0, so it reads a copy of the pipe.
         let mut shell = Command::new("/bin/sh")
-            .args(["-c", "cat <&0 >/dev/null & echo $!; wait"])
+            .args(["-c", "exec 3<&0; cat <&3 >/dev/null & echo $!; wait"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
