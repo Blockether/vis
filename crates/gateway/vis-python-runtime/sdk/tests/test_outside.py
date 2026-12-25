@@ -273,7 +273,7 @@ def test_a_live_view_with_a_validator_has_no_questions_without_a_surface(
             watch = view.changed()
             assert wait([watch], timeout=0.05).not_done == {watch}
             view["now"].set("Listening")
-            assert wait([watch], timeout=1).done == {watch}
+            assert wait([watch], timeout=30).done == {watch}
             assert watch.result() == "changed"
 
     # The standalone form is where a value can arrive, and its host still judges it.

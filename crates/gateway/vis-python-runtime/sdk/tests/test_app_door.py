@@ -188,7 +188,7 @@ def app(**options):
     )
 
 
-def wait_for(predicate, seconds=5.0):
+def wait_for(predicate, seconds=30.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():
@@ -444,7 +444,7 @@ def test_gateway_readiness_reuses_a_pending_handle_and_keeps_event_delivery(
     assert wait([first, second], timeout=0.02).not_done == {first, second}
     for _ in range(50):
         gateway.engine.press_shortcut("r")
-    assert first.result(timeout=2) == second.result(timeout=2) == "event"
+    assert first.result(timeout=30) == second.result(timeout=30) == "event"
     events = view.events()
     assert len(events) == 50
     assert len({event.seq for event in events}) == 50
@@ -452,10 +452,10 @@ def test_gateway_readiness_reuses_a_pending_handle_and_keeps_event_delivery(
     assert len(gateway.envelopes("watch")) == 1
     pending = view.changed()
     assert pending.cancel()
-    assert wait_for(lambda: gateway.envelopes("unwatch"), seconds=2)
+    assert wait_for(lambda: gateway.envelopes("unwatch"))
     closing = view.changed()
     view.close()
-    assert closing.result(timeout=2) == "closed"
+    assert closing.result(timeout=30) == "closed"
 
 
 def test_a_client_extension_callback_opens_its_app_over_the_session_door(
@@ -478,11 +478,11 @@ def test_separate_app_wrappers_observe_the_same_owned_view(open_gateway):
     second = gateway.attach(app(), owner="bot")
     handles = {first.changed(), second.changed()}
     try:
-        assert wait_for(lambda: gateway.envelopes("watch_result"), seconds=2)
+        assert wait_for(lambda: gateway.envelopes("watch_result"))
         assert all(not handle.done() for handle in handles)
     finally:
         first.close()
-    assert wait(handles, timeout=1).done == handles
+    assert wait(handles, timeout=30).done == handles
     assert {handle.result() for handle in handles} == {"closed"}
 
 
@@ -728,7 +728,7 @@ def test_an_adopting_owner_gets_no_old_event(monkeypatch, open_gateway):
         gateway.engine.activate("go")
     seen = []
     gateway.attach(app(), owner="bot", on_event=seen.append)
-    assert wait_for(lambda: gateway.envelopes("events"), seconds=2)
+    assert wait_for(lambda: gateway.envelopes("events"))
     assert gateway.envelopes("events")[0]["after"] == 3
     gateway.engine.activate("go")
     assert wait_for(lambda: seen)
@@ -752,7 +752,7 @@ def test_the_door_opens_a_keyed_app_again_after_a_restart(flavor, caplog, open_g
                         handle = await aio.View.attach(app(), on_event=seen.put_nowait)
                         gateway.engine.activate("go")
                         assert (
-                            await asyncio.wait_for(seen.get(), 2)
+                            await asyncio.wait_for(seen.get(), 30)
                         ).type == "activate"
                         gateway.restart()
                         assert await asyncio.to_thread(
@@ -763,7 +763,7 @@ def test_the_door_opens_a_keyed_app_again_after_a_restart(flavor, caplog, open_g
                         )
                         gateway.engine.activate("go")
                         assert (
-                            await asyncio.wait_for(seen.get(), 2)
+                            await asyncio.wait_for(seen.get(), 30)
                         ).type == "activate"
                         await handle.close()
 

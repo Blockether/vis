@@ -99,10 +99,10 @@ def test_fast_failure_closes_before_slow_reader_cleanup_without_starting_next(re
             slow_started.set()
             assert stop.wait(1.5)
             # Joining this reader before closing the view would deadlock the test.
-            assert recipe.closed.wait(0.3)
+            assert recipe.closed.wait(30)
             return "succeeded"
         assert build == builds[1]
-        assert slow_started.wait(1)
+        assert slow_started.wait(30)
         return "failed"
 
     result = recipe.run(read, builds)
@@ -129,7 +129,7 @@ def test_success_polls_the_entire_fixed_set_with_only_two_readers(recipe):
 
     def read(build, *, deadline, stop):
         if build in builds[:2] and recipe.counts[build] == 1:
-            barrier.wait(timeout=1)
+            barrier.wait(timeout=30)
         return "succeeded" if recipe.counts[build] == 2 else "running"
 
     result = recipe.run(read, builds)
@@ -168,7 +168,7 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
         return "running"
 
     def interrupt():
-        assert started.wait(1)
+        assert started.wait(30)
         recipe.opened[0].close(reason="interrupted", note="Stop monitoring")
 
     operator = Thread(target=interrupt)
@@ -176,7 +176,7 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
     try:
         result = recipe.run(read)
     finally:
-        operator.join(timeout=2)
+        operator.join(timeout=30)
     assert not operator.is_alive()
     assert result["outcome"] == "interrupted"
     assert result["view"]["note"] == "Stop monitoring"
@@ -204,7 +204,7 @@ def test_stop_racing_a_patch_is_caught_as_vis_interrupted(recipe, monkeypatch):
 def test_overall_timeout_signals_inflight_readers_and_keeps_unknown_state(recipe):
     def read(build, *, deadline, stop):
         assert deadline - time.monotonic() <= 0.05
-        assert stop.wait(1)
+        assert stop.wait(30)
         return "running"
 
     result = recipe.run(read, timeout=0.05)

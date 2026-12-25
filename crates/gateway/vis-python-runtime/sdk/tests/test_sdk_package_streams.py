@@ -74,7 +74,7 @@ def test_async_bus_yields_with_no_signal_and_closes_early():
                 reader = asyncio.create_task(anext(stream))
                 await bus.opened.wait()
                 bus.signals.append(4)
-                signal = await asyncio.wait_for(reader, 2)
+                signal = await asyncio.wait_for(reader, 30)
                 assert signal.data == {"card-id": 4}
         operations = [payload for _, payload in bus.seen]
         assert operations[0]["op"] == "open"

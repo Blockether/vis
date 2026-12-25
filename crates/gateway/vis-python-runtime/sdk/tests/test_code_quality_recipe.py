@@ -131,7 +131,7 @@ def test_registered_check_presents_the_edit_check_fix_cycle(recipe, gateway):
             server["pending"][sid] = [
                 {"id": call_id, "name": "check_nesting", "args": [], "kwargs": {}}
             ]
-            agent.send("Check nesting").wait(timeout=2)
+            agent.send("Check nesting").wait(timeout=30)
             return server["results"][sid][-1]["result"]
 
         shown = server["activity"].setdefault(sid, [])

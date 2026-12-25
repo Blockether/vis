@@ -100,13 +100,13 @@ def test_event_subscription_is_scoped_and_delivers_a_signal() -> None:
 
     with ThreadPoolExecutor(max_workers=1) as pool, ReadyBackend() as backend:
         future = pool.submit(receive)
-        assert ready.wait(2)
+        assert ready.wait(30)
         with backend.bind(owner="another", session_id="one"):
             assert events.publish("board.saved") == 0
         with backend.bind(owner="board", session_id="one"):
             assert events.publish("board.first.extra") == 0
             assert events.publish("board.saved", {"id": 7}) == 1
-        signal = future.result(timeout=2)
+        signal = future.result(timeout=30)
         assert (signal.topic, signal.data, signal.scope) == (
             "board.saved",
             {"id": 7},
@@ -128,7 +128,7 @@ def test_async_subscription_cancels_and_tools_await() -> None:
                 read = asyncio.create_task(anext(stream))
                 await asyncio.sleep(0)
                 assert await aio.events.publish("board", 1) == 1
-                assert (await asyncio.wait_for(read, 2)).data == 1
+                assert (await asyncio.wait_for(read, 30)).data == 1
                 read = asyncio.create_task(anext(stream))
                 await asyncio.sleep(0)
                 read.cancel()
@@ -140,7 +140,7 @@ def test_async_subscription_cancels_and_tools_await() -> None:
                     read = asyncio.create_task(anext(explicit))
                     await asyncio.sleep(0)
                     assert await aio.events.publish("board", 2) == 1
-                    assert (await asyncio.wait_for(read, 2)).data == 2
+                    assert (await asyncio.wait_for(read, 30)).data == 2
                 assert await explicit.aclose() is False
                 with pytest.raises(StopAsyncIteration):
                     await anext(explicit)

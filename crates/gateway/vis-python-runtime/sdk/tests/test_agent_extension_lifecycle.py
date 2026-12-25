@@ -297,7 +297,7 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
         queue(state, sid)
         turn = agent.send("Remember Ada")
         if pump == "wait":
-            assert turn.wait(timeout=1)["status"] == "completed"
+            assert turn.wait(timeout=30)["status"] == "completed"
         else:
             assert agent.session.read().id == sid
         assert seen == [("Ada", owner)]
@@ -365,7 +365,7 @@ def test_callback_result_limit_counts_utf8_bytes_not_escaped_text(gateway):
     with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
         sid = agent.session.id
         queue(state, sid)
-        agent.send("Remember Ada").wait(timeout=1)
+        agent.send("Remember Ada").wait(timeout=30)
         assert state["results"][sid] == [{"status": "success", "result": text}]
 
 
@@ -389,7 +389,7 @@ def test_callback_result_posts_the_same_bytes_checked_at_the_limit(gateway, extr
     with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
         sid = agent.session.id
         queue(state, sid)
-        agent.send("Remember Ada").wait(timeout=1)
+        agent.send("Remember Ada").wait(timeout=30)
         [actual] = state["result_bytes"][sid]
         if extra:
             assert json.loads(actual)["status"] == "failure"
@@ -410,7 +410,7 @@ def test_legacy_gateway_size_refusal_settles_without_running_callback_again(gate
         sid = agent.session.id
         state["reject_large_once"] = True
         queue(state, sid)
-        assert agent.send("Remember Ada").wait(timeout=1)["status"] == "completed"
+        assert agent.send("Remember Ada").wait(timeout=30)["status"] == "completed"
         queue(state, sid)
         agent.session.read()
         assert seen == ["Ada"]

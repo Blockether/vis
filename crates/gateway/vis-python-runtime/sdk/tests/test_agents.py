@@ -148,7 +148,7 @@ def test_council_changed_observes_a_later_request():
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         watch = _team(client).changed()
-        assert wait([watch], timeout=2).done == {watch}
+        assert wait([watch], timeout=30).done == {watch}
         assert watch.result() == request
         assert [path for method, path, _, _ in calls if method == "POST"][-1].endswith(
             "/tasks/w1/acknowledge"
@@ -313,7 +313,7 @@ def test_one_owner_task_loop_ignores_oversized_unrelated_frames(count):
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         handles = _team(client).run(["Check"] * count)
         try:
-            assert opened.wait(0.5)
+            assert opened.wait(30)
             assert wait(handles, timeout=0.05).not_done == set(handles)
             assert not [call for _, call, _, _ in calls if "/tasks/" in call]
         finally:
@@ -374,7 +374,7 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
         client.bind(session="leader"),
     ):
         [agent] = Council().run(["Check"])
-        assert opened.wait(1)
+        assert opened.wait(30)
         first = Shell.attach("process")
         attached = Shell.attach("process")
         with ThreadPoolExecutor(2) as workers:

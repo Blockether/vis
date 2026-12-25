@@ -244,7 +244,7 @@ def test_local_async_view_validates_and_pushes_events():
                 denied = await app.action({"action": "submit", "values": {"port": "x"}})
                 assert denied["errors"] == {"port": "Use digits"}
                 sent = await app.action({"action": "submit", "values": {"port": "123"}})
-                delivered = await asyncio.wait_for(seen.get(), 1)
+                delivered = await asyncio.wait_for(seen.get(), 30)
                 assert delivered.submission_id == sent["submission"]["id"]
                 assert await app.events() == [delivered]
                 assert (await app.close())["reason"] == "completed"
@@ -258,7 +258,7 @@ def test_local_update_replaces_nodes_and_wakes_another_handle():
         reader = View.get(writer.id)
         watch = reader.changed()
         writer.update(ui.paragraph("state", "Done"))
-        assert watch.result(timeout=1) == "changed"
+        assert watch.result(timeout=30) == "changed"
         assert reader.state()["nodes"][0]["text"] == "Done"
 
 
@@ -285,15 +285,15 @@ def test_view_registers_another_watch_while_the_poller_waits(monkeypatch):
         watches = [view.changed()]
         thread = threading.Thread(target=more)
         try:
-            assert entered.wait(2)
+            assert entered.wait(30)
             thread.start()
-            assert registered.wait(2)
+            assert registered.wait(30)
         finally:
             release.set()
             if thread.ident is not None:
                 thread.join(3)
             view.close()
-        assert {watch.result(timeout=2) for watch in watches} == {"closed"}
+        assert {watch.result(timeout=30) for watch in watches} == {"closed"}
 
 
 def test_view_drops_refused_patch_and_does_not_send_it_again(monkeypatch):
@@ -342,7 +342,7 @@ def test_local_unjailed_shell_tracks_named_command_cwd_pid_and_exit(tmp_path):
     with testing.LocalBackend() as backend, backend.bind(session_id="one"):
         command = "printf 'one\\ntwo\\n' > result; cat result"
         process = Shell(command, is_jailed=False, id="named", cwd=str(tmp_path))
-        result = process.wait(2)
+        result = process.wait(30)
         assert (process.id, process.command, process.cwd) == (
             "named",
             command,

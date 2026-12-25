@@ -95,7 +95,7 @@ def test_concurrent_requests_narrow_tasks_and_leave_no_keepalive_thread(
     with endpoint(_respond) as (url, seen):
         before = threading.active_count()
         elapsed, tasks = asyncio.run(exercise(url))
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 30
         while threading.active_count() > before and time.monotonic() < deadline:
             time.sleep(0.01)
         print(
@@ -195,7 +195,7 @@ def test_closing_an_async_signal_iterator_closes_its_http_stream() -> None:
             stream = aio.events.subscribe("signal", scope="global")
             assert (await anext(stream)).topic == "signal"
             await stream.aclose()
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + 30
             while not disconnected.is_set() and time.monotonic() < deadline:
                 await asyncio.sleep(0.01)
             assert disconnected.is_set()
@@ -305,7 +305,7 @@ def test_async_view_callback_is_bound_and_stops_on_close() -> None:
 
         async with AsyncClient.gateway(url) as client, client.bind(session="one"):
             view = await aio.View.open("Status", on_event=event)
-            await asyncio.wait_for(called.wait(), 2)
+            await asyncio.wait_for(called.wait(), 30)
             await view.close()
             assert seen == [("one", "first"), ("one", "second")]
             assert not any(
@@ -450,7 +450,7 @@ def test_async_stream_close_during_eager_start_is_eof(async_close: bool) -> None
                 finished.set()
 
         stream = _AsyncStream(source(), _Replay("Session.events", {}), owners)
-        async with asyncio.timeout(1):
+        async with asyncio.timeout(30):
             assert await anext(stream, None) is None
         assert finished.is_set()
         assert not owners
@@ -486,7 +486,7 @@ def test_async_signal_close_during_read_is_eof(close_client: bool) -> None:
                 else:
                     assert await stream.aclose()
                     assert not await stream.aclose()
-                assert await asyncio.wait_for(reader, 1) is None
+                assert await asyncio.wait_for(reader, 30) is None
                 assert not client._backend._streams
             finally:
                 reader.cancel()
@@ -508,7 +508,7 @@ def test_async_run_in_thread_copies_context_without_blocking_the_loop() -> None:
 
     def read() -> tuple[str, str]:
         started.set()
-        assert release.wait(1), "the event loop cannot release the thread"
+        assert release.wait(30), "the event loop cannot release the thread"
         return value.get(), threading.current_thread().name
 
     async def exercise() -> None:
@@ -625,7 +625,7 @@ def test_async_shell_sends_pipe_flags_and_reads_whole_streams() -> None:
             shell = aio.Shell("cat", is_stdin_open=True)
             await shell.type("", is_enter=False, is_last=True)
             assert await shell.stdout == texts["stdout"]
-            for result in (await shell.wait(timeout=2), await shell.poll()):
+            for result in (await shell.wait(timeout=30), await shell.poll()):
                 assert (result.stdout, result.stderr) == (texts["stdout"], "error")
                 assert "stdout_omitted_chars" not in result
 

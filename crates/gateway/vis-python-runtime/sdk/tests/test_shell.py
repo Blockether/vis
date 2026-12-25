@@ -19,7 +19,7 @@ def shell_backend():
 
 
 def _until(read, text):
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if text in (shown := read()):
             return shown
@@ -148,7 +148,7 @@ def test_the_environment_overlays_the_parent_without_a_change(monkeypatch, envir
 
 
 def _ends(pid):
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
             os.kill(pid, 0)

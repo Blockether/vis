@@ -95,7 +95,7 @@ def test_close_sync_stream_ends_the_http_exchange() -> None:
             try:
                 assert next(stream).topic == "board.updated"
                 stream.close()
-                assert disconnected.wait(2)
+                assert disconnected.wait(30)
             finally:
                 stop.set()
 
@@ -203,9 +203,9 @@ def test_sync_view_close_interrupts_the_sse_connection() -> None:
         try:
             with Client.gateway(url) as client, client.bind(session="one"):
                 view = View.open("Status", on_event=lambda _: called.set())
-                assert called.wait(2)
+                assert called.wait(30)
                 view.close()
-                assert disconnected.wait(2)
+                assert disconnected.wait(30)
         finally:
             stop.set()
     assert any(

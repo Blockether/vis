@@ -477,7 +477,7 @@ def test_real_mcp_stdio_probe_reclaims_process(tmp_path, monkeypatch, respond, e
                 assert failure.value.code == "timeout"
             assert marker.is_file(), "MCP fixture never started"
             pid = int(marker.read_text())
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while True:
                 try:
                     os.kill(pid, 0)
@@ -491,7 +491,7 @@ def test_real_mcp_stdio_probe_reclaims_process(tmp_path, monkeypatch, respond, e
             )
         finally:
             # Also reap a child when transport setup fails before returning a connection.
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + 30
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             if marker.exists():

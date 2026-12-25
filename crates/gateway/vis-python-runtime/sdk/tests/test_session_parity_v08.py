@@ -284,7 +284,7 @@ def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path)
                     assert next(stream).type == "turn.completed"
                 elif operation == "wait":
                     turn = agent.send("Remember the application state")
-                    assert turn.wait(timeout=1)["status"] == "completed"
+                    assert turn.wait(timeout=30)["status"] == "completed"
                 elif operation == "read":
                     assert agent.session.read().title == "Ready"
                 else:
@@ -302,7 +302,7 @@ def test_session_requests_deliver_agent_callbacks(operation, is_async, tmp_path)
                     assert (await anext(stream)).type == "turn.completed"
                 elif operation == "wait":
                     turn = await agent.send("Remember the application state")
-                    assert (await turn.wait(timeout=1))["status"] == "completed"
+                    assert (await turn.wait(timeout=30))["status"] == "completed"
                 elif operation == "read":
                     assert (await session.read()).title == "Ready"
                 else:

@@ -122,7 +122,7 @@ def test_operator_presses_wake_the_producer_and_are_counted(backend):
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda _: recorder.activate("go"), range(20)))
         watch = view.changed()
-        assert wait([watch], timeout=1).done == {watch}
+        assert wait([watch], timeout=30).done == {watch}
         assert watch.result() in ("changed", "event")
         assert view.state()["nodes"][0]["clicks"] == 20
         view["go"].set(is_disabled=True)

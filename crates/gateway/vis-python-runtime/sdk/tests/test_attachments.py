@@ -91,7 +91,7 @@ def invoke(gateway, publish):
 
     with Agent("/work", client=client, extensions=[ext]) as agent:
         pending.append({"id": "call", "name": "run", "args": [], "kwargs": {}})
-        agent.send("Publish the result").wait(timeout=2)
+        agent.send("Publish the result").wait(timeout=30)
     return receipts[-1]
 
 

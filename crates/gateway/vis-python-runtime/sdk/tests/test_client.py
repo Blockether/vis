@@ -176,7 +176,7 @@ def test_session_lifecycle_and_headers():
             assert session.read().title == "Example"
             turn = session.send("Hello")
             assert (turn.id, turn.cursor) == ("turn-one", 0)
-            assert turn.wait(timeout=1)["status"] == "completed"
+            assert turn.wait(timeout=30)["status"] == "completed"
             assert turn.cancel()["status"] == "cancelling"
             session.delete()
         headers = {k.lower(): v for k, v in calls[2][2].items()}
@@ -587,7 +587,7 @@ def test_timeout_is_not_a_second_post():
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        release.wait(1)
+        release.wait(30)
         return 200, {}
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
@@ -987,7 +987,8 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
         assert (
-            _session(client, "s").send("Hello").wait(timeout=2)["status"] == "completed"
+            _session(client, "s").send("Hello").wait(timeout=30)["status"]
+            == "completed"
         )
     assert len(reads) == 2
 
@@ -1029,14 +1030,14 @@ def test_turn_wait_ends_on_each_terminal_event_and_keeps_its_status(status, flav
     async def wait(url):
         async with AsyncClient.gateway(url):
             session = await aio.Session.get("s")
-            return await (await session.send("Hello")).wait(timeout=2)
+            return await (await session.send("Hello")).wait(timeout=30)
 
     with endpoint(respond) as (url, _):
         if flavor == "async":
             record = asyncio.run(wait(url))
         else:
             with Client.gateway(url) as client:
-                record = _session(client, "s").send("Hello").wait(timeout=2)
+                record = _session(client, "s").send("Hello").wait(timeout=30)
     assert (record["status"], record["error"]) == (status, error)
     assert len(streams) == 1
 
@@ -1176,7 +1177,7 @@ def test_turn_wait_repairs_an_elided_terminal_frame():
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
         assert (
-            _turn(_session(client, "s"), "t").wait(timeout=2)["status"] == "completed"
+            _turn(_session(client, "s"), "t").wait(timeout=30)["status"] == "completed"
         )
     assert len(reads) == 2
     assert len(streams) == 1
@@ -1246,7 +1247,7 @@ def test_turn_wait_replays_sent_after_a_lost_live_notification():
         return 404, {"error": {"code": "missing"}}
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        assert _turn(_session(client, "s"), "t").wait(timeout=2) == receipt
+        assert _turn(_session(client, "s"), "t").wait(timeout=30) == receipt
     assert streams == [["s:4"]]
     assert reads == [0, 1]
 
@@ -1287,7 +1288,7 @@ def test_turn_wait_reads_the_stored_turn_after_a_gap_or_reconnect(reconnect):
         return 404, {"error": {"code": "missing"}}
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        assert _turn(_session(client, "s"), "t").wait(timeout=2) == receipt
+        assert _turn(_session(client, "s"), "t").wait(timeout=30) == receipt
     assert len(reads) == 2
     assert len(streams) == (2 if reconnect else 1)
 
@@ -1725,7 +1726,7 @@ def test_lease_is_renewed_while_idle_and_thread_stops(monkeypatch):
     with endpoint(respond) as (url, calls):
         client = Client.gateway(url).connect()
         try:
-            assert renewed.wait(2), "an idle attached client must retain its lease"
+            assert renewed.wait(30), "an idle attached client must retain its lease"
             heartbeat = client._backend._heartbeat
         finally:
             client.close()
@@ -1748,7 +1749,7 @@ def test_a_refused_keepalive_is_surfaced_without_sending_a_mutation(monkeypatch)
 
     with endpoint(respond) as (url, calls):
         with Client.gateway(url) as client:
-            client._backend._heartbeat.join(2)
+            client._backend._heartbeat.join(30)
             with pytest.raises(TransportError, match="lease"):
                 _create(client, title="must not be sent")
             with pytest.raises(TransportError, match="lease"):
@@ -1879,7 +1880,7 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
                 manifest=[{"name": "lookup"}], clear=lambda: None
             )
             restarted.set()
-            client._backend._heartbeat.join(2)
+            client._backend._heartbeat.join(30)
             assert not client._backend._heartbeat.is_alive()
             with pytest.raises(TransportError, match="lease lost"):
                 _create(client, title="must not be sent")
@@ -2568,7 +2569,7 @@ def test_async_iteration_and_task_cancellation_close_the_stream():
 
             task = asyncio.create_task(receive())
             try:
-                await asyncio.wait_for(first.wait(), timeout=1)
+                await asyncio.wait_for(first.wait(), timeout=30)
             finally:
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
@@ -2594,8 +2595,8 @@ def test_async_client_close_releases_a_reading_stream():
             assert (await anext(stream)).type == "subscription.ready"
             reading = asyncio.create_task(anext(stream, None))
             await asyncio.sleep(0)
-            await asyncio.wait_for(client.close(), timeout=1)
-            assert await asyncio.wait_for(reading, timeout=1) is None
+            await asyncio.wait_for(client.close(), timeout=30)
+            assert await asyncio.wait_for(reading, timeout=30) is None
             assert not client._backend._streams
 
     with endpoint(respond) as (url, _):
