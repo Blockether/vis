@@ -1,4 +1,5 @@
 import { TimeLabel } from './ui/time-label';
+import { PhaseMeta } from './ui/phase-meta';
 import { Dialog, DialogContent } from './ui/dialog';
 import { useTranscriptFold } from '../lib/transcript-fold';
 import { useStepDisclosure } from '../lib/step-disclosure';
@@ -4466,10 +4467,9 @@ function runningTurnPhase(turn: HeldTurn, agentName: string): string {
     if (request.startsWith('/')) return `${agentName} is running: ${request.split(/\s+/, 1)[0]}`;
     return `${agentName} is waiting for an update`;
   }
-  const suffix = `(iter ${count})`;
-  if (turn.steps.at(-1)?.error != null) return `${agentName} is retrying ${suffix}`;
+  if (turn.steps.at(-1)?.error != null) return `${agentName} is retrying`;
   // Persisted reasoning and blocks cannot identify what the live turn is doing now.
-  return `${agentName} is working ${suffix}`;
+  return `${agentName} is working`;
 }
 
 /** The line under a ticking phase: the wait of the model, else the busy Python block. */
@@ -4489,6 +4489,7 @@ function waitDetail(now: number, wait?: ProviderWait, busy?: BlockBusy): string 
 export function TurnPhaseLine({
   docked = false,
   phase,
+  iteration,
   startedAt,
   wait,
   busy,
@@ -4497,6 +4498,8 @@ export function TurnPhaseLine({
 }: {
   docked?: boolean;
   phase: string;
+  /** The model step of the turn, shown before the clock. */
+  iteration?: number;
   /** When the work in `phase` began. Without it the slot carries NO clock. */
   startedAt?: number;
   /** The silence of the model under a ticking phase: how long, and what Svar does next. */
@@ -4526,7 +4529,7 @@ export function TurnPhaseLine({
           {phase}
           {terminal ? null : '...'}
         </span>
-        {ticking && elapsed ? <TimeLabel clock transcript className="ml-auto shrink-0">{elapsed}</TimeLabel> : null}
+        <PhaseMeta iteration={terminal ? undefined : iteration} time={ticking ? elapsed : null} />
       </div>
       {ticking && (wait || busy) ? (
         <div
@@ -5747,6 +5750,7 @@ function AssistantPhase({ message, answer }: {
     // here left the reader a bare "Vis" for the whole turn.
     <TurnPhaseLine
       phase={runningTurnPhase(turn, agentName)}
+      iteration={turn.revisions.length}
       startedAt={turn.created_at}
       still={settled}
     />

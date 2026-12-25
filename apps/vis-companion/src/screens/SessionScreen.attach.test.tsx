@@ -59,8 +59,9 @@ it('paints the open step 3 on the first attach commit while the other reads wait
     record = true;
     sent({ ...snapshot, attach_id: 1, server_time_ms: Date.now() });
   });
-  expect(commits[0]).toMatch(/is running .*code \(iter 3\)/i);
+  expect(commits[0]).toMatch(/is running .*code/i);
   expect(commits[0]).toContain('Prose of step 3');
+  expect(commits[0]).toContain('I3');
   expect(commits[0]).not.toMatch(/Vis sent your message/);
   expect(gateway.to('streamAttach').map((call) => call.query)).toEqual([
     { fleet: 'true', app_patches: 'elided', app_opens: 'summary' },
@@ -89,7 +90,7 @@ it('paints a cut start, reads the full request once and keeps it', async () => {
   } });
   const turn = { ...state, is_start_truncated: true as const, progress: { turn_id: state.turn_id, iteration: 3, progress: 'running-block' } };
   await act(async () => subscriptions.emit(attached('s1', { turn })));
-  expect(screen.getAllByText(/Vis is running code \(iter 3\)/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Vis is running code/).length).toBeGreaterThan(0);
   expect(screen.queryByText(/Vis sent your message/)).toBeNull();
   expect(screen.getByText(state.start.request!)).toBeVisible();
   expect(screen.queryByText(request)).toBeNull();
@@ -98,7 +99,7 @@ it('paints a cut start, reads the full request once and keeps it', async () => {
   // A resume sends the cut start again. It must not cut the request that is on screen.
   await act(async () => subscriptions.emit(attached('s1', { reset: false, turn })));
   expect(screen.getByText(request)).toBeVisible();
-  expect(screen.getAllByText(/Vis is running code \(iter 3\)/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Vis is running code/).length).toBeGreaterThan(0);
   expect(turnStatus).toHaveBeenCalledOnce();
 });
 

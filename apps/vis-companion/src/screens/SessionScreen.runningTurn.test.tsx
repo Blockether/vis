@@ -405,14 +405,14 @@ describe('a running transcript row without canonical session state', () => {
       },
     });
 
-    expect((await screen.findAllByText(/Vis is working \(iter 1\)/)).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Vis is thinking \(iter 1\)/)).toBeNull();
+    expect((await screen.findAllByText(/Vis is working/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Vis is thinking/)).toBeNull();
     await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(1));
     act(() => {
       for (const listener of listeners)
         listener(blockUpdated('t-live', 1, { code: 'start_task()' }, { seq: 8 }));
     });
-    const phase = /Vis is running code \(iter 1\)/;
+    const phase = /Vis is running code/;
     const footer = screen.getByRole('contentinfo');
     expect((await within(footer).findAllByText(phase)).length).toBeGreaterThan(0);
     expect(within(screen.getByRole('region', { name: 'Transcript' })).queryAllByText(phase)).toHaveLength(0);
@@ -430,7 +430,7 @@ describe('a running transcript row without canonical session state', () => {
         });
     });
     expect(
-      (await screen.findAllByText(/Vis is waiting up to 1825s for: sleep 1800 \(iter 1\)/))
+      (await screen.findAllByText(/Vis is waiting up to 1825s for: sleep 1800/))
         .length,
     ).toBeGreaterThan(0);
   });
@@ -466,7 +466,7 @@ describe('a running transcript row without canonical session state', () => {
       },
     });
 
-    const phases = await screen.findAllByText(/Vis is showing CI · run 42 — live \(iter 1\)/);
+    const phases = await screen.findAllByText(/Vis is showing CI · run 42 — live/);
     expect(phases.length).toBeGreaterThan(0);
     expect(screen.queryByText(/Vis is thinking/)).toBeNull();
 
@@ -799,7 +799,7 @@ describe('the wait between a submit and the first token', () => {
     });
 
     expect(
-      (await screen.findAllByText(/Vis is waiting for claude-opus-5 \(iter 1\)/)).length,
+      (await screen.findAllByText(/Vis is waiting for claude-opus-5/)).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText(/Preparing extensions vis-spel/)).toBeNull();
     // The clocks move once a second; allow one tick on a slow runner.

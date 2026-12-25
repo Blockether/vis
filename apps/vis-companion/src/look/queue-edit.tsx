@@ -32,7 +32,7 @@ export function QueueEditScene({ ready, state }: { ready: () => void; state: str
   }, [ready, state]);
   return (
     <main className="mx-auto flex h-dvh max-w-5xl flex-col justify-end px-(--layout-md) pb-(--layout-md) face-app type-detail text-dialog-foreground sm:px-(--layout-xxl)">
-      <div className="mb-(--layout-touch) text-dialog-hint">∴　Vis is working (iter 13)...　 1m 51s</div>
+      <div className="mb-(--layout-touch) text-dialog-hint">∴　Vis is working...　 I13 | 1m 51s</div>
       <QueuedTurnsTray client={client} sid="s" queued={[item]} running paused={null}
         onEdit={async () => {}} onMove={noop} onError={noop} />
       <div className="flex items-center icon-row border border-field-edge bg-input p-(--layout-xs)">

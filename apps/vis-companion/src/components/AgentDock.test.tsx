@@ -28,7 +28,7 @@ describe('AgentDock', () => {
       <TeamView.Provider value="mix">
         <AgentDock agents={agents} sid="lead" runningTurnId="turn-1" onOpen={vi.fn()}
           renderPhase={joined => joined
-            ? <TeamPhase phase="Vis is running python code (iter 5)" startedAt={now - 125000}
+            ? <TeamPhase phase="Vis is running python code" startedAt={now - 125000}
                 busy={{ receivedAt: now, busyMs: 3000 }} />
             : <span>Standalone phase</span>} />
       </TeamView.Provider>
@@ -38,7 +38,7 @@ describe('AgentDock', () => {
     tree.rerender(view([base]));
     const header = region().previousElementSibling as HTMLElement;
     expect(header).toHaveAttribute('data-live-phase');
-    expect(within(header).getByRole('status')).toHaveTextContent('Vis is running python code (iter 5)');
+    expect(within(header).getByRole('status')).toHaveTextContent('Vis is running python code');
     expect(header.querySelector('time')).toHaveTextContent('2m 05s');
     expect(header).toHaveTextContent('No tool call for');
     fireEvent.click(within(region()).getByRole('button', { name: /^Team/ }));
@@ -173,6 +173,21 @@ describe('phase line clock', () => {
     expect(time).toHaveClass('ml-auto', 'shrink-0');
     expect(time.querySelector('svg')).toBeInTheDocument();
     expect(screen.getByText('Vis is working...')).not.toContainElement(time);
+  });
+});
+
+// User request: the iteration stands at the right end as I25, with a line before the time.
+describe('phase line iteration', () => {
+  it.each([
+    ['standalone', <TurnPhaseLine phase="Vis is working" iteration={25} startedAt={0} />],
+    ['joined to the team', <TeamPhase phase="Vis is working" iteration={25} startedAt={0} />],
+  ])('puts I25 and a divider before the %s time', (_, line) => {
+    const { container } = render(line);
+    const time = container.querySelector('time')!;
+    expect(time.previousElementSibling).toHaveTextContent(/^I25$/);
+    expect(time.previousElementSibling).toHaveClass('ml-auto', 'shrink-0');
+    expect(time).toHaveClass('border-l', 'shrink-0');
+    expect(screen.getByText('Vis is working...')).not.toHaveTextContent('I25');
   });
 });
 

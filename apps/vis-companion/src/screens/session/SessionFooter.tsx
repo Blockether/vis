@@ -10,7 +10,7 @@ import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
 import type { SessionViewModel } from './model';
-import { runningTurnPhase } from './turn-phase';
+import { runningTurnIteration, runningTurnPhase } from './turn-phase';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
@@ -22,15 +22,17 @@ export function PhaseStatus({ model, joined }: { model: SessionViewModel; joined
   const { sessionAgentName, connected, runningTurn } = model.turnState;
   if (runningTurn?.status !== 'running') return null;
   const progress = connected && !runningTurn.cancelling ? runningTurn.progress : undefined;
+  const steps = model.visibleTurns.paintedRunningTurn?.steps ?? [];
   const props = {
     phase: runningTurnPhase(
       runningTurn,
-      model.visibleTurns.paintedRunningTurn?.steps ?? [],
+      steps,
       connected,
       model.sessionFiles.sessionRoots,
       model.recordingUpdates.watching,
       sessionAgentName ?? 'Vis',
     ),
+    iteration: runningTurnIteration(runningTurn, steps),
     wait: progress?.wait,
     busy: progress?.busy,
     startedAt: progress?.extensionWaitStartedAt ?? runningTurn.startedAt,

@@ -22,6 +22,11 @@ function commandPhase(request: string, agentName: string): string | null {
   return null;
 }
 
+/** The model step of the running turn; 0 before the first one. */
+export function runningTurnIteration(turn: RunningTurn, steps: readonly HeldStep[]): number {
+  return Math.max(steps.at(-1)?.position ?? 0, turn.progress?.iteration ?? 0);
+}
+
 export function runningTurnPhase(
   turn: RunningTurn,
   steps: readonly HeldStep[],
@@ -35,7 +40,7 @@ export function runningTurnPhase(
 
   const last = steps.at(-1);
   const progress = turn.progress;
-  const iteration = Math.max(last?.position ?? 0, progress?.iteration ?? 0);
+  const iteration = runningTurnIteration(turn, steps);
 
   const wait = progress?.extensionWait;
   if (wait?.stage === 'waiting') return 'Waiting for extensions';
@@ -63,13 +68,11 @@ export function runningTurnPhase(
     return commandPhase(turn.request, agentName) ?? `${agentName} sent your message`;
   }
 
-  const suffix = `(iter ${iteration})`;
-
   // A run SHOWING its work is not thinking: the panel under this row is live and
-  // yours to stop. `${agentName} is thinking (iter 30)... 10m 1s` over an open CI run read
+  // yours to stop. `${agentName} is thinking... 10m 1s` over an open CI run read
   // as a hang for as long as the run took, with the answer already on screen.
   if (watching)
-    return `${agentName} is showing ${compactLabel(watching, 'a live view')} — live ${suffix}`;
+    return `${agentName} is showing ${compactLabel(watching, 'a live view')} — live`;
   switch (progress?.kind) {
     case 'bash-run':
       return `${agentName} is running: ${compactLabel(progress.command ?? '', '…')}`;
@@ -84,31 +87,31 @@ export function runningTurnPhase(
       return `${agentName} is transcribing ${which}${wait?.percent == null ? '' : ` · ${wait.percent}%`}`;
     }
     case 'running-block':
-      return `${agentName} is running ${progress.displayLanguage ? `${progress.displayLanguage} ` : ''}code ${suffix}`;
+      return `${agentName} is running ${progress.displayLanguage ? `${progress.displayLanguage} ` : ''}code`;
     case 'provider-wait':
       // The model is silent. The line under this one says for how long and what comes next.
-      return `${agentName} is waiting for ${progress.model ?? 'the provider'} ${suffix}`;
+      return `${agentName} is waiting for ${progress.model ?? 'the provider'}`;
     case 'provider-call':
       if (progress.phrase) return progress.phrase.replace(/[.…。]+$/u, '');
       // Naming the model is what makes this line change during the longest
       // silence of the turn: "sent" -> "calling claude-opus-5" -> "thinking".
-      return `${agentName} is calling ${progress.model ?? 'the provider'} ${suffix}`;
+      return `${agentName} is calling ${progress.model ?? 'the provider'}`;
     case 'provider-retry':
-      return `${agentName} is retrying ${suffix}`;
+      return `${agentName} is retrying`;
     case 'response-parse':
-      return `${agentName} is parsing the model response ${suffix}`;
+      return `${agentName} is parsing the model response`;
     case 'code':
-      return `${agentName} is running code ${suffix}`;
+      return `${agentName} is running code`;
     case 'tool':
     case 'tool-call': {
-      if (progress.phrase) return `${agentName} is ${progress.phrase} ${suffix}`;
+      if (progress.phrase) return `${agentName} is ${progress.phrase}`;
       const label = rootRelativePath(progress.label, sessionRoots);
-      return `${agentName} is running: ${progress.operation || 'tool'}${label ? ` ${compactLabel(label, '')}` : ''} ${suffix}`;
+      return `${agentName} is running: ${progress.operation || 'tool'}${label ? ` ${compactLabel(label, '')}` : ''}`;
     }
     default:
       break;
   }
 
   // Steps are historical content, not evidence of the current phase.
-  return `${agentName} is working ${suffix}`;
+  return `${agentName} is working`;
 }

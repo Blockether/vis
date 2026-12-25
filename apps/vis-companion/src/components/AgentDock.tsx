@@ -1,6 +1,6 @@
 import { type ReactNode, useContext, useId, useState } from 'react';
 import { blockBusyDetail, providerWaitDetail, type BlockBusy, type ProviderWait } from '../lib/turn-progress';
-import { TimeLabel } from './ui/time-label';
+import { PhaseMeta } from './ui/phase-meta';
 import { useClock } from '../lib/clock';
 import { FOOTER_TITLE } from './ui/classes';
 import { useCommands } from '../lib/command-registry';
@@ -13,8 +13,9 @@ import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 
-export function TeamPhase({ phase, startedAt, wait, busy }: {
+export function TeamPhase({ phase, iteration, startedAt, wait, busy }: {
   phase: string;
+  iteration?: number;
   startedAt?: number;
   wait?: ProviderWait;
   busy?: BlockBusy;
@@ -25,9 +26,7 @@ export function TeamPhase({ phase, startedAt, wait, busy }: {
     <div data-live-phase className={`min-w-0 select-none border border-b-0 border-edge-strong edge-inner ${FOOTER_TITLE} text-code-duration`}>
       <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
         <span className="shimmer-text truncate text-white">{phase}...</span>
-        {startedAt !== undefined && (
-          <TimeLabel clock transcript className="ml-auto shrink-0">{formatAgentTime(Math.max(0, now - startedAt))}</TimeLabel>
-        )}
+        <PhaseMeta iteration={iteration} time={startedAt === undefined ? null : formatAgentTime(Math.max(0, now - startedAt))} />
       </div>
       {detail && <div aria-hidden="true" className="truncate pb-(--layout-xs) type-trace-detail text-footer-muted">{detail}</div>}
       <span className="sr-only" role="status">{phase}</span>
