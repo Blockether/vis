@@ -40,6 +40,14 @@ if ! grep -qxF 'channel = "$channel"' '$root/rust-toolchain.toml'; then
     exit 1
 fi
 export CARGO_UNSTABLE_FEATURE_UNIFICATION=true CARGO_RESOLVER_FEATURE_UNIFICATION=workspace
+# A check shares only build scripts and macros with a build, but it waits for the lock of the
+# build directory. In its own directory it runs beside the test build of another session.
+case "\${1-}:\$PWD/" in
+check:'$root'/* | clippy:'$root'/*)
+    [ -n "\${CARGO_TARGET_DIR-}\${CARGO_BUILD_BUILD_DIR-}" ] ||
+        export CARGO_BUILD_BUILD_DIR='$root/target/checks'
+    ;;
+esac
 exec '$cargo' "\$@"
 END
 chmod +x "$home/bin/cargo"
