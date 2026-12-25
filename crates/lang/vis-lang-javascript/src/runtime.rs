@@ -3,7 +3,7 @@
 
 use crate::{
     fault,
-    json::{self, Manifest, or_default},
+    json::{self, Manifest},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,6 +13,7 @@ use std::{
 };
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::fs::PathExt as _;
+use vis_lang::json::or_default;
 use vis_lang::{RunError, run as run_tool};
 
 /// The oldest Node that the tools run on: it strips TypeScript types by default.

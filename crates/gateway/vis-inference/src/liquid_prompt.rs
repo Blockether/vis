@@ -178,7 +178,7 @@ fn text_prompt(
         QuestionKind::Choice => {
             text.push_str("\n\nOptions:");
             for ((key, description), label) in keys.iter().zip(descriptions).zip(labels) {
-                let item = if truthy(description) {
+                let item = if crate::edge_prompt::truthy(description) {
                     payload(description, false)
                 } else {
                     key.replace(MEDIA, " ").replace('_', " ")
@@ -271,17 +271,6 @@ fn omni_parts(
     }
     parts.push("<|reserved_11|>".into());
     parts
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(v) => *v,
-        Value::Number(v) => v.as_f64() != Some(0.0),
-        Value::String(v) => !v.is_empty(),
-        Value::Array(v) => !v.is_empty(),
-        Value::Object(v) => !v.is_empty(),
-    }
 }
 
 fn payload(value: &Value, omni: bool) -> String {

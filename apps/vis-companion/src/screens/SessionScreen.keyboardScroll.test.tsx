@@ -2,7 +2,12 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
+import {
+  installObserver,
+  renderSessionScreen,
+  sessionFixture,
+  transcript,
+} from './session-screen-harness';
 import { noteReaderGesture } from '../lib/reader-gesture';
 import { flushParked } from '../lib/parked';
 
@@ -33,42 +38,6 @@ const TRANSCRIPT = 46_000;
 /** The scroller with no keyboard, and what the keyboard takes off its bottom. */
 const SHELL = 800;
 const KEYBOARD = 274;
-
-function transcript() {
-  return [1, 2, 3].map((position) => turnRow({
-    turn_id: `t${position}`,
-    request: `question ${position}`,
-    status: 'completed',
-    steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `answer ${position}` })],
-  }));
-}
-
-/** ResizeObserver, reduced to "fire the callbacks watching this element". */
-function installObserver(): (element: Element) => void {
-  const watchers: { target: Element; run: () => void }[] = [];
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      private readonly callback: () => void;
-      constructor(callback: () => void) {
-        this.callback = callback;
-      }
-      observe(target: Element) {
-        watchers.push({ target, run: () => this.callback() });
-      }
-      unobserve() {}
-      disconnect() {}
-      takeRecords() {
-        return [];
-      }
-    },
-  );
-  return (element) => {
-    for (const watcher of watchers) {
-      if (watcher.target === element) watcher.run();
-    }
-  };
-}
 
 /**
  * The geometry a browser would have measured, with the shell's height in one

@@ -12,11 +12,14 @@ use vis_lang::fs::PathExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Result};
-use vis_lang::{Diagnostic, Level, LintResult, ToolRun};
+use vis_lang::{
+    Diagnostic, Level, LintResult, ToolRun,
+    json::{or_default, rows},
+};
 
 use crate::{
     Args,
-    json::{Manifest, or_default, present, rows},
+    json::{Manifest, present},
     runner::{self, Scratch},
     runtime,
 };

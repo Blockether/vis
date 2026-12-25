@@ -17,11 +17,12 @@ mod json;
 mod repl;
 mod runner;
 mod runtime;
-use json::{one_or_many, or_default};
+use json::one_or_many;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::time::Duration;
 use vis_extension::{CallContext, Error, Extension, HandlerFuture, Result, Tool, encode_result};
+use vis_lang::json::or_default;
 
 /// The arguments of every tool but `format`. A value of another type counts as absent,
 /// except for the two that a tool checks itself.

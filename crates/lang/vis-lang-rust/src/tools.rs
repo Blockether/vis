@@ -1,10 +1,7 @@
 use crate::repl;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_extension::{
-    CallContext, Error, ExtensionArgs, HandlerFuture, Tool, manifest,
-    manifest::ExtensionArgs as ArgsSchema, schemars,
-};
+use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{ReplResult, ReplSession};
 const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background to return while the compiler warms. Eval waits for readiness.";
 const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in this directory.";
@@ -18,19 +15,6 @@ pub(crate) fn limit(seconds: f64) -> Result<std::time::Duration, Error> {
         .ok()
         .filter(|limit| !limit.is_zero())
         .ok_or_else(|| Error::fault("rust", "timeout must be a positive number of seconds", None))
-}
-/// A method row: the schema the SDK derives, plus the Activity and the tag.
-pub(crate) fn row<A: ArgsSchema, T: schemars::JsonSchema>(
-    id: &str,
-    doc: &str,
-    activity: Value,
-    tag: &str,
-) -> vis_extension::Result<Value> {
-    let mut row = manifest::tool_declaration::<A, T>(id, doc)?;
-    let fields = row.as_object_mut().ok_or(Error::InvalidResult)?;
-    fields.insert("activity".into(), activity);
-    fields.insert("tag".into(), json!(tag));
-    Ok(row)
 }
 #[derive(Debug, Default, Deserialize, ExtensionArgs)]
 struct DirectoryArgs {
@@ -69,7 +53,7 @@ impl Tool for ReplStartTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<StartArgs, ReplSession>(
+        vis_lang::tool_row::<StartArgs, ReplSession>(
             "repl_start",
             START_DOC,
             json!({"label": "Start Rust REPL", "presenter": "generic"}),
@@ -99,7 +83,7 @@ impl Tool for ReplStatusTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<DirectoryArgs, ReplSession>(
+        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
             "repl_status",
             STATUS_DOC,
             json!({"label": "Check Rust REPL", "presenter": "generic", "show_start": false}),
@@ -127,7 +111,7 @@ impl Tool for ReplRefreshTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<RefreshArgs, repl::RefreshResult>(
+        vis_lang::tool_row::<RefreshArgs, repl::RefreshResult>(
             self.id(),
             "Report REPL state. Only restart=True replaces the live REPL and discards bindings.",
             json!({"label":"Refresh Rust REPL","presenter":"generic"}),
@@ -163,7 +147,7 @@ impl Tool for ReplStopTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<DirectoryArgs, ReplSession>(
+        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
             "repl_stop",
             STOP_DOC,
             json!({"label": "Stop Rust REPL", "presenter": "generic", "show_start": false}),
@@ -208,7 +192,7 @@ impl Tool for ReplEvalTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<EvalArgs, ReplResult>(
+        vis_lang::tool_row::<EvalArgs, ReplResult>(
             "repl_eval",
             EVAL_DOC,
             json!({"label": "Evaluate in Rust REPL", "presenter": "repl"}),

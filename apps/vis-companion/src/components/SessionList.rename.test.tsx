@@ -5,22 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STORY_GATEWAYS, STORY_SESSION_ROW } from '../dev/story-data';
 import { EMPTY_DRAFT_MESSAGE } from '../lib/draft-messages';
+import { pointing } from '../test-pointer';
 import { SessionRow } from './SessionList';
 
 const conn = STORY_GATEWAYS[0];
-
-function pointing(kind: 'fine' | 'coarse') {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query.includes('pointer: fine') ? kind === 'fine' : false,
-    media: query,
-    onchange: null,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    dispatchEvent: () => false,
-  }));
-}
 
 afterEach(() => {
   cleanup();

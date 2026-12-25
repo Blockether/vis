@@ -1,7 +1,6 @@
 //! One live shell per project in the session worker. Never hold a call across tools.
 use crate::{
-    Args, check, fault,
-    json::{self, or_default},
+    Args, check, fault, json,
     runtime::{self, Profile},
 };
 use serde::{Deserialize, Serialize};
@@ -18,8 +17,8 @@ use vis_extension::{
     CallContext, Error, Result, encode_result,
     services::{ShellHandle, ShellTask},
 };
-use vis_lang::fs::PathExt as _;
 use vis_lang::{ReplResult, ReplSession};
+use vis_lang::{fs::PathExt as _, json::or_default};
 
 /// The driver writes it when it can evaluate.
 #[derive(Default, Deserialize)]

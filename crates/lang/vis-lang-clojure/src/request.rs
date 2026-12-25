@@ -2,10 +2,10 @@
 //!
 //! Arguments in, one JSON-lines request out. All clients share these request fixtures.
 
-use crate::answer::or_default;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use vis_extension::{Error, Result};
+use vis_lang::json::or_default;
 
 /// The arguments of every tool, after [`crate::declaration::normalize`] checked their types.
 #[derive(Debug, Default, Deserialize)]

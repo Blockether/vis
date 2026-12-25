@@ -2,7 +2,6 @@
 use crate::{
     cargo_json::{self, Event, Message, Reason, Severity, Span},
     errors::failed,
-    tools::row,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -359,7 +358,7 @@ impl Tool for FormatTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<FormatArgs, FormatResult>(
+        vis_lang::tool_row::<FormatArgs, FormatResult>(
             self.id(),
             "Does cargo fmt on the .rs files in paths. dry=True alone is cargo fmt --check of the project.\n\nWith paths rustfmt uses edition, not the one of Cargo.toml. Files are written unless dry is true. Source text is always formatted in memory.",
             json!({"label":"Format Rust code","presenter":"format"}),

@@ -140,7 +140,8 @@ fn clip(messages: &Value, name: &str) -> String {
     name.chars().take(most).collect()
 }
 
-fn json_type(value: &Value) -> &'static str {
+/// The JSON Schema type of `value`.
+pub fn json_type(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",

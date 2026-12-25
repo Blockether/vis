@@ -1,31 +1,16 @@
 //! What Cargo and rustc print as JSON. Only the keys that the tools read.
 use serde::{
-    Deserialize, Deserializer,
+    Deserialize,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, fmt};
+use vis_lang::json::{or_default, rows};
 
 /// The object of one line. JSON of another type is an error.
 pub(crate) fn line<T: DeserializeOwned>(line: &str) -> serde_json::Result<T> {
     let fields: Map<String, Value> = serde_json::from_str(line)?;
     T::deserialize(Value::Object(fields))
-}
-
-/// A value of another type counts as absent, so one odd key does not hide a finding.
-fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
-    from: D,
-) -> Result<T, D::Error> {
-    Ok(T::deserialize(Value::deserialize(from)?).unwrap_or_default())
-}
-
-/// The rows that fit.
-fn rows<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
-    let rows: Vec<Value> = or_default(from)?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| T::deserialize(row).ok())
-        .collect())
 }
 
 /// One line of `cargo --message-format=json`.

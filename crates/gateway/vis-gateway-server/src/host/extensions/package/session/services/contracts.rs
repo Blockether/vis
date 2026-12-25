@@ -185,18 +185,6 @@ fn clip(name: &str) -> String {
     name.chars().take(MESSAGES.most_name_chars).collect()
 }
 
-fn json_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
-
 /// The parameters of a problem that a message can show.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -250,7 +238,10 @@ impl Params {
         };
         let mut values = vec![
             ("expected", expected),
-            ("actual", json_type(instance).into()),
+            (
+                "actual",
+                vis_gateway_core::views::json_type(instance).into(),
+            ),
             ("rule", keyword.into()),
             ("format", text(&self.format, "")),
         ];

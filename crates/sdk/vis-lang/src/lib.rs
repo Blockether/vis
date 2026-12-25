@@ -23,20 +23,27 @@ mod assets;
 mod changes;
 pub mod fs;
 mod join;
+pub mod json;
 #[cfg(feature = "assets")]
 #[doc(hidden)]
 pub use assets::unpack;
 #[cfg(feature = "junit")]
 pub mod junit;
+#[cfg(feature = "manifest")]
+mod manifest;
 mod present;
 mod project;
+mod repl;
 pub mod results;
 mod run;
 
 pub use changes::line_changes;
 pub use join::{join, join_all};
+#[cfg(feature = "manifest")]
+pub use manifest::tool_row;
 pub use present::{elapsed_label, present, time_reply};
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
+pub use repl::{abbreviate_home, tail_lines};
 pub use results::*;
 pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run, said};
 

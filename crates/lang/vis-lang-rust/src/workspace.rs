@@ -3,7 +3,6 @@ use crate::{
     cargo_json::{Dependency, Metadata, Package, TargetKind},
     checks::directory,
     errors::failed,
-    tools::row,
 };
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use serde::{Deserialize, Serialize};
@@ -113,7 +112,7 @@ impl Tool for WorkspaceTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<WorkspaceArgs, Workspace>(
+        vis_lang::tool_row::<WorkspaceArgs, Workspace>(
             self.id(),
             "List Cargo members, test target paths relative to the workspace root, library names, editions, dependencies, features and active compiler.",
             json!({"label":"Inspect Rust workspace","presenter":"generic"}),

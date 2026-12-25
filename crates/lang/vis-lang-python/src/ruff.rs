@@ -18,8 +18,9 @@ use vis_lang::{Diagnostic, FormatResult, Level, LintResult, line_changes, result
 
 use crate::{
     errors::{self, clip},
-    or_default, shell,
+    shell,
 };
+use vis_lang::json::or_default;
 
 /// What to say when no ruff exists anywhere the worker can see.
 pub const INSTALL_HINT: &str = "install it with `pip install ruff`, or add it to the project.";

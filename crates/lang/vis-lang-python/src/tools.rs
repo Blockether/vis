@@ -9,10 +9,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_extension::{
-    CallContext, Error, ExtensionArgs, HandlerFuture, Tool, manifest,
-    manifest::ExtensionArgs as ArgsSchema, schemars,
-};
+use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{FormatResult, LintResult, OneOrMany, ReplResult, ReplSession, TestResult};
 
 use crate::{errors, project, pytest, repl, ruff};
@@ -65,19 +62,6 @@ fn python_files(root: &Path, paths: &[String]) -> Result<Vec<PathBuf>, Error> {
     Ok(files)
 }
 
-/// A method row: the schema the SDK derives, plus the Activity and the tag.
-fn row<A: ArgsSchema, T: schemars::JsonSchema>(
-    id: &str,
-    doc: &str,
-    activity: Value,
-    tag: &str,
-) -> vis_extension::Result<Value> {
-    let mut row = manifest::tool_declaration::<A, T>(id, doc)?;
-    let fields = row.as_object_mut().ok_or(Error::InvalidResult)?;
-    fields.insert("activity".into(), activity);
-    fields.insert("tag".into(), json!(tag));
-    Ok(row)
-}
 #[derive(Debug, Deserialize, ExtensionArgs)]
 #[serde(deny_unknown_fields)]
 struct FormatArgs {
@@ -165,7 +149,7 @@ impl Tool for FormatTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<FormatArgs, FormatResult>(
+        vis_lang::tool_row::<FormatArgs, FormatResult>(
             "format",
             FORMAT_DOC,
             json!({"label": "Format Python code", "presenter": "format", "show_start": false}),
@@ -230,7 +214,7 @@ impl Tool for CheckTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<CheckArgs, LintResult>(
+        vis_lang::tool_row::<CheckArgs, LintResult>(
             "check",
             CHECK_DOC,
             json!({"label": "Check Python code", "presenter": "lint"}),
@@ -294,7 +278,7 @@ impl Tool for ReadCoverageTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<ReadCoverageArgs, std::collections::BTreeMap<String, Value>>(
+        vis_lang::tool_row::<ReadCoverageArgs, std::collections::BTreeMap<String, Value>>(
             self.id(),
             "Read a coverage.py JSON report from this session's worker. It retains up to 16 reports, 32 MiB total.",
             json!({"label": "Read Python coverage", "presenter": "generic"}),
@@ -351,7 +335,7 @@ impl Tool for RunTestsTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<TestArgs, TestResult>(
+        vis_lang::tool_row::<TestArgs, TestResult>(
             "run_tests",
             TEST_DOC,
             json!({"label": "Run Python tests", "presenter": "tests"}),
@@ -399,7 +383,7 @@ impl Tool for ReplStartTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<ReplStartArgs, ReplSession>(
+        vis_lang::tool_row::<ReplStartArgs, ReplSession>(
             "repl_start",
             START_DOC,
             json!({"label": "Start Python REPL", "presenter": "generic"}),
@@ -430,7 +414,7 @@ impl Tool for ReplStatusTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<DirectoryArgs, ReplSession>(
+        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
             "repl_status",
             STATUS_DOC,
             json!({"label": "Check Python REPL", "presenter": "generic", "show_start": false}),
@@ -461,7 +445,7 @@ impl Tool for ReplStopTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<DirectoryArgs, ReplSession>(
+        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
             "repl_stop",
             STOP_DOC,
             json!({"label": "Stop Python REPL", "presenter": "generic", "show_start": false}),
@@ -507,7 +491,7 @@ impl Tool for ReplRefreshTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<RefreshArgs, ReplResult>(
+        vis_lang::tool_row::<RefreshArgs, ReplResult>(
             "repl_refresh",
             REFRESH_DOC,
             json!({"label": "Refresh Python REPL", "presenter": "repl"}),
@@ -554,7 +538,7 @@ impl Tool for ReplEvalTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<EvalArgs, ReplResult>(
+        vis_lang::tool_row::<EvalArgs, ReplResult>(
             "repl_eval",
             EVAL_DOC,
             json!({"label": "Evaluate in Python REPL", "presenter": "repl"}),

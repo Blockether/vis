@@ -13,13 +13,13 @@ use vis_lang::fs::PathExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Result};
-use vis_lang::{TestFailure, TestResult, run as run_tool};
-
-use crate::{
-    Args, fault,
-    json::{Manifest, or_default, rows},
-    runtime,
+use vis_lang::{
+    TestFailure, TestResult,
+    json::{or_default, rows},
+    run as run_tool,
 };
+
+use crate::{Args, fault, json::Manifest, runtime};
 
 /// How much of the runner's own output the result keeps.
 const OUTPUT_TAIL: usize = 20_000;

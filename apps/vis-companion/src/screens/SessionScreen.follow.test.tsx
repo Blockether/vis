@@ -3,7 +3,14 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { stepRevisions } from '../dev/story-steps';
-import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './session-screen-harness';
+import {
+  installObserver,
+  renderSessionScreen,
+  sessionFixture,
+  transcript,
+  turnRow,
+  turnStep,
+} from './session-screen-harness';
 import { noteReaderGesture } from '../lib/reader-gesture';
 
 // Regression, user report ("it was live, I even scrolled all the way down, and
@@ -19,15 +26,6 @@ import { noteReaderGesture } from '../lib/reader-gesture';
 const SHELL = 800;
 /** What one flush of a running turn adds while the finger is on the glass. */
 const FLUSH = 300;
-
-function transcript() {
-  return [1, 2, 3].map((position) => turnRow({
-    turn_id: `t${position}`,
-    request: `question ${position}`,
-    status: 'completed',
-    steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `answer ${position}` })],
-  }));
-}
 
 function measure(viewport: HTMLElement, live: { height: number }, moves: number[]): void {
   let top = 0;
@@ -64,33 +62,6 @@ function installFrames() {
       await act(async () => {
         for (const callback of due) callback(0);
       });
-    }
-  };
-}
-
-/** ResizeObserver reduced to firing every callback watching one element. */
-function installObserver(): (element: Element) => void {
-  const watchers: { target: Element; run: () => void }[] = [];
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      private readonly callback: () => void;
-      constructor(callback: () => void) {
-        this.callback = callback;
-      }
-      observe(target: Element) {
-        watchers.push({ target, run: () => this.callback() });
-      }
-      unobserve() {}
-      disconnect() {}
-      takeRecords() {
-        return [];
-      }
-    },
-  );
-  return (element) => {
-    for (const watcher of watchers) {
-      if (watcher.target === element) watcher.run();
     }
   };
 }

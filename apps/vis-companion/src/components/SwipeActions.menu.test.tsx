@@ -2,6 +2,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { pointing } from '../test-pointer';
 import { SwipeActions } from './SwipeActions';
 import { PencilIcon, TrashIcon } from './icons';
 
@@ -88,20 +89,6 @@ describe('desktop row action menu', () => {
 // right-click on a row answers with the row's own verbs — the ones behind its `⋯` — at
 // the cursor that asked for them.
 describe('a right-click on the row', () => {
-  /** A desk with a mouse, or a bare touch screen. */
-  function pointing(kind: 'fine' | 'coarse') {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query.includes('pointer: fine') ? kind === 'fine' : false,
-      media: query,
-      onchange: null,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false,
-    }));
-  }
-
   function rightClick() {
     const track = screen
       .getByRole('button', { name: 'Open session' })

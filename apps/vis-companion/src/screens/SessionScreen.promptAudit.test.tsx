@@ -3,21 +3,8 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { PromptAuditState } from '../lib/prompt-audit';
+import { pointing } from '../test-pointer';
 import { renderSessionScreen } from './session-screen-harness';
-
-/** A trackpad's pointer, so Return in the composer sends. */
-function pointer(kind: 'fine' | 'coarse') {
-  window.matchMedia = ((query: string) => ({
-    matches: query.includes('pointer: fine') ? kind === 'fine' : false,
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  })) as never;
-}
 
 function audit(overrides: Partial<PromptAuditState> = {}): PromptAuditState {
   return {
@@ -96,7 +83,7 @@ async function chooseAudit() {
 
 /** The popup, once the screen opened it. */
 async function openAudit(client: Record<string, unknown>) {
-  pointer('fine');
+  pointing('fine');
   const submitTurn = vi.fn(() => Promise.resolve(null));
   renderSessionScreen({ client: { health: devHealth, ...client, submitTurn } });
   await chooseAudit();
@@ -110,7 +97,7 @@ afterEach(() => {
 
 describe('Prompt audit', () => {
   it('hides Prompt audit on a release gateway', async () => {
-    pointer('fine');
+    pointing('fine');
     const health = async () => ({ status: 'ok', protocol: { protocol: 25, dev: false } });
     renderSessionScreen({ client: { health, promptAudit: async () => audit() } });
     fireEvent.click(await screen.findByRole('button', { name: /^Session actions/ }));

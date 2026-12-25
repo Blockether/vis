@@ -3,7 +3,6 @@ use crate::{
     cargo_json::{self, Event, Metadata, Reason, TargetKind},
     checks::{diagnostics, directory},
     errors::failed,
-    tools::row,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -281,7 +280,7 @@ impl Tool for CheckTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<CargoArgs, LintResult>(
+        vis_lang::tool_row::<CargoArgs, LintResult>(
             self.id(),
             "Does cargo check and cargo clippy --all-targets -- -D warnings in one call.\n\nClippy does both. Any warning makes is_clean false. It covers libraries, bins, tests, examples and benches. Pass several crates as a list in package.",
             json!({"label":"Check Rust project","presenter":"lint"}),
@@ -324,7 +323,7 @@ impl Tool for TestTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<TestArgs, TestResult>(
+        vis_lang::tool_row::<TestArgs, TestResult>(
             self.id(),
             "Does cargo test.\n\nUse package to choose a crate and paths for specific test target roots. keyword filters test names.",
             json!({"label":"Test Rust project","presenter":"tests"}),
@@ -377,7 +376,7 @@ impl Tool for BuildTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<CargoArgs, BuildResult>(
+        vis_lang::tool_row::<CargoArgs, BuildResult>(
             self.id(),
             "Build Rust targets with Cargo and report diagnostics and artifacts.",
             json!({"label":"Build Rust project","presenter":"generic"}),

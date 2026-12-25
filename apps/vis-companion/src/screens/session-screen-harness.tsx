@@ -6,6 +6,7 @@
 // fails for a rename that changed nothing, so the screen is mounted instead:
 // the client is a plain object with the members the screen actually calls, and
 // every answer is the empty/no-op one unless a test hands over a fact.
+import { vi } from 'vitest';
 import { render } from '@testing-library/react';
 import type { Ref } from 'react';
 
@@ -330,4 +331,41 @@ export function editNatively(
   node.data = text;
   composer.ownerDocument.getSelection()?.setBaseAndExtent(node, caret, node, caret);
   if (!quiet) composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }));
+}
+
+/** Three finished turns. */
+export function transcript() {
+  return [1, 2, 3].map((position) => turnRow({
+    turn_id: `t${position}`,
+    request: `question ${position}`,
+    status: 'completed',
+    steps: [turnStep(`t${position}`, 1, { status: 'done', assistant_prose: `answer ${position}` })],
+  }));
+}
+
+/** ResizeObserver reduced to firing every callback watching one element. */
+export function installObserver(): (element: Element) => void {
+  const watchers: { target: Element; run: () => void }[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private readonly callback: () => void;
+      constructor(callback: () => void) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        watchers.push({ target, run: () => this.callback() });
+      }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+  return (element) => {
+    for (const watcher of watchers) {
+      if (watcher.target === element) watcher.run();
+    }
+  };
 }

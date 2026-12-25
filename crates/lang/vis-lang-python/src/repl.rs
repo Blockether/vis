@@ -22,9 +22,10 @@ use vis_extension::{
     CallContext, Error,
     services::{ShellHandle, ShellTask},
 };
-use vis_lang::{ReplResult, ReplSession};
+use vis_lang::{ReplResult, ReplSession, abbreviate_home, tail_lines};
 
-use crate::{errors, interpreter, or_default};
+use crate::{errors, interpreter};
+use vis_lang::json::or_default;
 
 /// The eval server the child runs.
 fn driver_source() -> &'static str {
@@ -169,20 +170,6 @@ pub fn id_of(dir: &Path) -> String {
     format!("vis-lang-python-{digest}")
 }
 
-/// `path` with the home directory written as `~`.
-#[must_use]
-pub fn abbreviate_home(path: &Path) -> String {
-    let text = path.to_string_lossy().into_owned();
-    match vis_lang::fs::var_os("HOME") {
-        Some(home) => {
-            let home = home.to_string_lossy().into_owned();
-            text.strip_prefix(&home)
-                .map_or(text.clone(), |rest| format!("~{rest}"))
-        }
-        None => text,
-    }
-}
-
 /// The directory that holds the driver and its replies.
 ///
 /// # Errors
@@ -262,18 +249,6 @@ struct SyntaxProblem {
 fn answer(path: &Path, wanted: &str) -> Option<Reply> {
     let reply: Reply = serde_json::from_slice(&vis_lang::fs::read(path).ok()?).ok()?;
     (reply.id == wanted).then_some(reply)
-}
-
-/// The last `count` non-empty lines of `text`.
-#[must_use]
-pub fn tail_lines(text: &str, count: usize) -> Vec<String> {
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
-    let start = lines.len().saturating_sub(count);
-    lines.split_off(start)
 }
 
 impl Session {

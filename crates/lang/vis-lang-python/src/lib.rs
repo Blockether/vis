@@ -31,7 +31,6 @@ pub mod shell;
 pub mod tools;
 mod typecheck;
 
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 use vis_extension::Extension;
 
@@ -106,23 +105,4 @@ pub fn extension() -> Extension {
 pub fn declaration() -> Value {
     vis_extension::manifest::declaration(&extension(), metadata())
         .expect("the Python worker declaration is valid")
-}
-
-/// A reader for the JSON of other programs, with `#[serde(default)]` beside it.
-/// A value of another type counts as absent, so one odd key does not hide a report.
-pub(crate) fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
-    from: D,
-) -> Result<T, D::Error> {
-    Ok(T::deserialize(Value::deserialize(from)?).unwrap_or_default())
-}
-
-/// The rows that fit.
-pub(crate) fn rows<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    from: D,
-) -> Result<Vec<T>, D::Error> {
-    let rows: Vec<Value> = or_default(from)?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| T::deserialize(row).ok())
-        .collect())
 }

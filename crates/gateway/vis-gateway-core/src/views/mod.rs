@@ -23,6 +23,7 @@ pub use worker::{WorkerListener, WorkerViews};
 pub use worker_input::{InputDelivery, WorkerReceipt};
 
 pub use extension::{ExtensionViewBinding, ViewReload};
+pub use faults::json_type;
 
 pub(crate) use doors::{Command, Ending, Envelope, Opening, Reply};
 pub(crate) use form::{Form, FormOpening};

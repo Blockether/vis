@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+use vis_lang::json::{or_default, rows};
 
 /// A file that the project or a driver wrote. The default when it is missing or broken.
 /// It goes through a `Value`: people repeat keys in these files, and the last one wins.
@@ -17,24 +18,6 @@ pub(crate) fn file<T: DeserializeOwned + Default>(file: PathBuf) -> T {
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| T::deserialize(value).ok())
         .unwrap_or_default()
-}
-
-/// A value of another type counts as absent, so one odd key does not hide a report.
-pub(crate) fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
-    from: D,
-) -> Result<T, D::Error> {
-    Ok(T::deserialize(Value::deserialize(from)?).unwrap_or_default())
-}
-
-/// The rows that fit.
-pub(crate) fn rows<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    from: D,
-) -> Result<Vec<T>, D::Error> {
-    let rows: Vec<Value> = or_default(from)?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| T::deserialize(row).ok())
-        .collect())
 }
 
 /// Models often give one path as a plain string.

@@ -13,7 +13,7 @@ use std::{
 use serde::Serialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error, services::ShellHandle};
-use vis_lang::{ReplResult, ReplSession};
+use vis_lang::{ReplResult, ReplSession, abbreviate_home, tail_lines};
 
 use crate::errors;
 
@@ -150,20 +150,6 @@ pub fn id_of(owner: &str, dir: &Path) -> String {
     format!("vis-lang-rust-{digest}")
 }
 
-/// `path` with the home directory written as `~`.
-#[must_use]
-pub fn abbreviate_home(path: &Path) -> String {
-    let text = path.to_string_lossy().into_owned();
-    match vis_lang::fs::var_os("HOME") {
-        Some(home) => {
-            let home = home.to_string_lossy().into_owned();
-            text.strip_prefix(&home)
-                .map_or(text.clone(), |rest| format!("~{rest}"))
-        }
-        None => text,
-    }
-}
-
 /// The private scratch directory for this driver.
 ///
 /// # Errors
@@ -180,18 +166,6 @@ async fn rendezvous(cx: &CallContext, id: &str) -> Result<PathBuf, Error> {
     let place = Path::new(scratch).join(format!("{id}-{}-{nonce}", std::process::id()));
     vis_lang::fs::create_dir_all(place.join("scratch"))?;
     Ok(place)
-}
-
-/// The last `count` non-empty lines of `text`.
-#[must_use]
-pub fn tail_lines(text: &str, count: usize) -> Vec<String> {
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(str::to_owned)
-        .collect();
-    let start = lines.len().saturating_sub(count);
-    lines.split_off(start)
 }
 
 impl Session {

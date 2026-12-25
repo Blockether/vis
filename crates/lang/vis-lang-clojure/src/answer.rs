@@ -1,26 +1,11 @@
 //! What the Clojure library answers. A key that it leaves out is empty.
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
+use vis_lang::json::{or_default, rows};
 
 /// The answer to one verb. An answer of another type is an empty one.
 pub fn read<T: DeserializeOwned + Default>(answer: Value) -> T {
     T::deserialize(answer).unwrap_or_default()
-}
-
-/// A value of another type counts as absent, so one odd key does not hide an answer.
-pub(crate) fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
-    from: D,
-) -> Result<T, D::Error> {
-    Ok(read(Value::deserialize(from)?))
-}
-
-/// The rows that fit.
-fn rows<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
-    let rows: Vec<Value> = or_default(from)?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| T::deserialize(row).ok())
-        .collect())
 }
 
 /// The call asked for coverage. An answer without it says why.

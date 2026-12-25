@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { pointing } from '../test-pointer';
 import { AddMachine } from './Machines';
 import type { GatewayConn } from '../lib/types';
 
@@ -14,20 +15,6 @@ import type { GatewayConn } from '../lib/types';
 // address does not carry one. The page itself is the instructions.
 
 const LINK = 'vis://gateway?url=http%3A%2F%2F192.168.1.24%3A7890&token=secret-token';
-
-/** A desktop with a mouse: the reader is at the screen that printed the code. */
-function pointing(kind: 'fine' | 'coarse') {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query.includes('pointer: fine') ? kind === 'fine' : false,
-    media: query,
-    onchange: null,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    dispatchEvent: () => false,
-  }));
-}
 
 /** Every address answers at once; only the payload is under test here. */
 beforeEach(() => {

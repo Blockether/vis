@@ -4,9 +4,9 @@
 //! Answer:  `{"id","ok","result"|"error"}` on one line out.
 //! Other lines the JVM writes stay in the log and are not answers.
 
-use crate::answer::or_default;
 use serde::Deserialize;
 use serde_json::Value;
+use vis_lang::json::or_default;
 
 /// One line of the library.
 #[derive(Debug, Deserialize)]

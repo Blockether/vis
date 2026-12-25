@@ -7,7 +7,8 @@ use serde::{Deserialize, Deserializer};
 use vis_extension::{CallContext, Error};
 use vis_lang::{Diagnostic, Level, LintResult};
 
-use crate::{errors, mypy_cache::MypyCache, or_default, ruff, shell};
+use crate::{errors, mypy_cache::MypyCache, ruff, shell};
+use vis_lang::json::or_default;
 
 pub(crate) const SOURCE_SKIPPED: &str = "ruff; type check skipped: source has no project file";
 const MISSING: &str = "ruff; type check skipped: no usable project pyright, mypy, or ty";

@@ -13,9 +13,9 @@ use std::{
 use vis_extension::{CallContext, Error};
 use vis_lang::fs::PathExt as _;
 
-use crate::{or_default, rows};
 use serde::Deserialize;
 use serde_json::Value;
+use vis_lang::json::{or_default, rows};
 use vis_lang::{CoverageGap, CoverageResult, FileCoverage};
 
 // Only the extension can read its scratch. Keep the original JSON in this worker,
