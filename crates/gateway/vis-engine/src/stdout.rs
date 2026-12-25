@@ -73,7 +73,7 @@ fn excerpt(text: &str, windows: &[Window<'_>], chars: usize, kept: usize) -> Str
     out
 }
 
-/// Where the cut text is, and a slice for the next part. Python counts code points.
+/// Where the cut text is, and a slice for the next part. The runtime counts code points.
 fn next_part(text: &str, head_end: usize, tail_start: usize) -> String {
     let count = |part: Option<&str>| part.unwrap_or_default().chars().count();
     let from = count(text.get(..head_end));
@@ -266,7 +266,7 @@ mod tests {
         let clipped = preview(&text, |_| None);
         let (head, rest) = clipped.split_once("\n# ⋯ stdout clipped").unwrap();
         let tail = rest.rsplit_once('\n').unwrap().1;
-        // Python counts code points, so a slice of the same text continues where the head ends.
+        // The runtime counts code points, so a slice of the text continues where the head ends.
         let from = head.chars().count();
         let to = text.chars().count() - tail.chars().count();
         assert!(from > 0 && to > from);
