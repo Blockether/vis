@@ -27,6 +27,9 @@ cargo run --bin vis-lint-ratchet -- --lower   # writes the lower counts for this
 | Denied lints | Pass on all `.github/scripts/check` lint targets (host and Windows with `--all-features`). For an exception, use `#[expect(clippy::<lint>, reason = "...")]` at the site. |
 | Indexing | JSON string literal keys such as `value["id"]` count under `clippy::indexing_slicing_keyed`. Reads return null for missing keys or non-maps. Writes can panic on non-maps. Positions and slices count under `clippy::indexing_slicing`. |
 
+`indexing_slicing` does not see `value["key"]` when `value` is a `&Value` or `&mut Value`.
+A count of 0 does not prove that no such read is left. Read known shapes into structs.
+
 ### Lints for generated code
 
 | Lint | Finds | Use instead |
