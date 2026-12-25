@@ -1,4 +1,4 @@
-export const iconSize = { sm: 'size-3', md: 'size-3.5', lg: 'size-4' } as const;
+export const iconSize = { sm: 'size-3', md: 'size-3.5', lg: 'size-4', header: 'size-5 mouse:size-4' } as const;
 
 // The button owns the whole hit area, including the ink of its icon.
 export const buttonControlClass =

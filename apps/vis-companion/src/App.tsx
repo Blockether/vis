@@ -21,6 +21,7 @@ import { type WebLaunch } from './lib/web-launch';
 import { paintThemePref } from './lib/theme';
 import { getThemePref } from './lib/storage';
 import { Button, SidebarToggle } from '@/components/ui/button';
+import { iconSize } from '@/components/ui/classes';
 import { BrandLogo } from './components/BrandLogo';
 import { useBrand, VIS_NAME } from './lib/brand';
 import { appIconName } from './lib/view';
@@ -374,11 +375,11 @@ function sessionNavigation(
     <>
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
         className="disabled:[&_svg]:opacity-40" disabled={!previousSession} onClick={previousSession?.open}>
-        <KeyArrowIcon direction="left" className="size-4" />
+        <KeyArrowIcon direction="left" className={iconSize.header} />
       </Button>
       <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
         className="disabled:[&_svg]:opacity-40" disabled={!nextSession} onClick={nextSession?.open}>
-        <KeyArrowIcon direction="right" className="size-4" />
+        <KeyArrowIcon direction="right" className={iconSize.header} />
       </Button>
     </>
   );
@@ -393,7 +394,7 @@ function sessionNavigation(
         sidebarToggle
       ) : (
         <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
-          <SidebarIcon className="size-4" aria-hidden />
+          <SidebarIcon className={iconSize.header} aria-hidden />
         </Button>
       )}
       {arrows}

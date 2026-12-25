@@ -209,7 +209,7 @@ export const SidebarToggle = forwardRef<HTMLButtonElement, SidebarToggleProps>(f
       }}
       {...props}
     >
-      <SidebarIcon className="size-4" aria-hidden />
+      <SidebarIcon className={iconSize.header} aria-hidden />
     </Button>
   );
 });

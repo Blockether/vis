@@ -14,7 +14,7 @@ import { runningTurnPhase } from './turn-phase';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
-  'inline-flex min-h-6 items-center gap-(--layout-xs) rounded-none border border-edge bg-input px-(--layout-sm) face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:after:content-none';
+  'inline-flex min-h-9 items-center gap-(--layout-xs) rounded-none border border-edge bg-input px-(--layout-md) mouse:min-h-6 mouse:px-(--layout-sm) face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:after:content-none';
 
 const LiveVoicePanel = liveVoicePanel.Screen;
 
@@ -166,7 +166,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
             className={cn(JUMP_TO_LATEST_CLASS, 'absolute bottom-full left-1/2 z-20 mb-(--layout-sm) -translate-x-1/2')}
             onClick={() => scrollToEnd('smooth')}
           >
-            <ArrowDownIcon className="size-3" />
+            <ArrowDownIcon className="size-4 mouse:size-3" />
             {remainingMessages} {remainingMessages === 1 ? 'message' : 'messages'}
           </Button>
         )}

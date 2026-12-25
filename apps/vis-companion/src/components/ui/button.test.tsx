@@ -2,7 +2,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { fireEvent, render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { Button, CloseButton, InlineButton } from './button';
+import { Button, CloseButton, InlineButton, SidebarToggle } from './button';
 
 // Chromium needs a non-focusable text surface for drag selection.
 it('keeps the inline label selectable and delegates activation to a native button', () => {
@@ -62,4 +62,10 @@ it('allows the next tap when WebKit skips the previous click', () => {
   fireEvent.pointerUp(close, tap);
   fireEvent.click(close, { detail: 1 });
   expect(press).toHaveBeenCalledTimes(1);
+});
+
+// User report: on a phone, the header icons were as small as the ones for a mouse.
+it('draws a larger sidebar glyph on a phone than for a mouse', () => {
+  const view = render(<SidebarToggle open={false} />);
+  expect(view.getByRole('button').querySelector('svg')).toHaveClass('size-5', 'mouse:size-4');
 });

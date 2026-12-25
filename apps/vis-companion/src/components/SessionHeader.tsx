@@ -35,6 +35,7 @@ import {
   DropdownChevronIcon,
 } from './icons';
 import { Button } from '@/components/ui/button';
+import { iconSize } from '@/components/ui/classes';
 
 const titleTypography = 'type-navigation-copy emphasis-heading';
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
@@ -104,7 +105,7 @@ function GoalMark({ goal, isPast, commands }: {
       {isPast ? (
         <Button ref={trigger} size="icon" variant="ghost" title={label} aria-label={label}
           aria-haspopup="dialog" aria-expanded={!!at} onClick={open}>
-          <GoalIcon className="size-4" />
+          <GoalIcon className={iconSize.header} />
         </Button>
       ) : (
         <Button ref={trigger} variant="plain" title={label} aria-label={label}
@@ -383,7 +384,7 @@ export function SessionHeader({
           className="shrink-0"
           onClick={openMenu}
         >
-          <DropdownChevronIcon className="size-3" />
+          <DropdownChevronIcon className="size-4 mouse:size-3" />
         </Button>
         </div>
         {model.route && (
@@ -397,7 +398,7 @@ export function SessionHeader({
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
-            <LivePanelIcon className="size-4" />
+            <LivePanelIcon className={iconSize.header} />
           </Button>
         )}
       </div>
