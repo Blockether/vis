@@ -20,9 +20,9 @@ fn fixture(name: &str, run: impl FnOnce(&Path)) {
         .canonicalize()
         .unwrap()
         .join(format!("vis-members-{name}-{}", std::process::id()));
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
     builder.create(&path).unwrap();
     run(&path);
     fs::remove_dir_all(path).unwrap();

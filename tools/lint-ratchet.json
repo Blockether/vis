@@ -3,7 +3,7 @@
     "clippy::allow_attributes": {
       "vis-engine": 1,
       "vis-gateway-server": 3,
-      "vis-guest": 2,
+      "vis-guest": 1,
       "vis-llm": 2
     },
     "clippy::allow_attributes_without_reason": {
@@ -302,7 +302,7 @@
       "vis-engine": 12,
       "vis-gateway-core": 35,
       "vis-gateway-server": 96,
-      "vis-guest": 11,
+      "vis-guest": 10,
       "vis-inference": 5,
       "vis-lang-javascript": 5,
       "vis-lang-python": 8,
@@ -819,6 +819,10 @@
       "vis-guest": 40,
       "vis-inference": 68,
       "vis-inference-c": 65,
+      "vis-lang-clojure": 5,
+      "vis-lang-javascript": 15,
+      "vis-lang-python": 342,
+      "vis-lang-rust": 43,
       "vis-llm": 42,
       "vis-llm-providers": 34,
       "vis-mcp": 5,
@@ -837,6 +841,10 @@
       "vis-guest": 35,
       "vis-inference": 63,
       "vis-inference-c": 28,
+      "vis-lang-clojure": 6,
+      "vis-lang-javascript": 3,
+      "vis-lang-python": 60,
+      "vis-lang-rust": 14,
       "vis-llm": 42,
       "vis-llm-providers": 21,
       "vis-mcp": 1,
@@ -861,6 +869,10 @@
       "vis-guest": 13,
       "vis-inference": 19,
       "vis-inference-c": 11,
+      "vis-lang-clojure": 1,
+      "vis-lang-javascript": 1,
+      "vis-lang-python": 4,
+      "vis-lang-rust": 5,
       "vis-llm": 15,
       "vis-llm-providers": 9,
       "vis-mcp": 1,
@@ -876,6 +888,7 @@
       "vis-guest": 7,
       "vis-inference": 5,
       "vis-inference-c": 9,
+      "vis-lang-python": 29,
       "vis-llm": 3,
       "vis-llm-providers": 2,
       "vis-schema": 5,
@@ -889,6 +902,8 @@
       "vis-gateway-server": 5,
       "vis-inference": 17,
       "vis-inference-c": 4,
+      "vis-lang-clojure": 1,
+      "vis-lang-python": 2,
       "vis-llm": 1,
       "vis-llm-providers": 2,
       "vis-tools": 6
@@ -902,6 +917,8 @@
       "vis-guest": 4,
       "vis-inference": 5,
       "vis-inference-c": 4,
+      "vis-lang-python": 22,
+      "vis-lang-rust": 2,
       "vis-llm": 4,
       "vis-llm-providers": 5,
       "vis-mcp": 1,
@@ -915,6 +932,10 @@
       "vis-engine": 3,
       "vis-gateway-core": 10,
       "vis-gateway-server": 17,
+      "vis-lang-clojure": 1,
+      "vis-lang-javascript": 1,
+      "vis-lang-python": 4,
+      "vis-lang-rust": 2,
       "vis-llm": 4,
       "vis-llm-providers": 9,
       "vis-policy": 1,
@@ -933,6 +954,9 @@
       "vis-guest": 19,
       "vis-inference": 35,
       "vis-inference-c": 1,
+      "vis-lang-javascript": 18,
+      "vis-lang-python": 63,
+      "vis-lang-rust": 27,
       "vis-llm": 89,
       "vis-llm-providers": 37,
       "vis-mcp": 22,
@@ -945,7 +969,9 @@
       "vis-gateway-server": 2
     },
     "clippy::if_not_else": {
-      "vis-gateway-server": 2
+      "vis-gateway-server": 2,
+      "vis-lang-clojure": 1,
+      "vis-lang-python": 1
     },
     "clippy::indexing_slicing": {
       "vis-cli": 3,
@@ -956,6 +982,7 @@
       "vis-guest": 1,
       "vis-inference": 88,
       "vis-inference-c": 32,
+      "vis-lang-rust": 3,
       "vis-policy": 2,
       "vis-schema": 32,
       "vis-testkit": 2,
@@ -982,6 +1009,7 @@
       "vis-gateway-server": 7,
       "vis-inference": 2,
       "vis-inference-c": 1,
+      "vis-lang-javascript": 1,
       "vis-llm": 1,
       "vis-schema": 1,
       "vis-tools": 1
@@ -1001,6 +1029,10 @@
       "vis-guest": 18,
       "vis-inference": 29,
       "vis-inference-c": 2,
+      "vis-lang-clojure": 3,
+      "vis-lang-javascript": 4,
+      "vis-lang-python": 4,
+      "vis-lang-rust": 7,
       "vis-llm": 15,
       "vis-llm-providers": 5,
       "vis-mcp": 3,
@@ -1008,7 +1040,8 @@
     },
     "clippy::manual_let_else": {
       "vis-gateway-core": 1,
-      "vis-guest": 1
+      "vis-guest": 1,
+      "vis-lang-rust": 1
     },
     "clippy::match_same_arms": {
       "vis-codec": 1,
@@ -1038,6 +1071,8 @@
       "vis-guest": 5,
       "vis-inference": 10,
       "vis-inference-c": 4,
+      "vis-lang-clojure": 2,
+      "vis-lang-rust": 1,
       "vis-llm": 4,
       "vis-llm-providers": 3,
       "vis-policy": 1,
@@ -1056,6 +1091,9 @@
       "vis-guest": 2,
       "vis-inference": 1,
       "vis-inference-c": 1,
+      "vis-lang-clojure": 6,
+      "vis-lang-javascript": 5,
+      "vis-lang-python": 1,
       "vis-llm": 1,
       "vis-llm-providers": 4,
       "vis-schema": 6,
@@ -1080,11 +1118,14 @@
     },
     "clippy::redundant_clone": {
       "vis-gateway-server": 2,
+      "vis-lang-clojure": 1,
+      "vis-lang-python": 1,
       "vis-tools": 1
     },
     "clippy::single_match_else": {
       "vis-events": 1,
-      "vis-gateway-server": 4
+      "vis-gateway-server": 4,
+      "vis-lang-javascript": 3
     },
     "clippy::struct_excessive_bools": {
       "vis-cli": 1,
@@ -1094,6 +1135,8 @@
       "vis-events": 1,
       "vis-gateway-core": 1,
       "vis-gateway-server": 6,
+      "vis-lang-python": 1,
+      "vis-lang-rust": 1,
       "vis-llm": 1,
       "vis-llm-providers": 4,
       "vis-tools": 4
@@ -1110,6 +1153,9 @@
       "vis-guest": 9,
       "vis-inference": 13,
       "vis-inference-c": 3,
+      "vis-lang-javascript": 5,
+      "vis-lang-python": 8,
+      "vis-lang-rust": 5,
       "vis-llm": 21,
       "vis-llm-providers": 19,
       "vis-mcp": 4,
@@ -1158,6 +1204,7 @@
       "vis-gateway-server": 52,
       "vis-guest": 10,
       "vis-inference": 3,
+      "vis-lang-rust": 1,
       "vis-llm": 13,
       "vis-llm-providers": 24,
       "vis-mcp": 2,
@@ -1168,6 +1215,10 @@
     "unreachable_pub": {
       "vis-events": 16,
       "vis-gateway-server": 36,
+      "vis-lang-clojure": 1,
+      "vis-lang-javascript": 12,
+      "vis-lang-python": 1,
+      "vis-lang-rust": 38,
       "vis-llm": 3,
       "vis-schema": 5,
       "vis-store-sqlite": 66,
@@ -1179,6 +1230,7 @@
       "vis-gateway-core": 3,
       "vis-gateway-server": 38,
       "vis-guest": 1,
+      "vis-lang-python": 4,
       "vis-llm": 1,
       "vis-llm-providers": 1,
       "vis-tools": 1

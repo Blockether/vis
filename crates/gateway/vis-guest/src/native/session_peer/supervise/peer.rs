@@ -308,6 +308,15 @@ fn output(core: &Core, mut frame: Value) -> io::Result<()> {
     Ok(())
 }
 
+/// Has the time that a cancelled block had to stop run out?
+fn grace_ended(state: &State) -> bool {
+    state
+        .eval
+        .as_ref()
+        .and_then(|eval| eval.cancelled)
+        .is_some_and(|cancel| Instant::now() >= cancel.expires)
+}
+
 fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
     let id = frame["id"]
         .as_u64()
@@ -342,13 +351,7 @@ fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
     if state.closed.is_some() {
         return Err(wire::invalid("session closed"));
     }
-    if matches!(definition, "eval_reply" | "cancel_reply")
-        && state
-            .eval
-            .as_ref()
-            .and_then(|eval| eval.cancelled)
-            .is_some_and(|c| Instant::now() >= c.expires)
-    {
+    if matches!(definition, "eval_reply" | "cancel_reply") && grace_ended(&state) {
         return Err(wire::invalid("interrupt grace expired before peer proof"));
     }
     if definition == "capture_reply"

@@ -2,10 +2,11 @@
 //! gateway sees only `dyn vis_store::Store`.
 
 #[cfg_attr(
-    not(any(test, feature = "identity-bootstrap")),
+    not(any(test, all(unix, feature = "identity-bootstrap"))),
     expect(dead_code, reason = "only an activated gateway serves Council files")
 )]
 pub(super) mod artifacts;
+#[cfg(unix)]
 pub(crate) use artifacts::Handle;
 
 #[cfg(all(unix, feature = "identity-bootstrap"))]

@@ -52,17 +52,24 @@ pub fn system_read() -> &'static [&'static str] {
         target_os = "macos",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
-    return macos::seatbelt::SYSTEM;
+    {
+        macos::seatbelt::SYSTEM
+    }
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
-    return linux::SYSTEM;
-    #[allow(
-        unreachable_code,
-        reason = "a platform without a jail list reads nothing extra"
-    )]
-    &[]
+    {
+        linux::SYSTEM
+    }
+    // A platform without a jail list reads nothing extra.
+    #[cfg(not(all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
+    {
+        &[]
+    }
 }
 
 #[cfg(windows)]

@@ -43,9 +43,9 @@ pub(crate) mod tests {
                 std::process::id(),
                 ID.fetch_add(1, Ordering::Relaxed)
             ));
-            let mut builder = fs::DirBuilder::new();
+            let builder = &mut fs::DirBuilder::new();
             #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
             builder.create(&path).unwrap();
             Self(path)
         }
