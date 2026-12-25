@@ -1648,6 +1648,9 @@ export interface ShelfRest {
  */
 export type ProjectWindows = Map<string, { etag: string; page: ProjectPage }>;
 
+/** The saved first page of one project. `limit` is the number of rows that `key` asked for. */
+type SavedProjectHead = { key: string; limit: number; etag: string; page: ProjectPage };
+
 /**
  * How much of a machine's list this device holds: its newest window, and nothing
  * below it.
@@ -5300,7 +5303,7 @@ export class GatewayClient {
       // The saved head is the project's ACTIVE first page: a reveal is a look at another
       // list, and a cold start must not paint the archive in its place.
       if (persistHead && !after && archived === 'exclude' && limit <= MAX_PROJECT_HEAD_ROWS) {
-        writeSnapshot(this.snapshotKey('project-head', root), { key, ...window });
+        writeSnapshot(this.snapshotKey('project-head', root), { key, limit, ...window } satisfies SavedProjectHead);
         if (root === ALL_SPACES && window.page.spacePage && !bands)
           this.saveOpeningWall(this.spaceWallKey(archived), window.page.spacePage);
       }
@@ -5345,6 +5348,9 @@ export class GatewayClient {
    * instant a page is turned is what makes the turn cost no wait, and the
    * conditional read that follows either confirms it with a 304 — the same rows, the
    * same objects, no repaint — or replaces it with what actually changed.
+   *
+   * A longer saved head gives its first `limit` rows. That page is only for the first
+   * paint: it has no `nextCursor`, and `total` tells if more rows follow.
    */
   heldProjectPage(
     root: string,
@@ -5372,10 +5378,17 @@ export class GatewayClient {
     const pin = pins.get(key);
     if (pin) return pin;
     if (after) return null;
-    const saved = readSnapshot<{ key: string; etag: string; page: ProjectPage }>(
-      this.snapshotKey('project-head', root),
-    );
-    return saved?.key === key ? saved : null;
+    const saved = readSnapshot<SavedProjectHead>(this.snapshotKey('project-head', root));
+    if (!saved || saved.key === key) return saved;
+    // The list was longer when it was saved: its first rows still answer a shorter question.
+    // The validator belongs to the longer answer, and so does the cursor of its last row.
+    const isLonger = saved.limit > limit &&
+      saved.key === this.projectWindowKey(root, saved.limit, after, archived, bands, shelfLimit);
+    if (!isLonger) return null;
+    const { page } = saved;
+    return page.rows.length <= limit
+      ? { etag: '', page }
+      : { etag: '', page: { ...page, rows: page.rows.slice(0, limit), nextCursor: '' } };
   }
 
   /** A local mutation must not reappear from a project's saved head after restart. */

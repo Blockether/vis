@@ -542,9 +542,61 @@ describe('GatewayClient project-page snapshots', () => {
     vi.resetModules();
     const cold = new (await import('./gateway')).GatewayClient(conn);
     expect(cold.heldProjectPage(root, 20, '', new Map())).toEqual(resized);
-    expect(cold.heldProjectPage(root, 15, '', new Map())).toBeNull();
     expect(cold.heldProjectPage(root, 150, '', new Map())).toBeNull();
     expect(cold.heldProjectPage(root, 20, 'deeper', new Map())).toBeNull();
+  });
+
+  // The list grows by one screen of rows when the reader scrolls, and its saved head grows
+  // with it. The next start asks for one screen: it found no head of that size, so no row
+  // showed until the gateway answered.
+  it('opens the first rows of a longer saved head, and asks the gateway for a whole answer', async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => ({ id: `s${index}`, title: `Row ${index}` }));
+    const answer = (count: number) => new Response(
+      JSON.stringify({ sessions: rows.slice(0, count), total: 80, next_cursor: `after-${count}`, awaiting: [rows[20]] }),
+      { headers: { ETag: `"${count}"` } },
+    );
+    const fetches = vi.fn(async (url: string, _init?: RequestInit) =>
+      answer(Number(new URL(url).searchParams.get('limit'))));
+    vi.stubGlobal('fetch', fetches);
+    const gateway = await import('./gateway');
+    const root = '/Users/dev/alpha';
+    const read = (client: InstanceType<typeof gateway.GatewayClient>, limit: number, pins = new Map()) =>
+      client.listProjectPage(root, limit, '', pins, undefined, true, 'exclude', undefined, false, 0);
+    const client = new gateway.GatewayClient(conn);
+    await read(client, 15);
+    const grown = await read(client, 30);
+    gateway.persistGatewayCaches();
+
+    vi.resetModules();
+    const cold = new (await import('./gateway')).GatewayClient(conn);
+    const held = (limit: number) =>
+      cold.heldProjectPage(root, limit, '', new Map(), 'exclude', undefined, 0);
+    expect(held(30)).toEqual(grown);
+    // The total still says that more rows follow. The cursor of row 30 is not the one of row 15.
+    expect(held(15)).toEqual({ ...grown, rows: grown.rows.slice(0, 15), nextCursor: '' });
+    expect(held(31)).toBeNull();
+
+    // Each other question keeps its own answer: a cut head never crosses into it.
+    const other = new (await import('./gateway')).GatewayClient({ url: 'http://second.example.com' });
+    expect(other.heldProjectPage(root, 15, '', new Map(), 'exclude', undefined, 0)).toBeNull();
+    expect(cold.heldProjectPage('/Users/dev/beta', 15, '', new Map(), 'exclude', undefined, 0)).toBeNull();
+    expect(cold.heldProjectPage(root, 15, 'after-15', new Map(), 'exclude', undefined, 0)).toBeNull();
+    expect(cold.heldProjectPage(root, 15, '', new Map(), 'only', undefined, 0)).toBeNull();
+    expect(cold.heldProjectPage(root, 15, '', new Map(), 'exclude', { limit: 10, offset: 0 }, 0)).toBeNull();
+    expect(cold.heldProjectPage(root, 15, '', new Map(), 'exclude', undefined, 60)).toBeNull();
+    const drafts = await import('./draft-messages');
+    const draft = drafts.draftMessageKey(cold.base, 's3');
+    drafts.writeDraftMessage(draft, { text: 'Unsent work' });
+    expect(held(15)).toBeNull();
+    drafts.clearDraftMessage(draft);
+
+    // The validator belongs to 30 rows, so the read of 15 sends none and gets its own.
+    const shown = held(15)!;
+    fetches.mockClear();
+    const fresh = await read(cold, 15);
+    expect(new Headers(fetches.mock.calls[0][1]?.headers).get('If-None-Match')).toBeNull();
+    expect(fresh).toMatchObject({ total: 80, nextCursor: 'after-15' });
+    expect(fresh.rows[14]).toBe(shown.rows[14]);
   });
 
   it('reads an archive as its own list, and never as the project head', async () => {
