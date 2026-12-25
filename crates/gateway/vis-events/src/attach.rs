@@ -90,10 +90,11 @@ pub fn valid_attach_start_input(input: &Value) -> bool {
             Value::Null | Value::Bool(_) | Value::Number(_) => true,
         }
     }
-    input["idempotency_key"]
-        .as_str()
+    input
+        .get("idempotency_key")
+        .and_then(Value::as_str)
         .is_none_or(|key| !key.is_empty() && fits(key, ATTACH_START_KEY_CHARS))
-        && data(&input["attachments"])
+        && input.get("attachments").is_none_or(data)
 }
 
 const IDENTITY: [&str; 7] = [

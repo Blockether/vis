@@ -344,12 +344,32 @@ fn reply(state: &mut State, id: u64, result: Reply) -> io::Result<()> {
     })
 }
 
+/// The fixed fields of an invoke. `args` is user data and moves out as it is.
+#[derive(Deserialize)]
+pub(super) struct Invoke {
+    pub(super) id: u64,
+    pub(super) eval: u64,
+    pub(super) revision: u64,
+    tool: String,
+    fold_span: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct InvokeCancel {
+    id: u64,
+    eval: u64,
+    call: u64,
+}
+
 pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::Result<()> {
-    let id = frame["id"].as_u64().expect("validated id");
-    let args = frame["args"].take();
-    let eval = frame["eval"].as_u64().expect("validated eval");
-    let revision = frame["revision"].as_u64().expect("validated revision");
-    let tool = frame["tool"].as_str().expect("validated tool").into();
+    let Invoke {
+        id,
+        eval,
+        revision,
+        tool,
+        fold_span: evidence,
+    } = Invoke::deserialize(&frame).map_err(|_| wire::invalid("invalid invoke frame"))?;
+    let args = frame.get_mut("args").map(Value::take).unwrap_or_default();
     let limits = core.state().limits;
     let fits = wire::fits(&args, limits.args_bytes, limits.depth);
     let Value::Object(args) = args else {
@@ -375,7 +395,7 @@ pub(super) fn invoke(core: &Arc<Core>, mut frame: Value, charge: usize) -> io::R
             core.changed.notify_all();
             return Ok(());
         }
-        if let Some(span) = frame.get("fold_span")
+        if let Some(span) = &evidence
             && let Some(live) = &state.eval
         {
             call.fold_span = fold_span(span, &live.source, &call.args);
@@ -456,9 +476,8 @@ fn admission(
 }
 
 pub(super) fn invoke_cancel(core: &Core, frame: &Value) -> io::Result<()> {
-    let id = frame["id"].as_u64().expect("validated id");
-    let eval = frame["eval"].as_u64().expect("validated eval");
-    let call = frame["call"].as_u64().expect("validated call id");
+    let InvokeCancel { id, eval, call } = InvokeCancel::deserialize(frame)
+        .map_err(|_| wire::invalid("invalid invoke cancel frame"))?;
     let mut state = core.state();
     if state.eval.as_ref().is_none_or(|live| live.id != eval) || call >= id {
         return Err(wire::invalid("invalid invoke cancel target"));

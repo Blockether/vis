@@ -346,12 +346,15 @@ pub fn time_reply(value: &mut Value, ms: u64) {
     if let Some(Value::String(summary)) = value.get_mut("text") {
         let mut line = std::mem::take(summary);
         stamp(value, &mut line, ms);
-        value["text"] = Value::String(line);
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("text".into(), Value::String(line));
+        }
     } else if value.get("reloaded").is_some_and(Value::is_array)
         && value.get("not_loaded").is_some_and(Value::is_array)
+        && let Some(fields) = value.as_object_mut()
     {
         // Clojure refresh returns a namespace map without a printable summary.
-        value["duration_ms"] = Value::from(ms);
+        fields.insert("duration_ms".into(), Value::from(ms));
     }
 }
 

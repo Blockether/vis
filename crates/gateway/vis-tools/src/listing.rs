@@ -351,7 +351,7 @@ pub(crate) fn ls(
         .map(|spec| {
             let path = spec
                 .as_str()
-                .or_else(|| spec["path"].as_str())
+                .or_else(|| spec.get("path").and_then(Value::as_str))
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| {
                     Error::tool(

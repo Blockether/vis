@@ -683,7 +683,8 @@ impl Action {
             Self::Toggle(p) => Value::Bool(!truthy(p.read(env.state))),
             Self::Sort(p, key) => {
                 let slot = p.read(env.state);
-                let dir = if slot["by"].as_str() == Some(key) && slot["dir"] == "asc" {
+                let text = |name: &str| slot.get(name).and_then(Value::as_str);
+                let dir = if text("by") == Some(key) && text("dir") == Some("asc") {
                     "desc"
                 } else {
                     "asc"

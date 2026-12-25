@@ -73,14 +73,21 @@ impl Session {
             (state.revision, state.limits)
         };
         let bulk = source.len() > limits.source_inline_bytes;
-        let mut frame = if bulk {
-            json!({"id":id,"op":"eval","revision":revision,"source":{"blob":bulk::seal(source.as_bytes())}})
+        let body = if bulk {
+            json!({"blob":bulk::seal(source.as_bytes())})
         } else {
-            json!({"id":id,"op":"eval","revision":revision,"source":{"text":source}})
+            json!({"text":source})
         };
+        let mut fields = Map::from_iter([
+            ("id".into(), id.into()),
+            ("op".into(), "eval".into()),
+            ("revision".into(), revision.into()),
+            ("source".into(), body),
+        ]);
         if let Some(name) = name {
-            frame["name"] = name.into();
+            fields.insert("name".into(), name.into());
         }
+        let frame = Value::Object(fields);
         wire::validate("eval", &frame)?;
         let bytes = wire::encode(&frame, limits)?;
         {
@@ -152,7 +159,7 @@ impl Session {
         }
         drop(state);
         let truncated =
-            eval.truncated || result.as_ref().ok().is_some_and(|v| v["truncated"] == true);
+            eval.truncated || result.as_ref().is_ok_and(|v| EvalFlags::read(v).truncated);
         let mut result = result;
         if !reusable {
             core.fail("eval did not prove reusable state");
@@ -196,7 +203,9 @@ fn completed(state: &mut State, id: u64) -> Option<(Result<Value>, bool, bool)> 
         return None;
     }
     let body = state.pending.get_mut(&id)?.result.take()?;
-    let reusable = body.as_ref().is_ok_and(|value| value["reusable"] == true);
+    let reusable = body
+        .as_ref()
+        .is_ok_and(|value| EvalFlags::read(value).reusable);
     let result = if eval.cancelled.is_some() {
         Err(cancel_error())
     } else {

@@ -1,5 +1,6 @@
 //! The Windows exports of the pinned visjail.h, ABI 1 or 2.
 
+use serde::Deserialize;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     io,
@@ -67,6 +68,15 @@ pub(super) fn random_name() -> io::Result<u64> {
         ));
     }
     Ok(u64::from_ne_bytes(bytes))
+}
+
+/// What the pinned library reports. Other fields are not read here.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Capabilities {
+    platform: serde_json::Value,
+    profile: serde_json::Value,
+    policy_fields: serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -223,9 +233,9 @@ impl Symbols {
         }
         // SAFETY: the pinned library owns this non-null string until unload.
         let data = unsafe { CStr::from_ptr(data) }.to_bytes();
-        let caps: serde_json::Value = serde_json::from_slice(data).map_err(io::Error::other)?;
-        let fields = caps["policy_fields"].as_array();
-        if caps["platform"] != "windows" || caps["profile"] != "copy-in" {
+        let caps: Capabilities = serde_json::from_slice(data).map_err(io::Error::other)?;
+        let fields = caps.policy_fields.as_array();
+        if caps.platform != "windows" || caps.profile != "copy-in" {
             return Err(io::Error::other(
                 "Invalid visjail capabilities for windows / copy-in",
             ));

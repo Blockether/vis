@@ -164,7 +164,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
     reason = "each reference comes from the embedded schemas"
 )]
 fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) {
-    if let Some(reference) = s["$ref"].as_str() {
+    if let Some(reference) = s.get("$ref").and_then(Value::as_str) {
         let (file, pointer) = reference.split_once('#').expect("Vis contract reference");
         let doc = if file.is_empty() {
             doc
@@ -184,12 +184,14 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
         return;
     }
     if s.get("const").is_some_and(|c| c != v)
-        || s["enum"].as_array().is_some_and(|a| !a.contains(v))
+        || s.get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.contains(v))
     {
         error(out, path, "Value not in the accepted vocabulary");
     }
     for (name, count) in [("anyOf", 1..=usize::MAX), ("oneOf", 1..=1)] {
-        if let Some(choices) = s[name].as_array() {
+        if let Some(choices) = s.get(name).and_then(Value::as_array) {
             let mut candidates = Vec::new();
             let mut passed = 0;
             for choice in choices {
@@ -220,7 +222,7 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
             }
         }
     }
-    if let Some(rules) = s["allOf"].as_array() {
+    if let Some(rules) = s.get("allOf").and_then(Value::as_array) {
         for rule in rules {
             check(doc, rule, v, path, out);
         }
@@ -237,7 +239,7 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
     }
     if let Some(map) = v.as_object() {
         range(s, path, out, "Properties", map.len() as f64);
-        if let Some(required) = s["required"].as_array() {
+        if let Some(required) = s.get("required").and_then(Value::as_array) {
             for key in required.iter().filter_map(Value::as_str) {
                 if !map.contains_key(key) {
                     error(out, &format!("{path}.{key}"), "Required field");
@@ -250,11 +252,11 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
                 check(doc, rule, &Value::String(key.clone()), &field, out);
             }
             let mut known = false;
-            if let Some(rule) = s["properties"].get(key) {
+            if let Some(rule) = s.get("properties").and_then(|p| p.get(key)) {
                 known = true;
                 check(doc, rule, value, &field, out);
             }
-            if let Some(rules) = s["patternProperties"].as_object() {
+            if let Some(rules) = s.get("patternProperties").and_then(Value::as_object) {
                 for (re, rule) in rules {
                     if super::patterns::matches(re, key) {
                         known = true;
@@ -263,10 +265,11 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
                 }
             }
             if !known {
-                let rule = &s["additionalProperties"];
-                if rule == false {
-                    let nearest = s["properties"]
-                        .as_object()
+                let rule = s.get("additionalProperties");
+                if rule.and_then(Value::as_bool) == Some(false) {
+                    let nearest = s
+                        .get("properties")
+                        .and_then(Value::as_object)
                         .into_iter()
                         .flatten()
                         .map(|(k, _)| (edit_distance(k, key), k))
@@ -280,7 +283,7 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
                             |(_, k)| format!("Unknown field. Did you mean {k}?"),
                         ),
                     );
-                } else if rule.is_object() {
+                } else if let Some(rule) = rule.filter(|rule| rule.is_object()) {
                     check(doc, rule, value, &field, out);
                 }
             }
@@ -292,7 +295,7 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
             if let Some(rule) = s.get("items") {
                 check(doc, rule, item, &format!("{path}[{i}]"), out);
             }
-            if s["uniqueItems"] == true
+            if s.get("uniqueItems").and_then(Value::as_bool) == Some(true)
                 && items.get(..i).is_some_and(|before| before.contains(item))
             {
                 error(out, path, "Items must be distinct");
@@ -302,8 +305,9 @@ fn check(doc: &Value, s: &Value, v: &Value, path: &str, out: &mut Vec<Problem>) 
     }
     if let Some(text) = v.as_str() {
         range(s, path, out, "Length", text.chars().count() as f64);
-        if let Some(re) = s["pattern"]
-            .as_str()
+        if let Some(re) = s
+            .get("pattern")
+            .and_then(Value::as_str)
             .filter(|re| !super::patterns::matches(re, text))
         {
             error(out, path, format!("Expected pattern {re}"));
@@ -320,10 +324,10 @@ fn range(s: &Value, path: &str, out: &mut Vec<Problem>, suffix: &str, n: f64) {
     } else {
         (format!("min{suffix}"), format!("max{suffix}"))
     };
-    if let Some(min) = s[a].as_f64().filter(|min| n < *min) {
+    if let Some(min) = s.get(&a).and_then(Value::as_f64).filter(|min| n < *min) {
         error(out, path, format!("Minimum is {min}"));
     }
-    if let Some(max) = s[b].as_f64().filter(|max| n > *max) {
+    if let Some(max) = s.get(&b).and_then(Value::as_f64).filter(|max| n > *max) {
         error(out, path, format!("Maximum is {max}"));
     }
 }

@@ -184,10 +184,14 @@ impl Extension {
             .into_iter()
             .flatten()
         {
-            let namespace = group["namespace"]
-                .as_str()
+            let namespace = group
+                .get("namespace")
+                .and_then(Value::as_str)
                 .ok_or_else(|| Error::Declaration("Expected a tool namespace.".into()))?;
-            declared.extend(declaration_rows(&group["methods"], Some(namespace)));
+            declared.extend(declaration_rows(
+                group.get("methods").unwrap_or(&Value::Null),
+                Some(namespace),
+            ));
         }
         declared.sort_unstable();
         if !self.tools.keys().eq(&declared) {
@@ -220,10 +224,12 @@ fn declaration_rows<'a>(
     rows: &'a Value,
     namespace: Option<&'a str>,
 ) -> impl Iterator<Item = String> + 'a {
-    rows.as_array()
-        .into_iter()
-        .flatten()
-        .map(move |row| target(namespace, row["id"].as_str().unwrap_or_default()))
+    rows.as_array().into_iter().flatten().map(move |row| {
+        target(
+            namespace,
+            row.get("id").and_then(Value::as_str).unwrap_or_default(),
+        )
+    })
 }
 
 fn target(namespace: Option<&str>, id: &str) -> String {

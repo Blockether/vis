@@ -368,7 +368,12 @@ impl FoldAudit {
                 cache_read_tokens: tokens.map(|u| u.cache_read),
             });
         }
-        fields["fold_events"] = json!(events);
+        if fields.is_null() {
+            *fields = json!({});
+        }
+        if let Some(fields) = fields.as_object_mut() {
+            fields.insert("fold_events".into(), json!(events));
+        }
     }
 }
 
@@ -391,6 +396,27 @@ mod tests {
                 turns: [1].into(),
             }],
         )
+    }
+
+    #[test]
+    fn a_reply_that_is_not_an_object_takes_no_fold_events() {
+        let audit = FoldAudit::default();
+        let mut receipt = "No change".to_string();
+        audit.manual(&snapshot("first"), &FoldSnapshot::default(), &mut receipt);
+        let mut fields = json!("text");
+        audit.settle(&mut fields, None, 0, None);
+        assert_eq!(fields, json!("text"));
+    }
+
+    #[test]
+    fn a_reply_with_no_fields_takes_fold_events() {
+        let audit = FoldAudit::default();
+        let mut receipt = "No change".to_string();
+        audit.manual(&snapshot("first"), &FoldSnapshot::default(), &mut receipt);
+        let mut fields = Value::Null;
+        audit.settle(&mut fields, None, 0, None);
+        let outcome = fields.pointer("/fold_events/0/outcome");
+        assert_eq!(outcome, Some(&json!("unchanged")));
     }
 
     #[test]

@@ -1,5 +1,48 @@
 use super::*;
 
+/// The id of a request that the peer sends.
+#[derive(Deserialize)]
+struct PeerRequest {
+    id: u64,
+}
+
+#[derive(Deserialize)]
+struct OutputFrame {
+    eval: u64,
+    seq: u64,
+    stream: String,
+    text: String,
+}
+
+/// The text fields of an eval answer that have bounds.
+#[derive(Deserialize)]
+struct Answer<'a> {
+    #[serde(borrow)]
+    display: Option<&'a str>,
+    repair: Option<Repair>,
+}
+
+#[derive(Deserialize)]
+struct Repair {
+    start: u64,
+    end: u64,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Span {
+    start: u64,
+    end: u64,
+}
+
+/// What a hello answer selects.
+#[derive(Deserialize)]
+struct Hello {
+    limits: Limits,
+    codec: Codec,
+    features: Vec<String>,
+}
+
 pub(super) fn start(core: &Arc<Core>, pipes: ControlPipes) -> io::Result<()> {
     let retire = Arc::clone(core);
     thread::Builder::new()
@@ -146,7 +189,7 @@ fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
         } else {
             if incoming
                 .as_ref()
-                .is_some_and(|stream| stream.frame["eval"] == frame["id"])
+                .is_some_and(|stream| frame.get("id").and_then(Value::as_u64) == Some(stream.eval))
                 && frame.get("op").is_none()
             {
                 return Err(wire::invalid("eval settled with unfinished invoke stream"));
@@ -157,6 +200,8 @@ fn read_all(core: &Arc<Core>, mut input: impl io::BufRead) -> io::Result<()> {
 }
 
 struct InvokeStream {
+    id: u64,
+    eval: u64,
     frame: Value,
     seal: Seal,
     bytes: Vec<u8>,
@@ -174,14 +219,17 @@ fn open_invoke(
     if incoming.is_some() {
         return Err(wire::invalid("overlapping invoke streams"));
     }
-    let id = note_request(core, &frame)?;
+    let calls::Invoke {
+        id, eval, revision, ..
+    } = calls::Invoke::deserialize(&frame).map_err(|_| wire::invalid("invalid invoke frame"))?;
+    note_request(core, &frame)?;
     {
         let state = core.state();
         if state.capture.is_some()
             || !state
                 .eval
                 .as_ref()
-                .is_some_and(|eval| frame["eval"] == eval.id && frame["revision"] == eval.revision)
+                .is_some_and(|live| live.id == eval && live.revision == revision)
         {
             return Err(wire::invalid("invoke stream outside its eval"));
         }
@@ -198,6 +246,8 @@ fn open_invoke(
         return Err(wire::invalid("invoke stream bound exceeded"));
     }
     *incoming = Some(InvokeStream {
+        id,
+        eval,
         frame,
         seal,
         bytes: Vec::with_capacity(size),
@@ -215,7 +265,7 @@ fn invoke_chunk(
 ) -> io::Result<()> {
     let stream = incoming.as_mut().expect("active invoke stream");
     let received = u64::try_from(stream.bytes.len() + chunk.len()).map_err(io::Error::other)?;
-    if stream.frame["id"] != id || received > stream.seal.bytes {
+    if stream.id != id || received > stream.seal.bytes {
         return Err(wire::invalid("unknown invoke stream or size overflow"));
     }
     if !chunk.is_empty() {
@@ -227,6 +277,7 @@ fn invoke_chunk(
         bytes,
         seal,
         charge,
+        ..
     } = incoming.take().expect("active invoke stream");
     if bulk::seal(&bytes) != seal {
         return Err(wire::invalid("invoke stream seal mismatch"));
@@ -235,18 +286,22 @@ fn invoke_chunk(
         .inbound_work_bytes
         .saturating_sub(bytes.capacity() + charge);
     let (args, args_charge) = wire::decode(&bytes, limits.depth, budget)?;
-    frame["args"] = args;
+    frame
+        .as_object_mut()
+        .ok_or_else(|| wire::invalid("invalid invoke frame"))?
+        .insert("args".into(), args);
     calls::invoke(core, frame, charge + args_charge)
 }
 
-fn note_request(core: &Core, frame: &Value) -> io::Result<u64> {
-    let id = frame["id"].as_u64().expect("validated peer id");
+fn note_request(core: &Core, frame: &Value) -> io::Result<()> {
+    let PeerRequest { id } =
+        PeerRequest::deserialize(frame).map_err(|_| wire::invalid("invalid peer request id"))?;
     let mut state = core.state();
     if id <= state.peer_id {
         return Err(wire::invalid("peer request id not increasing"));
     }
     state.peer_id = id;
-    Ok(id)
+    Ok(())
 }
 
 fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
@@ -254,7 +309,7 @@ fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
         wire::validate("output", &frame)?;
         return output(core, frame);
     }
-    if let Some(op) = frame["op"].as_str() {
+    if let Some(op) = frame.get("op").and_then(Value::as_str) {
         match op {
             "invoke" | "invoke_cancel" => wire::validate(op, &frame)?,
             _ => return Err(wire::invalid("unexpected peer request")),
@@ -269,16 +324,17 @@ fn dispatch(core: &Arc<Core>, frame: Value, charge: usize) -> io::Result<()> {
     reply(core, frame)
 }
 
-fn output(core: &Core, mut frame: Value) -> io::Result<()> {
-    let id = frame["eval"].as_u64().expect("validated eval id");
-    let seq = frame["seq"].as_u64().expect("validated output sequence");
-    let stream = if frame["stream"] == "stdout" {
+fn output(core: &Core, frame: Value) -> io::Result<()> {
+    let OutputFrame {
+        eval: id,
+        seq,
+        stream,
+        text,
+    } = serde_json::from_value(frame).map_err(|_| wire::invalid("invalid output frame"))?;
+    let stream = if stream == "stdout" {
         Stream::Stdout
     } else {
         Stream::Stderr
-    };
-    let Value::String(text) = frame["text"].take() else {
-        return Err(wire::invalid("invalid output text"));
     };
     let mut state = core.state();
     let limits = state.limits;
@@ -318,8 +374,9 @@ fn grace_ended(state: &State) -> bool {
 }
 
 fn reply(core: &Core, mut frame: Value) -> io::Result<()> {
-    let id = frame["id"]
-        .as_u64()
+    let id = frame
+        .get("id")
+        .and_then(Value::as_u64)
         .ok_or_else(|| wire::invalid("missing reply id"))?;
     let (definition, limits, source) = {
         let state = core.state();
@@ -383,11 +440,12 @@ fn decode_reply(
 ) -> io::Result<Reply> {
     let body = if frame.get("error").is_some() {
         wire::validate("error_reply", frame)?;
-        metadata(&frame["error"], limits)?;
-        Err(serde_json::from_value(frame["error"].take())?)
+        let error = frame.get_mut("error").map(Value::take).unwrap_or_default();
+        metadata(&error, limits)?;
+        Err(serde_json::from_value(error)?)
     } else {
         wire::validate(definition, frame)?;
-        let value = frame["value"].take();
+        let value = frame.get_mut("value").map(Value::take).unwrap_or_default();
         if let Some(source) = source {
             eval_bounds(&value, source, limits)?;
         } else if definition != "hello_reply" {
@@ -416,11 +474,13 @@ fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
         return Err(wire::invalid("eval settled with pending calls"));
     }
     if let Ok(value) = body
-        && value["last_seq"].as_u64() != Some(eval.last_seq)
+        && EvalFlags::read(value).last_seq != Some(eval.last_seq)
     {
         return Err(wire::invalid("eval terminal output fence mismatch"));
     }
-    eval.truncated |= body.as_ref().is_ok_and(|value| value["truncated"] == true);
+    eval.truncated |= body
+        .as_ref()
+        .is_ok_and(|value| EvalFlags::read(value).truncated);
     if eval.cancelled.is_none()
         && eval
             .clock
@@ -437,8 +497,9 @@ fn terminal(state: &mut State, id: u64, body: &Reply) -> io::Result<()> {
 }
 
 fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
-    if value["display"]
-        .as_str()
+    let answer = Answer::deserialize(value).map_err(|_| wire::invalid("invalid eval answer"))?;
+    if answer
+        .display
         .is_some_and(|s| s.len() > limits.display_bytes)
     {
         return Err(wire::invalid("eval display exceeds limit"));
@@ -452,9 +513,14 @@ fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
         return Err(wire::invalid("eval result exceeds limit"));
     }
     let repaired;
-    let actual = if let Some(repair) = value.get("repair") {
-        let (start, end) = span(repair, source)?;
-        let text = repair["text"].as_str().expect("validated repair text");
+    let actual = if let Some(Repair { start, end, text }) = &answer.repair {
+        let (start, end) = span(
+            &Span {
+                start: *start,
+                end: *end,
+            },
+            source,
+        )?;
         if source.len() - (end - start) + text.len() > limits.source_bytes {
             return Err(wire::invalid("repaired source exceeds limit"));
         }
@@ -464,22 +530,22 @@ fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
         let suffix = source
             .get(end..)
             .ok_or_else(|| wire::invalid("invalid repair end"))?;
-        repaired = [prefix, text, suffix].concat();
+        repaired = [prefix, text.as_str(), suffix].concat();
         repaired.as_str()
     } else {
         source
     };
-    if let Some(location) = value["fault"].get("span") {
-        span(location, actual)?;
+    if let Some(location) = value.get("fault").and_then(|fault| fault.get("span")) {
+        let location =
+            Span::deserialize(location).map_err(|_| wire::invalid("invalid fault span"))?;
+        span(&location, actual)?;
     }
     Ok(())
 }
 
-fn span(location: &Value, source: &str) -> io::Result<(usize, usize)> {
-    let start = usize::try_from(location["start"].as_u64().expect("validated start"))
-        .map_err(io::Error::other)?;
-    let end = usize::try_from(location["end"].as_u64().expect("validated end"))
-        .map_err(io::Error::other)?;
+fn span(location: &Span, source: &str) -> io::Result<(usize, usize)> {
+    let start = usize::try_from(location.start).map_err(io::Error::other)?;
+    let end = usize::try_from(location.end).map_err(io::Error::other)?;
     if start <= end && source.is_char_boundary(start) && source.is_char_boundary(end) {
         Ok((start, end))
     } else {
@@ -488,20 +554,18 @@ fn span(location: &Value, source: &str) -> io::Result<(usize, usize)> {
 }
 
 fn negotiate(offer: &Offer, value: &Value) -> io::Result<Limits> {
-    let limits: Limits = serde_json::from_value(value["limits"].clone())?;
-    let codec: Codec = serde_json::from_value(value["codec"].clone())?;
-    let features = value["features"]
-        .as_array()
-        .expect("validated feature list");
-    let offered = features.iter().all(|feature| {
-        feature
-            .as_str()
-            .is_some_and(|s| offer.features.iter().any(|f| f == s))
-    });
+    let Hello {
+        limits,
+        codec,
+        features,
+    } = Hello::deserialize(value)?;
+    let offered = features
+        .iter()
+        .all(|feature| offer.features.contains(feature));
     let required = offer
         .required_features
         .iter()
-        .all(|feature| features.iter().any(|v| v == feature));
+        .all(|feature| features.contains(feature));
     if codec != offer.codec || !limits.within(offer.limits) || !offered || !required {
         return Err(wire::invalid(
             "session hello disagrees with reviewed requirements",

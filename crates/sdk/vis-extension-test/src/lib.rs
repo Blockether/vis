@@ -47,7 +47,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Host<R, W> {
         self.writer.write(&frame).await?;
         if let Frame::Control(value) = &frame
             && value.get("op").is_some()
-            && let Some(id) = value["id"].as_u64()
+            && let Some(id) = value.get("id").and_then(Value::as_u64)
         {
             self.next_id = self.next_id.max(id.saturating_add(1));
         }
@@ -111,8 +111,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Host<R, W> {
     }
 
     pub async fn answer(&mut self, call: &Value, value: Value) -> io::Result<()> {
-        self.send(Frame::Control(json!({"id": call["id"], "value": value})))
-            .await
+        self.send(Frame::Control(
+            json!({"id": call.get("id"), "value": value}),
+        ))
+        .await
     }
 
     /// Reply to `host-exec` without starting a real host process.
@@ -121,7 +123,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Host<R, W> {
         call: &Value,
         output: &vis_extension::ExecOutput,
     ) -> io::Result<()> {
-        if call["op"] != "host_call" || call["service"] != "host-exec" {
+        let text = |name: &str| call.get(name).and_then(Value::as_str);
+        if text("op") != Some("host_call") || text("service") != Some("host-exec") {
             return Err(io::Error::other("Expected a host-exec request."));
         }
         self.answer(call, serde_json::to_value(output)?).await

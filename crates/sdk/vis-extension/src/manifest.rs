@@ -93,13 +93,14 @@ fn parameter(name: &str, field: &Value, required: Option<&Value>) -> Result<Valu
 }
 
 fn json_types<'a>(field: &'a Value, types: &mut std::collections::BTreeSet<&'a str>) {
-    if let Some(kind) = field["type"].as_str() {
+    if let Some(kind) = field.get("type").and_then(Value::as_str) {
         types.insert(kind);
-    } else if let Some(kinds) = field["type"].as_array() {
+    } else if let Some(kinds) = field.get("type").and_then(Value::as_array) {
         types.extend(kinds.iter().filter_map(Value::as_str));
-    } else if let Some(choices) = field["anyOf"]
-        .as_array()
-        .or_else(|| field["oneOf"].as_array())
+    } else if let Some(choices) = field
+        .get("anyOf")
+        .and_then(Value::as_array)
+        .or_else(|| field.get("oneOf").and_then(Value::as_array))
     {
         for choice in choices {
             json_types(choice, types);

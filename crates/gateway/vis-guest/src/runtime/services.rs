@@ -1,6 +1,7 @@
 //! Declarations of the services of a session runtime.
 
 use super::{Object, ToolBinding};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const SESSION_ASK_FORM: &str = "session.ask_form";
@@ -155,8 +156,16 @@ pub fn file_bindings() -> Vec<ToolBinding> {
         .collect()
 }
 
+/// The required fields of an activity card.
+#[derive(Deserialize)]
+struct ActivityText<'a> {
+    headline: &'a str,
+    summary: &'a str,
+    content: Value,
+}
+
 pub fn activity_presentation(value: &Value) -> bool {
-    let text = |value: &Value| value.as_str().is_some_and(|s| s.len() <= 16_384);
+    let text = |text: &str| text.len() <= 16_384;
     value.as_object().is_some_and(|row| {
         row.keys().all(|key| {
             [
@@ -173,9 +182,8 @@ pub fn activity_presentation(value: &Value) -> bool {
             ]
             .contains(&key.as_str())
         })
-    }) && text(&value["headline"])
-        && text(&value["summary"])
-        && value["content"].is_array()
+    }) && ActivityText::deserialize(value)
+        .is_ok_and(|card| text(card.headline) && text(card.summary) && card.content.is_array())
 }
 
 pub const ACTIVITY_PUBLISH: &str = "activity-publish";

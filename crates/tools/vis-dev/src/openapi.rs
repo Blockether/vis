@@ -134,7 +134,7 @@ pub enum Security {
 
 /// The routes of the gateway schema.
 pub fn routes(schema: &Value) -> Vec<Route> {
-    Vec::deserialize(&schema["x-vis-routes"]).expect("x-vis-routes")
+    Vec::deserialize(schema.get("x-vis-routes").unwrap_or(&Value::Null)).expect("x-vis-routes")
 }
 
 /// The wire protocol numbers of the `handshake` shape.
@@ -206,12 +206,17 @@ fn content(transport: ResponseKind) -> Value {
 }
 
 fn apply_schema(content: &mut Value, schema: Option<&String>) {
-    if let Some((media, schema)) = content.get_mut("application/json").zip(schema) {
-        media["schema"] = if schema.contains(".json") {
+    if let Some((media, schema)) = content
+        .get_mut("application/json")
+        .and_then(Value::as_object_mut)
+        .zip(schema)
+    {
+        let target = if schema.contains(".json") {
             reference(schema)
         } else {
             reference(&format!("#/$defs/{schema}"))
         };
+        media.insert("schema".into(), target);
     }
 }
 
@@ -389,7 +394,8 @@ fn rewrite_refs(value: &mut Value, source: &str, pending: &mut BTreeSet<String>)
 
 pub fn generate(root: &Path, schema: &Value) -> String {
     let known: BTreeMap<String, String> =
-        BTreeMap::deserialize(&schema["x-vis-path-parameters"]).expect("x-vis-path-parameters");
+        BTreeMap::deserialize(schema.get("x-vis-path-parameters").unwrap_or(&Value::Null))
+            .expect("x-vis-path-parameters");
     let mut paths = Map::new();
     for route in routes(schema) {
         let mut params = Vec::new();
@@ -416,7 +422,7 @@ pub fn generate(root: &Path, schema: &Value) -> String {
     let mut paths = Value::Object(paths);
     let mut pending = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    let mut schemas = schema["$defs"].clone();
+    let mut schemas = schema.get("$defs").cloned().unwrap_or_default();
     rewrite_refs(&mut paths, "gateway", &mut pending);
     rewrite_refs(&mut schemas, "gateway", &mut pending);
     while let Some(target) = pending.pop_first() {
@@ -439,7 +445,7 @@ pub fn generate(root: &Path, schema: &Value) -> String {
             "The response media type tells you how to read the body. The `x-vis-audience` of an operation tells who calls it: `public` needs no token, `sdk` is the client API and `administration` is local lifecycle and metrics."),
         "license": {"name": "MIT"}},
         "servers": [{"url": "/", "description": "The gateway that served this document."}],
-        "security": [{"bearer": []}, {"gateway_secret": []}], "tags": schema["x-vis-route-sections"],
+        "security": [{"bearer": []}, {"gateway_secret": []}], "tags": schema.get("x-vis-route-sections"),
         "x-vis-protocol": {"version": protocol.version, "minimum_client": protocol.min_client, "minimum_gateway": protocol.min_gateway},
         "components": components(&schemas), "paths": paths,
     });

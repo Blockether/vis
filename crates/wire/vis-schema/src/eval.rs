@@ -156,16 +156,16 @@ impl<'a> Eval<'a, '_> {
             return Err(self.problem("", "a JSON Schema must be an object or a boolean"));
         }
         let scope = self.scope.len();
-        if !entered && schema["$id"].is_string() {
+        if !entered && schema.get("$id").is_some_and(Value::is_string) {
             let base = refs::base_of(self.base(), schema);
             self.scope.push(base);
         }
-        if let Some(meta) = schema["$schema"].as_str() {
+        if let Some(meta) = schema.get("$schema").and_then(Value::as_str) {
             let meta = uri::fragment(meta).0;
             let vocab = self
                 .index
                 .lookup(meta)
-                .and_then(|e| e.schema["$vocabulary"].as_object());
+                .and_then(|e| e.schema.get("$vocabulary")?.as_object());
             policy = Policy {
                 format: self.assertion
                     || vocab.is_some_and(|v| {
@@ -233,13 +233,13 @@ impl<'a> Eval<'a, '_> {
         let mut out = Outcome::default();
         for key in ["$ref", "$dynamicRef"] {
             if (key == "$ref" || policy.draft == 20)
-                && let Some(r) = schema[key].as_str()
+                && let Some(r) = schema.get(key).and_then(Value::as_str)
             {
                 out.merge(self.reference(key, r, input, policy)?);
             }
         }
         for key in ["allOf", "anyOf", "oneOf"] {
-            if let Some(branches) = schema[key].as_array() {
+            if let Some(branches) = schema.get(key).and_then(Value::as_array) {
                 self.branches(&mut out, key, branches, input, policy)?;
             }
         }
@@ -277,7 +277,7 @@ impl<'a> Eval<'a, '_> {
             self.assertions(&mut out, schema, input, policy.draft);
         }
         if policy.format
-            && let Some(f) = schema["format"].as_str()
+            && let Some(f) = schema.get("format").and_then(Value::as_str)
             && let Some(s) = input.as_str()
             && !formats::valid(f, s)
         {
@@ -365,7 +365,7 @@ impl<'a> Eval<'a, '_> {
                 }
             }
         }
-        let props = schema["properties"].as_object();
+        let props = schema.get("properties").and_then(Value::as_object);
         let additional = schema.get("additionalProperties");
         let patterns = members(schema, "patternProperties").collect::<Vec<_>>();
         for (i, (key, value)) in ordered(obj).enumerate() {
@@ -436,13 +436,16 @@ impl<'a> Eval<'a, '_> {
         policy: Policy,
     ) -> Result<(), Problem> {
         let (prefix, items) = if policy.draft < 20 {
-            if let Some(tuple) = schema["items"].as_array() {
+            if let Some(tuple) = schema.get("items").and_then(Value::as_array) {
                 (Some(tuple), schema.get("additionalItems"))
             } else {
                 (None, schema.get("items"))
             }
         } else {
-            (schema["prefixItems"].as_array(), schema.get("items"))
+            (
+                schema.get("prefixItems").and_then(Value::as_array),
+                schema.get("items"),
+            )
         };
         for (i, value) in input.iter().enumerate() {
             if let Some(s) = prefix.and_then(|a| a.get(i)) {
@@ -479,7 +482,7 @@ impl<'a> Eval<'a, '_> {
             }
             let mut min = 1;
             if policy.validation && policy.draft >= 19 {
-                min = bound(&schema["minContains"]).unwrap_or(1);
+                min = schema.get("minContains").and_then(bound).unwrap_or(1);
             }
             if hits < min {
                 self.error(
@@ -494,7 +497,7 @@ impl<'a> Eval<'a, '_> {
             }
             if policy.validation
                 && policy.draft >= 19
-                && let Some(max) = bound(&schema["maxContains"])
+                && let Some(max) = schema.get("maxContains").and_then(bound)
                 && hits > max
             {
                 self.error(
@@ -594,7 +597,7 @@ impl<'a> Eval<'a, '_> {
                 self.error(out, "type", None, format!("expected {want}, got {actual}"));
             }
         }
-        if let Some(a) = schema["enum"].as_array()
+        if let Some(a) = schema.get("enum").and_then(Value::as_array)
             && !a.iter().any(|v| number::equal(v, input))
         {
             self.params = serde_json::json!({"allowedValues": a});
@@ -625,19 +628,21 @@ impl<'a> Eval<'a, '_> {
                 ("minimum", "is less than the minimum"),
                 ("exclusiveMinimum", "is not above the exclusive minimum"),
             ] {
-                let target = if draft == 4 && schema["exclusiveMaximum"] == true && key == "maximum"
-                    || draft == 4 && schema["exclusiveMinimum"] == true && key == "minimum"
+                let flag = |name: &str| schema.get(name).and_then(Value::as_bool) == Some(true);
+                let target = if draft == 4 && flag("exclusiveMaximum") && key == "maximum"
+                    || draft == 4 && flag("exclusiveMinimum") && key == "minimum"
                 {
                     None
-                } else if draft == 4 && schema[key] == true && key.starts_with("exclusive") {
-                    schema[if key.ends_with("Maximum") {
-                        "maximum"
-                    } else {
-                        "minimum"
-                    }]
-                    .as_number()
+                } else if draft == 4 && flag(key) && key.starts_with("exclusive") {
+                    schema
+                        .get(if key.ends_with("Maximum") {
+                            "maximum"
+                        } else {
+                            "minimum"
+                        })
+                        .and_then(Value::as_number)
                 } else {
-                    schema[key].as_number()
+                    schema.get(key).and_then(Value::as_number)
                 };
                 let Some(t) = target else {
                     continue;
@@ -666,7 +671,7 @@ impl<'a> Eval<'a, '_> {
         }
         if let Some(s) = input.as_str() {
             self.length(out, schema, Length::String, s.chars().count());
-            if let Some(p) = schema["pattern"].as_str()
+            if let Some(p) = schema.get("pattern").and_then(Value::as_str)
                 && !self.index.matches(p, s)
             {
                 self.params = serde_json::json!({"pattern": p});
@@ -680,7 +685,7 @@ impl<'a> Eval<'a, '_> {
         }
         if let Some(a) = input.as_array() {
             self.length(out, schema, Length::Array, a.len());
-            if schema["uniqueItems"] == true {
+            if schema.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
                 'outer: for (i, v) in a.iter().enumerate() {
                     if let Some(j) = a[..i].iter().position(|u| number::equal(v, u)) {
                         self.error(
@@ -696,7 +701,7 @@ impl<'a> Eval<'a, '_> {
         }
         if let Some(o) = input.as_object() {
             self.length(out, schema, Length::Object, o.len());
-            if let Some(names) = schema["required"].as_array() {
+            if let Some(names) = schema.get("required").and_then(Value::as_array) {
                 self.required(out, "required", None, names, o);
             }
             if draft >= 19 {
@@ -718,15 +723,16 @@ impl<'a> Eval<'a, '_> {
             Length::Object => ("minProperties", "maxProperties", "object has", "properties"),
         };
         for (key, how, high) in [(max, "maximum", true), (min, "minimum", false)] {
-            if let Some(n) = bound(&schema[key])
+            if let Some(limit) = schema.get(key)
+                && let Some(n) = bound(limit)
                 && if high { count > n } else { count < n }
             {
-                self.params = serde_json::json!({"limit": schema[key], "actual": count});
+                self.params = serde_json::json!({"limit": limit, "actual": count});
                 self.error(
                     out,
                     key,
                     None,
-                    format!("the {noun} {count} {unit}, the {how} is {}", schema[key]),
+                    format!("the {noun} {count} {unit}, the {how} is {limit}"),
                 );
             }
         }
@@ -757,7 +763,10 @@ fn kind(v: &Value) -> &'static str {
 }
 
 fn members<'a>(s: &'a Value, key: &str) -> impl Iterator<Item = (&'a String, &'a Value)> {
-    s[key].as_object().into_iter().flat_map(ordered)
+    s.get(key)
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(ordered)
 }
 
 // The schema reader keeps objects in a hash trie and walks its entries

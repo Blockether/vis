@@ -138,11 +138,16 @@ fn session_frame(event: &Value) -> Result<Vec<u8>, Error> {
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
     };
-    let id = (event["scope"] != "fleet").then(|| cursor(event)).flatten();
+    let id = (event.get("scope").and_then(Value::as_str) != Some("fleet"))
+        .then(|| cursor(event))
+        .flatten();
     let id_scalar = id.and_then(scalar_text);
     let id = id.and_then(Value::as_str).or(id_scalar.as_deref());
     bounded_json(
-        event["type"].as_str().ok_or(Error::InvalidField)?,
+        event
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or(Error::InvalidField)?,
         id,
         event,
     )
@@ -188,7 +193,10 @@ fn repair_marker(event: &Value) -> Value {
             .unwrap_or(Value::from(0)),
     );
     marker.insert("type".into(), Value::from("event.elided"));
-    marker.insert("event_type".into(), event["type"].clone());
+    marker.insert(
+        "event_type".into(),
+        event.get("type").cloned().unwrap_or_default(),
+    );
     marker.insert("reason".into(), Value::from("frame_size"));
     if marker.len() > 8 {
         marker = HASH_ORDER
@@ -202,7 +210,7 @@ fn repair_marker(event: &Value) -> Value {
 /// Encode a canonical session or fleet event. The limit includes the id,
 /// header, escaping, and final empty line, before compression.
 pub fn encode_frame(event: &Value) -> Result<Frame, Error> {
-    let elided = event["type"] == "event.elided";
+    let elided = event.get("type").and_then(Value::as_str) == Some("event.elided");
     match session_frame(event) {
         Ok(bytes) => return Ok(Frame { bytes, elided }),
         Err(Error::FrameTooLarge) => (),

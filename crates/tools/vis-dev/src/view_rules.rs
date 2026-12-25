@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 pub(crate) fn generate(schema: &Value, common: &Value) -> Vec<u8> {
-    let source = &schema["$defs"];
+    let source = schema.get("$defs").unwrap_or(&Value::Null);
     let mut used = Map::new();
     for name in [
         "anchor",
@@ -16,7 +16,10 @@ pub(crate) fn generate(schema: &Value, common: &Value) -> Vec<u8> {
         keep(name, source, &mut used);
     }
     // The fault line templates of the contract, for the node refusal text.
-    let mut messages = common["x-vis-error-messages"].clone();
+    let mut messages = common
+        .get("x-vis-error-messages")
+        .cloned()
+        .unwrap_or_default();
     if let Some(table) = messages.as_object_mut() {
         table.remove("description");
         table.remove("rules");

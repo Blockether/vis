@@ -401,7 +401,7 @@ fn read_only(request: &HostRequest) -> bool {
             .arguments
             .args
             .first()
-            .is_some_and(|args| args["tool"] == "show"),
+            .is_some_and(|args| args.get("tool").and_then(Value::as_str) == Some("show")),
         _ => false,
     }
 }

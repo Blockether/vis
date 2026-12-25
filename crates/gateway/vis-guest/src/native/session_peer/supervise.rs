@@ -74,6 +74,31 @@ type Result<T> = std::result::Result<T, SessionError>;
 type Reply = std::result::Result<Value, PeerError>;
 type Retired = dyn Fn(u64) + Send + Sync;
 
+/// The flags of an eval answer. The answer itself stays JSON for the caller.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EvalFlags {
+    last_seq: Option<u64>,
+    truncated: bool,
+    reusable: bool,
+}
+impl EvalFlags {
+    fn read(value: &Value) -> Self {
+        Self::deserialize(value).unwrap_or_default()
+    }
+}
+
+/// The features a hello answer selects.
+#[derive(Deserialize)]
+struct Selected {
+    features: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Captured {
+    omissions: Vec<Omission>,
+}
+
 /// The host supplies the reviewed interpreter command, environment and jail.
 /// The retirement hook signals phase 2 to restore the prior checkpoint, never
 /// to replay eval. It is called only after confirmed teardown and must return
@@ -398,8 +423,11 @@ impl Core {
         let mut state = self.state();
         state.check_open()?;
         let id = state.next()?;
-        fields["op"] = op.into();
-        fields["id"] = id.into();
+        let map = fields
+            .as_object_mut()
+            .ok_or_else(|| wire::invalid("session request must be an object"))?;
+        map.insert("op".into(), op.into());
+        map.insert("id".into(), id.into());
         let limits = state.limits;
         drop(state);
         let bytes = wire::encode(&fields, limits)?;
@@ -542,9 +570,8 @@ impl Session {
     fn hello(&mut self, offer: &Offer, deadline: Instant) -> Result<()> {
         let id = self.core.enqueue("hello", "hello_reply", json!({"protocol_version":2,"role":"session","limits":offer.limits,"features":offer.features}))?;
         let reply = self.core.wait_reply(id, deadline)?;
-        self.reuse_tools = reply["features"]
-            .as_array()
-            .is_some_and(|features| features.iter().any(|f| f == REUSE_TOOLS));
+        self.reuse_tools = Selected::deserialize(&reply)
+            .is_ok_and(|reply| reply.features.iter().any(|f| f == REUSE_TOOLS));
         Ok(())
     }
 
@@ -661,8 +688,7 @@ impl Session {
             drop(self.core.deadline(state, deadline));
         };
         let reply = self.core.wait_reply(id, deadline)?;
-        let omissions =
-            serde_json::from_value(reply["omissions"].clone()).map_err(io::Error::other)?;
+        let Captured { omissions } = serde_json::from_value(reply).map_err(io::Error::other)?;
         let seal = Seal {
             bytes: total,
             sha256: bulk::hex(&hash.finalize()),

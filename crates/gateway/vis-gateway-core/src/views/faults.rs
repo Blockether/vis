@@ -2,7 +2,10 @@
 //! the contract message table. A line names a path, a rule and schema limits,
 //! never a value that a person wrote.
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
+use vis_contract::foreign;
 
 use super::materialize::{contract, definition_ok};
 
@@ -11,6 +14,39 @@ struct Fault {
     path: String,
     keyword: &'static str,
     values: Map<String, Value>,
+}
+
+/// The message table of the contract, `x-vis-error-messages` in `common.json`.
+#[derive(Deserialize)]
+#[serde(default)]
+struct Messages {
+    most_shown: usize,
+    most_name_chars: usize,
+    line: String,
+    node: String,
+    more: String,
+    blank: String,
+    default: String,
+    keywords: HashMap<String, String>,
+}
+
+impl Default for Messages {
+    fn default() -> Self {
+        Self {
+            most_shown: 5,
+            most_name_chars: 64,
+            line: String::new(),
+            node: String::new(),
+            more: String::new(),
+            blank: String::new(),
+            default: String::new(),
+            keywords: HashMap::new(),
+        }
+    }
+}
+
+fn messages(defs: &Value) -> Messages {
+    defs.get("$messages").map(foreign::view).unwrap_or_default()
 }
 
 /// The sorted, distinct lines of node `node` against the form of its type. The
@@ -30,11 +66,11 @@ pub(super) fn node_lines(node: &Value) -> Vec<String> {
         };
         let mut faults = Vec::new();
         walk(form, node, defs, "", &mut faults);
-        let messages = &defs["$messages"];
+        let messages = messages(defs);
         let mut lines: Vec<String> = faults
             .iter()
             .filter(|fault| !fault.path.starts_with("/children/"))
-            .map(|fault| line(messages, fault))
+            .map(|fault| line(&messages, fault))
             .collect();
         lines.sort();
         lines.dedup();
@@ -45,8 +81,8 @@ pub(super) fn node_lines(node: &Value) -> Vec<String> {
 /// `node <id> <lines>`, with at most the shown number of lines.
 pub(super) fn node_text(id: &str, lines: &[String]) -> String {
     contract(|defs| {
-        let messages = &defs["$messages"];
-        let most = usize::try_from(messages["most_shown"].as_u64().unwrap_or(5)).unwrap_or(5);
+        let messages = messages(defs);
+        let most = messages.most_shown;
         let mut joined = lines
             .iter()
             .take(most)
@@ -56,22 +92,23 @@ pub(super) fn node_text(id: &str, lines: &[String]) -> String {
         let left = lines.len().saturating_sub(most);
         if left > 0 {
             let more = Map::from_iter([("count".into(), Value::from(left))]);
-            joined = format!("{joined}; {}", render(&messages["more"], &more));
+            joined = format!("{joined}; {}", render(&messages.more, &more));
         }
         let mut values = Map::new();
-        values.insert("id".into(), Value::String(clip(messages, id)));
+        values.insert("id".into(), Value::String(clip(&messages, id)));
         values.insert("lines".into(), Value::String(joined));
-        render(&messages["node"], &values)
+        render(&messages.node, &values)
     })
 }
 
-fn line(messages: &Value, fault: &Fault) -> String {
+fn line(messages: &Messages, fault: &Fault) -> String {
     let message = if fault.keyword == "blank" {
-        messages["blank"].as_str().unwrap_or_default().to_owned()
+        messages.blank.clone()
     } else {
-        let template = messages["keywords"]
+        let template = messages
+            .keywords
             .get(fault.keyword)
-            .unwrap_or(&messages["default"]);
+            .unwrap_or(&messages.default);
         let mut values = fault.values.clone();
         if let Some(Value::String(name)) = values.get_mut("property") {
             *name = clip(messages, name);
@@ -93,12 +130,12 @@ fn line(messages: &Value, fault: &Fault) -> String {
     values.insert("path".into(), Value::from(path));
     values.insert("message".into(), Value::from(message));
     values.insert("rule".into(), Value::from(rule));
-    render(&messages["line"], &values)
+    render(&messages.line, &values)
 }
 
-fn render(template: &Value, values: &Map<String, Value>) -> String {
+fn render(template: &str, values: &Map<String, Value>) -> String {
     let mut out = String::new();
-    let mut rest = template.as_str().unwrap_or_default();
+    let mut rest = template;
     while let Some((before, tail)) = rest.split_once('{') {
         out.push_str(before);
         match tail.split_once('}') {
@@ -135,9 +172,8 @@ fn text(value: &Value) -> String {
     }
 }
 
-fn clip(messages: &Value, name: &str) -> String {
-    let most = usize::try_from(messages["most_name_chars"].as_u64().unwrap_or(64)).unwrap_or(64);
-    name.chars().take(most).collect()
+fn clip(messages: &Messages, name: &str) -> String {
+    name.chars().take(messages.most_name_chars).collect()
 }
 
 /// The JSON Schema type of `value`.
@@ -190,11 +226,12 @@ fn walk(rule: &Value, value: &Value, defs: &Value, path: &str, out: &mut Vec<Fau
     if reference(rule, value, defs, path, out) {
         return;
     }
-    if let Some(forms) = rule["oneOf"].as_array() {
+    if let Some(forms) = rule.get("oneOf").and_then(Value::as_array) {
         one_of(forms, value, defs, path, out);
     }
-    if rule["anyOf"]
-        .as_array()
+    if rule
+        .get("anyOf")
+        .and_then(Value::as_array)
         .is_some_and(|forms| !forms.iter().any(|r| definition_ok(r, value, defs)))
     {
         push(out, path, "anyOf", &[]);
@@ -214,16 +251,14 @@ fn walk(rule: &Value, value: &Value, defs: &Value, path: &str, out: &mut Vec<Fau
 
 /// Follow a `$ref`. True when the reference decided the faults of the value.
 fn reference(rule: &Value, value: &Value, defs: &Value, path: &str, out: &mut Vec<Fault>) -> bool {
-    if let Some(target) = rule["$ref"]
-        .as_str()
-        .and_then(|r| r.strip_prefix("#/$defs"))
-    {
+    let referred = rule.get("$ref").and_then(Value::as_str);
+    if let Some(target) = referred.and_then(|r| r.strip_prefix("#/$defs")) {
         if let Some(rule) = defs.pointer(target) {
             walk(rule, value, defs, path, out);
         }
         return true;
     }
-    if rule["$ref"] != "common.json#/$defs/non_blank_string" {
+    if referred != Some("common.json#/$defs/non_blank_string") {
         return false;
     }
     match value.as_str() {
@@ -253,7 +288,7 @@ fn terms(rule: &Value, value: &Value, path: &str, out: &mut Vec<Fault>) -> bool 
     {
         push(out, path, "const", &[("allowed", expected.clone())]);
     }
-    if let Some(all) = rule["enum"].as_array()
+    if let Some(all) = rule.get("enum").and_then(Value::as_array)
         && !all.contains(value)
     {
         let allowed: Vec<String> = all.iter().map(text).collect();
@@ -264,10 +299,10 @@ fn terms(rule: &Value, value: &Value, path: &str, out: &mut Vec<Fault>) -> bool 
             &[("allowed", Value::from(allowed.join(", ")))],
         );
     }
-    let kinds: Vec<&str> = rule["type"].as_str().map_or_else(
+    let kind = rule.get("type");
+    let kinds: Vec<&str> = kind.and_then(Value::as_str).map_or_else(
         || {
-            rule["type"]
-                .as_array()
+            kind.and_then(Value::as_array)
                 .map(|all| all.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default()
         },
@@ -286,18 +321,22 @@ fn scalar_limits(rule: &Value, value: &Value, path: &str, out: &mut Vec<Fault>) 
         limit(rule, "maxLength", s.chars().count(), path, out);
     }
     if let Some(n) = value.as_f64() {
-        if rule["minimum"].as_f64().is_some_and(|bound| n < bound) {
-            push(out, path, "minimum", &[("limit", rule["minimum"].clone())]);
+        if let Some(bound) = rule.get("minimum")
+            && bound.as_f64().is_some_and(|bound| n < bound)
+        {
+            push(out, path, "minimum", &[("limit", bound.clone())]);
         }
-        if rule["maximum"].as_f64().is_some_and(|bound| n > bound) {
-            push(out, path, "maximum", &[("limit", rule["maximum"].clone())]);
+        if let Some(bound) = rule.get("maximum")
+            && bound.as_f64().is_some_and(|bound| n > bound)
+        {
+            push(out, path, "maximum", &[("limit", bound.clone())]);
         }
     }
 }
 
 /// A size rule: `min*` needs at least the bound, `max*` at most.
 fn limit(rule: &Value, keyword: &'static str, count: usize, path: &str, out: &mut Vec<Fault>) {
-    let Some(bound) = rule[keyword].as_u64() else {
+    let Some(bound) = rule.get(keyword).and_then(Value::as_u64) else {
         return;
     };
     let count = u64::try_from(count).unwrap_or(u64::MAX);
@@ -325,7 +364,8 @@ fn object(
 ) {
     limit(rule, "minProperties", fields.len(), path, out);
     limit(rule, "maxProperties", fields.len(), path, out);
-    for key in rule["required"].as_array().into_iter().flatten() {
+    let required = rule.get("required").and_then(Value::as_array);
+    for key in required.into_iter().flatten() {
         if let Some(key) = key.as_str()
             && !fields.contains_key(key)
         {
@@ -334,7 +374,7 @@ fn object(
     }
     for (key, child) in fields {
         let at = pointer(path, key);
-        match rule["properties"].get(key) {
+        match rule.get("properties").and_then(|fields| fields.get(key)) {
             Some(rule) => walk(rule, child, defs, &at, out),
             None => match rule.get("additionalProperties") {
                 Some(Value::Bool(false)) => {
@@ -360,7 +400,7 @@ fn array(rule: &Value, items: &[Value], defs: &Value, path: &str, out: &mut Vec<
             walk(each, item, defs, &format!("{path}/{i}"), out);
         }
     }
-    if rule["uniqueItems"] == true
+    if rule.get("uniqueItems").and_then(Value::as_bool) == Some(true)
         && items
             .iter()
             .enumerate()
@@ -385,7 +425,8 @@ fn one_of(forms: &[Value], value: &Value, defs: &Value, path: &str, out: &mut Ve
     let chosen: Vec<&Value> = forms
         .iter()
         .filter(|form| {
-            form["properties"].as_object().is_none_or(|fields| {
+            let fields = form.get("properties").and_then(Value::as_object);
+            fields.is_none_or(|fields| {
                 fields.iter().all(|(key, field)| {
                     field
                         .get("const")
@@ -417,7 +458,8 @@ fn conditions(rule: &Value, value: &Value, defs: &Value, path: &str, out: &mut V
     {
         push(out, path, "not", &[]);
     }
-    for each in rule["allOf"].as_array().into_iter().flatten() {
+    let all = rule.get("allOf").and_then(Value::as_array);
+    for each in all.into_iter().flatten() {
         walk(each, value, defs, path, out);
     }
 }

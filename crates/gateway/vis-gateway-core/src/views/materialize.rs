@@ -82,28 +82,26 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
     if let Some(check) = rule.as_bool() {
         return check;
     }
-    if let Some(path) = rule["$ref"]
-        .as_str()
-        .and_then(|r| r.strip_prefix("#/$defs"))
-    {
+    let reference = rule.get("$ref").and_then(Value::as_str);
+    if let Some(path) = reference.and_then(|r| r.strip_prefix("#/$defs")) {
         return defs
             .pointer(path)
             .is_some_and(|rule| definition_ok(rule, value, defs));
     }
-    if rule["$ref"] == "common.json#/$defs/non_blank_string" {
+    if reference == Some("common.json#/$defs/non_blank_string") {
         return value
             .as_str()
             .is_some_and(|s| !s.trim_matches(|c| c <= ' ').is_empty());
     }
-    if rule["oneOf"].as_array().is_some_and(|choices| {
+    let list = |key: &str| rule.get(key).and_then(Value::as_array);
+    if list("oneOf").is_some_and(|choices| {
         tagged(rule, choices, value)
             .into_iter()
             .filter(|r| definition_ok(r, value, defs))
             .take(2)
             .count()
             != 1
-    }) || rule["anyOf"]
-        .as_array()
+    }) || list("anyOf")
         .is_some_and(|choices| !choices.iter().any(|r| definition_ok(r, value, defs)))
     {
         return false;
@@ -121,21 +119,22 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
         }
     }
     if rule.get("const").is_some_and(|expected| expected != value)
-        || rule["enum"].as_array().is_some_and(|a| !a.contains(value))
-        || rule["type"].as_str().is_some_and(|k| !typed(k, value))
-        || rule["type"]
-            .as_array()
-            .is_some_and(|a| !a.iter().any(|k| typed(k.as_str().unwrap_or(""), value)))
+        || list("enum").is_some_and(|a| !a.contains(value))
+        || rule
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|k| !typed(k, value))
+        || list("type").is_some_and(|a| !a.iter().any(|k| typed(k.as_str().unwrap_or(""), value)))
     {
         return false;
     }
     fn size(rule: &Value, n: usize, min: &str, max: &str) -> bool {
-        rule[min].as_u64().is_none_or(|v| n as u64 >= v)
-            && rule[max].as_u64().is_none_or(|v| n as u64 <= v)
+        let bound = |key: &str| rule.get(key).and_then(Value::as_u64);
+        bound(min).is_none_or(|v| n as u64 >= v) && bound(max).is_none_or(|v| n as u64 <= v)
     }
     if let Some(m) = value.as_object() {
         if !size(rule, m.len(), "minProperties", "maxProperties")
-            || rule["required"].as_array().is_some_and(|a| {
+            || list("required").is_some_and(|a| {
                 a.iter()
                     .any(|key| !m.contains_key(key.as_str().unwrap_or("")))
             })
@@ -143,8 +142,8 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
             return false;
         }
         if m.iter().any(|(k, v)| {
-            rule["properties"]
-                .get(k)
+            rule.get("properties")
+                .and_then(|fields| fields.get(k))
                 .or_else(|| rule.get("additionalProperties"))
                 .is_some_and(|r| !definition_ok(r, v, defs))
         }) {
@@ -159,7 +158,7 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
         {
             return false;
         }
-        if rule["uniqueItems"] == true
+        if rule.get("uniqueItems").and_then(Value::as_bool) == Some(true)
             && a.iter()
                 .enumerate()
                 .any(|(i, v)| a.iter().take(i).any(|seen| seen == v))
@@ -172,9 +171,9 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
     {
         return false;
     }
+    let number = |key: &str| rule.get(key).and_then(Value::as_f64);
     if let Some(n) = value.as_f64()
-        && (rule["minimum"].as_f64().is_some_and(|v| n < v)
-            || rule["maximum"].as_f64().is_some_and(|v| n > v))
+        && (number("minimum").is_some_and(|v| n < v) || number("maximum").is_some_and(|v| n > v))
     {
         return false;
     }
@@ -199,9 +198,7 @@ pub(super) fn definition_ok(rule: &Value, value: &Value, defs: &Value) -> bool {
     !rule
         .get("not")
         .is_some_and(|r| definition_ok(r, value, defs))
-        && rule["allOf"]
-            .as_array()
-            .is_none_or(|a| a.iter().all(|r| definition_ok(r, value, defs)))
+        && list("allOf").is_none_or(|a| a.iter().all(|r| definition_ok(r, value, defs)))
 }
 
 /// Give each `oneOf` whose choices fix distinct types a map from each type to
@@ -254,7 +251,7 @@ fn tagged<'a>(rule: &'a Value, choices: &'a [Value], value: &Value) -> Vec<&'a V
 }
 
 pub(crate) fn matches(name: &str, value: &Value) -> bool {
-    contract(|defs| definition_ok(&defs[name], value, defs))
+    contract(|defs| definition_ok(defs.get(name).unwrap_or(&Value::Null), value, defs))
 }
 
 fn trim_canvas_id(value: &mut Value) {

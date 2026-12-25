@@ -49,8 +49,8 @@ pub(super) fn broken_part(value: &Value) -> String {
 }
 
 fn bounds(rule: &Value, size: usize, low: &str, high: &str) -> bool {
-    rule[low].as_u64().is_none_or(|n| size as u64 >= n)
-        && rule[high].as_u64().is_none_or(|n| size as u64 <= n)
+    let limit = |key: &str| rule.get(key).and_then(Value::as_u64);
+    limit(low).is_none_or(|n| size as u64 >= n) && limit(high).is_none_or(|n| size as u64 <= n)
 }
 
 fn kind(tag: &str, value: &Value) -> bool {
@@ -77,13 +77,15 @@ fn check(rule: &Value, value: &Value) -> bool {
     if let Some(accept) = rule.as_bool() {
         return accept;
     }
-    if rule["$ref"]
-        .as_str()
+    if rule
+        .get("$ref")
+        .and_then(Value::as_str)
         .is_some_and(|key| RULES.refs.get(key).is_none_or(|r| !check(r, value)))
-        || rule["meta"] == true && !result_schema(value)
+        || rule.get("meta").and_then(Value::as_bool) == Some(true) && !result_schema(value)
         || rule.get("const").is_some_and(|c| c != value)
-        || rule["enum"]
-            .as_array()
+        || rule
+            .get("enum")
+            .and_then(Value::as_array)
             .is_some_and(|rows| !rows.contains(value))
         || rule.get("not").is_some_and(|r| check(r, value))
     {
@@ -99,14 +101,17 @@ fn check(rule: &Value, value: &Value) -> bool {
     {
         return false;
     }
-    if rule["allOf"]
-        .as_array()
+    if rule
+        .get("allOf")
+        .and_then(Value::as_array)
         .is_some_and(|choices| choices.iter().any(|r| !check(r, value)))
-        || rule["anyOf"]
-            .as_array()
+        || rule
+            .get("anyOf")
+            .and_then(Value::as_array)
             .is_some_and(|choices| !choices.iter().any(|r| check(r, value)))
-        || rule["oneOf"]
-            .as_array()
+        || rule
+            .get("oneOf")
+            .and_then(Value::as_array)
             .is_some_and(|choices| choices.iter().filter(|r| check(r, value)).take(2).count() != 1)
     {
         return false;
@@ -122,41 +127,48 @@ fn check(rule: &Value, value: &Value) -> bool {
         return false;
     }
     if let Some(fields) = value.as_object() {
-        let has = |names: &Value| {
-            names.as_array().is_none_or(|list| {
+        let has = |names: Option<&Value>| {
+            names.and_then(Value::as_array).is_none_or(|list| {
                 list.iter()
                     .all(|n| fields.contains_key(n.as_str().unwrap_or("")))
             })
         };
         return bounds(rule, fields.len(), "minProperties", "maxProperties")
-            && has(&rule["required"])
-            && rule["dependentRequired"].as_object().is_none_or(|deps| {
-                deps.iter()
-                    .all(|(name, list)| !fields.contains_key(name) || has(list))
-            })
+            && has(rule.get("required"))
+            && rule
+                .get("dependentRequired")
+                .and_then(Value::as_object)
+                .is_none_or(|deps| {
+                    deps.iter()
+                        .all(|(name, list)| !fields.contains_key(name) || has(Some(list)))
+                })
             && fields.iter().all(|(name, item)| {
                 rule.get("propertyNames")
                     .is_none_or(|r| check(r, &Value::String(name.clone())))
-                    && rule["properties"]
-                        .get(name)
+                    && rule
+                        .get("properties")
+                        .and_then(|properties| properties.get(name))
                         .or_else(|| rule.get("additionalProperties"))
                         .is_none_or(|r| check(r, item))
             });
     }
     if let Some(items) = value.as_array() {
         return bounds(rule, items.len(), "minItems", "maxItems")
-            && (rule["uniqueItems"] != true || distinct(items))
+            && (rule.get("uniqueItems").and_then(Value::as_bool) != Some(true) || distinct(items))
             && rule
                 .get("items")
                 .is_none_or(|r| items.iter().all(|v| check(r, v)));
     }
     if let Some(s) = value.as_str() {
         return bounds(rule, s.chars().count(), "minLength", "maxLength")
-            && rule["pattern"].as_str().is_none_or(|p| pattern(p, s));
+            && rule
+                .get("pattern")
+                .and_then(Value::as_str)
+                .is_none_or(|p| pattern(p, s));
     }
     value.as_f64().is_none_or(|n| {
-        rule["minimum"].as_f64().is_none_or(|min| n >= min)
-            && rule["maximum"].as_f64().is_none_or(|max| n <= max)
+        let limit = |key: &str| rule.get(key).and_then(Value::as_f64);
+        limit("minimum").is_none_or(|min| n >= min) && limit("maximum").is_none_or(|max| n <= max)
     })
 }
 

@@ -63,6 +63,10 @@ fn array(v: &Value, min: usize, max: usize, f: impl Fn(&Value) -> bool) -> bool 
 fn optional(m: &Map<String, Value>, key: &str, f: impl Fn(&Value) -> bool) -> bool {
     m.get(key).is_none_or(f)
 }
+/// Like `optional`, for a field that must be there.
+fn has(m: &Map<String, Value>, key: &str, f: impl Fn(&Value) -> bool) -> bool {
+    m.get(key).is_some_and(f)
+}
 fn tool_name(v: &Value) -> bool {
     length(v, 1, 128)
         && v.as_str().unwrap_or_default().split('.').all(|segment| {
@@ -90,12 +94,12 @@ fn broad(op: &str) -> bool {
     })
 }
 
-fn cast(
-    v: &Value,
+fn cast<'a>(
+    v: &'a Value,
     allowed: &[&'static str],
     required: &[&'static str],
     field: &'static str,
-) -> Result<(), ApiError> {
+) -> Result<&'a Map<String, Value>, ApiError> {
     let m = v
         .as_object()
         .ok_or_else(|| invalid_manifest(Some((field, true))))?;
@@ -116,7 +120,7 @@ fn cast(
             return Err(invalid_manifest(Some((key, true))));
         }
     }
-    Ok(())
+    Ok(m)
 }
 
 fn assert_field(name: &'static str, ok: bool) -> Result<(), ApiError> {
@@ -141,15 +145,12 @@ pub(super) fn manifest(mut v: Value) -> Result<Vec<Value>, ApiError> {
     cast(&v, ROOT, ROOT, "extensions")?;
     assert_field("extensions", array(list, 1, 32, |_| true))?;
     for d in specs {
-        cast(
+        let m = cast(
             d,
             DECL,
             &["name", "description", "alias", "symbols"],
             "extensions",
         )?;
-        let Some(m) = d.as_object() else {
-            return Err(invalid_manifest(Some(("extensions", true))));
-        };
         for (field, min, max) in [
             ("name", 1, 128),
             ("alias", 1, 128),
@@ -166,30 +167,36 @@ pub(super) fn manifest(mut v: Value) -> Result<Vec<Value>, ApiError> {
                 enum_(v, &["all", "leader", "subagent"])
             }),
         )?;
-        assert_field("symbols", array(&d["symbols"], 1, 128, |_| true))?;
+        assert_field("symbols", has(m, "symbols", |v| array(v, 1, 128, |_| true)))?;
         assert_field("gates", optional(m, "gates", |v| array(v, 0, 32, |_| true)))?;
-        for t in d["symbols"].as_array().into_iter().flatten() {
-            cast(t, TOOL, TOOL.get(..7).unwrap_or(TOOL), "symbols")?;
-            assert_field("name", tool_name(&t["name"]))?;
-            assert_field(
-                "tag",
-                enum_(
-                    &t["tag"],
-                    &["observation", "mutation", "verification", "external"],
-                ),
-            )?;
-            assert_field("doc", length(&t["doc"], 1, 32768))?;
-            assert_field("contract", t["contract"].is_object())?;
-            assert_field("params", array(&t["params"], 0, 128, |v| length(v, 1, 128)))?;
+        for t in m
+            .get("symbols")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let t = cast(t, TOOL, TOOL.get(..7).unwrap_or(TOOL), "symbols")?;
+            assert_field("name", has(t, "name", tool_name))?;
+            let tags = ["observation", "mutation", "verification", "external"];
+            assert_field("tag", has(t, "tag", |v| enum_(v, &tags)))?;
+            assert_field("doc", has(t, "doc", |v| length(v, 1, 32768)))?;
+            assert_field("contract", has(t, "contract", Value::is_object))?;
+            let params = |v: &Value| array(v, 0, 128, |v| length(v, 1, 128));
+            assert_field("params", has(t, "params", params))?;
             for k in ["hidden", "varargs"] {
-                assert_field(k, t[k].is_boolean())?;
+                assert_field(k, has(t, k, Value::is_boolean))?;
             }
-            assert_field("activity", t.get("activity").is_none_or(Value::is_object))?;
+            assert_field("activity", optional(t, "activity", Value::is_object))?;
         }
-        for g in d["gates"].as_array().into_iter().flatten() {
-            cast(g, GATE, GATE, "gates")?;
-            assert_field("op", gate_pattern(&g["op"]))?;
-            assert_field("symbol", tool_name(&g["symbol"]))?;
+        for g in m
+            .get("gates")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let g = cast(g, GATE, GATE, "gates")?;
+            assert_field("op", has(g, "op", gate_pattern))?;
+            assert_field("symbol", has(g, "symbol", tool_name))?;
         }
     }
     let Some(Value::Array(specs)) = v.get_mut("extensions").map(Value::take) else {
@@ -232,9 +239,9 @@ pub(super) fn duration_warnings(specs: &[Value]) -> Vec<(String, String)> {
 pub(super) fn symbol_metadata(specs: &[Value]) -> Result<(), ApiError> {
     for tool in specs
         .iter()
-        .flat_map(|d| d["symbols"].as_array().into_iter().flatten())
+        .filter_map(|d| d.get("symbols").and_then(Value::as_array))
+        .flatten()
     {
-        let c = &tool["contract"];
         let fields = [
             "version",
             "name",
@@ -244,16 +251,22 @@ pub(super) fn symbol_metadata(specs: &[Value]) -> Result<(), ApiError> {
             "parameters",
             "returns",
         ];
-        let valid = rules(c, &fields, &fields).is_some()
-            && c["version"].as_f64() == Some(1.0)
-            && c["name"] == tool["name"]
-            && c["tag"] == tool["tag"]
-            && c["description"].as_str().is_some_and(|s| !s.is_empty())
-            && c["signature"].is_string()
-            && c["parameters"]
-                .as_array()
-                .is_some_and(|xs| xs.iter().all(|v| symbol_field(v, true, 0)))
-            && symbol_type(&c["returns"], 0)
+        let contract = tool.get("contract");
+        let valid = contract
+            .and_then(|c| rules(c, &fields, &fields))
+            .is_some_and(|c| {
+                has(c, "version", |v| v.as_f64() == Some(1.0))
+                    && c.get("name") == tool.get("name")
+                    && c.get("tag") == tool.get("tag")
+                    && has(c, "description", |v| {
+                        v.as_str().is_some_and(|s| !s.is_empty())
+                    })
+                    && has(c, "signature", Value::is_string)
+                    && has(c, "parameters", |v| {
+                        array(v, 0, usize::MAX, |v| symbol_field(v, true, 0))
+                    })
+                    && has(c, "returns", |v| symbol_type(v, 0))
+            })
             && tool.get("activity").is_none_or(activity_declaration);
         if !valid {
             return Err(invalid_manifest(None));
@@ -273,25 +286,29 @@ fn symbol_field(v: &Value, parameter: bool, depth: u8) -> bool {
         "kind",
     ];
     let fields = if parameter { &fields[..] } else { &fields[..5] };
-    rules(v, fields, fields).is_some()
-        && v["name"].is_string()
+    let Some(m) = rules(v, fields, fields) else {
+        return false;
+    };
+    let kinds = [
+        "positional_only",
+        "positional_or_keyword",
+        "var_positional",
+        "keyword_only",
+        "var_keyword",
+    ];
+    has(m, "name", Value::is_string)
         && ["required", "has_default", "default_is_none"]
             .iter()
-            .all(|k| v[k].is_boolean())
+            .all(|k| has(m, k, Value::is_boolean))
         && (!parameter
-            || (enum_(
-                &v["kind"],
-                &[
-                    "positional_only",
-                    "positional_or_keyword",
-                    "var_positional",
-                    "keyword_only",
-                    "var_keyword",
-                ],
-            ) && (v["default_source"].is_null()
-                || (v["default_source"].is_string() && v["has_default"] == true))
-                && (v["default_is_none"] == false || v["default_source"] == "None")))
-        && symbol_type(&v["type"], depth)
+            || (has(m, "kind", |v| enum_(v, &kinds))
+                && has(m, "default_source", |source| {
+                    source.is_null()
+                        || (source.is_string() && has(m, "has_default", |v| *v == true))
+                })
+                && (has(m, "default_is_none", |v| *v == false)
+                    || has(m, "default_source", |v| *v == "None"))))
+        && has(m, "type", |v| symbol_type(v, depth))
 }
 
 fn symbol_type(v: &Value, depth: u8) -> bool {
@@ -309,34 +326,36 @@ fn symbol_type(v: &Value, depth: u8) -> bool {
         return false;
     };
     depth < 128
-        && enum_(
-            &v["kind"],
-            &[
-                "any",
-                "null",
-                "scalar",
-                "opaque",
-                "unresolved",
-                "union",
-                "literal",
-                "generic",
-                "record",
-                "reference",
-            ],
-        )
-        && v["name"].is_string()
+        && has(m, "kind", |v| {
+            enum_(
+                v,
+                &[
+                    "any",
+                    "null",
+                    "scalar",
+                    "opaque",
+                    "unresolved",
+                    "union",
+                    "literal",
+                    "generic",
+                    "record",
+                    "reference",
+                ],
+            )
+        })
+        && has(m, "name", Value::is_string)
         && optional(m, "description", Value::is_string)
         && optional(m, "sequence_field", |s| {
-            v["kind"] == "record"
+            has(m, "kind", |v| *v == "record")
                 && m.contains_key("fields")
                 && s.as_str()
                     .is_some_and(|s| !s.is_empty() && !s.starts_with('_'))
         })
         && optional(m, "variadic", |flag| {
             *flag == true
-                && v["kind"] == "generic"
-                && v["name"] == "tuple"
-                && v["arguments"].as_array().is_some_and(|xs| xs.len() == 1)
+                && has(m, "kind", |v| *v == "generic")
+                && has(m, "name", |v| *v == "tuple")
+                && has(m, "arguments", |v| array(v, 1, 1, |_| true))
         })
         && optional(m, "arguments", |a| {
             a.as_array()
@@ -362,20 +381,22 @@ fn activity_declaration(v: &Value) -> bool {
     let Some(m) = rules(v, &["presenter", "label", "show_start"], &["presenter"]) else {
         return false;
     };
-    enum_(
-        &v["presenter"],
-        &[
-            "generic",
-            "shell",
-            "tests",
-            "patch",
-            "observation",
-            "lint",
-            "repl",
-            "format",
-            "list",
-        ],
-    ) && optional(m, "show_start", Value::is_boolean)
+    has(m, "presenter", |v| {
+        enum_(
+            v,
+            &[
+                "generic",
+                "shell",
+                "tests",
+                "patch",
+                "observation",
+                "lint",
+                "repl",
+                "format",
+                "list",
+            ],
+        )
+    }) && optional(m, "show_start", Value::is_boolean)
         && optional(m, "label", |v| {
             v.as_str().is_some_and(|s| {
                 s.chars().count() <= 96 && !s.trim().is_empty() && !s.contains(['\r', '\n'])
@@ -443,29 +464,30 @@ fn plain(v: &Value, min: usize, max: usize, tab: bool) -> bool {
 }
 
 fn content(item: &Value) -> bool {
-    let (keys, req): (&[&str], &[&str]) = match item["type"].as_str().unwrap_or_default() {
-        "heading" | "text" | "markdown" => (&["type", "text"], &["text"]),
-        "diff" => (&["type", "text", "language"], &["text"]),
-        "code" => (
-            &["type", "text", "language", "start_line", "marks"],
-            &["text"],
-        ),
-        "tally" => (&["type", "segments", "total"], &["segments"]),
-        "compare" => (&["type", "rows"], &["rows"]),
-        "table" => (&["type", "columns", "rows", "paths"], &["columns", "rows"]),
-        "steps" => (&["type", "steps"], &["steps"]),
-        "badge" => (&["type", "badges"], &["badges"]),
-        "image" | "audio" | "file" | "video" => (
-            &["type", "attachment_id", "label"],
-            &["attachment_id", "label"],
-        ),
-        "progress" => (&["type", "label", "value", "total"], &["label"]),
-        "terminal" => (
-            &["type", "command", "lines", "omitted_lines", "exit"],
-            &["command", "lines"],
-        ),
-        _ => return false,
-    };
+    let (keys, req): (&[&str], &[&str]) =
+        match item.get("type").and_then(Value::as_str).unwrap_or_default() {
+            "heading" | "text" | "markdown" => (&["type", "text"], &["text"]),
+            "diff" => (&["type", "text", "language"], &["text"]),
+            "code" => (
+                &["type", "text", "language", "start_line", "marks"],
+                &["text"],
+            ),
+            "tally" => (&["type", "segments", "total"], &["segments"]),
+            "compare" => (&["type", "rows"], &["rows"]),
+            "table" => (&["type", "columns", "rows", "paths"], &["columns", "rows"]),
+            "steps" => (&["type", "steps"], &["steps"]),
+            "badge" => (&["type", "badges"], &["badges"]),
+            "image" | "audio" | "file" | "video" => (
+                &["type", "attachment_id", "label"],
+                &["attachment_id", "label"],
+            ),
+            "progress" => (&["type", "label", "value", "total"], &["label"]),
+            "terminal" => (
+                &["type", "command", "lines", "omitted_lines", "exit"],
+                &["command", "lines"],
+            ),
+            _ => return false,
+        };
     let Some(m) = rules(item, keys, req) else {
         return false;
     };
@@ -485,7 +507,7 @@ fn content(item: &Value) -> bool {
         && optional(m, "columns", |v| array(v, 1, usize::MAX, is_text))
         && optional(m, "paths", texts)
         && optional(m, "rows", |v| {
-            if item["type"] == "compare" {
+            if has(m, "type", |v| *v == "compare") {
                 matches_view("compare_rows", v)
             } else {
                 array(v, 0, usize::MAX, texts)
@@ -495,7 +517,7 @@ fn content(item: &Value) -> bool {
             length(v, 1, 256) && !v.as_str().unwrap_or_default().trim().is_empty()
         })
         && optional(m, "label", |v| length(v, 0, 256))
-        && (if item["type"] == "progress" {
+        && (if has(m, "type", |v| *v == "progress") {
             m.contains_key("value") == m.contains_key("total")
                 && optional(m, "value", |v| v.as_f64().is_some_and(|n| n >= 0.0))
                 && optional(m, "total", |v| v.as_f64().is_some_and(|n| n > 0.0))
@@ -505,9 +527,10 @@ fn content(item: &Value) -> bool {
         && optional(m, "command", |v| array(v, 1, 32, |v| length(v, 1, 4096)))
         && optional(m, "lines", |v| {
             array(v, 0, 400, |line| {
-                rules(line, &["text", "stream"], &["text", "stream"]).is_some()
-                    && plain(&line["text"], 0, 4096, true)
-                    && enum_(&line["stream"], &["stdout", "stderr"])
+                rules(line, &["text", "stream"], &["text", "stream"]).is_some_and(|line| {
+                    has(line, "text", |v| plain(v, 0, 4096, true))
+                        && has(line, "stream", |v| enum_(v, &["stdout", "stderr"]))
+                })
             })
         })
         && optional(m, "omitted_lines", Value::is_u64)
@@ -523,9 +546,9 @@ fn section(v: &Value, top: bool) -> bool {
     let Some(m) = rules(v, &keys, &["headline", "summary", "content"]) else {
         return false;
     };
-    plain(&v["headline"], 1, 512, false)
-        && plain(&v["summary"], 0, 512, false)
-        && array(&v["content"], 0, usize::MAX, content)
+    has(m, "headline", |v| plain(v, 1, 512, false))
+        && has(m, "summary", |v| plain(v, 0, 512, false))
+        && has(m, "content", |v| array(v, 0, usize::MAX, content))
         && optional(m, "summary_format", |v| enum_(v, &["inline", "markdown"]))
         && optional(m, "trail", |v| array(v, 0, 8, |v| plain(v, 1, 128, false)))
         && optional(m, "outcome", |v| plain(v, 0, 512, false))

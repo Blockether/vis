@@ -99,7 +99,7 @@ impl<'a> Index<'a> {
         let Some(map) = schema.as_object() else {
             return Ok(());
         };
-        if let Some(pattern) = schema["pattern"].as_str() {
+        if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
             let len = path.len();
             uri::push(path, "pattern");
             self.pattern(pattern, path)?;
@@ -107,7 +107,7 @@ impl<'a> Index<'a> {
         }
         let base = base_of(parent, schema);
         let mut empty = String::new();
-        let path = if schema["$id"].is_string() {
+        let path = if schema.get("$id").is_some_and(Value::is_string) {
             self.resources.insert(
                 base.clone(),
                 Entry {
@@ -120,7 +120,7 @@ impl<'a> Index<'a> {
             path
         };
         for key in ["$anchor", "$dynamicAnchor"] {
-            if let Some(a) = schema[key].as_str() {
+            if let Some(a) = schema.get(key).and_then(Value::as_str) {
                 let entry = Entry {
                     schema,
                     base: base.clone(),
@@ -201,7 +201,7 @@ impl<'a> Index<'a> {
             } else {
                 entry.schema.get(key.as_ref())?
             };
-            if entry.schema["$id"].is_string() {
+            if entry.schema.get("$id").is_some_and(Value::is_string) {
                 entry.base = base_of(&entry.base, entry.schema);
             }
         }
@@ -214,9 +214,9 @@ impl<'a> Index<'a> {
         if dynamic
             && !fragment.is_empty()
             && !fragment.starts_with('/')
-            && entry
-                .as_ref()
-                .is_none_or(|e| e.schema["$dynamicAnchor"].as_str() == Some(fragment))
+            && entry.as_ref().is_none_or(|e| {
+                e.schema.get("$dynamicAnchor").and_then(Value::as_str) == Some(fragment)
+            })
         {
             for base in scope {
                 if let Some(anchor) = self.dynamic.get(base).and_then(|a| a.get(fragment)) {
@@ -252,7 +252,7 @@ impl<'a> Index<'a> {
         let len = path.len();
         if let Some(object) = node.as_object() {
             let base = base_of(base, node);
-            if let Some(r) = node["$ref"].as_str()
+            if let Some(r) = node.get("$ref").and_then(Value::as_str)
                 && self.lookup(&uri::resolve(&base, r)).is_none()
             {
                 let message = format!(
@@ -294,7 +294,7 @@ pub(crate) fn problem(path: &str, keyword: &str, message: impl Into<String>) -> 
 }
 
 pub(crate) fn base_of(base: &str, schema: &Value) -> String {
-    if let Some(id) = schema["$id"].as_str() {
+    if let Some(id) = schema.get("$id").and_then(Value::as_str) {
         uri::fragment(&uri::resolve(base, id)).0.to_owned()
     } else {
         base.to_owned()

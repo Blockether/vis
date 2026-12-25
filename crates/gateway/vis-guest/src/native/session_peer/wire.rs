@@ -59,8 +59,10 @@ macro_rules! limits {
 
         impl Default for Limits {
             fn default() -> Self {
-                let rules = &SCHEMA["$defs"]["limits"]["properties"];
-                Self { $($name: usize::try_from(rules[stringify!($name)]["maximum"].as_u64().expect("limit maximum")).expect("bounded limit")),+ }
+                let maximum = |path| {
+                    SCHEMA.pointer(path).and_then(Value::as_u64).expect("limit maximum")
+                };
+                Self { $($name: usize::try_from(maximum(concat!("/$defs/limits/properties/", stringify!($name), "/maximum"))).expect("bounded limit")),+ }
             }
         }
 
@@ -328,11 +330,10 @@ pub(crate) fn encode(value: &Value, limits: Limits) -> io::Result<Vec<u8>> {
 /// Validate only the keywords used by the session wire. The contract, not
 /// serde's treatment of unknown fields, owns the accepted frame shapes.
 pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
-    let rule = &SCHEMA["$defs"][def];
-    if !rule.is_null()
-        && matches_rule(&SCHEMA, rule, value)
+    let rule = SCHEMA.get("$defs").and_then(|defs| defs.get(def));
+    if rule.is_some_and(|rule| !rule.is_null() && matches_rule(&SCHEMA, rule, value))
         && match def {
-            "configure" => valid_context(&value["context"]),
+            "configure" => value.get("context").is_some_and(valid_context),
             "session_context" => valid_context(value),
             _ => true,
         }
@@ -345,42 +346,48 @@ pub(crate) fn validate(def: &str, value: &Value) -> io::Result<()> {
 
 // The schema checks shape first. Resolve names only within this replacement.
 fn valid_context(context: &Value) -> bool {
-    if let Some(cwd) = context["cwd"].as_str() {
+    if let Some(cwd) = context.get("cwd").and_then(Value::as_str) {
         return !cwd.contains('\0');
     }
-    let Some(roots) = context["filesystem"].as_object() else {
+    let Some(roots) = context.get("filesystem").and_then(Value::as_object) else {
         return false;
     };
     let available = |id: &str| {
         roots
             .get(id)
-            .is_some_and(|root| root["source"] != "built-in")
+            .is_some_and(|root| root.get("source").is_none_or(|source| source != "built-in"))
     };
     let mut paths = HashSet::with_capacity(roots.len());
     roots.values().all(|root| {
-        root["path"]
-            .as_str()
+        root.get("path")
+            .and_then(Value::as_str)
             .and_then(path_key)
             .is_some_and(|key| paths.insert(key))
-    }) && context["session"]["root"].as_str().is_none_or(available)
-        && context["access"]["filesystem"]
-            .as_object()
+    }) && context
+        .get("session")
+        .and_then(|session| session.get("root"))
+        .and_then(Value::as_str)
+        .is_none_or(available)
+        && context
+            .get("access")
+            .and_then(|access| access.get("filesystem"))
+            .and_then(Value::as_object)
             .is_some_and(|grants| grants.keys().all(|id| available(id)))
-        && valid_overflow(&context["shells"])
+        && context.get("shells").is_none_or(valid_overflow)
 }
 
 fn valid_overflow(shells: &Value) -> bool {
     let Some(more) = shells.get("_more") else {
         return true;
     };
-    let Some(items) = more["items"].as_array() else {
+    let Some(items) = more.get("items").and_then(Value::as_array) else {
         return false;
     };
     let mut seen = HashSet::with_capacity(items.len());
-    more["count"].as_u64() == u64::try_from(items.len()).ok()
+    more.get("count").and_then(Value::as_u64) == u64::try_from(items.len()).ok()
         && items.iter().all(|item| {
-            item["id"]
-                .as_str()
+            item.get("id")
+                .and_then(Value::as_str)
                 .is_some_and(|id| shells.get(id).is_none() && seen.insert(id))
         })
 }

@@ -196,14 +196,16 @@ pub(crate) fn embedded_media(state: &Value) -> bool {
         .as_array()
         .is_some_and(|messages| {
             messages.iter().any(|msg| {
-                msg["content"].as_array().is_some_and(|parts| {
-                    parts.iter().any(|part| {
-                        matches!(
-                            part["type"].as_str(),
-                            Some("image_url" | "input_audio" | "video_url")
-                        )
+                msg.get("content")
+                    .and_then(Value::as_array)
+                    .is_some_and(|parts| {
+                        parts.iter().any(|part| {
+                            matches!(
+                                part.get("type").and_then(Value::as_str),
+                                Some("image_url" | "input_audio" | "video_url")
+                            )
+                        })
                     })
-                })
             })
         })
 }
