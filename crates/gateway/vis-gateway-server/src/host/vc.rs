@@ -318,9 +318,6 @@ pub(crate) fn vcs_kind(root: &str) -> &'static str {
     }
 }
 
-/// Run one git status on this blocking thread. The repository configuration
-/// decides about core.fsmonitor: a repository with a file system monitor gets
-/// a fast status, others a plain status.
 /// On macOS the file system takes one look at a time, so Git's own threads for the index only
 /// wait for each other: 127 ms of CPU time and not 34 ms, for the same 35 ms.
 const ONE_THREAD: &[&str] = if cfg!(target_os = "macos") {
@@ -329,6 +326,9 @@ const ONE_THREAD: &[&str] = if cfg!(target_os = "macos") {
     &[]
 };
 
+/// Run one git status on this blocking thread. The repository configuration
+/// decides about core.fsmonitor: a repository with a file system monitor gets
+/// a fast status, others a plain status.
 fn status(top: &Path) -> SessionVc {
     let failed = || unread("none");
     let Some(repo) = top.file_name().and_then(|name| name.to_str()) else {
