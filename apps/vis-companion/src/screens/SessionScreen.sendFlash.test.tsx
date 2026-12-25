@@ -4,6 +4,7 @@ import { fireEvent, screen } from '@testing-library/react';
 
 import { renderSessionScreen, sessionFixture, subscriptionHub, turnEnded, turnStep, turnRow } from './session-screen-harness';
 import type { SseEvent } from '../lib/types';
+import { skipWaits } from '../test-clock';
 
 const HISTORY = 9;
 
@@ -137,6 +138,7 @@ const linger = (ms: number) => new Promise((done) => setTimeout(done, ms));
 // content was tall again.
 describe('the transcript while the turn you are reading ends', () => {
   it('keeps every painted turn when the finished row takes the bubble', async () => {
+    skipWaits();
     const events = subscriptionHub();
     const rows = completedRows();
     const step = turnStep('gw-1', 1, { status: 'done', thinking: 'weighing it up' });

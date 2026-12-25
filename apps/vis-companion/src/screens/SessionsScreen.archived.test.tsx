@@ -100,7 +100,7 @@ describe('the sessions list', () => {
 
     // The list moves up by one row. It polls every five seconds, so a shorter wait
     // proves that the archive itself re-reads.
-    await waitFor(() => expect(shown()).toContain('alpha 30'), { timeout: 2_000 });
+    await waitFor(() => expect(shown()).toContain('alpha 30'));
     expect(shown()).not.toContain('alpha 25');
     expect(shown()).toHaveLength(30);
   });
@@ -149,9 +149,7 @@ describe('the sessions list', () => {
     await userEvent.click(confirm);
     expect(await screen.findByText(/Archived 3 sessions\./)).toBeInTheDocument();
     expect(bulk().at(-1)?.body).toEqual({ root: '/Users/dev/alpha', loose: true, dry_run: false });
-    await waitFor(() => expect(screen.queryByText('alpha one')).not.toBeInTheDocument(), {
-      timeout: 2_000,
-    });
+    await waitFor(() => expect(screen.queryByText('alpha one')).not.toBeInTheDocument());
     expect(screen.queryByText('alpha three')).not.toBeInTheDocument();
     expect(screen.getByText('alpha busy')).toBeInTheDocument();
   });

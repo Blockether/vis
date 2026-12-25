@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { renderApp } from './app-harness';
 import { forgetUnreachableAddresses } from './lib/reachability';
+import { skipWaits } from './test-clock';
 
 /** This network, answering. */
 const HERE = 'http://192.168.0.116:7890';
@@ -21,6 +22,7 @@ beforeEach(() => {
 
 describe('the addresses a resumed app asks about', () => {
   it('stops asking an address that answers nothing', async () => {
+    skipWaits();
     const view = renderApp({
       machines: [{ label: 'tower', url: HERE, alts: [GONE] }],
       unreachable: [GONE],

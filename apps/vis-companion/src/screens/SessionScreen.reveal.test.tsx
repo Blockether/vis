@@ -7,6 +7,7 @@ import { renderSessionScreen, sessionFixture, turnRow, turnStep } from './sessio
 import { OPENING_RAMP_MAX_MS } from './session/reading';
 import { sessionRow } from '../test-wire';
 import { writeParked } from '../lib/parked';
+import { skipWaits } from '../test-clock';
 
 // Regression, session 617d3b77-8522-4866-b4b4-01cc8253bf1a: an image-heavy traced
 // answer stayed hidden behind "Loading session…" while the off-screen history
@@ -355,15 +356,15 @@ describe('opening on a long turn in view', () => {
   });
 
   it('reveals the session when the earlier steps never land', async () => {
+    skipWaits();
     placeEarlierSteps(300);
     renderSessionScreen({
       client: { cachedTranscript: () => [longTurn], readTurnSteps: () => new Promise(() => {}) },
     });
 
     expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
-    await waitFor(
-      () => expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument(),
-      { timeout: 2000 },
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument(),
     );
   });
 });

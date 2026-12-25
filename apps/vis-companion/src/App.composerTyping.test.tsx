@@ -19,6 +19,7 @@ vi.mock('./lib/fleet', async (importOriginal) => {
 import { renderApp, sessionArrived } from './app-harness';
 import { flushDraftMessages } from './lib/draft-messages';
 import { listSession } from './screens/sessions-screen-harness';
+import { skipWaits } from './test-clock';
 
 let restore = () => {};
 let initialUrl: string;
@@ -122,6 +123,7 @@ describe('typing in the composer', () => {
   });
 
   it('does not reload the session on foreground window focus', async () => {
+    skipWaits();
     const { view, composer } = await openFirstSession();
     await type(composer, 'keep these words');
     const reads = (section: string) => view.requests.filter((request) => {

@@ -85,7 +85,7 @@ it('keeps keyboard focus and the live region through submission and expiry', asy
   await user.tab();
   expect(document.activeElement).toBe(button('Close'));
   vi.setSystemTime(props.prompt.expiresAt);
-  await screen.findByText(/Invitation expired/, {}, { timeout: 2000 });
+  await screen.findByText(/Invitation expired/);
   expect(document.activeElement).toBe(button('Close'));
   expect(screen.getByRole('status')).toBe(status);
   expect(status?.textContent).toContain('expired');

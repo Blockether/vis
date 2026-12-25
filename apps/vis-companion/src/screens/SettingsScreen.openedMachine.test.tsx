@@ -230,7 +230,7 @@ describe('machine settings disclosures', () => {
     // A machine no earlier case has read, so no cached catalog paints first.
     const view = open([{ url: 'http://10.0.0.7:7890', token: 't', id: 'd41f7a9e03b2c5e8' }]);
 
-    expect(await screen.findByRole('status', { name: 'Loading settings' }, { timeout: 2000 })).toBeVisible();
+    expect(await screen.findByRole('status', { name: 'Loading settings' })).toBeVisible();
     expect(screen.queryByText('Models')).toBeNull();
     expect(screen.queryByText('MCP servers')).toBeNull();
 

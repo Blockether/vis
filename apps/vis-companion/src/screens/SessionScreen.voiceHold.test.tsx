@@ -32,6 +32,7 @@ import { sessionFixture, renderSessionScreen } from './session-screen-harness';
 import { readPendingVoice, savePendingVoice } from '../lib/pending-voice';
 import { startWavRecording } from '../lib/voice';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
+import { skipWaits } from '../test-clock';
 
 const capabilities = {
   version: 1,
@@ -127,6 +128,7 @@ describe('a press on the microphone during dictation', () => {
   });
 
   it('retries the tail after stop without repeating the committed phrase', async () => {
+    skipWaits();
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobra, tak, tak.' })
@@ -136,8 +138,7 @@ describe('a press on the microphone during dictation', () => {
     fireEvent.click(mic);
     await screen.findByText(/Saved what you said/);
     expect(editor().value).toBe('Dobra, tak, tak.');
-    await waitFor(() => expect(editor().value).toBe('Dobra, tak, tak. Ostatnie słowo to pomarańcza.'),
-      { timeout: 2500 });
+    await waitFor(() => expect(editor().value).toBe('Dobra, tak, tak. Ostatnie słowo to pomarańcza.'));
     expect(transcribeVoice).toHaveBeenCalledTimes(3);
     expect(screen.queryByText(/Saved what you said/)).not.toBeInTheDocument();
   });
@@ -340,6 +341,7 @@ describe('a press on the microphone during dictation', () => {
   });
 
   it('finishes the dictation on a long press and does not switch the mode', async () => {
+    skipWaits();
     const { transcribeVoice, mic } = await startDictation();
 
     fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
@@ -588,6 +590,7 @@ describe('hands-free voice button', () => {
     expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1);
   });
   it('leaves a held microphone to dictation', async () => {
+    skipWaits();
     const liveVoiceCapabilities = vi.fn();
     renderSessionScreen({ client: {
       cachedCapabilities: () => capabilities,

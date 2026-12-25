@@ -65,7 +65,7 @@ it('opens sessions for a saved machine even when the previous URL was #/connect'
   const view = renderApp({ machines: [{ label: 'tower' }] });
   try {
     expect(await screen.findByRole('button', { name: 'New project on tower' })).toBeVisible();
-    expect(window.location.hash).toBe('#/');
+    await waitFor(() => expect(window.location.hash).toBe('#/'));
     expect(screen.queryByRole('dialog')).toBeNull();
   } finally {
     view.unmount();

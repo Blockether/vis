@@ -925,7 +925,7 @@ describe('a queued turn that starts before the finished row lands', () => {
       }),
     ];
     // The stored row replaces the provisional one: the finished turn is painted once.
-    expect(await screen.findByText('the first question, as stored', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText('the first question, as stored')).toBeInTheDocument();
     expect(document.querySelectorAll('[data-turn-id="t-done"]')).toHaveLength(1);
     expect(screen.getAllByText('The first answer.')).toHaveLength(1);
     expect(screen.getByText('the queued question')).toBeInTheDocument();

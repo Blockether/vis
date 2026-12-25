@@ -15,6 +15,7 @@ vi.mock('../lib/pending-voice', () => ({
 }));
 
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
+import { skipWaits } from '../test-clock';
 import { renderSessionScreen } from './session-screen-harness';
 
 describe('pending voice', () => {
@@ -27,6 +28,7 @@ describe('pending voice', () => {
 
   it.each([new TypeError('Load failed'), new Error('network error: upload failed')])(
     'recovers from %s without a wake and delivers the same audio once', async (failure) => {
+      skipWaits();
       const wav = new Blob(['speech'], { type: 'audio/wav' });
       pendingVoice.read.mockResolvedValue(wav);
       const transcribeVoice = vi.fn().mockRejectedValueOnce(failure)
@@ -34,7 +36,7 @@ describe('pending voice', () => {
       renderSessionScreen({ client: { transcribeVoice } });
       await waitFor(() => expect(transcribeVoice).toHaveBeenCalledTimes(1));
       expect(pendingVoice.clear).not.toHaveBeenCalled();
-      await waitFor(() => expect(pendingVoice.clear).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      await waitFor(() => expect(pendingVoice.clear).toHaveBeenCalledTimes(1));
       expect(transcribeVoice).toHaveBeenCalledTimes(2);
       expect(transcribeVoice.mock.calls[1][1]).toBe(wav);
       expect((screen.getByLabelText('Message Vis') as HTMLTextAreaElement).value)

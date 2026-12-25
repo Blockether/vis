@@ -6,6 +6,7 @@ import {
   renderSessionScreen, sessionFixture, stepText, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
 } from './session-screen-harness';
 import type { SseEvent, HeldTurn } from '../lib/types';
+import { skipWaits } from '../test-clock';
 
 const linger = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -71,6 +72,7 @@ describe('an answer that arrives more than once', () => {
   }
 
   it('paints it once while it streams, at the terminal frame and as the stored row', async () => {
+    skipWaits();
     const { emit, stream, land } = mount();
     expect(await screen.findByText('explain the failure')).toBeInTheDocument();
     stream();

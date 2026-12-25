@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { PENDING_RETRY_MS, ProjectFolderSheet } from './ProjectFolderSheet';
+import { ProjectFolderSheet } from './ProjectFolderSheet';
 import type { GatewayClient } from '../lib/gateway';
 import type { FsListing } from '../lib/wire.generated';
+import { skipWaits } from '../test-clock';
 
 const HOME = '/Users/me';
 
@@ -25,7 +26,8 @@ function listing(isAllowed: boolean): FsListing {
 // Regression: one folder that macOS held for a privacy prompt kept the sheet on
 // "Reading folders..." with no word of why.
 describe('ProjectFolderSheet pending folders', () => {
-  it('names the folders that wait for macOS and reads again until they answer', { timeout: 10_000 }, async () => {
+  it('names the folders that wait for macOS and reads again until they answer', async () => {
+    skipWaits();
     const browse = vi.fn(async () => listing(browse.mock.calls.length > 1));
     render(
       <ProjectFolderSheet
@@ -44,9 +46,7 @@ describe('ProjectFolderSheet pending folders', () => {
     expect(screen.getByRole('button', { name: /Desktop/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /code/ })).toBeEnabled();
 
-    await waitFor(() => expect(screen.queryByText('macOS asks for access on tower')).toBeNull(), {
-      timeout: PENDING_RETRY_MS + 2000,
-    });
+    await waitFor(() => expect(screen.queryByText('macOS asks for access on tower')).toBeNull());
     expect(browse).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('button', { name: /Desktop/ })).toBeEnabled();
   });

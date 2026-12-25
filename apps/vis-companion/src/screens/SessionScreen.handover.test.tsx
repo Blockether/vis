@@ -8,6 +8,7 @@ import {
   renderSessionScreen, sessionFixture, stepUpdated, subscriptionHub, turnEnded, turnRow, turnStep,
 } from './session-screen-harness';
 import type { SseEvent, HeldTurn } from '../lib/types';
+import { skipWaits } from '../test-clock';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -119,6 +120,7 @@ describe('a finished turn handed to its persisted row', () => {
   });
 
   it('keeps one canonical answer through terminal handover', async () => {
+    skipWaits();
     const events = subscriptionHub();
     let finished = false;
     renderSessionScreen({
@@ -411,6 +413,7 @@ describe('a turn cancelled from this screen', () => {
   // that ends the stopped turn. The provisional row waits for its stored row, and the hollow
   // row that ended that wait took the streamed work with it.
   it('keeps the work when a queued turn takes the bubble of the stopped one', async () => {
+    skipWaits();
     const events = subscriptionHub();
     const partial = {
       id: 'gw-stopped',

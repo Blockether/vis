@@ -14,7 +14,7 @@ it('shows the first Space of a machine without projects', async () => {
   await user.type(screen.getByLabelText('Space name'), 'MySpace');
   await user.click(screen.getByRole('button', { name: 'Create' }));
   // The next poll, 5 s later, also brings the Space. It must not take that long.
-  expect(await screen.findByRole('button', { name: 'Space MySpace' }, { timeout: 2000 })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Space MySpace' })).toBeVisible();
   // A session needs a project, so the empty list says what to do first.
   await user.click(screen.getByRole('button', { name: 'New session in MySpace' }));
   expect(await screen.findByText('No projects yet. Add a project first.')).toBeVisible();

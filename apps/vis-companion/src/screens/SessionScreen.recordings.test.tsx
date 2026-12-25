@@ -2,12 +2,14 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayError } from '../lib/gateway';
+import { skipWaits } from '../test-clock';
 import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
 
 // Regression: session 388aa964-07cf-498a-a6d7-71c49c86b491 reopened with a
 // playable recording but no transcription, even after the gateway finished it.
 describe('persisted recording transcriptions', () => {
   it('refreshes a completed turn that has no words yet', async () => {
+    skipWaits();
     const attachment = {
       id: 'recording',
       filename: 'meeting.m4a',
@@ -33,7 +35,7 @@ describe('persisted recording transcriptions', () => {
       },
     });
     const player = view.container.querySelector('audio');
-    const disclosure = await screen.findByText('TRANSCRIPTION', {}, { timeout: 2500 });
+    const disclosure = await screen.findByText('TRANSCRIPTION');
     act(() => disclosure.click());
     expect(screen.getByText(/We agreed to meet on Friday/)).toBeInTheDocument();
     expect(view.container.querySelector('audio')).toBe(player);
@@ -73,6 +75,7 @@ describe('persisted recording transcriptions', () => {
   // Session 1fb27f24: a new recording had no words and showed `–:––` until a reload,
   // because no read waited for the duration that the compactor stores later.
   it('reads a recording again until it has a duration', async () => {
+    skipWaits();
     const attachment = {
       id: 'recording',
       filename: 'memo.m4a',
@@ -88,7 +91,7 @@ describe('persisted recording transcriptions', () => {
     renderSessionScreen({
       client: { cachedTranscript: () => [turn], transcript: async () => [turn], fetchTurnAttachments },
     });
-    expect(await screen.findByText('0:00 / 45:45', {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(await screen.findByText('0:00 / 45:45')).toBeInTheDocument();
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(2);
   });
 });

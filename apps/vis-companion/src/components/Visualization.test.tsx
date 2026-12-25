@@ -174,7 +174,7 @@ it('can retry a failed visualization without reloading the session', async () =>
   vi.stubGlobal('fetch', async () => new Response('<p>Recovered</p>'));
   const attachment = iterationAttachment({filename: 'panel.visualize.html', media_type: 'text/html', iteration_id: 'step'});
   render(<AttachmentRail client={client} sid="s" attachments={[attachment]} />);
-  await userEvent.setup().click(await screen.findByRole('button', {name: 'Retry visualization'}, {timeout: 1000}));
+  await userEvent.setup().click(await screen.findByRole('button', {name: 'Retry visualization'}));
   expect(await screen.findByTitle('Visualization')).toHaveAttribute('srcdoc', expect.stringContaining('Recovered'));
   expect(attachmentUrl).toHaveBeenCalledTimes(2);
 });
