@@ -816,7 +816,6 @@
           "description": "Show text when the user prints the page. Decode the fields in data. If next is null, there is no next call.",
           "properties": {
             "text": {"type": "string"},
-            "display": {"type": "string", "description": "The text to show when the guest prints a log result as a record."},
             "next_offset": {
               "description": "Use one offset for a single list or one entry per path for a batch. A null entry means that path has no next page. Use next to decide whether to make another call.",
               "oneOf": [

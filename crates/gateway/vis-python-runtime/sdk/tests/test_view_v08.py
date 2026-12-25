@@ -349,13 +349,9 @@ def test_local_unjailed_shell_tracks_named_command_cwd_pid_and_exit(tmp_path):
             str(tmp_path),
         )
         assert process.pid > 0
-        assert result.status == "exited" and result.out.splitlines() == ["one", "two"]
-        tail = process.logs(-1)
-        assert (tail["out"], tail["offset"], tail["next_offset"], tail["is_eof"]) == (
-            "two\n",
-            4,
-            8,
-            True,
-        )
+        assert result.status == "exited" and result.stdout.splitlines() == [
+            "one",
+            "two",
+        ]
         with pytest.raises(errors.PermissionDenied):
             Shell("true", is_jailed=True, cwd=str(tmp_path))

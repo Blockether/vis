@@ -13,7 +13,6 @@ crate::vocab::vocabulary! {
     /// `shell-result.json` `/$defs/shell_result/properties/stage`.
     ShellStage {
         Run => "run",
-        Logs => "logs",
         Send => "send",
     }
     /// `shell-result.json` `/$defs/shell_result/properties/status`.
@@ -23,12 +22,42 @@ crate::vocab::vocabulary! {
         Stopped => "stopped",
         Failed => "failed",
     }
+    /// `shell-result.json` `/$defs/shell_stream`.
+    ShellStream {
+        Stdout => "stdout",
+        Stderr => "stderr",
+    }
+}
+
+/// The part of a stream to read.
+/// `shell-result.json` `/$defs/shell_range`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ShellRange {
+    pub stream: ShellStream,
+    /// The byte to start from. The default is 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
+    /// The most bytes of this part, up to 262,144. The default is 16,384.
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+}
+
+impl ShellRange {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(stream: ShellStream) -> Self {
+        Self {
+            stream,
+            offset: None,
+            limit: None,
+        }
+    }
 }
 
 /// Bounds: a rule in `if`.
 /// `shell-result.json` `/$defs/shell_result`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[expect(clippy::struct_excessive_bools, reason = "The contract has them")]
 pub struct ShellResult {
     pub already_running: bool,
     pub attach: Option<String>,
@@ -42,21 +71,19 @@ pub struct ShellResult {
     pub id: String,
     /// Milliseconds since the last output, or since start if there has been none.
     pub idle_ms: u64,
-    pub is_eof: bool,
     pub keys: Option<String>,
-    pub next_offset: u64,
     pub note: Option<String>,
-    pub offset: u64,
-    pub out: String,
-    pub out_omitted_chars: u64,
-    /// Only standard output, once the process ends. A terminal merges both streams here.
+    /// Standard output, once the process ends. A terminal has one stream, so this is all its text.
+    /// Read the text of a running process, or a text that is cut, in parts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stdout: Option<String>,
+    /// The characters left out of the middle of stdout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stdout_omitted_chars: Option<u64>,
-    /// Only standard error, once the process ends. Empty for a terminal.
+    /// Standard error, once the process ends. Empty for a terminal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stderr: Option<String>,
+    /// The characters left out of the middle of stderr.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stderr_omitted_chars: Option<u64>,
     pub pid: u64,
@@ -73,4 +100,15 @@ pub struct ShellResult {
     pub waiting_for_input: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub op: Option<ShellResultOp>,
+}
+
+/// One part of the text of a stream. Offsets are bytes of the stream.
+/// `shell-result.json` `/$defs/shell_text`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ShellText {
+    pub text: String,
+    /// The offset after this part.
+    pub next: u64,
+    /// The bytes of the whole stream so far.
+    pub size: u64,
 }

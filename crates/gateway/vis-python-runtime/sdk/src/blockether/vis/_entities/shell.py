@@ -4,20 +4,16 @@ from __future__ import annotations
 
 import base64
 import builtins
-from collections.abc import Generator, Mapping, Sequence
-from typing import Any, Literal, TypedDict, cast
+import functools
+from collections.abc import Callable, Generator, Mapping, Sequence
+from typing import Any, Literal, TypedDict
 
 import blockether.vis as _vis
+from blockether.vis import _binding
+from blockether.vis._binding import Binding
 from blockether.vis._contracts import validate
-from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis._shell_result import (
-    AsyncShellResult,
-    ShellLogOptions,
-    ShellResult,
-    ShellStream,
-    _log_page_count,
-)
-from blockether.vis._types_generated import ShellLogPage
+from blockether.vis._ops import Entity, Maker, entity_binding, operation
+from blockether.vis._shell_result import ShellResult
 
 
 class ShellStatus(TypedDict, total=False):
@@ -26,33 +22,34 @@ class ShellStatus(TypedDict, total=False):
     id: str
     shell: Literal["bash", "pwsh"]
     status: str
-    out: str
 
 
-def _shell_result(raw: Any, maker: Maker) -> ShellResult | None:
-    if raw is None or isinstance(raw, ShellResult):
-        return raw
+def _shell_result(raw: Any, _maker: Maker) -> ShellResult | None:
+    return None if raw is None else ShellResult(raw)
 
-    shell = maker.make(Shell, raw)
-    if maker.flavor == "async":
-        return AsyncShellResult(raw, shell.logs)
 
-    def read_logs(options: ShellLogOptions) -> Mapping[str, Any]:
-        count: int | Literal["all"] | None = options.get("max_pages")
-        if count is None and "max_pages" in options:
-            count = "all"
-        return cast(
-            Mapping[str, Any],
-            shell.logs(
-                options.get("offset"),
-                lines=options.get("lines"),
-                limit=options.get("limit"),
-                max_pages=count,
-                stream=options.get("stream"),
-            ),
-        )
+def _stream(stub: Callable[[Shell], str]) -> Callable[[Shell], str]:
+    """Read the whole text of the stream that `stub` names."""
 
-    return ShellResult(raw, read_logs)
+    def request(shell: Shell, binding: Binding) -> tuple[str, dict[str, Any], Binding]:
+        session = shell._data.get("session_id") or _binding.session_id(binding, None)
+        args = {"self": shell._data, "session": session, "stream": stub.__name__}
+        return "Shell._text", args, binding
+
+    @functools.wraps(stub)
+    def read(self: Shell) -> str:
+        binding = entity_binding(self, "sync") or _binding.get("sync")
+        return binding.backend.call(*request(self, binding))
+
+    @functools.wraps(stub)
+    async def aread(self: Shell) -> str:
+        binding = entity_binding(self, "async") or _binding.get("async")
+        if (started := getattr(self, "_started", None)) is not None:
+            await started
+        return await binding.backend.acall(*request(self, binding))
+
+    vars(read)["__vis_async__"] = aread
+    return read
 
 
 def _shell_list(raw: list | dict, maker: Maker) -> list[Shell]:
@@ -103,21 +100,6 @@ def _validate_start(args: dict[str, Any]) -> None:
             "allow_read_write": paths,
         },
     )
-
-
-def _validate_logs(args: dict[str, Any]) -> None:
-    for name in ("offset", "lines", "limit"):
-        value = args[name]
-        if value is not None and (
-            type(value) is not int or not -(2**63) <= value < 2**63
-        ):
-            raise ValueError(f"Shell log {name} must be a whole 64-bit integer")
-    if args["limit"] is not None and args["limit"] < 0:
-        raise ValueError("Shell log limit must not be negative")
-    if args["stream"] not in (None, "out", "stdout", "stderr"):
-        raise ValueError("Shell log stream must be out, stdout or stderr")
-    if args["max_pages"] != "all":
-        _log_page_count(args["max_pages"])
 
 
 def _validate_input(args: dict[str, Any]) -> None:
@@ -174,6 +156,21 @@ class Shell(Entity):
         """The process ID, if available."""
         return self._data.get("pid")
 
+    @property
+    @_stream
+    def stdout(self) -> str:
+        """The whole text of standard output so far, also while the process runs.
+
+        A terminal has one stream, so all its text is here.
+        """
+        ...
+
+    @property
+    @_stream
+    def stderr(self) -> str:
+        """The whole text of standard error so far, also while the process runs."""
+        ...
+
     @classmethod
     @operation(
         "Shell.attach",
@@ -197,25 +194,7 @@ class Shell(Entity):
 
     @operation("Shell.wait", kind="method", result=_shell_result)
     def wait(self, timeout: float | None = None) -> ShellResult:
-        """Wait for the process to stop and return its result."""
-        ...
-
-    @operation("Shell.logs", kind="method", validate=_validate_logs)
-    def logs(
-        self,
-        offset: int | None = None,
-        *,
-        lines: int | None = None,
-        limit: int | None = None,
-        max_pages: int | Literal["all"] | None = None,
-        stream: ShellStream | None = None,
-    ) -> ShellLogPage:
-        """Read a byte and line window. A negative offset reads from the end.
-
-        Give a positive page count or ``"all"`` to get the window text in one call.
-        The offsets and end flag then describe the last page.
-        Select merged output (``"out"``), ``"stdout"`` or ``"stderr"``.
-        """
+        """Wait for the process to stop. The result has the whole text of both streams."""
         ...
 
     @operation("Shell.type", kind="method", validate=_validate_input)

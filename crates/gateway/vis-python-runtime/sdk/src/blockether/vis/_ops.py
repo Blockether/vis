@@ -53,31 +53,13 @@ def table() -> dict[str, Any]:
 def _table() -> dict[str, Any]:
     from blockether.vis import _contracts
 
-    return _gateway_operations(
-        _contracts.schema("sdk")["x-vis-sdk"], _contracts.schema("gateway")
-    )
+    return session_operations(_contracts.schema("sdk")["x-vis-sdk"])
 
 
-def _gateway_operations(
-    table: dict[str, Any], gateway: dict[str, Any]
-) -> dict[str, Any]:
-    # The gateway declares the stream query before the SDK operation table does.
+def session_operations(table: dict[str, Any]) -> dict[str, Any]:
+    """Give the operations of a session its ID in the path."""
     operations = []
     for op in table["operations"]:
-        if op["id"] == "Shell.logs" and "stream" not in op["params"]:
-            path = op["route"].split(" ", 1)[1]
-            route = next(
-                route for route in gateway["x-vis-routes"] if route["path"] == path
-            )
-            if any(
-                param["name"] == "stream" and param["in"] == "query"
-                for param in route["operations"]["get"]["parameters"]
-            ):
-                op = {
-                    **op,
-                    "params": [*op["params"], "stream"],
-                    "query": [*op["query"], "stream"],
-                }
         if op["scope"] == "session" and "/:sid/" in (op["route"] or ""):
             op = {**op, "path": {"sid": "session", **op["path"]}}
         operations.append(op)
@@ -139,26 +121,31 @@ class Entity:
         return hash((type(self).__name__, self._data.get("id")))
 
 
+def entity_binding(target: Any, flavor: Literal["sync", "async"]) -> Binding | None:
+    """Return the binding for a call on ``target``, or None when it has none."""
+    own = getattr(target, "_binding", None)
+    if own is None:
+        return None
+    if own.flavor not in ("host", flavor):
+        hint = "blockether.vis.aio" if own.flavor == "async" else "blockether.vis"
+        raise errors.WrongClient(f"this binding is {own.flavor}: use {hint}")
+    active = _binding.current.get()
+    if active is None:
+        return own
+    if active.backend is not own.backend:
+        raise errors.WrongClient(
+            f"this {type(target).__name__} belongs to another client"
+        )
+    return active
+
+
 def _binding_for(
     op: Operation, bound: inspect.BoundArguments, flavor: Literal["sync", "async"]
 ) -> Binding:
     if op.kind in ("method", "constructor"):
-        target = next(iter(bound.arguments.values()))
-        own = getattr(target, "_binding", None)
+        own = entity_binding(next(iter(bound.arguments.values())), flavor)
         if own is not None:
-            if own.flavor not in ("host", flavor):
-                hint = (
-                    "blockether.vis.aio" if own.flavor == "async" else "blockether.vis"
-                )
-                raise errors.WrongClient(f"this binding is {own.flavor}: use {hint}")
-            active = _binding.current.get()
-            if active is None:
-                return own
-            if active.backend is not own.backend:
-                raise errors.WrongClient(
-                    f"this {type(target).__name__} belongs to another client"
-                )
-            return active
+            return own
     return _binding.get(flavor)
 
 
@@ -386,6 +373,15 @@ def _async_twin(sync: Callable[..., Any]) -> Callable[..., Any]:
     return twin
 
 
+def _unwrapped(member: Any) -> tuple[Any, Callable[[Any], Any] | None]:
+    """The function of a class member, and the wrapper that holds it."""
+    if isinstance(member, classmethod):
+        return member.__func__, classmethod
+    if isinstance(member, staticmethod):
+        return member.__func__, None
+    return (member.fget, property) if isinstance(member, property) else (member, None)
+
+
 def mirror_class(cls: type) -> type:
     """Return the aio twin of entity ``cls``: every operation method becomes ``async def``."""
     if cls in _TWINS:
@@ -395,17 +391,13 @@ def mirror_class(cls: type) -> type:
         "__qualname__": cls.__qualname__,
     }
     for name, member in vars(cls).items():
-        raw = (
-            member.__func__
-            if isinstance(member, (classmethod, staticmethod))
-            else member
-        )
+        raw, wrap = _unwrapped(member)
         twin = getattr(raw, "__vis_async__", None)
         if twin is None:
             if getattr(raw, "__vis_operation__", None) is None:
                 continue
             twin = _async_twin(raw)
-        namespace[name] = classmethod(twin) if isinstance(member, classmethod) else twin
+        namespace[name] = twin if wrap is None else wrap(twin)
     await_handle = vars(cls).get("_async_await")
     if await_handle is not None:
         namespace["__await__"] = await_handle

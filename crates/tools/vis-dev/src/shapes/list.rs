@@ -548,6 +548,18 @@ pub(super) const SHAPES: &[Shape] = &[
             "ShellStatus",
         )
     },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/shell_stream", "ShellStream")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/shell_range", "ShellRange")
+    },
+    Shape {
+        module: "shell",
+        ..shape("shell-result", "/$defs/shell_text", "ShellText")
+    },
     shape("provider", "/$defs/report", "LimitsReport"),
     shape(
         "provider",

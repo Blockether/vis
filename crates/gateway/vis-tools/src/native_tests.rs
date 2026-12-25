@@ -248,10 +248,10 @@ impl Launcher for TestLauncher<'_> {
 #[test]
 fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     #[derive(Default)]
-    struct Events(vis_codec::lock::Lock<Vec<ShellResult>>);
+    struct Events(vis_codec::lock::Lock<Vec<(ShellResult, String)>>);
     impl Activity for Events {
-        fn shell(&self, _: &Caller, result: &ShellResult) {
-            self.0.lock().push(result.clone());
+        fn shell(&self, _: &Caller, result: &ShellResult, output: &str) {
+            self.0.lock().push((result.clone(), output.into()));
         }
     }
     let events = Events::default();
@@ -275,7 +275,7 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     );
     assert_eq!(started["snapshot"]["shell"], "bash");
     assert_eq!(events.0.lock().len(), 1);
-    assert_eq!(events.0.lock()[0].status, ShellStatus::Running);
+    assert_eq!(events.0.lock()[0].0.status, ShellStatus::Running);
     let handle = json!({"id":started["id"],"token":started["token"]});
     let snapshot = json!({"handle":handle,"operation":"snapshot","options":{}});
     let unowned = tools.call(
@@ -302,17 +302,8 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     let finished = &waited["finished"][0];
     assert_schema("shell-result", "shell_result", &finished["snapshot"]);
     let home = root.0.to_str().unwrap();
-    assert_eq!(finished["snapshot"]["out"], home);
+    assert_eq!(finished["snapshot"]["stdout"], home);
     assert_eq!(finished["snapshot"]["cwd"], home);
-    assert!(finished["display"].as_str().unwrap().ends_with("\n~"));
-    let raw = call(
-        &mut tools,
-        &owner,
-        "session.shell_operation",
-        json!([]),
-        json!({"handle":handle,"operation":"logs","options":{"max_pages":1}}),
-    );
-    assert_eq!(raw, home);
     let same = call(
         &mut tools,
         &owner,
@@ -323,9 +314,9 @@ fn package_shell_wait_and_snapshot_require_the_owned_handle() {
     assert_eq!(same, *finished);
     let updates = events.0.lock();
     assert_eq!(updates.len(), 2);
-    assert_eq!(updates[0].id, updates[1].id);
-    assert_eq!(updates[1].status, ShellStatus::Exited);
-    assert_eq!(updates[1].out, home);
+    assert_eq!(updates[0].0.id, updates[1].0.id);
+    assert_eq!(updates[1].0.status, ShellStatus::Exited);
+    assert_eq!(updates[1].1, home);
 }
 
 #[test]
@@ -372,7 +363,7 @@ fn a_closed_session_keeps_one_log_per_command() {
 }
 
 #[test]
-fn a_finished_shell_reports_each_stream_and_the_merged_log() {
+fn a_finished_shell_keeps_each_stream_apart() {
     let root = Scratch::new();
     let ids = Ids::default();
     let clock = Time(Instant::now());
@@ -400,17 +391,17 @@ fn a_finished_shell_reports_each_stream_and_the_merged_log() {
     assert_schema("shell-result", "shell_result", result);
     assert_eq!(result["stdout"], "out1out2");
     assert_eq!(result["stderr"], "err1");
-    let out = result["out"].as_str().unwrap();
-    assert_eq!(out.len(), "out1err1out2".len(), "{out}");
     for stream in ["stdout", "stderr"] {
-        let page = call(
+        let options = json!({"stream":stream});
+        let part = call(
             &mut tools,
             &owner,
             "session.shell_operation",
             json!([]),
-            json!({"handle":handle,"operation":"logs","options":{"stream":stream,"max_pages":1}}),
+            json!({"handle":handle,"operation":"read_text","options":options}),
         );
-        assert_eq!(page, result[stream]);
+        assert_eq!(part["text"], result[stream]);
+        assert_eq!(part["next"], part["size"]);
     }
 }
 
@@ -546,7 +537,7 @@ fn native_shell_reaps_exits_and_enforces_deadlines_without_waiters() {
     assert_schema("shell-result", "shell_result", result);
     assert_eq!(result["status"], "exited");
     assert_eq!(result["exit"], 3);
-    assert_eq!(result["out"], "first\n");
+    assert_eq!(result["stdout"], "first\n");
     let t = call(
         &mut tools,
         &client,

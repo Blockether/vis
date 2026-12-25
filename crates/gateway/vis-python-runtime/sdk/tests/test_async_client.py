@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import test_client
@@ -23,7 +24,7 @@ from blockether.vis import (
 )
 from blockether.vis._backend.gateway import _LEASE_POLICY
 from local_http import LocalHTTPServer
-from test_client import endpoint
+from test_client import endpoint, shell_part
 from test_client_v08 import _respond
 
 
@@ -594,7 +595,9 @@ def test_real_async_cancel_and_close(tmp_path, monkeypatch) -> None:
     asyncio.run(exercise())
 
 
-def test_async_shell_sends_pipe_flags_and_reads_a_stream() -> None:
+def test_async_shell_sends_pipe_flags_and_reads_whole_streams() -> None:
+    texts = {"stdout": "line\n" * 100_000, "stderr": "error"}
+
     def response(method, path, body):
         if path == "/v1/sessions/one/shell":
             assert json.loads(body)["is_stdin_open"] is True
@@ -602,24 +605,17 @@ def test_async_shell_sends_pipe_flags_and_reads_a_stream() -> None:
         if path == "/v1/sessions/one/shell/pipe/input":
             assert json.loads(body) == {"text": "", "is_enter": False, "is_last": True}
             return 200, {"id": "pipe", "status": "running"}
-        if path == "/v1/sessions/one/shell/pipe/log?start=0&stream=stderr":
-            return 200, {
-                "id": "pipe",
-                "out": "error",
-                "offset": 0,
-                "next_offset": 5,
-                "is_eof": True,
-            }
-        if path.startswith("/v1/sessions/one/shell/pipe?"):
+        if urlsplit(path).path == "/v1/sessions/one/shell/pipe/output":
+            return 200, shell_part(texts, path)
+        if urlsplit(path).path == "/v1/sessions/one/shell/pipe":
             return 200, {
                 "id": "pipe",
                 "session_id": "one",
                 "status": "exited",
                 "exit": 0,
-                "out": "line\nerror",
-                "stdout": "line\n",
+                "stdout": "line … \n",
                 "stderr": "error",
-                "stdout_omitted_chars": 0,
+                "stdout_omitted_chars": 300_000,
                 "stderr_omitted_chars": 0,
             }
         return _respond(method, path, body)
@@ -628,10 +624,10 @@ def test_async_shell_sends_pipe_flags_and_reads_a_stream() -> None:
         async with AsyncClient.gateway(url) as client, client.bind(session="one"):
             shell = aio.Shell("cat", is_stdin_open=True)
             await shell.type("", is_enter=False, is_last=True)
-            result = await shell.wait(timeout=2)
-            assert result.stdout == "line\n"
-            assert result.stderr == "error"
-            assert (await result.logs(0, stream="stderr"))["out"] == "error"
+            assert await shell.stdout == texts["stdout"]
+            for result in (await shell.wait(timeout=2), await shell.poll()):
+                assert (result.stdout, result.stderr) == (texts["stdout"], "error")
+                assert "stdout_omitted_chars" not in result
 
     with endpoint(response) as (url, _):
         asyncio.run(exercise(url))

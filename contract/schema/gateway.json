@@ -746,63 +746,39 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "shell_log_page",
+          "response_schema": "shell_text",
           "extension": "background",
           "sdk_owner": true,
           "parameters": [
             {
-              "name": "start",
+              "name": "stream",
               "in": "query",
+              "required": true,
               "schema": {
-                "type": "integer"
+                "enum": [
+                  "stdout",
+                  "stderr"
+                ]
               },
-              "description": "The byte offset to start from, or a negative number to start that many lines from the end."
+              "description": "The stream to read: stdout or stderr."
             },
             {
-              "name": "lines",
+              "name": "offset",
               "in": "query",
               "schema": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 0
               },
-              "description": "The maximum number of lines, with a negative value reading backward from the offset."
+              "description": "The byte to start from. The default is 0."
             },
             {
               "name": "limit",
               "in": "query",
               "schema": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 1
               },
-              "description": "The maximum number of log bytes in each page."
-            },
-            {
-              "name": "stream",
-              "in": "query",
-              "schema": {
-                "enum": [
-                  "out",
-                  "stdout",
-                  "stderr"
-                ]
-              },
-              "description": "The output to read: out for both streams in order (the default), stdout or stderr."
-            },
-            {
-              "name": "max_pages",
-              "in": "query",
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  {
-                    "type": "string",
-                    "const": "all"
-                  }
-                ]
-              },
-              "description": "The maximum number of pages in one window, or all to read until the end of the window. Omit for one page."
+              "description": "The most bytes in one part, up to 262,144. The default is 16,384."
             }
           ],
           "statuses": {
@@ -819,16 +795,16 @@
               "description": "The session or shell process is not available."
             },
             "200": {
-              "description": "Log text with the offsets of the last page."
+              "description": "One part of the text, the offset after it and the size of the stream."
             }
           },
           "tag": "observation",
-          "summary": "Read a shell log",
-          "description": "Read part of a live or finished shell process’s log. Read from `next_offset` to continue, or omit `start` to read the tail.",
+          "summary": "Read shell output",
+          "description": "Read a part of stdout or stderr of a live or finished shell process. Read from `next` to continue.",
           "section": "Shell"
         }
       },
-      "path": "/v1/sessions/:sid/shell/:shell-id/log"
+      "path": "/v1/sessions/:sid/shell/:shell-id/output"
     },
     {
       "audience": "sdk",
@@ -10565,8 +10541,21 @@
           "type": "string",
           "minLength": 1
         },
-        "out": {
-          "type": "string"
+        "stdout": {
+          "type": "string",
+          "description": "Standard output, once the process ends."
+        },
+        "stdout_omitted_chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stderr": {
+          "type": "string",
+          "description": "Standard error, once the process ends."
+        },
+        "stderr_omitted_chars": {
+          "type": "integer",
+          "minimum": 0
         },
         "timed_out": {
           "type": "boolean",
@@ -10622,56 +10611,14 @@
         },
         "status": {
           "type": "string"
-        },
-        "out": {
-          "type": "string"
         }
       },
       "required": [
         "id"
       ]
     },
-    "shell_log_page": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "status": {
-          "type": "string"
-        },
-        "out": {
-          "type": "string"
-        },
-        "stage": {
-          "type": "string"
-        },
-        "exit": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "next_offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "is_eof": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "out",
-        "offset",
-        "next_offset",
-        "is_eof"
-      ]
+    "shell_text": {
+      "$ref": "shell-result.json#/$defs/shell_text"
     },
     "sdk_shell_input": {
       "type": "object",

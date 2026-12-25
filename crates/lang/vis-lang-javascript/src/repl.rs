@@ -466,9 +466,8 @@ async fn finish_start(
             }
             if task.wait(Some(Duration::from_millis(100))).await? {
                 return Err(fault(format!(
-                    "{selected} exited during startup: {}{}",
-                    task.stdout(),
-                    task.stderr()
+                    "{selected} exited during startup: {}",
+                    vis_lang::said(task).await
                 )));
             }
         }

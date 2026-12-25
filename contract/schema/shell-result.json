@@ -17,13 +17,8 @@
         "finished_at",
         "id",
         "idle_ms",
-        "is_eof",
         "keys",
-        "next_offset",
         "note",
-        "offset",
-        "out",
-        "out_omitted_chars",
         "pid",
         "rss_bytes",
         "shell",
@@ -76,43 +71,42 @@
           "minimum": 0,
           "description": "Milliseconds since the last output, or since start if there has been none."
         },
-        "is_eof": {
-          "type": "boolean"
-        },
         "keys": {
           "type": [
             "string",
             "null"
           ]
         },
-        "next_offset": {"type": "integer", "minimum": 0},
         "note": {
           "type": [
             "string",
             "null"
           ]
         },
-        "offset": {"type": "integer", "minimum": 0},
-        "out": {
-          "type": "string"
-        },
-        "out_omitted_chars": {"type": "integer", "minimum": 0},
         "stdout": {
           "type": "string",
-          "description": "Only standard output, once the process ends. A terminal merges both streams here."
+          "description": "Standard output, once the process ends. A terminal has one stream, so this is all its text. Read the text of a running process, or a text that is cut, in parts."
         },
-        "stdout_omitted_chars": {"type": "integer", "minimum": 0},
+        "stdout_omitted_chars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The characters left out of the middle of stdout."
+        },
         "stderr": {
           "type": "string",
-          "description": "Only standard error, once the process ends. Empty for a terminal."
+          "description": "Standard error, once the process ends. Empty for a terminal."
         },
-        "stderr_omitted_chars": {"type": "integer", "minimum": 0},
+        "stderr_omitted_chars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The characters left out of the middle of stderr."
+        },
         "pid": {"type": "integer", "minimum": 0},
         "rss_bytes": {"type": ["integer", "null"], "minimum": 0},
         "shell": {
           "enum": ["bash", "pwsh"]
         },
-        "stage": {"enum": ["run", "logs", "send"]},
+        "stage": {"enum": ["run", "send"]},
         "started_at": {"type": "integer", "minimum": 0},
         "status": {"enum": ["running", "exited", "stopped", "failed"]},
         "timed_out": {
@@ -126,6 +120,29 @@
         "op": {
           "const": "shell"
         }
+      }
+    },
+    "shell_stream": {"enum": ["stdout", "stderr"]},
+    "shell_range": {
+      "type": "object",
+      "description": "The part of a stream to read.",
+      "required": ["stream"],
+      "additionalProperties": false,
+      "properties": {
+        "stream": {"$ref": "#/$defs/shell_stream"},
+        "offset": {"type": "integer", "minimum": 0, "description": "The byte to start from. The default is 0."},
+        "limit": {"type": "integer", "minimum": 1, "description": "The most bytes of this part, up to 262,144. The default is 16,384."}
+      }
+    },
+    "shell_text": {
+      "type": "object",
+      "description": "One part of the text of a stream. Offsets are bytes of the stream.",
+      "required": ["text", "next", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "text": {"type": "string"},
+        "next": {"type": "integer", "minimum": 0, "description": "The offset after this part."},
+        "size": {"type": "integer", "minimum": 0, "description": "The bytes of the whole stream so far."}
       }
     }
   }

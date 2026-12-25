@@ -68,7 +68,6 @@ result = shell.wait()
 print(result.stdout)  # hello world
 ```
 
-A finished result has `stdout`, `stderr`, and their omitted-character counts.
-`out` still holds the merged output. Use `shell.logs(stream="stderr")` to read
-just stderr; `stream="stdout"` reads just stdout. A terminal merges both into
-stdout, leaving stderr empty.
+`stdout` and `stderr` are the whole text of each stream, on the result and on the
+shell itself while it runs. They are never mixed. A terminal has one stream, so all
+its text is in `stdout`.

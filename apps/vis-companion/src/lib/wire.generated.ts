@@ -433,7 +433,12 @@ export interface SdkShell {
   cwd?: string | null;
   pid?: number | null;
   status: string;
-  out?: string;
+  /** Standard output, once the process ends. */
+  stdout?: string;
+  stdout_omitted_chars?: number;
+  /** Standard error, once the process ends. */
+  stderr?: string;
+  stderr_omitted_chars?: number;
   /** The process stopped because its deadline expired. */
   timed_out?: boolean;
   /** The process deadline in milliseconds, when it expired. */
@@ -448,19 +453,9 @@ export interface SdkShellList {
 export interface SdkShellIo {
   id: string;
   status?: string;
-  out?: string;
 }
 
-export interface ShellLogPage {
-  id: string;
-  status?: string;
-  out: string;
-  stage?: string;
-  exit?: number | null;
-  offset: number;
-  next_offset: number;
-  is_eof: boolean;
-}
+export type ShellText = ShellResultShellText;
 
 export interface SdkShellInput {
   text: string;
@@ -6770,8 +6765,6 @@ export interface RuntimePageEnvelope {
   /** Show text when the user prints the page. */
   __vis_page__: {
     text: string;
-    /** The text to show when the guest prints a log result as a record. */
-    display?: string;
     /** Use one offset for a single list or one entry per path for a batch. */
     next_offset: number | (number | null)[] | null;
     next: RuntimePageNext | null;
@@ -7053,6 +7046,64 @@ export interface RuntimePackageSessionPresentation {
 }
 
 export type RuntimePackageSessionGuide = CommonNonBlankString;
+
+export type ShellResult = ShellResultShellResult;
+
+export interface ShellResultShellResult {
+  already_running: boolean;
+  attach: string | null;
+  command: string;
+  cpu_ms: number | null;
+  cpu_percent: number | null;
+  cwd: string;
+  duration_ms: number | null;
+  exit: number | null;
+  finished_at: number | null;
+  id: string;
+  /** Milliseconds since the last output, or since start if there has been none. */
+  idle_ms: number;
+  keys: string | null;
+  note: string | null;
+  /** Standard output, once the process ends. */
+  stdout?: string;
+  /** The characters left out of the middle of stdout. */
+  stdout_omitted_chars?: number;
+  /** Standard error, once the process ends. */
+  stderr?: string;
+  /** The characters left out of the middle of stderr. */
+  stderr_omitted_chars?: number;
+  pid: number;
+  rss_bytes: number | null;
+  shell: 'bash' | 'pwsh';
+  stage: 'run' | 'send';
+  started_at: number;
+  status: 'running' | 'exited' | 'stopped' | 'failed';
+  timed_out?: boolean;
+  timeout_ms?: number | null;
+  uptime_ms: number;
+  waiting_for_input: boolean;
+  op?: 'shell';
+}
+
+export type ShellResultShellStream = 'stdout' | 'stderr';
+
+/** The part of a stream to read. */
+export interface ShellResultShellRange {
+  stream: ShellResultShellStream;
+  /** The byte to start from. */
+  offset?: number;
+  /** The most bytes of this part, up to 262,144. */
+  limit?: number;
+}
+
+/** One part of the text of a stream. */
+export interface ShellResultShellText {
+  text: string;
+  /** The offset after this part. */
+  next: number;
+  /** The bytes of the whole stream so far. */
+  size: number;
+}
 
 export type Symbol = SymbolDeclaration;
 

@@ -515,7 +515,7 @@ class ShellTextTest(unittest.TestCase):
         job = self.task(
             status="exited",
             exit=0,
-            stdout="a… stdout clipped …a",
+            stdout="a… output cut …a",
             stdout_omitted_chars=199_998,
             stderr="short",
             stderr_omitted_chars=0,

@@ -479,8 +479,6 @@ def _result(
             "space_id": named or only,
             "_is_implied": named is None,
         }
-    if op == "Shell.poll":
-        return _shell_result(raw)
     if op in {"Model.list", "Model.limits"}:
         from blockether.vis._contracts import validate
 
@@ -592,6 +590,50 @@ def _input_route(route: RouteRequest, raw: Any) -> RouteRequest:
 
 def _shell_result(raw: Any) -> Any:
     return raw if _response_field("Shell.wait", raw, "status") != "running" else None
+
+
+# One answer cannot hold a long text. A stream of more than 16 MB loses its middle,
+# as in a session.
+_TEXT_PART = 256 * 1024
+_TEXT_HEAD, _TEXT_TAIL = 4_000_000, 12_000_000
+
+
+def _stream_text(
+    path: Mapping[str, Any], stream: str
+) -> Generator[RouteRequest, Any, str]:
+    """Ask for the text of one stream in parts, and return all of it."""
+    parts: list[str] = []
+    offset, end = 0, None
+    while end is None or offset < end:
+        query = {"stream": stream, "offset": offset, "limit": _TEXT_PART}
+        part = yield RouteRequest(
+            "GET", "/v1/sessions/:sid/shell/:shell-id/output", dict(path), query, None
+        )
+        parts.append(part["text"])
+        if end is None:
+            # A running process can write faster than this reads.
+            end = part["size"]
+        if part["next"] <= offset:
+            break
+        offset = part["next"]
+        if _TEXT_HEAD <= offset < end - _TEXT_TAIL:
+            tail = end - _TEXT_TAIL
+            parts.append(
+                f"\n… {(tail - offset) / 1e6:.1f} MB left out of the middle …\n"
+            )
+            offset = tail
+    return "".join(parts)
+
+
+def _whole_result(
+    path: Mapping[str, Any], raw: Mapping[str, Any]
+) -> Generator[RouteRequest, Any, dict[str, Any]]:
+    """Return the result of an ended process with the whole text of each stream."""
+    result = dict(raw)
+    for stream in ("stdout", "stderr"):
+        if result.pop(f"{stream}_omitted_chars", 0):
+            result[stream] = yield from _stream_text(path, stream)
+    return result
 
 
 def _signal(event: Any) -> Any:
@@ -1231,6 +1273,28 @@ class RouteBackend:
             await watch._aacknowledge(owner)
         return AsyncCouncilWatch(watch, owner)
 
+    def _answer(self, work: Generator[RouteRequest, Any, Any]) -> Any:
+        """Send each request of ``work`` and return its result."""
+        try:
+            request = next(work)
+            while True:
+                request = work.send(self._request(*request, None))
+        except StopIteration as done:
+            return done.value
+
+    async def _aanswer(self, work: Generator[RouteRequest, Any, Any]) -> Any:
+        try:
+            request = next(work)
+            while True:
+                request = work.send(await self._arequest(*request, None))
+        except StopIteration as done:
+            return done.value
+
+    @staticmethod
+    def _shell_text_work(args: Args) -> Generator[RouteRequest, Any, str]:
+        path = {"sid": args["session"], "shell-id": args["self"]["id"]}
+        return _stream_text(path, args["stream"])
+
     def _shell_wait(self, route: RouteRequest, timeout: float | None) -> Any:
         from blockether.vis._entities._council_tasks import _ShellReceipt, _TaskOwner
 
@@ -1494,6 +1558,8 @@ class RouteBackend:
             return self._request(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return self._request(*self._history_text_route(args), None)
+        if op == "Shell._text":
+            return self._answer(self._shell_text_work(args))
         if op == "Session.spaces":
             read = self._dispatch.require("Session.read", args, binding)
             session = self._request(*read, None)
@@ -1551,8 +1617,12 @@ class RouteBackend:
                 except errors.VisError:
                     pass
                 raise
-        if op == "Shell.wait":
-            return self._shell_wait(route, timeout)
+        if op in {"Shell.wait", "Shell.poll"}:
+            if op == "Shell.wait":
+                ended = self._shell_wait(route, timeout)
+            else:
+                ended = _shell_result(self._request(*route, timeout))
+            return ended and self._answer(_whole_result(route.path_params, ended))
         if op == "Attachment.list" and args["turns"] is not None:
             turns = _turn_selectors(args["turns"])
             history = (
@@ -1594,6 +1664,8 @@ class RouteBackend:
             return await self._arequest(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return await self._arequest(*self._history_text_route(args), None)
+        if op == "Shell._text":
+            return await self._aanswer(self._shell_text_work(args))
         if op == "Session.spaces":
             read = self._dispatch.require("Session.read", args, binding)
             session = await self._arequest(*read, None)
@@ -1655,8 +1727,14 @@ class RouteBackend:
                 except errors.VisError:
                     pass
                 raise
-        if op == "Shell.wait":
-            return await self._ashell_wait(route, timeout)
+        if op in {"Shell.wait", "Shell.poll"}:
+            if op == "Shell.wait":
+                ended = await self._ashell_wait(route, timeout)
+            else:
+                ended = _shell_result(await self._arequest(*route, timeout))
+            return ended and await self._aanswer(
+                _whole_result(route.path_params, ended)
+            )
         if op == "Attachment.list" and args["turns"] is not None:
             turns = _turn_selectors(args["turns"])
             history = (

@@ -59,7 +59,6 @@ const BUILTINS: &[(&str, &str)] = &[
     ("snapshot", "Read the current state of a task."),
     ("cancel", "Stop a task."),
     ("send", "Send input to a running task."),
-    ("logs", "Read the output log of a task."),
     (
         "gather",
         "Run some calls at the same time and return each result.",

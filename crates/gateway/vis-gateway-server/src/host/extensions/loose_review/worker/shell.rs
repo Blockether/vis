@@ -436,10 +436,11 @@ impl Shells {
                 let wait = (wait.clamp(0.0, 30.0) * 1000.0) as u64;
                 self.read(id, wait, cancel).map(service_shape)
             }
-            "shell-logs" => {
-                let (id, options) = serde_json::from_value(payload).map_err(|_| NO_ID)?;
+            "shell-output" => {
+                let (id, range) = serde_json::from_value(payload)
+                    .map_err(|_| "Use a Shell task ID and a stream: stdout or stderr.")?;
                 let id = resolve(id)?;
-                self.call(ShellCall::Logs { id, options }, cancel)
+                self.call(ShellCall::Output { id, range }, cancel)
                     .map_err(|error| message(&error))
             }
             "shell-send" => {

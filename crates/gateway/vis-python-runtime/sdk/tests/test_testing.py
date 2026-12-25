@@ -208,7 +208,7 @@ def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
         snapshot = next(replies)
         return SimpleNamespace(
             wait=lambda: SimpleNamespace(
-                exit=0, out=json.dumps({key: snapshot[key] for key in fields})
+                exit=0, stdout=json.dumps({key: snapshot[key] for key in fields})
             )
         )
 

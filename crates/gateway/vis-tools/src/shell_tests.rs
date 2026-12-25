@@ -4,10 +4,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
 use vis_contract::{
     nullable::Nullable,
-    shell::{Interpreter, ShellResult, ShellStage, ShellStart, ShellStatus},
+    shell::{
+        Interpreter, ShellRange, ShellResult, ShellStage, ShellStart, ShellStatus, ShellStream,
+        ShellText,
+    },
 };
 use vis_gateway_core::ports::BoxFuture;
-use vis_testkit::{assert_schema, load_fixture};
+use vis_testkit::assert_schema;
 
 struct Time(AtomicU64);
 impl Clock for Time {
@@ -139,13 +142,8 @@ pub(super) fn result(id: &str, command: &str, status: ShellStatus) -> ShellResul
         finished_at: None,
         id: id.into(),
         idle_ms: 0,
-        is_eof: status != ShellStatus::Running,
         keys: None,
-        next_offset: 0,
         note: None,
-        offset: 0,
-        out: String::new(),
-        out_omitted_chars: 0,
         stdout: None,
         stdout_omitted_chars: None,
         stderr: None,
@@ -167,8 +165,8 @@ pub(super) fn result(id: &str, command: &str, status: ShellStatus) -> ShellResul
 fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
     Fake {
         clock,
+        stdout: log.clone(),
         log,
-        stdout: Vec::new(),
         exits_at: 1500,
         last_output_at: Lock::new(None),
         stop: AtomicBool::new(false),
@@ -185,25 +183,26 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
     }
 }
 
+fn part(raw: &[u8], offset: u64, limit: u64) -> ShellText {
+    let mut range = ShellRange::new(ShellStream::Stdout);
+    (range.offset, range.limit) = (Some(offset), Some(limit));
+    shell_log::part(&raw.to_vec().into(), &range).unwrap()
+}
+
 #[test]
-fn terminal_log_keeps_the_last_frame_and_tracks_escape_state_across_pages() {
+fn terminal_log_keeps_the_last_frame_and_tracks_escape_state_across_parts() {
     let text =
         b"\x1b[?1h\x1b=first longer\rlast\x08\x1b[m\r\n\r\x1b[K\x1b[?1l\x1b>--- status ---\r";
     let shown = shell_log::bounded(&text.to_vec().into()).unwrap();
     assert_eq!(shown, ("last\n--- status ---".into(), 0));
     let raw = b"\x1b]title\x1b\\shown";
-    let log = &raw.to_vec().into();
-    let mut reader = shell_log::Reader::default();
-    let first = reader.chunk(log, Some(0), 0, Some(4)).unwrap();
-    let second = reader.chunk(log, Some(4), 0, Some(4)).unwrap();
-    let third = reader.chunk(log, Some(8), 0, None).unwrap();
-    assert!(first.text.is_empty() && second.text.is_empty());
-    assert_eq!(third.text, "shown");
-    assert_eq!(shell_log::chunk(raw, Some(4), 0, None).text, "shown");
+    assert!(part(raw, 0, 4).text.is_empty() && part(raw, 4, 4).text.is_empty());
+    assert_eq!(part(raw, 8, 100).text, "shown");
+    assert_eq!(part(raw, 4, 100).text, "shown");
 }
 
 #[test]
-fn shell_result_is_bounded_without_limiting_log_reads() {
+fn shell_result_is_bounded_without_limiting_text_reads() {
     let raw = format!(
         "head {} tail",
         "x".repeat(vis_gateway_core::tool_output::MAX_INLINE_BYTES)
@@ -211,9 +210,9 @@ fn shell_result_is_bounded_without_limiting_log_reads() {
     let (output, omitted) = shell_log::bounded(&raw.clone().into_bytes().into()).unwrap();
     assert!(output.len() <= vis_gateway_core::tool_output::MAX_INLINE_BYTES && omitted > 0);
     assert!(output.starts_with("head ") && output.ends_with(" tail"));
-    let first = shell_log::chunk(raw.as_bytes(), Some(0), 0, Some(8));
-    assert_eq!(first.text, "head xxx");
-    assert_eq!(first.next, 8);
+    let first = part(raw.as_bytes(), 0, 8);
+    assert_eq!((first.text.as_str(), first.next), ("head xxx", 8));
+    assert_eq!(first.size, raw.len() as u64);
 }
 
 #[test]
@@ -232,8 +231,7 @@ fn a_long_log_is_named_and_read_in_parts() {
     let owner = caller("owner");
     let clock = Time(AtomicU64::new(0));
     let log = format!("{}the end\n", "line\n".repeat(400_000)).into_bytes();
-    let mut processes = rig(&clock, log.clone());
-    processes.stdout = log;
+    let mut processes = rig(&clock, log);
     processes.exits_at = 0;
     let file = TestFile(Lock::new(Vec::new()), None);
     let ids = Ids::default();
@@ -250,72 +248,46 @@ fn a_long_log_is_named_and_read_in_parts() {
     let stdout = result["stdout"].as_str().unwrap();
     assert!(stdout.ends_with("line\nthe end\n"));
     assert_eq!(result["note"], "Output: 2.0 MB.");
-    // The answer for all pages stops below the limit of the wire and says where to go on.
-    let logs = |tools: &mut Tools<'_>, offset: usize| {
-        let options = json!({"offset":offset,"max_pages":1_000_000});
-        let text = call(tools, &owner, "logs", json!([task]), options);
-        assert!(text.to_string().len() <= 1024 * 1024);
-        text.as_str().unwrap().to_owned()
-    };
-    let text = logs(&mut tools, 0);
-    let (shown, rest) = text.rsplit_once("\n… ").unwrap();
-    let at = shown.len();
-    assert_eq!(rest, format!("1.2 MB more. Go on from offset {at}."));
-    let next = logs(&mut tools, at);
-    assert_eq!(next[..100], "line\n".repeat(400_000)[at..at + 100]);
-    let last = logs(&mut tools, 1_900_000);
-    assert!(last.ends_with("line\nthe end\n"));
+    // A part stops below the limit of the wire. The parts together are the whole text.
+    let (mut text, mut offset) = (String::new(), 0);
+    loop {
+        let options = json!({"stream":"stdout","offset":offset,"limit":10_000_000});
+        let call_options = json!({"handle":task,"operation":"read_text","options":options});
+        let part = call(
+            &mut tools,
+            &owner,
+            "session.shell_operation",
+            json!([]),
+            call_options,
+        );
+        assert!(part.to_string().len() <= 1024 * 1024);
+        text.push_str(part["text"].as_str().unwrap());
+        offset = part["next"].as_u64().unwrap();
+        if part["next"] == part["size"] {
+            break;
+        }
+    }
+    assert_eq!(text, format!("{}the end\n", "line\n".repeat(400_000)));
 }
 
 #[test]
-fn shell_log_fixture() {
-    let fixture = load_fixture("shell-handle");
-    let line_log = (1..=12)
-        .map(|i| format!("line{i}\n"))
-        .collect::<String>()
-        .into_bytes();
-    let utf8_log = "zażółć gęślą\n".as_bytes();
-    let cases = [
-        (0, None, 0, None),
-        (1, Some(-5), 0, None),
-        (2, Some(0), 10, None),
-        (3, Some(-5), 2, None),
-        (4, None, 2, None),
-        (5, None, 2, None),
-        (6, None, 2, None),
-        (7, None, 0, None),
-        (8, Some(12), 0, None),
-        (9, Some(12), 2, None),
-        (10, Some(24), -2, None),
-        (11, None, -2, None),
-        (12, Some(12), -9, None),
-        (13, None, 0, Some(20)),
-        (14, Some(0), 0, Some(20)),
-        (15, Some(0), 0, Some(3)),
-        (16, Some(1_000_000_000), 0, None),
-        (17, None, 0, Some(0)),
-        (19, None, 3, Some(10)),
-        (20, Some(-5), 0, Some(10)),
-        (21, Some(0), 0, Some(5)),
-        (22, Some(3), 0, Some(6)),
-        (23, None, 0, Some(3)),
-    ];
-    for (i, offset, lines, limit) in cases {
-        let log = if i < 21 { &line_log } else { utf8_log };
-        let chunk = shell_log::chunk(log, offset, lines, limit);
-        assert_eq!(
-            json!([chunk.text, chunk.offset, chunk.next, chunk.eof, 0]),
-            fixture["cases"][i]["expect"],
-            "{}",
-            fixture["cases"][i]["name"]
-        );
+fn a_part_never_cuts_a_character() {
+    let raw = "zażółć gęślą\n".as_bytes();
+    let read = |offset, limit| {
+        let part = part(raw, offset, limit);
+        (part.text, part.next)
+    };
+    assert_eq!(read(0, 5), ("zaż".into(), 4));
+    assert_eq!(read(3, 6), ("ół".into(), 8));
+    assert_eq!(read(4, 1), ("ół".into(), 8));
+    assert_eq!(read(1_000_000, 5), (String::new(), 20));
+    let (mut text, mut offset) = (String::new(), 0);
+    while offset < 20 {
+        let (piece, next) = read(offset, 4);
+        text.push_str(&piece);
+        offset = next;
     }
-    let long = (1..=5000).map(|i| format!("{i}\n")).collect::<String>();
-    let c = shell_log::chunk(long.as_bytes(), None, 0, None);
-    assert_eq!(
-        json!([c.text.len(), &c.text[..12], c.offset, c.next, c.eof, 0]),
-        fixture["cases"][24]["expect"]
-    );
+    assert_eq!(text.as_bytes(), raw);
 }
 
 #[test]
@@ -374,24 +346,6 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         assert_schema("shell-result", "shell_result", &v["snapshot"]);
         assert_eq!(v["state"], expect);
         assert_eq!(v["snapshot"]["timed_out"], expect == "cancelled");
-        let page = call(
-            &mut tools,
-            &owner,
-            "logs",
-            json!([start]),
-            json!({"offset":0,"limit":4}),
-        );
-        let page = &page["__vis_page__"];
-        assert_eq!(page["data"]["out"], "one\n");
-        assert_schema("shell-result", "shell_result", &page["data"]);
-        let next = call(
-            &mut tools,
-            &owner,
-            "__vis_page_call__",
-            json!([page["next"]]),
-            Value::Null,
-        );
-        assert_eq!(next["__vis_page__"]["data"]["out"], "two\n");
         tools.close();
         assert_eq!(processes.retires.load(Ordering::SeqCst), 1);
     }
@@ -733,12 +687,17 @@ fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach()
         )
         .unwrap();
     assert_eq!(result["exit"], 7);
-    let mut options = serde_json::Map::new();
-    options.insert("start".into(), json!(0));
-    let logs = tools
-        .sdk_shell(&owner, ShellCall::Logs { id: task, options }, || false)
-        .unwrap();
-    assert_eq!(logs["out"], "one\ntwo\n");
+    for (stream, text) in [
+        (ShellStream::Stdout, "one\ntwo\n"),
+        (ShellStream::Stderr, ""),
+    ] {
+        let (id, range) = (task.clone(), ShellRange::new(stream));
+        let part = tools
+            .sdk_shell(&owner, ShellCall::Output { id, range }, || false)
+            .unwrap();
+        assert_schema("gateway", "shell_text", &part);
+        assert_eq!(part["text"], text);
+    }
 }
 
 #[test]
@@ -849,10 +808,9 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     assert_schema("gateway", "sdk_shell", &live);
     assert_eq!(live["id"], "p1");
     assert_eq!(live["status"], "running");
-    assert_eq!(live["out"], "ready\n");
+    // A running process has more text later, so its state has no text.
+    assert!(live.get("stdout").is_none() && live.get("stderr").is_none());
     assert_eq!(live["duration_ms"], 20);
-    assert_eq!(live["next_offset"], 6);
-    assert_eq!(live["is_eof"], false);
     assert_eq!(live["attach"], "vis-agent extension bash attach live");
 
     clock.0.store(1500, Ordering::SeqCst);
@@ -861,7 +819,7 @@ fn sdk_shell_start_reports_the_current_snapshot() {
     assert_eq!(done["id"], "p2");
     assert_eq!(done["status"], "exited");
     assert_eq!(done["exit"], 7);
-    assert_eq!(done["out"], "ready\n");
+    assert_eq!(done["stdout"], "ready\n");
     assert!(done["attach"].is_null());
 }
 
@@ -1051,7 +1009,7 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         running[0].row,
         json!({
             "command":"x".repeat(120), "shell":if cfg!(windows) { "pwsh" } else { "bash" }, "started_at":0,
-            "uptime_ms":30_000, "idle_ms":0, "next_offset":6, "new_bytes":6, "is_tty":true,
+            "uptime_ms":30_000, "idle_ms":0, "new_bytes":6, "is_tty":true,
         })
     );
     assert_eq!(view(&tools, "other").running.len(), 0);
@@ -1059,15 +1017,16 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     assert_schema("shell-result", "shell_result", &snap);
     assert_eq!(snap["idle_ms"], 29_500);
     assert_eq!(snap["waiting_for_input"], false);
-    let page = call(
+    let options = json!({"stream":"stdout","offset":0,"limit":4});
+    let part = call(
         &mut tools,
         &owner,
-        "logs",
-        json!([handle]),
-        json!({"offset":0,"limit":3}),
+        "session.shell_operation",
+        json!([]),
+        json!({"handle":handle,"operation":"read_text","options":options}),
     );
-    assert_eq!(page["__vis_page__"]["data"]["next_offset"], 3);
-    assert_eq!(view(&tools, "owner").running[0].row["new_bytes"], 3);
+    assert_eq!(part["next"], 4);
+    assert_eq!(view(&tools, "owner").running[0].row["new_bytes"], 2);
     clock.0.store(60_500, Ordering::SeqCst);
     let row = view(&tools, "owner").running[0].row.clone();
     assert_eq!(row["uptime_ms"], 60_000);
@@ -1271,14 +1230,15 @@ fn shell_service_lists_and_gets_by_exact_id() {
     assert!(refused(&mut tools, &owner, "get", json!({})));
     assert!(refused(&mut tools, &owner, "list", json!({"id":"p1"})));
     // A call that names a handle still uses the handle, as before.
-    let page = call(
+    let options = json!({"stream":"stdout","offset":0,"limit":4});
+    let part = call(
         &mut tools,
         &owner,
         "session.shell_operation",
         json!([]),
-        json!({"handle":first,"operation":"logs","options":{"offset":0,"limit":4}}),
+        json!({"handle":first,"operation":"read_text","options":options}),
     );
-    assert_eq!(page["__vis_page__"]["data"]["out"], "one\n");
+    assert_eq!(part["text"], "one\n");
 }
 
 #[test]
@@ -1319,7 +1279,7 @@ fn removing_a_shell_is_explicit_and_reports_retention() {
             "session.shell_operation",
             args(
                 json!([]),
-                json!({"handle":handle,"operation":"logs","options":{}})
+                json!({"handle":handle,"operation":"snapshot","options":{}})
             ),
         ),
         Some(HostResult::Error { .. })
@@ -1387,7 +1347,7 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
     processes.gone.store(true, Ordering::SeqCst);
     let got = answered(&mut tools, &owner, "get", json!({"id":"p1"}));
     assert_eq!(got["snapshot"]["status"], "unavailable");
-    assert_eq!(got["snapshot"]["is_eof"], true);
+
     assert_eq!(got["snapshot"]["id"], "test");
     assert_eq!(got["id"], "p1");
     let text = got.to_string();
@@ -1416,10 +1376,11 @@ fn a_shell_the_host_dropped_is_unavailable_and_still_removable() {
 #[test]
 fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     use super::tests::{TestFile, call};
-    struct Log<'a>(&'a Time, Lock<Vec<(u64, ShellResult)>>);
+    struct Log<'a>(&'a Time, Lock<Vec<(u64, ShellResult, String)>>);
     impl Activity for Log<'_> {
-        fn shell(&self, _: &Caller, result: &ShellResult) {
-            self.1.lock().push((self.0.wall_ms(), result.clone()));
+        fn shell(&self, _: &Caller, result: &ShellResult, output: &str) {
+            let seen = (self.0.wall_ms(), result.clone(), output.into());
+            self.1.lock().push(seen);
         }
     }
     let clock = Time(AtomicU64::new(0));
@@ -1445,7 +1406,10 @@ fn bash_reports_start_before_wait_and_exit_for_the_same_handle() {
     assert_eq!(events[0].1.command, "cargo test");
     assert_eq!(events[1].1.id, events[0].1.id);
     assert_eq!(events[1].1.status, ShellStatus::Exited);
-    assert_eq!(events[1].1.out, "finished");
+    assert_eq!(
+        (events[0].2.as_str(), events[1].2.as_str()),
+        ("", "finished")
+    );
 }
 
 #[test]
@@ -1463,18 +1427,15 @@ fn the_home_reads_as_a_tilde_only_in_output_that_has_no_text_beside_it() {
     let mut run =
         |tool: &str, list: Value, options: Value| call(&mut tools, &owner, tool, list, options);
     let started = run("bash", json!(["ls /Users/ann"]), json!({"wait":2}));
-    assert_eq!(started["snapshot"]["out"], "~/a\n");
+    assert_eq!(started["snapshot"]["stdout"], "~/a\n");
     assert_eq!(started["snapshot"]["command"], "ls /Users/ann");
     let waited = run("wait", json!([started, 1]), Value::Null);
-    assert_eq!(waited["value"]["out"], "~/a\n");
-    assert_eq!(waited["snapshot"]["out"], "~/a\n");
-    let logs = run("logs", json!([started]), json!({"offset":0}));
-    assert_eq!(logs["__vis_page__"]["text"], "/Users/ann/a\n");
+    assert_eq!(waited["value"]["stdout"], "~/a\n");
+    assert_eq!(waited["snapshot"]["stdout"], "~/a\n");
     let shown = run(
         "session.shell_operation",
         json!([]),
         json!({"handle":started,"operation":"snapshot"}),
     );
-    assert_eq!(shown["snapshot"]["out"], "/Users/ann/a\n");
-    assert!(shown["display"].as_str().unwrap().contains("\n~/a"));
+    assert_eq!(shown["snapshot"]["stdout"], "/Users/ann/a\n");
 }

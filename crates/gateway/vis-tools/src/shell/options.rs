@@ -7,7 +7,9 @@ use crate::{Error, Replay};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use vis_contract::shell::{Base64, LaunchOp, MAX_LAUNCH_OPS, ShellResult, ShellStart, Stdin};
+use vis_contract::shell::{
+    Base64, LaunchOp, MAX_LAUNCH_OPS, ShellRange, ShellStart, ShellStream, Stdin,
+};
 
 pub(crate) const MAX_PASS_FDS: usize = 64;
 /// The most bytes of one binary read or write.
@@ -345,12 +347,11 @@ pub(super) enum Stream {
 }
 
 impl Stream {
+    /// The guest gives `out` to a command whose stderr goes to stdout.
     fn named(name: &str) -> Option<Self> {
         match name {
             "out" => Some(Self::Out),
-            "stdout" => Some(Self::Stdout),
-            "stderr" => Some(Self::Stderr),
-            _ => None,
+            _ => ShellStream::from_wire(name).map(Self::from),
         }
     }
 
@@ -363,72 +364,19 @@ impl Stream {
     }
 }
 
-/// One window of a shell log.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LogRange {
-    pub offset: Option<i64>,
-    pub lines: i64,
-    pub limit: Option<usize>,
-    pub stream: Stream,
-}
-
-fn whole(options: &Options, name: &str) -> Result<Option<i64>, Error> {
-    let Some(value) = options.get(name).filter(|value| !value.is_null()) else {
-        return Ok(None);
-    };
-    if !value.is_number() {
-        return Err(Error::tool(format!(
-            "{name} must be a number, got {value}."
-        )));
-    }
-    let whole = |n: &f64| n.is_finite() && n.fract() == 0.0;
-    value
-        .as_i64()
-        .or_else(|| value.as_f64().filter(whole).map(|n| n as i64))
-        .map(Some)
-        .ok_or_else(|| {
-            Error::tool(format!(
-                "{name} must be a whole number, got {value} — a fraction rounds into a different value."
-            ))
-        })
-}
-
-impl LogRange {
-    pub(crate) fn read(options: &Options) -> Result<Self, Error> {
-        let offset = whole(options, "offset")?;
-        let lines = whole(options, "lines")?.unwrap_or_default();
-        let limit = whole(options, "limit")?;
-        if let Some(limit) = limit.filter(|limit| *limit < 0) {
-            return Err(Error::tool(format!(
-                "limit must not be negative, got {limit}."
-            )));
+impl From<ShellStream> for Stream {
+    fn from(stream: ShellStream) -> Self {
+        match stream {
+            ShellStream::Stdout => Self::Stdout,
+            ShellStream::Stderr => Self::Stderr,
         }
-        let stream = match options.get("stream").and_then(Value::as_str) {
-            None => Stream::Out,
-            Some(name) => Stream::named(name).ok_or_else(|| {
-                Error::tool(format!(
-                    "stream must be out, stdout or stderr, got {name:?}."
-                ))
-            })?,
-        };
-        Ok(Self {
-            offset,
-            lines,
-            limit: limit.map(|limit| usize::try_from(limit).unwrap_or(usize::MAX)),
-            stream,
-        })
     }
+}
 
-    /// The offset of the window after `page`, or before it for a negative count of lines.
-    pub(crate) fn after(&self, page: &ShellResult) -> Option<u64> {
-        let next = if self.lines < 0 {
-            (page.offset != 0).then_some(page.offset)
-        } else {
-            (!page.is_eof && page.next_offset != page.offset).then_some(page.next_offset)
-        };
-        let start = self.offset.and_then(|offset| u64::try_from(offset).ok());
-        next.filter(|next| Some(*next) != start)
-    }
+/// The part of a stream that `read_text` names.
+pub(super) fn range(options: Options) -> Result<ShellRange, Error> {
+    serde_json::from_value(Value::Object(options))
+        .map_err(|_| Error::tool("Name a stream, stdout or stderr, and a byte offset."))
 }
 
 /// One binary window of a stream.

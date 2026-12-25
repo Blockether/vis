@@ -1,7 +1,8 @@
-//! A shell log cursor is a byte offset; the display is terminal text.
+//! The text of a shell stream. An offset is a byte of the stream; the text is terminal text.
 
 use crate::StreamLog;
 use std::io;
+use vis_contract::shell::{ShellRange, ShellText};
 
 /// The most bytes that a final result decodes. It reads a longer log only at both ends.
 pub(crate) const FINAL_BYTES: usize = 1024 * 1024;
@@ -9,130 +10,57 @@ const FINAL_HEAD: usize = FINAL_BYTES / 4;
 /// A window starts to follow the terminal state this far before its first byte.
 const LOOK_BACK: usize = 64 * 1024;
 
-#[derive(Debug)]
-pub(crate) struct Chunk {
-    pub text: String,
-    pub offset: usize,
-    pub next: usize,
-    pub eof: bool,
-}
+/// The bytes of one part, when the reader names no limit, and the most of them.
+const PART_BYTES: usize = 16 * 1024;
+const PART_MAX: usize = 256 * 1024;
+/// The bytes of the longest character.
+const CHAR_BYTES: usize = 4;
 
 fn continuation(byte: u8) -> bool {
     byte & 0b1100_0000 == 0b1000_0000
 }
 
-fn tail_offset(data: &[u8], end: usize, limit: usize, lines: usize) -> usize {
-    let base = end.saturating_sub(limit);
-    let mut end = end;
-    if end > base && data.get(end - 1) == Some(&b'\n') {
-        end -= 1;
-    }
-    let mut seen = 0;
-    for i in (base..end).rev() {
-        if data.get(i) == Some(&b'\n') {
-            seen += 1;
-            if seen == lines {
-                return i + 1;
-            }
-        }
-    }
-    base
+/// The part of the text that `range` names.
+pub(crate) fn part(log: &StreamLog, range: &ShellRange) -> io::Result<ShellText> {
+    let small = |count| usize::try_from(count).unwrap_or(usize::MAX);
+    let limit = range
+        .limit
+        .map_or(PART_BYTES, small)
+        .clamp(CHAR_BYTES, PART_MAX);
+    read(log, small(range.offset.unwrap_or_default()), limit)
 }
 
-fn count(n: i64) -> usize {
-    usize::try_from(n.unsigned_abs()).unwrap_or(usize::MAX)
+/// The end of the text, for a person who looks at a task.
+pub(crate) fn tail(log: &StreamLog) -> io::Result<String> {
+    let offset = log.len().saturating_sub(PART_BYTES);
+    read(log, offset, PART_BYTES).map(|part| part.text)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Reader {
-    offset: usize,
-    mode: Mode,
-}
-
-impl Default for Reader {
-    fn default() -> Self {
-        Self {
-            offset: 0,
-            mode: Mode::Plain,
-        }
+/// One part of the text of a stream. It does not cut a character or show a part of an
+/// escape code.
+fn read(log: &StreamLog, offset: usize, limit: usize) -> io::Result<ShellText> {
+    let offset = offset.min(log.len());
+    // One byte more shows whether the part ends inside a character.
+    let raw = log.read(offset, limit.saturating_add(1))?;
+    let start = raw.iter().take_while(|byte| continuation(**byte)).count();
+    let mut end = raw.len().min(limit);
+    if raw.get(end).is_some_and(|byte| continuation(*byte)) {
+        let kept = raw.get(..end).unwrap_or_default().iter().rev();
+        let back = kept.take(CHAR_BYTES).position(|byte| !continuation(*byte));
+        end = end.saturating_sub(back.map_or(0, |count| count.saturating_add(1)));
     }
-}
-
-#[cfg(test)]
-pub(crate) fn chunk(raw: &[u8], offset: Option<i64>, lines: i64, limit: Option<usize>) -> Chunk {
-    let log = raw.to_vec().into();
-    Reader::default().chunk(&log, offset, lines, limit).unwrap()
-}
-
-impl Reader {
-    pub(crate) fn chunk(
-        &mut self,
-        log: &StreamLog,
-        offset: Option<i64>,
-        lines: i64,
-        limit: Option<usize>,
-    ) -> io::Result<Chunk> {
-        let limit = limit.unwrap_or(16384).clamp(1, 262144);
-        let anchor = offset
-            .filter(|i| *i >= 0)
-            .map_or(log.len(), |n| count(n).min(log.len()));
-        // The window starts at the anchor, or in the `limit` bytes before it.
-        let base = match (offset, lines) {
-            (Some(0..), 0..) => anchor,
-            _ => anchor.saturating_sub(limit),
-        };
-        let raw = &log.read(base, limit.saturating_mul(2).saturating_add(1))?;
-        let len = log.len().saturating_sub(base);
-        let anchor = anchor.saturating_sub(base);
-        let mut start = match (offset, lines) {
-            (_, n) if n < 0 => tail_offset(raw, anchor, limit, count(n)),
-            (Some(n), _) if n < 0 => tail_offset(raw, len, limit, count(n)),
-            (None, n) if n > 0 => tail_offset(raw, len, limit, count(n)),
-            (None, _) => len.saturating_sub(limit),
-            _ => anchor,
-        };
-        let edge = if lines < 0 { anchor } else { len };
-        let mut end = start.saturating_add(limit).min(edge);
-        while start < end && raw.get(start).is_some_and(|&b| continuation(b)) {
-            start += 1;
-        }
-        while end > start && end < len && raw.get(end).is_some_and(|&b| continuation(b)) {
-            end -= 1;
-        }
-        if lines != 0 {
-            let mut seen = 0;
-            for (i, &b) in raw.get(start..end).unwrap_or_default().iter().enumerate() {
-                if b == b'\n' {
-                    seen += 1;
-                    if seen == count(lines) {
-                        end = start + i + 1;
-                        break;
-                    }
-                }
-            }
-        }
-        let shown = raw.get(start..end).unwrap_or_default();
-        Ok(Chunk {
-            text: self.window(log, base.saturating_add(start), shown)?,
-            offset: base.saturating_add(start),
-            next: base.saturating_add(end),
-            eof: end >= len,
-        })
+    let near = offset.saturating_sub(LOOK_BACK);
+    let before = log.read(near, offset.saturating_sub(near))?;
+    let mut mode = Mode::Plain;
+    for c in String::from_utf8_lossy(&before).chars() {
+        mode.step(c);
     }
-
-    fn window(&mut self, log: &StreamLog, start: usize, shown: &[u8]) -> io::Result<String> {
-        let near = start.saturating_sub(LOOK_BACK);
-        if self.offset > start || self.offset < near {
-            self.mode = Mode::Plain;
-            self.offset = near;
-        }
-        let before = log.read(self.offset, start.saturating_sub(self.offset))?;
-        for c in String::from_utf8_lossy(&before).chars() {
-            self.mode.step(c);
-        }
-        self.offset = start.saturating_add(shown.len());
-        Ok(terminal_window(&mut self.mode, shown))
-    }
+    let wide = |count| u64::try_from(count).unwrap_or(u64::MAX);
+    Ok(ShellText {
+        text: terminal_window(&mut mode, raw.get(start..end).unwrap_or_default()),
+        next: wide(offset.saturating_add(end)),
+        size: wide(log.len()),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -211,7 +139,7 @@ pub(crate) fn bounded(log: &StreamLog) -> io::Result<(String, usize)> {
     } else {
         let head = terminal(&log.read(0, FINAL_HEAD)?);
         let tail = terminal(&log.read(FINAL_HEAD.saturating_add(skipped), FINAL_BYTES)?);
-        format!("{head}\n… stdout clipped …\n{tail}")
+        format!("{head}\n… output cut …\n{tail}")
     };
     let (inline, omitted) = vis_gateway_core::tool_output::inline(&text);
     Ok((inline.into_owned(), omitted.saturating_add(skipped)))

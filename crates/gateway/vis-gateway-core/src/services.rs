@@ -9,7 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
-pub use vis_contract::shell::ShellStart;
+pub use vis_contract::shell::{ShellRange, ShellStart, ShellStream};
 use vis_contract::{
     config::Sandbox,
     event::Payload,
@@ -535,9 +535,9 @@ pub enum ShellCall {
         id: String,
         wait_ms: u64,
     },
-    Logs {
+    Output {
         id: String,
-        options: serde_json::Map<String, Value>,
+        range: ShellRange,
     },
     Input {
         id: String,
@@ -572,7 +572,7 @@ impl ShellCall {
             ("GET", ["shell" | "bash", id]) => {
                 Ok(Self::read((*id).into(), query("wait_ms").as_deref()))
             }
-            ("GET", ["shell" | "bash", id, "log"]) => Self::logs((*id).into(), query),
+            ("GET", ["shell" | "bash", id, "output"]) => Self::output((*id).into(), query),
             ("POST", ["shell" | "bash", id, "input"]) => {
                 Self::input((*id).into(), &body()?).ok_or_else(shell_arguments)
             }
@@ -610,40 +610,22 @@ impl ShellCall {
         }
     }
 
-    /// Log options from the query: `start`, `lines`, `limit`, `max_pages` and `stream`.
-    pub fn logs(id: String, query: impl Fn(&str) -> Option<String>) -> Result<Self, ApiError> {
-        let mut options = serde_json::Map::new();
-        for (name, key) in [("start", "offset"), ("lines", "lines"), ("limit", "limit")] {
-            if let Some(raw) = query(name) {
-                let n = raw
-                    .trim()
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|n| key != "limit" || *n >= 0)
-                    .ok_or_else(shell_arguments)?;
-                options.insert(key.into(), json!(n));
-            }
-        }
-        if let Some(raw) = query("max_pages") {
-            let count = if raw == "all" {
-                Value::Null
-            } else {
-                json!(
-                    raw.parse::<u64>()
-                        .ok()
-                        .filter(|n| *n > 0)
-                        .ok_or_else(shell_arguments)?
-                )
-            };
-            options.insert("max_pages".into(), count);
-        }
-        if let Some(raw) = query("stream") {
-            if !matches!(raw.as_str(), "out" | "stdout" | "stderr") {
-                return Err(shell_arguments());
-            }
-            options.insert("stream".into(), json!(raw));
-        }
-        Ok(Self::Logs { id, options })
+    /// The part of a stream from the query: `stream`, `offset` and `limit`.
+    pub fn output(id: String, query: impl Fn(&str) -> Option<String>) -> Result<Self, ApiError> {
+        let number = |name| {
+            let raw = query(name);
+            raw.map(|raw| raw.trim().parse::<u64>().map_err(|_| shell_arguments()))
+                .transpose()
+        };
+        let stream = query("stream")
+            .and_then(|name| ShellStream::from_wire(&name))
+            .ok_or_else(shell_arguments)?;
+        let range = ShellRange {
+            stream,
+            offset: number("offset")?,
+            limit: number("limit")?,
+        };
+        Ok(Self::Output { id, range })
     }
 
     /// Stop takes an empty object body.

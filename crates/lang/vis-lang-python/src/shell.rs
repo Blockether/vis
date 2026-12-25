@@ -30,7 +30,7 @@ pub async fn which(cx: &CallContext, program: &str) -> Result<Option<String>, Er
     #[cfg(not(windows))]
     let probe = cx.bash("command -v").arg(program);
     let done = probe.wait(None).await?;
-    Ok(first_line(done.stdout()).map(str::to_owned))
+    Ok(first_line(&done.stdout().await?).map(str::to_owned))
 }
 
 /// Read a granted source file or a report in worker scratch.

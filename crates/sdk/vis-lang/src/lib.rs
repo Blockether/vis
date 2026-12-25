@@ -38,7 +38,7 @@ pub use join::{join, join_all};
 pub use present::{elapsed_label, present, time_reply};
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
 pub use results::*;
-pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run};
+pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run, said};
 
 /// Shared guidance for the built-in project tools.
 pub const PROMPT: &str = "Project tools.";

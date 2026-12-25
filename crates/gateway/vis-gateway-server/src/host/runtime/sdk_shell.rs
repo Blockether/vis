@@ -29,7 +29,7 @@ fn idle(call: ShellCall) -> Result<Value, ApiError> {
         ShellCall::List => Ok(json!({"shell":[]})),
         ShellCall::Start(_) => Err(unavailable()),
         ShellCall::Read { .. }
-        | ShellCall::Logs { .. }
+        | ShellCall::Output { .. }
         | ShellCall::Input { .. }
         | ShellCall::Stop { .. } => {
             let message = "No such Shell process for this caller.";

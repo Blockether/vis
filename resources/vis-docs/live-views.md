@@ -43,7 +43,7 @@ def poll(run_id):
     result = Shell(f"gh run view {run_id} --json jobs,status,conclusion,url", timeout=60).wait()
     if result.exit != 0:
         raise RuntimeError("Could not read the GitHub Actions run")
-    return json.loads(result.out)
+    return json.loads(result.stdout)
 
 
 def watch_run(run_id: int) -> dict:

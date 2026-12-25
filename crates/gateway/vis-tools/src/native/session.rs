@@ -75,7 +75,8 @@ pub enum ActivityRecord {
         listings: Vec<Listing>,
         patterns: Vec<Option<String>>,
     },
-    Shell(Box<ShellResult>),
+    /// The state of a command, and its output so far.
+    Shell(Box<ShellResult>, String),
     /// One finished call of a file or search verb, as its Activity row.
     Row(Box<Row>),
 }
@@ -85,7 +86,7 @@ impl ActivityRecord {
     fn row(&self) -> Row {
         match self {
             Self::Listing { listings, .. } => crate::activity_rows::listing(listings),
-            Self::Shell(snapshot) => crate::activity_rows::shell(snapshot),
+            Self::Shell(result, output) => crate::activity_rows::shell(result, output),
             Self::Row(row) => (**row).clone(),
         }
     }
@@ -104,7 +105,7 @@ struct BlockActivity(Vec<Row>);
 
 impl BlockActivity {
     fn record(&mut self, event: &ActivityRecord) -> bool {
-        let shell = matches!(event, ActivityRecord::Shell(_));
+        let shell = matches!(event, ActivityRecord::Shell(..));
         let row = event.row();
         if shell
             && row.handle_id.is_some()
@@ -336,8 +337,11 @@ impl Activity for Reports {
             patterns: patterns.to_vec(),
         });
     }
-    fn shell(&self, _caller: &Caller, result: &ShellResult) {
-        self.append(ActivityRecord::Shell(Box::new(result.clone())));
+    fn shell(&self, _caller: &Caller, result: &ShellResult, output: &str) {
+        self.append(ActivityRecord::Shell(
+            Box::new(result.clone()),
+            output.into(),
+        ));
     }
     fn call(&self, _caller: &Caller, row: Row) {
         self.append(ActivityRecord::Row(Box::new(row)));
@@ -1184,7 +1188,7 @@ mod evaluation_tests {
         assert!(run.as_mut().poll(&mut cx).is_pending());
         let event = |id, status| {
             let result = crate::shell_tests::result(id, "cargo test", status);
-            reports.append(ActivityRecord::Shell(Box::new(result)));
+            reports.append(ActivityRecord::Shell(Box::new(result), String::new()));
         };
         event("a", ShellStatus::Running);
         assert!(signal.0.load(Ordering::Acquire));

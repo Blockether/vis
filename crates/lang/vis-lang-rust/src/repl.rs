@@ -218,9 +218,7 @@ impl Session {
                 let mut detail = error.to_string();
                 if let Some(handle) = self.handle.take() {
                     let mut task = handle.attach(cx);
-                    if let Ok(logs) = task.logs().await {
-                        detail.push_str(&logs);
-                    }
+                    detail.push_str(&vis_lang::said(&task).await);
                     let _ = task.cancel().await;
                 }
                 Err(closed(&detail))
@@ -356,9 +354,9 @@ async fn launch(
     let channel = match ipc::Channel::accept(listener, secret).await {
         Ok(channel) => channel,
         Err(e) => {
-            let logs = started.logs().await.unwrap_or_default();
+            let said = vis_lang::said(&started).await;
             let _ = started.cancel().await;
-            return Err(closed(&format!("{e}\n{logs}")));
+            return Err(closed(&format!("{e}\n{said}")));
         }
     };
     let mut session = Session {

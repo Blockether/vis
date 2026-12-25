@@ -380,14 +380,14 @@ class Routes:
     def get_session_shell(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SdkShellList: ...
-    def get_session_shell_log(
+    def get_session_shell_output(
         self,
         session_id: str,
         shell_id: str,
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.ShellLogPage: ...
+    ) -> _types.ShellText: ...
     def get_session_shell_session_id_shell_id(
         self,
         session_id: str,
@@ -1875,14 +1875,14 @@ class AsyncRoutes:
     async def get_session_shell(
         self, session_id: str, *, query: Query = ..., timeout: float | None = ...
     ) -> _types.SdkShellList: ...
-    async def get_session_shell_log(
+    async def get_session_shell_output(
         self,
         session_id: str,
         shell_id: str,
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.ShellLogPage: ...
+    ) -> _types.ShellText: ...
     async def get_session_shell_session_id_shell_id(
         self,
         session_id: str,

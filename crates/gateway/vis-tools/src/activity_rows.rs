@@ -56,13 +56,13 @@ pub(crate) fn listing(listings: &[Listing]) -> Row {
     quiet("ls", Signal::Observation, "Listed", &paths.join(", "))
 }
 
-/// The current row of one shell command.
+/// The current row of one shell command. `output` has both streams in the order they came.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-pub(crate) fn shell(result: &ShellResult) -> Row {
+pub(crate) fn shell(result: &ShellResult, output: &str) -> Row {
     let command = result.command.trim();
     let verb = crate::shell::powershell::VERB;
     let head = command.lines().next().unwrap_or(verb);
-    let out: Vec<&str> = result.out.lines().collect();
+    let out: Vec<&str> = output.lines().collect();
     let omitted = out.len().saturating_sub(TERMINAL_LINES);
     let mut typed: Vec<String> = command
         .lines()
@@ -183,7 +183,7 @@ mod tests {
             exit: Some(exit),
             ..crate::shell_tests::result("job-1", command, ShellStatus::Exited)
         };
-        let row = shell(&ended("rg -n nope src", 1));
+        let row = shell(&ended("rg -n nope src", 1), "");
         assert_eq!(row.state, State::Succeeded);
         let shown = row.presentation.clone().unwrap();
         assert_eq!((shown.verdict, shown.outcome), (None, None));
@@ -192,7 +192,7 @@ mod tests {
         };
         assert_eq!(terminal.exit, Some(1));
         assert_eq!(projection(vec![row]).unwrap().counts.failed, 0);
-        let passed = shell(&ended("git status", 0));
+        let passed = shell(&ended("git status", 0), "");
         assert_eq!(passed.state, State::Succeeded);
         assert_eq!(passed.presentation.unwrap().verdict, Some(Verdict::Passed));
     }

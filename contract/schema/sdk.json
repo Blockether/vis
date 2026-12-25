@@ -1363,35 +1363,6 @@
         "host_mode": "background"
       },
       {
-        "id": "Shell.logs",
-        "kind": "method",
-        "scope": "session",
-        "params": [
-          "offset",
-          "lines",
-          "limit",
-          "max_pages"
-        ],
-        "returns": "ShellLogPage",
-        "stream": false,
-        "route": "GET /v1/sessions/:sid/shell/:shell-id/log",
-        "path": {
-          "sid": "self.session_id",
-          "shell-id": "self.id"
-        },
-        "query": [
-          "offset",
-          "lines",
-          "limit",
-          "max_pages"
-        ],
-        "body": null,
-        "host_mode": "background",
-        "rename": {
-          "offset": "start"
-        }
-      },
-      {
         "id": "Shell.poll",
         "kind": "method",
         "scope": "session",
@@ -1399,6 +1370,9 @@
         "returns": "ShellResult | None",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shell/:shell-id",
+        "related_routes": [
+          "GET /v1/sessions/:sid/shell/:shell-id/output"
+        ],
         "path": {
           "sid": "self.session_id",
           "shell-id": "self.id"
@@ -1457,6 +1431,9 @@
         "returns": "ShellResult",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shell/:shell-id",
+        "related_routes": [
+          "GET /v1/sessions/:sid/shell/:shell-id/output"
+        ],
         "path": {
           "sid": "self.session_id",
           "shell-id": "self.id"
@@ -3714,6 +3691,8 @@
       "Setting.scopes",
       "Setting.type",
       "Shell.id",
+      "Shell.stderr",
+      "Shell.stdout",
       "View",
       "View.id",
       "View.placement",
@@ -4140,7 +4119,7 @@
       "SessionApp": {"to": "Extension.app"},
       "Setting": {"to": "Setting"},
       "ShellFuture": {"to": "Shell"},
-      "ShellLogs": {"to": "Shell.logs"},
+      "ShellLogs": {"to": "Shell.stdout"},
       "ShellResult": {"to": "types.ShellResult"},
       "shells": {"to": "Shell"},
       "ShellStartOptions": {"removed": "the keyword arguments of `Shell(...)`"},
@@ -4170,7 +4149,7 @@
       "views.ask": {"pre_release": true, "to": "hitl.ask"},
       "views.open": {"pre_release": true, "to": "View.open"},
       "Attachment.name": {"pre_release": true, "to": "Attachment.filename"},
-      "Shell.logs.start": {"pre_release": true, "to": "Shell.logs", "note": "Use the offset keyword."},
+      "Shell.logs": {"pre_release": true, "to": "Shell.stdout", "note": "stdout and stderr hold the whole text of each stream."},
       "sounds.presets": {"pre_release": true, "to": "sounds.save_preset", "note": "Use the flat save_preset, delete_preset, and activate_preset functions."},
       "types.SessionRecord": {"pre_release": true, "to": "Session"}
     }

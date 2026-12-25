@@ -33,6 +33,12 @@ from typing import Any, Literal, NamedTuple, TypedDict, TypeVar, cast
 from blockether.vis import _binding, _contracts, _records, errors
 from blockether.vis._backend import Args
 from blockether.vis._binding import Binding, Flavor
+from blockether.vis._local_shell import (
+    shell_argv,
+    spawn_shell,
+    stdin_bytes,
+    stream_text,
+)
 from blockether.vis._wire import JSONValue, to_wire
 
 __all__ = ["LocalBackend", "LiveRecorder", "assert_tree", "assert_catalog", "bounds"]
@@ -66,18 +72,15 @@ class _Process:
     timed_out: bool = False
     lock: Any = field(default_factory=threading.Lock)
     input: Any = None
-    log: Any = None
-    copiers: list[threading.Thread] = field(default_factory=list)
-    is_tty: bool = False
+    copier: threading.Thread | None = None
 
     def close_io(self) -> None:
-        """Close the input and the log after the copy thread wrote the last output."""
-        for copier in self.copiers:
-            copier.join(timeout=1)
-        for stream in (self.input, self.log):
-            if stream is not None:
-                with suppress(OSError):
-                    stream.close()
+        """Close the input after the terminal text is complete."""
+        if self.copier is not None:
+            self.copier.join(timeout=1)
+        if self.input is not None:
+            with suppress(OSError):
+                self.input.close()
 
 
 class _ShellWait(NamedTuple):
@@ -396,7 +399,7 @@ class LocalBackend:
                 if previous.process.poll() is None:
                     return self._shell_status(shell_id, previous)
                 previous.close_io()
-            output = self.root / (uuid.uuid4().hex + ".log")
+            output = self.root / uuid.uuid4().hex
             cwd = Path(args["cwd"] or ".").expanduser().resolve()
             command = args["command"]
             env = None
@@ -407,27 +410,16 @@ class LocalBackend:
                         env.pop(name, None)
                     else:
                         env[name] = value
-            from blockether.vis._outside import _shell_argv, _spawn_shell, _stdin_bytes
-
-            argv = _shell_argv("/bin/bash", command, args["args"])
-            if args["env"] is None and shutil.which("bash") is not None:
-                argv.insert(1, "-l")
-            # The terminal copy thread writes after the start, so the log stays open.
-            log = output.open("wb")
-            try:
-                proc, writer, copiers = _spawn_shell(
-                    argv,
-                    cwd=cwd,
-                    env=env,
-                    sink=log,
-                    output=output,
-                    data=_stdin_bytes(args["stdin"]),
-                    is_tty=args["is_tty"],
-                    is_stdin_open=args["is_stdin_open"],
-                )
-            except BaseException:
-                log.close()
-                raise
+            is_login = args["env"] is None and shutil.which("bash") is not None
+            proc, writer, copier = spawn_shell(
+                shell_argv(command, args["args"], is_login=is_login),
+                cwd=cwd,
+                env=env,
+                output=output,
+                data=stdin_bytes(args["stdin"]),
+                is_tty=args["is_tty"],
+                is_stdin_open=args["is_stdin_open"],
+            )
             timeout = args["timeout"]
             record = _Process(
                 proc,
@@ -438,9 +430,7 @@ class LocalBackend:
                 cwd,
                 None if timeout is None else time.monotonic() + timeout,
                 input=writer,
-                log=log,
-                copiers=copiers,
-                is_tty=args["is_tty"],
+                copier=copier,
             )
             self._shells[shell_id] = record
             return self._shell_status(shell_id, record)
@@ -481,30 +471,8 @@ class LocalBackend:
                     "start with is_tty=True or is_stdin_open=True"
                 )
             pipe.send(args["text"], is_enter=args["is_enter"], is_last=args["is_last"])
-        if op == "Shell.logs":
-            from blockether.vis._outside import _shell_log_bytes
-            from blockether.vis._shell_windows import _read_log, _read_log_window
-
-            data = _shell_log_bytes(
-                record.output, args["stream"] or "out", is_tty=record.is_tty
-            )
-            spec = data, args["offset"], args["limit"], args["lines"]
-            count = args["max_pages"]
-            if count is None:
-                tail, offset, cursor = _read_log(*spec)
-            else:
-                tail, offset, cursor = _read_log_window(
-                    *spec, None if count == "all" else count
-                )
-            return {
-                "id": shell_id,
-                "stage": "logs",
-                "exit": record.process.poll(),
-                "out": tail,
-                "offset": offset,
-                "next_offset": cursor,
-                "is_eof": cursor >= len(data),
-            }
+        if op == "Shell._text":
+            return stream_text(record.output, args["stream"])
         return self._shell_status(shell_id, record)
 
     @staticmethod
@@ -525,11 +493,9 @@ class LocalBackend:
         code = record.process.poll()
         if code is not None:
             record.close_io()
-        from blockether.vis._outside import _result_text, _shell_stream_fields
-
-        out, omitted = _result_text(record.output.read_bytes())
+        # A running process has more text later. Its reader asks for the text itself.
         streams = (
-            _shell_stream_fields(record.output, is_tty=record.is_tty)
+            {name: stream_text(record.output, name) for name in ("stdout", "stderr")}
             if code is not None
             else {}
         )
@@ -542,11 +508,8 @@ class LocalBackend:
             "cwd": str(record.cwd),
             "pid": record.process.pid,
             "exit": code,
-            "out": out,
-            "out_omitted_chars": omitted,
             **streams,
             "timed_out": record.timed_out,
-            "is_eof": code is not None,
         }
 
     def _wait_shell(self, args: Args) -> dict[str, Any]:

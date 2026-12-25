@@ -251,9 +251,9 @@
       "owner": "session",
       "phase": "service"
     },
-    "shell-logs": {
-      "payload": {"$ref": "#/$defs/shell-logs_service/properties/payload"},
-      "result": {"$ref": "#/$defs/shell-logs_service/properties/result"},
+    "shell-output": {
+      "payload": {"$ref": "#/$defs/shell-output_service/properties/payload"},
+      "result": {"$ref": "#/$defs/shell-output_service/properties/result"},
       "owner": "session",
       "phase": "service"
     },
@@ -628,7 +628,8 @@
       "properties": {
         "id": {"$ref": "common.json#/$defs/non_blank_string"},
         "status": {"$ref": "common.json#/$defs/non_blank_string"},
-        "out": {"type": "string"},
+        "stdout": {"type": "string"},
+        "stderr": {"type": "string"},
         "exit": {"type": ["integer", "null"]},
         "command": {"type": ["string", "null"]},
         "cwd": {"type": ["string", "null"]},
@@ -1133,7 +1134,7 @@
       "additionalProperties": false,
       "required": ["payload", "result"]
     },
-    "shell-logs_service": {
+    "shell-output_service": {
       "type": "object",
       "properties": {
         "payload": {
@@ -1141,19 +1142,11 @@
           "minItems": 2,
           "prefixItems": [
             {"$ref": "common.json#/$defs/non_blank_string"},
-            {
-              "type": "object",
-              "properties": {
-                "offset": {"type": "integer"},
-                "lines": {"type": "integer"},
-                "limit": {"type": "integer", "minimum": 1}
-              },
-              "additionalProperties": false
-            }
+            {"$ref": "shell-result.json#/$defs/shell_range"}
           ],
           "items": false
         },
-        "result": {"$ref": "shell-result.json#/$defs/shell_result"}
+        "result": {"$ref": "shell-result.json#/$defs/shell_text"}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]

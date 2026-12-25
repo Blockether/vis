@@ -78,7 +78,7 @@
       "shell-attach",
       "shell-cancel",
       "shell-list",
-      "shell-logs",
+      "shell-output",
       "shell-send",
       "shell-wait",
       "speech",
@@ -111,7 +111,7 @@
       "shell-attach",
       "shell-cancel",
       "shell-list",
-      "shell-logs",
+      "shell-output",
       "shell-send",
       "shell-wait"
     ]

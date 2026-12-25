@@ -669,9 +669,9 @@ def check(
             (5, "/".join(map(str, error.absolute_path)) or "sdk.json", error.message)
             for error in invalid
         ]
-    from blockether.vis._ops import _gateway_operations
+    from blockether.vis._ops import session_operations
 
-    table = _gateway_operations(table, schema("gateway"))
+    table = session_operations(table)
     ids = [op["id"] for op in table["operations"]]
     if len(set(ids)) != len(ids):
         return [(5, "sdk.json", "operation ids must be unique")]

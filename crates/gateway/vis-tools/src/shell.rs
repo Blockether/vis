@@ -1,5 +1,5 @@
-use crate::{Access, Caller, Error, Page, PathGrant, Replay, Window, page_count, shell_log};
-use options::{Ask, ByteRange, Handle, Input, Launch, ListRange, LogRange, STREAM_CHUNK, seconds};
+use crate::{Access, Caller, Error, PathGrant, Replay, Window, shell_log};
+use options::{Ask, ByteRange, Handle, Input, Launch, ListRange, STREAM_CHUNK, seconds};
 use serde::{Deserialize as _, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,7 +7,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     nullable::Nullable,
     refs::Ref,
-    shell::{LaunchOp, ShellResult, ShellStage, ShellStatus},
+    shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
     task::TaskState,
 };
 
@@ -189,7 +189,8 @@ struct Task {
     request: ShellRequest,
     started: Started,
     observed: bool,
-    read_offset: u64,
+    read_stdout: u64,
+    read_stderr: u64,
     /// Who asked to cancel the process, once someone did.
     cancel: Option<Canceller>,
     resource_stopped: bool,
@@ -298,10 +299,14 @@ impl Tasks {
             .is_some_and(|entry| !std::mem::replace(&mut entry.observed, true))
     }
 
-    /// Move the read cursor of the model.
-    fn mark_read(&self, task: &Task, next: u64) {
+    /// A reader has seen `stream` up to the byte `next`.
+    fn mark_read(&self, task: &Task, stream: ShellStream, next: u64) {
         if let Some(entry) = self.0.lock().get_mut(&task.key) {
-            entry.read_offset = entry.read_offset.max(next);
+            let read = match stream {
+                ShellStream::Stdout => &mut entry.read_stdout,
+                ShellStream::Stderr => &mut entry.read_stderr,
+            };
+            *read = next.max(*read);
         }
     }
 }
@@ -389,21 +394,22 @@ fn stage(
     let uptime_ms = now.saturating_sub(started_at);
     let last_output = snapshot.last_output_at.unwrap_or(started_at);
     let mut notes: Vec<String> = note.into_iter().collect();
+    // A running process has more text later. Its reader asks for the text itself.
+    let is_final = !is_live && stage == ShellStage::Run;
     let mut final_text = |log: &StreamLog| {
-        if is_live || stage != ShellStage::Run {
-            return (String::new(), 0);
+        if !is_final {
+            return (None, None);
         }
         // The state and the exit code are still true when the log cannot be read.
         let (text, omitted) = shell_log::bounded(log).unwrap_or_else(|error| {
             notes.push(log_error(&error).message);
             (String::new(), log.len())
         });
-        (text, wide(omitted))
+        (Some(text), Some(wide(omitted)))
     };
-    let (out, out_omitted_chars) = final_text(&snapshot.log);
     let (stdout, stdout_omitted) = final_text(&snapshot.stdout);
     let (stderr, stderr_omitted) = final_text(&snapshot.stderr);
-    if !is_live && stage == ShellStage::Run {
+    if is_final {
         notes.extend(long_log(&snapshot.log));
     }
     let has_limit = !is_live || stage != ShellStage::Run;
@@ -421,17 +427,12 @@ fn stage(
         finished_at,
         id: task.alias.clone(),
         idle_ms: now.saturating_sub(last_output.max(started_at)),
-        is_eof: !is_live,
         keys: None,
-        next_offset: if is_live { 0 } else { wide(snapshot.log.len()) },
         note: (!notes.is_empty()).then(|| notes.join(" ")),
-        offset: 0,
-        out,
-        out_omitted_chars,
-        stdout: Some(stdout),
-        stdout_omitted_chars: Some(stdout_omitted),
-        stderr: Some(stderr),
-        stderr_omitted_chars: Some(stderr_omitted),
+        stdout,
+        stdout_omitted_chars: stdout_omitted,
+        stderr,
+        stderr_omitted_chars: stderr_omitted,
         pid: task.started.pid.into(),
         rss_bytes: snapshot.rss_bytes,
         shell: powershell::INTERPRETER,
@@ -537,13 +538,20 @@ fn observe_one(
         .ok_or_else(|| Error::tool("The shell task has no snapshot."))
 }
 
-/// Give Activity the end of a process once.
-fn report(tools: &crate::Tools<'_>, caller: &Caller, task: &Task, result: &ShellResult) {
+/// Give Activity the end of a process once. A person reads both streams in the order they came.
+fn report(
+    tools: &crate::Tools<'_>,
+    caller: &Caller,
+    task: &Task,
+    snapshot: &ProcessSnapshot,
+    result: &ShellResult,
+) {
     if result.status != ShellStatus::Running
         && tools.tasks.first_end(task)
         && let Some(activity) = tools.activity
     {
-        activity.shell(caller, result);
+        let output = shell_log::bounded(&snapshot.log).unwrap_or_default().0;
+        activity.shell(caller, result, &output);
     }
 }
 
@@ -688,7 +696,8 @@ fn launch(
         request,
         started,
         observed: false,
-        read_offset: 0,
+        read_stdout: 0,
+        read_stderr: 0,
         cancel: None,
         resource_stopped: false,
         ack: false,
@@ -749,7 +758,8 @@ fn start(
     // A real task now exists. Report it before observe can block, without
     // consuming the one terminal report guarded by Task::observed.
     if is_new && let Some(activity) = tools.activity {
-        activity.shell(caller, &stage(&task, &snapshot, clock, ShellStage::Run));
+        let started = stage(&task, &snapshot, clock, ShellStage::Run);
+        activity.shell(caller, &started, "");
     }
     if wait_ms > 0 || !is_new {
         snapshot = observe_one(tools, &task, wait_ms)?;
@@ -758,108 +768,10 @@ fn start(
     result.already_running = !is_new;
     if result.status == ShellStatus::Running {
         result.duration_ms = Some(if wait_ms > 0 { result.uptime_ms } else { 0 });
-        result.note = Some(if is_new {
-            format!(
-                "Shell process '{}' is running. Use its handle to read logs, send input, wait or cancel.",
-                task.alias
-            )
-        } else {
-            "This process is already running. Use the existing handle to read logs or wait for completion."
-                .into()
-        });
+        result.note = (!is_new).then(|| "This process was already running.".into());
     }
-    tools.tasks.mark_read(&task, result.next_offset);
-    report(tools, caller, &task, &result);
+    report(tools, caller, &task, &snapshot, &result);
     Ok((task, result))
-}
-
-fn log_page(
-    task: &Task,
-    snapshot: &ProcessSnapshot,
-    clock: &dyn crate::Clock,
-    range: &LogRange,
-    reader: &mut shell_log::Reader,
-) -> Result<ShellResult, Error> {
-    let source = range.stream.of(snapshot);
-    let window = reader
-        .chunk(source, range.offset, range.lines, range.limit)
-        .map_err(|error| log_error(&error))?;
-    Ok(ShellResult {
-        out: window.text,
-        offset: wide(window.offset),
-        next_offset: wide(window.next),
-        is_eof: window.eof,
-        ..stage(task, snapshot, clock, ShellStage::Logs)
-    })
-}
-
-/// The most log text in one answer. The wire refuses a result over 1 MiB.
-const LOG_TEXT_BYTES: usize = 1_000_000;
-
-/// The size of `text` in JSON. A log window has no other characters that JSON escapes.
-fn json_bytes(text: &str) -> usize {
-    let escaped = |b: &u8| matches!(b, b'"' | b'\\' | b'\n' | b'\t');
-    let escapes = text.as_bytes().iter().filter(|b| escaped(b)).count();
-    text.len().saturating_add(escapes)
-}
-
-fn logs(
-    tools: &crate::Tools<'_>,
-    caller: &Caller,
-    task: &Task,
-    mut options: Map<String, Value>,
-) -> Result<Window, Error> {
-    let (clock, processes) = wall_and_processes(tools)?;
-    let count = page_count(options.get("max_pages"))?;
-    let is_text = options.remove("max_pages").is_some();
-    let mut range = LogRange::read(&options)?;
-    let snap = processes.snapshot(&task.started.process)?;
-    let mut reader = shell_log::Reader::default();
-    let mut read = |range: &LogRange| log_page(task, &snap, clock, range, &mut reader);
-    let page = read(&range)?;
-    tools.tasks.mark_read(task, page.next_offset);
-    let mut cursor = range.after(&page);
-    if is_text {
-        let mut room = LOG_TEXT_BYTES.saturating_sub(json_bytes(&page.out));
-        let mut text = page.out;
-        let mut pages = 1;
-        while let Some(at) = cursor.filter(|_| count.is_none_or(|n| pages < n)) {
-            range.offset = Some(i64::try_from(at).unwrap_or(i64::MAX));
-            let page = read(&range)?;
-            let bytes = json_bytes(&page.out);
-            if bytes > room {
-                let rest = wide(range.stream.of(&snap).len()).saturating_sub(at);
-                let rest = crate::language::presentation::size(rest);
-                text.push_str(&format!("\n… {rest} more. Go on from offset {at}."));
-                break;
-            }
-            room = room.saturating_sub(bytes);
-            tools.tasks.mark_read(task, page.next_offset);
-            text.push_str(&page.out);
-            cursor = range.after(&page);
-            pages += 1;
-        }
-        return Ok(Window::Value(Value::String(text)));
-    }
-    let handle = json!({"id":task.id,"token":task.token});
-    let all = Replay::new("logs", vec![handle.clone()], options.clone());
-    let next = cursor.map(|next| {
-        options.insert("offset".into(), json!(next));
-        Replay::new("logs", vec![handle], options)
-    });
-    if !matches!(snap.state, ProcessState::Running)
-        && tools.tasks.first_end(task)
-        && let Some(activity) = tools.activity
-    {
-        activity.shell(caller, &stage(task, &snap, clock, ShellStage::Run));
-    }
-    Ok(Window::Page(Box::new(Page {
-        text: page.out.clone(),
-        cursor: json!(cursor),
-        next,
-        all,
-        data: json!(page),
-    })))
 }
 
 /// What a wait for the first process gives.
@@ -926,10 +838,9 @@ fn wait_first(
         settled.done.push(i);
         let snapshot = processes.snapshot(&task.started.process)?;
         let result = stage(task, &snapshot, clock, ShellStage::Run);
-        report(tools, caller, task, &result);
+        report(tools, caller, task, &snapshot, &result);
         if let Some(finished) = &mut settled.finished {
-            tools.tasks.mark_read(task, result.next_offset);
-            finished.push(Shown::of(tools, result));
+            finished.push(Shown { snapshot: result });
         }
     }
     Ok(settled)
@@ -968,26 +879,18 @@ fn keys_label(payload: &[u8]) -> Option<String> {
 /// The launch error of a program that is not on the child `PATH`.
 pub(crate) const PROGRAM_NOT_FOUND: &str = "Program not found.";
 
-/// One window of the text of a stream.
-#[derive(Serialize)]
-struct TextPage {
-    text: String,
-    /// The offset after this window.
-    next: u64,
-    /// The bytes of the whole stream.
-    size: u64,
-}
-
-fn read_text(snap: &ProcessSnapshot, range: &LogRange) -> Result<TextPage, Error> {
-    let log = range.stream.of(snap);
-    let page = shell_log::Reader::default()
-        .chunk(log, range.offset, range.lines, range.limit)
-        .map_err(|error| log_error(&error))?;
-    Ok(TextPage {
-        text: page.text,
-        next: wide(page.next),
-        size: wide(log.len()),
-    })
+/// One part of stdout or stderr.
+fn read_text(
+    tools: &crate::Tools<'_>,
+    task: &Task,
+    range: &ShellRange,
+) -> Result<ShellText, Error> {
+    let (_, adapter) = wall_and_processes(tools)?;
+    let snapshot = adapter.snapshot(&task.started.process)?;
+    let log = options::Stream::from(range.stream).of(&snapshot);
+    let part = shell_log::part(log, range).map_err(|error| log_error(&error))?;
+    tools.tasks.mark_read(task, range.stream, part.next);
+    Ok(part)
 }
 
 fn read_bytes(snap: &ProcessSnapshot, range: &ByteRange) -> Result<Value, Error> {
@@ -1019,8 +922,7 @@ fn look(tools: &crate::Tools<'_>, caller: &Caller, task: &Task) -> Result<ShellR
     let (clock, adapter) = wall_and_processes(tools)?;
     let snapshot = adapter.snapshot(&task.started.process)?;
     let result = stage(task, &snapshot, clock, ShellStage::Run);
-    tools.tasks.mark_read(task, result.next_offset);
-    report(tools, caller, task, &result);
+    report(tools, caller, task, &snapshot, &result);
     Ok(result)
 }
 
@@ -1029,7 +931,7 @@ fn send(tools: &crate::Tools<'_>, task: &Task, input: Input) -> Result<ShellResu
     let snap = adapter.snapshot(&task.started.process)?;
     if !matches!(snap.state, ProcessState::Running) {
         return Err(Error::tool(format!(
-            "Shell process '{}' has exited — nothing to send to. Read its logs from offset 0.",
+            "Shell process '{}' has exited — nothing to send to.",
             task.alias
         )));
     }
@@ -1070,99 +972,23 @@ pub(crate) fn session_service(name: &str) -> bool {
         .any(|(service, _, _)| *service == name)
 }
 
-fn write_bounded(out: &mut String, text: &str, field: &str, limit: usize) {
-    use std::fmt::Write;
-    let text = text.trim_end_matches('\n');
-    let count = text.chars().count();
-    if count <= limit {
-        out.push_str(text);
-    } else {
-        let half = limit / 2;
-        // count > limit, so both character positions exist.
-        let at = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
-        let (head, tail) = (at(half), at(count - half));
-        let _ = write!(
-            out,
-            "{}\n… {} chars omitted; full field on this result: ['{field}']\n{}",
-            text.get(..head).unwrap_or_default(),
-            count - limit,
-            text.get(tail..).unwrap_or_default()
-        );
-    }
-}
-
-/// The text that the model reads for a result.
-fn display(result: &ShellResult, home: Option<&std::path::Path>) -> String {
-    use std::fmt::Write;
-    let preview = |text| {
-        home.map_or(std::borrow::Cow::Borrowed(text), |home| {
-            std::borrow::Cow::Owned(crate::tilde(text, home))
-        })
-    };
-    let mut display = format!("shell {}: {}", result.id, result.status.wire());
-    if let Some(exit) = result.exit {
-        let _ = write!(display, "; exit={exit}");
-    }
-    if let Some(duration) = result.duration_ms {
-        if duration < 1000 {
-            let _ = write!(display, "; {duration}ms");
-        } else {
-            let _ = write!(display, "; {}s", duration as f64 / 1000.0);
-        }
-    }
-    if result.timed_out == Some(true) {
-        display.push_str("; timed_out");
-    }
-    if !result.out.is_empty() {
-        display.push('\n');
-        write_bounded(&mut display, &preview(&result.out), "out", 4000);
-    }
-    if let Some(note) = result.note.as_deref().filter(|note| !note.is_empty()) {
-        display.push_str("\nnote: ");
-        write_bounded(&mut display, &preview(note), "note", 600);
-    }
-    if result.out_omitted_chars > 0 {
-        let _ = write!(
-            display,
-            "\n{} log chars omitted by the host. Read logs from offset 0 using the saved shell handle.",
-            result.out_omitted_chars
-        );
-    }
-    if !result.is_eof {
-        let _ = write!(
-            display,
-            "\nUse the saved shell handle to read logs from offset {}.",
-            result.next_offset
-        );
-    }
-    display
-}
-
-/// An exact result beside the text that the model reads.
+/// The state of a shell in the answer of a service.
 #[derive(Serialize)]
 struct Shown {
     snapshot: ShellResult,
-    display: String,
-}
-
-impl Shown {
-    fn of(tools: &crate::Tools<'_>, snapshot: ShellResult) -> Self {
-        let display = display(&snapshot, tools.display_home);
-        Self { snapshot, display }
-    }
 }
 
 /// The answer `session.shell` gives for a task, reused by `get`.
-fn described(tools: &crate::Tools<'_>, task: &Task, result: ShellResult) -> Value {
-    let Shown { snapshot, display } = Shown::of(tools, result);
-    json!({"snapshot":snapshot,"display":display,"id":task.id,"name":title(task),"token":task.token})
+fn described(task: &Task, result: &ShellResult) -> Value {
+    json!({"snapshot":result,"id":task.id,"name":title(task),"token":task.token})
 }
 
 /// Show the home as `~` in a result that has no text beside it.
 fn shortened(tools: &crate::Tools<'_>, mut result: ShellResult) -> ShellResult {
     if let Some(home) = tools.display_home {
-        result.out = crate::tilde(&result.out, home);
-        result.note = result.note.map(|note| crate::tilde(&note, home));
+        for text in [&mut result.stdout, &mut result.stderr, &mut result.note] {
+            *text = text.take().map(|text| crate::tilde(&text, home));
+        }
     }
     result
 }
@@ -1188,9 +1014,8 @@ fn unavailable(task: &Task) -> Value {
             "stage":"get","shell":powershell::INTERPRETER,"id":task.alias,"cwd":task.request.cwd.path,
             "command":task.request.command,"status":"unavailable","pid":0,"exit":null,
             "duration_ms":null,"uptime_ms":0,"started_at":task.started.started_at,"finished_at":null,
-            "already_running":false,"is_eof":true,"offset":0,"next_offset":0,"note":note
+            "already_running":false,"note":note
         },
-        "display":format!("shell {}: unavailable\nnote: {note}", task.alias),
         "id":task.id,"name":title(task),"token":task.token
     })
 }
@@ -1268,7 +1093,7 @@ fn by_id_operation(
             let (clock, adapter) = wall_and_processes(tools)?;
             Ok(adapter.snapshot(&task.started.process).map_or_else(
                 |_| unavailable(&task),
-                |snap| described(tools, &task, stage(&task, &snap, clock, ShellStage::Run)),
+                |snap| described(&task, &stage(&task, &snap, clock, ShellStage::Run)),
             ))
         }
         Some("remove") => remove(tools, &named(tools, caller, options)?).map(Value::Bool),
@@ -1285,15 +1110,10 @@ fn handle_operation(
     options: Map<String, Value>,
 ) -> Result<Window, Error> {
     let value = match operation {
-        Some("logs") => return logs(tools, caller, task, options),
-        Some("snapshot") => json!(Shown::of(tools, look(tools, caller, task)?)),
-        Some("read_text") => {
-            let range = LogRange::read(&options)?;
-            let (_, adapter) = wall_and_processes(tools)?;
-            let page = read_text(&adapter.snapshot(&task.started.process)?, &range)?;
-            tools.tasks.mark_read(task, page.next);
-            json!(page)
-        }
+        Some("snapshot") => json!(Shown {
+            snapshot: look(tools, caller, task)?
+        }),
+        Some("read_text") => json!(read_text(tools, task, &options::range(options)?)?),
         Some("read_bytes") => {
             let range = ByteRange::read(&options)?;
             let (_, adapter) = wall_and_processes(tools)?;
@@ -1330,7 +1150,7 @@ fn session_service_call(
                 can_join: false,
             };
             let (task, result) = start(tools, caller, call)?;
-            described(tools, &task, result)
+            described(&task, &result)
         }
         "session.shell_operation" => {
             let options = get("options").as_object().cloned().unwrap_or_default();
@@ -1363,7 +1183,7 @@ pub(crate) fn owns(name: &str) -> bool {
         || session_service(name)
         || matches!(
             name,
-            "bash" | "logs" | "send" | "snapshot" | "cancel" | "wait" | "result" | "wait_first"
+            "bash" | "send" | "snapshot" | "cancel" | "wait" | "result" | "wait_first"
         )
 }
 
@@ -1392,10 +1212,7 @@ fn settle(
     let result = stage(task, &snapshot, clock, ShellStage::Run);
     let (state, is_result) = (task_state(result.status), request.tool == "result");
     let is_refused = is_result && state != TaskState::Done;
-    if !is_refused {
-        tools.tasks.mark_read(task, result.next_offset);
-    }
-    report(tools, caller, task, &result);
+    report(tools, caller, task, &snapshot, &result);
     if is_refused {
         return Err(Error::tool(format!("Task state: {}", state.wire())));
     }
@@ -1443,7 +1260,6 @@ pub(crate) fn invoke(
     } else {
         let task = tools.tasks.admit(caller, request.arg(0))?;
         match name {
-            "logs" => return logs(tools, caller, &task, request.options_after(1)),
             "wait" | "result" => settle(tools, caller, &task, request)?,
             "snapshot" => json!(shortened(tools, look(tools, caller, &task)?)),
             "cancel" => json!(cancel(tools, &task)?),

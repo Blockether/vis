@@ -215,16 +215,11 @@ class HostBackend(LiveViewRoutes):
             return self.door.setting(setting["name"], default)
         if op == "tools.call":
             _binding.call(binding)
-            result = self.door.call_tool(
+            return self.door.call_tool(
                 args["name"],
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
-            if args["name"] in ("bash", "powershell"):
-                from blockether.vis._shell_tool import shell_tool_result
-
-                return shell_tool_result(result, self.door.shell_task)
-            return result
         if op == "hitl.ask":
             return json.loads(self.door.request_input(*self._input(args)))
         if (params := self._view_open_args(op, args)) is not None and (
@@ -263,17 +258,12 @@ class HostBackend(LiveViewRoutes):
             return await self._door("setting", setting["name"], default)
         if op == "tools.call":
             _binding.call(binding)
-            result = await self._door(
+            return await self._door(
                 "call_tool",
                 args["name"],
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
-            if args["name"] in ("bash", "powershell"):
-                from blockether.vis._shell_tool import shell_tool_result
-
-                return shell_tool_result(result, self.door.shell_task)
-            return result
         if op == "hitl.ask":
             return json.loads(await self._door("request_input", *self._input(args)))
         if (params := self._view_open_args(op, args)) is not None and (

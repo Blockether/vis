@@ -2,19 +2,14 @@
 //! calls here.
 
 use super::{
-    Ask, Call, Input, Launch, LogRange, PROGRAM_NOT_FOUND, ProcessState, ShellDoor, Task, cancel,
-    log_error, log_page, observe_one, report, sdk_error, send, stage, start, wall_and_processes,
-    wide,
+    Ask, Call, Input, Launch, PROGRAM_NOT_FOUND, ProcessState, ShellDoor, Task, cancel,
+    observe_one, read_text, report, sdk_error, send, stage, start, wall_and_processes,
 };
-use crate::{Caller, Error, Tools, shell_log};
+use crate::{Caller, Error, Tools};
 use serde::Serialize;
 use serde_json::{Value, json};
 use vis_contract::shell::{ShellResult, ShellStage, ShellStart};
-use vis_gateway_core::{
-    ApiError,
-    services::ShellCall,
-    tool_output::{MAX_INLINE_BYTES, inline},
-};
+use vis_gateway_core::{ApiError, services::ShellCall};
 
 /// A result whose id is the Task id.
 #[derive(Serialize)]
@@ -61,16 +56,9 @@ fn snapshot(
     let snapshot = observe_one(tools, task, wait_ms).map_err(sdk_error)?;
     let mut result = stage(task, &snapshot, clock, ShellStage::Run);
     if matches!(snapshot.state, ProcessState::Running) {
-        let mut reader = shell_log::Reader::default();
-        let log = reader
-            .chunk(&snapshot.log, None, 0, Some(MAX_INLINE_BYTES))
-            .map_err(|error| sdk_error(log_error(&error)))?;
-        result.out = inline(&log.text).0.into_owned();
-        result.offset = wide(log.offset);
-        result.next_offset = wide(log.next);
         result.duration_ms = Some(result.uptime_ms);
     }
-    report(tools, caller, task, &result);
+    report(tools, caller, task, &snapshot, &result);
     result.id = task.id.clone();
     Ok(SdkShell {
         result,
@@ -138,7 +126,6 @@ pub(crate) fn call(
     caller: &Caller,
     request: ShellCall,
 ) -> Result<Value, ApiError> {
-    let (clock, processes) = wall_and_processes(tools).map_err(sdk_error)?;
     tools.policy.tool(caller, "bash").map_err(sdk_error)?;
     match request {
         ShellCall::Start(body) => {
@@ -160,17 +147,9 @@ pub(crate) fn call(
             let task = find(tools, caller, &id, true)?;
             Ok(json!(snapshot(tools, caller, &task, wait_ms.min(10_000))?))
         }
-        // HTTP reads one cursor window. A future adapter can collect the
-        // page stream when max_pages requests more than one window.
-        ShellCall::Logs { id, options } => {
+        ShellCall::Output { id, range } => {
             let task = find(tools, caller, &id, false)?;
-            let range = LogRange::read(&options).map_err(sdk_error)?;
-            let snap = processes
-                .snapshot(&task.started.process)
-                .map_err(sdk_error)?;
-            let mut reader = shell_log::Reader::default();
-            let page = log_page(&task, &snap, clock, &range, &mut reader).map_err(sdk_error)?;
-            Ok(json!(ShellResult { id, ..page }))
+            Ok(json!(read_text(tools, &task, &range).map_err(sdk_error)?))
         }
         ShellCall::Input {
             id,

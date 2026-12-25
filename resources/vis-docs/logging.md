@@ -17,7 +17,7 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 | Other logs | Where to look |
 | --- | --- |
 | Bash stdout and stderr | `~/.vis/tool-output/YYYY-MM-DD/shell/<session>/<id>.log` |
-| Bash task still in the session | Read logs through the task handle from `await bash.get(id)` |
+| Bash task still in the session | `stdout` and `stderr` of the task from `await bash.get(id)` |
 | Foreground gateway | Redirect standard error to save it |
 
 ## Find a provider error

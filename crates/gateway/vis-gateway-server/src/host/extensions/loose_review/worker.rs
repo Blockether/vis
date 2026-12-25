@@ -399,7 +399,7 @@ fn shell_service(name: &str) -> bool {
             | "shell-attach"
             | "shell-wait"
             | "shell-list"
-            | "shell-logs"
+            | "shell-output"
             | "shell-send"
             | "shell-cancel"
     )

@@ -116,7 +116,7 @@ async fn answer_run(
         assert!(path.starts_with(scratch), "{path}");
         std::fs::write(path, text).unwrap();
     }
-    let started = json!({"id":"sh-1","token":"t","snapshot":{"status":"exited","exit":code}});
+    let started = json!({"id":"sh-1","status":"exited","exit":code});
     host.answer(
         &start,
         json!({"status":200,"headers":{},

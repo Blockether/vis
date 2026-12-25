@@ -251,7 +251,7 @@ def test_wire_result_exports_keep_their_type():
         answer = hitl.ask("Reply")
         assert isinstance(answer, Answer) and answer.values == {"value": "reply"}
         result = Shell("printf done").wait()
-        assert isinstance(result, ShellResult) and result.out == "done"
+        assert isinstance(result, ShellResult) and result.stdout == "done"
 
 
 def test_items_in_a_non_stringized_dataclass_annotation():

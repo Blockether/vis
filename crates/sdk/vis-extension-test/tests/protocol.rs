@@ -512,7 +512,8 @@ async fn run_shell(cx: &CallContext, _: Empty) -> Result<Value> {
     let task = cx.bash("echo hi").await?;
     #[cfg(windows)]
     let task = cx.powershell("echo hi").await?;
-    Ok(json!({"returncode": task.returncode(), "stdout": task.stdout()}))
+    let (stdout, stderr) = (task.stdout().await?, task.stderr().await?);
+    Ok(json!({"returncode": task.returncode(), "stdout": stdout, "stderr": stderr}))
 }
 
 /// Answer the caller lookup, then each gateway request in order.
@@ -530,11 +531,10 @@ async fn answer_shell(host: &mut vis_extension_test::Host, exchanges: &[(Value, 
         assert_eq!(request["service"], "gateway-request");
         let mut payload = request["payload"].clone();
         // A wait sends what is left of its time, so it can be below the full step.
-        if let Some(wait) = payload.get_mut("query") {
-            let left: u64 = wait
-                .as_str()
-                .and_then(|w| w.strip_prefix("wait_ms=")?.parse().ok())
-                .expect("wait_ms");
+        if let Some(wait) = payload.get_mut("query")
+            && let Some(left) = wait.as_str().and_then(|w| w.strip_prefix("wait_ms="))
+        {
+            let left: u64 = left.parse().expect("wait_ms");
             assert!((1..=10_000).contains(&left), "wait_ms {left}");
             *wait = json!("wait_ms=10000");
         }
@@ -569,7 +569,7 @@ async fn shell_requests_go_to_the_calling_session() {
                         json!({"method":"POST","route":"/v1/sessions/s-1/shell",
                             "body":{"command":"node repl.mjs","cwd":"/work",
                             "env":{"NODE_ENV":"test"},"is_stdin_open":true}}),
-                        "eyJpZCI6InNoLTEiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
+                        "eyJpZCI6InNoLTEiLCJzdGF0dXMiOiJydW5uaW5nIn0=",
                         200,
                     ),
                     (
@@ -608,13 +608,26 @@ async fn an_awaited_command_waits_for_its_exit() {
                     (
                         json!({"method":"POST","route":"/v1/sessions/s-1/shell",
                             "body":{"command":"echo hi"}}),
-                        "eyJpZCI6InNoLTIiLCJ0b2tlbiI6InQiLCJzbmFwc2hvdCI6eyJzdGF0dXMiOiJydW5uaW5nIn19",
+                        "eyJpZCI6InNoLTIiLCJzdGF0dXMiOiJydW5uaW5nIn0=",
                         200,
                     ),
                     (
                         json!({"method":"GET","route":"/v1/sessions/s-1/shell/sh-2",
                             "query":"wait_ms=10000"}),
-                        "eyJzdGF0dXMiOiJleGl0ZWQiLCJleGl0IjowLCJzdGRvdXQiOiJoaVxuIn0=",
+                        "eyJzdGF0dXMiOiJleGl0ZWQiLCJleGl0IjowLCJzdGRvdXQiOiJoXHUyMDI2aVxuIiwic3Rkb3V0X29taXR0ZWRfY2hhcnMiOjMwMDAwMCwic3RkZXJyIjoib29wc1xuIiwic3RkZXJyX29taXR0ZWRfY2hhcnMiOjB9",
+                        200,
+                    ),
+                    // The result has only the ends of a long stdout, so the rest is read in parts.
+                    (
+                        json!({"method":"GET","route":"/v1/sessions/s-1/shell/sh-2/output",
+                            "query":"stream=stdout&offset=0&limit=262144"}),
+                        "eyJ0ZXh0IjoiaCIsIm5leHQiOjEsInNpemUiOjN9",
+                        200,
+                    ),
+                    (
+                        json!({"method":"GET","route":"/v1/sessions/s-1/shell/sh-2/output",
+                            "query":"stream=stdout&offset=1&limit=262144"}),
+                        "eyJ0ZXh0IjoiaVxuIiwibmV4dCI6Mywic2l6ZSI6M30=",
                         200,
                     ),
                 ],
@@ -622,7 +635,7 @@ async fn an_awaited_command_waits_for_its_exit() {
             .await;
             assert_eq!(
                 host.success(call).await.expect("result"),
-                json!({"returncode":0,"stdout":"hi\n"})
+                json!({"returncode":0,"stdout":"hi\n","stderr":"oops\n"})
             );
             host.stop().await.expect("stop");
         },

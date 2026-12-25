@@ -1576,8 +1576,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
             }
         })
         .expect("model tool result");
-    assert!(model.contains("stdout clipped: kept"));
-    assert!(model.contains("8192 estimated-token ceiling"));
+    assert!(model.contains("# ⋯ output cut at character "));
     assert!(model.contains("head ") && model.ends_with(" tail"));
     assert!(model.len().div_ceil(4) <= 8192 + "# t1/i1\n".len());
     assert!(
@@ -1586,12 +1585,7 @@ fn large_tool_stdout_is_stored_whole_and_replayed_as_an_excerpt() {
     );
     let events = host.events.lock();
     let output = sent_blocks(&events).pop().unwrap();
-    assert!(
-        output["stdout"]
-            .as_str()
-            .unwrap()
-            .contains("stdout clipped")
-    );
+    assert!(output["stdout"].as_str().unwrap().contains("output cut"));
 }
 
 #[test]

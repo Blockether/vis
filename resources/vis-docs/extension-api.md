@@ -455,10 +455,8 @@ extension's.
 | `tools.inventory.quantity("gear")` | Calls a tool the session already has. |
 | `tools.get("inventory")` | Gets a namespace by name at runtime. |
 | `tools.call("inventory.quantity", ("gear",), {})` | Calls a tool by exact name. |
-| `tools.bash(command, wait=seconds)` | Calls the session's `bash` tool and returns an SDK Future. |
 
-Wait on an SDK Future with `handle.result(timeout=seconds)`. Sandbox handles use
-[`wait`](python-sandbox.md#bash-results).
+To run a command, use [`Shell`](#filesystem-and-processes).
 
 ## Attachments
 
@@ -488,7 +486,7 @@ limits the process. A `Shell.wait` timeout ends only the wait.
 | --- | --- |
 | `Shell.wait(timeout=...)` | Waits for a `types.ShellResult`. |
 | `Shell.poll()` | Checks for a result without waiting. |
-| `Shell.logs(offset=...)` | Returns a `types.ShellLogPage`. |
+| `Shell.stdout`, `Shell.stderr` | The whole text of that stream so far, also while the process runs. |
 | `Shell.type(text)` | Sends input and returns a `types.ShellStatus`. |
 | `Shell.stop()` | Stops the process and returns a `types.ShellStatus`. |
 | `Shell.list()` and `Shell.attach(id)` | Find or reuse a handle. |
@@ -498,10 +496,14 @@ from blockether.vis import Shell
 
 shell = Shell("git status --short", is_jailed=True)
 result = shell.wait(timeout=15)
-print(result.out)
+print(result.exit, result.stdout, result.stderr)
 ```
 
-With `AsyncClient`, use `aio.Shell` and await handle operations.
+`types.ShellResult` has the exit and the whole text of both streams. The two streams are never mixed. Add
+`2>&1` to the command when you need one text in the order it came. A terminal (`is_tty=True`) has one
+stream, so all its text is in `stdout`. Over 16 MB, a stream keeps its first 4 MB and last 12 MB.
+
+With `AsyncClient`, use `aio.Shell`. Await its operations, and `await shell.stdout`.
 
 ```python
 from blockether.vis import aio
@@ -509,7 +511,7 @@ from blockether.vis import aio
 async def read_status():
     shell = aio.Shell("git status --short", is_jailed=True)
     result = await shell.wait(timeout=15)
-    print(result.out)
+    print(result.stdout)
 ```
 
 ### Toolchain grants

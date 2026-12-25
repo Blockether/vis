@@ -1416,40 +1416,66 @@ def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
         assert time.monotonic() - started < 1.5
 
 
-def test_remote_shell_reads_log_pages_without_a_local_path():
+def shell_part(texts, path):
+    """One part of a stream, as the gateway cuts it."""
+    query = {key: value for key, (value,) in parse_qs(urlsplit(path).query).items()}
+    raw = texts[query["stream"]].encode()
+    start = int(query["offset"])
+    end = min(len(raw), start + int(query["limit"]))
+    return {"text": raw[start:end].decode(), "next": end, "size": len(raw)}
+
+
+@pytest.mark.parametrize("status", ["running", "exited"])
+def test_remote_shell_reads_the_whole_text_of_a_stream(status):
+    texts = {"stdout": "line\n" * 100_000, "stderr": "oops"}
+    state = {"id": "build", "session_id": "s", "status": status}
+    if status == "exited":
+        state |= {"exit": 0, "stdout": "line …", "stderr": "oops"}
+        state |= {"stdout_omitted_chars": 400_000, "stderr_omitted_chars": 0}
+
     def respond(method, path, body):
         if path == "/v1/sessions/s/shell":
             return 200, {"shell": [{"id": "build", "session_id": "s"}]}
-        return 200, {
-            "id": "build",
-            "offset": 2,
-            "next_offset": 4,
-            "is_eof": True,
-            "out": "abcd",
-        }
+        if urlsplit(path).path == "/v1/sessions/s/shell/build/output":
+            return 200, shell_part(texts, path)
+        return 200, state
 
     with (
         endpoint(respond, handshake=True) as (url, calls),
         Client.gateway(url) as client,
+        client.bind(session="s"),
     ):
-        with client.bind(session="s"):
-            (handle,) = Shell.list()
-            page = handle.logs(0, limit=2, stream="stderr", max_pages="all")
-        method, path, _, _ = calls[-1]
-        assert (method, urlsplit(path).path) == (
-            "GET",
-            "/v1/sessions/s/shell/build/log",
-        )
-        assert parse_qs(urlsplit(path).query) == {
-            "start": ["0"],
-            "limit": ["2"],
-            "stream": ["stderr"],
-            "max_pages": ["all"],
-        }
-        Draft202012Validator(definition("gateway", "shell_log_page")).validate(page)
-        assert page["out"] == "abcd"
-        assert page["next_offset"] == 4
-        assert "log_path" not in page
+        (handle,) = Shell.list()
+        assert (handle.stdout, handle.stderr) == (texts["stdout"], "oops")
+        result = handle.poll()
+        if status == "running":
+            assert result is None
+            return
+        calls.clear()
+        result = handle.poll()
+        assert (result.stdout, result.stderr) == (texts["stdout"], "oops")
+        # The short stream came whole with the result, so it is not read again.
+        parts = [parse_qs(urlsplit(call[1]).query) for call in calls[1:]]
+        assert [part["stream"] for part in parts] == [["stdout"], ["stdout"]]
+
+
+def test_remote_shell_reads_both_ends_of_a_very_long_text():
+    texts = {"stdout": "first\n" + "middle\n" * 6_000_000 + "last\n"}
+
+    def respond(method, path, body):
+        if path == "/v1/sessions/s/shell":
+            return 200, {"shell": [{"id": "build", "session_id": "s"}]}
+        return 200, shell_part(texts, path)
+
+    with (
+        endpoint(respond, handshake=True) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="s"),
+    ):
+        text = Shell.list()[0].stdout
+    assert text.startswith("first\n") and text.endswith("middle\nlast\n")
+    assert "MB left out of the middle …" in text
+    assert 16_000_000 < len(text) < 17_000_000
 
 
 def test_setting_get_uses_bound_scope_and_preserves_item_errors():
@@ -2281,9 +2307,7 @@ def test_space_ensure_async_reads_archived_spaces():
 
     with endpoint(respond, handshake=True) as (url, calls):
         asyncio.run(check(url))
-    assert [call[:2] for call in calls] == [
-        ("GET", "/v1/spaces?archived=include")
-    ]
+    assert [call[:2] for call in calls] == [("GET", "/v1/spaces?archived=include")]
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

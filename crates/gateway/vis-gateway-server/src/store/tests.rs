@@ -763,7 +763,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         .await
         .unwrap();
     assert!(history.messages.iter().flat_map(|m| &m.parts).any(|p| {
-        matches!(&p.content, Content::ToolResult {text,..} if text.starts_with("# t1/i1\nhead ") && text.contains("stdout clipped: kept"))
+        matches!(&p.content, Content::ToolResult {text,..} if text.starts_with("# t1/i1\nhead ") && text.contains("# ⋯ output cut at character "))
     }));
     drop(stream);
     drop(g);

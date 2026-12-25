@@ -6,24 +6,15 @@ The legacy backend still provides terminal dry-run behavior.
 import json
 import logging
 import os
-import signal
-import subprocess
-import sys
-import textwrap
-import threading
 import time
-from concurrent.futures import CancelledError, wait
-from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
-import _shell_runtime
 import blockether.vis as vis
 import pytest
 from blockether.vis import Session, View, _binding, _contracts, _outside, errors
 from blockether.vis._backend.host import HostBackend
 from blockether.vis._declare import discover
-from jsonschema import Draft202012Validator
 
 
 def test_missing_attachment_quotes_its_name_as_json():
@@ -43,17 +34,6 @@ def outside_home(tmp_path, monkeypatch):
         _outside.answer_with({})
 
 
-@pytest.fixture(autouse=True)
-def stop_log_sweepers():
-    yield
-    sweepers = getattr(_outside, "_LOG_SWEEPERS", {})
-    for stop, thread in list(sweepers.values()):
-        stop.set()
-        thread.join(5)
-        assert not thread.is_alive()
-    sweepers.clear()
-
-
 class _OutsideBackend(HostBackend):
     """Use the host protocol without starting a Vis process."""
 
@@ -69,7 +49,6 @@ class _OutsideBackend(HostBackend):
 def host_binding(request):
     if request.node.name in {
         "test_sessions_refuse_without_a_bound_client",
-        "test_session_bound_operations_refuse_without_the_host",
         "test_state_is_a_whole_mapping",
     }:
         yield
@@ -87,11 +66,6 @@ def host_binding(request):
 
 
 # -- The protocol and the implementation -------------------------------------
-
-
-def _observed(task, timeout):
-    assert wait([task], timeout=timeout).done == {task}
-    return task.result()
 
 
 def test_session_root_tracks_outside_process_directory(tmp_path, monkeypatch):
@@ -132,11 +106,6 @@ def test_python_runtime_finds_vis_outside_the_engine(tmp_path, monkeypatch):
     assert not hasattr(runtime, "python")
     assert not hasattr(runtime, "uv")
     assert not hasattr(runtime, "shared_packages")
-
-
-def test_session_bound_operations_refuse_without_the_host():
-    with pytest.raises(_outside.Refused, match="needs the Vis host's jail"):
-        _outside.jailed_shell({"command": "true"})
 
 
 def test_sessions_refuse_without_a_bound_client():
@@ -231,400 +200,6 @@ def test_log_and_notify_go_to_stderr(capsys, caplog):
     assert captured.out == ""
     assert "a line" in caplog.text
     assert "something happened" in captured.err
-
-
-# -- Shell ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("with_outside", [False, True])
-def test_log_sweep_preserves_fresh_empty_directories(tmp_path, with_outside):
-    log_root = tmp_path / "logs"
-    fresh = log_root / "2026-09-14"
-    stale = log_root / "2026-09-13"
-    fresh.mkdir(parents=True)
-    stale.mkdir()
-    if with_outside:
-        (fresh / "outside").mkdir()
-        (stale / "outside").mkdir()
-        os.utime(stale / "outside", (0, 0))
-    os.utime(stale, (0, 0))
-
-    # A writer may be between mkdir and opening its log during a periodic sweep.
-    _outside._sweep_logs(log_root)
-
-    assert fresh.is_dir()
-    if with_outside:
-        assert (fresh / "outside").is_dir()
-    assert not stale.exists()
-
-
-def test_shell_runs_a_command_and_answers_the_engine_shape():
-    run = _observed(_shell_runtime.start("printf hello"), 10)
-    assert run["exit"] == 0
-    assert run["out"] == "hello"
-    assert run["status"] == "exited"
-    Draft202012Validator(_contracts.schema("shell-result")).validate(run)
-    assert run.logs()["out"] == "hello"
-
-
-def test_a_completed_process_reports_its_final_state_without_a_result_reader():
-    run = _shell_runtime.start("true")
-    assert wait([run], timeout=5).done == {run}
-    assert (run["status"], run["exit"], run["is_eof"]) == ("exited", 0, True)
-
-
-def test_a_start_with_a_live_id_starts_no_second_process():
-    # Before, the second start replaced the first run, and nothing could stop it.
-    first = _shell_runtime.start("sleep 30", id="live-id-test")
-    again = _shell_runtime.start("sleep 30", id="live-id-test")
-    try:
-        assert again["already_running"] is True
-        assert again["pid"] == first["pid"]
-    finally:
-        assert first.cancel()
-    with pytest.raises(CancelledError):
-        _observed(again, 5)
-
-
-# A command that read stdin hung for hours: nothing ever wrote to it and nothing closed it.
-def test_shell_stdin_is_empty_unless_the_command_asks_for_input():
-    started = time.monotonic()
-    sh = _shell_runtime.start("cat; echo DONE:$?")
-    run = _observed(sh, 10)
-    assert run["status"] == "exited"
-    assert run["out"] == "DONE:0\n"
-    assert time.monotonic() - started < 5
-    with pytest.raises(_outside.Refused, match="has exited"):
-        sh.type("late")
-
-    # A terminal is real: it echoes the typed line and knows its size.
-    asker = _shell_runtime.start("read x; echo GOT:$x", is_tty=True)
-    asker.type("typed")
-    assert _observed(asker, 10)["out"] == "typed\nGOT:typed\n"
-    sized = _shell_runtime.start("test -t 0 && stty size", is_tty=True)
-    assert _observed(sized, 10)["out"] == "40 120\n"
-    # Data for stdin ends with EOF, and each word stays one literal argument.
-    fed = _shell_runtime.start(
-        'cat; printf "<%s>"', stdin="fed\n", args=["a b", "$HOME", "*"]
-    )
-    assert _observed(fed, 10)["out"] == "fed\n<a b><$HOME><*>"
-    binary = _shell_runtime.start("od -An -tx1", stdin={"base64": "AP8K"})
-    assert _observed(binary, 10)["out"].split() == ["00", "ff", "0a"]
-    with pytest.raises(ValueError, match="is_tty=True"):
-        _shell_runtime.start("true", stdin="tty")
-
-
-def _log_path(run):
-    """Look up the private log without exposing its path in the wire result."""
-    return Path(_outside._RUNS[run["id"]].log_path)
-
-
-def _aged_log(path, days):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("diagnostic")
-    stamp = time.time() - days * 86400
-    os.utime(path, (stamp, stamp))
-    return path
-
-
-@pytest.mark.parametrize("override", [False, True])
-def test_shell_sweeps_old_logs_at_start_and_periodically(
-    tmp_path, monkeypatch, override
-):
-    home = tmp_path / "home"
-    monkeypatch.setattr(Path, "home", lambda: home)
-    if override:
-        log_root = tmp_path / "logs"
-    else:
-        monkeypatch.delenv("VIS_OUTSIDE_HOME")
-        log_root = home / ".vis" / "logs"
-    stale = _aged_log(log_root / "2020-01-01" / "outside" / "shell-old.log", 15)
-    fresh = _aged_log(log_root / "2020-01-02" / "outside" / "shell-live.log", 1)
-    other = _aged_log(log_root / "2020-01-01" / "gateway-old.log", 30)
-    state = _aged_log(_outside.state_home() / "state.json", 30)
-    swept = threading.Event()
-    original = _outside._sweep_logs
-
-    def sweep(root):
-        original(root)
-        swept.set()
-
-    monkeypatch.setattr(_outside, "_sweep_logs", sweep)
-    monkeypatch.setattr(_outside, "_LOG_SWEEP_INTERVAL_SECS", 0.01)
-    run = _observed(_shell_runtime.start("printf retention"), 10)
-    assert swept.wait(5)
-    assert not stale.exists()
-    assert not stale.parent.exists()
-    assert fresh.exists() and other.exists() and state.exists()
-    assert _log_path(run).exists()
-    # No second shell is needed: the daemon removes logs created after startup.
-    later = _aged_log(log_root / "2020-01-03" / "outside" / "shell-later.log", 15)
-    swept.clear()
-    deadline = time.monotonic() + 5
-    # File unlink and parent removal are separate steps in the sweep thread.
-    while later.parent.parent.exists() and time.monotonic() < deadline:
-        assert swept.wait(1)
-        swept.clear()
-    assert not later.exists()
-    assert not later.parent.parent.exists()
-    sweepers = list(_outside._LOG_SWEEPERS.values())
-    assert len(sweepers) == 1 and sweepers[0][1].daemon
-    _observed(_shell_runtime.start("true"), 10)
-    assert list(_outside._LOG_SWEEPERS.values()) == sweepers
-
-
-@pytest.mark.parametrize("link_kind", ["root", "date", "outside", "file", "nested"])
-def test_log_sweep_never_follows_symlinks(tmp_path, link_kind):
-    root = tmp_path / "logs"
-    target = tmp_path / "precious"
-    suffix = {
-        "root": "2020-01-01/outside/shell-keep.log",
-        "date": "outside/shell-keep.log",
-    }.get(link_kind, "shell-keep.log")
-    victim = _aged_log(target / suffix, 30)
-    if link_kind == "root":
-        root.symlink_to(target, target_is_directory=True)
-    else:
-        dated = root / "2020-01-01"
-        outside = dated / "outside"
-        link = {
-            "date": dated,
-            "outside": outside,
-            "file": outside / "shell-link.log",
-            "nested": outside / "nested",
-        }[link_kind]
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(
-            victim if link_kind == "file" else target,
-            target_is_directory=link_kind != "file",
-        )
-    _outside._sweep_logs(root)
-    assert victim.read_text() == "diagnostic"
-    assert (root if link_kind == "root" else link).is_symlink()
-
-
-def test_log_sweep_uses_a_fourteen_day_mtime_cutoff(tmp_path, monkeypatch):
-    now = 1_800_000_000
-    monkeypatch.setattr(_outside.time, "time", lambda: now)
-    root = tmp_path / "logs"
-    old = _aged_log(root / "2020-01-01/outside/old.log", 15)
-    edge = _aged_log(root / "2020-01-01/outside/edge.log", 14)
-    fresh = _aged_log(root / "2020-01-01/outside/fresh.log", 13)
-    invalid = _aged_log(root / "not-a-date/outside/keep.log", 30)
-    _outside._sweep_logs(root)
-    assert not old.exists()
-    assert edge.exists() and fresh.exists() and invalid.exists()
-    monkeypatch.setattr(_outside.time, "time", lambda: now + 1)
-    _outside._sweep_logs(root)
-    assert not edge.exists()
-    assert fresh.exists()
-
-
-def test_log_sweeper_retries_io_failure_and_keeps_its_original_root(
-    tmp_path, monkeypatch
-):
-    original_home = tmp_path / "original"
-    original_home.mkdir()
-    monkeypatch.chdir(original_home)
-    root = original_home / "logs"
-    stale = _aged_log(root / "2020-01-01/outside/old.log", 30)
-    elsewhere = tmp_path / "elsewhere"
-    keep = _aged_log(elsewhere / "logs/2020-01-01/outside/keep.log", 30)
-    first = threading.Event()
-    done = threading.Event()
-    calls = []
-    original = _outside._sweep_logs
-
-    def sweep(captured):
-        calls.append(captured)
-        if len(calls) == 1:
-            first.set()
-            raise OSError("temporary failure")
-        original(captured)
-        done.set()
-
-    monkeypatch.setattr(_outside, "_sweep_logs", sweep)
-    monkeypatch.setattr(_outside, "_LOG_SWEEP_INTERVAL_SECS", 0.01)
-    _outside._start_log_sweeper(Path("logs"))
-    assert first.wait(5)
-    monkeypatch.chdir(elsewhere)
-    monkeypatch.setenv("VIS_OUTSIDE_HOME", str(elsewhere))
-    assert done.wait(5)
-    assert len(calls) >= 2 and set(calls) == {root}
-    assert not stale.exists()
-    assert keep.exists()
-
-
-def test_log_sweeper_start_failure_does_not_break_shell(monkeypatch):
-    start = threading.Thread.start
-
-    def fail_start(thread):
-        if thread.name == "vis-outside-log-sweep":
-            raise RuntimeError("cannot start log sweeper thread")
-        return start(thread)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(threading.Thread, "start", fail_start)
-        run = _observed(_shell_runtime.start("printf survived"), 10)
-        assert run["exit"] == 0 and run["out"] == "survived"
-        assert not _outside._LOG_SWEEPERS
-    _observed(_shell_runtime.start("true"), 10)
-    assert len(_outside._LOG_SWEEPERS) == 1
-
-
-@pytest.mark.parametrize("override", [False, True])
-def test_shell_logs_use_the_utc_date_and_keep_state_separate(
-    tmp_path, monkeypatch, override
-):
-    home = tmp_path / "home"
-    monkeypatch.setattr(Path, "home", lambda: home)
-    if override:
-        log_root = tmp_path / "logs"
-        state_root = tmp_path
-    else:
-        monkeypatch.delenv("VIS_OUTSIDE_HOME")
-        log_root = home / ".vis" / "logs"
-        state_root = home / ".vis" / "outside"
-    started = datetime.fromisoformat("2026-09-14T00:00:01+00:00").timestamp()
-    monkeypatch.setattr(_outside.time, "time", lambda: started)
-
-    run = _observed(_shell_runtime.start("printf dated"), 10)
-
-    assert run["exit"] == 0
-    assert _log_path(run).parent == log_root / "2026-09-14" / "outside"
-    assert _log_path(run).read_text() == "dated"
-    assert _outside.state_home() == state_root
-    assert not list(state_root.glob("shell-*.log"))
-
-
-def test_shell_log_paths_survive_utc_midnight_without_overwriting(monkeypatch):
-    clock = [datetime(2026, 9, 13, 23, 59, 59, tzinfo=UTC).timestamp()]
-    monkeypatch.setattr(_outside.time, "time", lambda: clock[0])
-    first = _observed(_shell_runtime.start("printf first"), 10)
-    first_path = _log_path(first)
-    clock[0] += 2
-    second = _observed(_shell_runtime.start("printf second"), 10)
-    third = _observed(_shell_runtime.start("printf third"), 10)
-
-    assert first_path.parent.parent.name == "2026-09-13"
-    assert _log_path(second).parent.parent.name == "2026-09-14"
-    assert len({first_path, _log_path(second), _log_path(third)}) == 3
-    assert "log_path" not in first.logs()
-    assert first.logs()["out"] == first_path.read_text() == "first"
-    assert second.logs()["out"] == "second"
-    assert third.logs()["out"] == "third"
-
-
-# A name mapped to None is unset for the child, as in the engine's shell.
-@pytest.mark.parametrize(
-    "environment",
-    [None, {"VIS_SHELL_OVERRIDE": "child"}, {"VIS_SHELL_OVERRIDE": None}],
-)
-def test_shell_environment_overlays_the_parent_without_mutating_it(
-    monkeypatch, environment
-):
-    monkeypatch.setenv("VIS_SHELL_INHERITED", "parent")
-    monkeypatch.setenv("VIS_SHELL_OVERRIDE", "parent")
-    names = ["PATH", "VIS_SHELL_INHERITED", "VIS_SHELL_OVERRIDE"]
-    expected = {name: os.environ.get(name) for name in names}
-    expected.update(environment or {})
-    import shlex
-
-    command = shlex.join(
-        [
-            sys.executable,
-            "-c",
-            "import json, os; "
-            f"print(json.dumps({{name: os.environ.get(name) for name in {names!r}}}))",
-        ]
-    )
-    run = _observed(_shell_runtime.start(command, env=environment), 10)
-    assert run["exit"] == 0
-    assert json.loads(run["out"]) == expected
-    assert os.environ["VIS_SHELL_OVERRIDE"] == "parent"
-
-
-def test_shell_rejects_a_bad_environment_name_before_preparing_cwd(tmp_path):
-    with pytest.raises(_outside.Refused, match="not an environment variable name"):
-        _shell_runtime.start(
-            "true", env={"VIS-BAD": "value"}, cwd=str(tmp_path / "missing")
-        )
-
-
-def _started_pid(run):
-    # The command prints the pid of the child it started in the background.
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        out = run.logs()["out"].strip()
-        if out:
-            return int(out.splitlines()[0])
-        time.sleep(0.02)
-    raise AssertionError("the command printed no pid")
-
-
-def _ends(pid):
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.05)
-    os.kill(pid, signal.SIGKILL)
-    return False
-
-
-# Report 2026-11-10: a stopped shell left the children of its command running under
-# init, because only the command itself got the signal. `cancel()` ends the group.
-def test_ending_a_shell_ends_the_processes_its_command_started():
-    run = _shell_runtime.start("sleep 30 & echo $!; wait")
-    pid = _started_pid(run)
-    assert wait([run], timeout=2).not_done == {run}
-    assert run.cancel()
-    with pytest.raises(CancelledError):
-        _observed(run, 5)
-    assert _ends(pid)
-
-
-# Report 2026-11-10: Python REPL drivers that a script started outside Vis ran for
-# hours after the script exited. Each shell has its own session, so nothing else ends it.
-def test_a_host_that_exits_ends_the_shells_it_left_running():
-    script = textwrap.dedent(
-        """
-        import time
-        import _shell_runtime
-
-        run = _shell_runtime.start("sleep 30 & echo $!; wait")
-        while not run.logs()["out"].strip():
-            time.sleep(0.02)
-        print(run.logs()["out"].strip(), flush=True)
-        """
-    )
-    src = os.pathsep.join(
-        str(path)
-        for path in (
-            Path(__file__).parent,
-            Path(_outside.__file__).resolve().parents[2],
-        )
-    )
-    env = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join([src, os.environ.get("PYTHONPATH", "")]),
-    }
-    done = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        env=env,
-    )
-    assert done.returncode == 0, done.stderr
-    assert _ends(int(done.stdout.split()[0]))
-
-
-def test_shell_reads_the_last_lines_from_a_negative_offset():
-    run = _observed(_shell_runtime.start("printf 'one\ntwo\nthree\n'"), 10)
-    assert run.logs(-2)["out"].splitlines() == ["two", "three"]
 
 
 # -- Asking a human ------------------------------------------------------------
@@ -1107,7 +682,7 @@ def test_a_nap_answers_a_surface_the_moment_it_touches_the_view(
 
     # A change before the host starts waiting must not be lost.
     recorder.select("jobs", ["b"])
-    assert _observed(view.changed(), 1) in ("event", "changed")
+    assert view.changed().result(1) in ("event", "changed")
     assert view.state()["nodes"][0]["selected_ids"] == ["b"]
     view.events()
     watch = view.changed()

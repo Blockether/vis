@@ -1712,7 +1712,10 @@ class SdkShell(TypedDict):
     cwd: NotRequired[str | None]
     pid: NotRequired[int | None]
     status: str
-    out: NotRequired[str]
+    stdout: NotRequired[str]
+    stdout_omitted_chars: NotRequired[int]
+    stderr: NotRequired[str]
+    stderr_omitted_chars: NotRequired[int]
     timed_out: NotRequired[bool]
     timeout_ms: NotRequired[int | None]
     exit: NotRequired[int | None]
@@ -1722,21 +1725,20 @@ class SdkShellList(TypedDict):
     shell: list[SdkShell]
 
 
-class ShellLogPage(TypedDict):
-    id: str
-    status: NotRequired[str]
-    out: str
-    stage: NotRequired[str]
-    exit: NotRequired[int | None]
-    offset: int
-    next_offset: int
-    is_eof: bool
+class ShellResultShellText(TypedDict):
+    """One part of the text of a stream. Offsets are bytes of the stream."""
+
+    text: str
+    next: int
+    size: int
+
+
+ShellText: TypeAlias = ShellResultShellText
 
 
 class SdkShellIo(TypedDict):
     id: str
     status: NotRequired[str]
-    out: NotRequired[str]
 
 
 class SdkFsBytes(TypedDict):
@@ -6867,7 +6869,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/secrets": "SecretList",
     "GET /v1/sessions/:sid/shell": "SdkShellList",
     "GET /v1/sessions/:sid/shell/:shell-id": "SdkShell",
-    "GET /v1/sessions/:sid/shell/:shell-id/log": "ShellLogPage",
+    "GET /v1/sessions/:sid/shell/:shell-id/output": "ShellText",
     "GET /v1/sessions/:sid/suggest": "SessionSuggestions",
     "GET /v1/sessions/:sid/tasks": "TaskList",
     "GET /v1/sessions/:sid/tasks/:task-id": "TaskStatus",

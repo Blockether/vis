@@ -21,7 +21,7 @@ pub(crate) fn preview<'a>(raw: &'a str, count: impl Fn(&str) -> Option<u64>) -> 
             Cow::Owned(restore(text, &windows))
         };
     }
-    let make = |kept| excerpt(text, &windows, chars, kept);
+    let make = |kept| excerpt(text, &windows, kept);
     let mut low = 0;
     let mut high = chars.min(PREVIEW_CHARS);
     while low < high {
@@ -41,10 +41,11 @@ pub(crate) fn preview<'a>(raw: &'a str, count: impl Fn(&str) -> Option<u64>) -> 
 }
 
 /// The head and the tail of a text around a notice, with the file windows between them.
-fn excerpt(text: &str, windows: &[Window<'_>], chars: usize, kept: usize) -> String {
+/// The notice says where the cut is and how much is left out. The prompt says how to go on.
+fn excerpt(text: &str, windows: &[Window<'_>], kept: usize) -> String {
     let head_chars = kept / 4;
-    let (head_end, head_len) = boundary(text.char_indices(), head_chars, 0);
-    let (tail_start, tail_len) = boundary(
+    let head_end = boundary(text.char_indices(), head_chars, 0);
+    let tail_start = boundary(
         text.char_indices()
             .rev()
             .map(|(i, c)| (i + c.len_utf8(), c)),
@@ -53,52 +54,43 @@ fn excerpt(text: &str, windows: &[Window<'_>], chars: usize, kept: usize) -> Str
     );
     let mut out = String::new();
     out.push_str(text.get(..head_end).unwrap_or_default());
+    let (shown, windows_left) = windows
+        .iter()
+        .filter(|window| (head_end..tail_start).contains(&window.offset))
+        .fold((String::new(), 0_usize), |(mut marks, chars), window| {
+            marks.extend([window.mark, '\n']);
+            (marks, chars.saturating_add(window.text.chars().count()))
+        });
+    let count = |part: Option<&str>| characters(part.unwrap_or_default(), windows);
     let _ = write!(
         out,
-        "\n# ⋯ stdout clipped: kept {}/{chars} chars ({TOKENS} estimated-token ceiling).\n# {}\n",
-        head_len + tail_len,
-        if windows.is_empty() {
-            next_part(text, head_end, tail_start)
-        } else {
-            "To see more, slice or filter the result in the sandbox and print less.".into()
-        }
+        "\n# ⋯ output cut at character {} of {}: {} characters left out ⋯\n{shown}",
+        count(text.get(..head_end)),
+        count(Some(text)),
+        count(text.get(head_end..tail_start)).saturating_sub(windows_left),
     );
-    for window in windows {
-        if (head_end..tail_start).contains(&window.offset) {
-            out.push(window.mark);
-            out.push('\n');
-        }
-    }
     out.push_str(text.get(tail_start..).unwrap_or_default());
     out
 }
 
-/// Where the cut text is, and a slice for the next part. The runtime counts code points.
-fn next_part(text: &str, head_end: usize, tail_start: usize) -> String {
-    let count = |part: Option<&str>| part.unwrap_or_default().chars().count();
-    let from = count(text.get(..head_end));
-    let to = from.saturating_add(count(text.get(head_end..tail_start)));
-    let kept = from.saturating_add(count(text.get(tail_start..)));
-    let next = from.saturating_add(kept).min(to);
-    format!(
-        "Cut: characters {from} to {to}. Print the next part as a slice, `text[{from}:{next}]`, or filter the lines you need."
-    )
+/// The code points of a text, as the runtime counts them. A mark stands for its window.
+fn characters(text: &str, windows: &[Window<'_>]) -> usize {
+    let window = |ch| windows.binary_search_by_key(&ch, |w| w.mark).ok();
+    text.chars().fold(0, |sum, ch| {
+        let found = window(ch).and_then(|index| windows.get(index));
+        sum.saturating_add(found.map_or(1, |window| window.text.chars().count()))
+    })
 }
 
-fn boundary(
-    indices: impl Iterator<Item = (usize, char)>,
-    limit: usize,
-    end: usize,
-) -> (usize, usize) {
+fn boundary(indices: impl Iterator<Item = (usize, char)>, limit: usize, end: usize) -> usize {
     let mut count = 0;
     for (offset, ch) in indices {
-        let next = count + ch.len_utf16();
-        if next > limit {
-            return (offset, count);
+        count += ch.len_utf16();
+        if count > limit {
+            return offset;
         }
-        count = next;
     }
-    (end, count)
+    end
 }
 
 struct Window<'a> {
@@ -256,28 +248,38 @@ mod tests {
         let clipped = preview(&text, |_| None);
         assert!(clipped.starts_with("head ") && clipped.ends_with(" tail"));
         assert!(clipped.contains(&window));
-        assert!(clipped.contains("stdout clipped: kept"));
+        let (from, total, left) = notice(&clipped);
+        assert_eq!(total, text.trim_end().chars().count());
+        assert!(text.chars().take(from).eq(clipped.chars().take(from)));
+        // The file window is shown, so it is not a part of the text left out.
+        let shown = clipped.chars().count() - line(&clipped).chars().count();
+        assert!(shown.abs_diff(total - left) <= 3, "{shown} {total} {left}");
         assert!(clipped.len() <= TOKENS + window.len());
     }
 
+    fn line(clipped: &str) -> &str {
+        let mut lines = clipped.lines().filter(|line| line.starts_with("# ⋯ "));
+        lines.next().unwrap()
+    }
+
+    fn notice(clipped: &str) -> (usize, usize, usize) {
+        let numbers = line(clipped).split(|c: char| !c.is_ascii_digit());
+        let numbers: Vec<_> = numbers.filter_map(|word| word.parse().ok()).collect();
+        (numbers[0], numbers[1], numbers[2])
+    }
+
     #[test]
-    fn the_notice_names_the_position_of_the_next_part() {
+    fn the_notice_gives_the_position_of_the_cut_and_the_length_left_out() {
         let text = format!("{}{}", "ż😀".repeat(20_000), "e".repeat(20_000));
         let clipped = preview(&text, |_| None);
-        let (head, rest) = clipped.split_once("\n# ⋯ stdout clipped").unwrap();
-        let tail = rest.rsplit_once('\n').unwrap().1;
+        let (head, tail) = clipped.split_once(line(&clipped)).unwrap();
         // The runtime counts code points, so a slice of the text continues where the head ends.
-        let from = head.chars().count();
-        let to = text.chars().count() - tail.chars().count();
-        assert!(from > 0 && to > from);
-        let next = (from + head.chars().count() + tail.chars().count()).min(to);
-        assert!(
-            rest.contains(&format!("characters {from} to {to}")),
-            "{rest:.300}"
-        );
-        assert!(
-            rest.contains(&format!("text[{from}:{next}]")),
-            "{rest:.300}"
+        let count = |part: &str| part.chars().count() - 1;
+        let (from, total, left) = (count(head), 60_000, 60_000 - count(head) - count(tail));
+        // It is information only: what to print next is a choice of the model.
+        assert_eq!(
+            line(&clipped),
+            format!("# ⋯ output cut at character {from} of {total}: {left} characters left out ⋯")
         );
     }
 

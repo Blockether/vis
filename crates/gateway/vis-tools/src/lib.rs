@@ -201,7 +201,8 @@ fn integer(value: &Value) -> Option<String> {
 /// The engine supplies the Activity sink. It is not part of the guest reply.
 pub trait Activity {
     fn listing(&self, _caller: &Caller, _listings: &[Listing], _patterns: &[Option<String>]) {}
-    fn shell(&self, _caller: &Caller, _result: &ShellResult) {}
+    /// `output` has both streams in the order they came.
+    fn shell(&self, _caller: &Caller, _result: &ShellResult, _output: &str) {}
     /// One finished call of a file or search verb, as its Activity row.
     fn call(&self, _caller: &Caller, _row: Row) {}
 }

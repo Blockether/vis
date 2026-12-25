@@ -114,20 +114,6 @@ class Host(Protocol):
         """Return the ID of the bound Vis session, or None."""
         ...
 
-    def shell(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Start one shell Task, or attach to a live alias."""
-        ...
-
-    def jailed_shell(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Run one shell operation inside the session jail."""
-        ...
-
-    def shell_task(
-        self, token: Any, op: str, options: Mapping[str, Any]
-    ) -> Mapping[str, Any] | list[Mapping[str, Any]] | bool:
-        """Read, cancel, or send to the shell Task that this capability names."""
-        ...
-
     def call_env(self) -> Mapping[str, str | None]:
         """Read the variables that `before` op hooks added to the current tool call."""
         ...

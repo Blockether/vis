@@ -86,18 +86,18 @@ Proposed bindings on the existing shell service, not a second registry:
 
 ```py
 sh = await bash.get("t307")
-print(await sh.logs(offset=1024))
+print(sh.stdout[-2000:])
 await sh.wait()
 ```
 
 ```clojure
 (def sh (bash/get "t307"))
-(bash/logs sh {:offset 1024})
+(bash/stdout sh)
 (bash/wait sh)
 ```
 
-- `list` discovers available IDs. `get` returns a scoped handle. `logs` pages by
-  byte offset. `send`, `wait` and `cancel` use the existing lifecycle.
+- `list` discovers available IDs. `get` returns a scoped handle. `stdout` and
+  `stderr` are the whole text so far. `send`, `wait` and `cancel` use the existing lifecycle.
 - `cancel` requests a stop. Remove the running row only once terminal. Emit one
   finish event with ID and exit or terminal reason, not a log tail.
 - `remove(id)` is explicit and destructive. Refuse live tasks, including ones
@@ -316,7 +316,7 @@ that production uses it. Start every visible bug with a failing regression.
   remove then recreate, revoked access, unreadable source, delayed refresh,
   restart and a fold hiding a removal. No stale keys in runtime, prompt replay,
   inspector or future authorized cache hits. Verify no resource deletion on hide.
-- [ ] **Shell:** run start, list, get, paged logs, send, wait, cancel, finish,
+- [ ] **Shell:** run start, list, get, stdout and stderr, send, wait, cancel, finish,
   remove, retention refusal, concurrent exit, overflow and restart on both peers.
   Test wrong owner, recycled alias, stale handle and no path in any projection.
 - [ ] **Properties:** at least 10,000 seeded state transitions and 1,000 seeded

@@ -8,7 +8,7 @@ use std::{
     pin::Pin,
     time::{Duration, Instant},
 };
-use vis_extension::{CallContext, Error};
+use vis_extension::{CallContext, Error, services::ShellTask};
 
 /// How long a toolchain run may take unless the caller sets [`Run::timeout`].
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -32,6 +32,12 @@ if (-not (Get-Command -Name $p -CommandType Application -ErrorAction Ignore)) { 
 fn ending(text: &str, limit: usize) -> &str {
     let start = text.char_indices().rev().nth(limit.saturating_sub(1));
     start.and_then(|(at, _)| text.get(at..)).unwrap_or(text)
+}
+
+/// What a command wrote, for an error message: stdout, then stderr.
+pub async fn said(task: &ShellTask<'_>) -> String {
+    let stdout = task.stdout().await.unwrap_or_default();
+    stdout + &task.stderr().await.unwrap_or_default()
 }
 
 /// A finished toolchain run. The output is complete, not clipped.

@@ -1662,7 +1662,7 @@ export const STORY_TURN_STEPS: Step[] = storySteps([
     blocks: [
       {
         scope: 'python',
-        display_code: 'sh = await bash("npm test", cwd=companion)\nprint(sh.logs(-20))',
+        display_code: 'sh = await bash("npm test", cwd=companion)\nprint(sh.stdout[-2000:])',
         status: 'running',
         activity: ACTIVITY_RUNNING,
       },

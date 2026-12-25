@@ -6,13 +6,13 @@
 use super::gateway::request;
 use crate::{CallContext, Error, Result};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     future::{Future, IntoFuture},
     pin::Pin,
     time::{Duration, Instant},
 };
-use vis_contract::shell::{ShellStart, Stdin};
+use vis_contract::shell::{ShellStart, ShellStatus, ShellStream, ShellText, Stdin};
 
 /// How long an awaited command waits before it gives a running task.
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(10);
@@ -21,7 +21,11 @@ const READ_STEP: Duration = Duration::from_secs(10);
 /// A wait on several tasks reads them at this interval.
 const POLL: Duration = Duration::from_millis(200);
 const MAX_WAIT_TASKS: usize = 64;
-const MAX_LOG_PAGES: usize = 10_000;
+/// The most bytes in one part of a text.
+const TEXT_PART: u64 = 256 * 1024;
+/// A stream of more than 16 MB loses its middle, as in a session.
+const TEXT_HEAD: u64 = 4_000_000;
+const TEXT_TAIL: u64 = 12_000_000;
 
 impl CallContext {
     /// A Bash command. The words from [`Shell::arg`] are `"$@"`.
@@ -142,15 +146,12 @@ impl<'a> Shell<'a> {
         let route = format!("/v1/sessions/{}/shell", segment(&caller.session_id)?);
         let body = serde_json::to_value(&self.start).map_err(|_| Error::BadArguments)?;
         let started = request(self.cx, "POST", route.clone(), None, Some(body)).await?;
-        let id = started
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or(Error::InvalidResult)?;
-        let route = format!("{route}/{}", segment(id)?);
+        let started: Started = serde_json::from_value(started).map_err(|_| Error::InvalidResult)?;
+        let route = format!("{route}/{}", segment(&started.id)?);
         let mut task = ShellTask {
             cx: self.cx,
             route,
-            row: snapshot(started),
+            state: started.state,
         };
         if self.wait != Some(Duration::ZERO) {
             task.wait(self.wait).await?;
@@ -168,19 +169,39 @@ impl<'a> IntoFuture for Shell<'a> {
     }
 }
 
+/// A command at the last read. An ended command has its text here, except the middle
+/// of a long one.
+#[derive(Debug, Deserialize)]
+struct State {
+    status: ShellStatus,
+    exit: Option<i32>,
+    timed_out: Option<bool>,
+    stdout: Option<String>,
+    stdout_omitted_chars: Option<u64>,
+    stderr: Option<String>,
+    stderr_omitted_chars: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Started {
+    id: String,
+    #[serde(flatten)]
+    state: State,
+}
+
 /// A started command. It keeps running when a wait ends.
 #[derive(Debug)]
 pub struct ShellTask<'a> {
     cx: &'a CallContext,
     route: String,
-    row: Value,
+    state: State,
 }
 
 /// An opaque task kept between tool calls in this worker. The host checks
 /// the calling session and extension on every operation.
 pub struct ShellHandle {
     route: String,
-    row: Value,
+    state: State,
 }
 
 impl std::fmt::Debug for ShellHandle {
@@ -195,7 +216,7 @@ impl ShellHandle {
         ShellTask {
             cx,
             route: self.route,
-            row: self.row,
+            state: self.state,
         }
     }
 }
@@ -205,47 +226,26 @@ impl ShellTask<'_> {
     pub fn detach(self) -> ShellHandle {
         ShellHandle {
             route: self.route,
-            row: self.row,
+            state: self.state,
         }
     }
 
     /// Whether the command still runs.
     #[must_use]
     pub fn is_running(&self) -> bool {
-        !matches!(self.text("status"), Some("exited" | "stopped" | "failed"))
+        self.state.status == ShellStatus::Running
     }
 
     /// The exit code, or `None` while the command runs.
     #[must_use]
     pub fn returncode(&self) -> Option<i32> {
-        if self.is_running() {
-            return None;
-        }
-        self.row
-            .get("exit")
-            .and_then(Value::as_i64)
-            .and_then(|code| i32::try_from(code).ok())
-    }
-
-    /// Standard output seen at the last read.
-    #[must_use]
-    pub fn stdout(&self) -> &str {
-        self.text("stdout").unwrap_or_default()
-    }
-
-    /// Standard error seen at the last read.
-    #[must_use]
-    pub fn stderr(&self) -> &str {
-        self.text("stderr").unwrap_or_default()
+        self.state.exit.filter(|_| !self.is_running())
     }
 
     /// Whether the command timeout stopped the command.
     #[must_use]
     pub fn timed_out(&self) -> bool {
-        self.row
-            .get("timed_out")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+        self.state.timed_out == Some(true)
     }
 
     /// Wait for the exit; `None` waits to the end. A wait that ends leaves the
@@ -261,20 +261,51 @@ impl ShellTask<'_> {
         Ok(!self.is_running())
     }
 
-    /// All output so far, stdout and stderr in the order they came.
-    pub async fn logs(&self) -> Result<String> {
+    /// The whole text of standard output so far, also while the command runs. A terminal
+    /// has one stream, so all its text is here.
+    pub async fn stdout(&self) -> Result<String> {
+        self.text(ShellStream::Stdout).await
+    }
+
+    /// The whole text of standard error so far, also while the command runs.
+    pub async fn stderr(&self) -> Result<String> {
+        self.text(ShellStream::Stderr).await
+    }
+
+    async fn text(&self, stream: ShellStream) -> Result<String> {
+        let state = &self.state;
+        let (text, omitted) = match stream {
+            ShellStream::Stdout => (&state.stdout, state.stdout_omitted_chars),
+            ShellStream::Stderr => (&state.stderr, state.stderr_omitted_chars),
+        };
+        match (text, omitted) {
+            (Some(text), None | Some(0)) => Ok(text.clone()),
+            (Some(_) | None, _) => self.read(stream).await,
+        }
+    }
+
+    /// Read a stream in parts: one answer cannot hold a long text.
+    async fn read(&self, stream: ShellStream) -> Result<String> {
+        let route = format!("{}/output", self.route);
         let mut text = String::new();
-        let mut start: u64 = 0;
-        for _ in 0..MAX_LOG_PAGES {
-            let query = Some(format!("start={start}"));
-            let page = request(self.cx, "GET", format!("{}/log", self.route), query, None).await?;
-            if let Some(out) = page.get("out").and_then(Value::as_str) {
-                text.push_str(out);
+        let mut offset = 0;
+        let mut size = None;
+        while size.is_none_or(|size| offset < size) {
+            let stream = stream.wire();
+            let query = format!("stream={stream}&offset={offset}&limit={TEXT_PART}");
+            let part = request(self.cx, "GET", route.clone(), Some(query), None).await?;
+            let part: ShellText = serde_json::from_value(part).map_err(|_| Error::InvalidResult)?;
+            text.push_str(&part.text);
+            if part.next <= offset {
+                break;
             }
-            let eof = page.get("is_eof").and_then(Value::as_bool).unwrap_or(true);
-            match page.get("next_offset").and_then(Value::as_u64) {
-                Some(next) if !eof && next > start => start = next,
-                _ => break,
+            offset = part.next;
+            // A running command can write faster than this reads.
+            let tail = size.get_or_insert(part.size).saturating_sub(TEXT_TAIL);
+            if (TEXT_HEAD..tail).contains(&offset) {
+                let megabytes = tail.saturating_sub(offset).div_ceil(1_000_000);
+                text.push_str(&format!("\n… {megabytes} MB left out of the middle …\n"));
+                offset = tail;
             }
         }
         Ok(text)
@@ -303,12 +334,9 @@ impl ShellTask<'_> {
     async fn refresh(&mut self, wait: Duration) -> Result<()> {
         let millis = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         let query = Some(format!("wait_ms={millis}"));
-        self.row = snapshot(request(self.cx, "GET", self.route.clone(), query, None).await?);
+        let state = request(self.cx, "GET", self.route.clone(), query, None).await?;
+        self.state = serde_json::from_value(state).map_err(|_| Error::InvalidResult)?;
         Ok(())
-    }
-
-    fn text(&self, key: &str) -> Option<&str> {
-        self.row.get(key).and_then(Value::as_str)
     }
 }
 
@@ -365,7 +393,6 @@ struct Caller {
     session_id: String,
 }
 
-/// The descriptor of a start holds the snapshot; a read answers with it.
 /// The next server-side wait, or `None` when the deadline has passed.
 fn wait_step(deadline: Option<Instant>) -> Option<Duration> {
     let Some(deadline) = deadline else {
@@ -373,17 +400,6 @@ fn wait_step(deadline: Option<Instant>) -> Option<Duration> {
     };
     let left = deadline.saturating_duration_since(Instant::now());
     (!left.is_zero()).then(|| left.min(READ_STEP))
-}
-
-fn snapshot(value: Value) -> Value {
-    match value {
-        Value::Object(mut row) => row.remove("snapshot").unwrap_or(Value::Object(row)),
-        other @ (Value::Null
-        | Value::Bool(_)
-        | Value::Number(_)
-        | Value::String(_)
-        | Value::Array(_)) => other,
-    }
 }
 
 fn segment(value: &str) -> Result<&str> {

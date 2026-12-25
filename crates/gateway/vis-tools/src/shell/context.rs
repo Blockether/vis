@@ -62,12 +62,12 @@ pub(crate) fn collect(tools: &Tools<'_>, session: &str) -> Samples {
             return false;
         }
         let coarse = |from| (elapsed(from) / STEP_MS).saturating_mul(STEP_MS);
+        let read = task.read_stdout.saturating_add(task.read_stderr);
         let command: String = task.request.command.chars().take(120).collect();
         samples.running.push(Live { id: id.clone(), started_at:start, prompt: elapsed(start) >= STEP_MS, row:json!({
             "command":command, "shell":powershell::INTERPRETER, "started_at":start,
             "uptime_ms":coarse(start), "idle_ms":coarse(snap.last_output_at.unwrap_or(start).max(start)),
-            "next_offset":snap.bytes,
-            "new_bytes":snap.bytes.saturating_sub(task.read_offset), "is_tty":task.request.tty,
+            "new_bytes":snap.bytes.saturating_sub(read), "is_tty":task.request.tty,
         }) });
         true
     });

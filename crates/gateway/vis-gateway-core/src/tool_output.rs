@@ -5,7 +5,7 @@ pub const MAX_INLINE_BYTES: usize = 64 * 1024;
 
 /// Keep the head and tail, including an omission marker, within the UTF-8 byte limit.
 pub fn inline(text: &str) -> (Cow<'_, str>, usize) {
-    const MARKER: &str = "\n… stdout clipped …\n";
+    const MARKER: &str = "\n… output cut …\n";
     if text.len() <= MAX_INLINE_BYTES {
         return (Cow::Borrowed(text), 0);
     }

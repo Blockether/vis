@@ -67,10 +67,9 @@ fn row(task: &Task, state: &ProcessState) -> contract::Task {
 }
 
 fn lines(snapshot: &ProcessSnapshot) -> Result<Value, ApiError> {
-    let log = crate::shell_log::Reader::default()
-        .chunk(&snapshot.log, None, 0, None)
-        .map_err(|error| sdk_error(log_error(&error)))?;
-    Ok(json!(log.text.lines().collect::<Vec<_>>()))
+    let text =
+        crate::shell_log::tail(&snapshot.log).map_err(|error| sdk_error(log_error(&error)))?;
+    Ok(json!(text.lines().collect::<Vec<_>>()))
 }
 
 pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Result<Value, ApiError> {

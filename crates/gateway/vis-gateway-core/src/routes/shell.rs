@@ -8,7 +8,11 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/sessions/:sid/shell", start),
     (Method::Get, "/v1/sessions/:sid/shell", list),
     (Method::Get, "/v1/sessions/:sid/shell/:shell-id", read),
-    (Method::Get, "/v1/sessions/:sid/shell/:shell-id/log", logs),
+    (
+        Method::Get,
+        "/v1/sessions/:sid/shell/:shell-id/output",
+        output,
+    ),
     (
         Method::Post,
         "/v1/sessions/:sid/shell/:shell-id/input",
@@ -53,10 +57,10 @@ fn read<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
     let read = ShellCall::read(id(&p), req.query_raw("wait_ms").as_deref());
     Box::pin(call(g, req, p, read))
 }
-fn logs<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+fn output<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let logs = ShellCall::logs(id(&p), |name| req.query_raw(name))?;
-        call(g, req, p, logs).await
+        let output = ShellCall::output(id(&p), |name| req.query_raw(name))?;
+        call(g, req, p, output).await
     })
 }
 fn input<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

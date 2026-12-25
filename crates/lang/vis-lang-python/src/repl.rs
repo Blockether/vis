@@ -335,8 +335,7 @@ impl Session {
             let step = limit.saturating_sub(elapsed).min(delay);
             task.wait(Some(step)).await?;
             if !task.is_running() {
-                let text = task.logs().await.unwrap_or_default();
-                return Err(closed(&text));
+                return Err(closed(&vis_lang::said(task).await));
             }
         }
     }

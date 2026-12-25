@@ -287,10 +287,10 @@ async fn request(
         let read = task.wait(Some(left.min(POLL))).await;
         let running = task.is_running();
         let exit = task.returncode();
-        let logs = task.logs().await;
+        let output = task.stdout().await;
         process.handle = Some(task.detach());
         read?;
-        if let Some(answer) = wire::find_answer(&logs?, &id) {
+        if let Some(answer) = wire::find_answer(&output?, &id) {
             return reply(answer);
         }
         if !running {
