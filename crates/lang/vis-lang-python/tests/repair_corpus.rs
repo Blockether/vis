@@ -1,74 +1,48 @@
-//! The Python repair corpus, replayed against the Rust port.
+//! The Python repair corpus: broken source and the repair that it must get.
 
-use std::fs;
+use serde::Deserialize;
+use vis_lang_python::repair;
 
-use serde_json::Value;
-use vis_lang_python::repair::{self, RepairResult};
-
-fn corpus() -> Vec<Value> {
-    // Cargo runs integration tests from the package directory.
-    let text = fs::read_to_string("tests/fixtures/repair_corpus.json")
-        .expect("the repair corpus is readable");
-    serde_json::from_str(&text).expect("the repair corpus is JSON")
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    source: String,
+    /// The repaired source: the byte offset, how many bytes go, and the text that comes.
+    /// Without it the source stays as it is.
+    edit: Option<(usize, usize, String)>,
+    fixes: Vec<String>,
+    problems: Vec<String>,
 }
 
-fn strings(value: &Value, key: &str) -> Vec<String> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
+impl Case {
+    fn repaired(&self) -> String {
+        let mut text = self.source.clone();
+        if let Some((at, gone, new)) = &self.edit {
+            text.replace_range(*at..at + gone, new);
+        }
+        text
+    }
+
+    /// What the repair does another way, or none.
+    fn difference(&self) -> Option<String> {
+        let result = repair::repair(&self.source);
+        let problems: Vec<_> = result.problems.iter().map(|p| p.message.clone()).collect();
+        let is_same = result.source == self.repaired()
+            && result.changed == self.edit.is_some()
+            && result.notes() == self.fixes
+            && problems == self.problems;
+        (!is_same).then(|| {
+            let (name, notes) = (&self.name, result.notes());
+            let source = &result.source;
+            format!("{name}:\n  source {source:?}\n  notes {notes:?}\n  problems {problems:?}")
         })
-        .unwrap_or_default()
+    }
 }
 
 #[test]
-fn every_corpus_case_keeps_the_python_answer() {
-    let cases = corpus();
-    let mut failures = Vec::new();
-    let mut changed_ok = 0;
-    let mut unchanged_ok = 0;
-    for case in &cases {
-        let name = case["name"].as_str().unwrap_or("?");
-        let source = case["source"].as_str().unwrap_or("");
-        let expected = case["expected"].as_str().unwrap_or("");
-        let fixes = strings(case, "fixes");
-        let problems = strings(case, "problems");
-        let result: RepairResult = repair::repair(source);
-        let found: Vec<String> = result.problems.iter().map(|p| p.message.clone()).collect();
-        if result.source == expected && result.notes() == fixes && found == problems {
-            if result.changed {
-                changed_ok += 1;
-            } else {
-                unchanged_ok += 1;
-            }
-            continue;
-        }
-        failures.push(format!(
-            "{name}: source {} notes {} problems {}\n  got source {:?}\n  got notes {:?}\n  got problems {:?}",
-            if result.source == expected { "ok" } else { "DIFF" },
-            if result.notes() == fixes { "ok" } else { "DIFF" },
-            if found == problems { "ok" } else { "DIFF" },
-            result.source,
-            result.notes(),
-            found,
-        ));
-    }
-    let pass = cases.len() - failures.len();
-    println!(
-        "corpus {} cases: {pass} pass ({changed_ok} changed, {unchanged_ok} unchanged), {} fail",
-        cases.len(),
-        failures.len()
-    );
-    for row in failures.iter().take(25) {
-        println!("{row}");
-    }
-    assert!(
-        failures.is_empty(),
-        "{} corpus cases differ",
-        failures.len()
-    );
+fn every_corpus_case_keeps_its_answer() {
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("fixtures/repair_corpus.json")).unwrap();
+    let different: Vec<_> = cases.iter().filter_map(Case::difference).take(25).collect();
+    assert!(different.is_empty(), "{}", different.join("\n"));
 }
