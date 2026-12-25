@@ -93,7 +93,7 @@ function serveSlowly(parts: number, everyMs: number): void {
 
 describe('downloading one produced artifact', () => {
   it('gives legacy WAV downloads an audio type without retyping other RIFF files', async () => {
-    globalThis.fetch = async (input) => new Response(String(input).endsWith('/0') ? 'RIFF1234WAVE' : 'RIFF1234WEBP', {
+    globalThis.fetch = async (input) => new Response(gatewayCall(input).params.idx === '0' ? 'RIFF1234WAVE' : 'RIFF1234WEBP', {
       headers: { 'Content-Type': 'application/octet-stream' },
     });
     const client = new GatewayClient(CONN);

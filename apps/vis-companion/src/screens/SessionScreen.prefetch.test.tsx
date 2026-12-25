@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
@@ -81,7 +82,7 @@ describe('opening a prefetched answer', () => {
     });
     const client = new GatewayClient({ url: 'http://gateway.example.com/prefetch-ready' });
     const fetched = vi.fn(async (input: string) =>
-      new URL(String(input)).pathname.endsWith('/transcript')
+      gatewayCall(input).route === 'transcript'
         ? body([latest]) : new Response(JSON.stringify({ sessions: [row], total: 1 })),
     );
     vi.stubGlobal('fetch', fetched);

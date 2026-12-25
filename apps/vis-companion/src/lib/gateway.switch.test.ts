@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../test-gateway';
 import './gateway';
 import { sessionRow } from '../test-wire';
 
@@ -20,9 +21,9 @@ describe('bounded reads during session switches', () => {
     const second = other.openingTranscript('s1');
     await vi.waitFor(() => expect(fetched).toHaveBeenCalledOnce());
     controller.abort();
-    const url = new URL(String(fetched.mock.calls[0][0]));
-    expect(url.searchParams.get('iteration_limit')).toBe('16');
-    expect(url.searchParams.get('limit')).toBe('2');
+    expect(gatewayCall(String(fetched.mock.calls[0][0]))).toMatchObject({
+      route: 'transcript', params: { sid: 's1' }, query: { iteration_limit: '16', limit: '2' },
+    });
     const step = { id: 't1:100', position: 100, revision: 1, status: 'running' };
     const rows = [{ turn_id: 't1', status: 'running', revisions: [step], steps: [{ ...step, blocks: [] }] }];
     release(new Response(JSON.stringify({ turns: rows, total: 1, offset: 0 })));
@@ -47,8 +48,9 @@ describe('bounded reads during session switches', () => {
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
     await client.transcript('s1');
     const rows = await client.transcript('s1');
-    const reread = new URL(String(fetched.mock.calls[2][0])).searchParams;
-    expect([reread.get('offset'), reread.get('limit')]).toEqual(['4', '1']);
+    expect(gatewayCall(String(fetched.mock.calls[2][0]))).toMatchObject({
+      route: 'transcript', query: { offset: '4', limit: '1' },
+    });
     expect(rows.map((turn) => [turn.turn_id, turn.status])).toEqual([['t5', 'done'], ['t6', 'done']]);
   });
 
@@ -94,7 +96,7 @@ describe('bounded reads during session switches', () => {
     const revisions = steps.map(({ id, position, revision, status }) => ({ id, position, revision, status }));
     const turn = { turn_id: 't1', status: 'completed', revisions, steps: steps.slice(2) };
     const fetched = vi.fn(async (input: string) => new Response(JSON.stringify(
-      new URL(input).pathname.endsWith('/transcript')
+      gatewayCall(input).route === 'transcript'
         ? { turns: [turn], total: 1, offset: 0 }
         : { turn_id: 't1', revisions, steps: steps.slice(0, 2) },
     )));
@@ -104,7 +106,9 @@ describe('bounded reads during session switches', () => {
     const [row] = await client.openingTranscript('s1');
     expect(client.heldTurnSteps('s1', row!)).toBeNull();
     expect(await client.turnSteps('s1', 't1')).toEqual(steps);
-    expect(String(fetched.mock.calls[1]![0])).toContain('/turns/t1/steps?positions=1,2');
+    expect(gatewayCall(String(fetched.mock.calls[1]![0]))).toMatchObject({
+      route: 'turnSteps', params: { sid: 's1', tid: 't1' }, query: { positions: '1,2' },
+    });
     expect(client.heldTurnSteps('s1', row!)).toEqual(steps);
     expect(await client.turnSteps('s1', 't1')).toEqual(steps);
     expect(fetched).toHaveBeenCalledTimes(2);

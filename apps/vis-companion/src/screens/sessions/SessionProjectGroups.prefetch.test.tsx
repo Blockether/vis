@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../../test-gateway';
 
 import { GatewayClient, SESSION_CACHE_LIMIT } from '../../lib/gateway';
 import type { Session } from '../../lib/wire.generated';
@@ -62,12 +63,12 @@ async function project(name: string) {
   const spaceSessions = Array.from({ length: 14 }, (_, i) => row(`grouped-${i}`, GROUP));
   const bodies: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-    const path = new URL(String(input)).pathname;
-    if (path.endsWith('/transcript')) {
-      bodies.push(path);
+    const { route, params } = gatewayCall(input);
+    if (route === 'transcript') {
+      bodies.push(params.sid!);
       return new Response(JSON.stringify({ turns, total: 1, offset: 0, has_more: false }));
     }
-    if (path.endsWith('/spaces')) return new Response(JSON.stringify({
+    if (route === 'listSpaces') return new Response(JSON.stringify({
       spaces: [{ id: GROUP, name: 'Ready group', color: 'blue', position: 0, session_count: spaceSessions.length }],
       total: 1, session_total: spaceSessions.length, offset: 0, limit: null, has_more: false,
     }));
@@ -121,7 +122,7 @@ describe('NEW answers inside session groups', () => {
     nearRow(spaceSessions[13].id, true);
     await waitFor(() => expect(client.cachedTranscript(spaceSessions[13].id)).toEqual(turns));
     await expect(client.transcriptIfMoved(spaceSessions[13].id, spaceSessions[13])).resolves.toBeNull();
-    expect(bodies.filter((path) => path.includes(`/${spaceSessions[13].id}/`))).toHaveLength(1);
+    expect(bodies.filter((sid) => sid === spaceSessions[13].id)).toHaveLength(1);
     const rowObservers = RowObserver.instances.filter((observer) =>
       [...observer.targets].some((target) => target.hasAttribute('data-session-row')),
     );
@@ -134,7 +135,7 @@ describe('NEW answers inside session groups', () => {
     await waitFor(() => expect(client.cachedTranscript(spaceSessions[13].id)).toEqual(turns));
     await act(async () => { await poll(); await poll(); });
     expect(client.cachedTranscript(spaceSessions[13].id)).toEqual(turns);
-    expect(bodies.filter((path) => path.includes(`/${spaceSessions[13].id}/`))).toHaveLength(1);
+    expect(bodies.filter((sid) => sid === spaceSessions[13].id)).toHaveLength(1);
     expect([...loose, ...spaceSessions].filter((row) => client.cachedTranscript(row.id))).toHaveLength(SESSION_CACHE_LIMIT);
 
     nearRow(spaceSessions[13].id, false);

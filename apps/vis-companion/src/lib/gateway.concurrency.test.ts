@@ -7,6 +7,7 @@
 // diagnostics show the aborted stream opens sitting at a median of thirteen
 // concurrent requests, against six for the ones that connected.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../test-gateway';
 
 const startGatewayRequestDiagnostic = vi.hoisted(() =>
   vi.fn(() => ({ request_id: 'req-test', finish: vi.fn() })),
@@ -37,7 +38,7 @@ function heldGateway() {
     },
     /** How many of those read a transcript. */
     get transcripts() {
-      return wire.mock.calls.filter(([input]) => String(input).includes('/transcript')).length;
+      return wire.mock.calls.filter(([input]) => gatewayCall(input).route === 'transcript').length;
     },
     async answerOne() {
       pending.shift()?.(

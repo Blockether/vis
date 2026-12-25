@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { mockGateway } from '../test-gateway';
+import { gatewayCall, mockGateway } from '../test-gateway';
 
 import { GatewayClient } from './gateway';
 import { formatCost, turnUsage } from './usage';
@@ -104,9 +104,9 @@ it('settles an adjoining turn without re-reading history', async () => {
 it('keeps file bytes out of both the latest and earlier transcript pages', async () => {
   const attachment = { id: 'a1', filename: 'archive.gz', media_type: 'application/gzip', size: 196608 };
   const fetcher = vi.fn(async (input: string) => {
-    const query = new URL(input).searchParams;
-    const offset = Number(query.get('offset') ?? 1);
-    const file = query.get('attachments') === 'descriptors' ? attachment : { ...attachment, base64: 'AAAA' };
+    const { query } = gatewayCall(input);
+    const offset = Number(query.offset ?? 1);
+    const file = query.attachments === 'descriptors' ? attachment : { ...attachment, base64: 'AAAA' };
     return json({ total: 2, offset, turns: [{ turn_id: 't' + offset, attachments: [file] }] });
   });
   vi.stubGlobal('fetch', fetcher);

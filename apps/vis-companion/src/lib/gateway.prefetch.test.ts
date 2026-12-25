@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mockGateway } from '../test-gateway';
+import { gatewayCall, mockGateway } from '../test-gateway';
 import type { Session } from './wire.generated';
 import './gateway';
 import { sessionRow } from '../test-wire';
@@ -99,7 +99,7 @@ describe('preparing NEW sessions before opening', () => {
       let release!: (response: Response) => void;
       const body = new Promise<Response>((resolve) => { release = resolve; });
       vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-        if (new URL(String(input)).pathname.endsWith('/transcript')) return body;
+        if (gatewayCall(input).route === 'transcript') return body;
         return new Response(JSON.stringify({ sessions: [current], total: 1 }), {
           headers: { ETag: current === before ? 'closed' : 'reopened' },
         });
@@ -144,7 +144,7 @@ describe('preparing NEW sessions before opening', () => {
   it('warms a page first fetched as metadata when a 304 confirms it on screen', async () => {
     let listed = false;
     const fetched = vi.fn(async (input: string) => {
-      if (new URL(String(input)).pathname.endsWith('/transcript')) return page();
+      if (gatewayCall(input).route === 'transcript') return page();
       if (listed) return new Response(null, { status: 304 });
       listed = true;
       return new Response(JSON.stringify({ sessions: [row], total: 1 }), {
@@ -170,7 +170,7 @@ describe('preparing NEW sessions before opening', () => {
     let fail = true;
     const previous = { ...row, is_unread: false, unread_answers: 0, turn_count: 0 };
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      if (new URL(String(input)).pathname.endsWith('/transcript'))
+      if (gatewayCall(input).route === 'transcript')
         return fail ? new Response('Unavailable', { status: 503 }) : page();
       return new Response(JSON.stringify({ sessions: [changed ? row : previous], total: 1 }), {
         headers: { ETag: changed ? 'new-page' : 'old-page' },
@@ -195,9 +195,9 @@ describe('preparing NEW sessions before opening', () => {
     const rows = Array.from({ length: 12 }, (_, index) => ({ ...row, id: `session-${index}` }));
     const bodies: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      const path = new URL(String(input)).pathname;
-      if (path.endsWith('/transcript')) {
-        bodies.push(path);
+      const { route, params } = gatewayCall(input);
+      if (route === 'transcript') {
+        bodies.push(params.sid!);
         return page();
       }
       return new Response(JSON.stringify({ sessions: rows.slice(0, 2), space_sessions: rows, total: 2 }));
@@ -247,9 +247,9 @@ describe('preparing NEW sessions before opening', () => {
     let failed = false;
     let attempts = 0;
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      const path = new URL(String(input)).pathname;
-      if (path.endsWith('/transcript')) {
-        if (path.includes(`/${visible.id}/`)) {
+      const { route, params } = gatewayCall(input);
+      if (route === 'transcript') {
+        if (params.sid === visible.id) {
           attempts += 1;
           if (!failed) { failed = true; return new Response('', { status: 403 }); }
         }

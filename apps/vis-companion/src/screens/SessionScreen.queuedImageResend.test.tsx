@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { gatewayCall } from "../test-gateway";
 import { GatewayClient, type TurnCancelOutcome } from "../lib/gateway";
 import { attached } from "../lib/attach-test-fixture";
 import type { Session } from '../lib/wire.generated';
@@ -42,11 +43,12 @@ function recordingGateway() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
-      if (init?.method === "POST" && url.includes("/attachments?")) {
+      const { route } = gatewayCall(url, init);
+      if (route === "uploadAttachment") {
         uploads.push(init.body);
         return new Response(JSON.stringify({ upload_id: `u${uploads.length}`, size: 1 }), { status: 201 });
       }
-      if (!(init?.method === "POST" && url.endsWith("/turns"))) return new Response("{}", { status: 200 });
+      if (route !== "submitTurn") return new Response("{}", { status: 200 });
       turns += 1;
       posts.push(JSON.parse(String(init.body)));
       return new Response(JSON.stringify({ turn_id: `queued-${turns}`, status: "queued" }), { status: 200 });

@@ -65,6 +65,7 @@ it('paints the open step 3 on the first attach commit while the other reads wait
   expect(gateway.to('streamAttach').map((call) => call.query)).toEqual([
     { fleet: 'true', app_patches: 'elided', app_opens: 'summary' },
   ]);
+  expect(gateway.to('eventsSince')).toEqual([]);
   expect(controls()).toHaveLength(1);
   expect(abort).not.toHaveBeenCalled();
 });

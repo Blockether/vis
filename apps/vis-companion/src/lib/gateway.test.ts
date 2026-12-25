@@ -6,7 +6,7 @@ import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import viewCases from '../../../../contract/fixtures/view.json';
 import type { Session } from './wire.generated';
-import { inOrder, mockGateway, reply, type GatewayCall } from '../test-gateway';
+import { gatewayCall, inOrder, mockGateway, reply, type GatewayCall } from '../test-gateway';
 import { sessionRow } from '../test-wire';
 
 class MemoryStorage implements Storage {
@@ -553,7 +553,7 @@ describe('GatewayClient project-page snapshots', () => {
       { headers: { ETag: `"${count}"` } },
     );
     const fetches = vi.fn(async (url: string, _init?: RequestInit) =>
-      answer(Number(new URL(url).searchParams.get('limit'))));
+      answer(Number(gatewayCall(url).query.limit)));
     vi.stubGlobal('fetch', fetches);
     const gateway = await import('./gateway');
     const root = '/Users/dev/alpha';
@@ -843,7 +843,7 @@ describe('GatewayClient project-page snapshots', () => {
     const { GatewayClient } = await import('./gateway');
     const { liveViewFromWire } = await import('./live-view');
     const client = new GatewayClient(conn);
-    const asked = (call: number) => new URL(fetches.mock.calls[call]![0]).searchParams.get('since');
+    const asked = (call: number) => gatewayCall(fetches.mock.calls[call]![0]).query.since ?? null;
 
     const read = await client.liveView('s1', 'live-one', undefined, liveViewFromWire(wire(1, base)));
     expect(asked(0)).toBe('1');
@@ -1093,7 +1093,7 @@ describe('GatewayClient session list', () => {
   const gateway = (rows: () => Row[]) =>
     vi.fn((url: string, init?: RequestInit) => {
       const limit = Number(
-        new URL(url, 'http://gateway.example.com').searchParams.get('limit') ?? 100,
+        gatewayCall(url).query.limit ?? 100,
       );
       const page = rows().slice(0, limit);
       const etag = `"${rows().length}-${page.map((row) => `${row.id}@${row.title}`).join('|')}"`;
@@ -1129,9 +1129,7 @@ describe('GatewayClient session list', () => {
     // ONE window is whatever limit the client asked for, and never the fleet: the
     // size is the client's to choose, the "one page, not 1192 rows" is the contract.
     const asked = Number(
-      new URL(String(fetched.mock.calls[0]![0]), 'http://gateway.example.com').searchParams.get(
-        'limit',
-      ),
+      gatewayCall(String(fetched.mock.calls[0]![0])).query.limit,
     );
     expect(asked).toBeLessThan(rows.length);
     expect(list).toHaveLength(asked);
@@ -1154,9 +1152,7 @@ describe('GatewayClient session list', () => {
     expect(second).not.toBe(first);
     expect(second[0]?.id).toBe('session-1191');
     const asked = Number(
-      new URL(String(fetched.mock.calls[1]![0]), 'http://gateway.example.com').searchParams.get(
-        'limit',
-      ),
+      gatewayCall(String(fetched.mock.calls[1]![0])).query.limit,
     );
     expect(second).toHaveLength(asked);
     // Still one request per poll, and every row served once.
@@ -1182,8 +1178,8 @@ describe('GatewayClient rolling transcript cache', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string) => {
-        const match = new URL(String(input)).pathname.match(/\/v1\/sessions\/([^/]+)\/transcript/);
-        return Promise.resolve(transcriptResponse(decodeURIComponent(match?.[1] ?? 'missing')));
+        const { route, params } = gatewayCall(input);
+        return Promise.resolve(transcriptResponse(route === 'transcript' ? params.sid! : 'missing'));
       }),
     );
     const { GatewayClient, persistGatewayCaches } = await import('./gateway');
@@ -1242,8 +1238,8 @@ describe('GatewayClient rolling transcript cache', () => {
       releaseTranscript = resolve;
     });
     const fetched = vi.fn((input: string) => {
-      const path = new URL(String(input)).pathname;
-      if (path.endsWith('/transcript')) return pendingTranscript;
+      const { route } = gatewayCall(input);
+      if (route === 'transcript') return pendingTranscript;
       return Promise.resolve(
         new Response(JSON.stringify({ sessions: rows, total: rows.length, has_more: false })),
       );
@@ -1255,10 +1251,10 @@ describe('GatewayClient rolling transcript cache', () => {
     await expect(client.listSessions()).resolves.toHaveLength(2);
     expect(client.cachedTranscript('active-session')).toBeNull();
     expect(
-      fetched.mock.calls.some(([url]) => String(url).includes('/active-session/transcript')),
+      fetched.mock.calls.some(([url]) => gatewayCall(String(url)).params.sid === 'active-session' && gatewayCall(String(url)).route === 'transcript'),
     ).toBe(true);
     expect(
-      fetched.mock.calls.some(([url]) => String(url).includes('/idle-session/transcript')),
+      fetched.mock.calls.some(([url]) => gatewayCall(String(url)).params.sid === 'idle-session' && gatewayCall(String(url)).route === 'transcript'),
     ).toBe(false);
 
     releaseTranscript(
@@ -1280,7 +1276,7 @@ describe('GatewayClient rolling transcript cache', () => {
     await Promise.resolve();
 
     expect(
-      fetched.mock.calls.filter(([url]) => String(url).includes('/active-session/transcript')),
+      fetched.mock.calls.filter(([url]) => gatewayCall(String(url)).params.sid === 'active-session' && gatewayCall(String(url)).route === 'transcript'),
     ).toHaveLength(1);
   });
 
@@ -1295,8 +1291,8 @@ describe('GatewayClient rolling transcript cache', () => {
       releaseFinished = resolve;
     });
     const fetched = vi.fn((input: string) => {
-      const path = new URL(String(input)).pathname;
-      if (path.endsWith('/transcript')) {
+      const { route } = gatewayCall(input);
+      if (route === 'transcript') {
         transcriptReads += 1;
         if (transcriptReads === 1) {
           return Promise.resolve(
@@ -1517,7 +1513,7 @@ describe('GatewayClient turn cancellation', () => {
     const posts: string[] = [];
     let uploads = 0;
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-      if (url.includes('/attachments?')) return Response.json({ upload_id: String(++uploads), size: 3 });
+      if (gatewayCall(url, init).route === 'uploadAttachment') return Response.json({ upload_id: String(++uploads), size: 3 });
       const { request } = JSON.parse(String(init.body));
       posts.push(request);
       if (request === 'listen' && uploads === 1) {
@@ -1538,7 +1534,7 @@ describe('GatewayClient turn cancellation', () => {
   });
 
   it('unblocks the next send after an upload fails', async () => {
-    vi.stubGlobal('fetch', async (url: string) => url.includes('/attachments?')
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => gatewayCall(url, init).route === 'uploadAttachment'
       ? Response.json({}, { status: 413 })
       : Response.json({ turn_id: 'next' }));
     const { GatewayClient } = await import('./gateway');
@@ -1884,8 +1880,8 @@ describe('GatewayClient turn cancellation', () => {
   // A recording does not get smaller (measured: 33.21 MB to 32.44 MB), a text file does.
   it('sends an upload as gzip only when gzip makes it smaller and the gateway inflates it', async () => {
     const inflates = { headers: { 'Accept-Encoding': 'gzip' } };
-    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
-      String(url).includes('/attachments')
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+      gatewayCall(url, init).route === 'uploadAttachment'
         ? new Response(JSON.stringify({ upload_id: 'upload-1', size: 1 }), inflates)
         : new Response(JSON.stringify({ turn_id: 'turn-1' }), inflates),
     );
@@ -1984,7 +1980,7 @@ describe('GatewayClient transcript revalidation', () => {
           Promise.resolve(
             new Response(
               JSON.stringify(
-                String(url).includes('/transcript')
+                gatewayCall(String(url)).route === 'transcript'
                   ? { turns, total: turns.length, offset: 0, has_more: false }
                   : answered,
               ),
@@ -2023,7 +2019,7 @@ describe('GatewayClient transcript revalidation', () => {
       Promise.resolve(
         new Response(
           JSON.stringify(
-            String(url).includes('/transcript')
+            gatewayCall(String(url)).route === 'transcript'
               ? { turns: [{ turn_id: 'turn-1', status: 'running' }], total: 1, offset: 0 }
               : running,
           ),
@@ -2033,7 +2029,7 @@ describe('GatewayClient transcript revalidation', () => {
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);
-    const pages = () => fetched.mock.calls.filter(([url]) => String(url).includes('/transcript'));
+    const pages = () => fetched.mock.calls.filter(([url]) => gatewayCall(String(url)).route === 'transcript');
 
     expect(await client.transcriptIfMoved('session-1', running)).toHaveLength(1);
     expect(await client.transcriptIfMoved('session-1', running)).toBeNull();
@@ -2216,8 +2212,8 @@ describe('GatewayClient speakText', () => {
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       if (init.method === 'POST') return Response.json(queued, { status: 202 });
       if (init.method === 'DELETE') return new Response(null, { status: 204 });
-      if (url.endsWith('/audio')) return new Response(new Uint8Array([1]));
-      if (url.endsWith('/events')) {
+      if (gatewayCall(url, init).route === 'speechJobAudio') return new Response(new Uint8Array([1]));
+      if (gatewayCall(url, init).route === 'speechJobEvents') {
         const lines = ['event: speech.job', 'data: {"is_elided":true}', `data: ${JSON.stringify(done)}`, '', ''];
         return new Response(lines.join('\n'), { headers: { 'Content-Type': 'text/event-stream' } });
       }
@@ -2675,15 +2671,15 @@ describe('GatewayClient search scopes', () => {
     });
     await client.searchSessions('', undefined, { root: '', spaceIds: [] });
     await client.searchSessions('');
-    const queries = fetches.mock.calls.map(([input]) => new URL(String(input)).searchParams);
-    expect(queries[0].get('project_id')).toBe('p/one');
-    expect(queries[0].get('space_ids')).toBe('g1,g2');
-    expect(queries[0].get('after')).toBe('next');
-    expect(queries[0].get('limit')).toBe('1');
-    expect(queries[1].get('root')).toBe('');
-    expect(queries[1].get('space_ids')).toBe('');
-    expect(queries[2].has('root')).toBe(false);
-    expect(queries[2].has('space_ids')).toBe(false);
+    const queries = fetches.mock.calls.map(([input]) => gatewayCall(input).query);
+    expect(queries[0]?.project_id).toBe('p/one');
+    expect(queries[0]?.space_ids).toBe('g1,g2');
+    expect(queries[0]?.after).toBe('next');
+    expect(queries[0]?.limit).toBe('1');
+    expect(queries[1]?.root).toBe('');
+    expect(queries[1]?.space_ids).toBe('');
+    expect(queries[2]).not.toHaveProperty('root');
+    expect(queries[2]).not.toHaveProperty('space_ids');
   });
 
   it('reads archived and empty projects from the complete catalog', async () => {

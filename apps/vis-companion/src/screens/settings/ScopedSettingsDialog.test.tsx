@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { renderOpenBands } from '../../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../../test-gateway';
 import { GatewayClient } from '../../lib/gateway';
 import type { SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
@@ -179,10 +180,10 @@ it('opens with every band folded and opens them all for a search', async () => {
 it('keeps gateway caches and writes separate for equal setting ids in different scopes', async () => {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = new URL(String(input));
+    const { query, body } = gatewayCall(input, init);
     const row = { id: 'subagents', label: 'Subagents', type: 'boolean',
-      enabled: url.searchParams.get('target_id') === 'a', ...(init?.body ? JSON.parse(String(init.body)) : {}) };
-    return Response.json(url.searchParams.get('ids') === row.id ? { items: { [row.id]: { setting: row } } } : row);
+      enabled: query.target_id === 'a', ...(body as object | undefined) };
+    return Response.json(query.ids === row.id ? { items: { [row.id]: { setting: row } } } : row);
   });
   const a: SettingsTarget = { scope: 'session', target_id: 'a' };
   const b: SettingsTarget = { scope: 'project', target_id: 'a' };

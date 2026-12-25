@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { gatewayCall } from '../test-gateway';
 
 import { clearDraftMessage, dirtySessionIds, draftMessageKey } from '../lib/draft-messages';
 import { GatewayClient } from '../lib/gateway';
@@ -20,7 +21,7 @@ afterEach(() => {
 it('keeps a new session in the list overlay while its first message is sent', async () => {
   let answer: (value: Response) => void = () => {};
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) =>
-    init?.method === 'POST' && url.endsWith('/turns')
+    gatewayCall(url, init).route === 'submitTurn'
       ? new Promise<Response>((done) => { answer = done; })
       : Promise.resolve(new Response('{}'))));
   const client = new GatewayClient({ url: BASE });
