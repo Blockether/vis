@@ -670,6 +670,17 @@ describe('a long diff', () => {
     expect(far.querySelector<HTMLElement>('[data-diff-scroll] .diff-chunk-gap')!.style.height).not.toBe('321px');
   });
 
+  // The compiled app kept the store of the old layout: its heights and its mounted chunks.
+  it('starts again from the eager lines in another layout', () => {
+    const show = stubViewport();
+    render(<DiffNodeView node={longDiff()} />);
+    const far = screen.getByRole('region', { name: 'far.txt' });
+    show(far.querySelector('.diff-chunk-gap')!, true);
+    expect(far.querySelector('[data-diff-scroll]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    expect(far.querySelector('[data-diff-scroll]')).toBeNull();
+  });
+
   // Report: after a resize, the scroll length kept the old width and the rows jumped by thousands of pixels.
   it('drops the measured heights when the width changes', () => {
     const show = stubViewport();

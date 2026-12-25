@@ -837,9 +837,13 @@ function oldSide(line: AppDiffLine): AppDiffLine {
   return { ...line, anchor: { ...line.anchor, side: 'old', line: line.old_line! } };
 }
 
+function hunkRows(hunk: AppDiffHunk, split: boolean): SplitRow[] {
+  return split ? splitRows(hunk.lines) : hunk.lines.map((line) => ({ new: line }));
+}
+
 /** The rows of a hunk, cut into chunks. */
 function hunkChunks(path: string, at: number, hunk: AppDiffHunk, split: boolean): DiffChunk[] {
-  const rows: SplitRow[] = split ? splitRows(hunk.lines) : hunk.lines.map((line) => ({ new: line }));
+  const rows = hunkRows(hunk, split);
   const chunks: DiffChunk[] = [];
   for (let start = 0; start < rows.length; start += DIFF_CHUNK_ROWS) {
     const anchors: string[] = [];
@@ -855,17 +859,18 @@ function hunkChunks(path: string, at: number, hunk: AppDiffHunk, split: boolean)
   return chunks;
 }
 
-/** The first chunks of a diff, to the eager lines. They paint before the observer reports. */
-function eagerChunks(files: readonly AppDiffFile[], eagerLines: number): Set<string> {
+/** The first chunks of a diff in this layout, to the eager lines. They paint before the observer reports. */
+function eagerChunks(files: readonly AppDiffFile[], split: boolean, eagerLines: number): Set<string> {
   const keys = new Set<string>();
   let lines = 0;
   for (const file of files) {
     for (const [at, hunk] of file.hunks.entries()) {
-      for (let start = 0; start < hunk.lines.length; start += DIFF_CHUNK_ROWS) {
-        if (lines >= eagerLines) return keys;
+      if (lines >= eagerLines) return keys;
+      const { length } = hunkRows(hunk, split);
+      for (let start = 0; start < length && lines < eagerLines; start += DIFF_CHUNK_ROWS) {
         keys.add(fileChunkKey(file.path));
         keys.add(chunkKey(file.path, at, start / DIFF_CHUNK_ROWS));
-        lines += Math.min(DIFF_CHUNK_ROWS, hunk.lines.length - start);
+        lines += Math.min(DIFF_CHUNK_ROWS, length - start);
       }
     }
   }
@@ -1131,7 +1136,10 @@ function useChunkStore(
   const eagerLines = useMediaMatch(WIDE_SCREEN) ? DIFF_EAGER_LINES : DIFF_EAGER_LINES_PHONE;
   const isObserved = typeof IntersectionObserver !== 'undefined';
   // The layout cuts and measures the chunks, so a new layout starts a new store.
-  const store = useMemo(() => new ChunkStore(eagerChunks(files, eagerLines), isObserved, wrap), [files, split, wrap, eagerLines, isObserved]);
+  const store = useMemo(
+    () => new ChunkStore(eagerChunks(files, split, eagerLines), isObserved, wrap),
+    [files, split, wrap, eagerLines, isObserved],
+  );
   useEffect(() => {
     if (!store.isObserved) return;
     store.start(scrollerOf(container.current ?? undefined), container.current);
