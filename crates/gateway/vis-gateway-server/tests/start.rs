@@ -1175,10 +1175,8 @@ fn version_control_never_blocks_a_session_route() {
             .unwrap_or_default()
             .lines()
             .filter(|line| {
-                line.contains(&format!(
-                    "/{} status ",
-                    repo.file_name().unwrap().to_string_lossy()
-                ))
+                let name = repo.file_name().unwrap().to_string_lossy();
+                line.contains(&format!("/{name} ")) && line.contains(" status ")
             })
             .count()
     };
