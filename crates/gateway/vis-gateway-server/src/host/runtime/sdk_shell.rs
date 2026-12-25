@@ -907,13 +907,10 @@ mod native {
             .unwrap();
         assert_eq!(end["exit"], 0);
         assert!(live.get("log_path").is_none());
-        let log = std::fs::read_dir(&root)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| path.extension().is_some_and(|ext| ext == "log"))
-            .unwrap();
-        std::fs::remove_file(log).unwrap();
+        // A silent command leaves no log.
+        let is_log = |path: &Path| path.extension().is_some_and(|ext| ext == "log");
+        let mut files = std::fs::read_dir(&root).unwrap().flatten();
+        assert!(!files.any(|entry| is_log(&entry.path())));
         drop(entry);
         shells.sweep_idle(future, ttl).await;
         assert!(!shells.0.lock().contains_key(&key));
