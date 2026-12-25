@@ -610,6 +610,15 @@ async function packedUpload(blob: Blob): Promise<Blob | null> {
  */
 const SSE_CONNECT_TIMEOUT_MS = 10_000;
 /**
+ * How long one try to open the stream can stay silent before another try starts beside it,
+ * and how many silent tries can wait at once.
+ *
+ * A browser keeps a few idle connections to each gateway. After a sleep or a change of
+ * network they can be dead without an error, and each try can take the next dead one.
+ */
+const SSE_TRY_GAP_MS = 700;
+const SSE_MAX_SILENT_TRIES = 4;
+/**
  * Ask the event stream for a large app patch without its patch (view.json
  * `patch_event` `is_elided`). Only an opened app needs it, and that app reads its
  * view again. An older gateway ignores the option and sends every patch.
@@ -641,7 +650,11 @@ export interface AttachControlResult {
 
 const ATTACH_PATH = '/v1/attach';
 const ATTACH_QUERY = 'fleet=true&app_patches=elided&app_opens=summary';
-const SSE_STALL_TIMEOUT_MS = 45_000;
+/**
+ * The gateway sends a heartbeat after 15 s without a frame (`HEARTBEAT_MS`). A stream that
+ * is silent for longer is dead. The other 5 s are for a slow link.
+ */
+const SSE_STALL_TIMEOUT_MS = 20_000;
 
 /**
  * How long a candidate ADDRESS gets to prove it is still there.
@@ -7700,10 +7713,12 @@ export class GatewayClient {
         try {
           armStall(SSE_CONNECT_TIMEOUT_MS);
           const response = await raceAbort(
-            fetch(`${this.base}${ATTACH_PATH}?${ATTACH_QUERY}`, {
+            firstAnswer((trySignal, isFirst) => fetch(`${this.base}${ATTACH_PATH}?${ATTACH_QUERY}`, {
               headers: this.headers({ Accept: 'text/event-stream' }),
-              signal: attemptSignal,
-            }),
+              signal: trySignal,
+              // Chromium holds a GET until an equal one ends, unless it skips the cache.
+              ...(isFirst ? {} : { cache: 'no-store' as const }),
+            }), attemptSignal),
             attemptSignal,
           );
           status = response.status;
@@ -7797,6 +7812,43 @@ export class GatewayClient {
 
     return () => controller.abort();
   }
+}
+
+/**
+ * The first answer of several equal tries to open a stream. While all tries are silent,
+ * another one starts each `SSE_TRY_GAP_MS`; the answer ends the tries that lost.
+ *
+ * A lost try costs the gateway one empty stream: it has no session until the client sends
+ * an attach request with its stream id, and nobody reads that id here. A failed try counts
+ * only when no other try waits, so a refused connection still reports at once.
+ */
+function firstAnswer(
+  open: (signal: AbortSignal, isFirst: boolean) => Promise<Response>,
+  signal: AbortSignal,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const silent = new Set<AbortController>();
+    const start = (isFirst: boolean) => {
+      const own = new AbortController();
+      silent.add(own);
+      open(linkSignals([signal, own.signal]).signal, isFirst).then((response) => {
+        if (!silent.delete(own)) return;
+        clearInterval(timer);
+        for (const lost of silent) lost.abort();
+        silent.clear();
+        resolve(response);
+      }, (error: unknown) => {
+        if (!silent.delete(own) || silent.size > 0) return;
+        clearInterval(timer);
+        reject(error);
+      });
+    };
+    const timer = setInterval(() => {
+      if (signal.aborted) clearInterval(timer);
+      else if (silent.size < SSE_MAX_SILENT_TRIES) start(false);
+    }, SSE_TRY_GAP_MS);
+    start(true);
+  });
 }
 
 /**

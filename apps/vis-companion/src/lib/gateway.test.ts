@@ -198,8 +198,11 @@ describe('GatewayClient event-stream hard deadline', () => {
     const stop = client.streamAttach(() => {});
     expect(fetches).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(10_400);
-    expect(fetches).toHaveBeenCalledTimes(2);
+    // Four silent tries, one beside the other, then the fresh attempt.
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(fetches).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(401);
+    expect(fetches).toHaveBeenCalledTimes(5);
 
     stop();
   });
@@ -229,7 +232,7 @@ describe('GatewayClient event-stream hard deadline', () => {
     await Promise.resolve();
     expect(fetches).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(45_400);
+    await vi.advanceTimersByTimeAsync(20_400);
     expect(fetches).toHaveBeenCalledTimes(2);
 
     stop();

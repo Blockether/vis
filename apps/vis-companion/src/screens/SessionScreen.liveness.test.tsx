@@ -203,7 +203,9 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
       missed: count === 2 ? [started, queued] : [started],
       turn: attachedTurn('started', [turnStep('started', 1, { assistant_prose: 'Work in progress.' })], { request: 'Hello' }),
     }));
-    await vi.advanceTimersByTimeAsync(25_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    write(': ping\n\n');
+    await vi.advanceTimersByTimeAsync(10_000);
   });
   expect(screen.getByText('Work in progress.')).toBeInTheDocument();
   expect(screen.queryByText('Vis sent your message')).not.toBeInTheDocument();

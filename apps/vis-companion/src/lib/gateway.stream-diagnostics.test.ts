@@ -118,7 +118,7 @@ describe('attach stream diagnostics', () => {
     subscribe();
     await vi.advanceTimersByTimeAsync(15_000);
     stream.write(': ping\n\n');
-    await vi.advanceTimersByTimeAsync(44_999);
+    await vi.advanceTimersByTimeAsync(19_999);
     expect(start).toHaveBeenCalledOnce();
     expect(finish).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -128,14 +128,137 @@ describe('attach stream diagnostics', () => {
         outcome: 'timeout',
         status: 200,
         stream_phase: 'read',
-        last_byte_age_ms: 45_000,
-        last_heartbeat_age_ms: 45_000,
+        last_byte_age_ms: 20_000,
+        last_heartbeat_age_ms: 20_000,
       }),
     );
     await vi.advanceTimersByTimeAsync(400);
     expect(start).toHaveBeenLastCalledWith(
       expect.objectContaining({ reason: 'stream_stall', attempt: 2 }),
     );
+  });
+
+  // After a sleep or a change of network, the browser hands out kept-alive connections that
+  // are dead and report no error. Each one cost the full connect timeout: a return to the
+  // app took 11.7 s, and 22.5 s when the next try took the next dead connection.
+  describe('a try that gets no answer', () => {
+    const READY = 'data: {"type":"stream.ready","stream_id":"s","epoch":"e","max_sessions":32}\n\n';
+    type Try = { init: RequestInit; answer: (text: string) => void; fail: () => void };
+
+    /** Each call of `fetch` waits until its test answers it, fails it or aborts it. */
+    function tries(): Try[] {
+      const made: Try[] = [];
+      vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        made.push({
+          init,
+          answer: (text) => resolve({ ok: true, status: 200, body: new ReadableStream<Uint8Array>({
+            start: (controller) => controller.enqueue(new TextEncoder().encode(text)),
+          }) }),
+          fail: () => reject(new TypeError('offline')),
+        });
+      })));
+      return made;
+    }
+
+    function attach() {
+      const onReady = vi.fn();
+      const onError = vi.fn();
+      const onEvent = vi.fn();
+      const client = new GatewayClient({ url: 'https://gateway.example.com' });
+      stop = client.streamAttach(onEvent, { onReady, onError });
+      return { onReady, onError, onEvent };
+    }
+
+    it('keeps the first answer of a second try and gives its frames once', async () => {
+      const made = tries();
+      const { onReady, onError, onEvent } = attach();
+      await vi.advanceTimersByTimeAsync(699);
+      expect(made).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(made).toHaveLength(2);
+      // Chromium holds an equal GET until the first one ends, unless it skips the cache.
+      expect(made[1].init.cache).toBe('no-store');
+      made[1].answer(`${READY}data: {"type":"fleet.changed"}\n\n`);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(made[0].init.signal!.aborted).toBe(true);
+      expect(made[1].init.signal!.aborted).toBe(false);
+      // The dead connection can still answer. Nobody reads it.
+      made[0].answer(`${READY}data: {"type":"fleet.changed"}\n\n`);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(made).toHaveLength(2);
+      expect(onReady).toHaveBeenCalledOnce();
+      expect(onEvent).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+      expect(start).toHaveBeenCalledOnce();
+      expect(finish).not.toHaveBeenCalled();
+    });
+
+    it('keeps a slow first answer and ends the try beside it', async () => {
+      const made = tries();
+      const { onReady, onError } = attach();
+      await vi.advanceTimersByTimeAsync(900);
+      expect(made).toHaveLength(2);
+      made[0].answer(READY);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(made[1].init.signal!.aborted).toBe(true);
+      expect(made[0].init.signal!.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(made).toHaveLength(2);
+      expect(onReady).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('holds only a few silent tries, and all of them end at the connect timeout', async () => {
+      const made = tries();
+      const { onError } = attach();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(made).toHaveLength(4);
+      expect(onError).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onError).toHaveBeenCalledOnce();
+      expect(made.every(({ init }) => init.signal!.aborted)).toBe(true);
+      expect(finish).toHaveBeenCalledWith('error', expect.objectContaining({ outcome: 'timeout', stream_phase: 'connect' }));
+    });
+
+    // The gateway restarts while the first try waits on a dead connection.
+    it('tries again when a try beside a silent one fails', async () => {
+      const made = tries();
+      const { onReady, onError } = attach();
+      for (let round = 1; round <= 6; round += 1) {
+        await vi.advanceTimersByTimeAsync(700);
+        expect(made).toHaveLength(round + 1);
+        if (round < 6) made[round].fail();
+      }
+      made[6].answer(READY);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onReady).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('reports a refused first try at once, with the usual wait before the next', async () => {
+      const made = tries();
+      const { onError } = attach();
+      await vi.advanceTimersByTimeAsync(5);
+      made[0].fail();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onError).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(399);
+      expect(made).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(made).toHaveLength(2);
+    });
+
+    it('ends every try when the owner closes the stream', async () => {
+      const made = tries();
+      attach();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(made).toHaveLength(3);
+      stop?.();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(made).toHaveLength(3);
+      expect(made.every(({ init }) => init.signal!.aborted)).toBe(true);
+    });
   });
 
   it('records a connect timeout even when fetch ignores abort', async () => {
@@ -247,7 +370,7 @@ describe('attach stream diagnostics', () => {
       .mockImplementation(() => new Promise<never>(() => {}));
     vi.stubGlobal('fetch', fetch);
     const onEvent = subscribe();
-    await vi.advanceTimersByTimeAsync(45_400);
+    await vi.advanceTimersByTimeAsync(20_400);
     expect(cancel).toHaveBeenCalledOnce();
     expect(body.locked).toBe(false);
     expect(fetch).toHaveBeenCalledTimes(2);
