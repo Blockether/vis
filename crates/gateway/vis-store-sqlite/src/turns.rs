@@ -137,11 +137,12 @@ fn turn_summaries_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String,
 fn summary(turns: &[TurnMeta]) -> TurnSummary {
     let mut total = TurnSummary::default();
     for turn in turns {
-        total.turn_count += 1;
+        total.turn_count = total.turn_count.saturating_add(1);
         total.newest_turn_at = total.newest_turn_at.max(Some(turn.created_at));
         if turn.request_kind == RequestKind::User {
             total.last_status = Some(turn.status);
-            total.answer_count += i64::from(turn.status != TurnStatus::Running);
+            let answers = i64::from(turn.status != TurnStatus::Running);
+            total.answer_count = total.answer_count.saturating_add(answers);
         }
     }
     total

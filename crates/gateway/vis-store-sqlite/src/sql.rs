@@ -175,7 +175,7 @@ pub const TURN_METAS: &str = "WITH RECURSIVE chain(sid,id,parent_state_id,depth)
 /// The `TurnSummary` of each session in a JSON array. A session with one state has the counts of
 /// its statistics row, so its turns stay unread. The other sessions have no row here: the
 /// statistics count all branches, and an imported turn can be without a state.
-pub const TURN_SUMMARIES: &str = "SELECT w.value sid,coalesce(t.turn_count,0) turn_count,coalesce(t.answer_count,0) answer_count,
+pub(crate) const TURN_SUMMARIES: &str = "SELECT w.value sid,coalesce(t.turn_count,0) turn_count,coalesce(t.answer_count,0) answer_count,
     (SELECT (SELECT status FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
         FROM session_turn_soul q WHERE q.session_state_id=x.id AND q.request_kind='user' ORDER BY q.position DESC LIMIT 1) status,
     (SELECT max(created_at) FROM session_turn_soul WHERE session_state_id=x.id) newest_turn_at
