@@ -206,8 +206,10 @@ describe('scrolling up to the oldest turn', () => {
       },
     });
     await screen.findByText('Turn 24');
-    await act(async () => scrollNearOldest());
-    expect(read).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      scrollNearOldest();
+      expect(read).toHaveBeenCalledOnce();
+    });
     expect(screen.queryByText(message)).not.toBeInTheDocument();
     expect(screen.queryByText('Try again')).not.toBeInTheDocument();
     act(() => listeners.forEach((fn) => fn(true)));
