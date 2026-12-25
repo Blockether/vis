@@ -57,6 +57,23 @@ describe('gateway runs', () => {
     }
   });
 
+  // A closed row trims the gap to a row that begins with its digest. The row carries the trim:
+  // a CSS rule that looked for the next row made WebKit match every row again at each insert,
+  // and 600 steps took 5.6 s to mount instead of 0.5 s.
+  it('trims the gap between a closed step and a step without prose', () => {
+    const step = (id: string, extra: StoryStep = {}): StoryStep => ({ id, thinking: `Details ${id}`, ...extra });
+    const trace = (steps: StoryStep[]) => <StepTrace whole steps={storySteps(steps)} />;
+    const trimmed = (root: HTMLElement) =>
+      [...root.querySelectorAll('[data-transcript-part]')].map((part) => part.classList.contains('-mb-(--layout-xs)'));
+    const steps = [step('a'), step('b', { assistant_prose: 'A note.' }), step('c')];
+    const view = render(trace(steps));
+    expect(trimmed(view.container)).toEqual([false, true, false]);
+    view.rerender(trace([...steps, step('d')]));
+    expect(trimmed(view.container)).toEqual([false, true, true, false]);
+    fireEvent.click(view.container.querySelectorAll<HTMLButtonElement>('button[data-step-digest]')[1]);
+    expect(trimmed(view.container)).toEqual([false, false, true, false]);
+  });
+
   it('keeps the row and the tabs of an open step at the top of the view', () => {
     const view = render(<StepTrace whole steps={storySteps([{
       id: 'long', assistant_prose: 'Read files.', thinking: 'Plan', blocks: [{ code: 'read()', stdout: 'text' }],

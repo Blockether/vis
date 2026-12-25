@@ -765,13 +765,6 @@ iframe[data-scaled-preview] {
 [data-before-card] > section:last-child > [data-step-fold]:last-child > [data-digest-row] {
   margin-bottom: calc((var(--text-ui--line-height) - var(--layout-xxl)) / 2);
 }
-/* Keep the existing top inset of bare steps. Trim the gap after the
-   previous closed block regardless of whether the next row is opening. */
-[data-transcript-part]:has(> [data-step-fold] > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
-  + [data-transcript-part] > [data-step-fold]:first-child
-) {
-  margin-bottom: calc(-1 * var(--layout-xs));
-}
 [data-before-card]:has(> section:last-child > [data-step-fold] > [data-digest-row] > button:first-child[aria-expanded="false"]):has(
   + [data-transcript-part] > [data-team-line]:first-child
 ) {

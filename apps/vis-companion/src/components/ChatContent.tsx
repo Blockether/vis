@@ -3020,6 +3020,8 @@ type TraceSegmentProps = {
    * is one box as a whole, so its steps are not.
    */
   settled: boolean;
+  /** The next step begins with its digest row. A closed row then trims the gap between them. */
+  beforeDigest: boolean;
 };
 
 /**
@@ -3045,7 +3047,8 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
     a.sid !== b.sid ||
     a.liveViews !== b.liveViews ||
     a.strayViews !== b.strayViews ||
-    a.appViews !== b.appViews
+    a.appViews !== b.appViews ||
+    a.beforeDigest !== b.beforeDigest
   )
     return false;
   const before = a.segment;
@@ -3677,8 +3680,15 @@ function TraceMedia({ client, sid, strayViews, railAttachments, openApps, showSt
   );
 }
 
-function traceSectionClass(segment: TraceSegmentData, digest: boolean, enters: boolean) {
-  return `relative flow-root min-w-0 ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`;
+function traceSectionClass({ segment, digest, isOpen, beforeDigest, enters }:
+  Pick<TraceSegmentProps, 'segment' | 'beforeDigest'> & { digest: boolean; isOpen: boolean; enters: boolean }) {
+  return `relative flow-root min-w-0 ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${digest && !isOpen && beforeDigest ? '-mb-(--layout-xs)' : ''} ${enters ? transcriptEnterClass : ''}`;
+}
+
+/** Nothing stands above the digest row of this segment. */
+function startsWithDigest({ head, items }: TraceSegmentData): boolean {
+  return !head.prose && !head.userInput.length && !head.presentation.length &&
+    items.some((entry) => entry.thinking || entry.blocks.some((block) => !hiddenBlock(block)));
 }
 
 const TraceSegment = memo(function TraceSegment({
@@ -3691,6 +3701,7 @@ const TraceSegment = memo(function TraceSegment({
   strayViews,
   appViews,
   settled,
+  beforeDigest,
 }: TraceSegmentProps) {
 
   const body = useId();
@@ -3713,8 +3724,9 @@ const TraceSegment = memo(function TraceSegment({
   return (
     <section
       ref={paintSkip}
-      // A bare digest already has 12px above its icon. Count that inset only once.
-      className={traceSectionClass(segment, digest, sectionEnters)}
+      // A bare digest already has 12px above its icon. Count that inset only once. No `:has(+ …)`
+      // in CSS for the next row: WebKit then matches all rows again each time one mounts.
+      className={traceSectionClass({ segment, digest, isOpen: open, beforeDigest, enters: sectionEnters })}
       aria-busy={waiting || undefined}
       data-search-wait={waiting || undefined}
       data-transcript-part
@@ -4010,6 +4022,7 @@ export const StepTrace = memo(function StepTrace({
             strayViews={index === shown.length - 1 ? strayViews : NO_LIVE_VIEWS}
             appViews={appViews}
             settled={!live || index < shown.length - 1}
+            beforeDigest={index < shown.length - 1 && startsWithDigest(shown[index + 1])}
           />
         ))}
       </div>
