@@ -300,7 +300,7 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
             continue
         if type(name) is str and name.startswith("__"):
             continue
-        before = budget.remaining
+        before = budget.remaining, budget.nodes
         sizes = {tag: len(seen) for tag, seen in memo.items()}
         try:
             if not valid_name(name):
@@ -308,7 +308,8 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
             budget.charge(len(name.encode()) + 6)
             entry = encode(value, budget, memo=memo)
         except (ValueError, RecursionError) as error:
-            budget.remaining = before
+            # A restore does not read this value, so later values get its share.
+            budget.remaining, budget.nodes = before
             for tag, seen in memo.items():
                 while len(seen) > sizes[tag]:
                     seen.popitem()

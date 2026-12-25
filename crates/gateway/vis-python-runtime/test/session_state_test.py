@@ -4,6 +4,7 @@ import sys
 import unittest
 import weakref
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "resources/vis-python"))
@@ -48,6 +49,16 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in omissions], ["bad"])
         for name, value in zip("abs", values["x"], strict=True):
             self.assertIs(values[name], value)
+
+    def test_value_over_the_node_limit_costs_only_its_own_name(self):
+        rows = [1, 2]
+        namespace = {"first": rows, "big": [0] * 20, "text": "x", "again": rows}
+        with mock.patch.object(session_state, "NODES", 20):
+            (values, _), omissions = round_trip(namespace)
+        self.assertEqual([item["name"] for item in omissions], ["big"])
+        self.assertIn("too complex", omissions[0]["reason"])
+        self.assertEqual(values, {"first": rows, "text": "x", "again": rows})
+        self.assertIs(values["first"], values["again"])
 
     def test_preorder_refs_skip_tuples_and_number_sets_separately(self):
         s, d = {1}, {}
