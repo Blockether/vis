@@ -22,8 +22,11 @@ pub(super) fn repair(
         return;
     };
     // Keep both matching anchors on their original clocks. Only the gap comes from the bridge.
-    let lower = left[edit.keep - 1].end_seconds;
-    let upper = right[edit.drop_right].start_seconds;
+    let before = left.get(..edit.keep).and_then(<[_]>::last);
+    let (Some(before), Some(after)) = (before, right.get(edit.drop_right)) else {
+        return;
+    };
+    let (lower, upper) = (before.end_seconds, after.start_seconds);
     if lower > upper {
         return;
     }
@@ -98,10 +101,11 @@ fn merge(ak: &[String], bk: &[String], mk: &[String]) -> Option<Edit> {
                 continue;
             }
             let keep = ak.len().checked_sub(drop_left)?;
-            let joined = ak[..keep]
+            let joined = ak
                 .iter()
-                .chain(&mk[start..end])
-                .chain(&bk[drop_right..])
+                .take(keep)
+                .chain(mk.iter().take(end).skip(start))
+                .chain(bk.iter().skip(drop_right))
                 .collect::<Vec<_>>();
             if let Some((prior, _)) = &result {
                 if prior != &joined {

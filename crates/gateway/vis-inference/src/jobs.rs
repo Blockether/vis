@@ -45,10 +45,10 @@ enum Product {
 pub(crate) struct Jobs(Mutex<HashMap<String, Job>>, OnceLock<PathBuf>);
 
 fn now() -> u64 {
-    SystemTime::now()
+    let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+        .unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
 impl Jobs {
@@ -259,7 +259,7 @@ impl Jobs {
                     let media_type = audio.media_type.clone();
                     row.audio = Some(JobAudio {
                         media_type: media_type.unwrap_or_else(|| "audio/wav".into()),
-                        bytes: audio.bytes.len() as u64,
+                        bytes: u64::try_from(audio.bytes.len()).unwrap_or(u64::MAX),
                         sample_rate: sample_rate.map(u64::from),
                     });
                     job.audio = Some(audio);

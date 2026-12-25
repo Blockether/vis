@@ -449,25 +449,21 @@ impl Events for NativeEvents {
         Box::pin(async move {
             let failed =
                 || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
-            match sid {
-                Some(sid) => self
-                    .publish(sid, payload, durable)
-                    .await
-                    .map_err(|_| failed()),
-                None => {
-                    self.hub
-                        .publish_fleet(None, ts, &payload)
+            if let Some(sid) = sid {
+                let sent = self.publish(sid, payload, durable).await;
+                return sent.map_err(|_| failed());
+            }
+            self.hub
+                .publish_fleet(None, ts, &payload)
+                .map_err(|_| failed())?;
+            if payload.kind() == Kind::ExtensionsReloaded {
+                for sid in self.hub.tracked_sessions() {
+                    self.publish(&sid, payload.clone(), true)
+                        .await
                         .map_err(|_| failed())?;
-                    if payload.kind() == Kind::ExtensionsReloaded {
-                        for sid in self.hub.tracked_sessions() {
-                            self.publish(&sid, payload.clone(), true)
-                                .await
-                                .map_err(|_| failed())?;
-                        }
-                    }
-                    Ok(())
                 }
             }
+            Ok(())
         })
     }
 

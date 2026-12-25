@@ -1189,14 +1189,12 @@ pub(crate) fn owns(name: &str) -> bool {
 
 /// The time that `wait` and `result` give a process to end.
 fn verb_wait(request: &Replay) -> Result<u64, Error> {
-    match request.arg(1) {
-        Value::Null => Ok(request
-            .options
-            .get("timeout_ms")
-            .and_then(Value::as_u64)
-            .unwrap_or_default()),
-        limit => seconds(limit, "Give a time limit in seconds or nil."),
+    let limit = request.arg(1);
+    if !limit.is_null() {
+        return seconds(limit, "Give a time limit in seconds or nil.");
     }
+    let given = request.options.get("timeout_ms").and_then(Value::as_u64);
+    Ok(given.unwrap_or_default())
 }
 
 /// `result` refuses a process that did not end by itself.

@@ -36,6 +36,8 @@ static LLAMA_INIT: Mutex<()> = Mutex::new(());
 
 /// Sample rate of all audio passed to the engine.
 pub const SAMPLE_RATE: u32 = 16_000;
+/// The samples of one second.
+const SECOND: usize = 16_000;
 /// Longest recording one [`Model::transcribe`] call accepts (one hour).
 pub const MAX_SAMPLES: usize = 16_000 * 3_600;
 
@@ -195,11 +197,13 @@ impl Wav {
         // SAFETY: path is NUL-terminated and len is writable. Open returns a nonnegative frame count.
         let handle = NonNull::new(unsafe { tstt_wav_open(path.as_ptr(), &raw mut len) })
             .ok_or_else(failed)?;
-        Ok(Self {
+        let mut wav = Self {
             handle,
-            samples: len as usize,
+            samples: 0,
             buffer: Vec::new(),
-        })
+        };
+        wav.samples = usize::try_from(len).map_err(|_| failed())?;
+        Ok(wav)
     }
 
     pub fn sample_count(&self) -> usize {
@@ -211,16 +215,12 @@ impl Wav {
         if range.start > range.end || range.end > self.samples {
             return Err(Error::Audio("invalid WAV range"));
         }
+        let int = |n| c_int::try_from(n).map_err(|_| Error::Audio("invalid WAV range"));
+        let (start, count) = (int(range.start)?, int(range.len())?);
         self.buffer.resize(range.len(), 0.);
         // SAFETY: open bounded the sample count to INT_MAX. The exclusive handle writes range.len() floats.
-        let status = unsafe {
-            tstt_wav_read(
-                self.handle.as_ptr(),
-                range.start as c_int,
-                range.len() as c_int,
-                self.buffer.as_mut_ptr(),
-            )
-        };
+        let status =
+            unsafe { tstt_wav_read(self.handle.as_ptr(), start, count, self.buffer.as_mut_ptr()) };
         if status != 0 {
             return Err(Error::Audio("cannot read WAV samples"));
         }
@@ -290,8 +290,8 @@ unsafe extern "C" fn record_token(
     let reading = unsafe { &mut *context.cast::<Reading>() };
     let base = reading.text.len();
     reading.tokens.push(TokenEmission {
-        id: id as u32,
-        bytes: base + start..base + end,
+        id: id.cast_unsigned(),
+        bytes: base.saturating_add(start)..base.saturating_add(end),
         time_ms,
         confidence,
     });
@@ -488,21 +488,22 @@ impl Stream {
     fn call(&mut self, samples: &[f32], last: bool) -> Result<(), Error> {
         let mut buf = [0u8; 4096];
         let previous = self.out.tokens.len();
+        let count = c_int::try_from(samples.len()).map_err(|_| Error::Decode)?;
         // SAFETY: feed checks samples and limits each call to one second. The decoder
         // writes into buf and only borrows self.out during this call.
         let n = unsafe {
             tstt_stream_decode(
                 self.raw.as_ptr(),
                 samples.as_ptr(),
-                samples.len() as c_int,
+                count,
                 c_int::from(last),
                 self.out.output(buf.as_mut_ptr().cast(), buf.len()),
             )
         };
         let Some(text) = usize::try_from(n)
             .ok()
-            .filter(|&n| n + 1 < buf.len())
-            .and_then(|n| std::str::from_utf8(&buf[..n]).ok())
+            .filter(|n| n.saturating_add(1) < buf.len())
+            .and_then(|n| std::str::from_utf8(buf.get(..n)?).ok())
         else {
             self.out.tokens.truncate(previous);
             return Err(Error::Decode);
@@ -515,7 +516,7 @@ impl Stream {
     pub fn feed(&mut self, samples: &[f32]) -> Result<String, Error> {
         check(samples)?;
         let start = self.out.text.len();
-        for part in samples.chunks(SAMPLE_RATE as usize) {
+        for part in samples.chunks(SECOND) {
             self.call(part, false)?;
         }
         Ok(self.out.text.get(start..).unwrap_or_default().to_owned())

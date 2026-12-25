@@ -23,12 +23,15 @@ pub(super) fn from_tokens(
         return Err(Error::Decode);
     }
     let duration = seconds(samples, RATE);
-    let time = |index: usize| tokens[index].time_ms as f64 / 1000.;
+    let time = |index: usize| {
+        let token = tokens.get(index).ok_or(Error::Decode)?;
+        Ok(token.time_ms as f64 / 1000.)
+    };
     let mut words = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
-        if chars[i].0.is_whitespace() {
-            i += 1;
+    while let Some((c, _)) = chars.get(i) {
+        if c.is_whitespace() {
+            i = i.saturating_add(1);
             continue;
         }
         if let Some(end) = skip_tag(&chars, i) {
@@ -36,23 +39,22 @@ pub(super) fn from_tokens(
             continue;
         }
         let start = i;
-        while i < chars.len() && !chars[i].0.is_whitespace() && skip_tag(&chars, i).is_none() {
-            i += 1;
+        while chars.get(i).is_some_and(|(c, _)| !c.is_whitespace()) && skip_tag(&chars, i).is_none()
+        {
+            i = i.saturating_add(1);
         }
         // Keep punctuation in the text, but a delayed punctuation token isn't speech.
-        let word = &chars[start..i];
-        let first = word
-            .iter()
-            .find(|(c, _)| c.is_alphanumeric())
-            .unwrap_or(&word[0]);
-        let last = word
-            .iter()
-            .rfind(|(c, _)| c.is_alphanumeric())
-            .unwrap_or(&word[word.len() - 1]);
+        let word = chars.get(start..i).ok_or(Error::Decode)?;
+        let spoken = |(c, _): &&(char, usize)| c.is_alphanumeric();
+        let first = word.iter().find(spoken).or(word.first());
+        let last = word.iter().rfind(spoken).or(word.last());
+        let (Some(first), Some(last)) = (first, last) else {
+            return Err(Error::Decode);
+        };
         words.push(TimedWord {
             text: word.iter().map(|(c, _)| c).collect(),
-            start_seconds: time(first.1).min(duration),
-            end_seconds: (time(last.1) + 0.040).min(duration),
+            start_seconds: time(first.1)?.min(duration),
+            end_seconds: (time(last.1)? + 0.040).min(duration),
             confidence: word_confidence(word, tokens, method),
         });
     }
@@ -66,18 +68,19 @@ fn word_confidence(
     method: ConfidenceMethod,
 ) -> Option<f32> {
     let mut sum = 0.;
-    let mut count = 0;
+    let mut count = 0_u32;
     for piece in word.chunk_by(|a, b| a.1 == b.1) {
         if !piece.iter().any(|(c, _)| c.is_alphanumeric()) {
             continue;
         }
-        let score = f64::from(tokens[piece[0].1].confidence);
+        let token = piece.first().and_then(|(_, index)| tokens.get(*index))?;
+        let score = f64::from(token.confidence);
         sum += match method {
             ConfidenceMethod::Arithmetic => score,
             ConfidenceMethod::Geometric if score == 0. => return Some(0.),
             ConfidenceMethod::Geometric => score.ln(),
         };
-        count += 1;
+        count = count.saturating_add(1);
     }
     if count == 0 {
         return None;
@@ -109,13 +112,11 @@ pub(super) fn offset(words: &mut [TimedWord], samples: usize) {
 }
 
 fn skip_tag(chars: &[(char, usize)], start: usize) -> Option<usize> {
-    if chars[start].0 == '[' {
-        return chars[start + 1..]
-            .iter()
-            .position(|&(c, _)| c == ']')
-            .map(|i| start + i + 2);
+    let tail = chars.get(start..)?;
+    let after = |i: usize| start.saturating_add(i).saturating_add(1);
+    if tail.first()?.0 == '[' {
+        return tail.iter().position(|&(c, _)| c == ']').map(after);
     }
-    let tail = &chars[start..];
     if tail.len() < 7
         || !tail
             .iter()
@@ -127,21 +128,19 @@ fn skip_tag(chars: &[(char, usize)], start: usize) -> Option<usize> {
     let mut i = 7;
     let spaces = |i: &mut usize| {
         while tail.get(*i).is_some_and(|&(c, _)| c.is_whitespace()) {
-            *i += 1;
+            *i = i.saturating_add(1);
         }
     };
     spaces(&mut i);
     let begin = i;
     while tail.get(i).is_some_and(|&(c, _)| c.is_ascii_digit()) {
-        i += 1;
+        i = i.saturating_add(1);
     }
     if i == begin {
         return None;
     }
     spaces(&mut i);
-    tail.get(i)
-        .filter(|&&(c, _)| c == ':')
-        .map(|_| start + i + 1)
+    tail.get(i).filter(|&&(c, _)| c == ':').map(|_| after(i))
 }
 
 #[test]

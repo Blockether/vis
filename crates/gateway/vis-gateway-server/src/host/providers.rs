@@ -543,12 +543,10 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
         ConfigChange::Key(id, key) => set_provider(&mut providers, &id, "api_key", key),
         ConfigChange::Secret(id, field, value) => set_provider(&mut providers, &id, field, value),
         ConfigChange::Reasoning(id, field, value) => {
-            let field = if field == "reasoning-level" {
-                "reasoning_level"
-            } else if field == "reasoning-effort" {
-                "reasoning_effort"
-            } else {
-                field.as_str()
+            let field = match field.as_str() {
+                "reasoning-level" => "reasoning_level",
+                "reasoning-effort" => "reasoning_effort",
+                other => other,
             };
             set_provider(&mut providers, &id, field, value);
         } // The tags returned above.

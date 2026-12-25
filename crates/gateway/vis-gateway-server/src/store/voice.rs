@@ -14,11 +14,11 @@ fn language_counts(store: &dyn db::Store) -> db::Result<BTreeMap<String, u64>> {
         exact_scope: true,
         ..Default::default()
     })?;
-    match row.and_then(|r| r.content) {
-        Some(value) => serde_json::from_value(value)
-            .map_err(|_| db::Error::Invalid("Invalid dictation language counts")),
-        None => Ok(BTreeMap::new()),
-    }
+    let Some(value) = row.and_then(|r| r.content) else {
+        return Ok(BTreeMap::new());
+    };
+    serde_json::from_value(value)
+        .map_err(|_| db::Error::Invalid("Invalid dictation language counts"))
 }
 
 // A tie leaves the choice to the session title or automatic detection.

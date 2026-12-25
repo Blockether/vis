@@ -381,12 +381,12 @@ fn count_id(text: &str, id: &str) -> usize {
         return 0;
     }
     let words = words(text);
-    let mut n = 0;
+    let mut n = 0_usize;
     let mut rest = words.as_slice();
     while !rest.is_empty() {
         let used = id_words(text, rest, key.as_bytes(), separated);
         if used.is_some() {
-            n += 1;
+            n = n.saturating_add(1);
         }
         rest = rest.get(used.unwrap_or(1)..).unwrap_or_default();
     }
@@ -479,7 +479,7 @@ fn count(text: &str, external: &[External]) -> usize {
         .iter()
         .map(|runtime| count_id(text, &runtime.id))
         .sum();
-    built_in + external
+    built_in.saturating_add(external)
 }
 
 #[cfg(test)]

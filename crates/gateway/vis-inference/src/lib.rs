@@ -105,12 +105,31 @@ type Sender = tokio::sync::mpsc::Sender<Result<LiveUpdate, ApiError>>;
 type Complete = tokio::sync::oneshot::Sender<()>;
 
 /// Stream local speech in live frames. Runs on a blocking thread.
-fn speak_local(worker: &speech::Worker, text: &str, tx: Sender, complete: Complete) {
+fn speak_local(worker: &speech::Worker, text: &str, tx: &Sender, complete: Complete) {
     let done = worker.tts_stream(text, LIVE_RATE, &|| tx.is_closed(), &mut |samples| {
         live_frames(samples).all(|pcm| tx.blocking_send(Ok(LiveUpdate::Pcm { pcm })).is_ok())
     });
-    let _ = complete.send(());
-    let _ = tx.blocking_send(done.map(|()| LiveUpdate::Done).map_err(failure));
+    complete.send(()).ok();
+    tx.blocking_send(done.map(|()| LiveUpdate::Done).map_err(failure))
+        .ok();
+}
+
+/// Send speech of a provider in live frames.
+async fn send_spoken(rate: u32, samples: &[f32], tx: &Sender, complete: Complete) {
+    let samples = asr::resample_borrowed(samples, rate, LIVE_RATE);
+    for pcm in live_frames(&samples) {
+        if tx.send(Ok(LiveUpdate::Pcm { pcm })).await.is_err() {
+            break;
+        }
+    }
+    complete.send(()).ok();
+    tx.send(Ok(LiveUpdate::Done)).await.ok();
+}
+
+/// The IDs of the provider engines for one direction.
+fn engine_ids(remote: &dyn RemoteSpeech, direction: Direction) -> Vec<String> {
+    let engines = remote.engines(direction);
+    engines.into_iter().map(|engine| engine.id).collect()
 }
 
 /// Live input is mono 24 kHz PCM16.
@@ -265,7 +284,7 @@ impl NativeInference {
         let (complete, completion) = tokio::sync::oneshot::channel();
         let remote_text = text.clone();
         let local = move |worker: Arc<speech::Worker>, tx: Sender, complete: Complete| {
-            tokio::task::spawn_blocking(move || speak_local(&worker, &text, tx, complete));
+            tokio::task::spawn_blocking(move || speak_local(&worker, &text, &tx, complete));
         };
         match engine.as_deref().and_then(|engine| self.remote_for(engine)) {
             Some(remote) => {
@@ -287,14 +306,7 @@ impl NativeInference {
                         // The provider failed: speak the same text locally.
                         return local(worker, tx, complete);
                     };
-                    let samples = asr::resample_borrowed(&samples, rate, LIVE_RATE);
-                    for pcm in live_frames(&samples) {
-                        if tx.send(Ok(LiveUpdate::Pcm { pcm })).await.is_err() {
-                            break;
-                        }
-                    }
-                    let _ = complete.send(());
-                    let _ = tx.send(Ok(LiveUpdate::Done)).await;
+                    send_spoken(rate, &samples, &tx, complete).await;
                 });
             }
             None => local(worker, tx, complete),
@@ -635,15 +647,8 @@ impl Inference for NativeInference {
         Box::pin(async {
             let mut readiness = self.work.live_readiness();
             if let Some(remote) = self.remote.0.get() {
-                let ids = |direction| {
-                    remote
-                        .engines(direction)
-                        .into_iter()
-                        .map(|e| e.id)
-                        .collect()
-                };
-                readiness.asr_providers = ids(Direction::Transcribe);
-                readiness.tts_providers = ids(Direction::Synthesize);
+                readiness.asr_providers = engine_ids(remote.as_ref(), Direction::Transcribe);
+                readiness.tts_providers = engine_ids(remote.as_ref(), Direction::Synthesize);
             }
             Ok(readiness)
         })
@@ -695,10 +700,13 @@ impl Inference for NativeInference {
                     let utterance = self.remote.1.lock().remove(&id);
                     match utterance {
                         // A provider outage loses this utterance, not the session.
-                        Some(utterance) => match self.transcribe_utterance(utterance).await {
-                            Ok(text) => vec![LiveUpdate::Final { text }],
-                            Err(_) => vec![LiveUpdate::Unheard],
-                        },
+                        Some(utterance) => {
+                            let heard = self.transcribe_utterance(utterance).await;
+                            vec![
+                                heard
+                                    .map_or(LiveUpdate::Unheard, |text| LiveUpdate::Final { text }),
+                            ]
+                        }
                         None => vec![LiveUpdate::Aborted],
                     }
                 }
@@ -706,7 +714,10 @@ impl Inference for NativeInference {
                     self.remote.1.lock().remove(&id);
                     vec![LiveUpdate::Aborted]
                 }
-                work => blocking(move || worker.live_asr(id, work)).await?,
+                work @ (LiveWork::OpenAsr { .. }
+                | LiveWork::FeedAsr { .. }
+                | LiveWork::FinishAsr
+                | LiveWork::Abort) => blocking(move || worker.live_asr(id, work)).await?,
             };
             Ok(Box::pin(futures_util::stream::iter(updates.into_iter().map(Ok))) as LiveUpdates)
         })

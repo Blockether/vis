@@ -77,7 +77,6 @@ fn finished(endpoint: &Endpoint, area: &str, response: &[u8]) -> io::Result<Spee
 }
 
 fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
-    use std::fmt::Write;
     let DecisionModels { models } = endpoint.get("/v1/decisions/models")?;
     let mut out = String::new();
     for model in models {
@@ -86,7 +85,8 @@ fn decisions_status(endpoint: &Endpoint) -> io::Result<Output> {
         } else {
             "not installed"
         };
-        let _ = writeln!(out, "{}@{}: {state}", model.model_ref, model.revision);
+        let line = format!("{}@{}: {state}\n", model.model_ref, model.revision);
+        out.push_str(&line);
     }
     Ok(Output::stdout(out))
 }
@@ -188,9 +188,9 @@ pub(super) fn execute(endpoint: &Endpoint, path: &[&str], args: &Arguments) -> i
             let mut out = String::new();
             let SpeechVoices { voices, .. } =
                 endpoint.get(&format!("/v1/speech/voices?{clone}"))?;
-            let _ = writeln!(out, "zonos");
+            out.push_str("zonos\n");
             if voices.is_empty() {
-                let _ = writeln!(out, "  (none)");
+                out.push_str("  (none)\n");
             }
             for voice in voices {
                 let lang = voice.language.map(|lang| format!(" [{lang}]"));

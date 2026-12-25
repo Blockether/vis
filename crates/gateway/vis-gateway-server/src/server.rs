@@ -1276,6 +1276,23 @@ fn ambiguous_credentials(headers: &hyper::HeaderMap) -> bool {
 ))]
 pub(crate) mod identity;
 
+/// Copy the text headers. Several `accept-encoding` lines become one.
+fn copy_headers(from: &hyper::HeaderMap, request: &mut Request) {
+    for (name, value) in from {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        if name == "accept-encoding"
+            && let Some(previous) = request.headers.get(name.as_str())
+        {
+            let both = format!("{previous}, {value}");
+            request.headers.insert(name.as_str(), both);
+        } else {
+            request.headers.insert(name.as_str(), value);
+        }
+    }
+}
+
 async fn answer(
     raw: HttpRequest<Incoming>,
     peer: Peer,
@@ -1325,19 +1342,7 @@ async fn answer(
             .map_or("/", |target| target.as_str()),
     );
     request.peer = peer;
-    for (name, value) in &parts.headers {
-        if let Ok(value) = value.to_str() {
-            if name == "accept-encoding"
-                && let Some(previous) = request.headers.get(name.as_str())
-            {
-                request
-                    .headers
-                    .insert(name.as_str(), format!("{previous}, {value}"));
-            } else {
-                request.headers.insert(name.as_str(), value);
-            }
-        }
-    }
+    copy_headers(&parts.headers, &mut request);
     let heal = parts.method == hyper::Method::GET
         && matches!(request.path.as_str(), "/healthz" | "/readyz")
         && request.headers.get("x-vis-suppress-registry-recovery") != Some("true");

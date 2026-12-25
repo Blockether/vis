@@ -578,14 +578,7 @@ impl<'a> Target<'a> {
             self.key,
             process::id()
         ));
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let out = opts.open(&log)?;
+        let out = private_file(&log)?;
         let mut cmd = Command::new(env::current_exe()?);
         if let Some(home) = &globals.user_home {
             cmd.arg(format!("-Duser.home={home}"));
@@ -634,6 +627,18 @@ impl<'a> Target<'a> {
         }
         Ok(child)
     }
+}
+
+/// A new file that only this user can read.
+fn private_file(path: &Path) -> io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
 }
 
 fn listening(authority: &str) -> bool {
@@ -837,6 +842,16 @@ fn inference_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoin
     }
 }
 
+/// The remote gateway, or the local one after a start.
+fn live_endpoint(globals: &Globals, args: &Arguments) -> io::Result<Endpoint> {
+    if let Some(remote) = Endpoint::remote(globals)? {
+        remote.health()?;
+        return Ok(remote);
+    }
+    let options = Options::new(globals, args)?;
+    Ok(Target::new(&options)?.start(globals)?.0)
+}
+
 fn execute(
     globals: &Globals,
     command: GatewayCommand,
@@ -854,18 +869,7 @@ fn execute(
         return media::execute(&inference_endpoint(globals, args)?, path, args);
     }
     if let GatewayCommand::Domain(["automations", operation]) = command {
-        let endpoint = match Endpoint::remote(globals)? {
-            Some(remote) => {
-                remote.health()?;
-                remote
-            }
-            None => {
-                Target::new(&Options::new(globals, args)?)?
-                    .start(globals)?
-                    .0
-            }
-        };
-        return automations::call(&endpoint, operation, args);
+        return automations::call(&live_endpoint(globals, args)?, operation, args);
     }
     if let GatewayCommand::Domain(["providers", provider]) = command {
         return provider::execute(globals, provider, args);

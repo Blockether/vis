@@ -2411,6 +2411,33 @@ fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>
     )
 }
 
+/// The methods by language prefix and arguments, in the order of the methods.
+/// Group equal signatures only. A partial selection must never imply extra calls.
+fn signature_groups(
+    signatures: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
+    languages: usize,
+    shared: bool,
+) -> Vec<((String, String), Vec<String>)> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for ((method, mut args), aliases) in signatures {
+        if shared {
+            args.retain(|a| a != "cwd");
+        }
+        let prefix = if aliases.len() == languages && languages > 1 {
+            "*".to_owned()
+        } else {
+            aliases.into_iter().collect::<Vec<_>>().join(",")
+        };
+        groups
+            .entry((prefix, args.join(" ")))
+            .or_default()
+            .push(method);
+    }
+    let mut groups = groups.into_iter().collect::<Vec<_>>();
+    groups.sort_by(|a, b| a.1.cmp(&b.1));
+    groups
+}
+
 fn project_guide<'a>(
     runtime: Option<&vis_engine::prompt::ProjectGuide>,
     tools: impl Iterator<Item = (&'a str, ToolBinding)>,
@@ -2444,7 +2471,7 @@ fn project_guide<'a>(
             checks.push(format!("\n{name}: {line}"));
         }
         if !params.iter().any(|p| p == "cwd") {
-            exceptions.push(name.clone());
+            exceptions.push(name);
         } else if method == "repl_status" && params.len() == 1 && example.is_none() {
             example = Some(name);
         }
@@ -2480,25 +2507,7 @@ fn project_guide<'a>(
     if methods.contains("format") {
         text.push_str(" Format: paths or source.");
     }
-    // Group equal signatures only. A partial selection must never imply extra calls.
-    let mut groups = BTreeMap::<_, Vec<_>>::new();
-    for ((method, mut args), aliases) in signatures {
-        if shared {
-            args.retain(|a| a != "cwd");
-        }
-        let prefix = if aliases.len() == languages.len() && languages.len() > 1 {
-            "*".to_owned()
-        } else {
-            aliases.into_iter().collect::<Vec<_>>().join(",")
-        };
-        groups
-            .entry((prefix, args.join(" ")))
-            .or_default()
-            .push(method);
-    }
-    let mut groups = groups.into_iter().collect::<Vec<_>>();
-    groups.sort_by(|a, b| a.1.cmp(&b.1));
-    for ((prefix, args), names) in groups {
+    for ((prefix, args), names) in signature_groups(signatures, languages.len(), shared) {
         let _ = write!(text, "\n{prefix}{sep}{}", names.join(","));
         if !args.is_empty() {
             let _ = write!(text, " {args}");

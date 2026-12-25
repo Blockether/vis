@@ -1,5 +1,5 @@
 //! Keep the stored stdout separate from its bounded display and model text.
-use std::{borrow::Cow, fmt::Write};
+use std::borrow::Cow;
 
 pub(crate) const TOKENS: usize = 8192;
 const PREVIEW_CHARS: usize = 65_536;
@@ -62,13 +62,13 @@ fn excerpt(text: &str, windows: &[Window<'_>], kept: usize) -> String {
             (marks, chars.saturating_add(window.text.chars().count()))
         });
     let count = |part: Option<&str>| characters(part.unwrap_or_default(), windows);
-    let _ = write!(
-        out,
+    let notice = format!(
         "\n# ⋯ output cut at character {} of {}: {} characters left out ⋯\n{shown}",
         count(text.get(..head_end)),
         count(Some(text)),
         count(text.get(head_end..tail_start)).saturating_sub(windows_left),
     );
+    out.push_str(&notice);
     out.push_str(text.get(tail_start..).unwrap_or_default());
     out
 }

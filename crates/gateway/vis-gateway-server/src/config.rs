@@ -62,12 +62,11 @@ fn fits(value: &serde_json::Value, remaining: &mut usize) -> bool {
     use serde_json::Value;
 
     fn take(remaining: &mut usize, bytes: usize) -> bool {
-        if let Some(next) = remaining.checked_sub(bytes) {
-            *remaining = next;
-            true
-        } else {
-            false
-        }
+        let Some(next) = remaining.checked_sub(bytes) else {
+            return false;
+        };
+        *remaining = next;
+        true
     }
 
     take(remaining, size_of::<Value>())

@@ -25,7 +25,7 @@ pub struct Revision<'a> {
 impl Revision<'_> {
     fn validate(self) -> Result<()> {
         if self.size > MAX_BYTES
-            || self.revision.get() > i64::MAX as u64
+            || i64::try_from(self.revision.get()).is_err()
             || [
                 self.gateway,
                 self.publisher,

@@ -41,7 +41,7 @@ impl Jail {
             retired: Mutex::new(Vec::new()),
         });
         let stop = Stop::new().map_err(stage("create stop pipe"))?;
-        let started = self.spawn_checked(&command, policy, false, authorize)?;
+        let started = self.spawn_checked(&command, &policy, false, authorize)?;
         let (mut child, streams) = child_streams(
             stop,
             started,

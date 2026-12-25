@@ -16,8 +16,16 @@ pub(super) struct Measurement {
     sent_revision: Option<u64>,
     budget: Option<Budget>,
     low_yield: u8,
+    compaction: Compaction,
+}
+
+/// Whether a compaction can bring the count under the cap.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Compaction {
+    #[default]
+    Useful,
     /// The first count after a compaction was still over the cap. Another one cannot help.
-    futile: bool,
+    Futile,
 }
 
 impl Measurement {
@@ -26,7 +34,8 @@ impl Measurement {
     }
 
     fn compaction_limit(self, revision: u64, cap: u64) -> Option<u64> {
-        (!self.futile && self.fresh_tokens(Some(revision))? >= cap).then_some(cap)
+        (self.compaction == Compaction::Useful && self.fresh_tokens(Some(revision))? >= cap)
+            .then_some(cap)
     }
 
     pub(super) fn tokens(self) -> Option<u64> {
@@ -64,11 +73,14 @@ impl Measurement {
             budget: Some(budget),
             ..Self::default()
         };
-        next.futile = if self.revision == revision {
-            self.futile && self.budget == Some(budget)
+        let is_futile = if self.revision == revision {
+            self.compaction == Compaction::Futile && self.budget == Some(budget)
         } else {
             self.revision.is_some() && !manual && tokens >= cap
         };
+        if is_futile {
+            next.compaction = Compaction::Futile;
+        }
         if self.stale
             || self.budget != Some(budget)
             || cap == 0

@@ -90,7 +90,7 @@ impl Assets {
         if ready == count {
             SpeechModelState::new(SpeechModelStatus::Ready)
         } else if let Some(phase) = phase {
-            transfer(phase, progress / count as u64)
+            transfer(phase, progress / u64::try_from(count).unwrap_or(u64::MAX))
         } else {
             SpeechModelState::new(SpeechModelStatus::Absent)
         }
@@ -141,7 +141,7 @@ fn transcription_license(asset: &Asset) -> Option<&'static [u8]> {
 
 fn matches_text(path: &Path, text: &[u8]) -> bool {
     path.metadata()
-        .is_ok_and(|m| m.is_file() && m.len() == text.len() as u64)
+        .is_ok_and(|m| m.is_file() && u64::try_from(text.len()) == Ok(m.len()))
         && fs::read(path).is_ok_and(|bytes| bytes == text)
 }
 
@@ -161,6 +161,11 @@ pub(crate) fn inventory_present(asset: &Asset, dir: &Path) -> bool {
     }
     // Both transcription models have a fixed inventory but no revision receipt.
     if revision.is_some() || matches!(asset.id.as_str(), crate::asr::ASSET | crate::vad::ASSET) {
+        // Speech models may link to a shared cache. Revision receipts cover regular files only.
+        let metadata = |path: &Path| match revision {
+            Some(_) => fs::symlink_metadata(path),
+            None => fs::metadata(path),
+        };
         return asset.requires.iter().all(|name| {
             let path = dir.join(name);
             asset
@@ -168,15 +173,7 @@ pub(crate) fn inventory_present(asset: &Asset, dir: &Path) -> bool {
                 .iter()
                 .find(|file| file.path == *name)
                 .is_some_and(|file| {
-                    // Speech models may link to a shared cache. Revision receipts cover regular files only.
-                    let metadata = if revision.is_some() {
-                        fs::symlink_metadata(path)
-                    } else {
-                        fs::metadata(path)
-                    };
-                    metadata.is_ok_and(|metadata| {
-                        metadata.is_file() && Some(metadata.len()) == file.bytes
-                    })
+                    metadata(&path).is_ok_and(|m| m.is_file() && Some(m.len()) == file.bytes)
                 })
         });
     }
@@ -202,7 +199,7 @@ fn publish_text(dir: &Path, name: &str, text: &[u8]) -> io::Result<()> {
     let mut file = File::create_new(&temp)?;
     let result = file.write_all(text).and_then(|()| fs::rename(&temp, path));
     if result.is_err() {
-        let _ = fs::remove_file(temp);
+        fs::remove_file(temp).ok();
     }
     result
 }
@@ -232,7 +229,46 @@ pub(crate) fn failed(error: String) -> SpeechModelState {
 pub(crate) struct Scratch(pub(crate) PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+/// Download each file of a source and put it in `files`.
+fn fetch_all(
+    items: &[Pin],
+    partials: &Path,
+    files: &Path,
+    http: Transfer<'_>,
+    report: &mut impl FnMut(&str, u64),
+) -> io::Result<()> {
+    let total: u64 = items.iter().filter_map(|file| file.bytes).sum();
+    let total = total.max(1);
+    let mut done = 0u64;
+    for file in items {
+        let weight = file.bytes.unwrap_or_default();
+        let part = cached(file, partials, http, |bytes| {
+            let part = weight.saturating_mul(percent(bytes, file)) / 100;
+            report("downloading", share(done.saturating_add(part), total));
+        })?;
+        let output = files.join(&file.path);
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if fs::hard_link(&part, &output).is_err() {
+            fs::copy(part, output)?;
+        }
+        done = done.saturating_add(weight);
+    }
+    Ok(())
+}
+
+/// Remove unfinished downloads after an install. Best effort.
+fn remove_parts(partials: &Path) {
+    for file in fs::read_dir(partials).into_iter().flatten().flatten() {
+        let path = file.path();
+        if path.extension().is_some_and(|ext| ext == "part") {
+            fs::remove_file(path).ok();
+        }
     }
 }
 
@@ -282,7 +318,7 @@ pub(crate) fn install(
             #[cfg(test)]
             loopback: false,
         };
-        let _ = fs::remove_dir_all(&files);
+        fs::remove_dir_all(&files).ok();
         fs::create_dir(&files)?;
         let result = if let Some(archive) = source.archive() {
             cached(&archive, &partials, http, |bytes| {
@@ -293,28 +329,7 @@ pub(crate) fn install(
                 extract(&archive, &files, |progress| report("extracting", progress))
             })
         } else {
-            let items = &source.files;
-            let total: u64 = items.iter().filter_map(|file| file.bytes).sum();
-            let total = total.max(1);
-            let mut done = 0u64;
-            items.iter().try_for_each(|file| {
-                let part = cached(file, &partials, http, |bytes| {
-                    let weight = file.bytes.unwrap_or_default();
-                    report("downloading", {
-                        let part = weight.saturating_mul(percent(bytes, file)) / 100;
-                        share(done.saturating_add(part), total)
-                    });
-                })?;
-                let output = files.join(&file.path);
-                if let Some(parent) = output.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                if fs::hard_link(&part, &output).is_err() {
-                    fs::copy(part, output)?;
-                }
-                done = done.saturating_add(file.bytes.unwrap_or_default());
-                Ok::<_, io::Error>(())
-            })
+            fetch_all(&source.files, &partials, &files, http, &mut report)
         };
         let nested = files.join(&asset.install_dir);
         let content = if nested.is_dir() {
@@ -337,14 +352,7 @@ pub(crate) fn install(
             if !complete(asset, destination) {
                 fs::rename(content, destination)?;
             }
-            if let Ok(files) = fs::read_dir(&partials) {
-                for file in files.flatten() {
-                    let path = file.path();
-                    if path.extension().is_some_and(|ext| ext == "part") {
-                        let _ = fs::remove_file(path);
-                    }
-                }
-            }
+            remove_parts(&partials);
             return Ok(());
         }
     }

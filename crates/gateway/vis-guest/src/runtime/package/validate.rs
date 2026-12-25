@@ -74,18 +74,7 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
             ]
             .into_iter()
             .flatten()
-            .any(|names| {
-                !unique(names, 512)
-                    || names.iter().any(|name| {
-                        name.is_empty()
-                            || name.len() > 64
-                            || name.bytes().enumerate().any(|(i, b)| {
-                                !(b.is_ascii_alphabetic()
-                                    || b == b'_'
-                                    || i > 0 && b.is_ascii_digit())
-                            })
-                    })
-            })
+            .any(|names| !unique(names, 512) || !names.iter().all(|name| is_identifier(name)))
             || !non_blank(&session.tool.source_parameter, 128)
             || !text_bytes(&session.tool.description, 4096)
             || !text_bytes(&session.prompts.core, 32_768)
@@ -103,24 +92,20 @@ pub(super) fn descriptor(d: &Descriptor) -> bool {
                             || call.matches("{scope}").count() != 1
                     })
                     || p.guides.as_ref().is_some_and(|g| {
-                        g.project.as_ref().is_some_and(|guide| {
-                            !non_blank(&guide.usage, 4096)
-                                || !non_blank(&guide.separator, 256)
-                                || !non_blank(&guide.example, 256)
-                                || !guide.example.contains("{name}")
-                        }) || [
-                            &g.council_lead,
-                            &g.council_child,
-                            &g.parent_history_hint,
-                            &g.shell,
-                            &g.council_messages,
-                            &g.council_reply,
-                            &g.history,
-                            &g.mcp,
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .any(|text| !non_blank(text, 4096))
+                        !g.project.as_ref().is_none_or(is_project_guide)
+                            || [
+                                &g.council_lead,
+                                &g.council_child,
+                                &g.parent_history_hint,
+                                &g.shell,
+                                &g.council_messages,
+                                &g.council_reply,
+                                &g.history,
+                                &g.mcp,
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .any(|text| !non_blank(text, 4096))
                     })
             })
             || name.len() > 32
@@ -261,6 +246,23 @@ fn manual(docs: &Manual) -> bool {
                     .strip_suffix(".md")
                     .is_some_and(|s| s.split('/').all(handle))
         })
+}
+
+/// A name of at most 64 ASCII letters, digits and `_` that starts with no digit.
+fn is_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || i > 0 && b.is_ascii_digit())
+}
+
+fn is_project_guide(guide: &super::ProjectGuide) -> bool {
+    non_blank(&guide.usage, 4096)
+        && non_blank(&guide.separator, 256)
+        && non_blank(&guide.example, 256)
+        && guide.example.contains("{name}")
 }
 
 fn non_blank(text: &str, max: usize) -> bool {

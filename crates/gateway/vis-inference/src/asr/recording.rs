@@ -69,7 +69,7 @@ impl<'a> Recording<'a> {
         let mut spans = Vec::new();
         let size = window_samples();
         while start < window.end {
-            let end = (start + 3 * size).min(window.end);
+            let end = start.saturating_add(size.saturating_mul(3)).min(window.end);
             let block = self.read(start..end)?;
             let parts =
                 vis_inference_c::split(block, f32::from(WINDOW_S)).map_err(|e| e.to_string())?;
@@ -78,8 +78,8 @@ impl<'a> Recording<'a> {
                 if end < window.end && part.start >= size {
                     break;
                 }
-                start = base + part.end;
-                spans.push(base + part.start..start);
+                start = base.saturating_add(part.end);
+                spans.push(base.saturating_add(part.start)..start);
             }
             if start == base {
                 return Err("Cannot split speech window".into());

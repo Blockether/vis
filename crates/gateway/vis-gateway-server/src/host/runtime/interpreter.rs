@@ -156,12 +156,11 @@ impl WorkerIdentity {
 
 pub(super) fn worker_identity(package: &Package) -> Option<WorkerIdentity> {
     let interpreter = package.interpreter()?.clone();
-    let stamp = if let Some(info) = package.python() {
-        decode(&info.probe_json, IMPLEMENTATION)
+    let stamp = match package.python() {
+        Some(info) => decode(&info.probe_json, IMPLEMENTATION)
             .ok()
-            .and_then(|probe| ProbeStamp::read(&probe.executable, true))
-    } else {
-        ProbeStamp::read(interpreter.executable(), false)
+            .and_then(|probe| ProbeStamp::read(&probe.executable, true)),
+        None => ProbeStamp::read(interpreter.executable(), false),
     };
     Some(WorkerIdentity { interpreter, stamp })
 }

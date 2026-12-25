@@ -3,10 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::asr::{LIVE_CHUNK_MS, RATE};
+use crate::asr::{LIVE_CHUNK, LIVE_CHUNK_MS, SECOND};
 
 /// New audio before the next reading.
-const HOP: usize = RATE as usize * 80 / 1000;
+const HOP: usize = SECOND * 80 / 1000;
 /// A piece is silence at 40 dB below the loudest piece so far. A fixed level would drop quiet speakers.
 const QUIET: f32 = 1e-4;
 
@@ -31,7 +31,7 @@ impl LiveText {
     ) -> Result<Self, vis_inference_c::Error> {
         let mut stream = model.stream(LIVE_CHUNK_MS, threads)?;
         // Half a chunk of silence. Without it the first sound can sit on the edge of a chunk.
-        stream.feed(&vec![0.0; (LIVE_CHUNK_MS * RATE / 2000) as usize])?;
+        stream.feed(&vec![0.0; LIVE_CHUNK / 2])?;
         Ok(Self {
             stream,
             scratch: model.stream(LIVE_CHUNK_MS, threads)?,
@@ -77,8 +77,8 @@ impl LiveText {
 fn hop(cost: Duration) -> usize {
     usize::try_from(cost.as_millis())
         .unwrap_or(usize::MAX)
-        .saturating_mul(2 * RATE as usize / 1000)
-        .clamp(HOP, RATE as usize)
+        .saturating_mul(2 * SECOND / 1000)
+        .clamp(HOP, SECOND)
 }
 
 /// The words on screen.
@@ -178,6 +178,6 @@ mod tests {
     fn a_slow_reading_lowers_the_rate() {
         assert_eq!(hop(Duration::from_millis(16)), HOP);
         assert_eq!(hop(Duration::from_millis(100)), 3200);
-        assert_eq!(hop(Duration::from_secs(9)), RATE as usize);
+        assert_eq!(hop(Duration::from_secs(9)), SECOND);
     }
 }

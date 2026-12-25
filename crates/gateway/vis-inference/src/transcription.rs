@@ -88,12 +88,16 @@ struct Timed {
     confidence: Option<f32>,
 }
 
+fn ms(seconds: f64) -> u64 {
+    (seconds * 1000.0).round() as u64
+}
+
 impl Transcript {
     pub fn append(&mut self, index: usize, result: AsrResult) {
         let timed = |text: String, start: f64, end: f64| Timed {
             input_index: index,
-            start_ms: (start * 1000.0).round() as u64,
-            end_ms: (end * 1000.0).round() as u64,
+            start_ms: ms(start),
+            end_ms: ms(end),
             text,
             confidence: None,
         };

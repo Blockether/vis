@@ -37,6 +37,10 @@ fn main() -> ExitCode {
     }
 }
 
+fn real(count: usize) -> f64 {
+    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
     let usage = || error("invalid_arguments", USAGE);
     let (command, options) = args.split_first().ok_or_else(usage)?;
@@ -130,7 +134,7 @@ fn transcribe(
         let mut progress = |percent: u32| {
             emit(json!({
                 "event": "progress", "input_index": index,
-                "progress": (index as f64 + f64::from(percent) / 100.0) / inputs.len() as f64,
+                "progress": (real(index) + f64::from(percent) / 100.0) / real(inputs.len()),
             }));
         };
         progress(0);

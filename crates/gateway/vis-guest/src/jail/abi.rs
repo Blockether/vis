@@ -247,7 +247,8 @@ impl Jail {
         fs::File::open(source.join(LIBRARY))?
             .take(MAX_LIBRARY + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_LIBRARY || sha256_hex(&bytes) != PLATFORM.1 {
+        let fits = u64::try_from(bytes.len()).is_ok_and(|len| len <= MAX_LIBRARY);
+        if !fits || sha256_hex(&bytes) != PLATFORM.1 {
             return Err(invalid(
                 "The process jail library does not match the pinned release",
             ));
@@ -313,7 +314,7 @@ impl Jail {
     pub(super) fn spawn(
         &self,
         command: &Command,
-        policy: LaunchPolicy,
+        policy: &LaunchPolicy,
         pty: bool,
     ) -> io::Result<Started> {
         self.spawn_checked(command, policy, pty, || Ok(()))
@@ -324,7 +325,7 @@ impl Jail {
     pub(super) fn spawn_checked<G>(
         &self,
         command: &Command,
-        policy: LaunchPolicy,
+        policy: &LaunchPolicy,
         pty: bool,
         authorize: impl FnOnce() -> io::Result<G>,
     ) -> io::Result<Started> {

@@ -18,7 +18,7 @@ pub(crate) struct Scaled {
 }
 
 impl Scaled {
-    pub fn note(&self) -> String {
+    pub(crate) fn note(&self) -> String {
         let (w, h) = self.from;
         format!("scaled down from {w}x{h} px; crop the file to read small text")
     }

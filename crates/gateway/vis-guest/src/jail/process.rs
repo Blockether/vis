@@ -209,7 +209,7 @@ impl Jail {
     /// owns its lifetime only; it does not restrict filesystem or network access.
     pub fn spawn_owned_pipe(&self, command: &Command) -> io::Result<ProcessPipe> {
         let stop = Stop::new().map_err(stage("create stop pipe"))?;
-        let started = self.spawn(command, LaunchPolicy::default(), false)?;
+        let started = self.spawn(command, &LaunchPolicy::default(), false)?;
         pipe(child_streams(
             stop,
             started,
@@ -278,7 +278,7 @@ fn start(
         Stop::new().map_err(stage("create stop pipe"))?,
         owned
             .jail
-            .spawn(&command, launch, terminal)
+            .spawn(&command, &launch, terminal)
             .map_err(stage("spawn jailed child"))?,
         #[cfg(target_os = "macos")]
         group,
@@ -303,7 +303,7 @@ fn unconfined(
         Stop::new().map_err(stage("create stop pipe"))?,
         owned
             .jail
-            .spawn(&command, launch, false)
+            .spawn(&command, &launch, false)
             .map_err(stage("spawn unconfined child"))?,
         #[cfg(target_os = "macos")]
         true,
@@ -396,7 +396,7 @@ impl Launcher {
         let report = File::from(std::os::fd::OwnedFd::from(reader));
         nonblocking(&report)?;
         policy.report_to(writer.as_raw_fd())?;
-        let started = self.owned.jail.spawn(&command, policy, false);
+        let started = self.owned.jail.spawn(&command, &policy, false);
         drop(writer);
         let (mut child, streams) = child_streams(stop, started?)?;
         let stdin = streams

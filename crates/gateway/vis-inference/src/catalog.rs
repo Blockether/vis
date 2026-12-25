@@ -164,7 +164,9 @@ pub(crate) struct Digest {
 impl Digest {
     pub(crate) fn update(&mut self, data: &[u8]) {
         self.hash.update(data);
-        self.bytes = self.bytes.saturating_add(data.len() as u64);
+        self.bytes = self
+            .bytes
+            .saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
     }
 
     pub(crate) fn sha256(self) -> String {

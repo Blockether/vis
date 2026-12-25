@@ -95,7 +95,7 @@ impl Worker {
         if engine != crate::asr::ENGINE {
             return Err("The model engine is not available".into());
         }
-        if pcm.len() < crate::asr::RATE as usize {
+        if pcm.len() < crate::asr::SECOND {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
         let row = self.transcribe_pcm(&pcm, preserve_audio, session, &mut progress)?;
@@ -348,14 +348,14 @@ pub(crate) fn pcm_wave(bytes: &[u8]) -> Option<(u32, u16, &[u8])> {
     if bytes.len() < 44
         || &bytes[..4] != b"RIFF"
         || &bytes[8..12] != b"WAVE"
-        || u32le(&bytes[4..]) as u64 + 8 != bytes.len() as u64
+        || usize::try_from(u32le(&bytes[4..])).ok() != bytes.len().checked_sub(8)
     {
         return None;
     }
     let mut rest = &bytes[12..];
     let mut block = None;
     while rest.len() >= 8 {
-        let size = u32le(&rest[4..]) as usize;
+        let size = usize::try_from(u32le(&rest[4..])).ok()?;
         let padded = size.checked_add(size % 2).and_then(|n| n.checked_add(8))?;
         if padded > rest.len() {
             return None;

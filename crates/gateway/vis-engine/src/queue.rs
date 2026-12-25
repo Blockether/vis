@@ -894,17 +894,15 @@ impl SessionQueue {
     }
 
     pub fn council_target(&self) -> CouncilTarget<'_> {
-        if let Some(active) = self.running() {
-            let turn = self.turns.get(active);
-            if turn.is_some_and(|turn| turn.cancelling_at.is_some()) {
-                CouncilTarget::Cancelling(active)
-            } else {
-                CouncilTarget::Bind(active)
-            }
-        } else if self.is_paused() {
-            CouncilTarget::Wait
-        } else {
-            CouncilTarget::Submit
+        let is_cancelling = |id| {
+            let turn = self.turns.get(id);
+            turn.is_some_and(|turn| turn.cancelling_at.is_some())
+        };
+        match self.running() {
+            Some(active) if is_cancelling(active) => CouncilTarget::Cancelling(active),
+            Some(active) => CouncilTarget::Bind(active),
+            None if self.is_paused() => CouncilTarget::Wait,
+            None => CouncilTarget::Submit,
         }
     }
 

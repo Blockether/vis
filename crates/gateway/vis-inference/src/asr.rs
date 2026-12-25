@@ -23,13 +23,30 @@ pub(crate) const LIVE_RATE: u32 = 24_000;
 pub(crate) const LIVE_CHUNK_MS: u32 = 640;
 /// Offline retries use the wider context and alignment they were tuned for.
 const RETRY_CHUNK_MS: u32 = 640;
+const RETRY_CHUNK: usize = RETRY_CHUNK_MS as usize;
 /// Longest window of one full-context decode; attention cost grows with its square.
 const WINDOW_S: u16 = 20;
 const MARGIN: usize = 300 * MS;
 const MS: usize = vis_inference_c::VAD_HOP / 10;
+/// Samples of one second.
+pub(crate) const SECOND: usize = 1000 * MS;
+/// Samples of one live chunk.
+pub(crate) const LIVE_CHUNK: usize = LIVE_CHUNK_MS as usize * MS;
+const _: () = assert!(SECOND == RATE as usize);
 
 fn window_samples() -> usize {
     usize::from(WINDOW_S).saturating_mul(1000 * MS)
+}
+
+fn ms(count: usize) -> usize {
+    count.saturating_mul(MS)
+}
+
+/// `part` after `lead` samples of silence.
+fn padded(lead: usize, part: &[f32]) -> Vec<f32> {
+    let mut audio = vec![0.; lead];
+    audio.extend_from_slice(part);
+    audio
 }
 
 fn threads() -> usize {
@@ -38,6 +55,7 @@ fn threads() -> usize {
 
 pub(crate) struct Model(vis_inference_c::Model);
 
+#[derive(Clone, Copy)]
 pub(crate) enum Language<'a> {
     /// Decode in auto mode and use the session language only for retries.
     Hint(&'a str),
@@ -66,38 +84,41 @@ pub(crate) struct Stream {
     revision: u32,
 }
 
-fn failed(err: vis_inference_c::Error) -> String {
-    err.to_string()
-}
-
 impl Model {
     pub(crate) fn open(dir: &Path) -> Result<Self, String> {
-        let model = vis_inference_c::Model::open(&dir.join(FILE)).map_err(failed)?;
-        model.set_threads(threads()).map_err(failed)?;
+        let model = vis_inference_c::Model::open(&dir.join(FILE)).map_err(|err| err.to_string())?;
+        model
+            .set_threads(threads())
+            .map_err(|err| err.to_string())?;
         Ok(Self(model))
     }
 
     /// Touch the mapped weights on a disposable stream. The last mel frame
     /// spans 20 ms at a 10 ms hop, so one window needs 10 ms extra.
     pub(crate) fn warm_dictation(&self) -> Result<(), String> {
-        let mut stream = self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)?;
+        let mut stream = self
+            .0
+            .stream(LIVE_CHUNK_MS, threads())
+            .map_err(|err| err.to_string())?;
         stream
-            .feed(&[0.0; (LIVE_CHUNK_MS as usize + 10) * MS])
-            .map_err(failed)?;
+            .feed(&[0.0; LIVE_CHUNK + 10 * MS])
+            .map_err(|err| err.to_string())?;
         Ok(())
     }
 
     pub(crate) fn dictation(&mut self, hint: Option<&str>) -> Result<LiveText, String> {
-        self.0.set_language(hint).map_err(failed)?;
-        LiveText::new(&self.0, threads()).map_err(failed)
+        self.0.set_language(hint).map_err(|err| err.to_string())?;
+        LiveText::new(&self.0, threads()).map_err(|err| err.to_string())
     }
 
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
     pub(crate) fn start(&mut self, language: Option<&str>) -> Result<Stream, String> {
-        self.0.set_language(language).map_err(failed)?;
+        self.0
+            .set_language(language)
+            .map_err(|err| err.to_string())?;
         Ok(Stream {
             language: language.map(str::to_owned),
-            inner: LiveText::new(&self.0, threads()).map_err(failed)?,
+            inner: LiveText::new(&self.0, threads()).map_err(|err| err.to_string())?,
             text: String::new(),
             model: self.0.clone(),
             pcm: Vec::new(),
@@ -126,7 +147,9 @@ impl Model {
             Some(Language::Hint(code)) => (None, Some(code)),
             None => (None, None),
         };
-        self.0.set_language(selected).map_err(failed)?;
+        self.0
+            .set_language(selected)
+            .map_err(|err| err.to_string())?;
         let method = context.confidence_method;
         let aligned = |part: &[f32], language: &str, offset| {
             aligned_stream(&self.0, part, method, language, offset)
@@ -142,34 +165,26 @@ impl Model {
                 if std::mem::take(&mut opening)
                     && let Some(language) = hint
                     && part.len() <= 6000 * MS
-                    && onset_ms(part) >= RETRY_CHUNK_MS as usize
+                    && onset_ms(part) >= RETRY_CHUNK
                     && crate::live_language::confident(&primary.text)
                         .is_none_or(|lang| lang == language)
-                    && let Ok(candidate) = aligned(part, language, RETRY_CHUNK_MS as usize / 2)
+                    && let Ok(candidate) = aligned(part, language, RETRY_CHUNK / 2)
                     && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
                     && (prefer_aligned_reading(&primary.text, &candidate.text, true)
                         || confirmed_extension(&primary.text, &candidate.text, || {
-                            aligned(part, language, RETRY_CHUNK_MS as usize * 3 / 4)
+                            aligned(part, language, RETRY_CHUNK * 3 / 4)
                                 .ok()
                                 .map(|r| r.text)
                         }))
                 {
                     return Ok(candidate);
                 }
-                if let Some(language) = hint
-                    && part.len() <= 6000 * MS
-                    && retry_language(&primary.text, language)
-                {
-                    self.0.set_language(Some(language))?;
-                    let candidate = recognize(&self.0, part, method);
-                    self.0.set_language(None)?;
-                    if let Ok(reading) = candidate
-                        && prefer_reading(&primary.text, &reading.text, language)
-                    {
-                        return Ok(reading);
+                match hint {
+                    Some(language) if part.len() <= 6000 * MS => {
+                        in_language(&self.0, part, method, language, primary)
                     }
+                    _ => Ok(primary),
                 }
-                Ok(primary)
             },
             |part| {
                 let auto = stream_reading(&self.0, part, method)?;
@@ -186,6 +201,26 @@ impl Model {
             report,
         )
     }
+}
+
+/// Read `part` again in the hinted language when `primary` looks like another one.
+fn in_language(
+    model: &vis_inference_c::Model,
+    part: &[f32],
+    method: ConfidenceMethod,
+    language: &str,
+    primary: AsrResult,
+) -> DecodeResult {
+    if !retry_language(&primary.text, language) {
+        return Ok(primary);
+    }
+    model.set_language(Some(language))?;
+    let candidate = recognize(model, part, method);
+    model.set_language(None)?;
+    Ok(candidate
+        .ok()
+        .filter(|reading| prefer_reading(&primary.text, &reading.text, language))
+        .unwrap_or(primary))
 }
 
 fn onset_ms(part: &[f32]) -> usize {
@@ -205,14 +240,14 @@ fn aligned_stream(
     language: &str,
     offset: usize,
 ) -> DecodeResult {
-    let chunk = RETRY_CHUNK_MS as usize;
-    let padding = (offset + chunk - onset_ms(part) % chunk) % chunk;
-    let mut aligned = vec![0.; padding * MS];
-    aligned.extend_from_slice(part);
+    let phase = offset
+        .saturating_add(RETRY_CHUNK)
+        .saturating_sub(onset_ms(part) % RETRY_CHUNK);
+    let padding = ms(phase % RETRY_CHUNK);
     model.set_language(Some(language))?;
-    let result = stream_reading(model, &aligned, method);
+    let result = stream_reading(model, &padded(padding, part), method);
     model.set_language(None)?;
-    result.map(|reading| timing::unpad(reading, padding * MS, part.len()))
+    result.map(|reading| timing::unpad(reading, padding, part.len()))
 }
 
 // A truncated opening has too few words for a shared suffix. Require
@@ -224,16 +259,19 @@ fn confirmed_extension(
 ) -> bool {
     let prefix: Vec<_> = words(primary).collect();
     let full: Vec<_> = words(candidate).collect();
-    prefix.len() >= 2
-        && full.len() >= prefix.len() + 2
-        && full.first() == prefix.first()
-        && prefix[1..].iter().any(|w| full[1..].contains(w))
+    let ([first, rest @ ..], [opening, tail @ ..]) = (prefix.as_slice(), full.as_slice()) else {
+        return false;
+    };
+    !rest.is_empty()
+        && tail.len() >= rest.len().saturating_add(2)
+        && opening == first
+        && rest.iter().any(|w| tail.contains(w))
         && !primary.contains(['"', '«', '„', '`'])
         && !primary.contains(char::is_numeric)
         && !candidate.contains(char::is_numeric)
         && !prefix
-            .windows(2)
-            .any(|w| w[0].to_lowercase() == w[1].to_lowercase())
+            .array_windows()
+            .any(|[a, b]| a.to_lowercase() == b.to_lowercase())
         && retry().is_some_and(|text| words(&text).collect::<String>() == full.concat())
 }
 
@@ -258,7 +296,7 @@ fn prefer_aligned_reading(primary: &str, candidate: &str, opening: bool) -> bool
     };
     (!opening
         || (before.first() == after.first()
-            && after.len() + 1 >= before.len()
+            && after.len().saturating_add(1) >= before.len()
             && after.concat().chars().count() > before.concat().chars().count()))
         && !primary.contains(['"', '«', '„', '`'])
         && before
@@ -268,9 +306,9 @@ fn prefer_aligned_reading(primary: &str, candidate: &str, opening: bool) -> bool
         && after.len().abs_diff(before.len()) <= 4
         && agreement
         && before
-            .windows(2)
-            .filter(|w| w[0] == w[1])
-            .all(|w| after.windows(2).any(|a| a == w))
+            .array_windows::<2>()
+            .filter(|[a, b]| a == b)
+            .all(|w| after.array_windows().any(|a| a == w))
 }
 
 // A short Latin-script utterance can be decoded entirely in Cyrillic.
@@ -398,17 +436,22 @@ fn before_short_tail(pcm: &[f32]) -> Option<&[f32]> {
     let frame = 20 * MS;
     let energy = |part: &[f32]| part.iter().map(|x| x * x).sum::<f32>();
     let quiet = energy(pcm) * 0.01 * frame as f32 / pcm.len() as f32;
-    let mut run = 0;
+    let mut run = 0_u32;
     for (i, part) in pcm.chunks_exact(frame).enumerate() {
-        run = if energy(part) <= quiet { run + 1 } else { 0 };
+        run = if energy(part) <= quiet {
+            run.saturating_add(1)
+        } else {
+            0
+        };
         if run == 15 && i >= 107 {
-            let tail = pcm[(i + 1) * frame..]
+            let tail = pcm
                 .chunks_exact(frame)
+                .skip(i.saturating_add(1))
                 .filter(|chunk| energy(chunk) > quiet)
                 .take(50)
                 .count();
             if (1..50).contains(&tail) {
-                return Some(&pcm[..(i - 7) * frame]);
+                return pcm.get(..i.saturating_sub(7).saturating_mul(frame));
             }
         }
     }
@@ -436,70 +479,60 @@ pub(crate) fn recover_short_final(
     {
         // Keep a quiet margin and align the onset to the same phase of the
         // decoder's frame cycle regardless of the capture start time.
-        let chunk = RETRY_CHUNK_MS as usize;
-        let margin = chunk + 416 - onset_ms(pcm) % chunk;
-        let mut shifted = vec![0.; margin * MS];
-        shifted.extend_from_slice(pcm);
-        let alternative = timing::unpad(retry(&shifted)?, margin * MS, pcm.len());
+        let margin = ms((RETRY_CHUNK + 416).saturating_sub(onset_ms(pcm) % RETRY_CHUNK));
+        let alternative = timing::unpad(retry(&padded(margin, pcm))?, margin, pcm.len());
         let candidate = tokens(&alternative.text);
-        return (candidate.len() == count + missing
-            && candidate.ends_with(&complete)
-            && candidate[..missing]
-                .iter()
-                .zip(&live)
-                .filter(|(a, b)| a == b)
-                .count()
-                >= 2
-            && candidate[..missing]
-                .iter()
-                .filter(|w| w.contains(char::is_numeric))
-                .eq(live[..missing]
-                    .iter()
-                    .filter(|w| w.contains(char::is_numeric))))
+        let (gained, rest) = candidate.split_at_checked(missing)?;
+        return (rest == complete
+            && gained.iter().zip(&live).filter(|(a, b)| a == b).count() >= 2
+            && numbers(gained).eq(numbers(live.get(..missing)?)))
         .then_some(alternative);
     }
+    // A truncated final needs independent support from the preview.
+    let truncated =
+        seen >= count.saturating_add(2) && seen.saturating_mul(2) >= count.saturating_mul(3);
     if let Some(prefix) = before_short_tail(pcm) {
         // Never substitute a prefix for the full reading. The only allowed
         // change here is a single adjacent repetition of an existing word.
-        if count * 350 * MS >= prefix.len()
+        if ms(count.saturating_mul(350)) >= prefix.len()
             && !adds_repeat(preview, text)
             && let Some(candidate) = retry(prefix)
             && adds_repeat(text, &candidate.text)
         {
             return Some(candidate);
         }
-        // A truncated final needs independent support from the preview.
-        if seen >= count + 2 && seen * 2 >= count * 3 {
-            let mut padded = vec![0.; 500 * MS];
-            padded.extend_from_slice(prefix);
-            if let Some(candidate) = retry(&padded) {
-                let restored = tokens(&candidate.text);
-                if restored.len() >= seen
-                    && restored.starts_with(&live[..2])
-                    && complete
-                        .iter()
-                        .filter(|w| w.contains(char::is_numeric))
-                        .eq(restored.iter().filter(|w| w.contains(char::is_numeric)))
-                    && live.iter().filter(|w| restored.contains(w)).count() * 3 >= seen * 2
-                {
-                    return Some(timing::unpad(candidate, 500 * MS, prefix.len()));
-                }
-            }
+        if truncated
+            && let Some(candidate) = retry(&padded(500 * MS, prefix))
+            && restores(&tokens(&candidate.text), &complete, &live)
+        {
+            return Some(timing::unpad(candidate, 500 * MS, prefix.len()));
         }
     }
-    if seen < count + 2 || seen * 2 < count * 3 {
+    if !truncated {
         return None;
     }
-    let mut shifted = vec![0.; 500 * MS];
-    shifted.extend_from_slice(pcm);
-    let alternative = timing::unpad(retry(&shifted)?, 500 * MS, pcm.len());
+    let alternative = timing::unpad(retry(&padded(500 * MS, pcm))?, 500 * MS, pcm.len());
     let candidate: std::collections::HashSet<_> =
         words(&alternative.text).map(str::to_lowercase).collect();
     let shared: std::collections::HashSet<_> = words(preview)
         .map(str::to_lowercase)
         .filter(|w| candidate.contains(w))
         .collect();
-    (words(&alternative.text).count() >= count + 2 && shared.len() >= 2).then_some(alternative)
+    (words(&alternative.text).count() >= count.saturating_add(2) && shared.len() >= 2)
+        .then_some(alternative)
+}
+
+fn numbers(words: &[String]) -> impl Iterator<Item = &String> {
+    words.iter().filter(|w| w.contains(char::is_numeric))
+}
+
+/// The preview supports the longer reading, and no number changes.
+fn restores(restored: &[String], complete: &[String], live: &[String]) -> bool {
+    let shared = live.iter().filter(|w| restored.contains(w)).count();
+    restored.len() >= live.len()
+        && live.get(..2).is_some_and(|w| restored.starts_with(w))
+        && numbers(complete).eq(numbers(restored))
+        && shared.saturating_mul(3) >= live.len().saturating_mul(2)
 }
 
 fn recovered(original: &str, candidate: &str) -> bool {
@@ -535,10 +568,8 @@ fn retry_sparse(
         Cow::Borrowed(part)
     };
     if cuts.is_empty() {
-        let room = window_samples().saturating_sub(part.len());
-        let mut shifted = vec![0.; room.min(100 * MS)];
-        shifted.extend_from_slice(&audio);
-        return transcribe(&shifted).map(|r| timing::unpad(r, room.min(100 * MS), part.len()));
+        let room = window_samples().saturating_sub(part.len()).min(100 * MS);
+        return transcribe(&padded(room, &audio)).map(|r| timing::unpad(r, room, part.len()));
     }
     let mut start = 0;
     let mut readings = Vec::new();
@@ -574,16 +605,21 @@ fn stream_reading(
 fn adds_repeat(original: &str, candidate: &str) -> bool {
     let before: Vec<_> = words(original).collect();
     let after: Vec<_> = words(candidate).collect();
-    after.len() == before.len() + 1
-        && after.windows(2).enumerate().any(|(i, pair)| {
-            pair[0] == pair[1]
-                && pair[0].chars().count() >= 3
-                && pair[0].chars().all(char::is_alphabetic)
-                && before.get(i.wrapping_sub(1)) != Some(&pair[0])
-                && before.get(i + 1) != Some(&pair[0])
-                && before[..i] == after[..i]
-                && before[i..] == after[i + 1..]
-        })
+    after.len() == before.len().saturating_add(1)
+        && after
+            .array_windows()
+            .enumerate()
+            .any(|(i, [word, repeat])| {
+                let next = i.saturating_add(1);
+                word == repeat
+                    && word.chars().count() >= 3
+                    && word.chars().all(char::is_alphabetic)
+                    && before.get(i.wrapping_sub(1)) != Some(word)
+                    && before.get(next) != Some(word)
+                    && before
+                        .iter()
+                        .eq(after.iter().take(i).chain(after.iter().skip(next)))
+            })
 }
 
 fn check_fast_phrase(
@@ -592,17 +628,16 @@ fn check_fast_phrase(
     transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
 ) -> Option<AsrResult> {
     // Bound the extra work to short, fast finals. Never delay a stream update.
-    if !(1000 * MS..=6000 * MS).contains(&part.len()) || words(text).count() * 350 * MS < part.len()
+    if !(1000 * MS..=6000 * MS).contains(&part.len())
+        || ms(words(text).count().saturating_mul(350)) < part.len()
     {
         return None;
     }
-    let mut shifted = vec![0.; MARGIN];
-    shifted.extend_from_slice(part);
-    let candidate = transcribe(&shifted[MARGIN - 120 * MS..]).ok()?;
+    let candidate = transcribe(&padded(120 * MS, part)).ok()?;
     if !adds_repeat(text, &candidate.text) {
         return None;
     }
-    let confirmation = transcribe(&shifted).ok()?;
+    let confirmation = transcribe(&padded(MARGIN, part)).ok()?;
     if words(&candidate.text).eq(words(&confirmation.text)) {
         return Some(timing::unpad(candidate, 120 * MS, part.len()));
     }
@@ -610,7 +645,7 @@ fn check_fast_phrase(
     if !words(text).eq(words(&confirmation.text)) {
         return None;
     }
-    let tie_break = transcribe(&shifted[MARGIN - 240 * MS..]).ok()?;
+    let tie_break = transcribe(&padded(240 * MS, part)).ok()?;
     words(&candidate.text)
         .eq(words(&tie_break.text))
         .then(|| timing::unpad(candidate, 120 * MS, part.len()))
@@ -623,7 +658,7 @@ fn decode_part(
     transcribe: &mut impl FnMut(&[f32]) -> DecodeResult,
     stream: &mut impl FnMut(&[f32]) -> DecodeResult,
 ) -> Result<AsrResult, String> {
-    let mut reading = transcribe(part).map_err(failed)?;
+    let mut reading = transcribe(part).map_err(|err| err.to_string())?;
     // A tight cut can yield only blanks. Try one quiet margin on each side,
     // but never send that padding to the transcript clock or the live stream.
     let retry_limit = if split {
@@ -641,7 +676,11 @@ fn decode_part(
             let mut padded = vec![0.; MARGIN];
             padded.extend_from_slice(part);
             padded.extend(std::iter::repeat_n(0., MARGIN));
-            reading = timing::unpad(transcribe(&padded).map_err(failed)?, MARGIN, part.len());
+            reading = timing::unpad(
+                transcribe(&padded).map_err(|err| err.to_string())?,
+                MARGIN,
+                part.len(),
+            );
         }
         if split
             && sparse(regions.voiced, &reading.text)
@@ -651,7 +690,7 @@ fn decode_part(
             reading = candidate;
         }
         if reading.text.trim().is_empty() && regions.voiced >= 500 * MS {
-            reading = stream(part).map_err(failed)?;
+            reading = stream(part).map_err(|err| err.to_string())?;
         }
     } else if let Some(candidate) = check_fast_phrase(part, &reading.text, transcribe) {
         reading = candidate;
@@ -687,12 +726,12 @@ fn decode(
             && let Some(left) = chunks.last_mut()
         {
             let start = span.start.saturating_sub(3000 * MS).max(window.start);
-            let end = (span.start + 3000 * MS).min(window.end);
+            let end = span.start.saturating_add(3000 * MS).min(window.end);
             let audio = pcm.read(start..end)?;
             boundary::repair(
                 audio,
                 start,
-                span.start - start,
+                span.start.saturating_sub(start),
                 left,
                 &mut words,
                 context,
@@ -729,7 +768,7 @@ impl Stream {
             return Err("Invalid speech offset or samples".into());
         }
         let pcm = self.resampler.push(samples);
-        let text = self.inner.feed(&pcm).map_err(failed)?;
+        let text = self.inner.feed(&pcm).map_err(|err| err.to_string())?;
         let changed = text != self.text;
         if changed {
             text.clone_into(&mut self.text);
@@ -763,6 +802,16 @@ fn seconds(samples: usize, rate: u32) -> f64 {
     f64::from(u32::try_from(samples).unwrap_or(u32::MAX)) / f64::from(rate)
 }
 
+/// A sample index as a position in the audio.
+fn real(index: usize) -> f64 {
+    index as f64
+}
+
+/// The last sample index at or before `position`. A negative position gives 0.
+fn whole(position: f64) -> usize {
+    position as usize
+}
+
 /// Windowed-sinc resampler for audio that arrives in pieces. It keeps the input it still needs, so piece
 /// edges give the same output as one whole call.
 pub(crate) struct Resampler {
@@ -791,16 +840,16 @@ impl Resampler {
     }
 
     fn end(&self, input: &[f32]) -> f64 {
-        (self.base + input.len()) as f64
+        real(self.base + input.len())
     }
 
     fn sample(&self, input: &[f32], t: f64) -> f32 {
         let end = self.base + input.len();
-        let lo = ((t - self.width).ceil().max(0.0) as usize).max(self.base);
-        let hi = ((t + self.width).floor() as usize + 1).min(end);
+        let lo = whole((t - self.width).ceil()).max(self.base);
+        let hi = (whole(t + self.width) + 1).min(end);
         (lo..hi)
             .map(|j| {
-                let d = j as f64 - t;
+                let d = real(j) - t;
                 let x = std::f64::consts::PI * self.cutoff * d;
                 let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
                 let w = 0.5 + 0.5 * (std::f64::consts::PI * d / self.width).cos();
@@ -812,7 +861,7 @@ impl Resampler {
     fn samples(&self, input: &[f32], limit: f64) -> Vec<f32> {
         let mut out = Vec::new();
         for index in self.produced.. {
-            let t = index as f64 / self.ratio;
+            let t = real(index) / self.ratio;
             if t >= limit {
                 break;
             }
@@ -824,10 +873,7 @@ impl Resampler {
     fn drain(&mut self, limit: f64) -> Vec<f32> {
         let out = self.samples(&self.buf, limit);
         self.produced += out.len();
-        let keep = ((self.produced as f64 / self.ratio - self.width)
-            .floor()
-            .max(0.0) as usize)
-            .max(self.base);
+        let keep = whole(real(self.produced) / self.ratio - self.width).max(self.base);
         self.buf.drain(..(keep - self.base).min(self.buf.len()));
         self.base = keep;
         out

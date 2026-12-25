@@ -459,11 +459,11 @@ fn canonical_identity(path: &Path) -> Option<Identity> {
             libc::FSOPT_NOFOLLOW_ANY,
         )
     };
-    let len = reply.name.attr_length as usize;
-    let size = reply.size as usize;
+    let len = usize::try_from(reply.name.attr_length).ok()?;
+    let size = usize::try_from(reply.size).ok()?;
     if result != 0
         || reply.returned != [COMMON, 0, 0, 0, 0]
-        || reply.name.attr_dataoffset as usize != size_of::<libc::attrreference_t>()
+        || usize::try_from(reply.name.attr_dataoffset) != Ok(size_of::<libc::attrreference_t>())
         || size > size_of::<Reply>()
         || offset_of!(Reply, bytes).checked_add(len)? > size
         || reply.bytes.get(..len)? != input.as_bytes_with_nul()

@@ -438,7 +438,6 @@ const fn connected(row: &Row, scoped: bool) -> &'static str {
 }
 
 fn inventory_text(rows: &[Row], scoped: bool) -> String {
-    use std::fmt::Write as _;
     if rows.is_empty() && !scoped {
         return "No MCP servers configured. Use `vis-agent mcp add` to add a server.\n".into();
     }
@@ -453,9 +452,10 @@ fn inventory_text(rows: &[Row], scoped: bool) -> String {
         } else {
             format!("{} ({})", row.url, row.transport.label())
         };
-        let _ = write!(out, "{}: {target} - {}", row.name, connected(row, scoped));
+        let line = format!("{}: {target} - {}", row.name, connected(row, scoped));
+        out.push_str(&line);
         if scoped {
-            let _ = write!(out, " ({})", row.source);
+            out.push_str(&format!(" ({})", row.source));
         }
         out.push('\n');
     }

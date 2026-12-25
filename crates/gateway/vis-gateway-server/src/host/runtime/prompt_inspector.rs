@@ -101,29 +101,32 @@ impl BuiltinGuides {
             .collect::<Vec<_>>()
             .join("\n\n");
         if !common.is_empty() {
-            input.extensions.push(prompt::Extension {
-                name: "foundation-core".into(),
-                alias: None,
-                builtin: true,
-                common: Some(common),
-                leader: None,
-                subagent: None,
-            });
+            input
+                .extensions
+                .push(foundation("foundation-core", true, common));
         }
         super::skills::add_listing(input, self.skills.clone());
         if self.mcp {
-            input.extensions.push(prompt::Extension {
-                name: "foundation-mcp".into(),
-                alias: None,
-                builtin: false,
-                common: Some(runtime.guide(
-                    Guide::Mcp,
-                    "Find the MCP server and read the tool contract before calling. Never repeat a possible write.",
-                ).into()),
-                leader: None,
-                subagent: None,
-            });
+            let guide = runtime.guide(
+                Guide::Mcp,
+                "Find the MCP server and read the tool contract before calling. Never repeat a possible write.",
+            );
+            input
+                .extensions
+                .push(foundation("foundation-mcp", false, guide.into()));
         }
+    }
+}
+
+/// A prompt part of the gateway with the same text for each role.
+fn foundation(name: &str, builtin: bool, common: String) -> prompt::Extension {
+    prompt::Extension {
+        name: name.into(),
+        alias: None,
+        builtin,
+        common: Some(common),
+        leader: None,
+        subagent: None,
     }
 }
 
