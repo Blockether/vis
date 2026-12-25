@@ -7,39 +7,13 @@
 // this run may not have been given.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-// `vi.mock` factories run at import time, before module-scope `const`s of this
-// file exist — the shared state has to be hoisted with them.
-const native = vi.hoisted(() => ({ store: new Map<string, string>() }));
+vi.mock('@capacitor/preferences');
 
-vi.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({
-      value: native.store.get(key) ?? null,
-    }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      native.store.set(key, value);
-    },
-    remove: async ({ key }: { key: string }) => {
-      native.store.delete(key);
-    },
-  },
-}));
-
-vi.mock('@capacitor/core', () => ({
-  Capacitor: {
-    getPlatform: () => 'ios',
-    isNativePlatform: () => true,
-    isPluginAvailable: () => true,
-  },
-  // The settings dialog now reaches the device's speech engine, which registers a
-  // Capacitor plugin at import time.
-  registerPlugin: () => ({
-    speak: () => Promise.resolve(),
-    stop: () => Promise.resolve(),
-    getVoices: () => Promise.resolve({ voices: [] }),
-  }),
-}));
+vi.mock('@capacitor/core');
+phone.platform = 'ios';
+phone.plugins = { PushNotifications: {} };
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {} }));
 
 // The OS handed this run no token: the launch sweep asked before this panel was
@@ -126,7 +100,7 @@ const connected = async () => {
 };
 
 beforeEach(() => {
-  native.store.clear();
+  phone.store.clear();
   globalThis.localStorage = makeLocalStorage();
 });
 

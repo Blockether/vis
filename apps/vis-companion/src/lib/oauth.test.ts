@@ -6,9 +6,7 @@ import { reserveAuthTab, watchAuth } from './oauth';
 // A web host: no native receiver, so the browser opens by URL and the gateway's own
 // loopback listener settles the flow through polling. The native receiver is
 // covered by oauth.native.test.ts.
-vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => false, isPluginAvailable: () => false },
-}));
+vi.mock('@capacitor/core');
 const redirect = 'http://127.0.0.1:53692/mcp-callback';
 const flow: SignInFlow = {
   flow_id: 'test-flow',

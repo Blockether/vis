@@ -5,9 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useVisualViewportShell } from './viewport';
 
-vi.mock('@capacitor/core', () => ({
-  Capacitor: { getPlatform: () => 'web', isNativePlatform: () => false },
-}));
+vi.mock('@capacitor/core');
 
 function ViewportProbe() {
   const shell = useRef<HTMLDivElement>(null);

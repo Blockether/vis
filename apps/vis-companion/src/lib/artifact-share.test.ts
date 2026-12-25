@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-const native = vi.hoisted(() => ({ value: true }));
 const writeFile = vi.hoisted(() => vi.fn(async () => undefined));
 const getUri = vi.hoisted(() => vi.fn(async () => ({ uri: 'file:///cache/shared/report.pdf' })));
 const rmdir = vi.hoisted(() => vi.fn(async () => undefined));
 const readdir = vi.hoisted(() => vi.fn(async () => ({ files: [] as { name: string }[] })));
 const share = vi.hoisted(() => vi.fn(async () => ({})));
 
-vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => native.value },
-}));
+vi.mock('@capacitor/core');
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE' },
   Filesystem: { writeFile, getUri, rmdir, readdir },
@@ -21,7 +19,7 @@ import { shareArtifact } from './artifact-share';
 
 describe('artifact sharing', () => {
   beforeEach(() => {
-    native.value = true;
+    phone.platform = 'ios';
     writeFile.mockClear();
     getUri.mockClear();
     rmdir.mockClear();
@@ -86,7 +84,7 @@ describe('artifact sharing', () => {
     ['jobs.csv', 'text/csv', 'a,b', undefined],
     ['brag-long.mp4', 'video/mp4', 'clip', { title: 'brag-long.mp4' }],
   ])('hands the browser share sheet the file %s', async (name, type, content, options) => {
-    native.value = false;
+    phone.platform = 'web';
     const webShare = vi.fn(async (_data: ShareData) => undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
     Object.defineProperty(navigator, 'canShare', {

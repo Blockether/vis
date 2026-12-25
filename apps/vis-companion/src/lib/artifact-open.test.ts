@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-const native = vi.hoisted(() => ({ value: false }));
 const writeFile = vi.hoisted(() => vi.fn(async () => undefined));
 const getUri = vi.hoisted(() => vi.fn(async () => ({ uri: 'file:///cache/report.xlsx' })));
 const rmdir = vi.hoisted(() => vi.fn(async () => undefined));
 const share = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => native.value } }));
+vi.mock('@capacitor/core');
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE' },
   Filesystem: { writeFile, getUri, rmdir },
@@ -30,7 +30,7 @@ const data = new Uint8Array([80, 75, 3, 4, 0, 255]);
 const workbook = () => new Blob([data], { type: XLSX_MEDIA });
 
 beforeEach(() => {
-  native.value = false;
+  phone.platform = 'web';
   vi.clearAllMocks();
   share.mockResolvedValue({});
 });
@@ -88,7 +88,7 @@ describe('spreadsheet file hand-off', () => {
   });
 
   it.each(['iOS', ])('uses the %s app chooser with an XLSX cache file', async () => {
-    native.value = true;
+    phone.platform = 'ios';
     expect(spreadsheetOpenVerb()).toBe('Open in app');
     expect(await openSpreadsheet(workbook(), 'Q3 report.xlsx', XLSX_MEDIA)).toBe('Workbook shared.');
     expect(writeFile).toHaveBeenCalledWith(
@@ -108,7 +108,7 @@ describe('spreadsheet file hand-off', () => {
   });
 
   it('treats a dismissed native app chooser as cancellation', async () => {
-    native.value = true;
+    phone.platform = 'ios';
     share.mockRejectedValueOnce(new Error('Share canceled'));
     expect(await openSpreadsheet(workbook(), 'report.xlsx')).toBe('');
     expect(rmdir).toHaveBeenCalledOnce();
@@ -145,7 +145,7 @@ describe('spreadsheet file hand-off', () => {
   });
 
   it('cleans up a staged native file when the receiver fails', async () => {
-    native.value = true;
+    phone.platform = 'ios';
     share.mockRejectedValueOnce(new Error('App hand-off failed'));
     await expect(openSpreadsheet(workbook(), 'report.xlsx')).rejects.toThrow('App hand-off failed');
     expect(rmdir).toHaveBeenCalledOnce();

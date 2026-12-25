@@ -7,20 +7,9 @@
 // A patch must change a saved machine only, never pair a new one.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-const native = vi.hoisted(() => ({ store: new Map<string, string>() }));
-
-vi.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({ value: native.store.get(key) ?? null }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      native.store.set(key, value);
-    },
-    remove: async ({ key }: { key: string }) => {
-      native.store.delete(key);
-    },
-  },
-}));
+vi.mock('@capacitor/preferences');
 
 import { loadConnections, saveConnections, updateConnection } from './storage';
 
@@ -28,7 +17,7 @@ const LOOPBACK = 'http://127.0.0.1:7890';
 const LAN = 'http://10.0.0.5:7890';
 
 beforeEach(() => {
-  native.store.clear();
+  phone.store.clear();
   localStorage.clear();
 });
 

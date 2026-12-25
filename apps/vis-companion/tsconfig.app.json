@@ -26,5 +26,5 @@
     // (`src/lib/human-input.fixture.json`).
     "resolveJsonModule": true
   },
-  "include": ["src"]
+  "include": ["src", "__mocks__"]
 }

@@ -3,16 +3,7 @@
 // know that it is not the desktop app, so window styling never reaches it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const native = vi.hoisted(() => ({ isNative: false }));
-
-vi.mock('@capacitor/core', () => ({
-  Capacitor: {
-    getPlatform: () => (native.isNative ? 'ios' : 'web'),
-    isNativePlatform: () => native.isNative,
-    isPluginAvailable: () => false,
-  },
-  registerPlugin: () => ({}),
-}));
+vi.mock('@capacitor/core');
 
 type DesktopWindow = Window & { __TAURI__?: { core: { invoke: () => Promise<unknown> } } };
 
@@ -20,7 +11,6 @@ describe('the shell host', () => {
   afterEach(() => {
     delete (window as DesktopWindow).__TAURI__;
     delete document.documentElement.dataset.host;
-    native.isNative = false;
   });
 
   it('marks the Pake window as the desktop app', async () => {

@@ -8,27 +8,19 @@
 // Android needs an Intent and has no URL for it, so nothing is offered there
 // rather than a button that would quietly do nothing.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
 import { canOpenSystemNotificationSettings, openSystemNotificationSettings } from './push';
 
-let platform = 'ios';
-let plugin = true;
-
-vi.mock('@capacitor/core', () => ({
-  Capacitor: {
-    getPlatform: () => platform,
-    isNativePlatform: () => platform !== 'web',
-    isPluginAvailable: () => plugin,
-  },
-}));
+vi.mock('@capacitor/core');
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {} }));
 
 /** Stands in for the webview's own address bar. */
 const location = { href: '' };
 
 beforeEach(() => {
-  platform = 'ios';
-  plugin = true;
+  phone.platform = 'ios';
+  phone.plugins = { PushNotifications: {} };
   location.href = '';
   vi.stubGlobal('window', { location });
 });

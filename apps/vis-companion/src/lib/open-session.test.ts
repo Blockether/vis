@@ -5,20 +5,9 @@
 // across an address change, dies with the machine, and a broken record reads as none.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-const native = vi.hoisted(() => ({ store: new Map<string, string>() }));
-
-vi.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({ value: native.store.get(key) ?? null }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      native.store.set(key, value);
-    },
-    remove: async ({ key }: { key: string }) => {
-      native.store.delete(key);
-    },
-  },
-}));
+vi.mock('@capacitor/preferences');
 
 import {
   loadOpenSession,
@@ -58,7 +47,7 @@ const paired: GatewayConn[] = [
 ];
 
 beforeEach(() => {
-  native.store.clear();
+  phone.store.clear();
   globalThis.localStorage = makeLocalStorage();
 });
 
@@ -88,9 +77,9 @@ describe('the transcript a cold start may reopen', () => {
   });
 
   it('reads a broken record as none', async () => {
-    native.store.set('vis.openSession', '{"url":"x"}');
+    phone.store.set('vis.openSession', '{"url":"x"}');
     expect(await loadOpenSession()).toBeNull();
-    native.store.set('vis.openSession', 'not json');
+    phone.store.set('vis.openSession', 'not json');
     expect(await loadOpenSession()).toBeNull();
   });
 });

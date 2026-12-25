@@ -1,14 +1,7 @@
 // A file added from outside the composer joins the draft of one session.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const saved = vi.hoisted(() => new Map<string, string>());
-vi.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({ value: saved.get(key) ?? null }),
-    set: async ({ key, value }: { key: string; value: string }) => { saved.set(key, value); },
-    remove: async ({ key }: { key: string }) => { saved.delete(key); },
-  },
-}));
+vi.mock('@capacitor/preferences');
 
 import type { PendingAttachment } from './attachments';
 import {

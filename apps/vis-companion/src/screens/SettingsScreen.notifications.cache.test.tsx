@@ -6,35 +6,13 @@
 // later — on a machine this device had been connected to for days.
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-const native = vi.hoisted(() => ({ store: new Map<string, string>() }));
+vi.mock('@capacitor/preferences');
 
-vi.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({
-      value: native.store.get(key) ?? null,
-    }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      native.store.set(key, value);
-    },
-    remove: async ({ key }: { key: string }) => {
-      native.store.delete(key);
-    },
-  },
-}));
-
-vi.mock('@capacitor/core', () => ({
-  Capacitor: {
-    getPlatform: () => 'ios',
-    isNativePlatform: () => true,
-    isPluginAvailable: () => true,
-  },
-  registerPlugin: () => ({
-    speak: () => Promise.resolve(),
-    stop: () => Promise.resolve(),
-    getVoices: () => Promise.resolve({ voices: [] }),
-  }),
-}));
+vi.mock('@capacitor/core');
+phone.platform = 'ios';
+phone.plugins = { PushNotifications: {} };
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {} }));
 
 vi.mock('../lib/push', async (importOriginal) => ({
@@ -114,7 +92,7 @@ const open = (cached: typeof held | null, hasDevices = true) =>
   );
 
 beforeEach(() => {
-  native.store.clear();
+  phone.store.clear();
   globalThis.localStorage = makeLocalStorage();
 });
 

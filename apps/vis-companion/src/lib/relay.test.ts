@@ -13,24 +13,11 @@
 // the machine is actually holding.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
 // `vi.mock` factories run at import time, before module-scope `const`s of this
 // file exist — the shared state has to be hoisted with them.
-const native = vi.hoisted(() => ({ store: new Map<string, string>() }));
-
-vi.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({
-      value: native.store.get(key) ?? null,
-    }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      native.store.set(key, value);
-    },
-    remove: async ({ key }: { key: string }) => {
-      native.store.delete(key);
-    },
-  },
-}));
+vi.mock('@capacitor/preferences');
 
 import {
   PUBLISHER_RELAY_URL,
@@ -115,7 +102,7 @@ const gatewayOf = (push: PushStatus) => {
 };
 
 beforeEach(() => {
-  native.store.clear();
+  phone.store.clear();
   vi.stubGlobal('localStorage', makeLocalStorage());
 });
 
@@ -213,7 +200,7 @@ describe('the grant this device holds', () => {
     await grantFor(RELAY, device(), nearlyDead.mint, now);
     expect(nearlyDead.calls).toHaveLength(2);
 
-    native.store.clear();
+    phone.store.clear();
     const healthy = minter(now + 90 * 24 * 60 * 60 * 1000);
     await grantFor(RELAY, device(), healthy.mint, now);
     await grantFor(RELAY, device(), healthy.mint, now);

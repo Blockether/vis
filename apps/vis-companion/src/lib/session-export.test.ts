@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { phone } from '../test-phone';
 
-const native = vi.hoisted(() => ({ value: false }));
 const writeFile = vi.hoisted(() => vi.fn(async () => undefined));
 const getUri = vi.hoisted(() => vi.fn(async () => ({ uri: 'file:///cache/export' })));
 const rmdir = vi.hoisted(() => vi.fn(async () => undefined));
 const share = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => native.value } }));
+vi.mock('@capacitor/core');
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE' },
   Filesystem: { writeFile, getUri, rmdir },
@@ -39,7 +39,7 @@ const gateway = () =>
   }) as unknown as GatewayClient;
 
 beforeEach(() => {
-  native.value = false;
+  phone.platform = 'web';
   vi.clearAllMocks();
   share.mockResolvedValue({});
 });
@@ -74,7 +74,7 @@ describe('a session export on each host', () => {
   });
 
   it.each(['iOS', 'Android'])('opens the %s share sheet with the Markdown file', async () => {
-    native.value = true;
+    phone.platform = 'ios';
     expect(await exportSession(gateway(), 'md')).toEqual({ text: 'Markdown file shared.' });
     expect(writeFile.mock.calls[0]).toEqual([
       expect.objectContaining({
@@ -88,7 +88,7 @@ describe('a session export on each host', () => {
   });
 
   it('says nothing when the person closes the share sheet', async () => {
-    native.value = true;
+    phone.platform = 'ios';
     share.mockRejectedValue(new Error('Share canceled'));
     expect(await exportSession(gateway(), 'html')).toEqual({ text: '' });
   });
@@ -115,7 +115,7 @@ describe('the ways to keep an export', () => {
   });
 
   it('gives a phone only its share sheet', () => {
-    native.value = true;
+    phone.platform = 'ios';
     expect(exportWays(session, 'vissnap')).toEqual(['Share']);
   });
 
