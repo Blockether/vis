@@ -270,7 +270,8 @@ it('measures the next page from the scrolling project list', async () => {
   const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
   try {
     const more = await view.findByRole('button', { name: 'Show more sessions' });
-    expect(roots.get(more)).toBe(more.closest('.overflow-y-auto'));
+    // An effect observes the button. On a busy machine it runs after the button is found.
+    await waitFor(() => expect(roots.get(more)).toBe(more.closest('.overflow-y-auto')));
   } finally {
     view.unmount();
     view.restore();
