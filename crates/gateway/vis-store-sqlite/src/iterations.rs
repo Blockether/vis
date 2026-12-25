@@ -293,9 +293,9 @@ impl SqliteStore {
         let selected = routing.and_then(|r| r.selected.as_ref());
         let actual = routing.and_then(|r| r.actual.as_ref());
         let status = if input.answer.is_none() && input.error.is_some() {
-            "error"
+            TurnStatus::Error
         } else {
-            "done"
+            TurnStatus::Done
         };
         self.write_scoped(|db| {
             let now=now_ms();
@@ -319,7 +319,7 @@ impl SqliteStore {
                 tool_call_count,tool_failure_count,fold_count)
                 VALUES(?1,?2,?32,?3,?4,?5,?6,?7,
                 ?8,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
-                params![id,state,status,packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
+                params![id,state,status.as_str(),packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
                     routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,publications,health,

@@ -1,4 +1,4 @@
-use vis_contract::council::{CouncilEntry, CouncilOrigin, CouncilSource};
+use vis_contract::council::{CouncilEntry, CouncilOrigin, CouncilReplyState, CouncilSource};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewCouncilEntry {
@@ -49,7 +49,7 @@ pub struct CouncilObligation {
     pub space_id: Option<String>,
     pub created_at: i64,
     pub reply_required: bool,
-    pub state: Option<String>,
+    pub state: Option<CouncilReplyState>,
     pub reply_entry_id: Option<i64>,
     pub has_reply: bool,
 }

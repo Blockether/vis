@@ -21,6 +21,23 @@ pub enum PendingKind {
     Queued,
 }
 
+impl PendingKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Parked => "parked",
+            Self::Queued => "queued",
+        }
+    }
+
+    pub fn from_text(text: &str) -> Option<Self> {
+        match text {
+            "parked" => Some(Self::Parked),
+            "queued" => Some(Self::Queued),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingTurnInput {
     pub turn_id: String,
@@ -82,5 +99,22 @@ pub fn parked_step_filter(sid: &str, state: &str) -> AggregateFilter {
         },
         limit: Some(-1),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PendingKind;
+
+    #[test]
+    fn a_pending_kind_keeps_its_stored_text() {
+        for (kind, text) in [
+            (PendingKind::Parked, "parked"),
+            (PendingKind::Queued, "queued"),
+        ] {
+            assert_eq!(kind.as_str(), text);
+            assert_eq!(PendingKind::from_text(text), Some(kind));
+        }
+        assert_eq!(PendingKind::from_text("held"), None);
     }
 }

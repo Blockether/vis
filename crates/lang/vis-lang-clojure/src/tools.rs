@@ -20,7 +20,7 @@ use vis_lang::project_root;
 use crate::{
     answer::{Checked, Evaluated, Formatted, Linted, Repl, ReplStatus, Tested, read},
     bridge, map,
-    request::{self, Args, Ask, Plan},
+    request::{self, Args, Ask, Plan, Verb},
 };
 
 /// Files that name a Clojure project. A Git root is a fallback for explicit tools.
@@ -152,7 +152,7 @@ fn rebase_paths(paths: &mut [String], workspace: &Path, root: &Path) {
 
 /// One request to the kept JVM of `root`.
 async fn send(cx: &CallContext, root: &Path, ask: Ask, timeout: Duration) -> Result<Value> {
-    bridge::call(cx, root, ask.verb, ask.arg, ask.op, timeout).await
+    bridge::call(cx, root, ask.verb, ask.arg, timeout).await
 }
 
 /// The project a tool works in, and the request it sends there.
@@ -194,9 +194,8 @@ async fn repl_eval(cx: &CallContext, args: &Args) -> Result<Value> {
     let checked = bridge::call(
         cx,
         &root,
-        "repl-check",
+        Verb::ReplCheck,
         json!({"code": given}),
-        "",
         Duration::from_secs(CHECK_TIMEOUT_S),
     )
     .await?;

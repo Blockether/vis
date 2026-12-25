@@ -2,6 +2,7 @@
 use serde_json::{Value as S, json};
 use std::collections::BTreeMap;
 use vis_contract::gateway::{StepRecord, StepStatus};
+use vis_store::TurnStatus;
 
 pub(crate) struct Invalid(pub(crate) &'static str);
 pub(crate) const INVALID: Invalid = Invalid("The session snapshot tree is damaged");
@@ -45,8 +46,8 @@ pub(crate) fn s(text: &str) -> S {
 }
 
 fn settled(row: &mut Fields) {
-    if text(row, "status") == Some("running") {
-        row.insert("status".into(), s("interrupted"));
+    if text(row, "status") == Some(TurnStatus::Running.as_str()) {
+        row.insert("status".into(), s(TurnStatus::Interrupted.as_str()));
     }
 }
 

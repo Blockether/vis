@@ -161,39 +161,74 @@ fn show(row: &Automation) -> String {
     )
 }
 
+/// The `automations` commands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Command {
+    List,
+    Create,
+    On(RowCommand),
+}
+
+/// A command on one automation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RowCommand {
+    Show,
+    Run,
+    Pause,
+    Resume,
+    Delete,
+}
+
+impl Command {
+    fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "list" => Self::List,
+            "create" => Self::Create,
+            "show" => Self::On(RowCommand::Show),
+            "run" => Self::On(RowCommand::Run),
+            "pause" => Self::On(RowCommand::Pause),
+            "resume" => Self::On(RowCommand::Resume),
+            "delete" => Self::On(RowCommand::Delete),
+            _ => return None,
+        })
+    }
+}
+
 pub(super) fn call(endpoint: &Endpoint, command: &str, args: &Arguments) -> io::Result<Output> {
+    let Some(command) = Command::parse(command) else {
+        return Ok(Output::unimplemented());
+    };
     let is_json = args.flag("json");
-    if command == "list" && is_json {
+    if command == Command::List && is_json {
         let answer: Value = endpoint.get(PATH)?;
         return Ok(Output::stdout(format!("{answer}\n")));
     }
     let AutomationList { automations: rows } = endpoint.get(PATH)?;
-    match command {
-        "list" => return Ok(Output::stdout(list(&rows))),
-        "create" => return Ok(Output::stdout(create(endpoint, &rows, args)?)),
-        _ => {}
-    }
+    let command = match command {
+        Command::List => return Ok(Output::stdout(list(&rows))),
+        Command::Create => return Ok(Output::stdout(create(endpoint, &rows, args)?)),
+        Command::On(command) => command,
+    };
     let row = find(&rows, args.value("id").unwrap_or_default())?;
     let name = label(row);
     let path = format!("{PATH}/{}", row.id);
     let out = match command {
-        "show" if is_json => format!("{}\n", json!(row)),
-        "show" => show(row),
-        "run" => {
+        RowCommand::Show if is_json => format!("{}\n", json!(row)),
+        RowCommand::Show => show(row),
+        RowCommand::Run => {
             let run: Run = endpoint.request(Method::POST, &format!("{path}/run"), None)?;
             format!("Started run {} of {name}: {}\n", run.id, run.status.wire())
         }
-        "pause" | "resume" => {
-            let enabled = command == "resume";
+        RowCommand::Pause | RowCommand::Resume => {
+            let enabled = command == RowCommand::Resume;
             let change = Some(json!({"enabled":enabled}));
             endpoint.request::<IgnoredAny>(Method::PATCH, &path, change)?;
             format!("{} {name}\n", if enabled { "Resumed" } else { "Paused" })
         }
-        "delete" => {
+        RowCommand::Delete => {
             endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             format!("Deleted {name}\n")
         }
-        _ => return Ok(Output::unimplemented()),
     };
     Ok(Output::stdout(out))
 }
@@ -211,6 +246,22 @@ mod tests {
             "webhook":null, "secrets":{"webhook":false,"callback":false}, "owner":null, "last_run":null,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn command_words_keep_their_text() {
+        for (word, command) in [
+            ("list", Command::List),
+            ("create", Command::Create),
+            ("show", Command::On(RowCommand::Show)),
+            ("run", Command::On(RowCommand::Run)),
+            ("pause", Command::On(RowCommand::Pause)),
+            ("resume", Command::On(RowCommand::Resume)),
+            ("delete", Command::On(RowCommand::Delete)),
+        ] {
+            assert_eq!(Command::parse(word), Some(command));
+        }
+        assert_eq!(Command::parse("other"), None);
     }
 
     #[test]

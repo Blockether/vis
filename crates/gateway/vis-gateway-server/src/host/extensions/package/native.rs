@@ -323,8 +323,8 @@ fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
         );
     let home = create_dir(&home)?;
     let root = env::current_dir()?.canonical()?;
-    let scope = if project { "project" } else { "global" };
-    let directory = session::directories(&home, &user, Some(&root))
+    let scope = session::PackageLayer::of(project);
+    let directory = session::layers(&home, &user, Some(&root))
         .find(|(layer, _)| *layer == scope)
         .map(|(_, directory)| directory)
         .ok_or_else(|| bad("There is no project extension store here."))?;

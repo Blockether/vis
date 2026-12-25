@@ -31,7 +31,7 @@ pub(in crate::host) mod session;
 use crate::compat::fs::{DirBuilderExt, symlink};
 use crate::{config::NativeConfigFiles, discovery};
 use manifest::{Declaration, Implementation};
-use record::{Declared, Journal, Receipt};
+use record::{Declared, Journal, Receipt, SourceKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub(crate) use session::built_in;
@@ -59,13 +59,35 @@ use vis_policy::{Egress, Policy, Rule};
 #[cfg(windows)]
 use vis_tools::native::{Jail, PackageTool, WorkerLauncher as Launcher};
 
-pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
-    if !matches!(
-        op,
-        "list" | "install" | "remove" | "versions" | "update" | "sync"
-    ) {
-        return Output::unimplemented();
+/// The `extension` commands that manage packages.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PackageCommand {
+    List,
+    Install,
+    Remove,
+    Versions,
+    Update,
+    Sync,
+}
+
+impl PackageCommand {
+    fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "list" => Self::List,
+            "install" => Self::Install,
+            "remove" => Self::Remove,
+            "versions" => Self::Versions,
+            "update" => Self::Update,
+            "sync" => Self::Sync,
+            _ => return None,
+        })
     }
+}
+
+pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
+    let Some(op) = PackageCommand::parse(op) else {
+        return Output::unimplemented();
+    };
     let mut sync_output = None;
     let mut run = || -> io::Result<String> {
         if args.flag("project") && args.flag("global") {
@@ -109,8 +131,8 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .map_or_else(|| config.runtime(), Ok)
             .map_err(|_| bad("Set a valid runtime ID."))?;
         let catalog = home.join("extension-approvals");
-        if matches!(op, "list" | "remove") {
-            let scopes = session::directories(&home, &user, Some(&cwd));
+        if matches!(op, PackageCommand::List | PackageCommand::Remove) {
+            let scopes = session::layers(&home, &user, Some(&cwd));
             return manage(scopes, &catalog, &id, op, args);
         }
         let store = |root: &Path| root.join(".runtimes").join(&id);
@@ -132,18 +154,22 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .to_owned();
         if !args.flag("trust") {
             match op {
-                "sync" if !args.flag("dry-run") => {
+                PackageCommand::Sync if !args.flag("dry-run") => {
                     return Err(bad("Review the declared sources and pass --trust to sync."));
                 }
-                "update" => {
+                PackageCommand::Update => {
                     return Err(bad(
                         "Review the source and pass --trust to change the installation.",
                     ));
                 }
-                _ => (),
+                PackageCommand::List
+                | PackageCommand::Install
+                | PackageCommand::Remove
+                | PackageCommand::Versions
+                | PackageCommand::Sync => (),
             }
         }
-        if op == "sync" {
+        if op == PackageCommand::Sync {
             let runtime = interpreter::bind(runtime, &config.global_raw())?;
             let resources = bundle_resources(&bundle)?;
             sync_output = Some(sync::run(
@@ -178,7 +204,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
         let subdirectory = args.value("subdirectory");
         let mut repository = center::Repository::from_source(source_arg, subdirectory)?;
         let mut change = None;
-        if matches!(op, "versions" | "update") {
+        if matches!(op, PackageCommand::Versions | PackageCommand::Update) {
             let active = center::active(
                 &store,
                 source_arg,
@@ -192,7 +218,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                     .ok_or_else(|| bad("Local sources do not have approved releases."))?;
                 repository =
                     center::Repository::from_source(remote, active.subdirectory.as_deref())?;
-            } else if op != "versions" {
+            } else if op != PackageCommand::Versions {
                 return Err(bad("No active installation matches this extension."));
             }
             let remote = repository
@@ -202,7 +228,7 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                 &rt,
                 remote.releases(&vis_llm::native::NativeHttp::from_env()?),
             )?;
-            if op == "versions" {
+            if op == PackageCommand::Versions {
                 return Ok(center::version_list(&releases, active.as_ref()));
             }
             let active =
@@ -241,7 +267,10 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
             .then(|| save::Save::prepare(&home, &cwd, args.flag("project")))
             .transpose()?;
         if digest.is_some()
-            && (op != "install" || revision.is_some() || version.is_some() || repository.is_some())
+            && (op != PackageCommand::Install
+                || revision.is_some()
+                || version.is_some()
+                || repository.is_some())
         {
             return Err(bad(
                 "Use --sha256 for an archive, without --revision or --version.",
@@ -275,8 +304,8 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
                         release: None,
                     }),
                     save: saved.as_ref(),
-                    action: (op == "update").then_some("Selected"),
-                    explicit_review: op == "install",
+                    action: (op == PackageCommand::Update).then_some("Selected"),
+                    explicit_review: op == PackageCommand::Install,
                     ..InstallOptions::default()
                 },
             )
@@ -324,24 +353,20 @@ pub(crate) fn command(globals: &Globals, op: &str, args: &Arguments) -> Output {
 }
 
 fn manage(
-    mut scopes: impl Iterator<Item = (&'static str, PathBuf)>,
+    mut scopes: impl Iterator<Item = (session::PackageLayer, PathBuf)>,
     catalog: &Path,
     runtime: &str,
-    op: &str,
+    op: PackageCommand,
     args: &Arguments,
 ) -> io::Result<String> {
-    if op == "list" {
+    if op == PackageCommand::List {
         return package_list(scopes, runtime);
     }
     let name = args
         .value("name")
         .filter(|name| name_ok(name))
         .ok_or_else(|| bad("Use the installed extension name."))?;
-    let scope = if args.flag("project") {
-        "project"
-    } else {
-        "global"
-    };
+    let scope = session::PackageLayer::of(args.flag("project"));
     let directory = scopes
         .find_map(|(layer, path)| (layer == scope).then_some(path))
         .ok_or_else(|| bad("No active installation matches this extension."))?;
@@ -349,7 +374,7 @@ fn manage(
 }
 
 fn package_list(
-    scopes: impl Iterator<Item = (&'static str, PathBuf)>,
+    scopes: impl Iterator<Item = (session::PackageLayer, PathBuf)>,
     runtime: &str,
 ) -> io::Result<String> {
     use std::fmt::Write as _;
@@ -371,7 +396,7 @@ fn package_list(
                     .map(|((name, version), base)| (name, version, native::KIND, base)),
             )
             .collect();
-        if scope == "global" {
+        if scope == session::PackageLayer::Global {
             rows.extend(base.iter().flat_map(|base| {
                 built_in::versions()
                     .map(move |(name, version)| (name, version, built_in::KIND, base))
@@ -386,7 +411,7 @@ fn package_list(
             } else {
                 ""
             };
-            writeln!(out, "{scope}  {name}  {version}  {kind}{status}")
+            writeln!(out, "{}  {name}  {version}  {kind}{status}", scope.as_str())
                 .map_err(io::Error::other)?;
         }
     }
@@ -669,7 +694,7 @@ fn remove(store: &Path, catalog: &Path, id: &str, name: &str) -> io::Result<Stri
     unlink_current(&container, catalog, id, &version)?;
     Ok(format!(
         "Removed {name}@{version} ({}). The active link was removed. Its source is unchanged.\n",
-        data.kind()
+        data.kind().name()
     ))
 }
 
@@ -1284,11 +1309,11 @@ impl InstallHost<'_> {
             owner.as_deref(),
         )?;
         let mode = if git.is_some() {
-            "github"
+            SourceKind::Github
         } else if archive.is_some() {
-            "archive"
+            SourceKind::Archive
         } else {
-            "source"
+            SourceKind::Source
         };
         let location = match (&git, archive) {
             (Some(_), _) => None,
@@ -1343,7 +1368,7 @@ impl InstallHost<'_> {
         // A local source can change at the same version, and a new runtime version
         // can need another environment. Both are prepared again.
         if previous.as_deref() == Some(version)
-            && mode != "source"
+            && mode != SourceKind::Source
             && approval::carried(self.catalog, &identity).is_none()
             && let Ok(mut receipt) = approval::verify(self.catalog, &identity, &snapshot)
         {
@@ -1391,7 +1416,7 @@ impl InstallHost<'_> {
             // A local source can change at the same version, also its declaration.
             let frozen = snapshot_data(&container, name, version)?;
             if frozen != payload
-                || mode != "source"
+                || mode != SourceKind::Source
                     && document::<Value>(&snapshot.join("vis-extension.json"), 128 * 1024)?
                         != declaration.json
             {
@@ -1574,7 +1599,7 @@ impl InstallHost<'_> {
                 if existing && tree_digest(&snapshot)? != digest {
                     // Keep the old snapshot under a hidden name and use the new one.
                     let suffix = approval::replaced_snapshot(
-                        mode == "source",
+                        mode == SourceKind::Source,
                         carried.as_ref(),
                         &reviewed_digest,
                     )?;
@@ -1658,7 +1683,7 @@ fn installed_message(
     action: &str,
     name: &str,
     version: &str,
-    mode: &str,
+    mode: SourceKind,
     git: Option<&GitOrigin<'_>>,
     executables: &[Program],
     artifact: Option<PreparedArtifact>,
@@ -1673,6 +1698,7 @@ fn installed_message(
         );
     }
     let name = git.map_or(name, |g| g.repository.slug());
+    let mode = mode.name();
     let _ = writeln!(
         out,
         "{action} {name}@{version} ({mode}). Start Vis or reload to load the extension."
@@ -1711,6 +1737,26 @@ pub(in crate::host) fn install_for_proof(
 }
 
 #[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn command_words_keep_their_text() {
+        for (word, command) in [
+            ("list", PackageCommand::List),
+            ("install", PackageCommand::Install),
+            ("remove", PackageCommand::Remove),
+            ("versions", PackageCommand::Versions),
+            ("update", PackageCommand::Update),
+            ("sync", PackageCommand::Sync),
+        ] {
+            assert_eq!(PackageCommand::parse(word), Some(command));
+        }
+        assert_eq!(PackageCommand::parse("bash"), None);
+    }
+}
+
+#[cfg(test)]
 mod replace_tests {
     use super::*;
 
@@ -1731,8 +1777,11 @@ mod replace_tests {
         .unwrap();
         symlink("1.0.0", native.join("current")).unwrap();
         symlink("2.0.0", runtime.join("current")).unwrap();
-        let listed =
-            package_list([("global", directory.0.clone())].into_iter(), "example").unwrap();
+        let listed = package_list(
+            [(session::PackageLayer::Global, directory.0.clone())].into_iter(),
+            "example",
+        )
+        .unwrap();
         assert!(listed.contains("sample  1.0.0  native"));
         assert!(listed.contains("sample  2.0.0  example"));
         let catalog = directory.0.join("approvals");

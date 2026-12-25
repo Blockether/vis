@@ -16,11 +16,8 @@ fn pending(r: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         turn_id: r.get(0)?,
         session_id: r.get(1)?,
-        kind: if r.get::<_, String>(2)? == "parked" {
-            PendingKind::Parked
-        } else {
-            PendingKind::Queued
-        },
+        // The column is NOT NULL, so a row always has a word.
+        kind: crate::read_word(r, "kind", PendingKind::from_text)?.unwrap_or(PendingKind::Queued),
         position: r.get(3)?,
         blob: r.get(4)?,
         owner: PendingOwner {
@@ -53,7 +50,7 @@ fn put(
 ) -> Result<()> {
     crate::execute_cached(db, "INSERT INTO gateway_pending_turn(turn_id,session_id,kind,position,payload,owner_pid,owner_started_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
         ON CONFLICT(turn_id) DO UPDATE SET session_id=excluded.session_id,kind=excluded.kind,position=excluded.position,payload=excluded.payload,owner_pid=excluded.owner_pid,owner_started_at=excluded.owner_started_at,updated_at=excluded.updated_at",
-        params![turn.turn_id,sid,if kind==PendingKind::Parked{"parked"}else{"queued"},position,payload::pack(&turn.payload)?,owner.owner_pid,owner.owner_started_at,at])?;
+        params![turn.turn_id,sid,kind.as_str(),position,payload::pack(&turn.payload)?,owner.owner_pid,owner.owner_started_at,at])?;
     Ok(())
 }
 fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {

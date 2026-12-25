@@ -10,7 +10,7 @@ struct PeerRequest {
 struct OutputFrame {
     eval: u64,
     seq: u64,
-    stream: String,
+    stream: Stream,
     text: String,
 }
 
@@ -331,11 +331,6 @@ fn output(core: &Core, frame: Value) -> io::Result<()> {
         stream,
         text,
     } = serde_json::from_value(frame).map_err(|_| wire::invalid("invalid output frame"))?;
-    let stream = if stream == "stdout" {
-        Stream::Stdout
-    } else {
-        Stream::Stderr
-    };
     let mut state = core.state();
     let limits = state.limits;
     let waiting = state

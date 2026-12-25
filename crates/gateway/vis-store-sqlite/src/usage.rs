@@ -46,12 +46,12 @@ const MEASURED_CALL: &str = "FROM walk w CROSS JOIN session_turn_iteration i ON 
             CROSS JOIN session_turn_state s ON s.id=i.session_turn_state_id CROSS JOIN session_turn_soul q ON q.id=s.session_turn_soul_id WHERE w.hit IS NOT NULL";
 
 fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
-    let status: Option<String> = r.get(3)?;
+    let status = crate::latest_turn_status(r, 3)?;
     Ok(TurnStats {
         turn_count: r.get(1)?,
         answer_count: r.get(2)?,
-        is_latest_turn_interrupted: status.as_deref() == Some("interrupted"),
-        is_latest_turn_failed: status.as_deref() == Some("error"),
+        is_latest_turn_interrupted: status == Some(TurnStatus::Interrupted),
+        is_latest_turn_failed: status == Some(TurnStatus::Error),
         latest_turn_at: r.get(4)?,
     })
 }

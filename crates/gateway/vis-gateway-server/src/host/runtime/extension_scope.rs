@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::host::extensions::{
-    Installed as Workers, InstalledContext,
+    Installed as Workers, InstalledContext, PackageLayer,
     package::manifest::{App, Declaration, Placement},
 };
 use std::collections::BTreeSet;
@@ -83,14 +83,9 @@ impl Catalog {
     ) -> vis_gateway_core::extensions::Reload {
         let mut report = vis_gateway_core::extensions::Reload::default();
         let project_dir = root.map(|root| root.join(".vis/extensions"));
-        for (scope, path) in super::super::extensions::directories(home, user, root) {
-            let project = scope == "project";
-            let enabled = if project {
-                sources.project
-            } else {
-                sources.global
-            };
-            if !enabled {
+        for (scope, path) in super::super::extensions::layers(home, user, root) {
+            let project = scope == PackageLayer::Project;
+            if !scope.enabled(sources) {
                 continue;
             }
             let names: Vec<_> = self
@@ -584,8 +579,8 @@ impl Installed {
         let Some(resources) = self.resources.as_deref() else {
             return Ok(());
         };
-        for (scope, _) in super::super::extensions::directories(home, user, root) {
-            let project = scope == "project";
+        for (scope, _) in super::super::extensions::layers(home, user, root) {
+            let project = scope == PackageLayer::Project;
             let owner = root.filter(|_| project);
             let realm = ConfigSources {
                 global: !project,

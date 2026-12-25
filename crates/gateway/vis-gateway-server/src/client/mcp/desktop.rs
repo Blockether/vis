@@ -1,6 +1,6 @@
 //! `mcp add-from-claude-desktop`: import the MCP servers of Claude Desktop.
 
-use super::{SERVERS, Words, files::Files, post};
+use super::{Manage, SERVERS, Scope, Words, files::Files, post};
 use crate::argument;
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value, json};
@@ -123,16 +123,16 @@ fn free_name(name: &str, mut taken: impl FnMut(&str) -> io::Result<bool>) -> io:
 /// The canonical names that a session scope itself defines.
 fn remote_names(
     endpoint: &super::Endpoint,
-    scope: &str,
-    gateway_scope: &str,
+    scope: Scope,
     id: &str,
 ) -> io::Result<HashSet<Option<String>>> {
     let path = format!(
-        "{SERVERS}?scope={gateway_scope}&target_id={}",
+        "{SERVERS}?scope={}&target_id={}",
+        scope.gateway_name(),
         super::escaped(id)
     );
     let super::Inventory { servers } = endpoint.get(&path)?;
-    let own = servers.iter().filter(|row| row.source == scope);
+    let own = servers.iter().filter(|row| row.source == scope.name());
     Ok(own
         .map(|row| vis_gateway_core::mcp::canonical_name(&row.name))
         .collect())
@@ -162,7 +162,7 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         resolved.values.insert("db", Some(db.into()));
     }
     parsed.no_more(0)?;
-    let (scope, target) = super::target(&parsed, "add")?;
+    let (scope, target) = super::target(&parsed, Manage::Add)?;
     let Desktop { servers: entries } = read(&desktop_file())?;
     if entries.is_empty() {
         return Ok(Output::stdout(
@@ -173,16 +173,15 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     names.sort();
     let chosen = choose(names)?;
     let files = Files::new(crate::Options::new(globals, &resolved)?.home)?;
-    let in_files = matches!(scope, "local" | "project" | "user");
-    let endpoint = if matches!(scope, "local" | "project") {
+    let in_files = scope != Scope::Session;
+    let endpoint = if matches!(scope, Scope::Local | Scope::Project) {
         None
     } else {
         Some(super::attached(globals, &resolved)?)
     };
-    let gateway_scope = if scope == "user" { "global" } else { scope };
     let canonical = vis_gateway_core::mcp::canonical_name;
     let mut taken = match (&endpoint, target) {
-        (Some(endpoint), Some(id)) => remote_names(endpoint, scope, gateway_scope, id)?,
+        (Some(endpoint), Some(id)) => remote_names(endpoint, scope, id)?,
         _ => HashSet::new(),
     };
     let host = crate::config::NativeConfigFiles::default();
@@ -203,7 +202,7 @@ pub(super) fn run(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         })?;
         match &endpoint {
             None => drop(files.write(scope, &name, Some(&spec))?),
-            Some(endpoint) => save(endpoint, &name, &spec, gateway_scope, target)?,
+            Some(endpoint) => save(endpoint, &name, &spec, scope.gateway_name(), target)?,
         }
         taken.insert(canonical(&name));
         imported = imported.saturating_add(1);

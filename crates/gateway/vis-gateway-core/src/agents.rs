@@ -883,10 +883,11 @@ pub fn progress(event: &Payload) -> Option<Progress> {
 
 /// Put `tail` at the UTF-16 `offset` of `text`. A gap drops the text, because a part of it is lost.
 fn splice(text: &mut String, offset: u64, tail: &str) {
-    let mut units = 0;
+    let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+    let mut units = 0_usize;
     let end = text.char_indices().find_map(|(at, c)| {
         let is_end = units >= offset;
-        units += c.len_utf16() as u64;
+        units = units.saturating_add(c.len_utf16());
         is_end.then_some(at)
     });
     match end {

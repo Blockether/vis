@@ -591,3 +591,9 @@ fn a_reverse_invoke_stream_keeps_control_live_and_returns_a_blob() {
 fn a_cold_worker_start_gets_more_than_ten_seconds() {
     assert!(LAUNCH_LIMIT >= Duration::from_secs(30));
 }
+
+#[test]
+fn an_output_stream_reads_its_wire_text() {
+    let read: Vec<Stream> = serde_json::from_value(json!(["stdout", "stderr"])).unwrap();
+    assert_eq!(read, [Stream::Stdout, Stream::Stderr]);
+}

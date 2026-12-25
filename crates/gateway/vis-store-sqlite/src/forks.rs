@@ -6,6 +6,7 @@ use crate::{
 use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use vis_store::{PriorOutcome, TurnStatus};
 
 /// The DDL owns the copy columns. Override only identity and lifecycle fields.
 fn copy(
@@ -234,8 +235,11 @@ fn copy_turn(
             .unwrap_or_default();
         content.push(serde_json::json!({"id":format!("{id}:forked"),"type":"notice","code":"turn_forked","message":"Forked from this point."}));
         state_changes.extend([
-            ("status", "interrupted".to_owned().into()),
-            ("prior_outcome", "cancelled".to_owned().into()),
+            ("status", TurnStatus::Interrupted.as_str().to_owned().into()),
+            (
+                "prior_outcome",
+                PriorOutcome::Cancelled.as_str().to_owned().into(),
+            ),
             ("content_json", serde_json::to_string(&content)?.into()),
         ]);
     }

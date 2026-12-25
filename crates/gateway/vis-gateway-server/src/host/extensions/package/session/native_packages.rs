@@ -90,7 +90,7 @@ fn snapshot(
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),
-        project: layer == "project",
+        project: layer == PackageLayer::Project,
         source_dir: None,
         loose_review: None,
         state_directory: Some(state_directory::Directory::for_package(

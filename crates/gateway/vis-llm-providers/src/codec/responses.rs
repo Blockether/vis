@@ -40,10 +40,10 @@ fn eligible(p: &Part) -> bool {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum WireItem<'a> {
     Message {
-        role: &'static str,
+        role: Role,
         content: Vec<WirePart>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        phase: Option<&'static str>,
+        phase: Option<Phase>,
     },
     FunctionCall {
         call_id: &'a str,
@@ -56,6 +56,13 @@ enum WireItem<'a> {
         call_id: &'a str,
         output: WireOutput,
     },
+}
+
+/// The mark of an assistant message that only comments on its calls.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Commentary,
 }
 
 #[derive(Serialize)]
@@ -312,9 +319,9 @@ fn request_parts(
                 && (codex || facts.provider == "openai")
                 && model_version >= (5, 3);
             input.push(json!(WireItem::Message {
-                role: role.as_str(),
+                role,
                 content,
-                phase: is_commentary.then_some("commentary"),
+                phase: is_commentary.then_some(Phase::Commentary),
             }));
         }
         input.extend(calls);
@@ -1167,5 +1174,15 @@ impl StreamCodec for Stream {
     }
     fn ended(&self) -> bool {
         self.output.ended()
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::Phase;
+
+    #[test]
+    fn the_wire_phase_stays_the_same() {
+        assert_eq!(serde_json::json!(Phase::Commentary), "commentary");
     }
 }

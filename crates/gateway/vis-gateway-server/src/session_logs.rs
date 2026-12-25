@@ -22,9 +22,29 @@ const LIST_DEFAULT: u64 = 50;
 const TEXT_LIMIT: u64 = 65_536;
 const TEXT_DEFAULT: u64 = 16_384;
 
+/// The source of a log file. A listing shows its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum LogKind {
+    Shell,
+    Runtime,
+    Routing,
+}
+
+impl LogKind {
+    /// The folder of a day that holds these logs, for an execution log.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Runtime => "runtime",
+            Self::Routing => "routing",
+        }
+    }
+}
+
 struct Entry {
     name: String,
-    kind: &'static str,
+    kind: LogKind,
     path: PathBuf,
     bytes: u64,
     modified: u64,
@@ -37,7 +57,7 @@ fn modified(meta: &fs::Metadata) -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-fn entry(root: &Path, name: String, kind: &'static str) -> Option<Entry> {
+fn entry(root: &Path, name: String, kind: LogKind) -> Option<Entry> {
     let path = root.join(&name);
     let meta = fs::symlink_metadata(&path).ok()?;
     meta.is_file().then(|| Entry {
@@ -59,12 +79,13 @@ pub(crate) fn dates(root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn execution_entries(root: &Path, date: &str, kind: &'static str, sid: &str) -> Vec<Entry> {
-    let folder = format!("{date}/{kind}/{sid}");
+fn execution_entries(root: &Path, date: &str, kind: LogKind, sid: &str) -> Vec<Entry> {
+    let source = kind.as_str();
+    let folder = format!("{date}/{source}/{sid}");
     if [
         root.to_owned(),
         root.join(date),
-        root.join(date).join(kind),
+        root.join(date).join(source),
         root.join(&folder),
     ]
     .iter()
@@ -86,8 +107,8 @@ fn retained_entries(root: &Path, sid: &str) -> Vec<Entry> {
     let now = now_ms();
     let mut entries = vec![];
     for date in dates(root) {
-        entries.extend(execution_entries(root, &date, "shell", sid));
-        entries.extend(execution_entries(root, &date, "runtime", sid));
+        entries.extend(execution_entries(root, &date, LogKind::Shell, sid));
+        entries.extend(execution_entries(root, &date, LogKind::Runtime, sid));
     }
     entries.retain(|entry| {
         let time =
@@ -104,11 +125,11 @@ fn retained_entries(root: &Path, sid: &str) -> Vec<Entry> {
 fn entries(root: &Path, sid: &str) -> Vec<Entry> {
     let mut out = vec![];
     for date in dates(root) {
-        out.extend(execution_entries(root, &date, "shell", sid));
+        out.extend(execution_entries(root, &date, LogKind::Shell, sid));
         out.extend(entry(
             root,
             format!("{date}/{ROUTING}/{sid}.jsonl"),
-            "routing",
+            LogKind::Routing,
         ));
     }
     if root.file_name().is_some_and(|name| name == "logs") {
@@ -138,7 +159,7 @@ pub(crate) fn remove(root: &Path, sid: &str) -> usize {
     let mut removed = 0_usize;
     for entry in entries(root, sid) {
         // Runtime outputs can still be referenced by a fork. The age sweep removes them.
-        if entry.kind == "runtime" {
+        if entry.kind == LogKind::Runtime {
             continue;
         }
         if fs::remove_file(&entry.path).is_ok() {
@@ -322,16 +343,17 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
         });
     }
     for entry in entries(root, sid) {
-        if !matches!(entry.kind, "runtime" | "shell") {
-            continue;
-        }
+        let shell = match entry.kind {
+            LogKind::Routing => continue,
+            LogKind::Shell => true,
+            LogKind::Runtime => false,
+        };
         let Some((turn, step, block, rest)) = block_place(&entry.name) else {
             continue;
         };
         if !turns.iter().any(|id| id == turn) {
             continue;
         }
-        let shell = entry.kind == "shell";
         let end = if shell {
             shell_exit(&entry.path)
         } else {
@@ -392,6 +414,17 @@ pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_kind_keeps_its_text() {
+        for kind in [LogKind::Shell, LogKind::Runtime, LogKind::Routing] {
+            assert_eq!(json!(kind), json!(kind.as_str()));
+        }
+        assert_eq!(
+            json!([LogKind::Shell, LogKind::Runtime, LogKind::Routing]),
+            json!(["shell", "runtime", "routing"])
+        );
+    }
 
     fn temp() -> PathBuf {
         use vis_gateway_core::ports::Random;

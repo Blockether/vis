@@ -9,7 +9,7 @@ use vis_extension::Error;
 use vis_lang_clojure::{
     answer::{Repl, read},
     declaration, map,
-    request::{self, Args, Plan},
+    request::{self, Args, Plan, ReplOp, Verb},
 };
 
 /// The words a fault carries to the caller.
@@ -124,15 +124,15 @@ fn the_verb_of_every_tool_is_the_one_the_library_answers() {
         let Ok(ask) = request::ask(tool, &args, &plan) else {
             continue;
         };
-        verbs.push((tool.to_owned(), ask.verb, ask.op));
+        verbs.push((tool.to_owned(), ask.verb));
     }
-    assert!(verbs.contains(&("format".into(), "format", "")));
-    assert!(verbs.contains(&("check".into(), "lint", "")));
-    assert!(verbs.contains(&("run_tests".into(), "test", "")));
-    assert!(verbs.contains(&("repl_start".into(), "repl", "start")));
-    assert!(verbs.contains(&("repl_status".into(), "repl", "status")));
-    assert!(verbs.contains(&("repl_eval".into(), "repl-eval", "")));
-    assert!(verbs.contains(&("repl_refresh".into(), "repl", "refresh")));
+    assert!(verbs.contains(&("format".into(), Verb::Format)));
+    assert!(verbs.contains(&("check".into(), Verb::Lint)));
+    assert!(verbs.contains(&("run_tests".into(), Verb::Test)));
+    assert!(verbs.contains(&("repl_start".into(), Verb::Repl(ReplOp::Start))));
+    assert!(verbs.contains(&("repl_status".into(), Verb::Repl(ReplOp::Status))));
+    assert!(verbs.contains(&("repl_eval".into(), Verb::ReplEval)));
+    assert!(verbs.contains(&("repl_refresh".into(), Verb::Repl(ReplOp::Refresh))));
 }
 
 #[test]

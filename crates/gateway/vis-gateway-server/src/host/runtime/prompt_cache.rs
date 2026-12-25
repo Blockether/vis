@@ -361,8 +361,7 @@ impl Installed {
             user.join(".agents/skills"),
             user.join(".config/opencode"),
         ];
-        let Some((_, global)) = crate::host::extensions::directories(&home, &user, None).next()
-        else {
+        let Some((_, global)) = crate::host::extensions::layers(&home, &user, None).next() else {
             return false;
         };
         if !global.starts_with(&home) {

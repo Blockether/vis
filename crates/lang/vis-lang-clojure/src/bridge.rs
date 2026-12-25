@@ -25,7 +25,9 @@ use vis_extension::{CallContext, Error, Result, services::ShellHandle};
 
 use crate::{
     answer::{Repl, ReplStatus, read},
-    jvm, wire,
+    jvm,
+    request::{ReplOp, Verb},
+    wire,
 };
 
 /// How long a request may take when the caller names no limit.
@@ -49,10 +51,10 @@ enum Lane {
 
 impl Lane {
     /// The lane of a request verb.
-    fn of(verb: &str) -> Self {
+    fn of(verb: Verb) -> Self {
         match verb {
-            "lint" | "repl-check" => Self::Check,
-            _ => Self::Main,
+            Verb::Lint | Verb::ReplCheck => Self::Check,
+            Verb::Ping | Verb::Repl(_) | Verb::ReplEval | Verb::Test | Verb::Format => Self::Main,
         }
     }
 }
@@ -100,9 +102,8 @@ pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Repl> {
         cx,
         process,
         root,
-        "repl",
+        Verb::Repl(ReplOp::Status),
         json!({}),
-        "status",
         DEFAULT_TIMEOUT,
     )
     .await?;
@@ -112,9 +113,10 @@ pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Repl> {
 }
 
 /// What status callers can observe while a command holds the main lane.
-fn in_flight(previous: Option<&Repl>, verb: &str, op: &str, root: &str) -> Option<Repl> {
+fn in_flight(previous: Option<&Repl>, verb: Verb, root: &str) -> Option<Repl> {
     let status = previous.map_or(ReplStatus::Down, |repl| repl.status);
-    if verb == "repl" && op == "start" && !matches!(status, ReplStatus::Up | ReplStatus::Starting) {
+    if verb == Verb::Repl(ReplOp::Start) && !matches!(status, ReplStatus::Up | ReplStatus::Starting)
+    {
         return Some(Repl {
             result: "status".into(),
             status: ReplStatus::Starting,
@@ -122,7 +124,7 @@ fn in_flight(previous: Option<&Repl>, verb: &str, op: &str, root: &str) -> Optio
             ..Repl::default()
         });
     }
-    if (verb == "repl-eval" || (verb == "repl" && op == "refresh")) && status == ReplStatus::Up {
+    if matches!(verb, Verb::ReplEval | Verb::Repl(ReplOp::Refresh)) && status == ReplStatus::Up {
         return Some(Repl {
             result: "status".into(),
             status: ReplStatus::Busy,
@@ -153,9 +155,8 @@ impl Drop for Activity<'_> {
 pub async fn call(
     cx: &CallContext,
     root: &Path,
-    verb: &str,
+    verb: Verb,
     arg: Value,
-    op: &str,
     timeout: Duration,
 ) -> Result<Value> {
     let key = root.to_string_lossy().into_owned();
@@ -164,9 +165,9 @@ pub async fn call(
         Lane::Main => MAIN.with(Arc::clone).lock_owned().await,
         Lane::Check => CHECK.with(Arc::clone).lock_owned().await,
     };
-    let mut activity = if matches!(verb, "repl" | "repl-eval") {
+    let mut activity = if matches!(verb, Verb::Repl(_) | Verb::ReplEval) {
         let previous = REPLS.with_borrow(|repls| repls.get(&key).cloned());
-        if let Some(state) = in_flight(previous.as_ref(), verb, op, &key) {
+        if let Some(state) = in_flight(previous.as_ref(), verb, &key) {
             REPLS.with_borrow_mut(|repls| repls.insert(key.clone(), state));
         }
         Some(Activity {
@@ -188,10 +189,9 @@ pub async fn call(
         None => start(cx, root).await?,
     };
     // One attempt: a failure carries its cause and is never repeated.
-    let answer = request(cx, &mut process, root, verb, arg, op, timeout).await;
+    let answer = request(cx, &mut process, root, verb, arg, timeout).await;
     if let Some(activity) = activity.as_mut()
-        && verb == "repl"
-        && op != "refresh"
+        && matches!(verb, Verb::Repl(op) if op != ReplOp::Refresh)
         && let Ok(answer) = &answer
     {
         activity.previous = Some(read(answer.clone()));
@@ -242,8 +242,24 @@ async fn start(cx: &CallContext, root: &Path) -> Result<Process> {
         session,
         launcher: jvm::launcher(&boot),
     };
-    request(cx, &mut process, root, "ping", json!({}), "", BOOT_TIMEOUT).await?;
+    request(cx, &mut process, root, Verb::Ping, json!({}), BOOT_TIMEOUT).await?;
     Ok(process)
+}
+
+/// One request as a line of JSON.
+fn line(id: &str, session: &str, root: &Path, verb: Verb, arg: Value) -> Result<String> {
+    let mut line = Map::from_iter([
+        ("id".to_owned(), json!(id)),
+        ("verb".to_owned(), json!(verb.as_str())),
+        ("root".to_owned(), json!(root.to_string_lossy())),
+        ("session".to_owned(), json!(session)),
+        ("arg".to_owned(), arg),
+    ]);
+    if let Verb::Repl(op) = verb {
+        line.insert("op".to_owned(), json!(op.as_str()));
+    }
+    let text = serde_json::to_string(&Value::Object(line)).map_err(|_| Error::BadArguments)?;
+    Ok(format!("{text}\n"))
 }
 
 /// Send one request and wait for its answer.
@@ -251,9 +267,8 @@ async fn request(
     cx: &CallContext,
     process: &mut Process,
     root: &Path,
-    verb: &str,
+    verb: Verb,
     arg: Value,
-    op: &str,
     timeout: Duration,
 ) -> Result<Value> {
     let id = wire::request_id(
@@ -262,20 +277,7 @@ async fn request(
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos()),
     );
-    let mut line = Map::from_iter([
-        ("id".to_owned(), json!(id)),
-        ("verb".to_owned(), json!(verb)),
-        ("root".to_owned(), json!(root.to_string_lossy())),
-        ("session".to_owned(), json!(process.session)),
-        ("arg".to_owned(), arg),
-    ]);
-    if !op.is_empty() {
-        line.insert("op".to_owned(), json!(op));
-    }
-    let text = format!(
-        "{}\n",
-        serde_json::to_string(&Value::Object(line)).map_err(|_| Error::BadArguments)?
-    );
+    let text = line(&id, &process.session, root, verb, arg)?;
     let deadline = Instant::now() + timeout;
     let task = take(process)?.attach(cx);
     let sent = task.send(text, false).await;
@@ -297,7 +299,8 @@ async fn request(
             return Err(Error::fault(
                 "clojure-process-ended",
                 format!(
-                    "The Clojure process ended before it answered {verb} ({}).",
+                    "The Clojure process ended before it answered {} ({}).",
+                    verb.as_str(),
                     match exit {
                         Some(code) => format!("exit {code}"),
                         None => "no exit code".to_owned(),
@@ -309,7 +312,11 @@ async fn request(
         if Instant::now() >= deadline {
             return Err(Error::fault(
                 "tool-timeout",
-                format!("{verb} did not answer within {} s.", timeout.as_secs()),
+                format!(
+                    "{} did not answer within {} s.",
+                    verb.as_str(),
+                    timeout.as_secs()
+                ),
                 None,
             ));
         }
@@ -369,23 +376,23 @@ async fn session(cx: &CallContext) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lane, Repl, ReplStatus, in_flight};
+    use super::{Lane, Repl, ReplOp, ReplStatus, Verb, in_flight};
 
     #[test]
     fn a_lint_and_a_test_run_use_different_jvms() {
         // Both tools must overlap in one project: a lane each, so no lock is
         // shared and no call waits for the other.
-        assert_eq!(Lane::of("lint"), Lane::Check);
-        assert_eq!(Lane::of("repl-check"), Lane::Check);
-        assert_eq!(Lane::of("test"), Lane::Main);
-        assert_eq!(Lane::of("repl-eval"), Lane::Main);
+        assert_eq!(Lane::of(Verb::Lint), Lane::Check);
+        assert_eq!(Lane::of(Verb::ReplCheck), Lane::Check);
+        assert_eq!(Lane::of(Verb::Test), Lane::Main);
+        assert_eq!(Lane::of(Verb::ReplEval), Lane::Main);
     }
 
     #[test]
     fn status_reports_start_and_eval_without_waiting_for_the_lane() {
-        let warming = in_flight(None, "repl", "start", "/project").expect("warming");
+        let warming = in_flight(None, Verb::Repl(ReplOp::Start), "/project").expect("warming");
         assert_eq!(warming.status, ReplStatus::Starting);
-        assert!(in_flight(None, "repl-eval", "", "/project").is_none());
+        assert!(in_flight(None, Verb::ReplEval, "/project").is_none());
 
         let live = Repl {
             result: "started".into(),
@@ -393,8 +400,8 @@ mod tests {
             port: 7888,
             ..Repl::default()
         };
-        assert!(in_flight(Some(&live), "repl", "start", "/project").is_none());
-        let busy = in_flight(Some(&live), "repl-eval", "", "/project").expect("busy");
+        assert!(in_flight(Some(&live), Verb::Repl(ReplOp::Start), "/project").is_none());
+        let busy = in_flight(Some(&live), Verb::ReplEval, "/project").expect("busy");
         assert_eq!((busy.status, busy.port), (ReplStatus::Busy, 7888));
         assert_eq!(busy.result, "status");
     }

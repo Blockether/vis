@@ -105,13 +105,10 @@ fn turns_meta_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, Vec
 fn turn_summaries_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, TurnSummary>> {
     let wanted = serde_json::to_string(ids)?;
     let mut found = rows(db, sql::TURN_SUMMARIES, [wanted], |r| {
-        let status: Option<String> = r.get("status")?;
         let summary = TurnSummary {
             turn_count: r.get("turn_count")?,
             answer_count: r.get("answer_count")?,
-            last_status: status
-                .map(|_| crate::turn_status(r, "status"))
-                .transpose()?,
+            last_status: crate::latest_turn_status(r, "status")?,
             newest_turn_at: r.get("newest_turn_at")?,
         };
         Ok((r.get("sid")?, summary))

@@ -64,7 +64,7 @@ use vis_store::StoreVersion;
 pub(crate) mod types {
     pub(crate) use vis_store::*;
 }
-use rusqlite::{Connection, OptionalExtension, Params, Row};
+use rusqlite::{Connection, OptionalExtension, Params, Row, RowIndex};
 use std::fmt;
 use types::*;
 
@@ -156,8 +156,20 @@ from_error!(Wire, vis_codec::wire::Error);
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Read a turn status column.
-fn turn_status(row: &Row<'_>, column: &str) -> rusqlite::Result<TurnStatus> {
-    let status: String = row.get(column)?;
+fn turn_status(row: &Row<'_>, column: impl RowIndex) -> rusqlite::Result<TurnStatus> {
+    parse_turn_status(&row.get::<_, String>(column)?)
+}
+
+/// Read the status column of a turn that a row may not have.
+fn latest_turn_status(
+    row: &Row<'_>,
+    column: impl RowIndex,
+) -> rusqlite::Result<Option<TurnStatus>> {
+    let status: Option<String> = row.get(column)?;
+    status.as_deref().map(parse_turn_status).transpose()
+}
+
+fn parse_turn_status(status: &str) -> rusqlite::Result<TurnStatus> {
     status.parse().map_err(|_| rusqlite::Error::InvalidQuery)
 }
 

@@ -12,7 +12,7 @@ impl Directory {
     pub(super) fn for_package(
         home: &Path,
         runtime: &str,
-        scope: &str,
+        layer: PackageLayer,
         directory: &Path,
         name: &str,
     ) -> io::Result<Self> {
@@ -24,7 +24,7 @@ impl Directory {
             return Err(bad("Invalid extension state directory name."));
         }
         // Use the reference wire bytes, including escaped slashes and Unicode.
-        let scope = vis_codec::wire::canonical_json_str(&json!([scope, text(directory)?]));
+        let scope = vis_codec::wire::canonical_json_str(&json!([layer, text(directory)?]));
         let key = vis_codec::etag::sha256_hex(scope.as_bytes());
         Ok(Self {
             home: home.to_owned(),
@@ -60,7 +60,7 @@ mod tests {
         let dir = Directory::for_package(
             Path::new("state"),
             "example",
-            "project",
+            PackageLayer::Project,
             Path::new("/work/café/.vis/extensions"),
             "sample",
         )

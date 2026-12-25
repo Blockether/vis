@@ -107,11 +107,11 @@ struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    fn role(&self) -> Option<&'static str> {
+    fn role(&self) -> Option<prefix::Kind> {
         match &*self.role {
-            "user" => Some("user"),
-            "assistant" => Some("assistant"),
-            "system" | "developer" => Some("system"),
+            "user" => Some(prefix::Kind::User),
+            "assistant" => Some(prefix::Kind::Assistant),
+            "system" | "developer" => Some(prefix::Kind::System),
             _ => None,
         }
     }
@@ -148,7 +148,9 @@ impl Traffic {
             let turns = body.input.as_ref().or(body.messages.as_ref());
             let turns = turns.and_then(Value::as_array).into_iter().flatten();
             let embedded = turns
-                .filter(|turn| foreign::view::<Turn<'_>>(*turn).role() == Some("system"))
+                .filter(|turn| {
+                    foreign::view::<Turn<'_>>(*turn).role() == Some(prefix::Kind::System)
+                })
                 .map(|turn| Saturating(turn.to_string().len()))
                 .sum::<Saturating<usize>>();
             self.system += embedded;

@@ -62,7 +62,7 @@ fn stopped(closed: Option<&WeakSignal>) -> bool {
 struct Row {
     owner: Owner,
     topic: String,
-    scope: Option<String>,
+    scope: Option<Reach>,
     session: Option<String>,
     queue: VecDeque<Arc<Value>>,
     dropped: usize,
@@ -143,11 +143,11 @@ impl Gateway {
         }
         self.subscriptions.sweep();
         let signal = Arc::new(json!({
-            "topic": topic, "data": data, "scope": "global",
+            "topic": topic, "data": data, "scope": Reach::Global,
             "published_at": self.ports().clock.wall_ms(),
         }));
         for row in self.subscriptions.0.lock().values_mut() {
-            if row.scope.as_deref() != Some("session") && matches(&row.topic, topic) {
+            if row.scope != Some(Reach::Session) && matches(&row.topic, topic) {
                 row.deliver(signal.clone());
             }
         }
@@ -246,15 +246,12 @@ pub(super) async fn stream(
     if !valid_topic(&topic, true) {
         return Err(invalid());
     }
-    let scope = raw_query(request, "scope");
-    if scope
+    let scope = raw_query(request, "scope")
         .as_deref()
-        .is_some_and(|s| !matches!(s, "global" | "session"))
-    {
-        return Err(invalid());
-    }
+        .map(reach)
+        .transpose()?;
     let session = session(g, raw_query(request, "session").as_deref()).await?;
-    if session.is_none() && scope.as_deref() == Some("session") {
+    if session.is_none() && scope == Some(Reach::Session) {
         return Err(invalid());
     }
     lease(g, request)?;
@@ -332,10 +329,11 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
         session: named,
         data,
     } = strict(request.body_json().await?).map_err(|_| invalid())?;
-    let (topic, scope) = (topic.as_str(), scope.as_str());
-    if !valid_topic(topic, false) || !matches!(scope, "session" | "global") {
+    let topic = topic.as_str();
+    if !valid_topic(topic, false) {
         return Err(invalid());
     }
+    let scope = reach(&scope)?;
     if topic.split('.').next() == Some("vis") {
         return Err(public(
             403,
@@ -347,7 +345,7 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
         return Err(invalid());
     }
     let session = session(g, named.value().map(String::as_str)).await?;
-    if session.is_none() && scope == "session" {
+    if session.is_none() && scope == Reach::Session {
         return Err(refused());
     }
     if !g.has_named_lease(request) {
@@ -362,8 +360,8 @@ pub(super) async fn call(g: &Gateway, request: &Request) -> Result<Response, Api
     let mut delivered = 0;
     for row in g.subscriptions.0.lock().values_mut() {
         if row.owner.lease(lease)
-            && row.scope.as_deref().is_none_or(|s| s == scope)
-            && (scope != "session" || row.session == session)
+            && row.scope.is_none_or(|s| s == scope)
+            && (scope != Reach::Session || row.session == session)
             && matches(&row.topic, topic)
         {
             row.deliver(signal.clone());
@@ -495,6 +493,13 @@ async fn publish_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_signal_reach_keeps_its_text() {
+        assert_eq!(
+            json!([Reach::Global, Reach::Session]),
+            json!(["global", "session"])
+        );
+    }
     #[test]
     fn contract_patterns() {
         let fixture: Value = serde_json::from_str(include_str!(

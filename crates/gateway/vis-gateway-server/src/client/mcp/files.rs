@@ -1,7 +1,7 @@
 //! The `local` and `project` scopes of `mcp add`, `add-json` and `remove`, as in `claude mcp`.
 //! `local` is `.vis/config.yml` of the current directory and `project` is its `.mcp.json`.
 
-use super::{Auth, Server, Transport};
+use super::{Auth, Scope, Server, Transport};
 use crate::argument;
 use crate::config::NativeConfigFiles;
 use serde::{Deserialize, Serialize};
@@ -212,15 +212,15 @@ impl Files {
 
     /// Does `scope` itself define `name`? For `project`, only `.mcp.json` counts.
     /// `user` is `~/.vis/config.yml` and the `state.yml` of the gateway.
-    pub(super) fn defines(&self, scope: &str, name: &str) -> io::Result<bool> {
+    pub(super) fn defines(&self, scope: Scope, name: &str) -> io::Result<bool> {
         Ok(match scope {
-            "local" => declares(self.config()?.layer(Tier::Overlay), name),
-            "user" => {
+            Scope::Local => declares(self.config()?.layer(Tier::Overlay), name),
+            Scope::User => {
                 let config = self.config()?;
                 declares(config.layer(Tier::GlobalYaml), name)
                     || declares(config.layer(Tier::State), name)
             }
-            _ => {
+            Scope::Project | Scope::Session => {
                 let servers = self.mcp_json()?.remove("mcpServers");
                 servers.is_some_and(|servers| servers.as_object().is_some_and(|m| has(m, name)))
             }
@@ -235,7 +235,7 @@ impl Files {
     /// Save or, with no `spec`, delete `name` in `scope`. Returns the changed file.
     pub(super) fn write(
         &self,
-        scope: &str,
+        scope: Scope,
         name: &str,
         spec: Option<&Value>,
     ) -> io::Result<PathBuf> {
@@ -246,7 +246,7 @@ impl Files {
                 "Invalid MCP server configuration for {name}."
             )));
         }
-        if scope == "local" {
+        if scope == Scope::Local {
             let config = self.config()?;
             Self::block_on(config.update(Tier::Overlay, |raw| {
                 if !raw.is_object() {

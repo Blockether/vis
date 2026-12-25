@@ -103,33 +103,146 @@ struct Tested {
     tools: Vec<IgnoredAny>,
 }
 
-pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
-    if op == "serve" {
-        return serve::run(globals, args);
-    }
-    if op == "add-from-claude-desktop" {
-        return desktop::run(globals, args);
-    }
-    if matches!(op, "add" | "add-json" | "list" | "get" | "remove" | "test") {
-        return manage(globals, op, args);
-    }
-    let (path, body) = action(op, args)?;
-    let endpoint = attached(globals, args)?;
-    let name = text_arg(args, "name")?;
-    let text = match op {
-        "auth-start" => sign_in_steps(name, &post(&endpoint, &path, body)?),
-        "auth-complete" | "auth-poll" => sign_in_state(&post(&endpoint, &path, body)?),
-        _ => {
-            post::<IgnoredAny>(&endpoint, &path, body)?;
-            receipt(op, name)
-        }
-    };
-    Ok(Output::stdout(text))
+/// The `mcp` subcommands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Command {
+    Serve,
+    AddFromClaudeDesktop,
+    Manage(Manage),
+    Act(Action),
 }
 
-fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
+/// The subcommands that list and change server definitions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Manage {
+    Add,
+    AddJson,
+    List,
+    Get,
+    Remove,
+    Test,
+}
+
+/// The subcommands that act on one defined server.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Action {
+    Enable,
+    Disable,
+    Start,
+    Kill,
+    AuthStart,
+    AuthComplete,
+    AuthPoll,
+    AuthCancel,
+    AuthLogout,
+}
+
+impl Command {
+    fn parse(word: &str) -> io::Result<Self> {
+        Ok(match word {
+            "serve" => Self::Serve,
+            "add-from-claude-desktop" => Self::AddFromClaudeDesktop,
+            "add" => Self::Manage(Manage::Add),
+            "add-json" => Self::Manage(Manage::AddJson),
+            "list" => Self::Manage(Manage::List),
+            "get" => Self::Manage(Manage::Get),
+            "remove" => Self::Manage(Manage::Remove),
+            "test" => Self::Manage(Manage::Test),
+            "enable" => Self::Act(Action::Enable),
+            "disable" => Self::Act(Action::Disable),
+            "start" => Self::Act(Action::Start),
+            "kill" => Self::Act(Action::Kill),
+            "auth-start" => Self::Act(Action::AuthStart),
+            "auth-complete" => Self::Act(Action::AuthComplete),
+            "auth-poll" => Self::Act(Action::AuthPoll),
+            "auth-cancel" => Self::Act(Action::AuthCancel),
+            "auth-logout" => Self::Act(Action::AuthLogout),
+            _ => return Err(argument("Unknown MCP command")),
+        })
+    }
+}
+
+/// The place of a server definition, as `--scope` names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Scope {
+    User,
+    Local,
+    Project,
+    Session,
+}
+
+impl Scope {
+    fn parse(word: &str) -> io::Result<Self> {
+        Ok(match word {
+            "user" => Self::User,
+            "local" => Self::Local,
+            "project" => Self::Project,
+            "session" => Self::Session,
+            _ => {
+                return Err(argument(&format!(
+                    "Invalid scope: {word}. Must be one of: local, user, project, session"
+                )));
+            }
+        })
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Local => "local",
+            Self::Project => "project",
+            Self::Session => "session",
+        }
+    }
+
+    /// The gateway calls the user scope `global`.
+    const fn gateway_name(self) -> &'static str {
+        match self {
+            Self::User => "global",
+            Self::Local | Self::Project | Self::Session => self.name(),
+        }
+    }
+}
+
+impl std::fmt::Display for Scope {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.name())
+    }
+}
+
+pub(super) fn execute(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
+    let action_name = match Command::parse(op)? {
+        Command::Serve => return serve::run(globals, args),
+        Command::AddFromClaudeDesktop => return desktop::run(globals, args),
+        Command::Manage(op) => return manage(globals, op, args),
+        Command::Act(action_name) => action_name,
+    };
+    let (path, body) = action(action_name, args)?;
+    let endpoint = attached(globals, args)?;
+    let name = text_arg(args, "name")?;
+    let receipt = match action_name {
+        Action::AuthStart => {
+            let flow = post(&endpoint, &path, body)?;
+            return Ok(Output::stdout(sign_in_steps(name, &flow)));
+        }
+        Action::AuthComplete | Action::AuthPoll => {
+            let flow = post(&endpoint, &path, body)?;
+            return Ok(Output::stdout(sign_in_state(&flow)));
+        }
+        Action::Enable => format!("Enabled MCP server \"{name}\".\n"),
+        Action::Disable => format!("Disabled MCP server \"{name}\".\n"),
+        Action::Start => format!("Started MCP server \"{name}\".\n"),
+        Action::Kill => format!("Killed MCP server \"{name}\" (held down until started again).\n"),
+        Action::AuthCancel => format!("Cancelled auth flow for \"{name}\".\n"),
+        Action::AuthLogout => format!("Signed out of MCP server \"{name}\" (tokens forgotten).\n"),
+    };
+    post::<IgnoredAny>(&endpoint, &path, body)?;
+    Ok(Output::stdout(receipt))
+}
+
+fn manage(globals: &Globals, op: Manage, args: &Arguments) -> io::Result<Output> {
     let options = match op {
-        "add" => &[
+        Manage::Add => &[
             "scope",
             "target-id",
             "transport",
@@ -140,10 +253,10 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
             "callback-port",
             "db",
         ][..],
-        "add-json" => &["scope", "target-id", "client-secret", "db"],
-        "test" => &["transport", "env", "header", "client-id", "db"],
-        "get" => &["db"],
-        _ => &["scope", "target-id", "db"],
+        Manage::AddJson => &["scope", "target-id", "client-secret", "db"],
+        Manage::Test => &["transport", "env", "header", "client-id", "db"],
+        Manage::Get => &["db"],
+        Manage::List | Manage::Remove => &["scope", "target-id", "db"],
     };
     let parsed = Words::parse(&args.raw, options)?;
     let mut resolved = Arguments::default();
@@ -151,66 +264,68 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
         resolved.values.insert("db", Some(db.into()));
     }
     let (scope, target) = target(&parsed, op)?;
-    let gateway_scope = if scope == "user" { "global" } else { scope };
+    let gateway_scope = scope.gateway_name();
     let query = target.map_or_else(String::new, |id| {
         format!("?scope={gateway_scope}&target_id={}", escaped(id))
     });
     let list_path = format!("{SERVERS}{query}");
-    let name = if op == "list" {
+    let name = if op == Manage::List {
         parsed.no_more(0)?;
         ""
     } else {
         parsed.name()?
     };
-    if matches!(op, "get" | "remove") {
+    if matches!(op, Manage::Get | Manage::Remove) {
         parsed.no_more(1)?;
     }
     let spec = match op {
-        "add" | "test" => Some(parsed.spec()?),
-        "add-json" => Some(json_spec(&parsed)?),
-        _ => None,
+        Manage::Add | Manage::Test => Some(parsed.spec()?),
+        Manage::AddJson => Some(json_spec(&parsed)?),
+        Manage::List | Manage::Get | Manage::Remove => None,
     };
-    if matches!(op, "add" | "add-json" | "remove") {
+    if matches!(op, Manage::Add | Manage::AddJson | Manage::Remove) {
         let explicit = parsed.get("scope").is_some();
         if let Some(output) =
             file_scope(globals, &resolved, op, scope, explicit, name, spec.as_ref())?
         {
             return Ok(output);
         }
-    } else if matches!(scope, "local" | "project") {
+    } else if matches!(scope, Scope::Local | Scope::Project) {
         return Err(argument(
             "List and get show the servers of the gateway. Select --scope user or session.",
         ));
     }
     let endpoint = attached(globals, &resolved)?;
-    if op == "test" {
-        let Tested {
-            is_connected,
-            tools,
-        } = post(
-            &endpoint,
-            &format!("{SERVERS}/actions/test"),
-            json!({"name":name,"server":spec}),
-        )?;
-        return Ok(Output::stdout(format!(
-            "connected={is_connected}  tools={}\n",
-            tools.len()
-        )));
-    }
-    let Inventory { servers: rows } = endpoint.get(&list_path)?;
+    let inventory = || -> io::Result<Vec<Row>> {
+        let Inventory { servers } = endpoint.get(&list_path)?;
+        Ok(servers)
+    };
     let canonical = vis_gateway_core::mcp::canonical_name(name);
-    let found = rows
-        .iter()
-        .find(|row| Some(row.name.as_str()) == canonical.as_deref());
-    let own = found.filter(|row| target.is_none() || row.source == scope);
+    let is_named = |row: &&Row| Some(row.name.as_str()) == canonical.as_deref();
+    let is_own = |row: &&Row| target.is_none() || row.source == scope.name();
     let text = match op {
-        "list" => inventory_text(&rows, target.is_some()),
-        "get" => describe(
-            name,
-            found.ok_or_else(|| argument(&format!("No MCP server found with name: {name}")))?,
-        ),
-        "remove" => {
-            if own.is_none() {
+        Manage::Test => {
+            let Tested {
+                is_connected,
+                tools,
+            } = post(
+                &endpoint,
+                &format!("{SERVERS}/actions/test"),
+                json!({"name":name,"server":spec}),
+            )?;
+            format!("connected={is_connected}  tools={}\n", tools.len())
+        }
+        Manage::List => inventory_text(&inventory()?, target.is_some()),
+        Manage::Get => {
+            let rows = inventory()?;
+            let found = rows.iter().find(is_named);
+            describe(
+                name,
+                found.ok_or_else(|| argument(&format!("No MCP server found with name: {name}")))?,
+            )
+        }
+        Manage::Remove => {
+            if inventory()?.iter().find(is_named).filter(is_own).is_none() {
                 return Err(argument(&if parsed.get("scope").is_some() {
                     format!("No MCP server found with name: \"{name}\" in {scope} config")
                 } else {
@@ -221,8 +336,8 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
             endpoint.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             format!("Removed MCP server {name} from {scope} config\n")
         }
-        _ => {
-            if own.is_some() {
+        Manage::Add | Manage::AddJson => {
+            if inventory()?.iter().find(is_named).filter(is_own).is_some() {
                 return Err(argument(&format!(
                     "MCP server {name} already exists in {scope} config"
                 )));
@@ -237,9 +352,9 @@ fn manage(globals: &Globals, op: &str, args: &Arguments) -> io::Result<Output> {
     Ok(Output::stdout(text))
 }
 
-fn added(op: &str, name: &str, scope: &str, server: &Server) -> String {
+fn added(op: Manage, name: &str, scope: Scope, server: &Server) -> String {
     let transport = server.transport.label();
-    if op == "add-json" {
+    if op == Manage::AddJson {
         format!(
             "Added {} MCP server {name} to {scope} config\n",
             transport.to_lowercase()
@@ -264,21 +379,21 @@ fn added(op: &str, name: &str, scope: &str, server: &Server) -> String {
 }
 
 /// The scope names of `claude mcp`.
-fn scope_label(scope: &str) -> &'static str {
+const fn scope_label(scope: Scope) -> &'static str {
     match scope {
-        "local" => "Local config (private to you in this project)",
-        "project" => "Project config (shared via .mcp.json)",
-        _ => "User config (available in all your projects)",
+        Scope::Local => "Local config (private to you in this project)",
+        Scope::Project => "Project config (shared via .mcp.json)",
+        Scope::User | Scope::Session => "User config (available in all your projects)",
     }
 }
 
 /// The file scope of an unscoped remove. `None` means the gateway removes a user server.
-fn unscoped(files: &files::Files, name: &str) -> io::Result<Option<&'static str>> {
+fn unscoped(files: &files::Files, name: &str) -> io::Result<Option<Scope>> {
     // As in Vis: look in the local, project and user files together.
-    let mut found: Vec<&str> = Vec::new();
-    for scope in ["local", "project", "user"] {
-        let defined =
-            files.defines(scope, name)? || (scope == "project" && files.in_project_yaml(name)?);
+    let mut found = Vec::new();
+    for scope in [Scope::Local, Scope::Project, Scope::User] {
+        let defined = files.defines(scope, name)?
+            || (scope == Scope::Project && files.in_project_yaml(name)?);
         if defined {
             found.push(scope);
         }
@@ -288,15 +403,15 @@ fn unscoped(files: &files::Files, name: &str) -> io::Result<Option<&'static str>
             "No MCP server found with name: \"{name}\""
         ))),
         // The gateway owns the user scope and prints the result.
-        ["user"] => Ok(None),
-        ["project"] if !files.defines("project", name)? => Err(argument(&format!(
+        [Scope::User] => Ok(None),
+        [Scope::Project] if !files.defines(Scope::Project, name)? => Err(argument(&format!(
             "MCP server {name} is declared in vis.yml; edit it there."
         ))),
         [scope] => Ok(Some(*scope)),
         _ => {
             let labels: String = found
                 .iter()
-                .map(|scope| format!("  - {}\n", scope_label(scope)))
+                .map(|&scope| format!("  - {}\n", scope_label(scope)))
                 .collect();
             let commands: Vec<String> = found
                 .iter()
@@ -316,14 +431,13 @@ fn unscoped(files: &files::Files, name: &str) -> io::Result<Option<&'static str>
 fn file_scope(
     globals: &Globals,
     args: &Arguments,
-    op: &str,
-    scope: &str,
+    op: Manage,
+    scope: Scope,
     explicit: bool,
     name: &str,
     spec: Option<&Value>,
 ) -> io::Result<Option<Output>> {
-    let file_scopes = ["local", "project"];
-    if !file_scopes.contains(&scope) && (op != "remove" || explicit) {
+    if !matches!(scope, Scope::Local | Scope::Project) && (op != Manage::Remove || explicit) {
         return Ok(None);
     }
     let files = files::Files::new(crate::Options::new(globals, args)?.home)?;
@@ -333,7 +447,7 @@ fn file_scope(
             file.display()
         )))
     };
-    if op != "remove" {
+    if op != Manage::Remove {
         if files.defines(scope, name)? {
             return Err(argument(&format!(
                 "MCP server {name} already exists in {scope} config"
@@ -345,7 +459,7 @@ fn file_scope(
         return Ok(modified(text, file));
     }
     let scope = if explicit {
-        if scope == "project" && !files.defines(scope, name)? && files.in_project_yaml(name)? {
+        if scope == Scope::Project && !files.defines(scope, name)? && files.in_project_yaml(name)? {
             return Err(argument(&format!(
                 "MCP server {name} is declared in vis.yml; edit it there."
             )));
@@ -369,27 +483,22 @@ fn file_scope(
     ))
 }
 
-fn target<'a>(parsed: &Words<'a>, op: &str) -> io::Result<(&'a str, Option<&'a str>)> {
-    let scope = parsed
-        .get("scope")
-        .unwrap_or(if matches!(op, "add" | "add-json") {
-            "local"
-        } else {
-            "user"
-        });
+fn target<'a>(parsed: &Words<'a>, op: Manage) -> io::Result<(Scope, Option<&'a str>)> {
+    let scope = match parsed.get("scope") {
+        Some(word) => Scope::parse(word)?,
+        None if matches!(op, Manage::Add | Manage::AddJson) => Scope::Local,
+        None => Scope::User,
+    };
     let target = parsed.get("target-id");
     match scope {
-        "session" if target.is_none_or(|id| id.trim().is_empty()) => Err(argument(&format!(
+        Scope::Session if target.is_none_or(|id| id.trim().is_empty()) => Err(argument(&format!(
             "Scope {scope} needs --target-id with the {scope} id."
         ))),
-        "session" => Ok((scope, target)),
-        "user" | "local" | "project" if target.is_some() => {
+        Scope::Session => Ok((scope, target)),
+        Scope::User | Scope::Local | Scope::Project if target.is_some() => {
             Err(argument("--target-id applies only to --scope session."))
         }
-        "user" | "local" | "project" => Ok((scope, None)),
-        _ => Err(argument(&format!(
-            "Invalid scope: {scope}. Must be one of: local, user, project, session"
-        ))),
+        Scope::User | Scope::Local | Scope::Project => Ok((scope, None)),
     }
 }
 
@@ -406,10 +515,10 @@ fn json_spec(parsed: &Words<'_>) -> io::Result<Value> {
     let object = spec.as_object_mut().ok_or_else(invalid)?;
     let transport = object.shift_remove("type");
     let transport = match transport.as_ref().and_then(Value::as_str) {
-        None if object.contains_key("command") => "stdio",
-        Some("stdio") => "stdio",
-        Some("http" | "streamable_http") => "streamable_http",
-        Some("sse") => "sse",
+        None if object.contains_key("command") => Transport::Stdio,
+        Some("stdio") => Transport::Stdio,
+        Some("http" | "streamable_http") => Transport::StreamableHttp,
+        Some("sse") => Transport::Sse,
         _ => return Err(invalid()),
     };
     object.insert("transport".into(), json!(transport));
@@ -510,39 +619,34 @@ struct SignIn<'a> {
     input: Option<&'a str>,
 }
 
-fn action(op: &str, args: &Arguments) -> io::Result<(String, Value)> {
+fn action(op: Action, args: &Arguments) -> io::Result<(String, Value)> {
     let name = escaped(text_arg(args, "name")?);
     let root = format!("{SERVERS}/{name}");
-    if matches!(op, "enable" | "disable") {
-        let body = Enable {
-            enabled: op == "enable",
-            target_id: args.value("target-id"),
-            scope: args.value("scope"),
-        };
-        if body.target_id.is_some() && body.scope.is_none() {
-            return Err(argument("--target-id requires --scope"));
+    let (step, has_flow, has_input) = match op {
+        Action::Enable | Action::Disable => {
+            let body = Enable {
+                enabled: op == Action::Enable,
+                target_id: args.value("target-id"),
+                scope: args.value("scope"),
+            };
+            if body.target_id.is_some() && body.scope.is_none() {
+                return Err(argument("--target-id requires --scope"));
+            }
+            return Ok((format!("{root}/actions/enable"), json!(body)));
         }
-        return Ok((format!("{root}/actions/enable"), json!(body)));
-    }
-    if matches!(op, "start" | "kill") {
-        return Ok((format!("{root}/actions/{op}"), json!({})));
-    }
-    let operation = op
-        .strip_prefix("auth-")
-        .ok_or_else(|| argument("Unknown MCP command"))?;
-    let body = SignIn {
-        flow_id: if matches!(operation, "complete" | "poll" | "cancel") {
-            Some(text_arg(args, "flow-id")?)
-        } else {
-            None
-        },
-        input: if operation == "complete" {
-            Some(text_arg(args, "input")?)
-        } else {
-            None
-        },
+        Action::Start => return Ok((format!("{root}/actions/start"), json!({}))),
+        Action::Kill => return Ok((format!("{root}/actions/kill"), json!({}))),
+        Action::AuthStart => ("start", false, false),
+        Action::AuthComplete => ("complete", true, true),
+        Action::AuthPoll => ("poll", true, false),
+        Action::AuthCancel => ("cancel", true, false),
+        Action::AuthLogout => ("logout", false, false),
     };
-    Ok((format!("{root}/auth/{operation}"), json!(body)))
+    let body = SignIn {
+        flow_id: has_flow.then(|| text_arg(args, "flow-id")).transpose()?,
+        input: has_input.then(|| text_arg(args, "input")).transpose()?,
+    };
+    Ok((format!("{root}/auth/{step}"), json!(body)))
 }
 
 fn post<T: DeserializeOwned>(endpoint: &Endpoint, path: &str, body: Value) -> io::Result<T> {
@@ -576,20 +680,46 @@ fn sign_in_state(flow: &McpAuthFlow) -> String {
     format!("{status}  {error}\n")
 }
 
-fn receipt(op: &str, name: &str) -> String {
-    match op {
-        "enable" => format!("Enabled MCP server \"{name}\".\n"),
-        "disable" => format!("Disabled MCP server \"{name}\".\n"),
-        "start" => format!("Started MCP server \"{name}\".\n"),
-        "kill" => format!("Killed MCP server \"{name}\" (held down until started again).\n"),
-        "auth-cancel" => format!("Cancelled auth flow for \"{name}\".\n"),
-        _ => format!("Signed out of MCP server \"{name}\" (tokens forgotten).\n"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_and_scope_words_keep_their_text() {
+        for (word, command) in [
+            ("serve", Command::Serve),
+            ("add-from-claude-desktop", Command::AddFromClaudeDesktop),
+            ("add", Command::Manage(Manage::Add)),
+            ("add-json", Command::Manage(Manage::AddJson)),
+            ("list", Command::Manage(Manage::List)),
+            ("get", Command::Manage(Manage::Get)),
+            ("remove", Command::Manage(Manage::Remove)),
+            ("test", Command::Manage(Manage::Test)),
+            ("enable", Command::Act(Action::Enable)),
+            ("disable", Command::Act(Action::Disable)),
+            ("start", Command::Act(Action::Start)),
+            ("kill", Command::Act(Action::Kill)),
+            ("auth-start", Command::Act(Action::AuthStart)),
+            ("auth-complete", Command::Act(Action::AuthComplete)),
+            ("auth-poll", Command::Act(Action::AuthPoll)),
+            ("auth-cancel", Command::Act(Action::AuthCancel)),
+            ("auth-logout", Command::Act(Action::AuthLogout)),
+        ] {
+            assert_eq!(Command::parse(word).unwrap(), command);
+        }
+        assert_eq!(
+            Command::parse("auth-other").unwrap_err().to_string(),
+            "Unknown MCP command"
+        );
+        for word in ["user", "local", "project", "session"] {
+            assert_eq!(Scope::parse(word).unwrap().name(), word);
+        }
+        assert_eq!(Scope::User.gateway_name(), "global");
+        assert_eq!(
+            Scope::parse("global").unwrap_err().to_string(),
+            "Invalid scope: global. Must be one of: local, user, project, session"
+        );
+    }
 
     #[test]
     fn auth_and_scoped_toggles_keep_the_gateway_request_shape() {
@@ -605,14 +735,14 @@ mod tests {
             ..Arguments::default()
         };
         assert_eq!(
-            action("disable", &args).unwrap(),
+            action(Action::Disable, &args).unwrap(),
             (
                 "/v1/mcp/servers/a%2Fb/actions/enable".into(),
                 json!({"enabled":false,"scope":"session","target_id":"s1"}),
             )
         );
         assert_eq!(
-            action("auth-complete", &args).unwrap(),
+            action(Action::AuthComplete, &args).unwrap(),
             (
                 "/v1/mcp/servers/a%2Fb/auth/complete".into(),
                 json!({"flow_id":"flow","input":"local-code"}),

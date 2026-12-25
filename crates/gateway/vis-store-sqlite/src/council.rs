@@ -102,7 +102,7 @@ impl SqliteStore {
         self.read(|db|{
             let mut out=BTreeMap::new();for ids in unique_ids(ids).chunks(500){
                 let sql=format!("SELECT e.id,coalesce(e.thread_id,e.id),e.space_id,e.created_at,e.reply_required,p.state,p.reply_entry_id,EXISTS(SELECT 1 FROM council_ping r WHERE r.entry_id=e.id AND r.reply_entry_id IS NOT NULL) FROM council_entry e LEFT JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=? WHERE e.id IN ({})",marks(ids.len()));
-                for r in rows(db,&sql,id_args(sid,ids),|r|Ok(CouncilObligation{entry_id:r.get(0)?,thread_id:r.get(1)?,space_id:r.get(2)?,created_at:r.get(3)?,reply_required:r.get(4)?,state:r.get(5)?,reply_entry_id:r.get(6)?,has_reply:r.get(7)?}))?{out.insert(r.entry_id,r);}
+                for r in rows(db,&sql,id_args(sid,ids),|r|Ok(CouncilObligation{entry_id:r.get(0)?,thread_id:r.get(1)?,space_id:r.get(2)?,created_at:r.get(3)?,reply_required:r.get(4)?,state:read_word(r,"state",CouncilReplyState::from_wire)?,reply_entry_id:r.get(6)?,has_reply:r.get(7)?}))?{out.insert(r.entry_id,r);}
             }Ok(out)
         })
     }

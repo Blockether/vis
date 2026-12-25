@@ -73,6 +73,26 @@ fn query(request: &Request) -> Result<Map<String, Value>, ApiError> {
     Ok(opts)
 }
 
+/// The Council read that the path names. A path of one entry has its own branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CouncilRead {
+    Binding,
+    Entries,
+    Members,
+    Threads,
+}
+
+impl CouncilRead {
+    fn read(path: &str) -> Self {
+        match path.rsplit('/').next() {
+            Some("entries") => Self::Entries,
+            Some("members") => Self::Members,
+            Some("threads") => Self::Threads,
+            _ => Self::Binding,
+        }
+    }
+}
+
 fn council_get<'a>(
     gw: &'a Gateway,
     request: &'a Request,
@@ -82,7 +102,7 @@ fn council_get<'a>(
         let entry = params.get("entry-id");
         let sid = path_id(params, "sid");
         let mut opts = query(request)?;
-        let kind = request.path.rsplit('/').next().unwrap_or_default();
+        let kind = CouncilRead::read(&request.path);
         if let Some(entry) = entry {
             opts.insert(
                 "entry_id".into(),
@@ -95,12 +115,12 @@ fn council_get<'a>(
             return answer(200, council::get(gw, &gid, id).await?);
         }
         match kind {
-            "entries" | "threads" => {
+            CouncilRead::Entries | CouncilRead::Threads => {
                 council::fields(&opts, &["after", "space_id", "limit", "thread_id"])?;
                 let thread = council::bound(&opts, "thread_id", 1, u64::MAX)?;
                 let after = council::bound(&opts, "after", 0, u64::MAX)?.unwrap_or_default();
                 let limit = council::bound(&opts, "limit", 1, 50)?.unwrap_or(50);
-                let roots = kind == "threads";
+                let roots = kind == CouncilRead::Threads;
                 if roots && thread.is_some() {
                     return Err(council::invalid("threads does not accept thread_id"));
                 }
@@ -113,10 +133,10 @@ fn council_get<'a>(
                     answer(200, page)
                 }
             }
-            _ => {
+            CouncilRead::Binding | CouncilRead::Members => {
                 council::fields(&opts, &["space_id"])?;
                 let asked = opts.get("space_id").and_then(Value::as_str);
-                if kind == "members" {
+                if kind == CouncilRead::Members {
                     let gid = council::space(gw, &sid, asked, None).await?;
                     answer(200, council::member_rows(gw, &gid).await?)
                 } else {
@@ -209,4 +229,21 @@ fn subagents<'a>(
             &agents::operation(gw, &sid, command, args).await?,
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_council_path_names_its_read() {
+        for (path, read) in [
+            ("/v1/sessions/s/council", CouncilRead::Binding),
+            ("/v1/sessions/s/council/entries", CouncilRead::Entries),
+            ("/v1/sessions/s/council/members", CouncilRead::Members),
+            ("/v1/sessions/s/council/threads", CouncilRead::Threads),
+        ] {
+            assert_eq!(CouncilRead::read(path), read, "{path}");
+        }
+    }
 }

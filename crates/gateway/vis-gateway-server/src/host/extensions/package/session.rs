@@ -419,11 +419,42 @@ fn check_installed_bind(decl: &Manifest, bound: &Bound) -> io::Result<Vec<grants
     grants::check_bound(decl, requests, true)
 }
 
-pub(in crate::host) fn directories(
+/// The extension folder that a package comes from. Its text goes into the key of a
+/// state directory and into a reload report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(in crate::host) enum PackageLayer {
+    Global,
+    Project,
+}
+
+impl PackageLayer {
+    /// The layer that `--project` selects.
+    pub(super) fn of(project: bool) -> Self {
+        if project { Self::Project } else { Self::Global }
+    }
+
+    pub(in crate::host) fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Project => "project",
+        }
+    }
+
+    /// True when the session reads the configuration of this layer.
+    pub(in crate::host) fn enabled(self, sources: ConfigSources) -> bool {
+        match self {
+            Self::Global => sources.global,
+            Self::Project => sources.project,
+        }
+    }
+}
+
+pub(in crate::host) fn layers(
     home: &Path,
     user: &Path,
     session_root: Option<&Path>,
-) -> impl Iterator<Item = (&'static str, PathBuf)> {
+) -> impl Iterator<Item = (PackageLayer, PathBuf)> {
     let global = env::var_os("VIS_EXTENSIONS_DIR")
         .filter(|p| !p.is_empty())
         .map_or_else(
@@ -436,9 +467,12 @@ pub(in crate::host) fn directories(
         .filter(|root| real(&root.join(".vis")) != real(home))
         .map(|root| root.join(".vis/extensions"))
         .filter(|p| real(p) != real(&global));
-    [("global", Some(global)), ("project", project)]
-        .into_iter()
-        .filter_map(|(scope, path)| Some((scope, path?)))
+    [
+        (PackageLayer::Global, Some(global)),
+        (PackageLayer::Project, project),
+    ]
+    .into_iter()
+    .filter_map(|(layer, path)| Some((layer, path?)))
 }
 
 fn pick(
@@ -451,13 +485,7 @@ fn pick(
 ) -> io::Result<Review> {
     let canonical_root = session_root.map(Path::canonical).transpose()?;
     let session_root = canonical_root.as_deref();
-    let scopes = directories(home, user, session_root).filter(|(layer, _)| {
-        if *layer == "global" {
-            scope.global
-        } else {
-            scope.project
-        }
-    });
+    let scopes = layers(home, user, session_root).filter(|(layer, _)| layer.enabled(scope));
     let mut review = Review::default();
     let mut digest = None;
     for (layer, directory) in scopes {
@@ -472,7 +500,7 @@ fn pick(
             select_runtime(&source, runtime, &mut digest, &mut review, settings);
         }
         if include_native {
-            if layer == "global" {
+            if layer == PackageLayer::Global {
                 built_in::select(&source, &mut review);
             }
             native_packages::select(&source, &mut review);
@@ -486,7 +514,7 @@ struct PackageScope<'a> {
     home: &'a Path,
     user: &'a Path,
     session_root: Option<&'a Path>,
-    layer: &'a str,
+    layer: PackageLayer,
     directory: &'a Path,
 }
 
@@ -602,7 +630,7 @@ fn select_runtime(
                 prepared,
                 policy,
                 session_root: session_root.map(Path::to_owned),
-                project: layer == "project",
+                project: layer == PackageLayer::Project,
                 source_dir: None,
                 loose_review: None,
                 state_directory: Some(state_directory::Directory::for_package(
@@ -636,7 +664,7 @@ fn select_runtime(
                     issues.push(SettingIssue {
                         name,
                         path: root.join("vis-extension.json"),
-                        project: layer == "project",
+                        project: layer == PackageLayer::Project,
                         stale,
                     });
                 }
@@ -2979,13 +3007,24 @@ mod tests {
         std::fs::create_dir_all(home.join("extensions")).unwrap();
         std::fs::create_dir_all(&session_root).unwrap();
         std::os::unix::fs::symlink(&home, session_root.join(".vis")).unwrap();
-        let scopes: Vec<_> = directories(&home, &root, Some(&session_root))
-            .map(|(scope, _)| scope)
+        let scopes: Vec<_> = layers(&home, &root, Some(&session_root))
+            .map(|(layer, _)| layer)
             .collect();
         std::fs::remove_dir_all(&root).unwrap();
         if env::var_os("VIS_EXTENSIONS_DIR").is_none() {
-            assert_eq!(scopes, ["global"]);
+            assert_eq!(scopes, [PackageLayer::Global]);
         }
+    }
+
+    #[test]
+    fn a_package_layer_keeps_its_text() {
+        for layer in [PackageLayer::Global, PackageLayer::Project] {
+            assert_eq!(json!(layer), json!(layer.as_str()));
+        }
+        assert_eq!(
+            json!([PackageLayer::Global, PackageLayer::Project]),
+            json!(["global", "project"])
+        );
     }
 
     // A grant whose parent is missing must not stop jailed extension commands.

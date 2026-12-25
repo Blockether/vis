@@ -31,7 +31,7 @@ pub(crate) mod store_cleanup;
 
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
-use crate::{policy_settings, server::NativeRandom};
+use crate::{host::extensions::PackageLayer, policy_settings, server::NativeRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -249,7 +249,7 @@ impl Installed {
         revoke: bool,
     ) -> vis_gateway_core::services::ApiFuture<'a, vis_gateway_core::extensions::Reload> {
         Box::pin(async move {
-            use super::extensions::directories;
+            use super::extensions::layers;
             let _load = self.extension_reload.lock().await;
             crate::host::prompt_watch::bump();
             let failed = || {
@@ -285,21 +285,21 @@ impl Installed {
             }
             let (home, user) = host_roots(&self.home).map_err(|_| failed())?;
             let mut report = vis_gateway_core::extensions::Reload::default();
-            for (scope, path) in directories(&home, &user, root.as_deref()) {
+            for (scope, path) in layers(&home, &user, root.as_deref()) {
                 let mut catalog = BTreeMap::new();
                 let mut complete = self.resources.is_some() && !self.packages.is_empty();
                 let mut loaded = Vec::new();
                 let mut failed_count = 0;
                 for package in &self.packages {
                     if self.resources.is_some() {
-                        let scope_root = root.clone().filter(|_| scope == "project");
+                        let scope_root = root.clone().filter(|_| scope == PackageLayer::Project);
                         let bound = self
                             .extension_scope(
                                 "",
                                 scope_root,
                                 ConfigSources {
-                                    global: scope == "global",
-                                    project: scope == "project",
+                                    global: scope == PackageLayer::Global,
+                                    project: scope == PackageLayer::Project,
                                 },
                                 package.clone(),
                             )
@@ -318,7 +318,7 @@ impl Installed {
                         }
                     }
                 }
-                let owner_root = root.as_deref().filter(|_| scope == "project");
+                let owner_root = root.as_deref().filter(|_| scope == PackageLayer::Project);
                 self.sync_automations(owner_root, catalog, complete).await?;
                 report.loaded += loaded.len() as u64;
                 report.failed += failed_count as u64;
@@ -370,8 +370,8 @@ impl Installed {
         let root = input.root.as_ref().map(PathBuf::from);
         crate::host::spawn_blocking(move || {
             let (home, user) = host_roots(&state).ok()?;
-            super::extensions::directories(&home, &user, root.as_deref())
-                .filter(|(scope, _)| discovery_enabled(scope, sources))
+            super::extensions::layers(&home, &user, root.as_deref())
+                .filter(|(layer, _)| layer.enabled(sources))
                 .all(|(_, dir)| match fs::read_dir(dir) {
                     Ok(mut entries) => entries.next().is_none(),
                     Err(error) => error.kind() == io::ErrorKind::NotFound,
@@ -744,14 +744,6 @@ impl Installed {
                 folds: Arc::clone(&lazy.folds),
             },
         )))
-    }
-}
-
-fn discovery_enabled(scope: &str, sources: ConfigSources) -> bool {
-    if scope == "global" {
-        sources.global
-    } else {
-        sources.project
     }
 }
 

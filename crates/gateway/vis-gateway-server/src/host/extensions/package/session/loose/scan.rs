@@ -201,10 +201,10 @@ pub(super) fn scan(
     let mut failed = Vec::new();
     let catalog = home.join("extension-approvals");
     let mut moved = BTreeSet::new();
-    for (layer, directory) in directories(home, user, root_dir) {
+    for (layer, directory) in layers(home, user, root_dir) {
         moved.append(&mut legacy::moved_roots(&catalog, &directory));
-        let project = layer == "project";
-        if !(if project { realm.project } else { realm.global }) {
+        let project = layer == PackageLayer::Project;
+        if !layer.enabled(realm) {
             continue;
         }
         readable(&directory)?;

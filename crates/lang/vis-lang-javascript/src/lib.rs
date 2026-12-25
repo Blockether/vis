@@ -111,10 +111,11 @@ impl Tool for Method {
                     .map(vis_lang::present);
             }
             let root = base.join(cwd).real()?;
-            if self.0 == "repl_eval" && args.code.is_some() {
+            let op = repl::Op::of(self.0).ok_or(Error::BadArguments)?;
+            if op == repl::Op::Eval && args.code.is_some() {
                 repl::warm(cx, &root).await;
             }
-            repl::call(cx, self.0, &root, &args)
+            repl::call(cx, op, &root, &args)
                 .await
                 .map(vis_lang::present)
         })

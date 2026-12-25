@@ -10,8 +10,48 @@ use vis_store as db;
 const SNAPSHOT_LIMIT: usize = 1024 * 1024 * 1024;
 const LONG: Duration = Duration::from_secs(600);
 
+/// The `sessions` and `projects` commands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Command {
+    Import,
+    ListSessions,
+    Search,
+    Session(SessionCommand),
+    ListProjects,
+    DeleteProject,
+}
+
+/// A `sessions` command on one session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SessionCommand {
+    Show,
+    Delete,
+    Fork,
+    Export,
+}
+
+impl Command {
+    fn parse(path: &[&str]) -> Option<Self> {
+        Some(match path {
+            ["sessions", "import"] => Self::Import,
+            ["sessions", "list"] => Self::ListSessions,
+            ["sessions", "search"] => Self::Search,
+            ["sessions", "show"] => Self::Session(SessionCommand::Show),
+            ["sessions", "delete"] => Self::Session(SessionCommand::Delete),
+            ["sessions", "fork"] => Self::Session(SessionCommand::Fork),
+            ["sessions", "export"] => Self::Session(SessionCommand::Export),
+            ["projects", "list"] => Self::ListProjects,
+            ["projects", "delete"] => Self::DeleteProject,
+            _ => return None,
+        })
+    }
+}
+
 pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io::Result<Output> {
-    if path == ["sessions", "import"] {
+    let Some(command) = Command::parse(path) else {
+        return Ok(Output::unimplemented());
+    };
+    if command == Command::Import {
         return import(globals, args);
     }
     let opt = Options::new(globals, args)?;
@@ -22,14 +62,13 @@ pub(super) fn execute(globals: &Globals, path: &[&str], args: &Arguments) -> io:
     };
     let store = backend.open().map_err(io::Error::other)?;
 
-    if let ["projects", op] = path {
-        return projects(globals, args, &*store, op);
-    }
-    match path {
-        ["sessions", "list"] => list(&*store, args.value("channel")),
-        ["sessions", "search"] => search(&*store, args),
-        ["sessions", op] => session(globals, args, &*store, op),
-        _ => Ok(Output::unimplemented()),
+    match command {
+        Command::Import => import(globals, args),
+        Command::ListSessions => list(&*store, args.value("channel")),
+        Command::Search => search(&*store, args),
+        Command::Session(command) => session(globals, args, &*store, command),
+        Command::ListProjects => projects(&*store),
+        Command::DeleteProject => delete_project(globals, args, &*store),
     }
 }
 
@@ -81,11 +120,11 @@ fn session(
     globals: &Globals,
     args: &Arguments,
     store: &dyn db::Store,
-    op: &str,
+    command: SessionCommand,
 ) -> io::Result<Output> {
     let input = args.value("session-id").unwrap_or_default().trim();
     let Some(s) = resolve(store, input).map_err(io::Error::other)? else {
-        let cmd = if op == "fork" {
+        let cmd = if command == SessionCommand::Fork {
             "sessions"
         } else {
             "sessions list"
@@ -98,16 +137,16 @@ fn session(
         ));
     };
     let id = &s.id;
-    match op {
-        "show" => show(store, &s)
+    match command {
+        SessionCommand::Show => show(store, &s)
             .map(Output::stdout)
             .map_err(io::Error::other),
-        "delete" => {
+        SessionCommand::Delete => {
             let path = format!("/v1/sessions/{id}");
             attached(globals, args)?.request::<IgnoredAny>(Method::DELETE, &path, None)?;
             Ok(Output::stdout(format!("Deleted session {id}\n")))
         }
-        "fork" => {
+        SessionCommand::Fork => {
             let root = env::current_dir()?
                 .canonicalize()?
                 .to_string_lossy()
@@ -136,8 +175,7 @@ fn session(
                 "\n  Forked session {id}\n{title}  New state-id: {state}\n\n  Show: vis-agent sessions show {id}\n\n"
             )))
         }
-        "export" => export(globals, args, id),
-        _ => Ok(Output::unimplemented()),
+        SessionCommand::Export => export(globals, args, id),
     }
 }
 
@@ -336,54 +374,59 @@ fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
     Ok(Output::stdout(output))
 }
 
-fn projects(
+fn project_rows(store: &dyn db::Store) -> io::Result<Vec<db::Project>> {
+    store
+        .project_list(None, db::ArchiveFilter::Include)
+        .map_err(io::Error::other)
+}
+
+fn projects(store: &dyn db::Store) -> io::Result<Output> {
+    let rows = project_rows(store)?;
+    if rows.is_empty() {
+        return Ok(Output::stdout("No projects found.\n"));
+    }
+    let mut output = String::from("\n  Projects\n\n");
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|p| {
+            vec![
+                p.id,
+                p.name,
+                p.root.unwrap_or_else(|| "-".into()),
+                p.session_count.to_string(),
+                if p.archived_at.is_some() {
+                    "archived".into()
+                } else {
+                    "active".into()
+                },
+            ]
+        })
+        .collect();
+    table::render(
+        &mut output,
+        &[
+            Column::left("ID", 36),
+            Column::left("Name", 24).grow(),
+            Column::left("Root", 28).grow(),
+            Column::right("Sessions", 8),
+            Column::left("State", 8),
+        ],
+        &rows,
+    );
+    let _ = writeln!(
+        output,
+        "\n  {} project(s)\n\n  Delete the project only:      vis-agent projects delete <ID>\n  Delete it and its sessions:   vis-agent projects delete <ID> --with-sessions",
+        rows.len()
+    );
+    Ok(Output::stdout(output))
+}
+
+fn delete_project(
     globals: &Globals,
     args: &Arguments,
     store: &dyn db::Store,
-    op: &str,
 ) -> io::Result<Output> {
-    let rows = store
-        .project_list(None, db::ArchiveFilter::Include)
-        .map_err(io::Error::other)?;
-    if op == "list" {
-        if rows.is_empty() {
-            return Ok(Output::stdout("No projects found.\n"));
-        }
-        let mut output = String::from("\n  Projects\n\n");
-        let rows: Vec<_> = rows
-            .into_iter()
-            .map(|p| {
-                vec![
-                    p.id,
-                    p.name,
-                    p.root.unwrap_or_else(|| "-".into()),
-                    p.session_count.to_string(),
-                    if p.archived_at.is_some() {
-                        "archived".into()
-                    } else {
-                        "active".into()
-                    },
-                ]
-            })
-            .collect();
-        table::render(
-            &mut output,
-            &[
-                Column::left("ID", 36),
-                Column::left("Name", 24).grow(),
-                Column::left("Root", 28).grow(),
-                Column::right("Sessions", 8),
-                Column::left("State", 8),
-            ],
-            &rows,
-        );
-        let _ = writeln!(
-            output,
-            "\n  {} project(s)\n\n  Delete the project only:      vis-agent projects delete <ID>\n  Delete it and its sessions:   vis-agent projects delete <ID> --with-sessions",
-            rows.len()
-        );
-        return Ok(Output::stdout(output));
-    }
+    let rows = project_rows(store)?;
     let input = args.value("project-id").unwrap_or_default();
     let needle = input.trim().to_ascii_lowercase();
     let found: Vec<_> = rows
@@ -622,4 +665,33 @@ fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_words_keep_their_text() {
+        for (path, command) in [
+            (["sessions", "import"], Command::Import),
+            (["sessions", "list"], Command::ListSessions),
+            (["sessions", "search"], Command::Search),
+            (["sessions", "show"], Command::Session(SessionCommand::Show)),
+            (
+                ["sessions", "delete"],
+                Command::Session(SessionCommand::Delete),
+            ),
+            (["sessions", "fork"], Command::Session(SessionCommand::Fork)),
+            (
+                ["sessions", "export"],
+                Command::Session(SessionCommand::Export),
+            ),
+            (["projects", "list"], Command::ListProjects),
+            (["projects", "delete"], Command::DeleteProject),
+        ] {
+            assert_eq!(Command::parse(&path), Some(command));
+        }
+        assert_eq!(Command::parse(&["projects", "other"]), None);
+    }
 }

@@ -245,7 +245,7 @@ fn managed(link: &Link, record: Option<&Value>, user: &Path) -> io::Result<bool>
             Some(receipt) => {
                 let parent = recorded.parent().and_then(Path::file_name);
                 let url = result.repository.map(|r| format!("https://github.com/{r}"));
-                result.mode == "github"
+                result.mode == SourceKind::Github.name()
                     && recorded.is_absolute()
                     && recorded.file_name().and_then(|n| n.to_str()) == Some(&link.version)
                     && parent.and_then(|n| n.to_str()) == Some(&receipt.name)
@@ -254,7 +254,7 @@ fn managed(link: &Link, record: Option<&Value>, user: &Path) -> io::Result<bool>
                     && url.is_some()
                     && url == receipt.repository_url
             }
-            None => result.mode == "source" && recorded == link.snapshot,
+            None => result.mode == SourceKind::Source.name() && recorded == link.snapshot,
         };
     agrees.then_some(true).ok_or_else(disagree)
 }
@@ -415,9 +415,67 @@ pub(super) trait Installer {
     ) -> io::Result<()>;
 }
 
+/// What `extension sync` did, or would do, with one package.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Status {
+    Current,
+    Installed,
+    Failed,
+    Migrated,
+    /// The old package stays.
+    Legacy,
+    Pruned,
+    RetiredLegacy,
+    WouldInstall,
+    WouldUpdate,
+    WouldMigrate,
+    WouldPrune,
+    WouldReplaceLegacy,
+    WouldRetireLegacy,
+}
+
+impl Status {
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Installed => "installed",
+            Self::Failed => "failed",
+            Self::Migrated => "migrated",
+            Self::Legacy => "legacy",
+            Self::Pruned => "pruned",
+            Self::RetiredLegacy => "retired-legacy",
+            Self::WouldInstall => "would-install",
+            Self::WouldUpdate => "would-update",
+            Self::WouldMigrate => "would-migrate",
+            Self::WouldPrune => "would-prune",
+            Self::WouldReplaceLegacy => "would-replace-legacy",
+            Self::WouldRetireLegacy => "would-retire-legacy",
+        }
+    }
+
+    /// The row is a package that sync reconciled, not an old folder or a removal.
+    pub(super) const fn is_package(self) -> bool {
+        match self {
+            Self::Current
+            | Self::Installed
+            | Self::Failed
+            | Self::Migrated
+            | Self::WouldInstall
+            | Self::WouldUpdate
+            | Self::WouldMigrate
+            | Self::WouldReplaceLegacy => true,
+            Self::Legacy
+            | Self::Pruned
+            | Self::RetiredLegacy
+            | Self::WouldPrune
+            | Self::WouldRetireLegacy => false,
+        }
+    }
+}
+
 pub(super) struct Row {
     pub name: String,
-    pub status: &'static str,
+    pub status: Status,
     pub version: Option<String>,
     pub error: Option<String>,
 }
@@ -481,7 +539,7 @@ impl Scope<'_> {
                         };
                         Row {
                             name,
-                            status: "legacy",
+                            status: Status::Legacy,
                             version: None,
                             error: Some(format!("Kept the legacy extension. {reason}")),
                         }
@@ -497,7 +555,7 @@ impl Scope<'_> {
         spec: Option<&Option<Declared>>,
         records: Option<&Records>,
         installer: &dyn Installer,
-    ) -> io::Result<(&'static str, String)> {
+    ) -> io::Result<(Status, String)> {
         let link = link(self.directory, name)
             .ok_or_else(|| bad("The legacy active link or receipt is not valid."))?;
         let records = records.ok_or_else(|| bad(MISMATCH))?;
@@ -511,7 +569,7 @@ impl Scope<'_> {
         let version = link.version.clone();
         let status = if self.dry {
             self.preview(name, &link)?;
-            "would-migrate"
+            Status::WouldMigrate
         } else {
             self.cutover(name, link, managed, installer)?
         };
@@ -584,7 +642,7 @@ impl Scope<'_> {
         link: Link,
         managed: bool,
         installer: &dyn Installer,
-    ) -> io::Result<&'static str> {
+    ) -> io::Result<Status> {
         let git = repository(&link)?;
         let checkout = match &git {
             Some((repository, revision)) => Some(installer.checkout(repository, revision)?),
@@ -598,7 +656,7 @@ impl Scope<'_> {
         prepare_directory(self.directory)?;
         let _lock = claim(self.directory)?;
         if migration(self.catalog, self.directory, name).is_some() {
-            return Ok("current");
+            return Ok(Status::Current);
         }
         let project_path = self
             .root
@@ -617,7 +675,7 @@ impl Scope<'_> {
                 project_path,
             },
         )?;
-        Ok("migrated")
+        Ok(Status::Migrated)
     }
 }
 

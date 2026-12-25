@@ -1,6 +1,7 @@
 //! Reconcile persisted package declarations. Preview does not fetch or prepare packages.
 
 use super::*;
+use legacy::Status;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -116,7 +117,7 @@ impl Sync<'_> {
             let before = active.get(name).map(String::as_str);
             match self.package(&store, name, spec, before) {
                 Ok((status, version)) => self.row(scope, name, status, version.as_deref(), None),
-                Err(error) => self.row(scope, name, "failed", None, Some(&error.to_string())),
+                Err(error) => self.row(scope, name, Status::Failed, None, Some(&error.to_string())),
             }
         }
         if self.prune {
@@ -128,7 +129,7 @@ impl Sync<'_> {
                     continue;
                 }
                 if self.dry {
-                    self.row(scope, &name, "would-prune", None, None);
+                    self.row(scope, &name, Status::WouldPrune, None, None);
                 } else {
                     let _lock = claim(&store)?;
                     if pointer(&container, "current")?.as_deref() != Some(&version)
@@ -137,14 +138,14 @@ impl Sync<'_> {
                         self.row(
                             scope,
                             &name,
-                            "failed",
+                            Status::Failed,
                             None,
                             Some("The installation changed. Run the command again."),
                         );
                         continue;
                     }
                     unlink_current(&container, self.host.catalog, self.id(), &version)?;
-                    self.row(scope, &name, "pruned", None, None);
+                    self.row(scope, &name, Status::Pruned, None, None);
                 }
             }
         }
@@ -187,12 +188,12 @@ impl Sync<'_> {
                 .map(Option::as_ref)
                 .filter(|spec| !is_glob(*spec));
             if let (Some(spec), Some(reason)) =
-                (spec.filter(|_| row.status == "legacy"), &row.error)
+                (spec.filter(|_| row.status == Status::Legacy), &row.error)
             {
                 self.replace(scope, destination, &row.name, spec, reason);
                 continue;
             }
-            if row.status == "legacy" && spec.is_none() && active.contains(&row.name) {
+            if row.status == Status::Legacy && spec.is_none() && active.contains(&row.name) {
                 self.supersede(scope, destination, &row.name);
                 continue;
             }
@@ -211,7 +212,7 @@ impl Sync<'_> {
     /// already has a package of that name. The old folder is out of date.
     fn supersede(&mut self, scope: &str, destination: &Path, name: &str) {
         if self.dry {
-            self.row(scope, name, "would-retire-legacy", None, None);
+            self.row(scope, name, Status::WouldRetireLegacy, None, None);
             return;
         }
         match legacy::retire(destination, name) {
@@ -220,11 +221,11 @@ impl Sync<'_> {
                     "The installed package replaces it. Moved the legacy extension to {}.",
                     path.display()
                 );
-                self.row(scope, name, "retired-legacy", None, Some(&note));
+                self.row(scope, name, Status::RetiredLegacy, None, Some(&note));
             }
             Err(error) => {
                 let text = format!("Kept the legacy extension. Cannot move it: {error}");
-                self.row(scope, name, "legacy", None, Some(&text));
+                self.row(scope, name, Status::Legacy, None, Some(&text));
             }
         }
     }
@@ -241,7 +242,7 @@ impl Sync<'_> {
         kept: &str,
     ) {
         if self.dry {
-            self.row(scope, name, "would-replace-legacy", None, None);
+            self.row(scope, name, Status::WouldReplaceLegacy, None, None);
             return;
         }
         let retired = match legacy::retire(destination, name) {
@@ -250,7 +251,7 @@ impl Sync<'_> {
                 self.row(
                     scope,
                     name,
-                    "legacy",
+                    Status::Legacy,
                     None,
                     Some(&format!("{kept} {error}")),
                 );
@@ -276,7 +277,7 @@ impl Sync<'_> {
                 if let Err(error) = restored {
                     let _ = write!(text, " Cannot move {} back: {error}", retired.display());
                 }
-                self.row(scope, name, "legacy", None, Some(&text));
+                self.row(scope, name, Status::Legacy, None, Some(&text));
             }
         }
     }
@@ -285,16 +286,13 @@ impl Sync<'_> {
         &mut self,
         scope: &str,
         name: &str,
-        status: &str,
+        status: Status,
         version: Option<&str>,
         error: Option<&str>,
     ) {
-        self.count += usize::from(!matches!(
-            status,
-            "pruned" | "would-prune" | "legacy" | "retired-legacy" | "would-retire-legacy"
-        ));
-        self.failed += usize::from(status == "failed");
-        let _ = write!(self.out, "{scope}  {name}  {status}");
+        self.count += usize::from(status.is_package());
+        self.failed += usize::from(status == Status::Failed);
+        let _ = write!(self.out, "{scope}  {name}  {}", status.name());
         if let Some(version) = version {
             let _ = write!(self.out, "  {version}");
         }
@@ -310,7 +308,7 @@ impl Sync<'_> {
         name: &str,
         spec: Option<&Declared>,
         before: Option<&str>,
-    ) -> io::Result<(&'static str, Option<String>)> {
+    ) -> io::Result<(Status, Option<String>)> {
         let spec = Spec::parse(name, spec, self.host.user)?;
         let container = store.join(name);
         if let Some(version) = before
@@ -318,15 +316,15 @@ impl Sync<'_> {
         {
             let receipt = snapshot_data(&container, name, version)?;
             if spec.matches(&receipt, self.refresh) && self.approved(&container, version).is_ok() {
-                return Ok(("current", Some(version.to_owned())));
+                return Ok((Status::Current, Some(version.to_owned())));
             }
         }
         if self.dry {
             return Ok((
                 if before.is_some() {
-                    "would-update"
+                    Status::WouldUpdate
                 } else {
-                    "would-install"
+                    Status::WouldInstall
                 },
                 None,
             ));
@@ -346,7 +344,7 @@ impl Sync<'_> {
                 self.install_git(store, &repo, spec.revision, spec.version, options)?
             }
         };
-        Ok(("installed", pointer(&container, "current")?))
+        Ok((Status::Installed, pointer(&container, "current")?))
     }
 
     fn install_git(

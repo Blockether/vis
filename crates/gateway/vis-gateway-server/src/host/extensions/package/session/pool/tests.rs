@@ -83,7 +83,14 @@ async def temp():
         source_dir: None,
         loose_review: None,
         state_directory: Some(
-            state_directory::Directory::for_package(home, runtime, "global", home, name).unwrap(),
+            state_directory::Directory::for_package(
+                home,
+                runtime,
+                PackageLayer::Global,
+                home,
+                name,
+            )
+            .unwrap(),
         ),
         vis_home: Some(home.to_owned()),
         programs,

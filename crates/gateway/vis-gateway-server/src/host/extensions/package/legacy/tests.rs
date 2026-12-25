@@ -142,7 +142,28 @@ impl Installer for Fake {
 fn row(rows: Vec<Row>) -> (&'static str, Option<String>, Option<String>) {
     let [row] = <[Row; 1]>::try_from(rows).ok().unwrap();
     assert_eq!(row.name, "hello");
-    (row.status, row.version, row.error)
+    (row.status.name(), row.version, row.error)
+}
+
+#[test]
+fn a_status_keeps_its_text_and_its_count() {
+    for (status, text, is_package) in [
+        (Status::Current, "current", true),
+        (Status::Installed, "installed", true),
+        (Status::Failed, "failed", true),
+        (Status::Migrated, "migrated", true),
+        (Status::Legacy, "legacy", false),
+        (Status::Pruned, "pruned", false),
+        (Status::RetiredLegacy, "retired-legacy", false),
+        (Status::WouldInstall, "would-install", true),
+        (Status::WouldUpdate, "would-update", true),
+        (Status::WouldMigrate, "would-migrate", true),
+        (Status::WouldPrune, "would-prune", false),
+        (Status::WouldReplaceLegacy, "would-replace-legacy", true),
+        (Status::WouldRetireLegacy, "would-retire-legacy", false),
+    ] {
+        assert_eq!((status.name(), status.is_package()), (text, is_package));
+    }
 }
 
 #[test]

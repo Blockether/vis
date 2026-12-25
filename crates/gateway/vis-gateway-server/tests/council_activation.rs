@@ -110,7 +110,11 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
             Dispatch => {}
         }
         let rows = db.council_obligation_states(sid, &[id]).unwrap();
-        assert_eq!(rows[&id].state.as_deref(), Some(state), "{trace:?}");
+        assert_eq!(
+            rows[&id].state.map(|state| state.wire()),
+            Some(state),
+            "{trace:?}"
+        );
     }
     assert!(queue.running().is_none(), "{trace:?}");
     launches

@@ -372,18 +372,41 @@ fn lifecycle<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
     })
 }
 
+/// The last segment of the authentication path that the request names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AuthOp {
+    Start,
+    Complete,
+    Poll,
+    Cancel,
+    Logout,
+}
+
+impl AuthOp {
+    /// The router admits only the five paths above.
+    fn read(path: &str) -> Self {
+        match path.rsplit('/').next() {
+            Some("start") => Self::Start,
+            Some("poll") => Self::Poll,
+            Some("cancel") => Self::Cancel,
+            Some("logout") => Self::Logout,
+            _ => Self::Complete,
+        }
+    }
+}
+
 fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let body = r.body_json().await?;
         let form = Option::<AuthBody>::deserialize(&body);
         let form = form.ok().flatten().unwrap_or_default();
         let registry = &g.services().mcp;
-        let op = r.path.rsplit('/').next().unwrap_or_default();
-        if op == "start" || op == "logout" {
+        let op = AuthOp::read(&r.path);
+        if matches!(op, AuthOp::Start | AuthOp::Logout) {
             let s = Scope::read(g, r, &body).await?;
             let name = name(&path_id(p, "name"))?;
             let def = registry.effective(&s.owners).await?.remove(&name);
-            if op == "logout" {
+            if op == AuthOp::Logout {
                 let owner = if let Some((owner, _)) = def {
                     owner
                 } else {
@@ -417,9 +440,10 @@ fn authentication<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFutur
         let id = form.flow_id.as_deref().map(str::trim);
         let id = id.filter(|s| !s.is_empty());
         let action = match op {
-            "poll" => Action::Poll,
-            "cancel" => Action::Cancel,
-            _ => {
+            AuthOp::Poll => Action::Poll,
+            AuthOp::Cancel => Action::Cancel,
+            // A start and a logout returned above.
+            AuthOp::Start | AuthOp::Logout | AuthOp::Complete => {
                 let msg = "flow_id and input (redirect URL or code) are required";
                 let input = form.answer().ok_or_else(|| invalid(msg))?;
                 if id.is_none() {
@@ -471,4 +495,23 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
             }
         }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_authentication_path_names_its_operation() {
+        for (path, op) in [
+            ("start", AuthOp::Start),
+            ("complete", AuthOp::Complete),
+            ("poll", AuthOp::Poll),
+            ("cancel", AuthOp::Cancel),
+            ("logout", AuthOp::Logout),
+        ] {
+            let path = format!("/v1/mcp/servers/name/auth/{path}");
+            assert_eq!(AuthOp::read(&path), op, "{path}");
+        }
+    }
 }

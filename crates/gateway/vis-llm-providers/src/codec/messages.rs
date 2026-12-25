@@ -93,7 +93,7 @@ impl From<CacheTtl> for CacheControl {
 
 #[derive(Serialize)]
 struct WireMessage<'a> {
-    role: &'static str,
+    role: Role,
     content: WireContent<'a>,
 }
 
@@ -235,10 +235,7 @@ fn message_wire(role: Role, parts: &[Part], preserve: bool) -> Option<Value> {
         ] if !parts.iter().any(thinks) => WireContent::Text(text),
         _ => WireContent::Blocks(blocks),
     };
-    Some(json!(WireMessage {
-        role: role.as_str(),
-        content,
-    }))
+    Some(json!(WireMessage { role, content }))
 }
 
 /// What Vis reads of a body after the options of the user are in it.

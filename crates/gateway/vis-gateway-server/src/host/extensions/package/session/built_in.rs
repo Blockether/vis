@@ -372,7 +372,7 @@ mod tests {
             home: &home,
             user: &user,
             session_root: Some(&project),
-            layer: "global",
+            layer: PackageLayer::Global,
             directory: &directory,
         };
         for (name, declaration, make) in PACKAGES {

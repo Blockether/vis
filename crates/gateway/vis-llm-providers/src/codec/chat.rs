@@ -8,7 +8,7 @@ pub use history::{History, HistorySpan};
 /// The field order is the order on the wire.
 #[derive(Serialize)]
 struct WireMessage<'a> {
-    role: &'static str,
+    role: Sender,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<&'a str>,
     content: WireContent<'a>,
@@ -16,6 +16,15 @@ struct WireMessage<'a> {
     reasoning_content: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tool_calls: Vec<WireCall<'a>>,
+}
+
+/// A message of the history, or the result of one call.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Sender {
+    Tool,
+    #[serde(untagged)]
+    Message(Role),
 }
 
 #[derive(Serialize)]
@@ -99,7 +108,7 @@ fn render<'a>(
                     },
                 }),
                 Content::ToolResult { id, text, .. } => results.push(WireMessage {
-                    role: "tool",
+                    role: Sender::Tool,
                     tool_call_id: Some(id),
                     content: WireContent::Text(text),
                     reasoning_content: None,
@@ -121,7 +130,7 @@ fn render<'a>(
                 _ => WireContent::Parts(content),
             };
             wire.push(WireMessage {
-                role: message.role.as_str(),
+                role: Sender::Message(message.role),
                 tool_call_id: None,
                 content,
                 reasoning_content: (!thinking.is_empty()).then(|| thinking.join("\n")),
@@ -491,5 +500,25 @@ impl StreamCodec for Stream {
     }
     fn ended(&self) -> bool {
         self.output.ended()
+    }
+}
+
+#[cfg(test)]
+mod sender_tests {
+    use super::{Role, Sender};
+
+    #[test]
+    fn the_wire_roles_stay_the_same() {
+        let senders = [
+            Sender::Tool,
+            Sender::Message(Role::System),
+            Sender::Message(Role::Developer),
+            Sender::Message(Role::User),
+            Sender::Message(Role::Assistant),
+        ];
+        assert_eq!(
+            serde_json::json!(senders),
+            serde_json::json!(["tool", "system", "developer", "user", "assistant"])
+        );
     }
 }

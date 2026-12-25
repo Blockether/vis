@@ -75,25 +75,70 @@ fn words<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<Vec<S
     })
 }
 
-/// One request to the library: its verb, its `repl` op, and its argument.
+/// What the library is asked to do, named as `cli.clj` names its verbs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Verb {
+    Ping,
+    Repl(ReplOp),
+    ReplEval,
+    ReplCheck,
+    Test,
+    Format,
+    Lint,
+}
+
+impl Verb {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ping => "ping",
+            Self::Repl(_) => "repl",
+            Self::ReplEval => "repl-eval",
+            Self::ReplCheck => "repl-check",
+            Self::Test => "test",
+            Self::Format => "format",
+            Self::Lint => "lint",
+        }
+    }
+}
+
+/// What the `repl` verb does with the nREPL of a project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplOp {
+    Start,
+    Stop,
+    Status,
+    Refresh,
+    Connect,
+}
+
+impl ReplOp {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Status => "status",
+            Self::Refresh => "refresh",
+            Self::Connect => "connect",
+        }
+    }
+}
+
+/// One request to the library: its verb and its argument.
 #[derive(Debug)]
 pub struct Ask {
-    pub verb: &'static str,
-    pub op: &'static str,
+    pub verb: Verb,
     pub arg: Value,
 }
 
 impl Ask {
-    fn new(verb: &'static str, arg: Value) -> Self {
-        Self { verb, op: "", arg }
+    fn new(verb: Verb, arg: Value) -> Self {
+        Self { verb, arg }
     }
 
-    fn repl(op: &'static str, arg: Value) -> Self {
-        Self {
-            verb: "repl",
-            op,
-            arg,
-        }
+    fn repl(op: ReplOp, arg: Value) -> Self {
+        Self::new(Verb::Repl(op), arg)
     }
 }
 
@@ -121,9 +166,9 @@ pub fn ask(id: &str, args: &Args, plan: &Plan<'_>) -> Result<Ask> {
             if names.is_empty() || args.namespaces.as_ref().map(Vec::len) != Some(names.len()) {
                 return invalid("Give one or more nonempty namespace names.");
             }
-            Ok(Ask::repl("refresh", json!({"namespaces": names})))
+            Ok(Ask::repl(ReplOp::Refresh, json!({"namespaces": names})))
         }
-        "repl_status" => Ok(Ask::repl("status", json!({}))),
+        "repl_status" => Ok(Ask::repl(ReplOp::Status, json!({}))),
         "repl_stop" => Ok(repl_stop(args)),
         "repl_connect" => Ok(repl_connect(args)),
         "repl_eval" => Ok(repl_eval(args, plan)),
@@ -154,13 +199,13 @@ pub fn format_paths(args: &Args) -> Result<Vec<&str>> {
 fn format(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
     let paths = format_paths(args)?;
     if let Some(source) = &args.source {
-        return Ok(Ask::new("format", json!({"code": source})));
+        return Ok(Ask::new(Verb::Format, json!({"code": source})));
     }
     if plan.targets.len() != paths.len() || plan.targets.iter().any(|path| path.trim().is_empty()) {
         return invalid("format requires resolved paths");
     }
     Ok(Ask::new(
-        "format",
+        Verb::Format,
         json!({"paths": plan.targets, "write": !args.is_dry}),
     ))
 }
@@ -176,7 +221,7 @@ fn check(args: &Args) -> Ask {
     } else {
         json!({"paths": paths})
     };
-    Ask::new("lint", arg)
+    Ask::new(Verb::Lint, arg)
 }
 
 /// The project's tests, keeping a margin of its own limit to answer in.
@@ -211,7 +256,7 @@ fn run_tests(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
         arg.insert("coverage".into(), json!({"prefixes": list(&args.prefixes)}));
     }
     arg.insert("timeout_ms".into(), json!(answer_ms(args.test_seconds())));
-    Ok(Ask::new("test", Value::Object(arg)))
+    Ok(Ask::new(Verb::Test, Value::Object(arg)))
 }
 
 /// Milliseconds a test call runs for, given its own limit.
@@ -228,14 +273,14 @@ fn repl_start(args: &Args) -> Ask {
     } else {
         json!({"aliases": aliases})
     };
-    Ask::repl("start", arg)
+    Ask::repl(ReplOp::Start, arg)
 }
 
 /// Stop the managed nREPL, or detach from one this worker only attached to.
 fn repl_stop(args: &Args) -> Ask {
     let mut arg = Map::new();
     insert_text(&mut arg, "build", &args.build);
-    Ask::repl("stop", Value::Object(arg))
+    Ask::repl(ReplOp::Stop, Value::Object(arg))
 }
 
 /// Attach to an nREPL the person started.
@@ -246,7 +291,7 @@ fn repl_connect(args: &Args) -> Ask {
     }
     insert_text(&mut arg, "host", &args.host);
     insert_text(&mut arg, "build", &args.build);
-    Ask::repl("connect", Value::Object(arg))
+    Ask::repl(ReplOp::Connect, Value::Object(arg))
 }
 
 /// One evaluation in the live REPL, of the code the reader accepted.
@@ -261,7 +306,7 @@ fn repl_eval(args: &Args, plan: &Plan<'_>) -> Ask {
         ("timeout_ms".to_owned(), json!(args.eval_ms())),
     ]);
     insert_text(&mut arg, "ns", &args.ns);
-    Ask::new("repl-eval", Value::Object(arg))
+    Ask::new(Verb::ReplEval, Value::Object(arg))
 }
 
 /// The library reads an absent key as the default.
@@ -282,4 +327,32 @@ pub fn list(words: &Option<Vec<String>>) -> Vec<String> {
 
 fn invalid<T>(message: &str) -> Result<T> {
     Err(Error::fault("invalid-arguments", message.to_owned(), None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReplOp, Verb};
+
+    #[test]
+    fn the_wire_words_stay_the_same() {
+        use ReplOp::{Connect, Refresh, Start, Status, Stop};
+        use Verb::{Format, Lint, Ping, Repl, ReplCheck, ReplEval, Test};
+        let verbs = [Ping, Repl(Start), ReplEval, ReplCheck, Test, Format, Lint];
+        assert_eq!(
+            verbs.map(Verb::as_str),
+            [
+                "ping",
+                "repl",
+                "repl-eval",
+                "repl-check",
+                "test",
+                "format",
+                "lint"
+            ]
+        );
+        assert_eq!(
+            [Start, Stop, Status, Refresh, Connect].map(ReplOp::as_str),
+            ["start", "stop", "status", "refresh", "connect"]
+        );
+    }
 }

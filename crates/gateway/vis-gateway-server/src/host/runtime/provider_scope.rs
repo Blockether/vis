@@ -134,7 +134,7 @@ fn reviewed_files(home: &Path, user: &Path, root: Option<&Path>) -> Vec<PathBuf>
         home: home.to_string_lossy().into_owned(),
         root: root.map(|root| root.to_string_lossy().into_owned()),
     };
-    crate::host::extensions::directories(home, user, root)
+    crate::host::extensions::layers(home, user, root)
         .map(|(_, path)| path)
         .chain([home.join("extension-approvals")])
         .chain(config.all().into_iter().map(PathBuf::from))
@@ -417,15 +417,9 @@ impl Installed {
         let sources = ConfigSources::from_saved(sources.get(vis_config::SESSION_SOURCES));
         let runtime = &facts.session.runtime_id;
         let (home, user) = host_roots(&self.home).map_err(|_| config_error())?;
-        if !crate::host::extensions::directories(&home, &user, root.as_deref()).any(
-            |(scope, path)| {
-                (if scope == "global" {
-                    sources.global
-                } else {
-                    sources.project
-                }) && path.is_dir()
-            },
-        ) {
+        if !crate::host::extensions::layers(&home, &user, root.as_deref())
+            .any(|(layer, path)| layer.enabled(sources) && path.is_dir())
+        {
             self.provider_scopes.release(session);
             return Ok(None);
         }

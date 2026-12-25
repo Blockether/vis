@@ -12,27 +12,62 @@ pub(super) struct Prefix {
     delta: bool,
     truncated: bool,
 }
+/// Why two requests of a session differ, or why they were not compared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Reason {
+    Kind,
+    Content,
+    ToolId,
+    Append,
+    Shorter,
+    Continuation,
+    Limit,
+    Unknown,
+    Initial,
+}
+
+/// What one block of a request holds: a field of the body, its sender or its content.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    Model,
+    Tools,
+    ToolChoice,
+    Instructions,
+    System,
+    #[serde(rename = "systemInstruction")]
+    SystemInstruction,
+    User,
+    Assistant,
+    Item,
+    Image,
+    ToolCall,
+    ToolResult,
+    Thinking,
+}
+
 /// How a request differs from the last one of its session.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(super) enum Change {
     /// The two requests were not compared.
     Reason {
-        reason: &'static str,
+        reason: Reason,
     },
     Diff(Diff),
 }
 #[derive(Debug, Serialize)]
 pub(super) struct Diff {
-    reason: &'static str,
+    reason: Reason,
     shared_blocks: usize,
-    previous_kind: Option<&'static str>,
-    next_kind: Option<&'static str>,
+    previous_kind: Option<Kind>,
+    next_kind: Option<Kind>,
     image_positions_changed: usize,
     last_shared_anchor: Option<usize>,
 }
 struct Block {
-    kind: &'static str,
+    kind: Kind,
     digest: [u8; 32],
     id: Option<[u8; 32]>,
     anchor: bool,
@@ -40,13 +75,13 @@ struct Block {
 
 impl Block {
     /// Why the block `next` at the same position is not this block.
-    fn difference(&self, next: &Self) -> Option<&'static str> {
+    fn difference(&self, next: &Self) -> Option<Reason> {
         if self.kind != next.kind {
-            Some("kind")
+            Some(Reason::Kind)
         } else if self.digest != next.digest {
-            Some("content")
+            Some(Reason::Content)
         } else if self.id != next.id {
-            Some("tool_id")
+            Some(Reason::ToolId)
         } else {
             None
         }
@@ -54,7 +89,7 @@ impl Block {
 }
 
 impl Prefix {
-    fn push(&mut self, kind: &'static str, mut value: Value) {
+    fn push(&mut self, kind: Kind, mut value: Value) {
         if self.blocks.len() >= 4096 {
             self.truncated = true;
             return;
@@ -64,7 +99,7 @@ impl Prefix {
         let mut id = None;
         if let Some(fields) = fields {
             anchor = fields.remove("cache_control").is_some();
-            if matches!(kind, "tool_call" | "tool_result") {
+            if matches!(kind, Kind::ToolCall | Kind::ToolResult) {
                 id = fields
                     .remove("tool_use_id")
                     .or_else(|| fields.remove("call_id"))
@@ -86,12 +121,12 @@ impl Prefix {
             ..Self::default()
         };
         for (kind, value) in [
-            ("model", body.model),
-            ("tools", body.tools),
-            ("tool_choice", body.tool_choice),
-            ("instructions", body.instructions),
-            ("system", body.system),
-            ("systemInstruction", body.system_instruction),
+            (Kind::Model, body.model),
+            (Kind::Tools, body.tools),
+            (Kind::ToolChoice, body.tool_choice),
+            (Kind::Instructions, body.instructions),
+            (Kind::System, body.system),
+            (Kind::SystemInstruction, body.system_instruction),
         ] {
             if let Some(value) = value {
                 p.push(kind, value);
@@ -116,7 +151,9 @@ impl Prefix {
     }
 
     fn item(&mut self, is_message: bool, mut item: Value) {
-        let role = foreign::view::<Turn<'_>>(&item).role().unwrap_or("item");
+        let role = foreign::view::<Turn<'_>>(&item)
+            .role()
+            .unwrap_or(Kind::Item);
         match item.get_mut("content").map(Value::take) {
             // Messages encodes a lone unmarked text block as a string.
             // Moving its cache mark must not look like a content rewrite.
@@ -140,7 +177,7 @@ impl Prefix {
         }
     }
 
-    fn part(&mut self, role: &'static str, value: Value) {
+    fn part(&mut self, role: Kind, value: Value) {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Part<'a> {
@@ -148,17 +185,17 @@ impl Prefix {
             kind: Cow<'a, str>,
         }
         let kind = match &*foreign::view::<Part<'_>>(&value).kind {
-            "input_image" | "image" | "image_url" => "image",
-            "tool_use" | "function_call" => "tool_call",
-            "tool_result" | "function_call_output" => "tool_result",
-            "thinking" | "redacted_thinking" | "reasoning" => "thinking",
+            "input_image" | "image" | "image_url" => Kind::Image,
+            "tool_use" | "function_call" => Kind::ToolCall,
+            "tool_result" | "function_call_output" => Kind::ToolResult,
+            "thinking" | "redacted_thinking" | "reasoning" => Kind::Thinking,
             _ => role,
         };
         self.push(kind, value);
     }
 
     pub(super) fn images(&self) -> usize {
-        self.blocks.iter().filter(|b| b.kind == "image").count()
+        self.blocks.iter().filter(|b| b.kind == Kind::Image).count()
     }
 
     fn diff(&self, old: &Self) -> Diff {
@@ -169,15 +206,15 @@ impl Prefix {
             .enumerate()
             .find_map(|(at, (a, b))| Some((at, a.difference(b)?)));
         let (shared, mut reason) =
-            rewrite.unwrap_or((old.blocks.len().min(self.blocks.len()), "append"));
+            rewrite.unwrap_or((old.blocks.len().min(self.blocks.len()), Reason::Append));
         if shared == self.blocks.len() && shared < old.blocks.len() {
-            reason = "shorter"
+            reason = Reason::Shorter
         }
         let images = |p: &Self| {
             p.blocks
                 .iter()
                 .enumerate()
-                .filter(|(_, b)| b.kind == "image")
+                .filter(|(_, b)| b.kind == Kind::Image)
                 .map(|(i, b)| (i, b.digest))
                 .collect::<Vec<_>>()
         };
@@ -222,15 +259,18 @@ impl Prefixes {
             .position(|(id, _)| id == session)
             .map(|i| self.0.remove(i).1);
         let reason = if prefix.delta {
-            "continuation"
+            Reason::Continuation
         } else if prefix.truncated {
-            "limit"
+            Reason::Limit
         } else if prefix.blocks.is_empty() {
-            "unknown"
+            Reason::Unknown
         } else {
-            report.prefix = Some(old.map_or(Change::Reason { reason: "initial" }, |prior| {
-                Change::Diff(prefix.diff(&prior))
-            }));
+            report.prefix = Some(old.map_or(
+                Change::Reason {
+                    reason: Reason::Initial,
+                },
+                |prior| Change::Diff(prefix.diff(&prior)),
+            ));
             if self.0.len() >= 16 {
                 self.0.remove(0);
             }
@@ -255,9 +295,71 @@ mod tests {
         let d = wire(json!("hello")).diff(&wire(
             json!([{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]),
         ));
-        assert_eq!(d.reason, "append");
+        assert_eq!(d.reason, Reason::Append);
         assert_eq!(d.image_positions_changed, 0);
         assert_eq!(d.last_shared_anchor, Some(1));
+    }
+
+    #[test]
+    fn the_report_words_stay_the_same() {
+        use Kind::*;
+        use Reason::{Append, Content, Continuation, Initial, Limit, Shorter, ToolId, Unknown};
+        assert_eq!(
+            json!([
+                Reason::Kind,
+                Content,
+                ToolId,
+                Append,
+                Shorter,
+                Continuation,
+                Limit,
+                Unknown,
+                Initial
+            ]),
+            json!([
+                "kind",
+                "content",
+                "tool_id",
+                "append",
+                "shorter",
+                "continuation",
+                "limit",
+                "unknown",
+                "initial"
+            ])
+        );
+        assert_eq!(
+            json!([
+                Model,
+                Tools,
+                ToolChoice,
+                Instructions,
+                System,
+                SystemInstruction,
+                User,
+                Assistant,
+                Item,
+                Image,
+                ToolCall,
+                ToolResult,
+                Thinking
+            ]),
+            json!([
+                "model",
+                "tools",
+                "tool_choice",
+                "instructions",
+                "system",
+                "systemInstruction",
+                "user",
+                "assistant",
+                "item",
+                "image",
+                "tool_call",
+                "tool_result",
+                "thinking"
+            ])
+        );
     }
 
     #[test]
@@ -271,9 +373,9 @@ mod tests {
             Prefix::of(foreign::view(body), false)
         };
         let old = sample("private", true);
-        assert_eq!(sample("private", false).diff(&old).reason, "append");
+        assert_eq!(sample("private", false).diff(&old).reason, Reason::Append);
         let d = sample("next", false).diff(&old);
-        assert_eq!(d.reason, "tool_id");
+        assert_eq!(d.reason, Reason::ToolId);
         assert!(!json!(d).to_string().contains("secret"));
     }
 }

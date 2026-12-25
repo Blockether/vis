@@ -43,14 +43,32 @@ pub(super) struct Receipt {
     pub archive_sha256: Option<String>,
 }
 
+/// Where the files of a package came from, as install and old sync records name it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SourceKind {
+    Github,
+    Archive,
+    Source,
+}
+
+impl SourceKind {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Github => "github",
+            Self::Archive => "archive",
+            Self::Source => "source",
+        }
+    }
+}
+
 impl Receipt {
-    pub(crate) fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> SourceKind {
         if self.repository_url.is_some() {
-            "github"
+            SourceKind::Github
         } else if self.archive_sha256.is_some() {
-            "archive"
+            SourceKind::Archive
         } else {
-            "source"
+            SourceKind::Source
         }
     }
 }
@@ -105,10 +123,21 @@ mod tests {
     }
 
     #[test]
+    fn a_source_kind_keeps_its_text() {
+        for (kind, text) in [
+            (SourceKind::Github, "github"),
+            (SourceKind::Archive, "archive"),
+            (SourceKind::Source, "source"),
+        ] {
+            assert_eq!(kind.name(), text);
+        }
+    }
+
+    #[test]
     fn a_receipt_keeps_its_bytes() {
         let git = r#"{"name":"tool","version":"1.0.0","source":null,"repository_url":"https://github.com/o/tool","revision":"ab","subdirectory":""}"#;
         let archive = r#"{"name":"tool","version":"1.0.0","source":"/a.zip","repository_url":null,"revision":null,"subdirectory":"x","archive_sha256":"cd"}"#;
-        for (text, kind) in [(git, "github"), (archive, "archive")] {
+        for (text, kind) in [(git, SourceKind::Github), (archive, SourceKind::Archive)] {
             let read: Receipt = serde_json::from_str(text).unwrap();
             assert_eq!(serde_json::to_string(&read).unwrap(), text);
             assert_eq!(read.kind(), kind);

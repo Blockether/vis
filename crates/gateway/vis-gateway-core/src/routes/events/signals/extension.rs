@@ -113,7 +113,7 @@ impl Gateway {
                             closed,
                         },
                         topic: pattern,
-                        scope: scope.map(Into::into),
+                        scope,
                         session: session.map(Into::into),
                         queue: VecDeque::new(),
                         dropped: 0,
@@ -195,8 +195,8 @@ impl Gateway {
         for row in self.subscriptions.0.lock().values_mut() {
             if !row.owner.closed()
                 && matches!(&row.owner, Owner::Extension { name: owner, .. } if owner == name)
-                && row.scope.as_deref().is_none_or(|s| s == scope)
-                && (scope != "session" || row.session.as_deref() == session)
+                && row.scope.is_none_or(|s| s == scope)
+                && (scope != Reach::Session || row.session.as_deref() == session)
                 && matches(&row.topic, topic)
             {
                 row.deliver(signal.clone());
@@ -212,12 +212,12 @@ fn extension_peer(row: &Row, peer: &str, call: Option<&str>) -> bool {
         if connection == peer && call.is_none_or(|id| token.as_deref() == Some(id)))
 }
 
-fn parse_scope(scope: &Sent<String>, session: Option<&str>) -> Result<&'static str, ApiError> {
-    match scope.value().map(String::as_str) {
-        Some("global") => Ok("global"),
-        Some("session") if session.is_some() => Ok("session"),
-        _ => Err(invalid()),
-    }
+/// A worker outside a session reaches only all sessions.
+fn parse_scope(scope: &Sent<String>, session: Option<&str>) -> Result<Reach, ApiError> {
+    let scope = scope.value().map(String::as_str).map(reach).transpose()?;
+    scope
+        .filter(|scope| *scope == Reach::Global || session.is_some())
+        .ok_or_else(invalid)
 }
 
 fn not_owned() -> ApiError {

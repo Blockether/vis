@@ -160,12 +160,33 @@ pub async fn warm(cx: &CallContext, root: &Path) {
     }
 }
 
-pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -> Result<Value> {
+/// The REPL tools of this extension, named after their tool ids.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Op {
+    Start,
+    Status,
+    Eval,
+    Stop,
+}
+
+impl Op {
+    pub(crate) fn of(tool: &str) -> Option<Self> {
+        match tool {
+            "repl_start" => Some(Self::Start),
+            "repl_status" => Some(Self::Status),
+            "repl_eval" => Some(Self::Eval),
+            "repl_stop" => Some(Self::Stop),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) async fn call(cx: &CallContext, op: Op, root: &Path, args: &Args) -> Result<Value> {
     let project = slot(root);
     let id = root.to_string_lossy().into_owned();
     let mut active = match project.live.try_lock() {
         Ok(active) => active,
-        Err(_) if op == "repl_status" => {
+        Err(_) if op == Op::Status => {
             let state = if project.warming.get() {
                 "warming"
             } else {
@@ -177,7 +198,7 @@ pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -
     };
     if let Some(live) = active.as_mut()
         && live.ready.is_some()
-        && (op != "repl_eval" || !live.dir.join("live").entry_exists())
+        && (op != Op::Eval || !live.dir.join("live").entry_exists())
     {
         let stopped = Bound::new(&mut live.shell, cx)
             .shell()?
@@ -188,7 +209,7 @@ pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -
         }
     }
     match op {
-        "repl_start" => {
+        Op::Start => {
             let requested = args.runtime.as_str();
             let selected = runtime::select(root, requested)?;
             let profile = runtime::profile(root, &args.nest, args.init)?;
@@ -216,14 +237,14 @@ pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -
             }
             finish_start(cx, &project, &mut active).await?;
         }
-        "repl_stop" => {
+        Op::Stop => {
             project.attempted.set(true);
             if let Some(live) = active.as_mut() {
                 Bound::new(&mut live.shell, cx).shell()?.cancel().await?;
             }
             *active = None;
         }
-        "repl_eval" => {
+        Op::Eval => {
             finish_start(cx, &project, &mut active).await?;
             return eval(
                 cx,
@@ -235,7 +256,7 @@ pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -
             )
             .await;
         }
-        "repl_status" => {
+        Op::Status => {
             if let Some(live) = active.as_ref()
                 && live.ready.is_none()
             {
@@ -254,7 +275,6 @@ pub(crate) async fn call(cx: &CallContext, op: &str, root: &Path, args: &Args) -
                 let _ = finish_start(cx, &project, &mut active).await;
             }
         }
-        _ => return Err(Error::BadArguments),
     }
     let (command, detail) = active
         .as_ref()
@@ -586,5 +606,20 @@ mod tests {
                     .is_some_and(|text| !text.is_empty())
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod op_tests {
+    use super::Op;
+
+    #[test]
+    fn each_repl_tool_id_names_its_op() {
+        let ids = ["repl_start", "repl_status", "repl_eval", "repl_stop"];
+        assert_eq!(
+            ids.map(Op::of),
+            [Op::Start, Op::Status, Op::Eval, Op::Stop].map(Some)
+        );
+        assert_eq!(Op::of("run_tests"), None);
     }
 }

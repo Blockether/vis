@@ -134,7 +134,7 @@ impl<'a> Words<'a> {
         let args = self.positional.get(2..).unwrap_or_default();
         let env = self.pairs("env", '=')?;
         let headers = self.pairs("header", ':')?;
-        let transport = self.get("transport").unwrap_or("stdio");
+        let word = self.get("transport");
         let port = self
             .get("callback-port")
             .map(|word| {
@@ -148,8 +148,18 @@ impl<'a> Words<'a> {
                     })
             })
             .transpose()?;
+        let transport = match word.unwrap_or("stdio") {
+            "stdio" => Transport::Stdio,
+            "http" => Transport::StreamableHttp,
+            "sse" => Transport::Sse,
+            other => {
+                return Err(argument(&format!(
+                    "Invalid transport type: {other}. Must be one of: stdio, sse, http"
+                )));
+            }
+        };
         match transport {
-            "stdio" => {
+            Transport::Stdio => {
                 if !headers.is_empty() {
                     return Err(argument("Headers apply only to --transport http or sse."));
                 }
@@ -161,13 +171,13 @@ impl<'a> Words<'a> {
                     }
                 }
                 Ok(json!(Stdio {
-                    transport: Transport::Stdio,
+                    transport,
                     command: target,
                     args,
                     env,
                 }))
             }
-            "http" | "sse" => {
+            Transport::StreamableHttp | Transport::Sse => {
                 if !args.is_empty() {
                     return Err(argument(&format!(
                         "Unexpected arguments after the URL: {}",
@@ -183,19 +193,12 @@ impl<'a> Words<'a> {
                 };
                 let has_client = auth.client_id.is_some() || port.is_some();
                 Ok(json!(Remote {
-                    transport: if transport == "http" {
-                        Transport::StreamableHttp
-                    } else {
-                        Transport::Sse
-                    },
+                    transport,
                     url: target,
                     headers,
                     auth: has_client.then_some(auth),
                 }))
             }
-            _ => Err(argument(&format!(
-                "Invalid transport type: {transport}. Must be one of: stdio, sse, http"
-            ))),
         }
     }
 
