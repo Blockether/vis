@@ -7,7 +7,7 @@ import {
 } from '../../lib/gateway';
 import { eventString, sessionEventBatch } from '../../lib/session-stream';
 import { staleSteps } from '../../lib/transcript-store';
-import type { QueuePausedMarker, Session } from '../../lib/wire.generated';
+import type { QueuePausedMarker, Session, Turn } from '../../lib/wire.generated';
 import type {
   GatewayAttachment,
   QueuedTurn,
@@ -46,6 +46,15 @@ const SETTLE_RETRY_MS = [70, 150, 300, 600];
 // Waits between failed reads of how a turn ended. The next attach starts over.
 const STATUS_RETRY_MS = [1_000, 2_000, 5_000, 15_000, 30_000];
 
+/** The turn of a send, when the event names the key of that send. */
+function landedTurn(event: SseEvent): Pick<Turn, 'turn_id' | 'status'> | null {
+  const turn_id = eventString(event, 'turn_id');
+  if (!turn_id || !eventString(event, 'idempotency_key')) return null;
+  if (event.type === 'turn.queued') return { turn_id, status: 'queued' };
+  return event.type === 'turn.started' || TURN_TERMINAL_EVENT_TYPES.has(event.type)
+    ? { turn_id, status: 'streaming' } : null;
+}
+
 export function useSessionEvents({
   route: { client, subscriptions, sid, onBack, onParent },
   conversation: { setSession, setTurns, setTurnsFresh, setRefusedDraft, archiveRevisionRef },
@@ -63,7 +72,7 @@ export function useSessionEvents({
   historyRequest: { setEarlierRetry },
   followState: { flushRunningTurnEventsBeforeRotationRestoreRef, resumePinRef, followingRef },
   runningTurnState: { runningTurnRef, runningTurnSidRef },
-  queuedDrafts: { restoreCancelledQueued },
+  queuedDrafts: { restoreCancelledQueued, noteLanded },
   submissionState: { submitsInFlightRef, endedInFlightRef },
   responseSettings: { setDefaultPref },
   transcriptFollow: { pinToEnd },
@@ -517,6 +526,8 @@ export function useSessionEvents({
         } else {
           flushEvents(true);
         }
+        const { idempotency_key: sendKey, turn_id: running } = snapshot.turn?.start ?? {};
+        if (sendKey && running) noteLanded(sendKey, { turn_id: running, status: 'streaming' });
         const held = runningTurnRef.current;
         const next = snapshot.turn ? attachedLiveTurn(held, snapshot.turn, snapshot.server_time_ms) : null;
         // The outgoing turn stays visible while this screen reads how it ended.
@@ -562,6 +573,8 @@ export function useSessionEvents({
         return;
       }
       if (event.type === 'task.refreshed' || disposed) return;
+      const landed = landedTurn(event);
+      if (landed) noteLanded(eventString(event, 'idempotency_key'), landed);
       if (event.type === 'event.elided') {
         const tid = eventString(event, 'turn_id');
         if (event.event_type && TURN_TERMINAL_EVENT_TYPES.has(event.event_type)) {
@@ -637,7 +650,7 @@ export function useSessionEvents({
     };
   }, [
     client, commitModelPref, loadTranscript, proveHistory, acceptQueueBacklog, sid,
-    subscriptions, onBack, noteQueueDelta, noteQueueOrder, restoreCancelledQueued,
+    subscriptions, onBack, noteQueueDelta, noteQueueOrder, restoreCancelledQueued, noteLanded,
     handOverSettledRow, rememberAttachmentRows,
     setDetailLabels, queuePausedRevisionRef, setQueuePaused, queueRevisionRef,
     modelPrefRevisionRef, archiveRevisionRef, setSession, setRefusedDraft, setModelPref,

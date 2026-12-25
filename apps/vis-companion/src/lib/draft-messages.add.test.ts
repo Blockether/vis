@@ -47,7 +47,7 @@ it('leaves a full draft unchanged', async () => {
 
 it('gives the file to an open composer, which owns its draft', async () => {
   const held: PendingAttachment[] = [];
-  const release = holdLiveDraft(key, { attachments: () => held, add: added => held.push(added) });
+  const release = holdLiveDraft(key, { attachments: () => held, add: added => held.push(added), restore: () => {} });
   expect(await addToDraft(key, file('live'), 5)).toBe('added');
   expect(await addToDraft(key, file('live again'), 5)).toBe('present');
   expect(held.map(({ id }) => id)).toEqual(['live']);

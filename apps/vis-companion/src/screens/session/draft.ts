@@ -228,7 +228,10 @@ export function useDraftStorage({
   },
   sessionNotices: { setError },
   draftAttachments: { setAttachments, stageAttachments, pastes, setPastes, pasteCounterRef },
-}: Pick<SessionParts, 'route' | 'conversation' | 'draft' | 'sessionNotices' | 'draftAttachments'>) {
+  queuedDrafts: { restoreComposerImages },
+}: Pick<SessionParts,
+  'route' | 'conversation' | 'draft' | 'sessionNotices' | 'draftAttachments' | 'queuedDrafts'
+>) {
   useEffect(() => {
     const textarea = composerRef.current;
     if (textarea) return watchComposerInputDiagnostics(textarea, sid);
@@ -256,6 +259,19 @@ export function useDraftStorage({
       release = holdLiveDraft(draftMessageId, {
         attachments: () => attachmentsRef.current,
         add: (file, maximum) => stageRef.current([file], maximum),
+        restore: (sent) => {
+          const held = [...sent.pastes, ...peekDraftMessage(draftMessageId).pastes];
+          const text = restoreComposerImages(sent.text, sent.attachments, true);
+          setPastes((current) => new Map([...sent.pastes.map((paste) => [paste.id, paste] as const), ...current]));
+          writeDraftMessage(draftMessageId, {
+            text,
+            pastes: held,
+            attachments: attachmentsRef.current,
+            imageCounter: imageCounterRef.current,
+            counter: pasteCounterRef.current,
+            attempt: sent.attempt,
+          });
+        },
       });
       if (message.missingRecording) setError('An unsent recording could not be restored.');
       if (message.text || message.attachments.length > 0) {
@@ -284,7 +300,7 @@ export function useDraftStorage({
     };
   }, [
     draftMessageId, setAttachments, setPrompt, draftMessageReadyRef, setError, setPastes,
-    pasteCounterRef, imageCounterRef, setReadyDraft, attachmentsRef,
+    pasteCounterRef, imageCounterRef, setReadyDraft, attachmentsRef, restoreComposerImages,
   ]);
 
   // Keep the memory draft current before yielding to React. Disk writes remain

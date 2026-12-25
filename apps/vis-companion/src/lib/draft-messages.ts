@@ -9,7 +9,7 @@ import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
-import { insertImageReferences } from './composer-images';
+import { insertImageReferences, referencedAttachments, restoreImageReferences } from './composer-images';
 import type { AttachmentOrigin } from './wire.generated';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
@@ -47,6 +47,17 @@ export function sessionTitle(saved?: string | null, ...messages: (string | null 
   return 'Untitled session';
 }
 
+/**
+ * A send of a draft that got no answer. The gateway can have the message already, so the
+ * same message keeps its key: the gateway answers a known key with the turn it has.
+ */
+export interface SendAttempt {
+  key: string;
+  /** `draftContent` of the message, and the app comments that went with it. */
+  content: string;
+  comments: string;
+}
+
 export interface DraftMessage {
   text: string;
   /** Collapsed pastes referenced by `[Pasted #N]` tokens in `text`. */
@@ -64,6 +75,7 @@ export interface DraftMessage {
    */
   sending?: true;
   missingRecording?: boolean;
+  attempt?: SendAttempt;
 }
 
 export type DraftMessageStore = Record<string, DraftMessage>;
@@ -208,6 +220,12 @@ function parseOrigin(value: unknown): AttachmentOrigin | undefined {
   return { author, delivery, version };
 }
 
+function parseAttempt(value: unknown): SendAttempt | undefined {
+  const { key, content, comments } = (value ?? {}) as Partial<SendAttempt>;
+  if (typeof key !== 'string' || typeof content !== 'string' || typeof comments !== 'string') return undefined;
+  return { key, content, comments };
+}
+
 function parseStore(raw: string | null, bytes: StoredBytes): DraftMessageStore {
   if (!raw) return {};
   try {
@@ -227,6 +245,7 @@ function parseStore(raw: string | null, bytes: StoredBytes): DraftMessageStore {
         counter: typeof message.counter === 'number' ? message.counter : 0,
         imageCounter: typeof message.imageCounter === 'number' ? message.imageCounter : 0,
         at: typeof message.at === 'number' ? message.at : 0,
+        attempt: parseAttempt(message.attempt),
       };
     }
     return out;
@@ -305,6 +324,8 @@ export function writeDraftMessage(
     attachments?: Iterable<PendingAttachment>;
     counter?: number;
     imageCounter?: number;
+    /** Omitted, the draft keeps the one it has. */
+    attempt?: SendAttempt;
   },
 ): void {
   const current = (store ??= {});
@@ -337,6 +358,7 @@ export function writeDraftMessage(
       previous.pastes.length === pastes.length &&
       previous.pastes.every((paste, i) => paste.token === pastes[i].token && paste.content === pastes[i].content) &&
       (previous.imageCounter ?? 0) === (message.imageCounter ?? 0) &&
+      (!message.attempt || previous.attempt?.key === message.attempt.key) &&
       previous.attachments.length === attachments.length &&
       previous.attachments.every((attachment, index) => attachment === attachments[index])
     )
@@ -348,6 +370,7 @@ export function writeDraftMessage(
       counter: message.counter ?? 0,
       imageCounter: message.imageCounter ?? 0,
       at: Date.now(),
+      attempt: message.attempt ?? previous?.attempt,
     };
   }
   dirty = true;
@@ -360,7 +383,13 @@ export function writeDraftMessage(
 
 // Composers on screen, by draft key. Each owns its live attachments, so a file
 // written only to the store would be lost on its next save.
-type LiveDraft = { attachments: () => PendingAttachment[]; add: (file: PendingAttachment, maximum: number) => void };
+type LiveDraft = {
+  attachments: () => PendingAttachment[];
+  add: (file: PendingAttachment, maximum: number) => void;
+  restore: (message: UnsentMessage) => void;
+};
+/** A message that left the composer, but whose send failed. */
+export type UnsentMessage = Pick<DraftMessage, 'text' | 'pastes' | 'attachments'> & { attempt: SendAttempt };
 const liveDrafts = new Map<string, LiveDraft>();
 
 export function holdLiveDraft(key: string, draft: LiveDraft): () => void {
@@ -396,6 +425,42 @@ export async function addToDraft(
     imageCounter: staged.counter,
   });
   return 'added';
+}
+
+/** Put a message whose send failed back into its draft, open or closed, before newer words. */
+export function returnToDraft(key: string, message: UnsentMessage): void {
+  const live = liveDrafts.get(key);
+  if (live) {
+    live.restore(message);
+    return;
+  }
+  const draft = peekDraftMessage(key);
+  const restored = restoreImageReferences(
+    draft.text, draft.attachments, message.text, message.attachments, draft.imageCounter ?? 0,
+  );
+  writeDraftMessage(key, {
+    text: [restored.text, draft.text].filter(Boolean).join('\n\n'),
+    pastes: [...message.pastes, ...draft.pastes],
+    attachments: restored.attachments,
+    counter: Math.max(draft.counter, ...message.pastes.map((paste) => paste.id)),
+    imageCounter: restored.counter,
+    attempt: message.attempt,
+  });
+}
+
+/** What a send of this draft gives the gateway. Two equal drafts give equal text. */
+export function draftContent({ text, pastes, attachments }: Pick<DraftMessage, 'text' | 'pastes' | 'attachments'>): string {
+  return JSON.stringify([
+    text.trim(),
+    pastes.filter((paste) => text.includes(paste.token)).map((paste) => [paste.token, paste.content.length]),
+    referencedAttachments(text, attachments).map((file) => [file.id, file.base64.length]),
+  ]);
+}
+
+/** Whether the draft still holds exactly the message that went out with `sendKey`. */
+export function draftHoldsSend(key: string, sendKey: string): boolean {
+  const draft = peekDraftMessage(key);
+  return draft.attempt?.key === sendKey && draft.attempt.content === draftContent(draft);
 }
 
 /** Forget one session's draft message (it was sent, or its session is gone). */

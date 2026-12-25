@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { isVideoMediaType } from '../../lib/attachments';
 import { referencedAttachments } from '../../lib/composer-images';
+import { draftContent, peekDraftMessage, returnToDraft } from '../../lib/draft-messages';
 import { isLayerUp } from '../../lib/edge-back';
 import { projectPath } from '../../lib/fleet';
-import { GatewayError, cachedTerminalTurn } from '../../lib/gateway';
+import { GatewayError, cachedTerminalTurn, isSettledTurnStatus } from '../../lib/gateway';
 import { collapsePastePlaceholders, expandPastePlaceholders } from '../../lib/paste';
 import { isAtBottom } from '../../lib/reading-position';
 import type { Turn } from '../../lib/wire.generated';
@@ -13,7 +14,7 @@ import type { SessionParts } from './model';
 import { settledTurnRow } from './turn-data';
 import type { RunningTurn } from './live-turn';
 
-function isQueuedSubmission(turn: Turn): boolean {
+function isQueuedSubmission(turn: Pick<Turn, 'status'>): boolean {
   return turn.status === 'queued';
 }
 
@@ -54,7 +55,7 @@ export function useSessionSubmission({
   followState: { scrollRef, setSubmitScrollRequest },
   runningTurnState: { runningTurnRef, updateRunningTurn },
   queuedDrafts: {
-    authoredQueueRef, rememberQueued, restoreComposerImages, restoreCancelledQueued, rememberSent,
+    authoredQueueRef, rememberQueued, restoreCancelledQueued, rememberSent, landedRef,
   },
   submissionState: { submitsInFlightRef, endedInFlightRef, setHidePendingPrompt, cancelRef },
   transcriptFollow: { pinToEnd },
@@ -211,6 +212,32 @@ export function useSessionSubmission({
     const pendingAttachments = ownedAttachments;
     const pendingPastes = pastes;
     const sent: GatewayAttachment[] = pendingAttachments;
+    const message = {
+      text: authoredRequest, pastes: Array.from(pendingPastes.values()), attachments: pendingAttachments,
+    };
+    // The gateway can have a message whose answer got lost. The same message goes out with
+    // the same key, and the gateway answers with the turn that it has.
+    const content = draftContent(message);
+    const commentsSent = JSON.stringify(sentComments);
+    const last = peekDraftMessage(draftMessageId).attempt;
+    const isRepeat = last?.content === content && last.comments === commentsSent;
+    const key = isRepeat ? last.key : `companion:${randomUuid()}`;
+    const submit = async (onUploadProgress?: (percent: number) => void) => {
+      const turn = await client.submitTurn(sid, request, {
+        displayRequest, attachments: sent, comments: sentComments, idempotencyKey: key, onUploadProgress,
+      }).catch((cause: unknown) => {
+        const landed = landedRef.current.get(key);
+        if (landed) return landed;
+        returnToDraft(draftMessageId, { ...message, attempt: { key, content, comments: commentsSent } });
+        throw cause;
+      });
+      const isEnded = isRepeat && isSettledTurnStatus(turn.status);
+      if (isEnded && visit === intakeGenerationRef.current) {
+        setComposerNotice('Vis already had this message.');
+        subscriptions.refreshSession(sid);
+      }
+      return { ...turn, isEnded };
+    };
     // A queue row shrinks the viewport. At the live edge, follow that resize
     // immediately rather than blocking its correction with a smooth scroll.
     const enqueue = running || runningTurn || queued.length;
@@ -239,11 +266,7 @@ export function useSessionSubmission({
       const dropStandIn = () => setSendingQueued((current) => current.filter((row) => row.turnId !== standIn.turnId));
       setSendingQueued((current) => [...current, standIn]);
       const send = async () => {
-        const submitted = await client.submitTurn(sid, request, {
-          displayRequest,
-          attachments: sent,
-          comments: sentComments,
-        }).catch((cause: unknown) => {
+        const submitted = await submit().catch((cause: unknown) => {
           dropStandIn();
           throw cause;
         });
@@ -271,7 +294,8 @@ export function useSessionSubmission({
         // turn that the stream has already shown, or a rail that changed owners.
         const current = runningTurnRef.current;
         const sameOwner = current === previous || (!!previous?.id && current?.id === previous.id);
-        if (!isQueuedSubmission(submitted) && sameOwner && current?.id !== queuedId && !proof && !submitEnded(queuedId)) {
+        if (!isQueuedSubmission(submitted) && sameOwner && current?.id !== queuedId && !proof
+          && !submitted.isEnded && !submitEnded(queuedId)) {
           setRunning(true);
           const started: RunningTurn = {
             id: queuedId,
@@ -290,8 +314,6 @@ export function useSessionSubmission({
       };
       await send().catch((cause: unknown) => {
         if (visit !== intakeGenerationRef.current) return;
-        restoreComposerImages(authoredRequest, pendingAttachments, true);
-        setPastes((current) => new Map([...pendingPastes, ...current]));
         showSendRefusal(cause);
         requestAnimationFrame(() => composerRef.current?.focus());
       }).finally(() => checkAttach());
@@ -323,18 +345,11 @@ export function useSessionSubmission({
     const checkAttach = subscriptions.recovery(sid)?.beginSubmit() ?? (() => undefined);
     if (!submitsInFlightRef.current) endedInFlightRef.current.clear();
     submitsInFlightRef.current += 1;
-    await client
-      .submitTurn(sid, request, {
-          displayRequest,
-          attachments: sent,
-          comments: sentComments,
-          onUploadProgress: (percent) =>
-            updateRunningTurn((turn) => {
-              if (turn !== optimistic || turn.upload?.percent === percent) return turn;
-              optimistic = { ...turn, upload: { percent } };
-              return optimistic;
-            }),
-      })
+    await submit((percent) => updateRunningTurn((turn) => {
+      if (turn !== optimistic || turn.upload?.percent === percent) return turn;
+      optimistic = { ...turn, upload: { percent } };
+      return optimistic;
+    }))
       .then((submitted) => {
         if (visit !== intakeGenerationRef.current) return;
         if (comments.length) hideComments(comments);
@@ -360,7 +375,7 @@ export function useSessionSubmission({
           }
         } else if (runningTurnRef.current === optimistic) {
           // Only the optimistic rail belongs to the reply. A live frame owns its ID.
-          const ended = !!submitEnded(submittedId);
+          const ended = submitted.isEnded || !!submitEnded(submittedId);
           updateRunningTurn(() => ended ? null : { ...optimistic, id: submittedId, upload: undefined });
           setRunning(!ended);
         }
@@ -370,13 +385,11 @@ export function useSessionSubmission({
         }
       })
       .catch((cause: unknown) => {
-        if (visit !== intakeGenerationRef.current) return;
         if (runningTurnRef.current === optimistic) {
           setRunning(false);
           updateRunningTurn(() => null);
         }
-        restoreComposerImages(authoredRequest, pendingAttachments, true);
-        setPastes((current) => new Map([...pendingPastes, ...current]));
+        if (visit !== intakeGenerationRef.current) return;
         showSendRefusal(cause);
         requestAnimationFrame(() => composerRef.current?.focus());
       }).finally(() => {

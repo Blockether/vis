@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { QueueEdit } from '../../components/QueueEditDialog';
 import { hasAttachmentBytes, pendingFromGateway, type PendingAttachment } from '../../lib/attachments';
 import { restoreImageReferences } from '../../lib/composer-images';
+import { draftHoldsSend } from '../../lib/draft-messages';
 import {
   mergeQueueBacklog, reorderQueuedTurns, type QueueDelta, type QueueOrderDelta,
 } from '../../lib/gateway';
 import type { ComposerPaste } from '../../lib/paste';
 import type { PromptRecall } from '../../lib/prompt-history';
-import type { QueuePausedMarker } from '../../lib/wire.generated';
+import type { QueuePausedMarker, Turn } from '../../lib/wire.generated';
 import type { GatewayAttachment, QueuedTurn, HeldAttachment } from '../../lib/types';
 import { randomUuid } from '../../lib/uuid';
 import type { SessionParts } from './model';
@@ -121,6 +122,7 @@ export function useTurnQueue({
 
 export function useQueuedDrafts({
   route: { client, sid },
+  conversation: { draftMessageId },
   draft: { composerRef, attachmentsRef, imageCounterRef, setPrompt },
   sessionNotices: { setError },
   turnState: { turnsRef },
@@ -128,7 +130,7 @@ export function useQueuedDrafts({
   completionState: { recallHistory, promptRecallRef, recallDraftRef },
   draftAttachments: { intakeGenerationRef, setAttachments, setPastes },
 }: Pick<SessionParts,
-  'route' | 'draft' | 'sessionNotices' | 'turnState' | 'turnQueue' | 'completionState' |
+  'route' | 'conversation' | 'draft' | 'sessionNotices' | 'turnState' | 'turnQueue' | 'completionState' |
   'draftAttachments'
 >) {
   // turn id -> what THIS device authored for a message it queued behind the running
@@ -187,15 +189,31 @@ export function useQueuedDrafts({
         imageCounterRef.current,
       );
       imageCounterRef.current = restored.counter;
-      setPrompt(
-        prepend
-          ? [restored.text, current].filter(Boolean).join('\n\n')
-          : [current.trimEnd(), restored.text].filter(Boolean).join('\n\n'),
-      );
+      const joined = prepend
+        ? [restored.text, current].filter(Boolean).join('\n\n')
+        : [current.trimEnd(), restored.text].filter(Boolean).join('\n\n');
+      setPrompt(joined);
       setAttachments(restored.attachments);
+      return joined;
     },
     [setPrompt, setAttachments, composerRef, attachmentsRef, imageCounterRef],
   );
+
+  // The turns that the gateway named with the key of a send. The answer to a send can get
+  // lost, but its turn still comes with an event or with the next attach.
+  const landedRef = useRef(new Map<string, Pick<Turn, 'turn_id' | 'status'>>());
+  const noteLanded = useCallback((key: string, turn: Pick<Turn, 'turn_id' | 'status'>) => {
+    const landed = landedRef.current;
+    landed.delete(key);
+    landed.set(key, turn);
+    while (landed.size > 32) landed.delete(landed.keys().next().value!);
+    if (!draftHoldsSend(draftMessageId, key)) return;
+    // The message came back to the composer, but the gateway has it.
+    setAttachments([]);
+    setPrompt('');
+    setPastes(new Map());
+    setError(null);
+  }, [draftMessageId, setAttachments, setPrompt, setPastes, setError]);
 
   // A recalled prompt comes back with the images it was sent with; leaving the
   // recall gives the draft its own attachments back.
@@ -322,6 +340,6 @@ export function useQueuedDrafts({
 
   return {
     authoredQueueRef, rememberQueued, restoreComposerImages, recallAttachments, restoreCancelledQueued,
-    queueEdit, setQueueEdit, editQueued, moveQueued, rememberSent,
+    landedRef, noteLanded, queueEdit, setQueueEdit, editQueued, moveQueued, rememberSent,
   };
 }

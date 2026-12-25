@@ -64,7 +64,7 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
   const draftAttachments = useDraftAttachments({ route, conversation, draft, readStatus });
   const voiceState = useVoiceState({ route, draftAttachments });
   const queuedDrafts = useQueuedDrafts({
-    route, draft, sessionNotices, turnState, turnQueue, completionState, draftAttachments,
+    route, conversation, draft, sessionNotices, turnState, turnQueue, completionState, draftAttachments,
   });
   const responseSettings = useResponseSettings({ route, turnState, draftAttachments });
   const sessionVisit = useSessionVisit({
@@ -89,7 +89,9 @@ export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
     conversation, turnState, transcriptWindow, followState, readingPlace, sessionVisit, transcriptFollow,
   });
   useViewportChanges({ route, draft, followState, readingPlace, transcriptFollow });
-  const draftStorage = useDraftStorage({ route, conversation, draft, sessionNotices, draftAttachments });
+  const draftStorage = useDraftStorage({
+    route, conversation, draft, sessionNotices, draftAttachments, queuedDrafts,
+  });
   const recorderOptions = useRecorderOptions({
     draft, voiceState, responseSettings, modelOptions, voiceCapabilities,
   });
