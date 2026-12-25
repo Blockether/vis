@@ -43,6 +43,18 @@ describe('desktop row action menu', () => {
     expect(trigger).toHaveFocus();
   });
 
+  // Regression: the menu stopped these keys and called `window.close()`, so no action ran.
+  it.each(['Enter', ' '])('leaves the key "%s" to the focused action', (key) => {
+    const closeWindow = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const { trigger, rename } = setup();
+    fireEvent.click(trigger);
+    // A browser turns the key into a click only when nothing prevents it.
+    if (fireEvent.keyDown(document.activeElement!, { key })) fireEvent.click(document.activeElement!);
+    expect(rename).toHaveBeenCalledOnce();
+    expect(closeWindow).not.toHaveBeenCalled();
+    closeWindow.mockRestore();
+  });
+
   it('keeps keyboard focus inside the menu and dismisses on outside click or resize', () => {
     const { trigger } = setup();
     fireEvent.click(trigger);

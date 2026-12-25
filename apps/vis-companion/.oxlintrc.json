@@ -9,6 +9,8 @@
     "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
     // `a() || b()` runs `b` when `a` did nothing.
     "no-unused-expressions": ["error", { "allowShortCircuit": true }],
+    // Without a local of this name, the code reads or calls the one of `window`: `close()` shuts the page.
+    "no-restricted-globals": ["error", "blur", "close", "closed", "event", "find", "focus", "length", "name", "open", "opener", "origin", "parent", "print", "scroll", "status", "stop", "top"],
     "typescript/no-this-alias": ["error", { "allowedNames": ["box", "target"] }],
     // Text from a program is cleaned of control characters.
     "no-control-regex": "off",

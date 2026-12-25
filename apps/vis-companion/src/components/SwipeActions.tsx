@@ -236,12 +236,6 @@ function RowActionMenu({
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={compact ? { ...at, width } : at}>
           <div
             ref={panelRef}
-        onKeyDownCapture={(event) => {
-          if (!open || (event.key !== 'Enter' && event.key !== ' ')) return;
-          event.preventDefault();
-          event.stopPropagation();
-          close();
-        }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
