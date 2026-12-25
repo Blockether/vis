@@ -22,6 +22,7 @@ import {
   plateFit,
   type PictureSize,
 } from '../lib/media-frame';
+import { useDragScroll } from '../lib/drag-scroll';
 import { ImageGallery } from '../lib/gallery';
 import type { TranscriptionSegment, TurnAttachment } from '@/lib/wire.generated';
 import { ArrowOutIcon, ChevronIcon, DownloadIcon, PauseIcon, PlayIcon, ShareIcon } from './icons';
@@ -678,6 +679,7 @@ export function MediaRecording({
  */
 export function MediaCarousel({ summary, children }: { summary: string; children: ReactNode }) {
   const stripRef = useRef<HTMLDivElement>(null);
+  useDragScroll(stripRef);
   const [room, setRoom] = useState({ back: false, forward: false });
   const measure = () => {
     const strip = stripRef.current;

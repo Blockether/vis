@@ -1401,6 +1401,46 @@ describe('the carousel is the gallery', () => {
     expect([previous().disabled, next().disabled]).toEqual([false, true]);
   });
 
+  // User report: the row moved under a finger, but not under the mouse.
+  it('follows a mouse drag to a whole picture and does not open the one under it', () => {
+    act(() => root.render(
+      <MediaCarousel summary="3 images">
+        {[0, 1, 2].map((at) => (
+          <MediaTile key={at}>
+            <ExpandableImage src={`blob:drag-${at}`} alt={`drag-${at}.png`} className="size-8" galleryAt={at} />
+          </MediaTile>
+        ))}
+      </MediaCarousel>,
+    ));
+    const strip = host.querySelector<HTMLElement>('[role="group"][aria-label="3 images"]')!;
+    Object.defineProperties(strip, { clientWidth: { value: 400 }, scrollWidth: { value: 900 } });
+    Object.defineProperty(strip.children[1], 'offsetLeft', { value: 300 });
+    const scrollTo = vi.fn();
+    strip.scrollTo = scrollTo as typeof strip.scrollTo;
+    const picture = control('Open drag-0.png full screen');
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const mouse = (type: string, clientX: number, buttons: number) => act(() => {
+      picture.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', clientX, buttons, bubbles: true }));
+    });
+    try {
+      mouse('pointerdown', 300, 1);
+      mouse('pointermove', 100, 1);
+      expect(strip.scrollLeft).toBe(200);
+      now.mockReturnValue(1000);
+      mouse('pointerup', 100, 0);
+      act(() => { picture.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true })); });
+    } finally {
+      now.mockRestore();
+    }
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 300 });
+    expect(document.querySelector('dialog[open]')).toBeNull();
+
+    mouse('pointerdown', 300, 1);
+    mouse('pointerup', 300, 0);
+    act(() => picture.click());
+    expect(document.querySelector('dialog[open]')).not.toBeNull();
+  });
+
   it('hands a tapped tile the pictures laid out beside it', () => {
     act(() =>
       root.render(

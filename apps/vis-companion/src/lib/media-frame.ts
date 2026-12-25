@@ -86,7 +86,7 @@ export function mediaGroupLayout(count: number): MediaLayout {
  * on their number, and a scroll always stops at the start of a picture.
  */
 export const mediaCarouselClass =
-  'flex min-w-0 snap-x snap-mandatory gap-(--layout-gap) overflow-x-auto overscroll-x-contain [scrollbar-width:none] motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden';
+  'flex min-w-0 select-none snap-x snap-mandatory gap-(--layout-gap) overflow-x-auto overscroll-x-contain [scrollbar-width:none] motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden';
 
 /** One picture of the carousel, reserved before its bytes land. Its width leaves a
  *  part of the next picture in view, which shows that the row scrolls. It holds the
