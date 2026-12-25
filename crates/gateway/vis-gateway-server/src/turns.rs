@@ -164,6 +164,8 @@ pub(crate) trait Factories: Send + Sync {
     fn titler(&self) -> Option<Titler> {
         None
     }
+    /// No turn runs any more. Write what is still only in memory.
+    fn stopped(&self) {}
 }
 pub(crate) use vis_engine::title::Titler;
 pub(crate) struct Execution {
@@ -1566,6 +1568,7 @@ impl Turns for NativeTurns {
             for warmer in self.0.warmers.take().into_values() {
                 warmer.close();
             }
+            self.0.factories.stopped();
             // No provider can still write after dropping the run tasks.
             let abandoned = self.0.store.recover_turns(true).await?;
             self.0.events.end_dead_turns(abandoned.closed).await;
@@ -3537,6 +3540,42 @@ mod tests {
         assert!(!before);
         assert_eq!(held, (true, false, false, 0));
         assert!(!after);
+    }
+
+    #[tokio::test]
+    async fn shutdown_tells_the_factories_once() {
+        use super::*;
+        use vis_gateway_core::testing::ManualClock;
+
+        #[derive(Default)]
+        struct Stops(std::sync::atomic::AtomicUsize);
+        impl Factories for Stops {
+            fn build<'a>(
+                &'a self,
+                _: &'a SessionFacts,
+                _: &'a Turn,
+                _: CacheWarmer,
+            ) -> ApiFuture<'a, Execution> {
+                unreachable!("The test starts no turn.")
+            }
+            fn stopped(&self) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let home =
+            std::env::temp_dir().join(format!("vis-turn-stop-{}", NativeRandom.uuid().unwrap()));
+        std::fs::create_dir(&home).unwrap();
+        let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+        assert_eq!(opened.await.unwrap(), Ok(()));
+        let store = Arc::new(store);
+        let clock = Arc::new(ManualClock::new(900));
+        let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
+        let stops = Arc::<Stops>::default();
+        let turns = NativeTurns::with_factories(store, events, clock, stops.clone());
+        turns.shutdown().await.unwrap();
+        drop((turns, worker));
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(stops.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

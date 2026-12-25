@@ -21,7 +21,8 @@ mod transport;
 
 pub use driver::thread::{ThreadCursor, ThreadCursors};
 pub use driver::{
-    ModelDriver, ModelDriverBuilder, NetworkTimeouts, Observer, RetryPolicy, Timeouts,
+    CalibrationStore, ModelDriver, ModelDriverBuilder, NetworkTimeouts, Observer, RetryPolicy,
+    Timeouts,
 };
 pub use fleet::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved, TagsOwned,

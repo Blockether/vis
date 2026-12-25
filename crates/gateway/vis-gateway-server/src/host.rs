@@ -430,6 +430,10 @@ impl Factories for NativeExecution {
         })
     }
 
+    fn stopped(&self) {
+        self.provider.save_calibration();
+    }
+
     fn build<'a>(
         &'a self,
         facts: &'a SessionFacts,

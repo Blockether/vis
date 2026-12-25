@@ -302,16 +302,20 @@ struct Driver {
     calibration: Arc<Learned>,
 }
 
-type SaveCalibration = Arc<dyn Fn(&vis_engine::request_health::Calibration) + Send + Sync>;
+/// Keeps the learned token factors, so that a restart has them.
+pub trait CalibrationStore: Send + Sync {
+    /// Take changed factors. A model step calls this, so it must not wait for the disk.
+    fn changed(&self, table: &vis_engine::request_health::Calibration);
+    /// Write what is still only in memory. This waits for the disk.
+    fn save(&self);
+}
 
-/// The learned token factors and where a change goes. The host saves them so
-/// a restart keeps them.
+/// The learned token factors and where a change goes.
 #[derive(Default)]
 struct Learned {
     measurements: Lock<preflight::Measurements>,
     table: Lock<vis_engine::request_health::Calibration>,
-    /// Held during a save, so the newest factors reach the file last.
-    save: Option<Lock<SaveCalibration>>,
+    store: Option<Arc<dyn CalibrationStore>>,
 }
 
 impl Driver {
@@ -324,17 +328,15 @@ impl Driver {
         encoded
     }
 
-    /// Take one usage sample and save the factors when they change.
+    /// Take one usage sample. The next prediction uses it.
     fn learn(&self, route: &str, request: &CanonicalRequest, estimate: u64, input: u64) {
         let learned = &self.calibration;
-        let changed = learned
-            .table
-            .lock()
-            .observe(route, request, estimate, input);
-        if changed && let Some(save) = &learned.save {
-            let save = save.lock();
-            let table = learned.table.lock().clone();
-            save(&table);
+        let mut table = learned.table.lock();
+        // Tell the store under the lock, so that it gets the newest factors last.
+        if table.observe(route, request, estimate, input)
+            && let Some(store) = &learned.store
+        {
+            store.changed(&table);
         }
     }
 }
@@ -387,16 +389,16 @@ impl ModelDriverBuilder {
         self
     }
 
-    /// Start from saved token factors and save each change.
+    /// Start from saved token factors and give each change to `store`.
     pub fn with_calibration(
         mut self,
         saved: vis_engine::request_health::Calibration,
-        save: SaveCalibration,
+        store: Arc<dyn CalibrationStore>,
     ) -> Self {
         self.0.calibration = Arc::new(Learned {
             measurements: Lock::default(),
             table: Lock::new(saved),
-            save: Some(Lock::new(save)),
+            store: Some(store),
         });
         self
     }
@@ -507,6 +509,14 @@ impl ModelDriver {
         driver.0.spend = self.0.spend.clone();
         driver.0.calibration = self.0.calibration.clone();
         driver.build()
+    }
+
+    /// Write the learned token factors that are still only in memory. The host calls this
+    /// when it stops.
+    pub fn save_calibration(&self) {
+        if let Some(store) = &self.0.calibration.store {
+            store.save();
+        }
     }
 
     pub fn config(&self) -> Configured {

@@ -1,4 +1,9 @@
-use crate::native::{NativeHttp, credentials::NativeCredentials, routes::Routes};
+use crate::native::{
+    NativeHttp,
+    calibration::{self, CalibrationFile},
+    credentials::NativeCredentials,
+    routes::Routes,
+};
 use crate::{
     Configured, Definition, ModelDriver, NetworkTimeouts, Observer, RetryPolicy, TagsOwned,
     Timeouts,
@@ -335,7 +340,8 @@ pub(crate) fn native_routes(
 ) -> (ModelDriver, Arc<Routes>) {
     let time = Arc::new(NativeTime(Instant::now()));
     let threads = Arc::new(crate::native::threads::ThreadFiles::new(&options.vis_home));
-    let saved = crate::native::calibration::load(&options.vis_home);
+    let saved = calibration::load(&options.vis_home);
+    let learned = Arc::new(CalibrationFile::new(&options.vis_home, time.clone()));
     let home = options.vis_home.clone();
     let credentials = Arc::new(NativeCredentials::new(
         options.vis_home,
@@ -357,10 +363,7 @@ pub(crate) fn native_routes(
     .with_retry_policy(options.retry)
     .with_descriptions(home.join("image-descriptions"))
     .with_thread_cursors(threads)
-    .with_calibration(
-        saved,
-        Arc::new(move |calibration| crate::native::calibration::save(&home, calibration)),
-    );
+    .with_calibration(saved, learned);
     #[cfg(feature = "native-websocket")]
     let driver = driver.with_websocket(Arc::new(crate::native::NativeWebSocket::default()));
     let driver = driver.build();

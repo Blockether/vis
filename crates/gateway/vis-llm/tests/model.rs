@@ -461,6 +461,28 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
     );
 }
 
+/// A step does not wait for the disk to keep what it learned.
+#[tokio::test]
+async fn learned_token_factors_work_at_once_and_reach_the_disk_when_the_host_stops() {
+    let script = Script::start();
+    let text = format!("Script text turn.{}", " More words.".repeat(200));
+    let estimate = async |hub: &vis_llm::native::NativeProviders| {
+        let ask = vec![text_message(Role::User, &text)];
+        let reply = request_thread(hub, "session", ask).await;
+        reply.continuation.estimated_input_tokens.unwrap()
+    };
+    let hub = script.hub("openai-compatible-chat", None);
+    let before = estimate(&hub).await;
+    let learned = estimate(&hub).await;
+    assert!(learned * 3 < before, "{learned} {before}");
+    let file = script.home.join("token-calibration.json");
+    assert!(!file.exists());
+    hub.driver.save_calibration();
+    assert!(file.exists());
+    let next = script.hub("openai-compatible-chat", None);
+    assert_eq!(estimate(&next).await, learned);
+}
+
 #[tokio::test]
 async fn session_preview_skips_rejected_credentials_until_reconnected() {
     let script = Script::start();
