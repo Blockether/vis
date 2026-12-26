@@ -241,7 +241,7 @@ describe('queued turns tray', () => {
   // User request: a queued row shows the words of a message without Markdown marks or styles.
   it('shows a Markdown message as plain words', () => {
     const text = '# Plan\nCheck **the build** and `npm test`\n- one';
-    render(<QueuedTurnsTray client={gateway()} sid="s" queued={[{ ...second, request: text, preview: text }]}
+    render(<Tray client={gateway()} sid="s" queued={[{ ...second, request: text, preview: text }]}
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
     const tray = screen.getByRole('region', { name: 'Queued messages' });
     expect(tray.textContent?.replace(/\s+/g, ' ')).toContain('Plan Check the build and npm test • one');

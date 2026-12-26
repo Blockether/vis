@@ -58,7 +58,7 @@ describe('execution grouping', () => {
   });
 
   it.each([
-    { language: 'python', code: "a = 'ż'\nb = await show(id=1)\nprint(b)\ndone()", failed: 'await show(id=1)', rows: ['2'], near: 'print(b)', far: 'done()' },
+    { language: 'javascript', code: "a = 'ż'\nb = await show(id=1)\nprint(b)\ndone()", failed: 'await show(id=1)', rows: ['2'], near: 'print(b)', far: 'done()' },
     { language: 'clojure', code: '(def a 1)\n(let [b 0]\n  (/ a b))\n(prn a)\n(done)', failed: '(let [b 0]\n  (/ a b))', rows: ['2', '3'], near: '(prn a)', far: '(done)' },
   ])('shows a $language error under the code that failed', ({ language, code, failed, rows, near, far }) => {
     const size = (text: string) => new TextEncoder().encode(text).length;

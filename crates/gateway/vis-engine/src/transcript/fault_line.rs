@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_babashka_form_names_its_lines() {
+    fn a_failed_form_names_all_its_lines() {
         assert_eq!(
             failed("(def a 1)\n(let [b 0]\n  (/ a b))", 10, 31),
             "Error: bad\nat lines 2-3: (let [b 0]"
