@@ -1514,6 +1514,17 @@ fn an_open_goal_stays_in_front_of_the_model() {
         .chain([
             vec![Act::Aim, Act::Drop, Act::Steps, Act::FoldTurn],
             vec![Act::Aim, Act::Full, Act::Drop, Act::Text, Act::Full],
+            // The history of the store has no news of the end, so Vis tells it again.
+            vec![Act::Aim, Act::Drop, Act::Switch, Act::Steps, Act::Text],
+            vec![
+                Act::Aim,
+                Act::Drop,
+                Act::Steps,
+                Act::Restart,
+                Act::Steps,
+                Act::Text,
+            ],
+            vec![Act::Aim, Act::Drop, Act::Switch, Act::FoldTurn, Act::Text],
         ]);
     let jobs = sessions
         .enumerate()

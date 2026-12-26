@@ -338,8 +338,9 @@ impl NativeStore {
         })
     }
 
+    /// The turn whose request set the newest goal, also after the end of the goal.
     pub(crate) fn goal_turn(&self, sid: String) -> StoreFuture<'_, Option<u64>> {
-        self.read(move |r| goal_turn(r.db, &sid, &r.db.turn_history(&sid)?))
+        self.read(move |r| goal_turn(r.db, &sid, &r.db.turn_history(&sid)?, |_| true))
     }
 
     pub(crate) fn fold_session(
@@ -397,8 +398,13 @@ fn stale() -> FoldError {
     )
 }
 
-/// The turn whose request set the goal that is still open.
-fn goal_turn(db: &dyn db::Store, sid: &str, rows: &[db::TurnHistory]) -> db::Result<Option<u64>> {
+/// The turn whose request set the newest goal, if that goal is wanted.
+fn goal_turn(
+    db: &dyn db::Store,
+    sid: &str,
+    rows: &[db::TurnHistory],
+    is_wanted: impl Fn(&Goal) -> bool,
+) -> db::Result<Option<u64>> {
     let Some(goal) = db.session_goal(sid)? else {
         return Ok(None);
     };
@@ -412,7 +418,7 @@ fn goal_turn(db: &dyn db::Store, sid: &str, rows: &[db::TurnHistory]) -> db::Res
     };
     let turn = rows.iter().rev().find(is_set_by);
     Ok(turn
-        .filter(|_| goal.status.is_open())
+        .filter(|_| is_wanted(&goal))
         .and_then(|row| u64::try_from(row.turn_pos).ok()?.checked_add(1)))
 }
 
@@ -457,7 +463,7 @@ fn settled(
         return Ok(None);
     };
     let position = row.turn_pos as u64 + 1;
-    let goal = goal_turn(db, &run.session_id, &rows)?;
+    let goal = goal_turn(db, &run.session_id, &rows, |goal| goal.status.is_open())?;
     let mut universe = fold::Universe {
         current_turn: Some(position),
         ..Default::default()

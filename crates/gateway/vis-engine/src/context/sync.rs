@@ -6,7 +6,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_gateway_core::services::ShellUpdate;
 
-const CLEARED: &str = "Goal cleared";
+/// The line that tells the model that the user cleared the goal.
+pub const GOAL_CLEARED: &str = "Goal cleared";
 
 #[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
 enum Key {
@@ -139,7 +140,7 @@ impl ContextSync {
         self.current.retain(|key, _| matches!(key, Key::App(_)));
         if let Some(goal) = goal {
             let status = if goal.status == Status::Cleared {
-                CLEARED.into()
+                GOAL_CLEARED.into()
             } else {
                 format!("Goal: {}", goal.status.wire())
             };
@@ -156,7 +157,7 @@ impl ContextSync {
         }
         for (key, value) in &patch {
             lines.push(match key {
-                Key::Goal => value.clone().unwrap_or_else(|| CLEARED.into()),
+                Key::Goal => value.clone().unwrap_or_else(|| GOAL_CLEARED.into()),
                 Key::Objective => match value {
                     Some(line) => line.clone(),
                     None => continue,

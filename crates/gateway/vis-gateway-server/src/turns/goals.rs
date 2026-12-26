@@ -7,6 +7,7 @@ use vis_engine::{
     goal::{self, Command, Control, Goal, GoalError},
     reducer::Outcome,
 };
+use vis_llm_providers::canonical::Content;
 
 #[derive(Default)]
 pub(super) struct Active {
@@ -167,7 +168,7 @@ pub(super) async fn start(
     };
     let set_in = match &current {
         Some(goal) if goal.is_set_by(&turn.presentation.request) => Some(policy.turn_position),
-        Some(goal) if goal.status.is_open() => {
+        Some(goal) if goal.status.is_open() || goal.status == goal::Status::Cleared => {
             let found = host.0.store.goal_turn(sid.clone()).await;
             found.map_err(store_error)?
         }
@@ -256,24 +257,43 @@ pub(super) fn shown_in(policy: &TurnPolicy) -> Option<u64> {
     let live = policy.goal.lock();
     live.current.as_ref().filter(|goal| goal.status.is_open())?;
     let turn = live.set_in?;
-    let is_old =
-        |prior: &crate::store::folds::Prior| prior.history.turns.iter().any(|(at, _)| *at == turn);
-    let is_folded =
-        |folds: &Arc<vis_engine::fold::Ledger>| folds.snapshot().visibility().hidden(turn, None);
-    (turn == policy.turn_position
-        || (policy.prior.as_ref().is_some_and(is_old)
-            && !policy.folds.as_ref().is_some_and(is_folded)))
-    .then_some(turn)
+    (turn == policy.turn_position || old_words(policy, turn).is_some()).then_some(turn)
 }
 
-/// The status of an open goal, or of a goal that ended in this turn. Its words are in the
-/// request that set it.
+/// The messages from the request of an old turn on, while no fold hides that turn.
+fn old_words(policy: &TurnPolicy, turn: u64) -> Option<&[Message]> {
+    let history = &policy.prior.as_ref()?.history;
+    let (_, span) = history.turns.iter().find(|(at, _)| *at == turn)?;
+    let is_folded =
+        |folds: &Arc<vis_engine::fold::Ledger>| folds.snapshot().visibility().hidden(turn, None);
+    (!policy.folds.as_ref().is_some_and(is_folded))
+        .then(|| history.messages.get(span.start..))
+        .flatten()
+}
+
+/// The model sees the request of a cleared goal, but not the news that the user cleared it.
+/// The store does not keep that news, so a restart or another model loses it.
+fn is_news_lost(policy: &TurnPolicy, turn: u64) -> bool {
+    let is_news = |message: &Message| {
+        message.parts.context_iteration().is_some()
+            && message.parts.iter().any(|part| {
+                matches!(&part.content, Content::Text { text }
+                    if text.lines().any(|line| line == context::GOAL_CLEARED))
+            })
+    };
+    old_words(policy, turn).is_some_and(|words| !words.iter().any(is_news))
+}
+
+/// The status of an open goal, of a goal that ended in this turn, or of a cleared goal that
+/// still looks open to the model. Its words are in the request that set it.
 pub(super) fn note(policy: &TurnPolicy) -> Option<context::GoalNote> {
     let is_shown = shown_in(policy).is_some();
     let live = policy.goal.lock();
     let goal = live.current.as_ref()?;
     let is_open = goal.status.is_open();
-    (is_open || goal.is_ended_in(&policy.turn_id)).then(|| context::GoalNote {
+    let looks_open = goal.status == goal::Status::Cleared
+        && live.set_in.is_some_and(|turn| is_news_lost(policy, turn));
+    (is_open || goal.is_ended_in(&policy.turn_id) || looks_open).then(|| context::GoalNote {
         status: goal.status,
         objective: (is_open && !is_shown).then(|| goal.objective.clone()),
     })
