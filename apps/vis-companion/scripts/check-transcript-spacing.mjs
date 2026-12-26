@@ -144,6 +144,21 @@ try {
           assert.notEqual(after.icon, before.icon, 'hover did not highlight the icon');
           assert.equal(after.padding, '0px');
         }
+        // The name of a row, its target and its time stand on one line.
+        const drift = await page.locator('[data-activity-row]').evaluateAll((rows) => rows.flatMap((row) => {
+          const time = row.querySelector('h4 time, p time');
+          if (!time) return [];
+          const middles = [...time.closest('h4, p').querySelectorAll('span, time')].flatMap((element) =>
+            [...element.childNodes].filter((node) => node.nodeType === 3 && node.textContent.trim() &&
+              !element.closest('.sr-only')).map((node) => {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const box = range.getBoundingClientRect();
+              return box.top + box.height / 2;
+            }));
+          return [Math.max(...middles) - Math.min(...middles)];
+        }));
+        assert.ok(drift.length && drift.every((value) => value <= slack), `${device}: a step row is off its line by ${drift}px`);
         // An open step shows its code together with the output.
         assert.ok(await page.locator('[role="tabpanel"] [data-code-body]').count(), `${device}: an open step hides its code`);
       }

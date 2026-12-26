@@ -64,6 +64,15 @@ it('defines every typography role used by the app', () => {
   expect([...missing]).toEqual([]);
 });
 
+// User report: the steps, their tabs and Activity each had another size than the reply.
+it('reads the whole transcript at one size', () => {
+  const column = /\.transcript-column\s*\{([^}]*)\}/.exec(catalog)?.[1] ?? '';
+  for (const name of ['chip', 'meta', 'ui']) {
+    expect(column).toContain(`--text-${name}: var(--text-body);`);
+    expect(column).toContain(`--text-${name}--line-height: var(--text-body--line-height);`);
+  }
+});
+
 it('keeps label weight stable when controls change state', () => {
   const violations: string[] = [];
   const variant = /:emphasis-|\[aria-pressed[^\]]*\]\s*\{[^}]*font-weight/;

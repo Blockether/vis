@@ -157,6 +157,8 @@ it('uses a distinct mark for every built-in language and shows only the count be
     const row = document.querySelector(`[data-activity-row="0:${language}"]`)!;
     expect(row.querySelector('.sr-only')).toHaveTextContent(/Rust|Clojure|Python|JavaScript/);
     expect(row.querySelector('[data-language-logo]')).toHaveAttribute('data-language-logo', language);
+    // A logo beside text is as tall as the text.
+    expect(row.querySelector('[data-language-logo]')).toHaveClass('size-(--vis-icon-text)');
     expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('1 passed');
   }
 });

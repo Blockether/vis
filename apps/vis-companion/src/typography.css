@@ -79,6 +79,16 @@
   .type-tally         { @apply text-meta; }
 }
 
+/* The transcript reads at one size: replies, steps, their tabs, Activity and badges. */
+.transcript-column {
+  --text-chip: var(--text-body);
+  --text-chip--line-height: var(--text-body--line-height);
+  --text-meta: var(--text-body);
+  --text-meta--line-height: var(--text-body--line-height);
+  --text-ui: var(--text-body);
+  --text-ui--line-height: var(--text-body--line-height);
+}
+
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {
   [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-body; line-height: var(--text-body--line-height); }

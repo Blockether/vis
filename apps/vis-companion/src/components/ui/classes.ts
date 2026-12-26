@@ -4,6 +4,7 @@ export const iconSize = {
   row: 'size-(--vis-icon-row)',
   mark: 'size-(--vis-icon-mark)',
   chip: 'size-(--vis-icon-chip)',
+  text: 'size-(--vis-icon-text)',
 } as const;
 
 // The button owns the whole hit area, including the ink of its icon.

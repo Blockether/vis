@@ -1138,9 +1138,9 @@ function LanguageLogo({ language }: { language: string }) {
   const src = logosByLanguage.get(language);
   if (!src) return null;
   return language === 'rs'
-    ? <span data-language-logo={language} aria-hidden="true" className={`${iconSize.action} shrink-0 bg-code-result`}
+    ? <span data-language-logo={language} aria-hidden="true" className={`${iconSize.text} shrink-0 bg-code-result`}
         style={{ mask: `url("${src}") center / contain no-repeat` }} />
-    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.action} shrink-0`} src={src} />;
+    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.text} shrink-0`} src={src} />;
 }
 
 /** The logo names the language, so the text shows only the target. */
