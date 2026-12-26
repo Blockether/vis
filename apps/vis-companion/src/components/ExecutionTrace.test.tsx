@@ -50,7 +50,7 @@ describe('execution grouping', () => {
     const tabs = view.getAllByRole('tab');
     const weights = () => tabs.map(tab => [...tab.classList].filter(name => name.startsWith('emphasis-')));
     const before = weights();
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     expect(weights()).toEqual(before);
     const group = view.getByRole('tablist').closest('[data-slot="tabs"]');
     expect(group).toHaveClass('pl-(--layout-indent)');
@@ -80,10 +80,13 @@ describe('execution grouping', () => {
       expect(view.getAllByText('Error: bad call')).toHaveLength(1);
       expect(view.getByRole('tabpanel')).toHaveTextContent(near);
     };
-    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    // User request: the error stands in Code only, and a failed step opens there.
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     check();
-    expect(view.getByRole('tabpanel')).not.toHaveTextContent(far);
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Activity' }));
+    expect(marks()).toEqual([]);
+    expect(view.queryByText('Error: bad call')).toBeNull();
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     check();
     expect(view.getByRole('tabpanel')).toHaveTextContent(far);
     expect(view.getByRole('tabpanel')).not.toHaveTextContent('formatted');
@@ -98,17 +101,17 @@ describe('execution grouping', () => {
     for (const row of code.querySelectorAll('code > div')) expect(row.className).not.toMatch(/(^| )p[xl]-/);
   });
 
-  it('shows each diagnostic in Activity and beside its code', () => {
+  it('shows each diagnostic beside its code', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
       id: 'one', thinking: 'Check the file.', blocks: [{ status: 'failed',
         code: 'print(42)\nfail()', stdout: '42', activity: activity('failed', 'Search'),
         error: 'File unavailable',
       }],
     }])} />);
-    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     const tabs = view.getAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual([
-      'Activity', 'Thinking', 'Output',
+      'Activity', 'Thinking', 'Code',
     ]);
     for (const tab of tabs) {
       expect(tab.querySelector('svg')).toBeTruthy();
@@ -117,8 +120,8 @@ describe('execution grouping', () => {
     }
     for (const tab of tabs.slice(0, -1)) expect(tab).toHaveClass('after:border-r');
     expect(tabs.at(-1)).not.toHaveClass('after:border-r');
-    expect(tabs[2].querySelector('svg.lucide-file-text')).toBeTruthy();
-    const results = view.getByRole('tab', { name: 'Output' });
+    expect(tabs[2].querySelector('svg.lucide-code-xml')).toBeTruthy();
+    const results = view.getByRole('tab', { name: 'Code' });
     expect(results).not.toHaveTextContent(/\d/);
     expect(results).not.toHaveAttribute('title');
     expect(view.getByText('File unavailable')).toBeVisible();
@@ -137,8 +140,7 @@ describe('execution grouping', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
       op: 'bash', stdout: 'partial output', error: 'Stopped early',
     }]))} />);
-    expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
-    expect(view.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     expect(view.getByText('partial output')).toBeVisible();
     expect(view.getByText('Stopped early')).toBeVisible();
   });
@@ -205,7 +207,7 @@ describe('execution grouping', () => {
       { code: 'check()', activity: shell, stdout: '1\n2\n3\n4\n5\n6' },
       { code: 'count()', stdout: 'seven' },
     ]))} />);
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     const blocks = view.container.querySelectorAll('[data-execution-result]');
     expect([...blocks].map((block) => block.textContent)).toEqual(['check()1\n2\n3\n4\n5Show more', 'count()seven']);
     expect(blocks[0].querySelector('header')).toBeNull();
@@ -275,12 +277,12 @@ describe('execution grouping', () => {
     })));
     const view = renderOpenSteps(<StepTrace whole steps={steps} />);
     const duration = `${(count / 10).toFixed(1)}s`;
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     const code = view.container.querySelector('[data-execution-code]')!;
     // The digest row totals the time; CODE prints none.
     expect(code).not.toHaveTextContent(duration);
     expect(view.getByRole('button', { name: /Collapse steps/ }).parentElement).toHaveTextContent(duration);
-    expect(view.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     // The digest row counts the steps; the band under it does not repeat the count.
     expect(
       view.getByRole('button', { name: new RegExp(`Collapse steps:.*${count} observations`) }),
@@ -362,7 +364,7 @@ describe('execution grouping', () => {
           }
         />,
       );
-      expect(view.getByRole('tab', { name: 'Output', selected: true })).not.toHaveTextContent(/\d/);
+      expect(view.getByRole('tab', { name: 'Code', selected: true })).not.toHaveTextContent(/\d/);
       const bodies = view.container.querySelectorAll('[data-code-result]');
       expect([...bodies].map((body) => body.textContent)).toEqual(['first output\nsecond line', 'last output']);
       expect(bodies[1].closest('[data-execution-result]')).toHaveTextContent('second()');
@@ -371,30 +373,28 @@ describe('execution grouping', () => {
     },
   );
 
-  it('keeps the same Output tab and open code when the first stdout arrives', () => {
+  it('keeps the same Code tab and open code when the first stdout arrives', () => {
     const trace = (stdout?: string) => (
       <StepTrace whole live steps={storySteps([{
         id: 'one', thinking: 'Check the result.', blocks: [{ code: 'check()', stdout }],
       }])} />
     );
     const view = renderOpenSteps(trace());
-    const output = view.getByRole('tab', { name: 'Output' });
-    expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
+    const output = view.getByRole('tab', { name: 'Code' });
     fireEvent.click(output);
     const body = view.container.querySelector('[data-code-body]');
     expect(body).toHaveTextContent('check()');
     view.rerender(trace('done'));
-    expect(view.getByRole('tab', { name: 'Output', selected: true })).toBe(output);
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).toBe(output);
     expect(view.container.querySelector('[data-code-body]')).toBe(body);
     expect(view.getByText('done')).toBeVisible();
-    expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
   });
 
   it('keeps one result open as more stdout arrives', () => {
     const first = { code: 'first()', stdout: 'first output\n', duration_ms: 10 };
     const second = { code: 'second()' };
     const view = renderOpenSteps(<StepTrace whole live steps={storySteps(iterations([first, second]))} />);
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     view.rerender(
       <StepTrace
         whole
@@ -402,7 +402,7 @@ describe('execution grouping', () => {
         steps={storySteps(iterations([first, { ...second, stdout: 'last output\n', duration_ms: 20 }]))}
       />,
     );
-    expect(view.getByRole('tab', { name: 'Output', selected: true })).not.toHaveTextContent(/\d/);
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
     expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('first()');
@@ -422,7 +422,7 @@ describe('execution grouping', () => {
     );
     // Regression #181: the failure count stays visible while reading output.
     expect(view.getByText('Operation failed')).toBeVisible();
-    expect(view.getByRole('tab', { name: 'Output' })).not.toHaveTextContent(/\d/);
+    expect(view.getByRole('tab', { name: 'Code' })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
   });
@@ -441,7 +441,7 @@ describe('execution grouping', () => {
         ]))}
       />,
     );
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     const band = view.container.querySelector('[data-execution-code]')!;
     expect(band.querySelector('[data-code-node]')).toBeNull();
     expect(band.textContent).toContain('print(42)');
@@ -485,7 +485,7 @@ describe('execution grouping', () => {
       blocks: [form],
     }));
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(data)} />);
-    expect(view.getAllByRole('tab', { name: 'Output' })).toHaveLength(1);
+    expect(view.getAllByRole('tab', { name: 'Code' })).toHaveLength(1);
     expect(view.getByRole('button', { name: /Collapse steps:.*7 observations/ })).toBeVisible();
     const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
     expect(toggle).toHaveTextContent(/^Activity$/);

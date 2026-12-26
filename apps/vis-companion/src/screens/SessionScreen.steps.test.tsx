@@ -439,8 +439,7 @@ it.each(contractEnds.flatMap((end) => [[...end, 'live'], [...end, 'reload']] as 
     expect(digests()[0].label).toMatch(counts);
     fireEvent.click(document.querySelector('[data-step-digest]')!);
     await tick();
-    // Failures come first; the code stands beside the output.
-    const output = screen.queryByRole('tab', { name: 'Output' });
+    const output = screen.queryByRole('tab', { name: 'Code' });
     if (output) fireEvent.click(output);
     expect([...document.querySelectorAll('[data-execution-code]')].filter((node) => /\(not run\)/.test(node.textContent ?? '')))
       .toHaveLength(2);

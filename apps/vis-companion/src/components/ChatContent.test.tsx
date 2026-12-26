@@ -798,7 +798,7 @@ describe('command turns expose one canonical result', () => {
 
     expect(painted.container.textContent).not.toContain('PYTHON');
     expect(painted.container.textContent).toContain('!ls');
-    expect(painted.getByRole('tab', { name: 'Output' })).not.toHaveTextContent(/\d/);
+    expect(painted.getByRole('tab', { name: 'Code' })).not.toHaveTextContent(/\d/);
     expect(painted.container.textContent).toContain('exit 0');
     expect(painted.container.textContent).toContain('README.md');
     expect(painted.container.textContent).not.toContain('Reloaded — configuration');
@@ -832,7 +832,7 @@ describe('a Python evaluation without detected Activity', () => {
     expect(painted.container.textContent).not.toContain('FAILED · PYTHON');
     expect(announcedStates(painted.container)).toContain('Failed');
     expect(painted.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
-    expect(painted.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
+    expect(painted.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     expect(painted.getByRole('tabpanel')).not.toHaveTextContent('29ms');
     expect(painted.getByText('failed', { selector: 'pre' })).toBeVisible();
     expect(painted.container.textContent).toContain('raise Error()');
@@ -1122,7 +1122,7 @@ describe('Activity follows the combined Python source', () => {
         ])}
       />,
     );
-    expect(painted.getAllByRole('tab', { name: 'Output' })).toHaveLength(1);
+    expect(painted.getAllByRole('tab', { name: 'Code' })).toHaveLength(1);
     // Grouping neither invents nor duplicates the second form's operations.
     expect(painted.container.querySelectorAll('[data-activity-row]')).toHaveLength(2);
     expect(painted.container.querySelectorAll('[data-activity-axis]')).toHaveLength(1);
@@ -1206,7 +1206,7 @@ describe('Activity follows the combined Python source', () => {
     expect(painted.container.textContent).not.toContain('line_2()');
     expect(painted.container.textContent).not.toContain('RESULT');
     expect(painted.container.textContent).toContain('18 matches');
-    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
     const result = painted.container.querySelector('[data-code-result]');
     expect(result).toHaveClass('my-(--layout-xs)');
     expect(painted.container.querySelector('[data-code-body]')).not.toHaveClass('mb-(--layout-xs)');
@@ -1281,7 +1281,7 @@ describe('Activity follows the combined Python source', () => {
 
     expect(digest).toHaveTextContent('12.6s');
     expect(elapsed()).toBe(1);
-    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
     expect(painted.container.querySelector('[data-code-result]')).toBeVisible();
     expect(elapsed()).toBe(1);
   });
@@ -1731,7 +1731,7 @@ describe('compact execution groups', () => {
     expect(painted.container.querySelector('[data-execution-activity]')).toBeNull();
   });
 
-  it('keeps adjacent calls without stdout in separate Output disclosures', () => {
+  it('keeps adjacent calls without stdout in one Code panel', () => {
     const painted = renderOpenSteps(
       <StepTrace
         whole
@@ -1750,8 +1750,7 @@ describe('compact execution groups', () => {
     expect(painted.container.querySelectorAll('[aria-label="Execution trace"]')).toHaveLength(1);
     expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
     expect(painted.container.textContent).not.toContain('PYTHON');
-    expect(painted.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
-    expect(painted.queryByRole('tab', { name: 'Code' })).toBeNull();
+    expect(painted.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     // The digest row totals the time; CODE prints none.
     expect(painted.container.querySelector('[data-execution-code]')?.textContent).not.toContain('30ms');
     expect(painted.container.textContent).toContain('first_detail()');
@@ -1856,7 +1855,7 @@ describe('steps between progress notes', () => {
     const original = structuredClone(steps);
     const painted = renderOpenSteps(<StepTrace whole steps={storySteps(steps)} />);
     expect(painted.getAllByRole('tab', { name: 'Activity' })).toHaveLength(1);
-    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
     const pairs = painted.container.querySelectorAll('[data-execution-result]');
     expect(pairs[0]).toHaveTextContent(/run_1\(\).*output 1/);
     expect(pairs[1]).toHaveTextContent(/run_2\(\).*output 2/);
@@ -2054,7 +2053,7 @@ describe('steps between progress notes', () => {
     expect(second).toHaveAttribute('aria-expanded', 'false');
     expect(bands(painted.container)).toEqual([['Read the sources first.', 'One more source.']]);
     expect(follows(first, band)).toBe(true);
-    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
+    fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
     expect(painted.container.querySelector('[data-code-number]')).toBeNull();
     const code = painted.getByRole('tabpanel').textContent;
     expect(code).toContain('read_first()');

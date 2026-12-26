@@ -100,7 +100,7 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
     expect(getComputedStyle(activity).borderBottomWidth).toBe('1px');
     expect(screen.getByRole('tab', { name: 'Thinking' })).toBeVisible();
     expect(screen.queryAllByRole('button', { name: /^Copy / })).toHaveLength(0);
-    await user.click(screen.getByRole('tab', { name: 'Output' }));
+    await user.click(screen.getByRole('tab', { name: 'Code' }));
     expect(screen.queryAllByRole('button', { name: /^Copy / })).toHaveLength(0);
   } finally {
     style.remove();

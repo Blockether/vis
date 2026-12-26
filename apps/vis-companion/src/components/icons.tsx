@@ -688,8 +688,8 @@ export function ProjectsIcon({ className }: { className?: string }) {
   return <Mark icon={Folder} className={className} />;
 }
 
-export function OutputIcon({ className }: { className?: string }) {
-  return <Mark icon={FileText} className={className} />;
+export function CodeIcon({ className }: { className?: string }) {
+  return <Mark icon={CodeXml} className={className} />;
 }
 
 /** Make a group: rows under one heading, because a group is a band in the list, not a folder. */

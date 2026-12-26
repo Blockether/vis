@@ -129,7 +129,7 @@ try {
           }));
         assert.ok(aligned, `${device}: step icons and labels are misaligned`);
         if (device === 'desktop') {
-          const tab = tabs.getByRole('tab', { name: 'Output' }).first();
+          const tab = tabs.getByRole('tab', { name: 'Code' }).first();
           const style = () => tab.evaluate((button) => ({
             background: getComputedStyle(button).backgroundColor,
             label: getComputedStyle(button.querySelector('span')).color,

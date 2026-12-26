@@ -50,7 +50,7 @@ import {
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
 import { ActivityAttachmentContext, activityCostParts, activityStatePart } from './activity-parts';
 import { failedVerdicts, mergeActivity, settleActivity } from '../lib/activity';
-import { failedCode, failureExcerpt, type FailedCode } from '../lib/block-failure';
+import { failedCode, type FailedCode } from '../lib/block-failure';
 import {
   formCodeLanguage,
   isRuntimeCodeBlock,
@@ -61,7 +61,7 @@ import { digestCaption } from '../lib/digest-caption';
 import { useLiveText } from '../lib/use-live-text';
 import { LiveText } from './LiveText';
 import { ShareToCouncil } from './ShareToCouncil';
-import { AlertIcon, CircleCheckIcon, CircleXIcon, NewSpaceIcon, OutputIcon, ThinkingLevelIcon, ArrowOutIcon, LoadingIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, CircleCheckIcon, CircleXIcon, NewSpaceIcon, CodeIcon, ThinkingLevelIcon, ArrowOutIcon, LoadingIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -675,24 +675,6 @@ function isFailure(block: HeldBlock) {
   return block.status === 'failed';
 }
 
-/** The failed code with its error under it. Without a position only the error shows. */
-function BlockFailure({ block }: { block: HeldBlock }) {
-  const excerpt = useMemo(() => {
-    const failed = failedCode(block);
-    return failed && failureExcerpt(failed);
-  }, [block]);
-  const message = resultBody(block) || 'Execution failed';
-  return (
-    <div className="min-w-0 border-l border-err-ink/50" data-block-failure>
-      {excerpt ? (
-        <div className="px-(--layout-sm) py-(--layout-xs)">
-          <SyntaxCodeBlock value={excerpt.value} startLine={excerpt.startLine} failed={excerpt.range} failure={message} language={formCodeLanguage(block)} compact bare frameless padded={false} />
-        </div>
-      ) : <FailureMessage>{message}</FailureMessage>}
-    </div>
-  );
-}
-
 function FailureMessage({ children }: { children: string }) {
   return (
     <pre className="m-0 px-(--layout-sm) py-(--layout-hairline) face-app whitespace-pre-wrap type-trace-caption text-code-error-result [overflow-wrap:anywhere]">
@@ -971,9 +953,6 @@ const BlockTrace = memo(function BlockTrace({
           aria-label="Execution trace"
         >
           {!running && state !== 'done' && <span className="sr-only">{statusWord(state)}</span>}
-          {(panel === 'activity' || panel === 'single') && blocks.filter(isFailure).map((block) => (
-            <BlockFailure key={block.id} block={block} />
-          ))}
           {detectedActivity && (
             <ActivityPanel
               activity={blocks.flatMap((block) => blockActivity(block) ?? [])}
@@ -2068,12 +2047,12 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
   const choices = [
     { id: 'activity', label: 'Activity', available: activity, icon: <NewSpaceIcon /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon /> },
-    { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon /> },
+    { id: 'results', label: 'Code', available: code || results || failed, icon: <CodeIcon /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
-  const tabbed = tabs.length > 1 || code || results;
-  // A failure shows in Activity and in Output. Never open on Thinking, which hides it.
-  return { tabs, tabbed, results, preferOutput: !activity && (failed || (pending && results)) };
+  const tabbed = tabs.length > 1 || code || results || failed;
+  // Only Code shows an error, so a failed step opens there.
+  return { tabs, tabbed, results, preferCode: failed || (pending && !activity && results) };
 }
 
 function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, children }: {
@@ -2088,12 +2067,12 @@ function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, childr
 }) {
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const hasThinking = Boolean(thinking);
-  const { tabs, tabbed, results, preferOutput } = useMemo(
+  const { tabs, tabbed, results, preferCode } = useMemo(
     () => digestContent(chunks, hasRun, hasThinking, live),
     [chunks, hasRun, hasThinking, live],
   );
   const current = tabs.find((choice) => choice.id === selected)
-    ?? tabs.find((choice) => preferOutput && choice.id === 'results')
+    ?? tabs.find((choice) => preferCode && choice.id === 'results')
     ?? tabs.find((choice) => results || choice.id !== 'results')
     ?? tabs[0];
   const panel = tabbed && current ? current.id : 'single';

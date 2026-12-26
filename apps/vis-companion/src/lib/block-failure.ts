@@ -22,18 +22,3 @@ export function failedCode({ code, result_detail }: Pick<StepBlock, 'code' | 're
   const end = value.indexOf('\n', from);
   return { value, startLine: 1, range: [value.lastIndexOf('\n', from - 1) + 1, end < 0 ? value.length : end] };
 }
-
-const MOST_FAILED_LINES = 5;
-
-/** The failed lines with one line on each side. A long form keeps only its start. */
-export function failureExcerpt({ value, range: [from, to] }: FailedCode): FailedCode {
-  const lines = value.split('\n');
-  const lineAt = (offset: number) => value.slice(0, offset).split('\n').length - 1;
-  const first = lineAt(from);
-  const last = lineAt(to);
-  const isLong = last - first >= MOST_FAILED_LINES;
-  const start = Math.max(0, first - 1);
-  const shown = lines.slice(start, isLong ? first + MOST_FAILED_LINES : last + 2).join('\n');
-  const skipped = lines.slice(0, start).reduce((size, line) => size + line.length + 1, 0);
-  return { value: shown, startLine: start + 1, range: [from - skipped, Math.min(to - skipped, shown.length)] };
-}

@@ -154,12 +154,12 @@ describe('gateway runs', () => {
     const tab = (name: string) => view.getByRole('tab', { name });
     vi.spyOn(body, 'getBoundingClientRect').mockImplementation(() =>
       new DOMRect(0, 0, 300, tab('Thinking').getAttribute('aria-selected') === 'true' ? 80 : 200));
-    fireEvent.click(tab('Output'));
+    fireEvent.click(tab('Code'));
     fireEvent.click(tab('Thinking'));
     // The feed still reaches the end of the screen, so the browser does not move it.
     expect(feed.style.getPropertyValue('--team-fold-min')).toBe('700px');
     expect(feed.style.getPropertyValue('--team-fold-space')).toBe('120px');
-    fireEvent.click(tab('Output'));
+    fireEvent.click(tab('Code'));
     expect(feed).not.toHaveAttribute('data-team-fold');
   });
 

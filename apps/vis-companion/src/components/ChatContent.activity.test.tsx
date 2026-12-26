@@ -105,19 +105,19 @@ it('drops empty tabs when a step loses its content', () => {
   };
   const view = renderOpenSteps(step(true));
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
-  expect(tabs()).toEqual(['Activity', 'Thinking', 'Output']);
+  expect(tabs()).toEqual(['Activity', 'Thinking', 'Code']);
   view.rerender(step(false));
-  expect(screen.queryAllByRole('tab')).toEqual([]);
+  expect(tabs()).toEqual(['Code']);
   expect(screen.getByText('Check failed')).toBeVisible();
 });
 
-it.each(['Output', 'Thinking'])('shows %s without Activity until the first operation', (tab) => {
+it.each(['Code', 'Thinking'])('shows %s without Activity until the first operation', (tab) => {
   const turn = start();
   if (tab === 'Thinking') turn.steps[0].thinking = 'Checking the gateway.';
   const view = renderOpenSteps(trace(turn));
   expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull();
   expect(screen.getByRole('tab', { name: tab, selected: true })).toBeVisible();
-  expect(screen.getByRole('tab', { name: 'Output' })).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Code' })).toBeVisible();
   view.rerender(trace(activityEvent(turn, snapshot('running'))));
   expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
 });
@@ -240,7 +240,7 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
       view.rerender(trace(turn));
       expect(activityPanel().getByText('List files')).toBeVisible();
       expect(activityPanel().getByLabelText('Running')).toBeVisible();
-      fireEvent.click(screen.getByRole('tab', { name: 'Output' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Code' }));
       expect([...document.querySelectorAll('[data-code-body]')].at(-1)).toHaveTextContent('patch_file()');
       fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
     }
