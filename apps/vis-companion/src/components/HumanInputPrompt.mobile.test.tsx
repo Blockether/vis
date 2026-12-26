@@ -242,3 +242,14 @@ describe('an answer survives a trip out of the app', () => {
     await waitFor(() => expect(notifyInput().value).toBe(''));
   });
 });
+
+/** A cancelled mousedown keeps the focus, so the keyboard stays up and the sheet
+ *  does not move away from the finger before the click lands. */
+describe('sending an answer with the keyboard up', () => {
+  it('keeps the field focused when Submit or Cancel is pressed', () => {
+    render(<OtpSheet />);
+    const request = HUMAN_INPUT_REQUESTS.otp;
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: request.submit_label }))).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: request.cancel_label }))).toBe(false);
+  });
+});

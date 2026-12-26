@@ -20,6 +20,7 @@ import { Select } from '@/components/ui/select';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { COMMAND_ICONS } from './command-icons';
+import { keepKeyboard } from '../lib/keyboard';
 import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';
 import { Markdown } from './Markdown';
@@ -318,12 +319,13 @@ export function HumanInputSheet({
                   variant="outline"
                   className="flex-1 sm:flex-none"
                   disabled={busy}
+                  onMouseDown={keepKeyboard}
                   onClick={onCancel}
                 >
                   {request.cancel_label}
                 </Button>
               )}
-              <Button className="flex-1 sm:flex-none" disabled={busy} onClick={onSubmit}>
+              <Button className="flex-1 sm:flex-none" disabled={busy} onMouseDown={keepKeyboard} onClick={onSubmit}>
                 {busy ? 'Sending...' : request.submit_label}
               </Button>
             </div>
