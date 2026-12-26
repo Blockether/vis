@@ -36,7 +36,11 @@ mod reference {
         if raw_any(raw, SECRET_PATH) {
             mask |= S_SECRET;
         }
-        if raw_any(raw, ROLE) {
+        let marker = |needle: &&str| {
+            raw.match_indices(*needle)
+                .any(|(at, _)| starts_marker(raw.as_bytes(), at, needle))
+        };
+        if ROLE.iter().any(marker) {
             mask |= S_ROLE;
         }
         if has_dest(raw) {
@@ -310,7 +314,9 @@ fn each_needle_is_found_where_the_old_search_found_it() {
         for (signal, list) in RAW_LISTS {
             for needle in *list {
                 let raw = Fold::of(&format!("{before}{needle}{after}")).raw;
-                assert!(has(RAW.scan(&raw), *signal), "{raw:?}");
+                let marker =
+                    *signal != S_ROLE || starts_marker(raw.as_bytes(), before.len(), needle);
+                assert_eq!(has(RAW.scan(&raw), *signal), marker, "{raw:?}");
             }
         }
     }
