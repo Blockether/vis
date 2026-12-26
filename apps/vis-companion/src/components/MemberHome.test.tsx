@@ -74,7 +74,7 @@ it('drops a withdrawn project and its transcript on refresh', async () => {
 });
 
 const fileReplies = {
-  'projects/files/search': { paths: ['docs/report.md'] },
+  'projects/files/search': { paths: ['docs/report.md'], more: false },
   'projects/files/preview': { text: 'Week 1: 42' },
   'projects/files/download': { base64: 'V2VlayAxOiA0Mg==' },
 };
@@ -86,6 +86,31 @@ async function findReport(call: ReturnType<typeof gateway>) {
   fireEvent.change(field, { target: { value: 'report' } });
   fireEvent.submit(field);
 }
+
+it.each([true, false])('says whether more files match: %s', async (more) => {
+  await findReport(gateway({
+    ...fileReplies,
+    'projects/files/search': { paths: ['docs/report.md'], more },
+  }));
+  await screen.findByRole('button', { name: 'docs/report.md' });
+  expect(!!screen.queryByText('More files match. Narrow your search.')).toBe(more);
+});
+
+it('drops the sign of more files while a refusal is checked', async () => {
+  let searches = 0;
+  await findReport(gateway({
+    ...fileReplies,
+    'projects/files/search': () => {
+      searches += 1;
+      return searches === 1 ? { paths: ['docs/report.md'], more: true } : new Promise(() => {});
+    },
+    'projects/files/preview': () => { throw new Error('refused'); },
+  }));
+  await screen.findByText('More files match. Narrow your search.');
+  press('docs/report.md');
+  await vi.waitFor(() => expect(searches).toBe(2));
+  await vi.waitFor(() => expect(screen.queryByText('More files match. Narrow your search.')).toBeNull());
+});
 
 it('finds, reads and saves a file of a shared project', async () => {
   const call = gateway(fileReplies);
@@ -127,7 +152,7 @@ it.each(['preview', 'download'])('clears names and text when a %s finds the shar
   const whileShared = (reply: unknown) => () => (shared ? reply : undefined);
   const paths = ['docs/report.md', 'docs/plan.md'];
   await findReport(gateway({
-    'projects/files/search': whileShared({ paths }),
+    'projects/files/search': whileShared({ paths, more: false }),
     'projects/files/preview': whileShared({ text: 'Week 1: 42' }),
     'projects/files/download': whileShared({ base64: 'V2VlayAxOiA0Mg==' }),
   }));
@@ -160,7 +185,7 @@ it('clears the open file when a new search is refused', async () => {
   await findReport(gateway({
     ...fileReplies,
     'projects/files/search': ({ text }: Record<string, unknown>) =>
-      (text === 'report' ? { paths: ['docs/report.md'] } : undefined),
+      (text === 'report' ? { paths: ['docs/report.md'], more: false } : undefined),
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
   await screen.findByText('Week 1: 42');
@@ -174,11 +199,11 @@ it('ignores a file list that arrives after a newer search', async () => {
   const late = lateReply();
   await findReport(gateway({
     'projects/files/search': ({ text }: Record<string, unknown>) =>
-      (text === 'report' ? late.reply : { paths: ['docs/plan.md'] }),
+      (text === 'report' ? late.reply : { paths: ['docs/plan.md'], more: false }),
   }));
   searchFor('plan');
   await screen.findByRole('button', { name: 'docs/plan.md' });
-  await late.deliver({ paths: ['docs/report.md'] });
+  await late.deliver({ paths: ['docs/report.md'], more: false });
   expect(screen.getByRole('button', { name: 'docs/plan.md' })).toBeTruthy();
   expect(screen.queryByText('docs/report.md')).toBeNull();
 });
@@ -190,7 +215,7 @@ it.each(['preview', 'list after a refused preview'])('ignores a late %s after a 
   await findReport(gateway({
     'projects/files/search': () => {
       searches += 1;
-      return searches === 1 ? { paths } : late.reply;
+      return searches === 1 ? { paths, more: false } : late.reply;
     },
     'projects/files/preview': ({ path }: Record<string, unknown>) => {
       if (path === 'docs/plan.md') return { text: 'Plan text' };
@@ -201,7 +226,7 @@ it.each(['preview', 'list after a refused preview'])('ignores a late %s after a 
   if (kind !== 'preview') await waitFor(() => expect(searches).toBe(2));
   press('docs/plan.md');
   await screen.findByText('Plan text');
-  await late.deliver(kind === 'preview' ? { text: 'Week 1: 42' } : { paths });
+  await late.deliver(kind === 'preview' ? { text: 'Week 1: 42' } : { paths, more: false });
   expect(screen.getByText('Plan text')).toBeTruthy();
   expect(screen.queryByText('Week 1: 42')).toBeNull();
   expect(screen.queryByText('No preview')).toBeNull();

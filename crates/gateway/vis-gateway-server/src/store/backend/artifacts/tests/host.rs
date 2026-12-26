@@ -461,7 +461,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     requests
                         .file_names(clients.client(0), id, &read, query)
                         .unwrap()
-                        .publish(requests, clients.client(0), |rows| names = Some(rows))
+                        .publish(requests, clients.client(0), |rows, _| names = Some(rows))
                         .unwrap();
                     names.unwrap()
                 };
@@ -477,7 +477,7 @@ async fn direct_project_grants_do_not_share_same_root_histories() {
                     requests
                         .file_suggestions(clients.client(0), id, &read, query)
                         .unwrap()
-                        .publish(requests, clients.client(0), |rows| names = Some(rows))
+                        .publish(requests, clients.client(0), |rows, _| names = Some(rows))
                         .unwrap();
                     names.unwrap()
                 };
@@ -503,12 +503,59 @@ ame",
                     suggest(&mut requests, ""),
                     ["alpha.txt", "nested/note", "note"]
                 );
+                // Search, preview and download hide dot names too.
+                assert_eq!(list(&mut requests, "note"), ["nested/note", "note"]);
+                // Another spelling is refused, also on a volume that ignores case.
+                for path in [".hidden/note", "nested/.note", "NOTE", "Nested/note"] {
+                    assert!(matches!(
+                        requests.file_size(clients.client(0), id, &read, path),
+                        Err(vis_store::Error::Closed)
+                    ));
+                }
+                // A folder that changes its spelling after the open stops the reply.
+                let size = requests
+                    .file_size(clients.client(0), id, &read, "nested/note")
+                    .unwrap();
+                let preview = requests
+                    .file_size(clients.client(0), id, &read, "nested/note")
+                    .unwrap()
+                    .preview(&mut requests, clients.client(0))
+                    .unwrap();
+                let renamed = root.join("Nested");
+                std::fs::rename(&nested, &renamed).unwrap();
+                assert!(
+                    size.publish(&mut requests, clients.client(0), |_| panic!(
+                        "renamed folder"
+                    ))
+                    .is_err()
+                );
+                assert!(
+                    preview
+                        .publish(&mut requests, clients.client(0), |_| panic!(
+                            "renamed folder"
+                        ))
+                        .is_err()
+                );
+                std::fs::rename(&renamed, &nested).unwrap();
                 std::fs::remove_dir_all(root.join(".hidden")).unwrap();
                 std::fs::remove_file(nested.join(".note")).unwrap();
                 for n in 0..32 {
                     std::fs::write(root.join(format!("row-{n}")), b"").unwrap();
                 }
-                assert_eq!(list(&mut requests, "row-").len(), 32);
+                let page = |requests: &mut crate::store::project_admin::Requests<'_>,
+                            query: &str| {
+                    let mut page = None;
+                    requests
+                        .file_names(clients.client(0), id, &read, query)
+                        .unwrap()
+                        .publish(requests, clients.client(0), |rows, more| {
+                            page = Some((rows, more))
+                        })
+                        .unwrap();
+                    page.unwrap()
+                };
+                let (rows, more) = page(&mut requests, "row-");
+                assert_eq!((rows.len(), more), (32, false));
                 let mut racing = requests
                     .file_suggestions(clients.client(0), id, &read, "row-")
                     .unwrap();
@@ -516,7 +563,9 @@ ame",
                 racing.after_rescan = Some(Box::new(move || std::fs::write(late, b"").unwrap()));
                 assert!(
                     racing
-                        .publish(&mut requests, clients.client(0), |_| panic!("late entry"))
+                        .publish(&mut requests, clients.client(0), |_, _| panic!(
+                            "late entry"
+                        ))
                         .is_err()
                 );
                 std::fs::remove_file(nested.join("row-late")).unwrap();
@@ -525,18 +574,39 @@ ame",
                     .unwrap();
                 std::fs::write(root.join("row-extra"), b"").unwrap();
                 assert!(
-                    full.publish(&mut requests, clients.client(0), |_| panic!("stale root"))
+                    full.publish(&mut requests, clients.client(0), |_, _| panic!(
+                        "stale root"
+                    ))
+                    .is_err()
+                );
+                // One more match: the first 32 by name, and a sign that others exist.
+                let mut all: Vec<_> = (0..32).map(|n| format!("row-{n}")).collect();
+                all.push("row-extra".into());
+                all.sort();
+                assert_eq!(page(&mut requests, "row-"), (all[..32].to_vec(), true));
+                // The match past the page gets the same last check as the page.
+                let mut racing = requests
+                    .file_names(clients.client(0), id, &read, "row-")
+                    .unwrap();
+                let past = root.join(&all[32]);
+                racing.after_rescan = Some(Box::new(move || std::fs::write(past, b"new").unwrap()));
+                assert!(
+                    racing
+                        .publish(&mut requests, clients.client(0), |_, _| panic!(
+                            "stale count"
+                        ))
                         .is_err()
                 );
-                assert!(matches!(
-                    requests.file_suggestions(clients.client(0), id, &read, "row-"),
-                    Err(vis_store::Error::Closed)
-                ));
+                let mut suggested = None;
+                requests
+                    .file_suggestions(clients.client(0), id, &read, "row-")
+                    .unwrap()
+                    .publish(&mut requests, clients.client(0), |rows, more| {
+                        suggested = Some((rows.len(), more))
+                    })
+                    .unwrap();
+                assert_eq!(suggested, Some((32, true)));
                 std::fs::remove_file(root.join("row-extra")).unwrap();
-                assert!(matches!(
-                    requests.file_names(clients.client(0), id, &read, ""),
-                    Err(vis_store::Error::Closed)
-                ));
                 for n in 0..32 {
                     std::fs::remove_file(root.join(format!("row-{n}"))).unwrap();
                 }
@@ -557,7 +627,7 @@ ame",
                 std::fs::remove_file(root.join("alpha.txt")).unwrap();
                 assert!(
                     names
-                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .publish(&mut requests, clients.client(0), |_, _| panic!())
                         .is_err()
                 );
                 let names = requests
@@ -565,7 +635,7 @@ ame",
                     .unwrap();
                 assert!(
                     names
-                        .publish(&mut requests, clients.client(1), |_| panic!())
+                        .publish(&mut requests, clients.client(1), |_, _| panic!())
                         .is_err()
                 );
                 assert_eq!(list(&mut requests, "note"), ["nested/note", "note"]);
@@ -625,19 +695,19 @@ ame",
                 std::os::unix::fs::symlink(root.join("original"), &nested).unwrap();
                 assert!(
                     empty_names
-                        .publish(&mut requests, clients.client(0), |_| panic!(
+                        .publish(&mut requests, clients.client(0), |_, _| panic!(
                             "moved directory"
                         ))
                         .is_err()
                 );
                 assert!(
                     suggestions
-                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .publish(&mut requests, clients.client(0), |_, _| panic!())
                         .is_err()
                 );
                 assert!(
                     nested_names
-                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .publish(&mut requests, clients.client(0), |_, _| panic!())
                         .is_err()
                 );
                 assert!(
@@ -909,7 +979,7 @@ ame",
                 );
                 assert!(
                     pending_names
-                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .publish(&mut requests, clients.client(0), |_, _| panic!())
                         .is_err()
                 );
                 assert!(
@@ -975,7 +1045,7 @@ ame",
             with_clients(|clients| {
                 assert!(
                     detached_names
-                        .publish(&mut requests, clients.client(0), |_| panic!())
+                        .publish(&mut requests, clients.client(0), |_, _| panic!())
                         .is_err()
                 );
                 assert!(

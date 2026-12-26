@@ -9,7 +9,7 @@ import { SearchInput } from './ui/search-input';
 /** Find, read and save files of a project that is shared read-only. */
 export function ProjectFiles({ call, project }: { call: Call; project: string }) {
   const [query, setQuery] = useState('');
-  const [paths, setPaths] = useState<string[] | null>();
+  const [found, setFound] = useState<{ paths: string[]; more: boolean } | null>();
   const [open, setOpen] = useState<{ path: string; text: string | null }>();
   const [notice, setNotice] = useState('');
   // Only the last request can change the screen.
@@ -27,8 +27,10 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
   }
 
   async function list(text: string, live: () => boolean) {
+    // The old count may not hold any more.
+    setFound(old => old && { ...old, more: false });
     const next = await files.search(text).catch(() => null);
-    if (live()) setPaths(next);
+    if (live()) setFound(next);
     return next;
   }
 
@@ -36,7 +38,7 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
     const text = query.trim();
     if (!text) return;
     asked.current = text;
-    setPaths(undefined);
+    setFound(undefined);
     setOpen(undefined);
     void list(text, start());
   }
@@ -47,7 +49,7 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
     setOpen(undefined);
     const text = await files.preview(path).catch(() => null);
     if (!live()) return;
-    if (text === null && !(await list(asked.current, live))?.includes(path)) return;
+    if (text === null && !(await list(asked.current, live))?.paths.includes(path)) return;
     if (live()) setOpen({ path, text });
   }
 
@@ -72,10 +74,10 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
       <SearchInput aria-label="Find files" placeholder="Find files" value={query}
         onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
     </form>
-    {paths === null && <output>Files unavailable</output>}
-    {paths?.length === 0 && <p>No files found</p>}
-    {!!paths?.length && <ul>
-      {paths.map(path => (
+    {found === null && <output>Files unavailable</output>}
+    {found?.paths.length === 0 && <p>No files found</p>}
+    {!!found?.paths.length && <ul>
+      {found.paths.map(path => (
         <li key={path}>
           <Button variant="plain" aria-pressed={open?.path === path}
             className="min-h-11 w-full text-left mouse:min-h-8 mouse:hover:bg-hover" onClick={() => { void show(path); }}>
@@ -84,6 +86,7 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
         </li>
       ))}
     </ul>}
+    {found?.more && <p>More files match. Narrow your search.</p>}
     {open && <section aria-label="File" className="grid min-w-0 gap-(--layout-gap)">
       <h3><bdi>{open.path}</bdi></h3>
       {open.text === null

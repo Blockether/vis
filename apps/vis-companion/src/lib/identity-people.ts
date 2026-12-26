@@ -119,10 +119,11 @@ export async function projectHistory(call: Call, project: string, session: strin
 /** Files of a shared project. Every path is relative to the project. */
 export function projectFiles(call: Call, project: string) {
   return {
-    async search(query: string): Promise<string[]> {
-      const { paths } = record(await call('projects/files/search', { project, text: query }));
-      if (!Array.isArray(paths)) throw new Error('Invalid reply');
-      return paths.map(text);
+    /** The first matches. `more` says that other files match too. */
+    async search(query: string): Promise<{ paths: string[]; more: boolean }> {
+      const { paths, more } = record(await call('projects/files/search', { project, text: query }));
+      if (!Array.isArray(paths) || typeof more !== 'boolean') throw new Error('Invalid reply');
+      return { paths: paths.map(text), more };
     },
     /** The text can be empty. */
     async preview(path: string): Promise<string> {

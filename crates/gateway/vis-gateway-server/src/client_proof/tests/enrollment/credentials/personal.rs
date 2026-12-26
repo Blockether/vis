@@ -731,7 +731,7 @@ async fn check_project_picker(
                     value.unwrap()
                 };
                 for query in [Search(""), Search("port"), Suggest("rep")] {
-                    assert!(matches!(ask(query),Reply::Names(v) if v==["report"]));
+                    assert!(matches!(ask(query),Reply::Names(v, false) if v==["report"]));
                 }
                 assert!(matches!(ask(Size("report")), Reply::Size(2)));
                 assert!(matches!(ask(Preview("report")),Reply::Preview(v) if v=="42"));
@@ -915,12 +915,14 @@ async fn check_project_picker(
                 let bob = || clients.client(1);
                 assert!(
                     names
-                        .publish(&mut requests, bob(), |_| panic!("listing crossed login"))
+                        .publish(&mut requests, bob(), |_, _| panic!("listing crossed login"))
                         .is_err()
                 );
                 assert!(
                     suggestions
-                        .publish(&mut requests, bob(), |_| panic!("suggestion crossed login"))
+                        .publish(&mut requests, bob(), |_, _| panic!(
+                            "suggestion crossed login"
+                        ))
                         .is_err()
                 );
                 assert!(stat.preview(&mut requests, bob()).is_err());

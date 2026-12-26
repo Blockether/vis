@@ -430,7 +430,7 @@ impl<I: Installation> Site<I> {
                 };
                 Ok(Box::pin(async move {
                     Ok(match projects.files(caller, project, query).await? {
-                        FileReply::Names(paths) => json!({"paths": paths}),
+                        FileReply::Names(paths, more) => json!({"paths": paths, "more": more}),
                         FileReply::Text(text) => json!({"text": text}),
                         FileReply::Bytes(bytes) => {
                             json!({"base64": vis_codec::base64::base64_encode(&bytes)})

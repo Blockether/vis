@@ -122,10 +122,10 @@ impl Browser {
                 &selection,
                 Query::Search(""),
                 |reply| {
-                    if let Reply::Names(paths) = reply {
+                    if let Reply::Names(paths, more) = reply {
                         send(json!({"shared":{
                             "project":project,"name":self.name,"owner":self.owner,
-                            "paths":paths,"selection":selection
+                            "paths":paths,"more":more,"selection":selection
                         }}));
                     }
                 },

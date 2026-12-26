@@ -42,7 +42,8 @@ pub(crate) enum FileQuery {
 }
 
 pub(crate) enum FileReply {
-    Names(Vec<String>),
+    /// The first names, and whether more files match.
+    Names(Vec<String>, bool),
     Text(String),
     Bytes(Vec<u8>),
 }
@@ -641,11 +642,13 @@ impl Caller {
             FileQuery::Search(text) => requests.file_names(client(), project, pin, text)?.publish(
                 requests,
                 client(),
-                |v| reply = Some(FileReply::Names(v)),
+                |v, more| reply = Some(FileReply::Names(v, more)),
             )?,
             FileQuery::Suggest(text) => requests
                 .file_suggestions(client(), project, pin, text)?
-                .publish(requests, client(), |v| reply = Some(FileReply::Names(v)))?,
+                .publish(requests, client(), |v, more| {
+                    reply = Some(FileReply::Names(v, more))
+                })?,
             FileQuery::Preview(path) => requests
                 .file_size(client(), project, pin, path)?
                 .preview(requests, client())?

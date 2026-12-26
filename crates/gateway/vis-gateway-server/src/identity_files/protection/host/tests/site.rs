@@ -1148,6 +1148,11 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         assert!(post("projects/share", &auth, refused).await.is_none());
     }
 
+    // Dot names stay hidden, also when they match the search.
+    std::fs::create_dir(folder.join(".git")).unwrap();
+    for name in [".env", ".report.md", ".git/report.md"] {
+        std::fs::write(folder.join(name), "secret").unwrap();
+    }
     let find = json!({"project": shared, "text": "report"});
     let file = |project: &str, path: &str| json!({"project": project, "path": path});
     let files = [
@@ -1169,8 +1174,8 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
         let reply = post(route, &bob_auth, body.clone()).await;
         replies.push(reply.unwrap_or_else(|| panic!("{route} is refused")));
     }
-    assert_eq!(replies[0], json!({"paths": ["report.md"]}));
-    assert_eq!(replies[1], json!({"paths": ["report.md"]}));
+    assert_eq!(replies[0], json!({"paths": ["report.md"], "more": false}));
+    assert_eq!(replies[1], json!({"paths": ["report.md"], "more": false}));
     assert_eq!(replies[2], json!({"text": "Week 1: 42"}));
     assert_eq!(replies[3], json!({"base64": "V2VlayAxOiA0Mg=="}));
     // Without symlinks in the path, only the path check can refuse it.
@@ -1186,11 +1191,27 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             file(&shared, "../outside.md"),
             file(&shared, absolute.to_str().unwrap()),
             file(&shared, "missing.md"),
+            file(&shared, "REPORT.MD"),
+            file(&shared, ".env"),
+            file(&shared, ".report.md"),
+            file(&shared, ".git/report.md"),
             file(&private, "report.md"),
             file("guessed", "report.md"),
         ] {
             assert!(post(route, &bob_auth, hidden).await.is_none());
         }
+    }
+    for n in 0..33 {
+        std::fs::write(folder.join(format!("row-{n:02}")), "").unwrap();
+    }
+    let rows: Vec<_> = (0..32).map(|n| format!("row-{n:02}")).collect();
+    for route in ["projects/files/search", "projects/files/suggest"] {
+        let body = json!({"project": shared, "text": "row-"});
+        let reply = post(route, &bob_auth, body).await.unwrap();
+        assert_eq!(reply, json!({"paths": rows, "more": true}));
+    }
+    for n in 0..33 {
+        std::fs::remove_file(folder.join(format!("row-{n:02}"))).unwrap();
     }
     let list = post("projects", &bob_auth, json!({})).await.unwrap();
     assert_eq!(

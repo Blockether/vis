@@ -77,7 +77,8 @@ pub(crate) enum Query<'a> {
 pub(crate) enum Reply {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     Saved(String),
-    Names(Vec<String>),
+    /// The first names, and whether more files match.
+    Names(Vec<String>, bool),
     Size(u64),
     Preview(String),
     Ticket(String),
@@ -191,12 +192,18 @@ impl Picker {
                 stat(requests, &name)
                     .and_then(|file| file.publish(requests, caller(), |_| send(Reply::Saved(name))))
             }
-            Query::Search(text) => requests
-                .file_names(caller(), project, pin, text)
-                .and_then(|names| names.publish(requests, caller(), |v| send(Reply::Names(v)))),
+            Query::Search(text) => {
+                requests
+                    .file_names(caller(), project, pin, text)
+                    .and_then(|names| {
+                        names.publish(requests, caller(), |v, more| send(Reply::Names(v, more)))
+                    })
+            }
             Query::Suggest(text) => requests
                 .file_suggestions(caller(), project, pin, text)
-                .and_then(|names| names.publish(requests, caller(), |v| send(Reply::Names(v)))),
+                .and_then(|names| {
+                    names.publish(requests, caller(), |v, more| send(Reply::Names(v, more)))
+                }),
             Query::Size(path) => stat(requests, path)
                 .and_then(|file| file.publish(requests, caller(), |v| send(Reply::Size(v)))),
             Query::Preview(path) => stat(requests, path)

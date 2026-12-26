@@ -468,14 +468,15 @@ impl Requests<'_> {
             || relative.contains(['\\', ':', '\0'])
             || relative
                 .split('/')
-                .any(|part| matches!(part, "" | "." | "..") || reserved(part))
+                .any(|part| part.is_empty() || hidden(part))
         {
             return Err(Error::Closed);
         }
         let target = client.target;
         self.perform(&client, project, pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        let (file, observed) = snapshot(self.root(project)?, relative)?;
+        let root = self.root(project)?;
+        let (file, observed) = exact(root, relative)?;
         Ok(FileSize {
             target,
             login: client.credential.login(),
@@ -489,7 +490,7 @@ impl Requests<'_> {
 }
 
 // Bound the scan and the number of descriptors held by an unpublished response.
-// This private operation has no cursor: never present a partial page.
+// This private operation has no cursor. A reply with more matches must say so.
 const SCAN_LIMIT: usize = 1024;
 const MATCH_LIMIT: usize = 32;
 const DEPTH_LIMIT: usize = 8;
@@ -567,18 +568,54 @@ impl NameQuery {
     }
 }
 
-fn visible_component(name: &str, query: &NameQuery) -> bool {
-    !reserved(name)
-        && !name.contains(['/', '\\', ':'])
-        && !name.chars().any(char::is_control)
-        && !(matches!(query, NameQuery::Suggest(_)) && name.starts_with('.'))
+/// Require the exact names on disk. A volume can ignore case or some characters,
+/// so another spelling could open a file whose real name is hidden.
+fn listed(root: &File, relative: &str) -> Result<()> {
+    use vis_tools::native::{DirectoryCandidate, directory_candidates};
+    let mut prefix = String::new();
+    for part in relative.split('/') {
+        let mut remaining = SCAN_LIMIT;
+        let entries = if prefix.is_empty() {
+            directory_candidates(root, &mut remaining)
+        } else {
+            directory_candidates(&open_metadata(root, &prefix)?, &mut remaining)
+        }
+        .map_err(|_| Error::Closed)?;
+        let is_listed = entries.iter().any(|entry| match entry {
+            DirectoryCandidate::Directory(name)
+            | DirectoryCandidate::Regular(name)
+            | DirectoryCandidate::MultipleLinks(name) => name == part,
+        });
+        if !is_listed {
+            return Err(Error::Closed);
+        }
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+    }
+    Ok(())
 }
 
-fn scan_names(root: &File, query: &NameQuery) -> Result<Scan> {
+/// Open a file by its exact names. Check them again after the open, because a folder
+/// can get another name in between.
+fn exact(root: &File, relative: &str) -> Result<(File, Snapshot)> {
+    listed(root, relative)?;
+    let opened = snapshot(root, relative)?;
+    listed(root, relative)?;
+    Ok(opened)
+}
+
+fn visible_component(name: &str) -> bool {
+    !hidden(name) && !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control)
+}
+
+// `hold` keeps the matched files open, so their inodes cannot be used again.
+fn scan_names(root: &File, query: &NameQuery, hold: bool) -> Result<Scan> {
     use vis_tools::native::{DirectoryCandidate, directory_candidates};
     let mut directories = Vec::new();
     let mut remaining = SCAN_LIMIT;
-    let mut matches = Vec::new();
+    let mut found = Vec::new();
     let mut pending = vec![(String::new(), 0)];
     let root_stamp = DirectoryStamp::read(root)?;
     while let Some((prefix, depth)) = pending.pop() {
@@ -609,13 +646,13 @@ fn scan_names(root: &File, query: &NameQuery) -> Result<Scan> {
                 // A link outside this tree can disappear without changing any
                 // scanned directory. Do not prepare suggestions from that set.
                 DirectoryCandidate::MultipleLinks(name) => {
-                    if matches!(query, NameQuery::Suggest(_)) && visible_component(&name, query) {
+                    if matches!(query, NameQuery::Suggest(_)) && visible_component(&name) {
                         return Err(Error::Closed);
                     }
                     continue;
                 }
             };
-            if !visible_component(&name, query) {
+            if !visible_component(&name) {
                 continue;
             }
             let name = if prefix.is_empty() {
@@ -629,26 +666,33 @@ fn scan_names(root: &File, query: &NameQuery) -> Result<Scan> {
                 }
                 pending.push((name, depth + 1));
             } else if let Some(rank) = query.rank(&name) {
-                if matches.len() == MATCH_LIMIT {
-                    return Err(Error::Closed);
-                }
-                let (file, observed) = snapshot(root, &name)?;
-                matches.push(Candidate {
-                    rank: match query {
-                        NameQuery::Suggest(text) if !text.is_empty() => (rank, depth),
-                        _ => (rank, 0),
-                    },
-                    name,
-                    _file: file,
-                    observed,
-                });
+                let depth = match query {
+                    NameQuery::Suggest(text) if !text.is_empty() => depth,
+                    _ => 0,
+                };
+                found.push((rank, depth, name));
             }
         }
     }
+    // Sort all names first, so the page does not depend on the directory order.
+    found.sort_unstable();
+    // Keep one match past the page. It proves that more files match, and it gets
+    // the same checks as the names in the page.
+    found.truncate(MATCH_LIMIT + 1);
+    let matches = found
+        .into_iter()
+        .map(|(_, _, name)| {
+            let (file, observed) = snapshot(root, &name)?;
+            Ok(Candidate {
+                name,
+                _file: hold.then_some(file),
+                observed,
+            })
+        })
+        .collect::<Result<_>>()?;
     if DirectoryStamp::read(root)? != root_stamp {
         return Err(Error::Closed);
     }
-    matches.sort_unstable_by(|a, b| (a.rank, &a.name).cmp(&(b.rank, &b.name)));
     Ok(Scan {
         root_stamp,
         directories,
@@ -657,9 +701,8 @@ fn scan_names(root: &File, query: &NameQuery) -> Result<Scan> {
 }
 
 struct Candidate {
-    rank: (u8, usize),
     name: String,
-    _file: File,
+    _file: Option<File>,
     observed: Snapshot,
 }
 
@@ -721,7 +764,7 @@ impl Requests<'_> {
     ) -> Result<FileNames> {
         self.perform(&client, project, pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        let scan = scan_names(self.root(project)?, &query)?;
+        let scan = scan_names(self.root(project)?, &query, true)?;
         Ok(FileNames {
             target: client.target,
             login: client.credential.login(),
@@ -737,11 +780,12 @@ impl Requests<'_> {
 
 impl FileNames {
     /// No reusable names or counts leave the worker before the final live check.
+    /// `send` gets the first names and whether more files match.
     pub(crate) fn publish(
         self,
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
-        send: impl FnOnce(Vec<String>),
+        send: impl FnOnce(Vec<String>, bool),
     ) -> Result<()> {
         if self.target != client.target || !self.login.matches(client.credential) {
             return Err(Error::Closed);
@@ -751,7 +795,7 @@ impl FileNames {
             .map_err(|_| Error::Closed)?;
         let root = requests.root(&self.project)?;
         // An external hard link can disappear without changing a scanned directory.
-        let current = scan_names(root, &self.query)?;
+        let current = scan_names(root, &self.query, false)?;
         #[cfg(test)]
         if let Some(change) = self.after_rescan {
             change();
@@ -776,7 +820,9 @@ impl FileNames {
         }
         requests
             .perform(&client, &self.project, &self.pin, Action::Read, || {
-                send(self.scan.matches.into_iter().map(|row| row.name).collect());
+                let more = self.scan.matches.len() > MATCH_LIMIT;
+                let names = self.scan.matches.into_iter().map(|row| row.name);
+                send(names.take(MATCH_LIMIT).collect(), more);
                 Ok(())
             })
             .map_err(|_| Error::Closed)
@@ -882,7 +928,7 @@ impl FileSize {
             .map_err(|_| Error::Closed)?;
         if bytes.len() as u64 != self.observed.bytes
             || inspect_file(root, &file)? != self.observed
-            || snapshot(root, &self.relative)?.1 != self.observed
+            || exact(root, &self.relative)?.1 != self.observed
         {
             return Err(Error::Closed);
         }
@@ -905,7 +951,7 @@ impl FileSize {
         requests
             .perform(&client, &self.project, &self.pin, Action::Read, || Ok(()))
             .map_err(|_| Error::Closed)?;
-        if snapshot(requests.root(&self.project)?, &self.relative)?.1 != self.observed {
+        if exact(requests.root(&self.project)?, &self.relative)?.1 != self.observed {
             return Err(Error::Closed);
         }
         requests
@@ -917,10 +963,10 @@ impl FileSize {
     }
 }
 
-// A failed or interrupted write never appears in project reads or searches.
-fn reserved(name: &str) -> bool {
-    name.get(..".vis-note-".len())
-        .is_some_and(|s| s.eq_ignore_ascii_case(".vis-note-"))
+// Dot files often hold secrets, such as `.env` and `.git`. No project read or search
+// shows them. This also hides `.`, `..` and the `.vis-note-` file of a failed write.
+fn hidden(name: &str) -> bool {
+    name.starts_with('.')
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
