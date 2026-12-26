@@ -9433,6 +9433,38 @@
         "interrupted"
       ]
     },
+    "fault_detail": {
+      "type": "object",
+      "description": "Where a failed block failed.",
+      "additionalProperties": false,
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/source_span"
+        }
+      },
+      "required": [
+        "span"
+      ]
+    },
+    "source_span": {
+      "type": "object",
+      "description": "A range of UTF-8 bytes in code, not in display_code. end is exclusive.",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
     "step_block": {
       "type": "object",
       "description": "One tool call of a step, whole. Live events, attach and reads use this shape. A cancelled or interrupted block with neither started_at nor duration_ms never ran: show it as not run, without a timer.",
@@ -9479,7 +9511,9 @@
         "result_kind": {
           "type": "string"
         },
-        "result_detail": {},
+        "result_detail": {
+          "$ref": "#/$defs/fault_detail"
+        },
         "tag": {
           "type": "string",
           "description": "user-slash for a slash command, user-bash for a command of the user, else observation."

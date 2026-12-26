@@ -4,7 +4,7 @@ use crate::{
     TaskNumber, Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fmt,
@@ -22,6 +22,7 @@ use std::{
 use vis_codec::{future::BoxFuture, lock::Lock, signal::Signal};
 use vis_contract::{
     activity::{Projection, Row, State},
+    gateway::FaultDetail,
     shell::ShellResult,
 };
 use vis_engine::{
@@ -988,8 +989,12 @@ impl Session {
             )
             .await;
             let (mut result, repaired) = match result {
-                Ok((result, repaired)) if result.settled => (result, repaired),
+                Ok((mut result, repaired)) if result.settled => {
+                    drop_moved_span(&mut result, &source, repaired.as_deref());
+                    (result, repaired)
+                }
                 Ok((mut result, Some(repaired))) => {
+                    drop_moved_span(&mut result, &source, Some(&repaired));
                     result
                         .stdout
                         .insert_str(0, &repair_note(&source, &repaired));
@@ -1070,20 +1075,19 @@ fn repair_note(source: &str, replacement: &str) -> String {
 }
 
 /// The data of a fault that the model may see: the part of the block that failed.
-#[derive(Deserialize, Serialize)]
-struct FaultDetail {
-    span: Span,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Span {
-    start: u64,
-    end: u64,
-}
-
-fn fault_detail(fault: &Fault) -> Option<Value> {
+fn fault_detail(fault: &Fault) -> Option<FaultDetail> {
     let detail = FaultDetail::deserialize(fault.data.as_ref()?).ok()?;
-    (detail.span.start <= detail.span.end).then(|| serde_json::json!(detail))
+    (detail.span.start <= detail.span.end).then_some(detail)
+}
+
+/// A span counts bytes of the code that ran. It fits the original code only if the repair
+/// added text at its end.
+fn drop_moved_span(result: &mut Evaluation, source: &str, repaired: Option<&str>) {
+    if repaired.is_some_and(|code| !code.starts_with(source))
+        && let Some(fault) = &mut result.error
+    {
+        fault.data = None;
+    }
 }
 
 fn unsettled(result: Evaluation) -> ToolResult {
@@ -1234,8 +1238,13 @@ mod evaluation_tests {
         assert_eq!(result.error.as_deref(), Some("pos-marker"));
         assert_eq!(
             result.result_detail,
-            Some(serde_json::json!({"span": span}))
+            Some(FaultDetail {
+                span: vis_contract::gateway::SourceSpan { start: 22, end: 54 }
+            })
         );
+        let mut moved = evaluation(span);
+        drop_moved_span(&mut moved, "x = (1", Some("x = 1"));
+        assert_eq!(unsettled(moved).result_detail, None);
         assert!(
             unsettled(evaluation(serde_json::json!({"start": 2, "end": 1})))
                 .result_detail

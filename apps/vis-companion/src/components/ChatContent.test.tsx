@@ -726,9 +726,7 @@ describe('a card gives stdout one stable band and no op badge', () => {
         }}
       />,
     );
-    expect(view.queryByRole('tab', { name: 'Failures' })).toBeNull();
     fireEvent.click(view.getByRole('button', { name: 'Expand steps: Shell command: 1 failed' }));
-    expect(view.getByRole('tab', { name: 'Failures', selected: true })).toBeVisible();
     expect(view.getByText('Permission denied')).toBeVisible();
     expect(view.container.textContent).not.toContain('internal detail');
     expect(view.container.textContent).not.toContain('large input');
@@ -819,7 +817,7 @@ describe('a Python evaluation without detected Activity', () => {
     }) as unknown as HeldTurn;
 
   // Regression, user screenshot: an open digest showed Failed without the CODE that failed.
-  it('opens the diagnostic when only Code and Failures are available', () => {
+  it('opens the code with its diagnostic', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnWith({ status: 'failed' as const,
@@ -834,17 +832,10 @@ describe('a Python evaluation without detected Activity', () => {
     expect(painted.container.textContent).not.toContain('FAILED · PYTHON');
     expect(announcedStates(painted.container)).toContain('Failed');
     expect(painted.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
-    const output = painted.getByRole('tab', { name: 'Output' });
-    const failures = painted.getByRole('tab', { name: 'Failures', selected: true });
+    expect(painted.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
     expect(painted.getByRole('tabpanel')).not.toHaveTextContent('29ms');
     expect(painted.getByText('failed', { selector: 'pre' })).toBeVisible();
-    expect(painted.container.textContent).not.toContain('raise Error()');
-    fireEvent.click(output);
-    expect(painted.getByRole('tabpanel')).not.toHaveTextContent('29ms');
     expect(painted.container.textContent).toContain('raise Error()');
-    expect(painted.queryByText('failed', { selector: 'pre' })).toBeNull();
-    fireEvent.click(failures);
-    expect(painted.getByText('failed', { selector: 'pre' })).toBeVisible();
   });
 
   // Regression, user screenshot: a stopped execution showed a second Interrupted band
@@ -1112,12 +1103,8 @@ describe('Activity follows the combined Python source', () => {
       />,
     );
 
-    const output = painted.getByRole('tab', { name: 'Output' });
     expect(painted.container.querySelectorAll('pre[data-code-result]')).toHaveLength(1);
-    expect(painted.getByRole('tab', { name: 'Failures' })).toHaveTextContent(/^Failures$/);
-    fireEvent.click(painted.getByRole('tab', { name: 'Failures' }));
     expect(painted.getByText('actual failure')).toBeVisible();
-    fireEvent.click(output);
     expect(painted.container.querySelector('[data-execution-code]')).toHaveTextContent('(interrupted)');
     expect(painted.getByText('first_form()')).toBeVisible();
     expect(painted.getByText('second result')).toBeVisible();
@@ -1142,9 +1129,8 @@ describe('Activity follows the combined Python source', () => {
     expect(painted.container.textContent).not.toContain('Loading Activity');
   });
 
-  // Regression #181: hiding Python details still hides diagnostics; expanding
-  // a visible failure shows only its message, not source or structured internals.
-  it('groups failure messages without exposing their source or trace', () => {
+  // User report: an error without its code does not tell what failed.
+  it('shows each failure message with its source', () => {
     const message = 'ToolError: ' + 'Diagnostic details for the agent. '.repeat(40);
     const turn = turnOf([
       { status: 'failed' as const,
@@ -1163,16 +1149,13 @@ describe('Activity follows the combined Python source', () => {
       <StepTrace steps={storySteps(turn.steps)} whole />,
     );
     expect(painted.getByRole('button', { name: /Collapse steps:.*2 failed/ })).toBeVisible();
-    expect(painted.container.textContent).not.toContain('print(private_result)');
+    expect(painted.container.textContent).toContain('print(private_result)');
     expect(painted.container.textContent).toContain(message);
     expect(painted.container.textContent).toContain('SECOND_FAILURE');
-    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
-    expect(painted.container.textContent).not.toContain(message);
-    expect(painted.container.textContent).not.toContain('SECOND_FAILURE');
     expect(JSON.stringify(turn)).toBe(original);
   });
 
-  it('counts adjacent failures under one tab', () => {
+  it('shows adjacent failures together', () => {
     const painted = render(
       <AssistantMessage
         turn={turnOf([
@@ -1182,17 +1165,13 @@ describe('Activity follows the combined Python source', () => {
         ])}
       />,
     );
-    expect(painted.queryByRole('tab', { name: 'Failures' })).toBeNull();
     fireEvent.click(painted.getByRole('button', { name: 'Expand steps: Execution failed: 3 failed' }));
-    expect(painted.getByRole('tab', { name: 'Failures', selected: true })).toHaveTextContent(/^Failures$/);
     expect(painted.getByText(/FIRST_FAILURE/)).toBeVisible();
     expect(painted.getByText(/SECOND_FAILURE/)).toBeVisible();
     expect(painted.getByText(/THIRD_FAILURE/)).toBeVisible();
-    fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
-    expect(painted.queryByText(/FIRST_FAILURE/)).toBeNull();
   });
 
-  it('keeps mixed outcomes in separate views', () => {
+  it('shows a failure beside successful output', () => {
     const painted = renderOpenSteps(
       <AssistantMessage
         turn={turnOf([
@@ -1201,15 +1180,11 @@ describe('Activity follows the combined Python source', () => {
         ])}
       />,
     );
-    expect(painted.queryByText('Operation failed')).toBeNull();
     expect(painted.container.textContent).toContain('fail()');
     expect(painted.queryByRole('button', { name: 'Expand result' })).toBeNull();
     expect(painted.container.textContent).toContain('print_summary()');
     expect(painted.getByText('Successful output')).toBeVisible();
-    expect(painted.queryByText('Operation failed')).toBeNull();
-    fireEvent.click(painted.getByRole('tab', { name: 'Failures' }));
     expect(painted.getByText('Operation failed')).toBeVisible();
-    expect(painted.queryByText('Successful output')).toBeNull();
   });
 
   // Regression, issue td-f9035e: Python, Result, and Activity each painted an
@@ -1885,7 +1860,6 @@ describe('steps between progress notes', () => {
     const pairs = painted.container.querySelectorAll('[data-execution-result]');
     expect(pairs[0]).toHaveTextContent(/run_1\(\).*output 1/);
     expect(pairs[1]).toHaveTextContent(/run_2\(\).*output 2/);
-    fireEvent.click(painted.getByRole('tab', { name: 'Failures' }));
     expect(painted.getByText('second call failed')).toBeVisible();
     expect(steps).toEqual(original);
   });
@@ -2110,16 +2084,14 @@ describe('steps between progress notes', () => {
       <StepTrace whole live={live} steps={storySteps(failed)} client={client} sid="s1" />,
     );
     const [first] = digests(painted.container);
-    expect(painted.queryByRole('tab', { name: 'Failures' })).toBeNull();
+    expect(painted.queryByText('missing source')).toBeNull();
     expect(first).toHaveAttribute('aria-label', 'Expand steps: Attached report.pdf: 1 failed');
     expect(painted.getByText('report.pdf')).toBeVisible();
     expect(traces(painted.container)).toHaveLength(0);
     expect(painted.container.textContent).not.toContain('read_second()');
     fireEvent.click(first);
-    fireEvent.click(painted.getByRole('tab', { name: 'Failures' }));
     expect(painted.getByText('missing source')).toBeVisible();
     fireEvent.click(first);
-    expect(painted.queryByRole('tab', { name: 'Failures' })).toBeNull();
     expect(painted.queryByText('missing source')).toBeNull();
     expect(painted.getByText('report.pdf')).toBeVisible();
   });
@@ -2181,7 +2153,6 @@ describe('steps between progress notes', () => {
     expect(digest.querySelector('.text-err-ink')).toHaveTextContent(count);
     expect(digest.parentElement).toHaveTextContent('722ms');
     expect(digest.lastElementChild).toHaveClass('ml-auto', 'text-right');
-    expect(painted.queryByRole('tab', { name: 'Failures' })).toBeNull();
   });
 
   // Regression, user report: opening the steps must keep their live control and count.

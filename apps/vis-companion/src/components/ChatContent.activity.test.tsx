@@ -105,10 +105,10 @@ it('drops empty tabs when a step loses its content', () => {
   };
   const view = renderOpenSteps(step(true));
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
-  expect(tabs()).toEqual(['Activity', 'Thinking', 'Output', 'Failures']);
+  expect(tabs()).toEqual(['Activity', 'Thinking', 'Output']);
   view.rerender(step(false));
-  expect(tabs()).toEqual(['Failures']);
-  expect(screen.getByRole('tab', { name: 'Failures', selected: true })).toBeVisible();
+  expect(screen.queryAllByRole('tab')).toEqual([]);
+  expect(screen.getByText('Check failed')).toBeVisible();
 });
 
 it.each(['Output', 'Thinking'])('shows %s without Activity until the first operation', (tab) => {

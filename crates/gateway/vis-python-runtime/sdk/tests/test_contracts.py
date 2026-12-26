@@ -1269,7 +1269,6 @@ _OPEN = {
         gateway.json#/$defs/session_suggestions/items
         gateway.json#/$defs/setting/properties/editor_options
         gateway.json#/$defs/step_block/properties/render_segments
-        gateway.json#/$defs/step_block/properties/result_detail
         gateway.json#/$defs/step_error/properties/data
         gateway.json#/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
         gateway.json#/$defs/turn/properties/llm_routing_trace/anyOf/0/items

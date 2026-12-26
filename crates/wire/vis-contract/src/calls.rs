@@ -1,6 +1,6 @@
 //! A tool call as the store keeps it with its model call.
 
-use crate::{activity::Projection, open, runtime::BlockKind};
+use crate::{activity::Projection, gateway::FaultDetail, open, runtime::BlockKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ops::Range;
@@ -62,8 +62,11 @@ pub struct StoredCall {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_code: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result_detail: Option<open::Any>,
+    #[serde(
+        deserialize_with = "open::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub result_detail: Option<FaultDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unfinished: Option<Unfinished>,
     #[serde(skip_serializing_if = "is_default")]

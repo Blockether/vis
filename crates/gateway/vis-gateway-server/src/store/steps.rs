@@ -344,7 +344,7 @@ fn block(
             .render_segments
             .map_or(Nullable::Absent, Nullable::Value),
         result_kind: call.result_kind,
-        result_detail: call.result_detail.map_or(Nullable::Absent, Nullable::Value),
+        result_detail: call.result_detail,
         tag: call.tag,
         tool_call_id: call.tool_call_id,
         llm_model: call.llm_model,

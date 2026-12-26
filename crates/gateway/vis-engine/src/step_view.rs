@@ -16,7 +16,6 @@ use vis_contract::{
     event::{BlockUpdated, Payload, StepText, StepTextField, StepUpdated},
     gateway::{self, StepBlock, StepRecord, StepRevision, StepStatus, StepUserInput},
     ids::{BlockId, StepId},
-    nullable::Nullable,
 };
 use vis_gateway_core::trace_run::Runs;
 
@@ -315,9 +314,7 @@ pub fn form_block(id: BlockId, index: u64, form: &Form) -> StepBlock {
     block.stdout = stdout;
     block.error = result.error.as_deref().map(bounded);
     block.display_code.clone_from(&result.display_code);
-    if let Some(detail) = result.result_detail.as_ref().filter(|row| !row.is_null()) {
-        block.result_detail = Nullable::Value(detail.clone());
-    }
+    block.result_detail.clone_from(&result.result_detail);
     block.started_at = form.started_at;
     block.duration_ms = form
         .started_at

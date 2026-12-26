@@ -50,6 +50,7 @@ import {
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
 import { ActivityAttachmentContext, activityCostParts, activityStatePart } from './activity-parts';
 import { failedVerdicts, mergeActivity, settleActivity } from '../lib/activity';
+import { failedLines, failureExcerpt, markedLines, type FailedLines } from '../lib/block-failure';
 import {
   formCodeLanguage,
   isRuntimeCodeBlock,
@@ -673,15 +674,24 @@ function isFailure(block: HeldBlock) {
   return block.status === 'failed';
 }
 
-function FailureMessages({ failures }: { failures: HeldBlock[] }) {
+/** The failed code with its error under it. Without a position only the error shows. */
+function BlockFailure({ block }: { block: HeldBlock }) {
+  const lines = useMemo(() => failedLines(block), [block]);
+  const message = resultBody(block) || 'Execution failed';
   return (
-    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-(--layout-sm) type-trace-caption text-code-error-result">
-      {failures.map((block) => (
-        <pre key={block.id} className="m-0 grid min-h-6 items-center py-(--layout-hairline) face-app whitespace-pre-wrap mouse:min-h-5 [overflow-wrap:anywhere]">
-          {resultBody(block) || 'Execution failed'}
-        </pre>
-      ))}
+    <div className="min-w-0 border-l border-err-ink/50" data-block-failure>
+      {lines ? (
+        <SyntaxCodeBlock {...failureExcerpt(lines)} markNote={message} language={formCodeLanguage(block)} compact bare frameless />
+      ) : <FailureMessage>{message}</FailureMessage>}
     </div>
+  );
+}
+
+function FailureMessage({ children }: { children: string }) {
+  return (
+    <pre className="m-0 px-(--layout-sm) py-(--layout-hairline) face-app whitespace-pre-wrap type-trace-caption text-code-error-result [overflow-wrap:anywhere]">
+      {children}
+    </pre>
   );
 }
 
@@ -716,8 +726,11 @@ function outputPreview(text: string) {
 // Rotating each SVG path invalidates layout on every frame when a run opens.
 const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
 
-function BlockCode({ value, language, stop }: {
+function BlockCode({ value, language, stop, failed, error }: {
   value: string;
+  /** The lines that failed, and the error to show under them. */
+  failed?: FailedLines | null;
+  error?: string;
   language: string;
   /** How the block stopped, when it did. */
   stop?: string;
@@ -725,7 +738,14 @@ function BlockCode({ value, language, stop }: {
   return (
     <section className="relative isolate min-w-0 px-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
       <div data-code-body>
-        <SyntaxCodeBlock value={value} language={language} compact bare frameless />
+        <SyntaxCodeBlock
+          value={failed ? failed.code.trimEnd() : value}
+          language={language}
+          startLine={failed ? 1 : undefined}
+          lineMarks={failed ? markedLines(failed.first, Math.min(failed.last, failed.code.trimEnd().split('\n').length)) : undefined}
+          markNote={failed ? error : undefined}
+          compact bare frameless
+        />
       </div>
       {stop && <Text variant="tally">({stop})</Text>}
     </section>
@@ -734,6 +754,8 @@ function BlockCode({ value, language, stop }: {
 
 const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBlock }) {
   const code = blockCode(block);
+  const error = isFailure(block) ? block.error || 'Execution failed' : undefined;
+  const failed = useMemo(() => failedLines(block), [block]);
   const stdout = block.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
   const bodyRef = useRef<HTMLSpanElement>(null);
@@ -758,7 +780,7 @@ const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBl
     return stop;
   }, [clipped, preview]);
 
-  if (!code && !stdout) return null;
+  if (!code && !stdout && !error) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
       className="mx-(--layout-sm) min-h-6 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
@@ -772,7 +794,7 @@ const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBl
   );
   return (
     <section className="min-w-0 border-l border-edge-strong" data-execution-result>
-      {code && <BlockCode value={code} language={formCodeLanguage(block)} 
+      {code && <BlockCode value={code} language={formCodeLanguage(block)} failed={error ? failed : null} error={error}
         stop={neverRan(block) ? 'not run' : isStopped(block) ? block.status : undefined} />}
       {stdout && (
         <pre
@@ -783,6 +805,7 @@ const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBl
         </pre>
       )}
       {toggle}
+      {error && !(code && failed) && <FailureMessage>{error}</FailureMessage>}
     </section>
   );
 });
@@ -942,6 +965,9 @@ const BlockTrace = memo(function BlockTrace({
           aria-label="Execution trace"
         >
           {!running && state !== 'done' && <span className="sr-only">{statusWord(state)}</span>}
+          {(panel === 'activity' || panel === 'single') && blocks.filter(isFailure).map((block) => (
+            <BlockFailure key={block.id} block={block} />
+          ))}
           {detectedActivity && (
             <ActivityPanel
               activity={blocks.flatMap((block) => blockActivity(block) ?? [])}
@@ -2013,18 +2039,18 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   );
 }
 
-type DigestPanel = 'activity' | 'thinking' | 'results' | 'failures' | 'single';
+type DigestPanel = 'activity' | 'thinking' | 'results' | 'single';
 
 function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live: boolean) {
   let activity = hasRun;
   let pending = false;
   let code = false;
   let results = false;
-  const failures: HeldBlock[] = [];
+  let failed = false;
   for (const chunk of chunks) {
     if (chunk.kind === 'cards') continue;
     for (const block of chunk.blocks) {
-      if (isFailure(block)) failures.push(block);
+      failed ||= isFailure(block);
       const history = block.activity?.history;
       activity ||= Boolean(block.activity?.rows.length ||
         (history && history.total > 0 && (history.after > 0 || history.next_after !== null)));
@@ -2037,11 +2063,11 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean, live
     { id: 'activity', label: 'Activity', available: activity, icon: <NewSpaceIcon /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon /> },
     { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon /> },
-    { id: 'failures', label: 'Failures', available: failures.length, icon: <CircleXIcon /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
-  const tabbed = tabs.length > 1 || code || results || failures.length > 0;
-  return { tabs, tabbed, results, failures, preferOutput: pending && !activity && results };
+  const tabbed = tabs.length > 1 || code || results;
+  // A failure shows in Activity and in Output. Never open on Thinking, which hides it.
+  return { tabs, tabbed, results, preferOutput: !activity && (failed || (pending && results)) };
 }
 
 function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, children }: {
@@ -2056,11 +2082,10 @@ function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, childr
 }) {
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const hasThinking = Boolean(thinking);
-  const { tabs, tabbed, results, failures, preferOutput } = useMemo(
+  const { tabs, tabbed, results, preferOutput } = useMemo(
     () => digestContent(chunks, hasRun, hasThinking, live),
     [chunks, hasRun, hasThinking, live],
   );
-  // Keep diagnostics first for a failed step that printed nothing.
   const current = tabs.find((choice) => choice.id === selected)
     ?? tabs.find((choice) => preferOutput && choice.id === 'results')
     ?? tabs.find((choice) => results || choice.id !== 'results')
@@ -2091,7 +2116,6 @@ function DigestPanels({ chunks, hasRun, thinking, live, onLeave, onShown, childr
       className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'mt-(--layout-xs) space-y-0'}
     >
       <div className="grid min-w-0 gap-(--layout-xs)">
-        {panel === 'failures' && <FailureMessages failures={failures} />}
         {panel === 'thinking' && (
           <LiveText as="section" live={live} data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-(--layout-xs) pl-(--layout-md) type-thinking text-dialog-hint slant-aside">
             <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
@@ -2717,7 +2741,7 @@ const TraceSegment = memo(function TraceSegment({
               >
                 {(panel) => chunks.map((chunk) => {
                   return (
-                    <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
+                    <div key={chunk.key} className="relative min-w-0">
                       {chunk.kind === 'code' ? (
                         <BlockTrace
                           blocks={chunk.blocks}

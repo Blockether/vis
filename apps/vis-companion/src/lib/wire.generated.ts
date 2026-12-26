@@ -65,7 +65,6 @@
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
 //   gateway.json/$defs/step_block/properties/render_segments
-//   gateway.json/$defs/step_block/properties/result_detail
 //   gateway.json/$defs/step_error/properties/data
 //   gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items
 //   gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items
@@ -134,6 +133,17 @@ export type JsonValue =
 /** The state of a step or a block. */
 export type StepStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
+/** Where a failed block failed. */
+export interface FaultDetail {
+  span: SourceSpan;
+}
+
+/** A range of UTF-8 bytes in code, not in display_code. */
+export interface SourceSpan {
+  start: number;
+  end: number;
+}
+
 /** One tool call of a step, whole. */
 export interface StepBlock {
   /** <step id>:<index>. */
@@ -149,7 +159,7 @@ export interface StepBlock {
   op?: string;
   render_segments?: JsonValue;
   result_kind?: string;
-  result_detail?: JsonValue;
+  result_detail?: FaultDetail;
   /** user-slash for a slash command, user-bash for a command of the user, else observation. */
   tag?: string;
   tool_call_id?: string;

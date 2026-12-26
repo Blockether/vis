@@ -427,6 +427,13 @@ pub struct DictationStart {
     pub ticket: String,
 }
 
+/// Where a failed block failed.
+/// `gateway.json` `/$defs/fault_detail`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FaultDetail {
+    pub span: SourceSpan,
+}
+
 /// `gateway.json` `/$defs/session_fork_turns/properties/turns/items`.
 /// Other keys are allowed. This type drops them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1215,6 +1222,14 @@ pub struct ShelfRest {
     pub stopped: u64,
 }
 
+/// A range of UTF-8 bytes in code, not in display_code. end is exclusive.
+/// `gateway.json` `/$defs/source_span`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SourceSpan {
+    pub start: u64,
+    pub end: u64,
+}
+
 /// One step of a turn, whole. Live events, attach and reads use this shape. See docs/TRANSCRIPT.md.
 /// `gateway.json` `/$defs/step`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1312,8 +1327,8 @@ pub struct StepBlock {
     pub render_segments: crate::nullable::Nullable<crate::open::Any>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub result_detail: crate::nullable::Nullable<crate::open::Any>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_detail: Option<FaultDetail>,
     /// user-slash for a slash command, user-bash for a command of the user, else observation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
@@ -1350,7 +1365,7 @@ impl StepBlock {
             op: None,
             render_segments: crate::nullable::Nullable::Absent,
             result_kind: None,
-            result_detail: crate::nullable::Nullable::Absent,
+            result_detail: None,
             tag: None,
             tool_call_id: None,
             llm_model: None,

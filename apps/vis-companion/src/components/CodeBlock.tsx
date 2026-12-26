@@ -244,6 +244,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   padded = true,
   startLine,
   lineMarks,
+  markNote,
 }: {
   value: string;
   language: string;
@@ -257,6 +258,8 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   padded?: boolean;
   startLine?: number;
   lineMarks?: number[];
+  /** Text under the last marked line, such as its error. */
+  markNote?: string;
 }) {
   const { hasLineDetail, gutter, source, lines, lineWidth, marked } =
     codeLines(value, language, startLine, lineMarks);
@@ -287,8 +290,8 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
             const number = (startLine ?? 1) + index;
             const isMarked = marked?.has(number) ?? false;
             return (
+              <Fragment key={number}>
               <div
-                key={number}
                 data-code-mark={isMarked ? number : undefined}
                 className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-(--layout-md)' : frameless ? 'px-(--layout-md)' : 'px-(--layout-md) first:pr-(--layout-panel)'}${isMarked ? ' bg-err-surface' : ''}`}
               >
@@ -327,6 +330,12 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
                       )}
                 </span>
               </div>
+              {markNote && number === lineMarks?.at(-1) && (
+                <div data-code-note className="whitespace-pre-wrap border-l border-err-ink px-(--layout-md) py-(--layout-hairline) text-code-error-result [overflow-wrap:anywhere]">
+                  {markNote}
+                </div>
+              )}
+              </Fragment>
             );
           })}
         </code>

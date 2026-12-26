@@ -1,5 +1,6 @@
 //! Settled turn items and their model replay.
 
+mod fault_line;
 mod fold_call;
 mod mixed_fold;
 pub use mixed_fold::project_mixed_folds;
@@ -16,7 +17,7 @@ use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
     content::Block,
-    gateway::StepBlock,
+    gateway::{FaultDetail, StepBlock},
     nullable::Nullable,
     runtime::BlockKind,
 };
@@ -59,9 +60,13 @@ pub struct ToolResult {
     pub stdout: Option<String>,
     /// A tool error is model input. A fatal error also ends the turn.
     pub error: Option<String>,
-    /// A structured detail for a tool result, such as a source span for a fault.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result_detail: Option<Value>,
+    /// Where the code failed.
+    #[serde(
+        default,
+        deserialize_with = "vis_contract::open::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub result_detail: Option<FaultDetail>,
     pub fatal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished: Option<Unfinished>,
@@ -353,7 +358,7 @@ impl Step {
                 {
                     fold_span = Some(span.clone());
                 }
-                let mut text = form.result.replay_text();
+                let mut text = form.replay_text();
                 let is_error = form.result.is_error();
                 if blank(&text) && is_error {
                     // Anthropic refuses an error result without text.
@@ -437,7 +442,7 @@ impl Step {
                             usize::MAX
                         })
                         .collect();
-                    let result = f.result.replay_text();
+                    let result = f.replay_text();
                     Some(if source.is_empty() {
                         result
                     } else {

@@ -57,7 +57,35 @@ describe('execution grouping', () => {
     expect(group).toContainElement(view.getByRole('tabpanel'));
   });
 
-  it('keeps failures out of code and shows each diagnostic directly in Failures', () => {
+  it.each([
+    { language: 'python', code: "a = 'ż'\nb = await show(id=1)\nprint(b)\ndone()", failed: 'b = await show(id=1)', rows: ['2'], near: 'print(b)', far: 'done()' },
+    { language: 'clojure', code: '(def a 1)\n(let [b 0]\n  (/ a b))\n(prn a)\n(done)', failed: '(let [b 0]\n  (/ a b))', rows: ['2', '3'], near: '(prn a)', far: '(done)' },
+  ])('shows a $language error under the code that failed', ({ language, code, failed, rows, near, far }) => {
+    const size = (text: string) => new TextEncoder().encode(text).length;
+    const start = size(code.slice(0, code.indexOf(failed)));
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
+      code, display_code: `formatted\n\n${code}`, display_language: language, block_kind: 'code',
+      activity: activity('failed', 'Search'), error: 'Error: bad call',
+      result_detail: { span: { start, end: start + size(failed) } },
+    }]))} />);
+    expect(view.queryByRole('tab', { name: 'Failures' })).toBeNull();
+    const marks = () => [...view.getByRole('tabpanel').querySelectorAll('[data-code-mark]')];
+    const check = () => {
+      expect(marks().map((mark) => mark.getAttribute('data-code-mark'))).toEqual(rows);
+      expect(marks().at(-1)?.nextElementSibling).toHaveTextContent('Error: bad call');
+      expect(view.getAllByText('Error: bad call')).toHaveLength(1);
+      expect(view.getByRole('tabpanel')).toHaveTextContent(near);
+    };
+    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    check();
+    expect(view.getByRole('tabpanel')).not.toHaveTextContent(far);
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    check();
+    expect(view.getByRole('tabpanel')).toHaveTextContent(far);
+    expect(view.getByRole('tabpanel')).not.toHaveTextContent('formatted');
+  });
+
+  it('shows each diagnostic in Activity and beside its code', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
       id: 'one', thinking: 'Check the file.', blocks: [{ status: 'failed',
         code: 'print(42)\nfail()', stdout: '42', activity: activity('failed', 'Search'),
@@ -67,7 +95,7 @@ describe('execution grouping', () => {
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
     const tabs = view.getAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual([
-      'Activity', 'Thinking', 'Output', 'Failures',
+      'Activity', 'Thinking', 'Output',
     ]);
     for (const tab of tabs) {
       expect(tab.querySelector('svg')).toBeTruthy();
@@ -80,20 +108,16 @@ describe('execution grouping', () => {
     const results = view.getByRole('tab', { name: 'Output' });
     expect(results).not.toHaveTextContent(/\d/);
     expect(results).not.toHaveAttribute('title');
-    expect(view.getByRole('tab', { name: 'Failures' })).toHaveTextContent(/^Failures$/);
+    expect(view.getByText('File unavailable')).toBeVisible();
     fireEvent.click(results);
     expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('fail()');
     expect(view.container.querySelector('[data-code-body]')).not.toHaveClass('border-l');
-    expect(view.getByRole('tabpanel')).not.toHaveTextContent(/python|2 lines|File unavailable/i);
+    expect(view.getByRole('tabpanel')).not.toHaveTextContent(/python|2 lines/i);
     expect(view.queryByRole('button', { name: /error details/ })).toBeNull();
-    fireEvent.click(view.getByRole('tab', { name: 'Failures' }));
     expect(view.getByText('File unavailable')).toBeVisible();
-    expect(view.getByRole('tabpanel')).not.toHaveTextContent(/private|fail\(\)|42/);
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     const printed = view.getByText('42', { selector: '[data-code-result] span' });
     expect(printed).toBeVisible();
     expect(printed.closest('[data-execution-result]')).toHaveClass('border-l', 'border-edge-strong');
-    expect(view.queryByText('File unavailable')).toBeNull();
   });
 
   it('separates output from an error even if the operation has no source', () => {
@@ -103,9 +127,7 @@ describe('execution grouping', () => {
     expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
     expect(view.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
     expect(view.getByText('partial output')).toBeVisible();
-    fireEvent.click(view.getByRole('tab', { name: 'Failures' }));
     expect(view.getByText('Stopped early')).toBeVisible();
-    expect(view.queryByText('partial output')).toBeNull();
   });
 
   it('puts a caption before the chevron when a completed call has only source and output', () => {
@@ -135,7 +157,7 @@ describe('execution grouping', () => {
     expect(row).not.toHaveTextContent('private');
   });
 
-  it('names an attach failure before any activity arrived without exposing arguments', () => {
+  it('names an attach failure before any activity arrived without arguments in its row', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
       code: 'await attach(filename="private.html")',
       error: 'Unexpected keyword filename',
@@ -143,7 +165,7 @@ describe('execution grouping', () => {
     const row = view.getByRole('button', { name: 'Collapse steps: Attaching file: 1 failed' });
     expect(row).toHaveTextContent('Attaching file');
     expect(row).not.toHaveTextContent('private');
-    expect(view.queryByText(/private.html/)).toBeNull();
+    expect(view.getByRole('tabpanel')).toHaveTextContent('private.html');
   });
 
   it.each([
@@ -386,17 +408,10 @@ describe('execution grouping', () => {
       />,
     );
     // Regression #181: the failure count stays visible while reading output.
-    const toggle = view.getByRole('tab', { name: 'Failures' });
-    expect(toggle).toHaveTextContent(/^Failures$/);
-    expect(view.queryByText('Operation failed')).toBeNull();
+    expect(view.getByText('Operation failed')).toBeVisible();
     expect(view.getByRole('tab', { name: 'Output' })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
-    expect(view.queryByText('Operation failed')).toBeNull();
-    fireEvent.click(toggle);
-    expect(view.getByText('Operation failed')).toBeVisible();
-    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
-    expect(view.queryByText('Operation failed')).toBeNull();
   });
 
   it('opens source above raw output and switches back to activity', () => {

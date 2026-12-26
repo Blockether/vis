@@ -3127,6 +3127,19 @@ class IterationAttachment(TypedDict):
 RuntimeBlockKind: TypeAlias = Literal["code"]
 
 
+class SourceSpan(TypedDict):
+    """A range of UTF-8 bytes in code, not in display_code. end is exclusive."""
+
+    start: int
+    end: int
+
+
+class FaultDetail(TypedDict):
+    """Where a failed block failed."""
+
+    span: SourceSpan
+
+
 ActivityState: TypeAlias = Literal[
     "idle",
     "running",
@@ -3462,7 +3475,7 @@ class StepBlock(TypedDict):
     op: NotRequired[str]
     render_segments: NotRequired[JSONValue]
     result_kind: NotRequired[str]
-    result_detail: NotRequired[JSONValue]
+    result_detail: NotRequired[FaultDetail]
     tag: NotRequired[str]
     tool_call_id: NotRequired[str]
     llm_model: NotRequired[str]
