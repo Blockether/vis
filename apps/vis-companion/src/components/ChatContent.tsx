@@ -677,7 +677,7 @@ function isFailure(block: HeldBlock) {
 
 function FailureMessage({ children }: { children: string }) {
   return (
-    <pre className="m-0 px-(--layout-sm) py-(--layout-hairline) face-app whitespace-pre-wrap type-trace-caption text-code-error-result [overflow-wrap:anywhere]">
+    <pre className="m-0 py-(--layout-sm) face-app whitespace-pre-wrap type-trace-caption text-code-error-result [overflow-wrap:anywhere]">
       {children}
     </pre>
   );
@@ -724,8 +724,8 @@ function BlockCode({ value, language, stop, failed, error }: {
   stop?: string;
 }) {
   return (
-    <section className="relative isolate min-w-0 px-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
-      <div data-code-body className="py-(--layout-sm)">
+    <section className="relative isolate min-w-0 bg-code bleed-band py-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
+      <div data-code-body>
         <SyntaxCodeBlock
           value={failed?.value ?? value}
           language={language}
@@ -771,7 +771,7 @@ const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBl
   if (!code && !stdout && !error) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
-      className="mx-(--layout-sm) min-h-6 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
+      className="min-h-6 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
       aria-expanded={full}
       data-disclosure-toggle
       data-search-toggle
@@ -781,13 +781,13 @@ const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBl
     </Button>
   );
   return (
-    <section className="min-w-0 border-l border-edge-strong" data-execution-result>
+    <section className="min-w-0" data-execution-result>
       {code && <BlockCode value={code} language={formCodeLanguage(block)} failed={error ? failed : null} error={error}
         stop={neverRan(block) ? 'not run' : isStopped(block) ? block.status : undefined} />}
       {stdout && (
         <pre
           data-code-result
-          className={`mx-(--layout-sm) my-(--layout-xs) overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
+          className={`my-(--layout-sm) overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
         >
           <span ref={bodyRef} className="block">{full ? stdout : preview}</span>
         </pre>
@@ -2641,7 +2641,8 @@ function TraceMedia({ client, sid, strayViews, railAttachments, openApps, showSt
 
 function traceSectionClass({ segment, digest, isOpen, beforeDigest, enters }:
   Pick<TraceSegmentProps, 'segment' | 'beforeDigest'> & { digest: boolean; isOpen: boolean; enters: boolean }) {
-  return `relative flow-root min-w-0 ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${digest && !isOpen && beforeDigest ? '-mb-(--layout-xs)' : ''} ${enters ? transcriptEnterClass : ''}`;
+  // The code band leaves the column, and a skipped paint clips it: the section bleeds too.
+  return `relative flow-root min-w-0 bleed ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${digest && !isOpen && beforeDigest ? '-mb-(--layout-xs)' : ''} ${enters ? transcriptEnterClass : ''}`;
 }
 
 /** Nothing stands above the digest row of this segment. */
@@ -2712,7 +2713,7 @@ const TraceSegment = memo(function TraceSegment({
               <DigestLive views={lives.views} records={lives.records} client={client} sid={sid} />
             )}
           </StepDigest>
-          <CollapsibleContent isInstant ref={fold} id={body} open={ready} onOpened={settle} className="flow-root pb-(--layout-md)">
+          <CollapsibleContent isInstant isBleeding ref={fold} id={body} open={ready} onOpened={settle} className="flow-root pb-(--layout-md)">
             {() => (
               <DigestPanels
                 live={live}

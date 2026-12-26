@@ -1208,14 +1208,12 @@ describe('Activity follows the combined Python source', () => {
     expect(painted.container.textContent).toContain('18 matches');
     fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
     const result = painted.container.querySelector('[data-code-result]');
-    expect(result).toHaveClass('my-(--layout-xs)');
-    expect(painted.container.querySelector('[data-code-body]')).not.toHaveClass('mb-(--layout-xs)');
-    expect(result).toHaveClass('my-(--layout-xs)');
+    expect(result).toHaveClass('my-(--layout-sm)');
     expect(painted.container.textContent).toContain('result body');
     for (const band of painted.container.querySelectorAll(
-      '[data-execution-code], [data-code-result], [data-execution-activity]',
+      '[data-code-result], [data-execution-activity]',
     )) {
-      // A step sits on the page: a thin left rule groups it, no fill.
+      // Only the code has a fill.
       expect(band.className).not.toMatch(/\bbg-(?:trace|code|result|thinking-surface)\b/);
     }
     expect(painted.container.textContent).toContain('line_6()');

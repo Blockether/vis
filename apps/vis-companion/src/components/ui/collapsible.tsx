@@ -108,11 +108,13 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
   open: boolean;
   isKept?: boolean;
   isInstant?: boolean;
+  /** Clip at the edges of the text column, not at its text, so that a band can reach them. */
+  isBleeding?: boolean;
   growsUp?: boolean;
   onOpened?: () => void;
   /** A function renders only while the body is mounted. */
   children: ReactNode | (() => ReactNode);
-}>(function CollapsibleContent({ open, isKept = false, isInstant = false, growsUp = false, className = '', onOpened, children, ...props }, forwardedRef) {
+}>(function CollapsibleContent({ open, isKept = false, isInstant = false, isBleeding = false, growsUp = false, className = '', onOpened, children, ...props }, forwardedRef) {
   const ref = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => ref.current as HTMLDivElement, []);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -218,7 +220,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
       // Clipping lets sticky headings use the page scroller.
       // Measuring the body with h-0 already applied would briefly expand
       // the transcript to its final height and clamp its scroll position.
-      className={cn('overflow-clip', !isMounted && 'h-0')}
+      className={cn('overflow-clip', isBleeding && 'bleed', !isMounted && 'h-0')}
       {...props}
     >
       <div ref={bodyRef} className={className}>{isShown && (typeof children === 'function' ? children() : children)}</div>

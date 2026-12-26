@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('execution grouping', () => {
-  it('indents the full step panel and keeps tab weights stable when selected', () => {
+  it('starts the step panel at the text line and keeps tab weights stable when selected', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
       code: 'assert x', error: 'AssertionError: x',
     }]))} />);
@@ -53,7 +53,7 @@ describe('execution grouping', () => {
     fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     expect(weights()).toEqual(before);
     const group = view.getByRole('tablist').closest('[data-slot="tabs"]');
-    expect(group).toHaveClass('pl-(--layout-indent)');
+    expect(group?.className).not.toMatch(/(^| )[mp]l-/);
     expect(group).toContainElement(view.getByRole('tabpanel'));
   });
 
@@ -92,12 +92,15 @@ describe('execution grouping', () => {
     expect(view.getByRole('tabpanel')).not.toHaveTextContent('formatted');
   });
 
-  // User report: the code stood further right than its output.
-  it('starts code and output at the same left edge', () => {
+  // User request: code stands on a full-width band, its output on the page below. Both start at the text line.
+  it('sets code on a band and its output on the page', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ code: 'print(42)', stdout: '42' }]))} />);
     const code = view.container.querySelector('[data-execution-code]')!;
-    expect(code).toHaveClass('px-(--layout-sm)');
-    expect(view.container.querySelector('[data-code-result]')).toHaveClass('mx-(--layout-sm)');
+    expect(code).toHaveClass('bg-code', 'bleed-band');
+    expect(view.container.querySelector('[data-code-result]')?.className).not.toMatch(/(^| )([mp][xl]-|bg-)/);
+    // Both boxes clip what leaves them, so they reach the edges of the band.
+    expect(code.closest('[data-transcript-part]')).toHaveClass('bleed');
+    expect(code.closest('[data-slot="collapsible-content"]')).toHaveClass('bleed');
     for (const row of code.querySelectorAll('code > div')) expect(row.className).not.toMatch(/(^| )p[xl]-/);
   });
 
@@ -133,7 +136,7 @@ describe('execution grouping', () => {
     expect(view.getByText('File unavailable')).toBeVisible();
     const printed = view.getByText('42', { selector: '[data-code-result] span' });
     expect(printed).toBeVisible();
-    expect(printed.closest('[data-execution-result]')).toHaveClass('border-l', 'border-edge-strong');
+    expect(printed.closest('[data-execution-result]')).not.toHaveClass('border-l');
   });
 
   it('separates output from an error even if the operation has no source', () => {
