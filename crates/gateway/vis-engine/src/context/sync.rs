@@ -20,7 +20,8 @@ enum Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalNote {
     pub status: Status,
-    /// The words of the goal, only when the model does not see the request that set it.
+    /// The words of the goal, only when the model does not see the request that set it. The
+    /// goal rules then follow them here.
     pub objective: Option<String>,
 }
 
@@ -146,7 +147,8 @@ impl ContextSync {
             };
             self.current.insert(Key::Goal, status);
             if let Some(objective) = goal.objective {
-                let line = format!("Goal objective: {}", inline(&objective));
+                let rules = crate::goal::rules();
+                let line = format!("Goal objective: {}\n{rules}", inline(&objective));
                 self.current.insert(Key::Objective, line);
             }
         }
@@ -221,9 +223,12 @@ mod tests {
         let original = sync
             .prepare(4, 1, Some(&ledger), goal(Status::Active), update.clone())
             .unwrap();
+        let rules = crate::goal::rules();
         assert_eq!(
             original,
-            "Shell · t1: finished · exit 0\nGoal: active\nGoal objective: build\\nit\nApp · a: \"review\""
+            format!(
+                "Shell · t1: finished · exit 0\nGoal: active\nGoal objective: build\\nit\n{rules}\nApp · a: \"review\""
+            )
         );
         assert!(sync.confirm(1, |_| false).is_none());
         assert_eq!(

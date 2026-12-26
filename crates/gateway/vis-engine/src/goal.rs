@@ -1,23 +1,36 @@
 //! Goal transitions. Commit the returned row with a revision check before announcing it.
 
-use crate::{queue::blank, transcript::trim_nonblank};
+use crate::{
+    queue::blank,
+    transcript::{text_message, trim_nonblank},
+};
 use serde::{Deserialize, Serialize};
 pub use vis_contract::gateway::{
     GoalStatus as Status, GoalTransition as Transition, GoalTransitionActor as Actor,
     GoalTransitionReason as Reason,
 };
 use vis_contract::gateway::{SessionGoal, TurnSettledStatus as TurnStatus};
-use vis_llm_providers::canonical::Usage;
+use vis_llm_providers::canonical::{Content, Message, MessageKind, Role, Usage};
 
 pub const RULES: &str = include_str!("../../../../contract/engine/prompts/goal-rules.txt");
 pub const CONTINUATION: &str =
     include_str!("../../../../contract/engine/prompts/goal-continuation.txt");
 const MAX_ITERATIONS: u64 = 9_007_199_254_740_991;
 
-/// The goal rules are in each system prompt, also without a goal. A prompt that changes at the
-/// start and the end of a goal would drop the prompt cache of the whole session.
-pub fn rules() -> &'static str {
-    crate::prompt_text::goal_rules()
+pub(crate) fn rules() -> &'static str {
+    crate::prompt_text::goal_rules().trim_end()
+}
+
+/// The words of the user, as the model gets them. The goal rules follow the words of a new goal
+/// and stay with them. So a session without a goal never sends the rules, and the start of a
+/// goal keeps the prompt cache.
+pub fn request_message(request: &str) -> Message {
+    let mut message = text_message(Role::User, request).with_kind(MessageKind::UserRequest);
+    if matches!(parse(request), Some(Ok(Command::Set { .. }))) {
+        let text = rules().to_owned();
+        message.parts.push(Content::Text { text }.into());
+    }
+    message
 }
 
 fn transition(status: Status, changed_at: u64, reason: Reason) -> Transition {

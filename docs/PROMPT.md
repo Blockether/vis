@@ -8,7 +8,7 @@ The table follows provider message order. Recorded bytes count UTF-8 content, in
 | 1b | Common rules | Default base, the same for every session and subagent | 1,246 | Shared text. |
 | 1c | Runtime rules | Default base and a runtime with rules | 848 | Runtime package. The shared prompt shape includes this text when the package supplies it. |
 | 1 instead of a–c | Custom system prompt | `SYSTEM.md` in the session root, global `SYSTEM.md`, or replacing config, in that order | — | Native reads these inputs. |
-| 1d | Turn rules (goal, voice) | A non-blank caller addition | — | Shared assembly puts goal rules and available native voice rules in this part before config and files. |
+| 1d | Turn rules (voice) | A voice turn | — | The native voice rules, before config and files. The goal rules are not in the system prompt. They follow the words of a `/goal` request, so a session without a goal never sends them. |
 | 1e | Config system_prompt | Non-replacing configured text | — | Native reads configured text. |
 | 1f, 1g | APPEND_SYSTEM.md | Non-blank global file, then the file in the session root | — | Native reads these files. |
 | 2a | Global, Ancestor, or Main guidance file | Global and ancestor files, then files in the session root; one part per file. The section text starts with "Project rules from the session root." | — | Native reads ordered files. |

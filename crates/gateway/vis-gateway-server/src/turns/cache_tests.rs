@@ -41,7 +41,7 @@ fn fixture() -> (driver::CallRequest, Prior) {
 }
 
 #[test]
-fn goal_rules_keep_history_at_its_rendered_offset() {
+fn voice_rules_keep_history_at_its_rendered_offset() {
     let section = prompt::Section {
         tag: "system-prompt",
         content: "base".into(),
@@ -50,7 +50,7 @@ fn goal_rules_keep_history_at_its_rendered_offset() {
     for sections in [&[][..], std::slice::from_ref(&section)] {
         let (mut call, prior) = fixture();
         let messages = &mut call.request_mut().messages;
-        assert!(prompt::project_turn_rules(messages, sections, "goal rules").is_some());
+        assert!(prompt::project_turn_rules(messages, sections, "voice rules").is_some());
         settle_history(&mut call, Some(&prior));
         let history = call.history.as_ref().unwrap();
         assert_eq!(

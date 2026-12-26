@@ -367,7 +367,7 @@ impl Inference for Words {
 }
 
 /// With this limit the third turn gets full after its first request.
-const FULL_IN_NEXT_TURN: u64 = 3_200;
+const FULL_IN_NEXT_TURN: u64 = 2_720;
 const SUMMARY: &str = "summary";
 const WARNINGS: [&str; 3] = ["FOLD SOON: ", "FOLD NOW: ", "ACTION REQUIRED: "];
 const RULES: &str = "rules";
@@ -1183,6 +1183,9 @@ fn knows_rules(sent: &Seen, saved: &Seen) -> bool {
     })
 }
 
+/// The goal rules follow the words of a goal. A session without a goal never has them.
+const GOAL_RULES: &str = "<goal_rules>";
+
 /// Compare each request with the one before it. Only a fold, a summary and new rules may
 /// change what was sent, a fold only from its own step on. All before that comes from the
 /// cache.
@@ -1204,17 +1207,22 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
                     .map(|u| u.matches(text).count())
                     .sum::<usize>()
             };
-            count(&goal) == 1 && count(first) == 1
+            let units = talk(s);
+            let at = units.iter().position(|unit| unit.contains(&goal));
+            let has_rules = |at: usize| units[at..].iter().take(2).any(|u| u.contains(GOAL_RULES));
+            count(&goal) == 1 && count(first) == 1 && at.is_some_and(has_rules)
         }
         None => {
             let is_old = |unit: &String| unit.contains(AIM);
+            // The goal rules name the news too.
             let is_end = |unit: &String| {
-                ["Goal cleared", "/goal Do"]
-                    .iter()
-                    .any(|end| unit.contains(end))
+                let is_news = unit.contains("Goal cleared") && !unit.contains(GOAL_RULES);
+                is_news || unit.contains("/goal Do")
             };
             let old = s.units.iter().rposition(is_old);
-            s.is_summary || old.is_none_or(|at| s.units[at..].iter().any(is_end))
+            let has = |text| s.units.iter().any(|unit| unit.contains(text));
+            let is_quiet = || has("/goal Do") || !has(GOAL_RULES);
+            s.is_summary || old.map_or_else(is_quiet, |at| s.units[at..].iter().any(is_end))
         }
     };
     if let Some(at) = seen.iter().position(|s| !is_told(s)) {
@@ -1273,7 +1281,7 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
             let folded = |scope: &String| {
                 old.units[shared..]
                     .iter()
-                    .take(6)
+                    .take(7)
                     .any(|unit| unit.contains(scope.as_str()))
             };
             if !is_whole
@@ -1714,7 +1722,8 @@ async fn goal_commands_work_at_once_and_the_old_goals_stay() {
     let vendor = world.vendor.clone();
     let is_said = |text: &str| {
         let seen = vendor.seen.lock();
-        seen.iter().flat_map(talk).any(|unit| unit.contains(text))
+        let mut units = seen.iter().flat_map(talk);
+        units.any(|unit| unit.contains(text) && !unit.contains(GOAL_RULES))
     };
     assert!(is_said("Goal: complete") && !is_said("Goal cleared"));
     world.plan([Next::Call("blocked".into()), Next::Text("Stuck.")]);

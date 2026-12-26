@@ -647,20 +647,21 @@ mod tests {
     }
 
     #[test]
-    fn live_goal_rules_use_the_same_part_and_bytes_as_inspection() {
-        let runtime = Runtime::default();
+    fn turn_rules_are_after_the_base_and_before_the_config() {
         let mut input = PromptInput::default();
         input.overrides.config = Some("Configured rules.".into());
-        let base = assemble(&input, &runtime, Audience::Leader);
+        let base = assemble(&input, &Runtime::default(), Audience::Leader);
         let mut request = messages(&base);
-        let rules = crate::goal::rules();
-        let projected = project_turn_rules(&mut request, &base, rules).unwrap();
-        input.overrides.caller = Some(rules.into());
-        let inspected = assemble(&input, &runtime, Audience::Leader);
-        assert_eq!(projected, inspected[0]);
-        assert_eq!(request, messages(&inspected));
-        assert_eq!(projected.parts[2].label, "Communication");
-        assert_eq!(projected.parts[3].label, "Turn rules (goal, voice)");
-        assert_eq!(projected.parts[4].label, "Config system_prompt");
+        let section = project_turn_rules(&mut request, &base, "Speak in short sentences.");
+        let labels = section.unwrap().parts.into_iter().map(|part| part.label);
+        assert_eq!(
+            labels.skip(2).take(3).collect::<Vec<_>>(),
+            [
+                "Communication",
+                "Turn rules (voice)",
+                "Config system_prompt"
+            ]
+        );
+        assert_eq!(request.len(), messages(&base).len());
     }
 }

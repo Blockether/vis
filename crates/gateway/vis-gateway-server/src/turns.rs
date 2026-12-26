@@ -766,7 +766,7 @@ impl NativeTurns {
             }
             if task_entry.is_none() {
                 base.messages
-                    .push(text_message(Role::User, &turn.input.request).with_kind(MessageKind::UserRequest));
+                    .push(vis_engine::goal::request_message(&turn.input.request));
             }
             let attachment_descriptors: Vec<TurnFile> = if let Some(user) = base.messages.last_mut() {
                 attach_files(user, &mut turn.input.attachments, &*execution.accepts_audio);
@@ -2969,7 +2969,11 @@ impl driver::Policy for TurnPolicy {
         {
             prior.project(&mut request.request_mut().messages, &folds.visibility());
         }
-        goals::project(self, request);
+        let rules = self.voice.then_some(voice::PROMPT).and_then(|rules| {
+            let messages = &mut request.request_mut().messages;
+            prompt::project_turn_rules(messages, &self.sections, rules)
+        });
+        self.turn_prompt.replace(rules);
         settle_history(request, self.prior.as_ref());
         request.cache.clone_from(&self.cache);
     }

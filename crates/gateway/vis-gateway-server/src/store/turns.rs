@@ -608,12 +608,13 @@ impl NativeStore {
                 let request = sent_request(&row, duty.as_ref());
                 let turn = row.turn_pos as u64 + 1;
                 let reply = reply_text(&row);
-                let kind = match row.request_kind {
-                    RequestKind::User => MessageKind::UserRequest,
-                    RequestKind::Council => MessageKind::CouncilMessage,
+                let from_council =
+                    |text| text_message(Role::User, text).with_kind(MessageKind::CouncilMessage);
+                let mut input = match row.request_kind {
+                    RequestKind::User => vis_engine::goal::request_message(&request),
+                    RequestKind::Council => from_council(request),
                 };
-                let mut input = text_message(Role::User, request).with_kind(kind);
-                if kind == MessageKind::UserRequest {
+                if input.parts.kind() == Some(MessageKind::UserRequest) {
                     input.parts.mark_upload_turn(turn);
                 }
                 if let Some(files) = files.remove(&row.session_turn_id) {

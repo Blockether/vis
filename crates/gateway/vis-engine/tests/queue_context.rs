@@ -514,7 +514,6 @@ fn custom_prompt_precedence_preserves_source_attribution() {
             global_replace: Some("global".into()),
             config: Some("config".into()),
             config_replaces: true,
-            caller: Some("caller".into()),
             global_append: Some("append A".into()),
             project_append: Some("append B".into()),
         },
@@ -523,7 +522,7 @@ fn custom_prompt_precedence_preserves_source_attribution() {
     let sections = prompt::assemble(&input, &runtime(), Audience::Leader);
     assert_eq!(
         sections[0].content,
-        ";; -- SYSTEM-PROMPT --\nWORK\n\nEND\n\ncaller\n\nappend A\n\nappend B\n"
+        ";; -- SYSTEM-PROMPT --\nWORK\n\nEND\n\nappend A\n\nappend B\n"
     );
     assert_eq!(
         sections[0]
@@ -531,7 +530,7 @@ fn custom_prompt_precedence_preserves_source_attribution() {
             .iter()
             .map(|p| p.owner.as_str())
             .collect::<Vec<_>>(),
-        ["custom", "turn", "file", "file"]
+        ["custom", "file", "file"]
     );
 }
 

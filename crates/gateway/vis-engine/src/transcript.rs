@@ -546,12 +546,12 @@ pub fn project_history(
             }
             continue;
         }
-        let kind = if turn.council_entry_id.is_some() {
-            MessageKind::CouncilMessage
+        let request = &turn.presentation.request;
+        messages.push(if turn.council_entry_id.is_some() {
+            text_message(Role::User, request).with_kind(MessageKind::CouncilMessage)
         } else {
-            MessageKind::UserRequest
-        };
-        messages.push(text_message(Role::User, &turn.presentation.request).with_kind(kind));
+            crate::goal::request_message(request)
+        });
         for step in *steps {
             if let Some(owner) = visible.owner_index(
                 pos,

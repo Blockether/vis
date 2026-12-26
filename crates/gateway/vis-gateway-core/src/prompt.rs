@@ -35,7 +35,6 @@ pub struct Overrides {
     pub global_replace: Option<String>,
     pub config: Option<String>,
     pub config_replaces: bool,
-    pub caller: Option<String>,
     pub global_append: Option<String>,
     pub project_append: Option<String>,
 }
@@ -109,7 +108,6 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
         defaults.extend(communication);
         defaults
     };
-    parts.extend(o.caller.as_deref().and_then(turn_rules));
     for (owner, label, text) in [
         (
             "config",
@@ -139,7 +137,7 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
 }
 
 pub fn turn_rules(text: &str) -> Option<PromptPart> {
-    normalized(Some(text)).map(|body| PromptPart::new("turn", "Turn rules (goal, voice)", body))
+    normalized(Some(text)).map(|body| PromptPart::new("turn", "Turn rules (voice)", body))
 }
 
 /// The current turn can add rules after the base but before config and files.
@@ -242,7 +240,6 @@ mod tests {
     #[test]
     fn system_parts_are_named_and_in_send_order() {
         let mut overrides = Overrides {
-            caller: Some("  Turn rules  ".into()),
             config: Some("Config text".into()),
             global_append: Some("Global text".into()),
             project_append: Some("Project text".into()),
@@ -253,7 +250,7 @@ mod tests {
         let section = render(&overrides);
         assert_eq!(
             section.content,
-            ";; -- SYSTEM-PROMPT --\nYou are Fixture.\n\nShared rules\n\nRuntime text\n\nTurn rules\n\nConfig text\n\nGlobal text\n\nProject text\n"
+            ";; -- SYSTEM-PROMPT --\nYou are Fixture.\n\nShared rules\n\nRuntime text\n\nConfig text\n\nGlobal text\n\nProject text\n"
         );
         let labels: Vec<_> = section.parts.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(
@@ -262,7 +259,6 @@ mod tests {
                 "Agent name",
                 "Common rules",
                 "Runtime rules",
-                "Turn rules (goal, voice)",
                 "Config system_prompt",
                 "APPEND_SYSTEM.md",
                 "APPEND_SYSTEM.md"
@@ -277,7 +273,7 @@ mod tests {
         assert_eq!(section.parts[0].label, "Custom system prompt");
         assert_eq!(
             section.content,
-            ";; -- SYSTEM-PROMPT --\nProject replacement\n\nTurn rules\n\nGlobal text\n\nProject text\n"
+            ";; -- SYSTEM-PROMPT --\nProject replacement\n\nGlobal text\n\nProject text\n"
         );
     }
 }

@@ -1,4 +1,5 @@
-Session goal. The objective is the text of the user's last /goal message, or of the line
+<goal_rules>
+The objective is the text of the user's last /goal message, or of the line
 'Goal objective: ...' when that message is gone. A line 'Goal: ...' in the context gives the
 status; the latest one applies. No such line, or 'Goal cleared' after it -> no goal: do only
 what the user's message asks.
@@ -24,3 +25,4 @@ Never lower the objective to reach rule 2 or rule 4.
 - Only the user pauses, resumes, clears, replaces or enlarges a goal. A new user
   message resumes a paused or blocked goal -> apply the rules again. budget_limited ->
   continues only after a new /goal with a budget.
+</goal_rules>

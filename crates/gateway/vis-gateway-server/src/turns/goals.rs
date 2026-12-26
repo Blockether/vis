@@ -232,19 +232,6 @@ async fn own_change(
     Ok(goal.unwrap_or_else(|never| match never {}))
 }
 
-/// Add the goal rules, and the voice rules of a voice turn, to the system prompt.
-pub(super) fn project(policy: &TurnPolicy, request: &mut driver::CallRequest) {
-    let combined;
-    let mut rules = goal::rules();
-    if policy.voice {
-        combined = format!("{}\n\n{rules}", voice::PROMPT);
-        rules = &combined;
-    }
-    let messages = &mut request.request_mut().messages;
-    let section = prompt::project_turn_rules(messages, &policy.sections, rules);
-    policy.turn_prompt.replace(section);
-}
-
 /// The words of the goal until it is complete or cleared.
 pub(super) fn open_objective(policy: &TurnPolicy) -> Option<String> {
     let live = policy.goal.lock();

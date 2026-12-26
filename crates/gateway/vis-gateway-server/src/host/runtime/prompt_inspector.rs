@@ -205,7 +205,6 @@ impl Installed {
         let subagent = query.audience.as_deref() == Some("subagent") || is_subagent(&standing);
         let default_interactive =
             vis_gateway_core::store::context::interactive(&facts.session.channel, subagent);
-        rendered.overrides.caller = Some(vis_engine::goal::rules().to_owned());
         let mut variants: Vec<_> = packages
             .iter()
             .filter_map(|p| {
@@ -458,7 +457,6 @@ fn prompt_input(home: &Path, root: Option<&Path>, config: Option<&Value>) -> pro
             project_append: project
                 .as_deref()
                 .and_then(|dir| read(dir, "APPEND_SYSTEM.md")),
-            ..Default::default()
         },
         ..Default::default()
     }
