@@ -102,6 +102,9 @@ describe('native composer input', () => {
     expect(composer.dataset.placeholder).toBe('');
     expect(hint).toHaveClass('inline-block', 'whitespace-nowrap', 'pointer-events-auto');
     expect(hint.className).not.toMatch(/rounded/);
+    // User report: the pill had smaller letters than the suggestion.
+    expect(hint).toHaveClass('type-composer');
+    expect(hint.className.match(/\btype-[\w-]+/g)).toEqual(['type-composer']);
     // Touch has no Tab key: the pill says tap there.
     expect(screen.getByText('Tap to accept')).toHaveClass('mouse:hidden');
     expect(screen.getByText('Tab to accept')).toHaveClass('hidden', 'mouse:inline');

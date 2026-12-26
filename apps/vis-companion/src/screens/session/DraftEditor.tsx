@@ -301,7 +301,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
             Tab, so the pill itself accepts; a tap on the ghost only focuses the box. */}
             <ButtonBase
               type="button"
-              className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-(--layout-compact) py-(--layout-hairline) align-[1px] type-session-badge rhythm-badge text-dialog-hint hover:text-dialog-foreground"
+              className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-(--layout-compact) type-composer text-dialog-hint hover:text-dialog-foreground"
               aria-label={`Suggestion: ${prediction}`}
               onMouseDown={keepKeyboard}
               onClick={acceptPrediction}
