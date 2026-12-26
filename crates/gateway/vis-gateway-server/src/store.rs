@@ -193,12 +193,28 @@ impl Worker {
     }
 
     /// A key belongs to one owner, so it never answers with a foreign session.
-    fn replay(&mut self, owner: Option<&str>, key: &str) -> Option<SessionFacts> {
+    fn replay(&mut self, owner: Option<&str>, key: &str) -> db::Result<Option<SessionFacts>> {
         const TTL: Duration = Duration::from_secs(600);
         self.creates.retain(|_, (at, _)| at.elapsed() < TTL);
-        self.creates
-            .get(&replay_key(owner, key))
-            .map(|(_, facts)| facts.clone())
+        let made = self.creates.get(&replay_key(owner, key));
+        let Some(facts) = made.map(|(_, facts)| facts.clone()) else {
+            return Ok(None);
+        };
+        // The session can have another folder now, and a folder can be reserved for a
+        // member later. An error, not `None`: that would make a second session.
+        let Some(page) = self.session_page(&facts.session.id)? else {
+            check_apart(owner, facts.root.as_deref())?;
+            return Ok(Some(facts));
+        };
+        let root = page.root.clone();
+        check_apart(owner, root.as_deref())?;
+        // A repeated request gets its first answer, unless that names an old folder.
+        if root == facts.root {
+            return Ok(Some(facts));
+        }
+        // Keep the folder that was checked.
+        let now = crate::store::facts(&*self.db, page, true)?;
+        Ok(Some(SessionFacts { root, ..now }))
     }
 
     /// Check the owner of a new session before a write. A member starts only
@@ -239,19 +255,11 @@ impl Worker {
         not(feature = "identity-bootstrap"),
         expect(
             clippy::unused_self,
-            clippy::unnecessary_wraps,
-            unused_variables,
             reason = "Only a gateway with members has such folders"
         )
     )]
     fn keep_apart(&self, owner: &str, root: Option<&str>) -> db::Result<()> {
-        #[cfg(feature = "identity-bootstrap")]
-        if owner == MAIN_OWNER
-            && root.is_some_and(|root| crate::host::runtime::member::names(Path::new(root)))
-        {
-            return Err(db::Error::Invalid("This folder belongs to a member."));
-        }
-        Ok(())
+        check_apart(Some(owner), root)
     }
 
     fn delete_session_tree(&mut self, id: &str) -> db::Result<Vec<String>> {
@@ -696,8 +704,67 @@ fn current_dir() -> String {
     std::env::current_dir().map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned())
 }
 
+/// Refuse a record of the gateway owner in the folder of a member. The gateway reads
+/// instructions, settings and media in a folder with the rights of the owner. Without
+/// the folder the record would work in a default one, so a single read gives an error.
+#[cfg_attr(
+    not(feature = "identity-bootstrap"),
+    expect(
+        unused_variables,
+        clippy::unnecessary_wraps,
+        reason = "Only a gateway with members has such folders"
+    )
+)]
+fn check_apart(owner: Option<&str>, root: Option<&str>) -> db::Result<()> {
+    #[cfg(feature = "identity-bootstrap")]
+    if owner.is_none_or(|owner| owner == MAIN_OWNER)
+        && root.is_some_and(|root| crate::host::runtime::member::names(Path::new(root)))
+    {
+        return Err(db::Error::Invalid("This folder belongs to a member."));
+    }
+    Ok(())
+}
+
+/// `check_apart` for one session that a caller wants to use.
+fn check_page(page: &db::SessionPageFacts) -> db::Result<()> {
+    check_apart(page.session.owner_id.as_deref(), page.root.as_deref())
+}
+
+/// One project that a caller wants to use.
+fn open_project(p: db::Project) -> db::Result<Project> {
+    check_apart(Some(&p.owner_id), p.root.as_deref())?;
+    let root = p.root.clone();
+    Ok(Project { root, ..project(p) })
+}
+
+/// One session that a caller wants to use. The folder is checked once and kept: a folder
+/// that is reserved in between must not turn into a session without a folder.
+fn open_session(
+    page: db::SessionPageFacts,
+    make: impl FnOnce(db::SessionPageFacts) -> db::Result<SessionFacts>,
+) -> db::Result<SessionFacts> {
+    check_page(&page)?;
+    let root = page.root.clone();
+    Ok(SessionFacts {
+        root,
+        ..make(page)?
+    })
+}
+
+/// The folder of a session or project in a list. The row stays, its folder does not.
+fn visible_root(owner: Option<&str>, root: Option<String>) -> Option<String> {
+    #[cfg(feature = "identity-bootstrap")]
+    if owner.is_none_or(|owner| owner == MAIN_OWNER) {
+        return root.filter(|root| !crate::host::runtime::member::names(Path::new(root)));
+    }
+    #[cfg(not(feature = "identity-bootstrap"))]
+    let _ = owner;
+    root
+}
+
 fn project(p: db::Project) -> Project {
     Project {
+        root: visible_root(Some(&p.owner_id), p.root),
         id: p.id,
         owner_id: p.owner_id,
         name: p.name,
@@ -705,7 +772,6 @@ fn project(p: db::Project) -> Project {
         position: p.position,
         created_at: p.created_at,
         archived_at: p.archived_at,
-        root: p.root,
         session_count: p.session_count,
     }
 }
@@ -747,8 +813,8 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         was_failed: false,
         was_interrupted: false,
         team: page.team,
+        root: visible_root(session.owner_id.as_deref(), page.root),
         session,
-        root: page.root,
         is_claimed,
     })
 }
@@ -787,7 +853,7 @@ fn session(store: &dyn db::Store, id: &str) -> db::Result<Option<SessionFacts>> 
     store
         .session_page_facts(&[id.into()])?
         .remove(id)
-        .map(|p| facts(store, p, true))
+        .map(|page| open_session(page, |page| facts(store, page, true)))
         .transpose()
 }
 
@@ -841,9 +907,11 @@ impl NativeStore {
             } else {
                 None
             };
+            let root = project.and_then(|p| p.root).or(page.root);
+            check_apart(page.session.owner_id.as_deref(), root.as_deref())?;
             Ok(BlockInputs {
                 agent: page.agent.map(Into::into),
-                root: project.and_then(|p| p.root).or(page.root),
+                root,
                 session,
             })
         });
@@ -1149,7 +1217,7 @@ impl Store for NativeStore {
     }
 
     fn project_get(&self, id: String) -> StoreFuture<'_, Option<Project>> {
-        self.read_now(move |r| Ok(r.db.project_get(&id)?.map(project)))
+        self.read_now(move |r| r.db.project_get(&id)?.map(open_project).transpose())
     }
     fn project_by_root(
         &self,
@@ -1157,9 +1225,19 @@ impl Store for NativeStore {
         root: String,
     ) -> StoreFuture<'_, Option<Project>> {
         self.read(move |r| {
-            Ok(r.db
-                .project_get_by_root(owner.as_deref(), &root)?
-                .map(project))
+            r.db.project_get_by_root(owner.as_deref(), &root)?
+                .map(open_project)
+                .transpose()
+        })
+    }
+    fn project_id_by_root(
+        &self,
+        owner: Option<String>,
+        root: String,
+    ) -> StoreFuture<'_, Option<String>> {
+        self.read(move |r| {
+            let project = r.db.project_get_by_root(owner.as_deref(), &root)?;
+            Ok(project.map(|project| project.id))
         })
     }
     fn project_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Project>> {
@@ -1179,6 +1257,11 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Project> {
         self.call(move |w| {
             w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
+            // The folder is checked once, before the write. The answer keeps it.
+            let project = |p: db::Project| Project {
+                root: p.root.clone(),
+                ..project(p)
+            };
             if let Some(found) = w.db.project_get_by_root(owner.as_deref(), &root)? {
                 return Ok(project(found));
             }
@@ -1319,7 +1402,9 @@ impl Store for NativeStore {
         }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session(id, |db, page| facts(db, page, true))
+        self.session(id, |db, page| {
+            open_session(page, |page| facts(db, page, true))
+        })
     }
     fn session_last_route(
         &self,
@@ -1339,6 +1424,9 @@ impl Store for NativeStore {
         self.read(move |r| r.db.session_pinned(&sid))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.session(id, |_, page| open_session(page, |page| scope(page, true)))
+    }
+    fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.session(id, |_, page| scope(page, true))
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
@@ -1486,9 +1574,11 @@ impl Store for NativeStore {
                 let project = source.session.project_id.as_deref();
                 w.db.session_set_project(&id, project)?;
             }
-            let root = source.root.unwrap_or_else(current_dir);
+            // The facts hide the folder of a member, so the stored one decides.
+            let stored = w.session_page(&id)?.and_then(|page| page.root);
             let owner = source.session.owner_id.as_deref();
-            w.keep_apart(owner.unwrap_or(MAIN_OWNER), Some(&root))?;
+            w.keep_apart(owner.unwrap_or(MAIN_OWNER), stored.as_deref())?;
+            let root = source.root.unwrap_or_else(current_dir);
             let created = finish_fork(w, &id, &through, &root)?;
             let facts = w
                 .session_facts(&created)?
@@ -1501,7 +1591,7 @@ impl Store for NativeStore {
         owner: Option<String>,
         key: String,
     ) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| Ok(w.replay(owner.as_deref(), &key)))
+        self.call(move |w| w.replay(owner.as_deref(), &key))
     }
     fn session_create(&self, input: NewSession) -> StoreFuture<'_, SessionCreation> {
         self.call(move |w| {
@@ -1510,9 +1600,10 @@ impl Store for NativeStore {
                 .idempotency_key
                 .clone()
                 .filter(|key| !key.trim().is_empty());
-            let prior = key
-                .as_deref()
-                .and_then(|key| w.replay(owner.as_deref(), key));
+            let prior = match key.as_deref() {
+                Some(key) => w.replay(owner.as_deref(), key)?,
+                None => None,
+            };
             if let Some(prior) = prior {
                 return Ok(SessionCreation {
                     facts: prior,
@@ -1527,6 +1618,7 @@ impl Store for NativeStore {
             let should_file = input.project_id.is_none() && root.is_some();
             let root = root.unwrap_or_else(current_dir);
             w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
+            let checked = root.clone();
             let id = w.db.session_create(&db::NewSession {
                 root: root.clone(),
                 title: input.title,
@@ -1575,6 +1667,11 @@ impl Store for NativeStore {
             let reply = w
                 .session_facts(&id)?
                 .ok_or(db::Error::Invalid("Missing new session."))?;
+            // The folder was checked before the write. The answer keeps it.
+            let reply = SessionFacts {
+                root: Some(checked),
+                ..reply
+            };
             if let Some(key) = key {
                 w.creates.insert(
                     replay_key(owner.as_deref(), &key),
@@ -1645,6 +1742,9 @@ impl Store for NativeStore {
                 return Ok(None);
             };
             let owner = w.db.session_get(&id)?.and_then(|session| session.owner_id);
+            // The view can come from a cache that is older than the reservation.
+            let root = view.get("session_root").and_then(Value::as_str);
+            check_apart(owner.as_deref(), root)?;
             Ok(Some((view, owner.is_some_and(|owner| owner != "local"))))
         });
         Box::pin(async move {

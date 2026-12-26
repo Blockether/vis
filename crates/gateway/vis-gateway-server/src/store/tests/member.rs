@@ -668,6 +668,11 @@ async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
         })
         .await
         .unwrap();
+    // A stored session of the owner stays in the list without its folder. Nothing opens it:
+    // a session that only lost its folder would work in a default one.
+    let listed = store.session_list(Default::default()).await.unwrap();
+    assert!(listed.iter().any(|facts| facts.session.id == old));
+    assert!(listed.iter().all(|facts| facts.root.as_ref() != Some(&his)));
     let import = |root: &String| {
         let steps = json!([{"source": "user", "message": "Check the receipt"}]);
         let agent = json!({"name": "fixture", "model_name": "fixture-model"});
@@ -704,9 +709,203 @@ async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
             .await
             .is_ok(),
         import(&his).await.is_ok(),
-        store.session_fork(old, None).await.is_ok(),
+        store.session_fork(old.clone(), None).await.is_ok(),
     ];
     assert_eq!(opened, [false; 4]);
+    // The same holds for an old project of the owner there.
+    let folder = his.clone();
+    let project = store
+        .call(move |w| {
+            w.db.project_create(&db::NewProject {
+                name: "Old".into(),
+                root: Some(folder),
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+    let projects = store.project_list(None, Archive::Include).await.unwrap();
+    assert!(projects.iter().any(|listed| listed.id == project.id));
+    assert!(
+        projects
+            .iter()
+            .all(|listed| listed.root.as_ref() != Some(&his))
+    );
+    let opened = [
+        store.project_get(project.id.clone()).await.is_ok(),
+        store.project_by_root(None, his.clone()).await.is_ok(),
+        store.session_scope(old.clone()).await.is_ok(),
+        store.session_get(old.clone()).await.is_ok(),
+        store.session_context(old.clone()).await.is_ok(),
+        store.block_inputs(old.clone()).await.is_ok(),
+    ];
+    let listed_id = old;
+    assert_eq!(opened, [false; 6]);
+    /// Resolves a folder like the host does, but without the disk.
+    struct Folders;
+    impl vis_gateway_core::services::SessionHost for Folders {
+        fn resolve_root(&self, from: Option<String>, path: String) -> ApiFuture<'_, String> {
+            Box::pin(async move {
+                if path.starts_with('/') || from.is_some() {
+                    return Ok(path);
+                }
+                Err(vis_gateway_core::ApiError::new(
+                    409,
+                    "root-unavailable",
+                    "No folder.",
+                ))
+            })
+        }
+    }
+    // The owner can still put such a session and its Space away.
+    let store = Arc::new(store);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            routing: Arc::new(TestRouting),
+            sessions: Arc::new(Folders),
+            ..Default::default()
+        },
+    );
+    let space = store.space_create(None, "Old".into(), None).await.unwrap();
+    assert!(
+        store
+            .space_add_session(space.id.clone(), listed_id.clone())
+            .await
+            .unwrap()
+    );
+    let session = format!("/v1/sessions/{listed_id}");
+    let space = format!("/v1/spaces/{}", space.id);
+    // It can change its Space, and a folder still names the sessions of its project.
+    let place = format!("{session}{}", space.trim_start_matches("/v1"));
+    call(&g, "DELETE", &place, Value::Null, 200, None).await;
+    call(&g, "PUT", &place, Value::Null, 200, None).await;
+    let (sid, pid) = (listed_id.clone(), project.id);
+    let filed = move |w: &mut Worker, pid: Option<&str>| w.db.session_set_project(&sid, pid);
+    let file = filed.clone();
+    store.call(move |w| file(w, Some(&pid))).await.unwrap();
+    let page = format!("/v1/sessions?root={his}");
+    let page = call(&g, "GET", &page, Value::Null, 200, None).await;
+    assert!(page.to_string().contains(&listed_id));
+    let whole = json!({"root": his});
+    call(&g, "POST", "/v1/sessions/actions/archive", whole, 200, None).await;
+    let row = store.session_record(listed_id.clone()).await.unwrap();
+    assert!(row.unwrap().session.archived_at.is_some());
+    store.call(move |w| filed(w, None)).await.unwrap();
+    let archive = json!({"archived": true});
+    let row = call(&g, "PATCH", &session, archive.clone(), 200, None).await;
+    assert!(!row.to_string().contains("people/bob"));
+    call(&g, "PATCH", &space, archive, 200, None).await;
+    // It can move to a free folder. Its old folder gives no start for a relative path.
+    let to = |root: &str| json!({"root": root});
+    call(&g, "PATCH", &session, to("files"), 409, None).await;
+    assert!(
+        store
+            .session_change_root(listed_id.clone(), his)
+            .await
+            .is_err()
+    );
+    let row = call(&g, "PATCH", &session, to(&own), 200, None).await;
+    assert!(row.to_string().contains(&own));
+    let gone = format!("{space}?sessions=delete");
+    call(&g, "DELETE", &gone, Value::Null, 200, None).await;
+    let left = store.session_list(Default::default()).await.unwrap();
+    assert!(left.iter().all(|facts| facts.session.id != listed_id));
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
+
+/// A folder can be reserved after a session was made there. A repeated request must not
+/// open that session, and it must not make a second one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_repeated_request_opens_no_folder_that_became_a_members() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let folder = |name: &str| {
+        let folder = home.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let (first, moved, free) = (folder("first"), folder("moved"), folder("free"));
+    let left = folder("left");
+    let session = |root: &String, key: &str| NewSession {
+        root: Some(root.clone()),
+        idempotency_key: Some(key.into()),
+        ..Default::default()
+    };
+    store
+        .session_create(session(&first, "stays"))
+        .await
+        .unwrap();
+    let made = store.session_create(session(&free, "moves")).await.unwrap();
+    let id = made.facts.session.id;
+    store.session_change_root(id, moved.clone()).await.unwrap();
+    let made = store
+        .session_create(session(&left, "leaves"))
+        .await
+        .unwrap();
+    let old_project = made.facts.session.project_id.unwrap();
+    let id = made.facts.session.id;
+    let left_id = id.clone();
+    store.session_change_root(id, free.clone()).await.unwrap();
+    for root in [&first, &moved, &left] {
+        crate::host::runtime::member::reserve(std::path::Path::new(root)).unwrap();
+    }
+    for key in ["stays", "moves"] {
+        let again = store.session_create(session(&free, key)).await;
+        assert!(again.is_err(), "{key}");
+        let known = store.session_create_replay(None, key.into()).await;
+        assert!(known.is_err(), "{key}");
+    }
+    // A session that left such a folder answers with the place that it has now.
+    let project = store
+        .project_ensure(None, free.clone(), "Free".into())
+        .await
+        .unwrap();
+    let (sid, pid) = (left_id, project.id.clone());
+    store
+        .call(move |w| w.db.session_set_project(&sid, Some(&pid)))
+        .await
+        .unwrap();
+    let again = store
+        .session_create(session(&free, "leaves"))
+        .await
+        .unwrap();
+    assert_eq!(again.facts.root.as_ref(), Some(&free));
+    assert_eq!(again.facts.session.project_id, Some(project.id));
+    // The same through the API, where the request still names the old project.
+    let store = Arc::new(store);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            routing: Arc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let body = json!({"project_id": old_project, "idempotency_key": "leaves"});
+    let reply = g.handle(request("POST", "/v1/sessions", body)).await;
+    assert!((200..300).contains(&reply.status), "{}", reply.status);
+    let listed = store.session_list(Default::default()).await.unwrap();
+    assert_eq!(listed.len(), 3);
+    drop(g);
     drop(store);
     worker.join().unwrap();
 }

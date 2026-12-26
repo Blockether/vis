@@ -1,18 +1,43 @@
 //! The file and network policy of a member's isolated project.
 use super::*;
+use std::ffi::OsString;
 
 /// The directories that hold the projects of members. They only grow: a removed
 /// person never turns such a directory into an ordinary project.
-static AREAS: Lock<Vec<PathBuf>> = Lock::new(Vec::new());
+static AREAS: Lock<Vec<Reserved>> = Lock::new(Vec::new());
+
+#[derive(Clone)]
+struct Reserved {
+    path: PathBuf,
+    /// The names in `plain(path)`, each with whether its disk treats `Bob` and `bob` as
+    /// one name. A path can cross disks, so each name has its own answer.
+    names: Vec<(OsString, bool)>,
+}
+
+impl Reserved {
+    /// Whether the text of `path` is this directory or inside it.
+    fn holds(&self, path: &Path) -> bool {
+        let path = plain(path);
+        let mut parts = path.components().map(|part| part.as_os_str());
+        self.names.iter().all(|(name, ignores_case)| {
+            parts.next().is_some_and(|part| {
+                part == name || (*ignores_case && part.eq_ignore_ascii_case(name))
+            })
+        })
+    }
+}
 
 /// Reserve `area` for members. It does not have to exist yet, its parent does.
 pub(crate) fn reserve(area: &Path) -> io::Result<()> {
     let missing = || io::Error::from(io::ErrorKind::InvalidInput);
     let parent = canonicalize(area.parent().ok_or_else(missing)?)?;
     let area = parent.join(area.file_name().ok_or_else(missing)?);
+    let names = disk_names(&area);
     let mut areas = AREAS.lock();
-    if !areas.contains(&area) {
-        areas.push(area);
+    match areas.iter_mut().find(|known| known.path == area) {
+        // The directory can exist now.
+        Some(known) => known.names = names,
+        None => areas.push(Reserved { path: area, names }),
     }
     Ok(())
 }
@@ -26,7 +51,7 @@ pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
     let is_inside = AREAS
         .lock()
         .iter()
-        .any(|area| root != area && root.starts_with(area));
+        .any(|area| root != area.path && root.starts_with(&area.path));
     if !is_inside || !root.is_dir() || canonicalize(root)? != root {
         return Err(not_real());
     }
@@ -54,15 +79,91 @@ pub(super) fn belongs(root: &str, owner: &str) -> bool {
 /// Whether the text of `root_dir` is a folder of a member. It does not read the disk, so
 /// the store can ask. A start and a read of settings also check the real path.
 pub(crate) fn names(root_dir: &Path) -> bool {
-    AREAS.lock().iter().any(|area| root_dir.starts_with(area))
+    AREAS.lock().iter().any(|area| area.holds(root_dir))
+}
+
+/// One text for the two paths that macOS gives to each folder of the data volume.
+#[cfg(target_os = "macos")]
+fn plain(path: &Path) -> PathBuf {
+    let head: PathBuf = path.components().take(4).collect();
+    if head
+        .as_os_str()
+        .eq_ignore_ascii_case("/System/Volumes/Data")
+    {
+        return Path::new("/").join(path.components().skip(4).collect::<PathBuf>());
+    }
+    path.to_owned()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn plain(path: &Path) -> &Path {
+    path
+}
+
+/// Ask the disk for each name of `area` whether it is found in other letters too.
+#[cfg(target_os = "macos")]
+fn disk_names(area: &Path) -> Vec<(OsString, bool)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |path: &Path| fs::metadata(path).map(|m| (m.dev(), m.ino()));
+    let mut names = Vec::new();
+    let (mut parent, mut disk, mut is_folded) = (PathBuf::new(), None, true);
+    for part in plain(area).components() {
+        let name = part.as_os_str().to_owned();
+        let upper = name.to_ascii_uppercase();
+        let other = if upper == name {
+            name.to_ascii_lowercase()
+        } else {
+            upper
+        };
+        let now = id(&parent).ok().map(|(dev, _)| dev);
+        // Without an answer the last one on the same disk counts. On another disk a wrong
+        // refusal is safer than an open folder.
+        let known = is_folded || now != disk;
+        is_folded = match (id(&parent.join(&name)), id(&parent.join(&other))) {
+            _ if other == name => known,
+            (Ok(one), Ok(two)) => one == two,
+            (Ok(_), Err(error)) => error.kind() != io::ErrorKind::NotFound,
+            (Err(_), _) => known,
+        };
+        disk = now;
+        parent.push(&name);
+        names.push((name, is_folded));
+    }
+    names
+}
+
+#[cfg(not(target_os = "macos"))]
+fn disk_names(area: &Path) -> Vec<(OsString, bool)> {
+    let names = area.components().map(|part| part.as_os_str().to_owned());
+    names.map(|name| (name, false)).collect()
+}
+
+/// Whether `real` is `area` or inside it, by the identity of the folders on disk. One
+/// folder can have several real paths, for example through a mount.
+#[cfg(unix)]
+fn is_same_place(area: &Path, real: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |path: &Path| fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
+    id(area).is_some_and(|area| real.ancestors().any(|dir| id(dir) == Some(area)))
+}
+
+#[cfg(not(unix))]
+fn is_same_place(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// Whether `root_dir` belongs to a member, by its real path and by its given path.
 pub(crate) fn owns(root_dir: &Path) -> bool {
-    let real = canonicalize(root_dir);
-    AREAS.lock().iter().any(|area| {
-        root_dir.starts_with(area) || real.as_ref().is_ok_and(|real| real.starts_with(area))
-    })
+    if names(root_dir) {
+        return true;
+    }
+    // The disk is read without the lock: a slow mount must not stop other sessions.
+    let areas = AREAS.lock().clone();
+    if areas.is_empty() {
+        return false;
+    }
+    canonicalize(root_dir)
+        .is_ok_and(|real| names(&real) || areas.iter().any(|area| is_same_place(&area.path, &real)))
 }
 
 /// Refuse a member root that is not its own real path. After the path is
@@ -166,6 +267,63 @@ mod tests {
         }
         assert!(bind(&area.at("alice"), "bob").is_err());
         assert!(bind(&area.at("people"), "bob").is_err());
+    }
+
+    /// macOS shows one folder under two real paths. Both are the folder of the member.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn another_real_path_is_still_the_folder_of_a_member() {
+        let area = Area::new("member-alias");
+        reserve(&area.at("people")).unwrap();
+        let alias = |path: &str| {
+            let path = area.at(path);
+            Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap())
+        };
+        let own = alias("people/bob/files");
+        assert_eq!(canonicalize(&own).unwrap(), own);
+        assert_eq!((owns(&own), names(&own)), (true, true));
+        let upper = area.at("PEOPLE/bob/files");
+        assert_eq!((owns(&upper), names(&upper)), (true, true));
+        // The folder of the gateway owner stays an ordinary project on both paths.
+        let other = alias("alice");
+        assert_eq!((owns(&other), names(&other)), (false, false));
+    }
+
+    /// `/disk` ignores letter case, the disk mounted at `/disk/team` does not.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn letter_case_counts_as_on_each_disk() {
+        let names = [
+            ("/", true),
+            ("disk", true),
+            ("team", true),
+            ("people", false),
+        ];
+        let area = Reserved {
+            path: "/disk/team/people".into(),
+            names: names.map(|(name, folds)| (name.into(), folds)).into(),
+        };
+        for (path, is_held) in [
+            ("/disk/team/people/bob", true),
+            ("/DISK/Team/people/bob", true),
+            ("/system/volumes/DATA/disk/team/people/bob", true),
+            ("/disk/team/People/bob", false),
+            ("/disk/team", false),
+        ] {
+            assert_eq!(area.holds(Path::new(path)), is_held, "{path}");
+        }
+    }
+
+    /// A missing directory follows its parent, and a name without letters says nothing.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_missing_area_counts_as_its_disk() {
+        let area = Area::new("member-case");
+        let last = |path: &str| disk_names(&canonicalize(&area.0).unwrap().join(path)).pop();
+        let here = last("people").unwrap().1;
+        assert_eq!(here, area.at("PEOPLE").exists());
+        assert_eq!(last("missing").unwrap().1, here);
+        assert_eq!(last("123").unwrap().1, here);
     }
 
     /// A link in the area of members must not turn into an ordinary project.

@@ -310,14 +310,17 @@ pub(super) fn create<'a>(
         let include = OpenSections::parse(req)?;
         check_sections(req, &include)?;
         let mut input = CreateRequest::read(req.body_json().await?)?;
-        input.place(g).await?;
-        let model = input.model(g).await?;
-        let registration = registration(g, req, input.client_extensions.as_ref())?;
         let store = &g.services().store;
+        // The session of a repeated request can have left its first project.
         let replay = match &input.key {
             Some(key) => store.session_create_replay(None, key.clone()).await?,
             None => None,
         };
+        if replay.is_none() {
+            input.place(g).await?;
+        }
+        let model = input.model(g).await?;
+        let registration = registration(g, req, input.client_extensions.as_ref())?;
         let created = if let Some(facts) = replay {
             SessionCreation {
                 facts,

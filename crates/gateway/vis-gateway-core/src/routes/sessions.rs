@@ -68,6 +68,17 @@ pub(crate) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
+/// Like `lookup`, for a change that does not open the folder of the session.
+pub(super) async fn record(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> {
+    if !valid_uuid(id) {
+        return Ok(None);
+    }
+    Ok(g.services()
+        .store
+        .session_record(id.to_ascii_lowercase())
+        .await?)
+}
+
 /// The fields of a body. A body that is no object has none.
 fn fields<T: Default + DeserializeOwned>(body: Value) -> T {
     if body.is_object() {
@@ -419,13 +430,19 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         let raw = path_id(p, "sid");
         let edit: Edit = fields(req.body_json().await?);
         let unknown = || not_found("session", &raw);
-        let s = lookup(g, &raw).await?.ok_or_else(unknown)?;
+        if !valid_uuid(&raw) {
+            return Err(unknown());
+        }
+        let id = raw.to_ascii_lowercase();
+        let record = g.services().store.session_record(id.clone()).await?;
+        let record = record.ok_or_else(unknown)?;
         let updated = match edit.change()? {
-            Change::Root(root) => working_tree::change_root(g, s, &root).await?,
-            Change::Record(patch) => {
-                let id = s.session.id;
-                patch_record(g, id, patch).await?.ok_or_else(unknown)?
+            Change::Root(root) => {
+                // The record is enough: a session must be able to leave a folder that it
+                // cannot open any more. The store checks the new folder.
+                working_tree::change_root(g, record, &root).await?
             }
+            Change::Record(patch) => patch_record(g, id, patch).await?.ok_or_else(unknown)?,
         };
         answer(200, soul(g, &updated))
     })
@@ -869,9 +886,8 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 Some(
                     g.services()
                         .store
-                        .project_by_root(None, root)
+                        .project_id_by_root(None, root)
                         .await?
-                        .map(|p| p.id)
                         .unwrap_or_default(),
                 )
             }
@@ -1035,16 +1051,16 @@ async fn project_roots(
     if root.is_empty() {
         return Ok(Some(BTreeSet::new()));
     }
-    let projects = g
-        .services()
-        .store
-        .project_list(None, Archive::Include)
-        .await?;
+    let store = &g.services().store;
+    // The list hides a folder that the gateway owner must not open.
+    let named = store.project_id_by_root(None, root.to_owned()).await?;
+    let projects = store.project_list(None, Archive::Include).await?;
     Ok(Some(
         projects
             .into_iter()
             .filter(|p| p.root.as_deref() == Some(root))
             .map(|p| p.id)
+            .chain(named)
             .collect(),
     ))
 }

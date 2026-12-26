@@ -172,7 +172,7 @@ async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
     closed.insert(id.to_owned());
     let mut members = Vec::new();
     for sid in store.space_members(id.to_owned()).await? {
-        if let Some(facts) = store.session_scope(sid.clone()).await?
+        if let Some(facts) = store.session_record(sid.clone()).await?
             && facts
                 .session
                 .space_ids
@@ -200,7 +200,7 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let (_fence, departing) = if delete {
             let mut roots = Vec::new();
             for sid in store.space_members(id.clone()).await? {
-                if let Some(facts) = store.session_scope(sid.clone()).await?
+                if let Some(facts) = store.session_record(sid.clone()).await?
                     && facts.session.space_ids.len() == 1
                 {
                     roots.push(sid);
@@ -237,7 +237,7 @@ fn leave<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Res
 async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, ApiError> {
     let gid = p.get("gid").unwrap_or_default().to_owned();
     let id = path_id(p, "sid");
-    let s = sessions::lookup(g, &id)
+    let s = sessions::record(g, &id)
         .await?
         .ok_or_else(|| not_found("session", &id))?;
     let space = existing(g, &gid).await?;
@@ -247,7 +247,7 @@ async fn member(g: &Gateway, p: Params<'_>, joins: bool) -> Result<Response, Api
     } else {
         store.space_remove_session(space, s.session.id).await?;
     }
-    let updated = sessions::lookup(g, &id)
+    let updated = sessions::record(g, &id)
         .await?
         .ok_or_else(|| not_found("session", &id))?;
     answer(200, sessions::soul(g, &updated))

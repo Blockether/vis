@@ -212,6 +212,7 @@ fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, Value)>> 
     let Some(page) = db.session_page_facts(&[sid.into()])?.remove(sid) else {
         return Ok(None);
     };
+    super::check_page(&page)?;
     let measured = utilization(db, sid)?;
     let last = db.session_context_tail(sid)?;
     let scope = last

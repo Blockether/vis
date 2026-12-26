@@ -343,6 +343,22 @@ pub trait Store: Send + Sync {
         self.session_get(id)
     }
 
+    /// The row of a session that is only put away or listed, never opened. A host that
+    /// refuses to open the folder of the session still answers, without the folder.
+    fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.session_scope(id)
+    }
+
+    /// The project of a folder, only to find its sessions. It never opens the folder.
+    fn project_id_by_root(
+        &self,
+        owner: Option<String>,
+        root: String,
+    ) -> StoreFuture<'_, Option<String>> {
+        let project = self.project_by_root(owner, root);
+        Box::pin(async move { Ok(project.await?.map(|project| project.id)) })
+    }
+
     /// Read all descendants of the roots, before the core publishes a delete fence.
     fn session_delete_scope(&self, roots: Vec<String>) -> StoreFuture<'_, Vec<String>> {
         Box::pin(async move { Ok(roots) })
