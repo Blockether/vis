@@ -59,7 +59,7 @@ export function MarkChip({
         onClick={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
         className="inline-flex h-4 min-w-6 items-center justify-center text-dialog-hint hover:text-err-ink"
       >
-        <CloseIcon className={iconSize.mark} />
+        <CloseIcon className={iconSize.chip} />
       </Button>
     </span>
   );

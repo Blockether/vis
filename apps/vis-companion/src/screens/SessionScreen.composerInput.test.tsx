@@ -373,6 +373,9 @@ describe('native composer input', () => {
     // User request: a divider stands between the label, which opens, and the ×, which removes.
     for (const remove of screen.getAllByRole('button', { name: /Remove pasted block/ }))
       expect(remove.previousElementSibling).toHaveAttribute('data-chip-divider');
+    // User report: on a phone the × was larger than the icon that leads the chip.
+    for (const chip of composer.querySelectorAll('[data-mark]'))
+      for (const icon of chip.querySelectorAll('svg')) expect(icon).toHaveClass('size-(--vis-icon-chip)');
     fireEvent.click(screen.getAllByRole('button', { name: /Remove pasted block/ })[0]);
     expect(composer.value.slice(composer.selectionStart)).toBe(' b');
     fireEvent.click(screen.getByRole('button', { name: /Remove pasted block/ }));
