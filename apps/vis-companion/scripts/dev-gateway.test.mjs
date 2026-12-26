@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   devConnectionStorageScript,
   discoverDevGatewayConnections,
@@ -217,6 +217,22 @@ describe('companion web build served by a gateway', () => {
     expect(values.get('vis.connections')).toBe(saved);
     expect(values.has('CapacitorStorage.vis.connections')).toBe(false);
     expect(values.get('vis.activeConnection')).toBe(origin);
+  });
+});
+
+// The dev web stood at the address of the gateway, open to other devices, and Vite would
+// have put the token into the page and cleared the pairing of the phone.
+describe('companion dev server shown at the address of a gateway', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('puts no token into the page and keeps the saved machines', async () => {
+    vi.stubEnv('VIS_DEV_AT_GATEWAY', '1');
+    const { default: config } = await import('../vite.config.ts');
+    const { plugins } = await config({ command: 'serve', mode: 'development' });
+    const seed = plugins.flat().find((plugin) => plugin?.name === 'vis-dev-gateway-autoconnect');
+    const [script] = seed.transformIndexHtml();
+    expect(script.children).toBe(sameOriginConnectionStorageScript());
+    expect(script.children).not.toContain('token');
   });
 });
 

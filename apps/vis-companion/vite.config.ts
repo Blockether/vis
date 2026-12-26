@@ -100,8 +100,11 @@ export default defineConfig(async ({ command, mode }) => {
   const look = process.env.VIS_LOOK === '1';
   // The transcript export is a document of a session, not the app: it keeps the Vis look.
   const brand = mode === 'export' ? null : buildBrand();
-  const devGateways = command === 'serve' ? await discoverDevGatewayConnections() : [];
-  if (command === 'serve') {
+  // VIS_DEV_AT_GATEWAY=1: a proxy shows this dev server at the address of a gateway, also to other
+  // devices. The page then gets no token, and the machines that a browser has saved stay.
+  const atGateway = command === 'serve' && process.env.VIS_DEV_AT_GATEWAY === '1';
+  const devGateways = command === 'serve' && !atGateway ? await discoverDevGatewayConnections() : [];
+  if (command === 'serve' && !atGateway) {
     console.info(
       devGateways.length > 0
         ? `[vis] auto-connecting ${devGateways.length} local gateway${devGateways.length === 1 ? '' : 's'}`
@@ -172,7 +175,7 @@ export default defineConfig(async ({ command, mode }) => {
         name: 'vis-dev-gateway-autoconnect',
         apply: 'serve',
         transformIndexHtml() {
-          const children = devConnectionStorageScript(devGateways);
+          const children = atGateway ? sameOriginConnectionStorageScript() : devConnectionStorageScript(devGateways);
           return children ? [{ tag: 'script', children, injectTo: 'head-prepend' as const }] : [];
         },
       },

@@ -56,9 +56,12 @@
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
 ## Dev instance
-- One dev instance: gateway on `127.0.0.1:17890`, and it serves the one dev web too. Home: `~/.local/share/vis-dev-main/`.
+- One dev instance: gateway on `127.0.0.1:17890` and one dev web. Home: `~/.local/share/vis-dev-main/`.
+- The dev web is Vite on `127.0.0.1:15273`, run by launchd (`local.vis.dev.web`, `web.plist` in the dev home). Tailscale shows it
+  on port 17890 of this machine and sends `/v1` and the other gateway paths to the gateway. A saved change shows there at once,
+  so never leave the checkout broken. Never start a second one, and never put the gateway token into its page (`VIS_DEV_AT_GATEWAY`).
 - Try changes on this instance and its real database. Never copy the database or home, and never start a second gateway to test.
-- After Companion changes run `.github/scripts/dev-web`, then test on `http://127.0.0.1:17890`. It builds the checkout in about
+- To test the built Companion, run `.github/scripts/dev-web` and open `http://127.0.0.1:17890`. It builds the checkout in about
   6 s, and the gateway serves it without a restart. An open tab needs a reload.
 - The gateway keeps its old build until a restart. After gateway or contract changes,
   run `cargo build -p vis-gateway-server --bin vis` and stop the gateway on 17890. launchd (`local.vis.dev.gateway`) starts it again
