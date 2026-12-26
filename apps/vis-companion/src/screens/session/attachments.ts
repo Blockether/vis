@@ -81,7 +81,7 @@ export function useRecorderOptions({
 export function useFileIntake({
   route: { client, sid },
   conversation: { draftMessageId, isArchived },
-  draft: { composerRef, setPrompt, draftMessageReady, attachmentsRef },
+  draft: { composerRef, setPrompt, draftMessageReady },
   modelPreferences: { modelPrefRevisionRef, commitModelPref },
   readStatus: { isActive },
   draftAttachments: { intakeGenerationRef, stageAttachments, setComposerNotice, setDropActive },
@@ -254,16 +254,6 @@ export function useFileIntake({
   const attachmentCommands: ComposerAttachmentCommands = {
     addBrowserFiles,
     pickNative: pickNativeAttachments,
-    markdown: !attachmentIntake.disabled && attachmentIntake.options.mediaTypes.includes('text/markdown')
-      && isActive && !isArchived && draftMessageReady ? {
-        limits: attachmentIntake.options,
-        generation: () => intakeGenerationRef.current,
-        stage(file) {
-          if (attachmentsRef.current.length >= attachmentIntake.maximum) throw new Error('No attachment slots left.');
-          stageAttachments([file], attachmentIntake.maximum);
-          setComposerNotice(null);
-        },
-      } : undefined,
     record: isActive && (nativeAudio || videoRoute) ? (kind) => startRecording.current?.(kind) : undefined,
     recordAudio: nativeAudio,
     recordVideo: !!videoRoute,
