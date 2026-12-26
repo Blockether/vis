@@ -1677,11 +1677,13 @@ mod tests {
 
     #[test]
     fn a_dropped_call_is_cancelled_after_it_was_written() {
-        let (streams, _closed) = mpsc::channel();
-        let (live, mut guest) = pipe_pair_with(Role::Extension, Arc::new(Streams(streams)));
-        handshake(&live, &mut guest);
-        live.state.lock().unwrap().extension = Extension::Bound(BTreeSet::from(["x".into()]));
+        // Each case has its own worker. A worker closes when the answer to a cancel is late,
+        // and a test on a busy machine can be late.
         for (name, is_written) in [("late", true), ("early", false)] {
+            let (streams, _closed) = mpsc::channel();
+            let (live, mut guest) = pipe_pair_with(Role::Extension, Arc::new(Streams(streams)));
+            handshake(&live, &mut guest);
+            live.state.lock().unwrap().extension = Extension::Bound(BTreeSet::from(["x".into()]));
             let call = Operation::Call(Call {
                 package: None,
                 call: CallId(name.into()),
@@ -1704,10 +1706,8 @@ mod tests {
                 (&cancel["op"], &cancel["call"]),
                 (&json!("cancel"), &json!(name))
             );
-            wire_send(&mut guest, json!({"id":cancel["id"],"value":null}));
-            wire_send(&mut guest, json!({"id":written["id"],"value":null}));
+            live.close(stopped());
         }
-        live.close(stopped());
     }
 
     #[test]
