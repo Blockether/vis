@@ -950,6 +950,9 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     let repinKeyboard: () => boolean = () => false;
     let prepinKeyboard: (duringRotation?: boolean) => boolean = () => false;
     const blurReset = createTimer();
+    // Not one of `timers`: a resync, such as on a window focus, clears those. Then the guess
+    // stayed, and the app kept an empty band where no keyboard was.
+    const webPrepinRelease = createTimer();
     const timers = new Set<ReturnType<typeof createTimer>>();
     const schedule = (task: () => void, delay: number) => {
       const timer = createTimer();
@@ -1158,7 +1161,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       schedule(() => revealFocusedEditor(el), 350);
       // No keyboard came up (a hardware keyboard, or focus left early): drop the guess.
       if (prepinned)
-        schedule(() => {
+        webPrepinRelease.schedule(() => {
           if (webPrepinHeight === null) return;
           webPrepinHeight = null;
           sync();
@@ -1517,6 +1520,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
       blurReset.cancel();
+      webPrepinRelease.cancel();
       document.removeEventListener('touchstart', onTouchStart, true);
       document.removeEventListener('touchend', onTouchEnd, true);
       window.removeEventListener('scroll', resetLayoutScroll);

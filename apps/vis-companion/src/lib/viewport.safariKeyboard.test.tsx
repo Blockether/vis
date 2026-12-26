@@ -229,6 +229,23 @@ describe('focusing a field in iOS Safari without a reveal pan', () => {
     vi.useRealTimers();
   });
 
+  // Regression, user report: after a tap elsewhere the app stayed short, with an empty
+  // band where the keyboard was. A window focus canceled the timer that ends the guess.
+  it('takes the full height back when no keyboard comes, also after a window focus', () => {
+    const composer = iosSafari();
+    const shell = screen.getByTestId('shell');
+    act(() => composer.focus());
+    expect(shell.style.height).not.toBe('');
+    act(() => {
+      vi.advanceTimersByTime(300);
+      window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(3000);
+    });
+    expect(document.activeElement).toBe(composer);
+    expect(shell.style.height).toBe('');
+    vi.useRealTimers();
+  });
+
   it('learns the whole keyboard while Safari shortens innerHeight', () => {
     const composer = iosSafari();
     const shell = screen.getByTestId('shell');

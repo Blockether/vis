@@ -119,6 +119,30 @@ it.each(['dialog', 'popover'] as const)('keeps Tab inside an open %s', async (ki
   }
 });
 
+// Regression, user report: closing a menu asked for the phone keyboard again.
+it.each([[false, 'leaves the field alone on a phone'], [true, 'returns to the field with a mouse']])(
+  'after a popover closes, hardware pointer %s: %s', async (mouse) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: mouse, media: query, addEventListener: () => {}, removeEventListener: () => {},
+    }));
+    const panel = (open: boolean) => (
+      <>
+        <textarea aria-label="Message" />
+        <Popover open={open} onOpenChange={() => {}}>
+          <PopoverContent size="menu" label="Test" at={null}><button>First</button></PopoverContent>
+        </Popover>
+      </>
+    );
+    const view = render(panel(false));
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    field.focus();
+    view.rerender(panel(true));
+    expect(screen.getByRole('dialog', { name: 'Test' })).toHaveFocus();
+    view.rerender(panel(false));
+    expect(document.activeElement === field).toBe(mouse);
+    vi.unstubAllGlobals();
+  });
+
 it('closes a popover on Escape and returns focus to its opener', async () => {
   render(<Opener kind="popover" />);
   await userEvent.click(screen.getByRole('button', { name: 'Open' }));

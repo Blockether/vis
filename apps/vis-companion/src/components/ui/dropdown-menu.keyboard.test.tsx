@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu';
 
 const keyboard = vi.hoisted(() => ({ inset: 0 }));
-vi.mock('../../lib/viewport', () => ({ useKeyboardInset: () => keyboard.inset }));
+vi.mock('../../lib/viewport', async (original) => ({
+  ...await original<typeof import('../../lib/viewport')>(), useKeyboardInset: () => keyboard.inset }));
 
 const height = window.innerHeight;
 beforeEach(() => {

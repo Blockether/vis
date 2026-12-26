@@ -71,7 +71,8 @@ export type ReasoningLevels = {
 /** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */
 const ANCHORED_WIDTH = 680;
 
-/** The panel stands on its button, left edges aligned, and follows a resize. */
+/** The panel stands on its button, left edges aligned. It follows the button when the
+ *  window or the app changes its height, such as when the keyboard closes. */
 function useAnchorPosition(anchor: HTMLElement | null | undefined): MenuPosition | null {
   const [at, setAt] = useState<MenuPosition | null>(null);
   useLayoutEffect(() => {
@@ -84,7 +85,12 @@ function useAnchorPosition(anchor: HTMLElement | null | undefined): MenuPosition
     };
     place();
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    const moves = new ResizeObserver(place);
+    for (let box = anchor.parentElement; box; box = box.parentElement) moves.observe(box);
+    return () => {
+      window.removeEventListener('resize', place);
+      moves.disconnect();
+    };
   }, [anchor]);
   return at;
 }

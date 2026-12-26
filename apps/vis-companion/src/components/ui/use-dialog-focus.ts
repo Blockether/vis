@@ -1,4 +1,6 @@
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from 'react';
+import { hasHardwarePointer } from '../../lib/pointer';
+import { isKeyboardInputElement } from '../../lib/viewport';
 
 /** Shared keyboard boundary for framed dialogs and compact editors. */
 export function useDialogFocus(
@@ -14,6 +16,8 @@ export function useDialogFocus(
     const opener = node.ownerDocument.activeElement;
     if (!node.contains(opener)) node.focus({ preventScroll: true });
     return () => {
+      // On a phone, focus in a field asks for the keyboard. Closing a menu must not do that.
+      if (isKeyboardInputElement(opener) && !hasHardwarePointer()) return;
       if (opener instanceof HTMLElement && opener.isConnected && !node.contains(opener)) {
         opener.focus({ preventScroll: true });
       }
