@@ -414,11 +414,12 @@ impl Vault {
     /// Store `value` under `name` with its encoded forms.
     fn keep(&mut self, name: String, value: &str) {
         for form in forms(value) {
-            if let Some(holder) = self.names.get_mut(&form) {
-                // The value itself wins over an encoded form of another secret.
-                if form == value {
-                    holder.clone_from(&name);
-                }
+            // The value itself wins over an encoded form of another secret.
+            let holder = self.names.get_mut(&form);
+            if let Some(holder) = holder.filter(|_| form == value) {
+                holder.clone_from(&name);
+            }
+            if self.names.contains_key(&form) {
                 continue;
             }
             if let Some(k) = head(form.as_bytes()) {

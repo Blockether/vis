@@ -297,6 +297,20 @@ impl Secrets {
         Ok(())
     }
 
+    /// Delete a row of `session` that waits for the next read. Its value stays hidden.
+    fn retire_stale(&mut self, session: &str, name: &str) -> bool {
+        let entry = self.sessions.get_mut(session).filter(|entry| {
+            let row = entry.rows.get(name);
+            row.is_some_and(|r| r.source != Source::Config && r.session.is_some())
+        });
+        let Some((entry, fresh)) = entry.zip(self.stale.get_mut(session)) else {
+            return false;
+        };
+        fresh.remove(name);
+        Self::retire(entry, name);
+        true
+    }
+
     /// Forget `name` in `session`, or everywhere when `session` is `None`. Returns
     /// whether a row went. Configuration rows stay.
     pub fn delete(&mut self, session: Option<&str>, name: &str) -> Result<bool, SecretError> {
@@ -315,17 +329,10 @@ impl Secrets {
             }
         };
         if let Some(s) = session {
+            if self.retire_stale(s, name) {
+                return Ok(true);
+            }
             if let Some(entry) = self.sessions.get_mut(s) {
-                if let Some(fresh) = self.stale.get_mut(s)
-                    && entry
-                        .rows
-                        .get(name)
-                        .is_some_and(|r| r.source != Source::Config && r.session.is_some())
-                {
-                    fresh.remove(name);
-                    Self::retire(entry, name);
-                    return Ok(true);
-                }
                 forget(entry, false)?;
             }
             return Ok(gone);
