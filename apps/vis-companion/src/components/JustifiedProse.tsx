@@ -204,6 +204,11 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     return [...range.getClientRects()].filter((rect) => rect.height > 0);
   };
   const middle = (rect: DOMRect) => rect.top + rect.height / 2;
+  /**
+   * The box of one letter. For the first letter after a split, Chromium first reports an
+   * empty box at the end of the old line, so the last box is the one that holds the letter.
+   */
+  const letter = (at: number) => rects(at, at + 1).at(-1);
   const column =
     element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   /**
@@ -348,13 +353,13 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     // The browser split this word across lines: find each break by its first moved letter.
     let from = Math.max(start, lineStart);
     for (let guard = 0; guard < 64; guard++) {
-      const last = rects(end - 1, end)[0];
+      const last = letter(end - 1);
       if (!last || middle(last) <= bottom) break;
       let first = from + 1;
       let past = end - 1;
       while (first < past) {
         const at = Math.floor((first + past) / 2);
-        const glyph = rects(at, at + 1)[0];
+        const glyph = letter(at);
         if (glyph && middle(glyph) > bottom) past = at;
         else first = at + 1;
       }
@@ -364,7 +369,7 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
       const hyphen = inBox ? false : hyphenated(first);
       if (hyphen === null) return null;
       push(lineStart, first, hyphen);
-      const moved = rects(first, first + 1)[0];
+      const moved = letter(first);
       if (!moved) return null;
       lineStart = from = first;
       bottom = moved.bottom;

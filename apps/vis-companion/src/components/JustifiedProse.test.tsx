@@ -112,7 +112,13 @@ function clientRects(this: Range) {
     if (line) line.right = Math.max(line.right, box.left + box.width);
     else lines.set(box.line, { left: box.left, right: box.left + box.width });
   }
-  return [...lines].map(([line, { left, right }]) => {
+  // Chromium also reports an empty box at the old line end for the first letter after a split.
+  const old = boxes[start - 1];
+  const split = old && boxes[start]?.line > old.line && /\S\S/.test((root.textContent ?? '').slice(start - 1, start + 1));
+  const end0 = old ? old.left + old.width : 0;
+  const found = [...lines];
+  if (split) found.unshift([old.line, { left: end0, right: end0 }]);
+  return found.map(([line, { left, right }]) => {
     const top = line * LINE;
     const bottom = top + LINE;
     return { left, right, x: left, y: top, top, bottom, width: right - left, height: LINE };
@@ -318,7 +324,8 @@ describe('justified prose', () => {
     const view = render(<Markdown>{text}</Markdown>);
     await settle();
     const parts = view.getAllByRole('link');
-    expect(parts.map((part) => part.textContent).join('')).toBe('http://127.0.0.1:15273');
+    // The column holds 20 letters: one more would wrap inside its line and open a hole.
+    expect(parts.map((part) => part.textContent)).toEqual(['http://127.0.0.1:152', '73']);
     expect(parts.map((part) => part.querySelectorAll('svg').length)).toEqual([1, 0]);
     expect(view.getByRole('paragraph').textContent).toBe(text);
   });

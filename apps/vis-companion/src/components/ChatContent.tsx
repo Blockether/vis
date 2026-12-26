@@ -6192,8 +6192,7 @@ function CouncilPreview({ turn }: { turn: HeldTurn }) {
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   return (
     <div className="min-h-0 overflow-auto overscroll-contain px-(--layout-md) py-(--layout-control) emphasis-regular">
-      {/* Requests are full of paths. Hyphenation split them and opened holes in narrow lines. */}
-      <div data-council-body className={`pr-(--layout-rail) type-detail text-dialog-foreground ${PROSE} [&_li]:hyphens-none [&_p]:hyphens-none`}>
+      <div data-council-body className={`pr-(--layout-rail) type-detail text-dialog-foreground ${PROSE}`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
     </div>
