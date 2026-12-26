@@ -24,9 +24,9 @@ impl Form {
         let end = usize::try_from(span.end).ok()?.min(self.code.len());
         let before = self.code.get(..start)?;
         let failed = self.code.get(start..end)?.trim_end();
-        let first = before.matches('\n').count() + 1;
-        let last = first + failed.matches('\n').count();
-        let head = before.rfind('\n').map_or(0, |at| at + 1);
+        let first = before.matches('\n').count().saturating_add(1);
+        let last = first.saturating_add(failed.matches('\n').count());
+        let head = before.rfind('\n').map_or(0, |at| at.saturating_add(1));
         let line = self.code.get(head..)?.lines().next().unwrap_or_default();
         let shown: String = line.trim().chars().take(MAX_LINE_CHARS).collect();
         let place = if first == last {

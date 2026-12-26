@@ -51,6 +51,23 @@ fn settled(row: &mut Fields) {
     }
 }
 
+/// The text, shown text, files and queued turn of one message that a step took.
+fn sent_message(sent: &S) -> [S; 4] {
+    let part = |key: &str| sent.get(key).cloned().unwrap_or(S::Null);
+    let files = part("attachment_previews");
+    let files = if files.is_null() {
+        files
+    } else {
+        S::String(files.to_string())
+    };
+    [
+        part("request"),
+        part("display_request"),
+        files,
+        part("queued_turn_id"),
+    ]
+}
+
 fn restore_turn<E: From<Invalid>>(
     id: &mut impl FnMut() -> Result<String, E>,
     emit: &mut Emit<'_, E>,
@@ -140,20 +157,7 @@ fn restore_turn<E: From<Invalid>>(
             };
             emit("session_turn_iteration", row, None)?;
             for sent in input.as_array().into_iter().flatten() {
-                let part = |key: &str| sent.get(key).cloned().unwrap_or(S::Null);
-                let files = part("attachment_previews");
-                let files = if files.is_null() {
-                    files
-                } else {
-                    S::String(files.to_string())
-                };
-                let fields = [
-                    part("request"),
-                    part("display_request"),
-                    files,
-                    part("queued_turn_id"),
-                ];
-                message(emit, id()?, s(&new), fields, S::Null)?;
+                message(emit, id()?, s(&new), sent_message(sent), S::Null)?;
             }
         }
         let steps = value(&turn, "steps");

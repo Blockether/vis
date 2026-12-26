@@ -989,28 +989,21 @@ impl Session {
             )
             .await;
             let (mut result, repaired) = match result {
-                Ok((mut result, repaired)) if result.settled => {
-                    drop_moved_span(&mut result, &source, repaired.as_deref());
-                    (result, repaired)
-                }
-                Ok((mut result, Some(repaired))) => {
-                    drop_moved_span(&mut result, &source, Some(&repaired));
-                    result
-                        .stdout
-                        .insert_str(0, &repair_note(&source, &repaired));
-                    return ToolResult {
-                        is_repaired: true,
-                        ..unsettled(result)
-                    };
-                }
-                Ok((result, None)) => return unsettled(result),
+                Ok(ran) => ran,
                 Err(error) => return eval_failed(error),
             };
-            guard.finished = true;
-            drop(guard);
+            drop_moved_span(&mut result, &source, repaired.as_deref());
             if let Some(repaired) = &repaired {
                 result.stdout.insert_str(0, &repair_note(&source, repaired));
             }
+            if !result.settled {
+                return ToolResult {
+                    is_repaired: repaired.is_some(),
+                    ..unsettled(result)
+                };
+            }
+            guard.finished = true;
+            drop(guard);
             ToolResult {
                 is_repaired: repaired.is_some(),
                 stdout: Some(result.stdout),
