@@ -6182,7 +6182,7 @@ function UserFileAttachment({
 function CouncilRequestBody({ children }: { children: string }) {
   return (
     <div className="flow-root whitespace-normal [&>:first-child]:mt-0 [&>:last-child]:mb-0">
-      {children && <Markdown hardBreaks>{councilMarkdown(children)}</Markdown>}
+      {children && <Markdown compact hardBreaks>{councilMarkdown(children)}</Markdown>}
     </div>
   );
 }
@@ -6193,7 +6193,7 @@ function CouncilPreview({ turn }: { turn: HeldTurn }) {
   return (
     <div className="min-h-0 overflow-auto overscroll-contain px-(--layout-md) py-(--layout-control) emphasis-regular">
       {/* Requests are full of paths. Hyphenation split them and opened holes in narrow lines. */}
-      <div data-council-body className={`pr-(--layout-rail) type-copy text-dialog-foreground ${PROSE} [&_li]:hyphens-none [&_p]:hyphens-none`}>
+      <div data-council-body className={`pr-(--layout-rail) type-detail text-dialog-foreground ${PROSE} [&_li]:hyphens-none [&_p]:hyphens-none`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
     </div>
@@ -6470,8 +6470,8 @@ function unmarkedPictures(pictures: HeldAttachment[]) {
 
 type ChipKind = 'paste' | 'image' | 'council';
 
-/** A Council preview is wide and short, so the conversation under it stays in view. */
-const COUNCIL_PANEL = { width: 640, maxHeight: 320 };
+/** A Council preview is short, so the conversation under it stays in view. */
+const COUNCIL_MAX_HEIGHT = 320;
 
 /**
  * The panel spans the column of the message, so text wraps and justifies
@@ -6485,9 +6485,8 @@ function chipPanelPosition(chip: HTMLElement, kind: ChipKind): MenuPosition {
   const column = columnElement.getBoundingClientRect();
   const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
   const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
-  const width = kind === 'council' ? Math.min(COUNCIL_PANEL.width, column.width) : column.width;
-  const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width });
-  if (kind === 'council') framed.maxHeight = Math.min(framed.maxHeight ?? Infinity, COUNCIL_PANEL.maxHeight);
+  const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width: column.width });
+  if (kind === 'council') framed.maxHeight = Math.min(framed.maxHeight ?? Infinity, COUNCIL_MAX_HEIGHT);
   // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
   return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
 }

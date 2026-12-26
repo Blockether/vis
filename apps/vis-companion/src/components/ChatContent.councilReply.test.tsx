@@ -48,7 +48,7 @@ describe('Council reply', () => {
     const preview = screen.getByRole('dialog');
     expect(preview).toHaveClass('border-dialog-edge/40', 'shadow-float');
     const body = preview.querySelector('[data-council-body]');
-    expect(body).toHaveClass('type-copy', 'text-justify');
+    expect(body).toHaveClass('type-detail', 'text-justify');
     expect(body).not.toHaveClass('slant-aside');
     expect(preview.textContent).toBe(turn.council!.content);
     expect(screen.getByText('T3')).toBeVisible();
@@ -62,9 +62,9 @@ describe('Council reply', () => {
     expect(open).toHaveBeenCalledWith('anti');
   });
 
-  // User report: the tooltip of the sender covered the preview, and a narrow, tall panel
-  // covered the conversation.
-  it('opens a wide, short preview without a tooltip over it', () => {
+  // User reports: the tooltip of the sender covered the preview, a tall panel covered the
+  // conversation, and a panel narrower than the message cut the lines beside it.
+  it('opens a full-width, short preview without a tooltip over it', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       { left: 24, top: 40, right: 1024, bottom: 60, width: 1000, height: 20 } as DOMRect,
     );
@@ -77,7 +77,7 @@ describe('Council reply', () => {
       expect(screen.getByRole('button', { name: 'Anti injection' })).not.toHaveAttribute('title');
       fireEvent.click(screen.getByRole('button', { name: 'in reply to' }));
       const { style } = screen.getByRole('dialog');
-      expect(style.getPropertyValue('--menu-width')).toBe('640px');
+      expect(style.getPropertyValue('--menu-width')).toBe('1000px');
       expect(style.getPropertyValue('--menu-max-height')).toBe('320px');
     } finally {
       vi.restoreAllMocks();
