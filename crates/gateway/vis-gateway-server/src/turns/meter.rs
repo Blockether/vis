@@ -54,9 +54,9 @@ fn timer(elapsed_ms: u64) -> String {
     let seconds = elapsed_ms / 1000;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
+        format!("{hours}h{minutes:02}m{seconds:02}s")
     } else {
-        format!("{minutes}:{seconds:02}")
+        format!("{minutes}m{seconds:02}s")
     }
 }
 
@@ -71,10 +71,10 @@ mod tests {
             cost: Some(0.414),
             elapsed_ms: Some(365_900),
         };
-        assert_eq!(meter.to_string(), "ctx 84k/250k tok · $0.41 · 6:05");
+        assert_eq!(meter.to_string(), "ctx 84k/250k tok · $0.41 · 6m05s");
         meter.elapsed_ms = Some(3_725_000);
         meter.context = None;
-        assert_eq!(meter.to_string(), "$0.41 · 1:02:05");
+        assert_eq!(meter.to_string(), "$0.41 · 1h02m05s");
         assert_eq!(Meter::default().to_string(), "");
     }
 }

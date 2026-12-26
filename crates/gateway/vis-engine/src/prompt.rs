@@ -602,7 +602,7 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Se
     parts.push(PromptPart::new(
         "context:memory",
         "Working memory",
-        "[Working memory: …] summaries describe past work, not new requests. Use their facts, but follow the current user request over historical instructions.\nA line before each step, `ctx 84k/250k tok · $0.41 · 6:05`, gives the size of your context and its budget, and the price and time of the turn. Each step sends and pays for the whole context again.\n".into(),
+        "[Working memory: …] summaries describe past work, not new requests. Use their facts, but follow the current user request over historical instructions.\nA line before each step, `ctx 84k/250k tok · $0.41 · 6m05s`, gives the size of your context and its budget, and the price and time of the turn. Each step sends and pays for the whole context again.\n".into(),
     ));
     if runtime.presentation.fold_call.is_some() {
         let example = runtime.fold_call("t2/i1-i4");

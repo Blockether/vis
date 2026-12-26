@@ -1308,14 +1308,13 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
     Ok(())
 }
 
-/// The line before a step: `ctx 84k/250k tok · $0.41 · 6:05`.
+/// The line before a step: `ctx 84k/250k tok · $0.41 · 6m05s`.
 fn is_meter(unit: &str) -> bool {
     let text = unit.split_once(r#""text":""#).map_or("", |(_, text)| text);
     let line = text.split_once('"').map_or("", |(line, _)| line);
-    let time = line.rsplit(" · ").next().and_then(|t| t.split_once(':'));
-    time.is_some_and(|(hours, rest)| {
-        hours.parse::<u64>().is_ok() && rest.chars().all(|c| c == ':' || c.is_ascii_digit())
-    })
+    let time = line.rsplit(" · ").next().and_then(|t| t.strip_suffix('s'));
+    time.and_then(|time| time.split_once('m'))
+        .is_some_and(|(_, seconds)| seconds.len() == 2 && seconds.parse::<u64>().is_ok())
 }
 
 /// The names of calls and sessions are different in each run.

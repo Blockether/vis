@@ -121,7 +121,7 @@ fn a_message_sent_into_a_turn_stays_in_every_later_request() {
         // size and the price that comes before each step.
         let (second, third) = (request(&script, 2), request(&script, 3));
         let (line, history) = second.split_last().unwrap();
-        assert!(line.contains("0:0"), "{line}");
+        assert!(line.contains("0m0"), "{line}");
         assert_eq!(history, &third[..history.len()]);
         h.stop().await;
     });
