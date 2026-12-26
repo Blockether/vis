@@ -42,14 +42,22 @@ const ANSWER_LIMIT: usize = 2_000_000;
 #[serde(untagged)]
 enum Problem {
     Text(String),
-    Full { message: String },
+    Full {
+        message: String,
+        #[serde(default, rename = "type")]
+        kind: Option<String>,
+    },
 }
 
 impl Problem {
     fn message(&self) -> &str {
         match self {
-            Self::Text(message) | Self::Full { message } => message,
+            Self::Text(message) | Self::Full { message, .. } => message,
         }
+    }
+
+    fn is(&self, name: &str) -> bool {
+        matches!(self, Self::Full { kind: Some(kind), .. } if kind == name)
     }
 }
 
@@ -108,9 +116,12 @@ impl Reply {
         if self.status.is_success() {
             return Ok(self.body);
         }
-        let refusal: Option<Refusal> = serde_json::from_slice(&self.body).ok();
-        let problem = refusal.map(|refusal| refusal.error);
-        Err(http_error(self.status, problem.as_ref()))
+        Err(http_error(self.status, self.problem().as_ref()))
+    }
+
+    fn problem(&self) -> Option<Problem> {
+        let refusal: Refusal = serde_json::from_slice(&self.body).ok()?;
+        Some(refusal.error)
     }
 }
 

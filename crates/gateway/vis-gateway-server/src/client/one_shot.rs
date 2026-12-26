@@ -173,22 +173,33 @@ fn execute_session(
         .collect::<Vec<_>>();
         let root = env::current_dir()?;
         let body = json!({"channel":"cli","title":args.value("name"),"root":root,"runtime_id":globals.runtime,
-            "provider":args.value("provider"),"model":args.value("model"),"sources":sources,
-            "extensions":values("extensions")});
+            "sources":sources,"extensions":values("extensions")});
         endpoint.request_for(SLOW, Method::POST, "/v1/sessions", Some(body))?
     };
     let sid = Some(session.id.as_str())
         .filter(|id| is_uuid(id))
         .ok_or_else(|| argument("The gateway did not return a session ID."))?;
     let route = format!("/v1/sessions/{sid}");
-    let result = with_toggles(endpoint, sid, &plan.toggles, existing.is_some(), || {
-        let output = run(endpoint, sid, &route, args, plan.schema.as_ref())?;
-        Ok(match args.value("trajectory") {
-            Some(path) => trajectory(endpoint, &route, path, output),
-            None => output,
-        })
+    let chosen = choose_model(endpoint, &route, args, existing.is_some());
+    let is_kept = existing.is_some() || args.flag("persist") && chosen.is_ok();
+    let result = chosen.and_then(|before| {
+        let mut output = with_toggles(endpoint, sid, &plan.toggles, existing.is_some(), || {
+            let output = run(endpoint, sid, &route, args, plan.schema.as_ref())?;
+            Ok(match args.value("trajectory") {
+                Some(path) => trajectory(endpoint, &route, path, output),
+                None => output,
+            })
+        });
+        let restored = before.map_or(Ok(()), |before| {
+            pin(endpoint, &route, &before)?.accepted().map(drop)
+        });
+        if let (Ok(output), Err(error)) = (&mut output, restored) {
+            let lost = format!("The session did not get its model back: {error}\n");
+            output.stderr.push_str(&lost);
+        }
+        output
     });
-    if existing.is_none() && !args.flag("persist") {
+    if !is_kept {
         let _ = endpoint.request::<IgnoredAny>(Method::DELETE, &route, None);
     }
     result
@@ -735,6 +746,97 @@ fn setting_write(
     endpoint
         .request::<IgnoredAny>(Method::POST, "/v1/settings", Some(body))
         .map(drop)
+}
+
+/// A session as `?include=model` shows it.
+#[derive(Deserialize)]
+struct Pinned {
+    model_settings: ModelSettings,
+}
+
+#[derive(Deserialize)]
+struct ModelSettings {
+    model: Value,
+}
+
+/// The models of the gateway, in the order of each provider.
+#[derive(Deserialize)]
+struct Models {
+    models: Vec<Listed>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    provider: String,
+    name: String,
+}
+
+/// Pin the model of `--provider` and `--model` for this run. Return the prior pin of a
+/// saved session, which the caller puts back.
+fn choose_model(
+    endpoint: &Endpoint,
+    route: &str,
+    args: &Arguments,
+    is_saved: bool,
+) -> io::Result<Option<Value>> {
+    let (provider, model) = (args.value("provider"), args.value("model"));
+    if provider.is_none() && model.is_none() {
+        return Ok(None);
+    }
+    let before = if is_saved {
+        let session: Pinned = endpoint.get(&format!("{route}?include=model"))?;
+        let pin = session.model_settings.model;
+        Some(if pin.is_null() {
+            json!({"model":null})
+        } else {
+            pin
+        })
+    } else {
+        None
+    };
+    let reply = match (provider, model) {
+        (None, Some(model)) => named(endpoint, route, model)?,
+        (Some(provider), None) => {
+            let model = first_model(endpoint, provider)?;
+            pin(endpoint, route, &json!({"provider":provider,"model":model}))?
+        }
+        _ => pin(endpoint, route, &json!({"provider":provider,"model":model}))?,
+    };
+    reply.accepted()?;
+    Ok(before)
+}
+
+/// Pin `provider/model`, or a model of the default provider. A model name can also have a
+/// slash, and only the gateway knows its providers.
+fn named(endpoint: &Endpoint, route: &str, name: &str) -> io::Result<Reply> {
+    if let Some((provider, model)) = name.split_once('/') {
+        let reply = pin(endpoint, route, &json!({"provider":provider,"model":model}))?;
+        let is_provider = reply
+            .problem()
+            .is_none_or(|problem| !problem.is("unknown-provider"));
+        if is_provider {
+            return Ok(reply);
+        }
+    }
+    pin(endpoint, route, &json!({"model":name}))
+}
+
+fn first_model(endpoint: &Endpoint, provider: &str) -> io::Result<String> {
+    let listed: Models = endpoint.request_for(SLOW, Method::GET, "/v1/models", None)?;
+    let first = listed.models.into_iter().find(|m| m.provider == provider);
+    first.map(|model| model.name).ok_or_else(|| {
+        argument(&format!(
+            "The gateway lists no model of the provider {provider}. Add --model."
+        ))
+    })
+}
+
+fn pin(endpoint: &Endpoint, route: &str, choice: &Value) -> io::Result<Reply> {
+    let path = format!("{route}/model");
+    let body = Bytes::from(choice.to_string());
+    let body = Some(("application/json", body));
+    let media = "application/json";
+    endpoint.exchange(Method::PATCH, &path, body, SLOW, ANSWER_LIMIT, media)
 }
 
 /// Set the toggles on the session for this run. A saved session gets its prior values back.

@@ -2072,6 +2072,86 @@ fn one_shot(port: u16, home: &Path) -> Command {
     cmd
 }
 
+/// `-p` takes a model alone, `provider/model` and a provider alone, as its help says.
+/// Each of them got the error 400 "provider and model must be given together".
+#[test]
+fn one_shot_takes_each_form_of_a_model() {
+    let mut test = TestHome::new("oneshot-model");
+    let folder = test.root.join("project");
+    fs::create_dir_all(&folder).unwrap();
+    // The closed port of the provider ends each turn at once.
+    let provider = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = provider.local_addr().unwrap().port();
+    let more = format!(
+        "      - name: vendor/big
+  - id: other
+    base_url: http://127.0.0.1:{port}/v1
+    api_style: openai-compatible-chat
+    models:
+      - name: first
+      - name: second
+router:
+  rate_limit:
+    same_provider_delays_ms: []
+"
+    );
+    test.use_provider(port, &more);
+    let id = test.install_ended_runtime();
+    drop(provider);
+    let root = test.root.clone();
+    let port = test.start(&folder);
+    let gateway = format!("http://127.0.0.1:{port}");
+    let run = |options: &[&str]| {
+        let output = cli(&root)
+            .current_dir(&folder)
+            .args(["--gateway", &gateway, "--runtime", &id])
+            .args(["-p", "--json", "--persist"])
+            .args(options)
+            .arg("hi")
+            .output()
+            .unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).map_err(|_| error)
+    };
+    let pin = |sid: &str| {
+        let path = format!("/v1/sessions/{sid}?include=model");
+        let session = send_json(port, "GET", &path, serde_json::Value::Null, 200);
+        session["model_settings"]["model"].clone()
+    };
+    let route = |provider, model| serde_json::json!({"provider":provider,"model":model});
+    let mut saved = String::new();
+    for (options, chosen) in [
+        (&["--model", "vendor/big"][..], route("local", "vendor/big")),
+        (&["--model", "other/second"], route("other", "second")),
+        (&["--provider", "other"], route("other", "first")),
+        (
+            &["--provider", "other", "--model", "second"],
+            route("other", "second"),
+        ),
+        (&["--model", "test"], route("local", "test")),
+    ] {
+        let turn = run(options).unwrap();
+        assert_eq!(turn["llm_actual"], chosen, "{options:?}");
+        saved = turn["session_id"].as_str().unwrap().to_owned();
+        assert_eq!(pin(&saved), chosen, "{options:?}");
+    }
+    // A saved session uses the model for one run and then gets its own model back.
+    let turn = run(&["--session-id", &saved, "--model", "other/second"]).unwrap();
+    assert_eq!(turn["llm_actual"], route("other", "second"));
+    assert_eq!(pin(&saved), route("local", "test"));
+    // A wrong choice leaves no empty session.
+    let sessions = || {
+        let list = send_json(port, "GET", "/v1/sessions", serde_json::Value::Null, 200);
+        list["sessions"].as_array().unwrap().len()
+    };
+    let before = sessions();
+    assert_eq!(
+        run(&["--provider", "nobody"]).unwrap_err(),
+        "vis-agent: The gateway lists no model of the provider nobody. Add --model.\n"
+    );
+    assert_eq!(sessions(), before);
+}
+
 /// `-p --json` waits for the final turn record, also when the event stream
 /// ends first, and prints one JSON object.
 #[test]
