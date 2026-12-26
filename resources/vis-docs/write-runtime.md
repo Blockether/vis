@@ -33,8 +33,8 @@ Vis shows the source, runtime, release, target, archive digest and tree digest b
 Approve only code you trust. A bare archive always needs `--sha256 DIGEST`. In a script pass both
 `--trust` and `--sha256 DIGEST`, even with a manifest.
 
-Stop the gateway before changing installed versions. Restart the gateway to
-pick up changes. `vis-agent runtime update ID [LINK]` uses the saved source or a new link.
+You can install or update while the gateway runs. Restart it to use the new version.
+Stop the gateway before you remove a version. `vis-agent runtime update ID [LINK]` uses the saved source or a new link.
 The release must have the same ID and a newer semantic version. New and saved sessions use
 the selected release. To restore variables, it must support the saved data format.
 

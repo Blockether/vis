@@ -142,7 +142,7 @@ pub(crate) struct Installed {
     setting_catalogs: setting_owner::CatalogCache,
     shell_states: ShellStates,
     prompt_cache: prompt_cache::Cache,
-    _runtime_store: Option<fs::File>,
+    _runtime_store: Option<store_cleanup::Locked>,
 }
 
 type Tool = (
@@ -1054,7 +1054,13 @@ fn discover(home: &Path) -> (Vec<Package>, Result<PathBuf, String>) {
     (packages, resources)
 }
 
-fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, Option<fs::File>) {
+fn discover_at_startup(
+    home: &Path,
+) -> (
+    Vec<Package>,
+    Result<PathBuf, String>,
+    Option<store_cleanup::Locked>,
+) {
     if let Ok(exe) = env::current_exe()
         && let Some(bundle) = exe.parent()
     {
@@ -1067,7 +1073,10 @@ fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, O
             return (Vec::new(), Err(error.to_string()), None);
         }
     };
+    // Do not choose while an installation is half done.
+    let installer = store_cleanup::installing(home);
     let (packages, resources) = discover(home);
+    drop(installer);
     (packages, resources, Some(locked))
 }
 

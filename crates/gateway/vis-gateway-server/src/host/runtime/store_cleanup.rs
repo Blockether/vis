@@ -24,19 +24,27 @@ fn open_lock(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Gateways and shell completion share the store.
-pub(crate) fn hold(home: &Path) -> io::Result<File> {
+/// Gateways and shell completion share the store. No file in it goes away meanwhile.
+pub(crate) fn hold(home: &Path) -> io::Result<Locked> {
     fs::create_dir_all(home)?;
     let file = open_lock(&home.join(".runtime-store.lock"))?;
     file.lock_shared()?;
-    Ok(file)
+    Ok(Locked(file))
 }
 
-/// An exclusive lock. A close alone keeps it while a new process has a copy of the file.
-#[derive(Debug)]
-pub(super) struct Exclusive(File);
+/// Wait for the other installers. A gateway holds this only while it starts, so a new
+/// version can come beside the ones in use. Take it before an exclusive store lock.
+pub(super) fn installing(home: &Path) -> io::Result<Locked> {
+    let file = open_lock(&home.join(".runtime-install.lock"))?;
+    file.lock()?;
+    Ok(Locked(file))
+}
 
-impl Drop for Exclusive {
+/// A held lock. A close alone keeps it while a new process has a copy of the file.
+#[derive(Debug)]
+pub(crate) struct Locked(File);
+
+impl Drop for Locked {
     fn drop(&mut self) {
         if let Err(error) = self.0.unlock() {
             glog!("Cannot release a runtime store lock: {error}");
@@ -44,10 +52,10 @@ impl Drop for Exclusive {
     }
 }
 
-fn try_exclusive(path: &Path) -> io::Result<Option<Exclusive>> {
+fn try_exclusive(path: &Path) -> io::Result<Option<Locked>> {
     let file = open_lock(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(Exclusive(file))),
+        Ok(()) => Ok(Some(Locked(file))),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error),
     }
@@ -65,9 +73,10 @@ pub(super) fn entries(dir: &Path) -> io::Result<Option<ReadDir>> {
     }
 }
 
-pub(super) fn exclusive(home: &Path) -> io::Result<Exclusive> {
+/// For a removal: a running gateway can use the files.
+pub(super) fn exclusive(home: &Path) -> io::Result<Locked> {
     let lock = try_exclusive(&home.join(".runtime-store.lock"))?
-        .ok_or_else(|| io::Error::other("Stop the gateway before changing installed runtimes."))?;
+        .ok_or_else(|| io::Error::other("Stop the gateway before removing a runtime version."))?;
     Ok(lock)
 }
 
@@ -232,6 +241,7 @@ fn stage(home: &Path, bundle: &Path, report: bool) -> io::Result<()> {
     }
     fs::create_dir_all(home)?;
     let home = home.canonicalize()?;
+    let _installer = installing(&home)?;
     let Some(_store) = try_exclusive(&home.join(".runtime-store.lock"))? else {
         if report {
             glog!(
@@ -301,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_pending_release_is_not_selected_and_lock_refuses_publication() {
+    fn a_release_installs_beside_a_gateway_and_a_pending_one_is_not_selected() {
         use super::super::managed::{self, Receipt};
         let home = Home::new();
         let bundle = home.select("chosen", "");
@@ -319,11 +329,19 @@ mod tests {
             archive_sha256: "0".repeat(64),
             tree_sha256,
         };
-        let port = hold(&home.0).unwrap();
-        assert!(
-            managed::publish(&home.0, Some(&bundle), &package, approval.clone(), None).is_err()
-        );
-        drop(port);
+        let gateway = hold(&home.0).unwrap();
+        let publish = |package: &Package| {
+            managed::publish(&home.0, Some(&bundle), package, approval.clone(), None).unwrap()
+        };
+        assert!(publish(&package));
+        assert!(bundled.root().is_dir());
+        // Its files can be in use, so a removal still waits for the gateway to stop.
+        let remove = || managed::remove(&home.0, Some(&bundle), "toy", "2.0.0");
+        assert!(remove().is_err());
+        assert!(home.0.join("runtimes/toy/2.0.0/bin/toy").is_file());
+        drop(gateway);
+        remove().unwrap();
+        let package = write_package(&staged_home.0, "2.0.0", 1);
         let record = home.0.join("runtimes/.managed-toy.json");
         let state = json!({"pending":"2.0.0","selected":null,"releases":{"2.0.0":approval}});
         fs::write(&record, state.to_string()).unwrap();
@@ -335,7 +353,7 @@ mod tests {
                 .is_empty()
         );
         let package = Package::read_at(&published, Target::host().unwrap()).unwrap();
-        assert!(managed::publish(&home.0, Some(&bundle), &package, approval, None).unwrap());
+        assert!(publish(&package));
         let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
         assert_eq!(selected[0].descriptor().version, "2.0.0");
         assert!(bundled.root().is_dir());

@@ -17,7 +17,8 @@ for sources, approval and the manifest format.
 | `vis-agent runtime update ID [LINK]` | Select a newer release for new and saved sessions. Use the saved source if no link is given. |
 | `vis-agent runtime remove ID VERSION` | Remove a managed version after confirmation. Vis refuses to remove versions owned by a bundle. |
 
-Stop the gateway before a change. Restart the gateway after the change.
+You can install or update while the gateway runs. Restart it to use the new version.
+Stop the gateway before you remove a version.
 Removing the selected managed version does not select
 another version.
 

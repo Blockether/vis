@@ -1,4 +1,4 @@
-//! Offline publication and removal of user-approved runtime releases.
+//! Publication and removal of user-approved runtime releases.
 use super::{Package, Target, digest, store_cleanup};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::Path};
@@ -217,7 +217,7 @@ pub fn publish(
     let id = &d.id;
     let version = &d.version;
     let home = home.canonicalize()?;
-    let _lock = store_cleanup::exclusive(&home)?;
+    let _installer = store_cleanup::installing(&home)?;
     let store = home.join("runtimes");
     let mut state = read(&store, id)?.unwrap_or_default();
     if previous.is_some() && state.selected.as_deref() != previous {
@@ -376,7 +376,8 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 pub fn remove(home: &Path, bundle: Option<&Path>, id: &str, version: &str) -> io::Result<()> {
     check_id_version(id, version)?;
     let home = home.canonicalize()?;
-    let _lock = store_cleanup::exclusive(&home)?;
+    let _installer = store_cleanup::installing(&home)?;
+    let _store = store_cleanup::exclusive(&home)?;
     let store = home.join("runtimes");
     let mut state = read(&store, id)?.unwrap_or_default();
     if store_cleanup::bundle_owns(&home, bundle, id, version)? {
