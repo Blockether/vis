@@ -81,6 +81,6 @@ it('reads the transcript only from the message that set the goal', async () => {
     forkPoints: () => Promise.resolve(Array.from({ length: 101 }, (_, index) => ({ turn_id: `turn-${index}` }))),
   } });
   fireEvent.click(await screen.findByTitle(/^Goal: Active/));
-  fireEvent.click(screen.getByTitle(STORY_GOAL.objective.trim()));
+  fireEvent.click(screen.getByRole('button', { name: /^Go to goal/ }));
   await waitFor(() => expect(transcriptEarlier).toHaveBeenCalledWith(expect.any(String), expect.anything(), 95));
 });

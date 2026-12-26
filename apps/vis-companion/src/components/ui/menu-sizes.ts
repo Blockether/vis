@@ -1,5 +1,5 @@
 /**
- * The two widths an anchored panel comes in, each paired with the class that paints
+ * The widths an anchored panel comes in, each paired with the class that paints
  * it. An anchored popover is PLACED from its own width before it has ever been
  * measured, so the number and the class have to travel together or they drift — and
  * a drifted pair is a menu that right-aligns to nothing. The class clamps itself to
@@ -11,6 +11,8 @@ export const PANEL_SIZES = {
   menu: { width: 320, className: 'w-[min(20rem,calc(100vw-24px))]' },
   /** A list of folders, which need room for a name and a hint on one line. */
   browse: { width: 384, className: 'w-[min(24rem,calc(100vw-24px))]' },
+  /** Rows with a time, a title and a jump control. */
+  rows: { width: 480, className: 'w-[min(30rem,calc(100vw-24px))]' },
 } as const;
 
 /** The width in px the panel paints where the screen has room for it. */

@@ -1,9 +1,10 @@
-import { ArrowUpRight } from 'lucide-react';
+import { useState } from 'react';
 import type { GoalTransition, SessionGoal } from '../lib/wire.generated';
 import { formatDuration } from '../lib/time-axis';
 import { goalTime, GOAL_MARKS } from './goal-marks';
 import { StateIcon } from './StateIcon';
-import { Button } from './ui/button';
+import { TraceProse } from './TraceProse';
+import { traceGrid, TraceJump, TraceRow } from './TraceRow';
 import { TimeLabel } from './ui/time-label';
 import { InlineMarkdown } from './Markdown';
 
@@ -38,10 +39,17 @@ export function GoalChain({ goals }: { goals: readonly SessionGoal[] }) {
   );
 }
 
-/** The active time of a goal. It fits `59m 59s`, so a ticking time never moves its row. */
+/** The active time of a goal. */
 export function GoalTime({ goal, now }: { goal: SessionGoal; now: number }) {
   return (
-    <TimeLabel inheritTypography className="inline-block min-w-[7ch] shrink-0 text-right text-dialog-hint">{formatDuration(goalTime(goal, now))}</TimeLabel>
+    <Time ms={goalTime(goal, now)} />
+  );
+}
+
+/** The column fits `999h 59m`, so a ticking time never moves its row. */
+function Time({ ms }: { ms?: number }) {
+  return (
+    <TimeLabel inheritTypography className="inline-block w-[8ch] shrink-0 text-right text-dialog-hint">{ms === undefined ? '' : formatDuration(ms)}</TimeLabel>
   );
 }
 
@@ -62,35 +70,68 @@ export function GoalLineage({ goals, ...details }: Details & { goals: readonly S
   );
 }
 
+/** The time, the icon, the words and the jump control of a change. The fixed widths line up with the row of the goal. */
+const changeGrid = 'grid grid-cols-[8ch_var(--vis-icon-row)_minmax(0,1fr)_1.5rem] items-center gap-x-(--layout-gap) py-(--layout-xs)';
+
+/** The center of the state icons: the inset, the chevron, the time, one gap and half an icon. */
+const RAIL = 'left-[calc(var(--layout-md)+var(--layout-xl)+8ch+var(--layout-gap)+var(--vis-icon-row)/2)]';
+
 function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
   goal: SessionGoal; isPresent: boolean; isLast: boolean;
 }) {
+  const [open, setOpen] = useState(isPresent);
   const { state, ink, words } = GOAL_MARKS[goal.status];
+  const history = goal.history ?? [];
   // The last change of a replaced goal can name the turn of the next goal, so go to the first one.
-  const turn = goal.history?.find(({ turn_id }) => turn_id)?.turn_id;
-  const note = isPresent ? goalReason(goal, excerpt) : undefined;
+  const turn = history.find(({ turn_id }) => turn_id)?.turn_id;
+  const objective = goal.objective.trim();
   return (
-    <li>
-      <Button variant="plain" disabled={!turn || !jump} title={goal.objective.trim()} onClick={() => turn && jump?.(turn)}
-        className="group grid w-full min-w-0 grid-cols-[auto_auto_minmax(0,1fr)_auto] gap-x-(--layout-sm) px-(--layout-md) text-left disabled:opacity-100">
-        <span className="py-(--layout-compact)"><GoalTime goal={goal} now={now} /></span>
-        <span className="flex flex-col items-center gap-(--layout-xs) pt-(--layout-compact)">
+    <li className={traceGrid}>
+      {(!isLast || (open && history.length > 0)) && (
+        <span aria-hidden="true" data-goal-link
+          className={`absolute w-px bg-dialog-hint top-[calc(var(--layout-compact)+1lh)] ${isLast ? 'bottom-(--layout-lg)' : '-bottom-(--layout-compact)'} ${RAIL}`} />
+      )}
+      <TraceRow isWide open={open} toggle={() => setOpen((value) => !value)}
+        action={`Go to goal · ${objective.slice(0, 80)}`} onJump={turn && jump ? () => jump(turn) : undefined}
+        preview={() => (
+          <>
+            <div className={changeGrid}>
+              <TraceProse className="col-start-3 type-team! text-white">{objective}</TraceProse>
+            </div>
+            {history.length > 0 && (
+              <ol aria-label="Changes of the goal">
+                {history.map((entry, index) => (
+                  <GoalChange key={`${entry.changed_at}-${entry.reason}`} entry={entry} until={history[index + 1]?.changed_at ?? now} jump={jump} excerpt={excerpt} />
+                )).reverse()}
+              </ol>
+            )}
+          </>
+        )}>
+        <span className="flex items-center gap-(--layout-gap)">
+          <GoalTime goal={goal} now={now} />
           <span role="img" aria-label={words} className={ink}><StateIcon state={state} /></span>
-          {!isLast && <span data-goal-link className="w-px flex-1 bg-dialog-hint" />}
         </span>
-        <span className="min-w-0 py-(--layout-compact) [overflow-wrap:anywhere]">
-          <span className="line-clamp-2 text-white group-enabled:group-hover:underline">{goal.objective.trim()}</span>
-          {note && <span className="line-clamp-3 text-dialog-hint"><InlineMarkdown>{note}</InlineMarkdown></span>}
-        </span>
-        {turn && jump && <ArrowUpRight aria-hidden="true" className="mt-(--layout-compact) size-(--vis-icon-row) text-dialog-hint group-hover:text-accent-ink" />}
-      </Button>
+        <span title={objective} className={`truncate group-hover:underline ${open ? ink : 'text-white'}`}>{open ? words : objective}</span>
+      </TraceRow>
     </li>
   );
 }
 
-/** The last words of the model. Without them, a goal that stopped says why. */
-function goalReason({ history, status }: SessionGoal, excerpt: Details['excerpt']) {
-  const end = history?.at(-1);
-  const words = end?.turn_id && end.actor === 'model' ? excerpt?.(end.turn_id) : undefined;
-  return words ?? (end && ['paused', 'blocked'].includes(status) ? reasons[end.reason] : undefined);
+const ENDED: readonly string[] = ['complete', 'cleared', 'budget_limited'];
+
+/** One change of a goal, in the columns of its row, with the time until the next change. */
+function GoalChange({ entry, until, jump, excerpt }: Omit<Details, 'now'> & { entry: GoalTransition; until: number }) {
+  const { state, ink, words } = GOAL_MARKS[entry.status];
+  const turn = entry.turn_id;
+  const note = turn && entry.actor === 'model' ? excerpt?.(turn) : undefined;
+  return (
+    <li title={new Date(entry.changed_at).toLocaleString()}
+      className={changeGrid}>
+      <Time ms={ENDED.includes(entry.status) ? undefined : Math.max(0, until - entry.changed_at)} />
+      <span role="img" aria-label={words} className={`relative bg-panel ${ink}`}><StateIcon state={state} isPast /></span>
+      <span className="truncate text-dialog-hint">{reasons[entry.reason]}</span>
+      {turn && jump && <TraceJump action={`Go to message · ${reasons[entry.reason]}`} onJump={() => jump(turn)} />}
+      {note && <TraceProse className="col-start-3 row-start-2 type-team! text-dialog-hint"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
+    </li>
+  );
 }

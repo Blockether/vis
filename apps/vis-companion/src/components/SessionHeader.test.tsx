@@ -196,7 +196,7 @@ describe('SessionHeader', () => {
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
     // A phone shows the time and the icons only.
     expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate', 'max-sm:hidden');
-    expect(within(goalText).getByText('32s')).toHaveClass('min-w-[7ch]');
+    expect(within(goalText).getByText('32s')).toHaveClass('w-[8ch]');
     // The words cannot change the width of the header.
     expect(goalText).toHaveClass('sm:w-80');
     expect(goalText.className).not.toMatch(/(^| )bg-/);
@@ -238,8 +238,11 @@ describe('SessionHeader', () => {
     const commands = { toggleArtifacts: vi.fn(), goalExcerpt: vi.fn(() => 'Missing test data.') };
     const { rerender } = render(<SessionHeader model={{ ...model, goal: stop('model', 'model_blocked', 'blocked') }} commands={commands} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    // One goal is one point, not a row for each state.
-    expect(within(screen.getByRole('dialog')).getAllByRole('listitem')).toHaveLength(1);
+    // The changes stand inside the goal, newest first, each with its time.
+    const changes = within(screen.getByRole('list', { name: 'Changes of the goal' })).getAllByRole('listitem');
+    expect(changes).toHaveLength(2);
+    expect(changes[1]).toHaveTextContent('3sGoal set');
+    expect(screen.getByText('Missing test data.')).toHaveClass('text-justify');
     expect(screen.getByText('Missing test data.')).toBeInTheDocument();
     expect(commands.goalExcerpt).toHaveBeenCalledWith('t3');
     rerender(<SessionHeader model={{ ...model, goal: stop('gateway', 'turn_failed', 'paused') }} commands={commands} />);
@@ -255,15 +258,19 @@ describe('SessionHeader', () => {
     return jumpToGoalTurn;
   };
   const chain = () => document.querySelectorAll('[data-goal-chain] svg');
-  const rows = () => within(screen.getByRole('dialog')).getAllByRole('listitem').map((row) => row.textContent);
+  const rows = () => [...screen.getByRole('dialog').querySelectorAll('ol:not([aria-label]) > li')].map((row) => row.textContent);
 
   it('lists all goals in the panel with their times, newest first', async () => {
     const jump = showGoals([past('one'), past('two', 'cleared')]);
     await waitFor(() => expect(chain()).toHaveLength(3));
     fireEvent.click(screen.getByTitle(/^Goal:/));
     expect(rows().slice(1)).toEqual(['32sObjective two', '32sObjective one']);
-    expect(screen.getByRole('dialog').querySelectorAll('[data-goal-link]')).toHaveLength(2);
-    fireEvent.click(screen.getByTitle('Objective one'));
+    const toggle = screen.getByRole('button', { name: /Objective one$/, expanded: false });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveTextContent('Goal achieved');
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Go to goal · Objective one' }));
     expect(jump).toHaveBeenCalledWith('turn-one');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -282,7 +289,7 @@ describe('SessionHeader', () => {
     const jump = showGoals([replaced]);
     await waitFor(() => expect(chain()).toHaveLength(2));
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    fireEvent.click(screen.getByTitle('Objective one'));
+    fireEvent.click(screen.getByRole('button', { name: 'Go to goal · Objective one' }));
     expect(jump).toHaveBeenCalledWith('set');
   });
   it('leaves only the line for a cleared goal', () => {

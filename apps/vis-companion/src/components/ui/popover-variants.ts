@@ -9,6 +9,7 @@ export const popoverVariants = cva(
       size: {
         menu: PANEL_SIZES.menu.className,
         browse: PANEL_SIZES.browse.className,
+        rows: PANEL_SIZES.rows.className,
         anchor: 'w-[var(--menu-width)]',
       },
     },

@@ -44,7 +44,7 @@ function GoalMark({ goal, commands }: {
 }) {
   const [panel, setPanel] = useState<{ at: MenuPosition | null } | null>(null);
   const [goals, setGoals] = useState<SessionGoal[] | 'failed'>([]);
-  const now = useClock(goal.status === 'active');
+  const now = useClock(goal.status === 'active' || (!!panel && ['paused', 'blocked'].includes(goal.status)));
   const trigger = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLDivElement>(null);
   const read = useEffectEvent(() => void commands.goals?.().then(setGoals, () => setGoals('failed')));
@@ -66,7 +66,7 @@ function GoalMark({ goal, commands }: {
   const open = (event: MouseEvent<HTMLButtonElement>) => {
     const box = (event.currentTarget.parentElement ?? event.currentTarget).getBoundingClientRect();
     const bottom = event.currentTarget.closest('header')?.getBoundingClientRect().bottom || box.bottom;
-    setPanel({ at: menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.browse.width) });
+    setPanel({ at: menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.rows.width) });
     void commands.goals?.().then(setGoals, () => setGoals('failed'));
   };
   const jump = commands.jumpToGoalTurn && ((id: string) => {
@@ -79,7 +79,7 @@ function GoalMark({ goal, commands }: {
     <div className="flex min-w-0 items-center">
       <GoalTrigger ref={trigger} goals={line} goal={goal} now={now} isOpen={!!panel} onClick={open} />
       <Popover open={!!panel} onOpenChange={() => setPanel(null)}>
-        <PopoverContent ref={details} tabIndex={-1} label="Goal" size="browse" at={panel?.at ?? null}
+        <PopoverContent ref={details} tabIndex={-1} label="Goal" size="rows" at={panel?.at ?? null}
           className="overflow-x-hidden overflow-y-auto overscroll-contain py-(--layout-xs) outline-none">
           <GoalLineage goals={line} now={now} excerpt={commands.goalExcerpt} jump={jump} />
           {goals === 'failed' && <p className="px-(--layout-md) py-(--layout-compact) face-app type-team text-dialog-hint">Earlier goals unavailable</p>}
@@ -98,7 +98,7 @@ function GoalTrigger({ ref, goals, goal, now, isOpen, onClick }: {
   return (
     <Button ref={ref} variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-sm) px-(--layout-sm) face-app type-team text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
+      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-sm) px-(--layout-md) face-app type-team text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
       {/* A phone has no room for the words. The width stays while the goals load and the time ticks. */}
       {!isCleared && <span className="min-w-0 flex-1 truncate text-right group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>}
       {!isCleared && <GoalTime goal={goal} now={now} />}
