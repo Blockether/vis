@@ -115,9 +115,9 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
           aria-autocomplete="list"
           aria-haspopup="listbox"
           // The box grows with its text up to 80px, then scrolls. Its own height is
-          // one line: 16px between 8px paddings, 28px with a mouse.
+          // one line between 6px paddings, so the text stands 12px from the top and the sides.
           // Confirmed words keep their color while the person dictates the next ones.
-          className={`${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-(--layout-xs) pl-0 py-(--layout-sm) type-composer outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] mouse:min-h-7 mouse:py-(--layout-compact)`}
+          className={`${isArchived ? 'text-cancelled-foreground' : 'text-dialog-foreground'} col-start-1 row-start-1 block max-h-[calc(4lh+0.75rem)] min-h-7 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-(--layout-xs) pl-0 py-(--layout-compact) type-composer outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)]`}
           onPaste={handlePaste}
           onCopy={handleComposerCopy}
           onFocus={pinBeforeComposerGrowth}
@@ -294,7 +294,7 @@ export function DraftEditor({ model }: { model: SessionViewModel }) {
         {showPrediction && (
           <span
             data-suggestion
-            className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-(--layout-sm) pr-(--layout-xs) type-composer text-dialog-hint mouse:py-(--layout-compact)"
+            className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-(--layout-compact) pr-(--layout-xs) type-composer text-dialog-hint"
           >
             {prediction}{' '}
             {/* One box: inline-block keeps it from breaking over two lines. Touch has no

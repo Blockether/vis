@@ -101,7 +101,7 @@ export function QueuedTurnsTray({
   return (
     <>
       {queued.length > 0 && (
-        <div data-chip-frame className="@container overflow-clip border border-b-0 border-edge bg-panel">
+        <div data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
           <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
             <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">

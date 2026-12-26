@@ -40,7 +40,7 @@ export function PhaseStatus({ model, joined }: { model: SessionViewModel; joined
   if (joined) return <TeamPhase {...props} />;
   return (
     // The queue or composer supplies the shared bottom edge.
-    <div data-live-phase className="w-full min-w-0 border border-b-0 border-edge edge-inner py-(--layout-sm)">
+    <div data-live-phase className="w-full min-w-0 border border-b-0 border-field-edge edge-inner py-(--layout-sm)">
       <TurnPhaseLine docked {...props} />
     </div>
   );

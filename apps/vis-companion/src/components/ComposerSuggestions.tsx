@@ -6,7 +6,7 @@ import { type ComposerSuggestionsProps, composerSuggestionListId } from './compo
 // The list stands inside the composer card and joins its top edge: as wide as the card,
 // no gap, the card's top corners carried up to the list.
 const FRAME =
-  'absolute -inset-x-px bottom-full z-10 max-h-[min(20rem,55dvh)] overflow-y-auto border border-b-0 border-edge bg-panel p-(--layout-compact) transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
+  'absolute -inset-x-px bottom-full z-10 max-h-[min(20rem,55dvh)] overflow-y-auto border border-b-0 border-field-edge bg-panel p-(--layout-compact) transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
 /** Show `option` inside `list`. Move no other scroller and keep the caret. */
 function revealOption(list: HTMLElement, option: HTMLElement) {
