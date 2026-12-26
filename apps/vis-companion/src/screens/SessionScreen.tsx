@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { buildPickerKnobs, buildResponseControls } from './session/ResponseControls';
 import { SessionLayout } from './session/SessionLayout';
 import { useAppPicker, useAppViews, useReviewPanel, useSessionSurfaces } from './session/apps';
@@ -34,8 +36,17 @@ import { useVoiceCapabilities, useVoiceState } from './session/voice';
 export type { TranscriptHit } from '../lib/transcript-hit';
 export type { SessionScreenHandle } from './session/model';
 
-export function SessionScreen({ fresh = false, ...props }: SessionScreenProps) {
-  const route = { ...props, fresh };
+export function SessionScreen({ fresh: isMade = false, ...props }: SessionScreenProps) {
+  const { client, sid } = props;
+  // A fork has turns from the start, and a session made here gets them while the app runs. Only
+  // the first visit of an empty one is fresh, and it stays so when its first turn ends.
+  const isFresh = () => {
+    const row = isMade ? client.cachedSession(sid) : null;
+    return !!row && !row.turn_count;
+  };
+  const [visit, setVisit] = useState(() => ({ sid, fresh: isFresh() }));
+  if (visit.sid !== sid) setVisit({ sid, fresh: isFresh() });
+  const route = { ...props, isMade, fresh: visit.fresh };
   const conversation = useConversation({ route });
   const sessionNotices = useSessionNotices({ route });
   const turnState = useTurnState({ route, conversation });

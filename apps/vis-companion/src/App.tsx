@@ -57,6 +57,7 @@ import { isShellChromeVisible, isShellSplit, shellScreen, type ShellScreen } fro
 import { useDeskRail } from './lib/fit-rows';
 import { sidebarRailClass } from './lib/sidebar';
 import { EmptyPane } from './screens/EmptyPane';
+import { SessionArriving } from './screens/session/LoadingSession';
 import { ScopedSettingsScreen, warmScopedSettings } from './screens/settings/ScopedSettingsScreen';
 import { useAddressRecovery, useFleetSync } from './hooks/useAppGateways';
 import { useAppNavigation, paneKey, type AppNavigation } from './hooks/useAppNavigation';
@@ -70,12 +71,11 @@ import { useAppNotifications } from './hooks/useAppNotifications';
 // and `splitScreen` mounts it in the same commit, with no fallback.
 //
 // Each split screen keeps its own boundary so a miss costs that screen, never the
-// app shell. The transcript's fallback is the same ink sheet its own veil paints,
-// so a cold open reads as the load it already was; a dialog just arrives a frame
-// later.
+// app shell. The transcript's fallback has the label of its own loading sheet, so a
+// cold open reads as the load it already was; a dialog just arrives a frame later.
 const sessionScreen = splitScreen(
   async () => (await import('./screens/SessionScreen')).SessionScreen,
-  <div className="h-full bg-ink" />,
+  <SessionArriving />,
 );
 const SessionScreen = sessionScreen.Screen;
 const settingsDialog = splitScreen(

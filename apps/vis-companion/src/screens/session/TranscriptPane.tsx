@@ -1,6 +1,5 @@
 import { Alert } from '@/components/ui/alert';
 import { LoadMore } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { ArtifactsSheet } from '../../components/ArtifactsSheet';
 import { BrandLogo } from '../../components/BrandLogo';
 import { NoticeToast } from '../../components/NoticeToast';
@@ -11,67 +10,63 @@ import { TraceGrowthContext, TraceOpeningContext } from '../../components/trace-
 import { dockTeams } from '../../components/agent-team';
 import { TRANSCRIPT_SCROLLER_CLASS } from '../../components/transcript-layout';
 import { TurnRows } from './TurnRows';
+import { LoadingSession } from './LoadingSession';
 import type { SessionViewModel } from './model';
 
-// Mirrors the TUI's content-loading treatment, but names BOTH phases of a cold
-// open: the network has not answered yet, or a known number of recent turns is
-// being mounted and positioned. The count is deliberately turns, the unit the
-// session list already teaches; DOM nodes and markdown chunks are implementation.
-function LoadingSession({ ready, total }: { ready: number; total: number }) {
-  const preparing = total > 0;
-  const label = preparing ? `Preparing ${Math.min(ready, total)} of ${total} recent turns…` : 'Loading recent turns…';
+/** The new-session cue is fluid: it shares the height of the scroller, also when a software keyboard changes it. */
+function NewSessionCue({ model }: { model: SessionViewModel }) {
+  const { client, sid } = model.route;
+  const { session, setSession } = model.conversation;
   return (
-    <div
-      // A fast open drops the veil before the label shows, so the label never flashes.
-      className="flex min-h-[55vh] items-center justify-center face-app type-session-copy text-white transition-opacity delay-500 duration-200 starting:opacity-0 motion-reduce:duration-0"
-      role="status"
-      aria-label="Loading recent turns"
-    >
-      <Spinner />
-      <span>&nbsp;&nbsp;{label}</span>
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-(--layout-md) text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
+      <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
+      <div className="mt-(--layout-lg) max-w-md">
+        {session ? (
+          <WelcomeProjectPicker key={sid} client={client} session={session} onChange={setSession} />
+        ) : (
+          <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">What's next?</h2>
+        )}
+        <p className="mt-(--layout-xs) type-session-copy text-balance text-dialog-hint">
+          Describe a change, ask about the code, or paste a screenshot.
+        </p>
+      </div>
     </div>
   );
 }
 
-function SessionWelcome({ model }: { model: SessionViewModel }) {
-  const { client, sid } = model.route;
-  const { session, setSession, turns, isArchived } = model.conversation;
-  const { runningTurn } = model.turnState;
-  const { isSubagent, waitNote } = model.headerModel;
+/** No turns in hand is not a session without turns: only a read knows that, and turns in the cache deny it. */
+function areTurnsUnknown({ route, conversation, turnState }: SessionViewModel): boolean {
+  return !conversation.turns.length && !turnState.runningTurn && !route.fresh && !conversation.turnsFresh &&
+    (!route.client.holdsTranscript(route.sid) || !!route.client.cachedTranscript(route.sid)?.length);
+}
 
-  return (
-    <>
-      {/* Keep the new-session cue fluid: it shares the scroller's available
-      height, including when a software keyboard changes it. */}
-      {!turns.length && !runningTurn && isSubagent ? (
-        // A subagent takes no input, so it has no new-session cue: the foot of its
-        // transcript says why it did not start.
-        waitNote ? (
-          <p
-            className="mt-auto type-session-copy text-dialog-hint first-letter:casing-heading"
-            role="status"
-            data-agent-wait=""
-          >
-            {waitNote}
-          </p>
-        ) : null
-      ) : !turns.length && !runningTurn && !isArchived ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-(--layout-md) text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
-          <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
-          <div className="mt-(--layout-lg) max-w-md">
-            {session ? (
-              <WelcomeProjectPicker key={sid} client={client} session={session} onChange={setSession} />
-            ) : (
-              <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">What's next?</h2>
-            )}
-            <p className="mt-(--layout-xs) type-session-copy text-balance text-dialog-hint">
-              Describe a change, ask about the code, or paste a screenshot.
-            </p>
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
+/** What stands in the place of the turns when there are none. */
+function SessionWelcome({ model }: { model: SessionViewModel }) {
+  const { isSubagent, waitNote } = model.headerModel;
+  if (model.conversation.turns.length || model.turnState.runningTurn) return null;
+  // A subagent takes no input, so it has no new-session cue: the foot of its
+  // transcript says why it did not start.
+  if (isSubagent && waitNote) {
+    return (
+      <p
+        className="mt-auto type-session-copy text-dialog-hint first-letter:casing-heading"
+        role="status"
+        data-agent-wait=""
+      >
+        {waitNote}
+      </p>
+    );
+  }
+  if (isSubagent || model.conversation.isArchived || areTurnsUnknown(model)) return null;
+  return <NewSessionCue model={model} />;
+}
+
+/** Whether the loading sheet covers the turns. It never covers the reason why they do not come. */
+function isSheetUp(model: SessionViewModel): boolean {
+  const { loading, runningTurn } = model.turnState;
+  if (loading && (!runningTurn || model.visibleTurns.openingSteps)) return true;
+  if (model.sessionNotices.error) return false;
+  return !!model.readingPlace.restoring || (areTurnsUnknown(model) && !model.headerModel.waitNote);
 }
 
 function TranscriptFeed({ model }: { model: SessionViewModel }) {
@@ -166,12 +161,9 @@ export function TranscriptPane({ model }: { model: SessionViewModel }) {
   const { client, sid } = model.route;
   const { turns } = model.conversation;
   const { notices } = model.sessionNotices;
-  const { loading, runningTurn } = model.turnState;
   const { visibleTurnCount, hydratedTurnCount } = model.transcriptWindow;
   const { artifactsOpen, artifacts, linkedArtifact, closeArtifacts } = model.artifacts;
   const { setVoiceControlsTarget, isVoicePanelShown } = model.voiceState;
-  const { restoring } = model.readingPlace;
-  const { openingSteps } = model.visibleTurns;
   const { pickedApp } = model.appPicker;
   const { closeApp } = model.sessionShortcuts;
 
@@ -203,8 +195,7 @@ export function TranscriptPane({ model }: { model: SessionViewModel }) {
         {pickedApp?.slot === 'chat' && (
           <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="chat" onClose={closeApp} />
         )}
-        {(restoring ||
-          (loading && (!runningTurn || openingSteps))) && (
+        {isSheetUp(model) && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-ink">
             <LoadingSession
               ready={Math.min(hydratedTurnCount, visibleTurnCount, turns.length)}

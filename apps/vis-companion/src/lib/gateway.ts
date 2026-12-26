@@ -493,6 +493,26 @@ export const REQUEST_TIMEOUT_MS = 30_000;
  */
 const TRANSFER_FLOOR_BYTES_PER_SECOND = 128 * 1024;
 
+/** The longest silence inside the answer to the read of a session that opens. That read tries again. */
+const OPEN_BODY_GAP_MS = 5_000;
+
+/**
+ * The text of an answer. `onGap` runs when no part of it arrives for `gapMs`: after a change
+ * of network the headers can be in while the rest never comes.
+ */
+async function textWithoutGaps(response: Response, gapMs: number, onGap: () => void): Promise<string> {
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const timer = window.setTimeout(onGap, gapMs);
+    const part = await reader.read().finally(() => window.clearTimeout(timer));
+    if (part.done) return text + decoder.decode();
+    text += decoder.decode(part.value, { stream: true });
+  }
+}
+
 /** The deadline of one request that moves `transferBytes` bytes of an attachment. */
 function requestDeadlineMs(transferBytes: number): number {
   return REQUEST_TIMEOUT_MS + Math.ceil((transferBytes / TRANSFER_FLOOR_BYTES_PER_SECOND) * 1000);
@@ -609,14 +629,14 @@ async function packedUpload(blob: Blob): Promise<Blob | null> {
  */
 const SSE_CONNECT_TIMEOUT_MS = 10_000;
 /**
- * How long one try to open the stream can stay silent before another try starts beside it,
- * and how many silent tries can wait at once.
+ * How long one try can stay silent before another try starts beside it, and how many
+ * silent tries can wait at once: for the event stream and for a read that a reader waits for.
  *
  * A browser keeps a few idle connections to each gateway. After a sleep or a change of
  * network they can be dead without an error, and each try can take the next dead one.
  */
-const SSE_TRY_GAP_MS = 700;
-const SSE_MAX_SILENT_TRIES = 4;
+const TRY_GAP_MS = 700;
+const MAX_SILENT_TRIES = 4;
 /**
  * Ask the event stream for a large app patch without its patch (view.json
  * `patch_event` `is_elided`). Only an opened app needs it, and that app reads its
@@ -689,8 +709,31 @@ const MAX_INFLIGHT_PER_GATEWAY = 4;
  */
 const URGENT_RESERVE = 2;
 
-/** Requests on the wire per gateway base URL, and who is waiting for a slot. */
+/** What a gate counts: requests, or the bytes of attachments, which have a gate for each way. */
+type GateKind = 'requests' | 'downloads' | 'uploads';
+
+/**
+ * How many go at once, and how many of them may be not urgent. A message with a file does not
+ * wait for a recording that loads.
+ *
+ * Regression, user report (paraphrased: a clicked session sometimes does not load): the
+ * pictures of one session took each socket that was free, and the session clicked next
+ * waited 8 s behind them on a link of 1 Mbit/s.
+ */
+const GATE_LIMITS: Record<GateKind, { all: number; background: number }> = {
+  requests: { all: MAX_INFLIGHT_PER_GATEWAY, background: MAX_INFLIGHT_PER_GATEWAY - URGENT_RESERVE },
+  // A long recording or clip leaves one place to pictures and documents.
+  downloads: { all: 2, background: 1 },
+  // Two large files, maybe of another session, leave one place to a small one.
+  uploads: { all: 3, background: 2 },
+};
+
+/** An upload up to this size goes ahead of larger ones. */
+const SMALL_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+/** One gate of a gateway: what is on the wire, and who is waiting for a slot. */
 type GatewaySlots = {
+  limits: { all: number; background: number };
   active: number;
   /** Of `active`, the ones that are not urgent. */
   background: number;
@@ -699,19 +742,20 @@ type GatewaySlots = {
 };
 const inflight = new Map<string, GatewaySlots>();
 
-function slotsOf(base: string): GatewaySlots {
-  let gate = inflight.get(base);
+function slotsOf(base: string, kind: GateKind = 'requests'): GatewaySlots {
+  const key = `${kind} ${base}`;
+  let gate = inflight.get(key);
   if (!gate) {
-    gate = { active: 0, background: 0, urgent: [], waiting: [] };
-    inflight.set(base, gate);
+    gate = { limits: GATE_LIMITS[kind], active: 0, background: 0, urgent: [], waiting: [] };
+    inflight.set(key, gate);
   }
   return gate;
 }
 
 /** Whether a request of this kind may take a slot on `gate` now. */
 function hasRoom(gate: GatewaySlots, urgent: boolean): boolean {
-  if (gate.active >= MAX_INFLIGHT_PER_GATEWAY) return false;
-  return urgent || gate.background < MAX_INFLIGHT_PER_GATEWAY - URGENT_RESERVE;
+  if (gate.active >= gate.limits.all) return false;
+  return urgent || gate.background < gate.limits.background;
 }
 
 /** Count one request of this kind against the cap. */
@@ -749,12 +793,11 @@ function admitWaiting(gate: GatewaySlots): void {
 }
 
 /**
- * Take a slot on `base` if this gateway has one free RIGHT NOW, synchronously:
+ * Take a slot of `gate` if it has one free RIGHT NOW, synchronously:
  * a request that nothing is holding up must reach the wire in the same tick it
  * was asked for, the way a tap on `Retry` expects.
  */
-function takeGatewaySlot(base: string, urgent = false): (() => void) | null {
-  const gate = slotsOf(base);
+function takeGatewaySlot(gate: GatewaySlots, urgent: boolean): (() => void) | null {
   if (!hasRoom(gate, urgent)) return null;
   occupy(gate, urgent);
   return releaseGatewaySlot(gate, urgent);
@@ -764,13 +807,13 @@ function takeGatewaySlot(base: string, urgent = false): (() => void) | null {
  * Wait for this gateway's next free slot, then take it. An `urgent` request is one
  * the reader is waiting on, such as the transcript of the session being opened: it
  * goes ahead of every waiting poll, and it may also use the `URGENT_RESERVE` slots.
- * It still counts against the cap, so the streams keep their sockets.
+ * It still counts against the cap, so the streams keep their sockets. Only while it is
+ * silent it can open up to three connections more; see `firstAnswer`.
  *
  * A caller that gives up leaves the queue at once. A gateway that answers nothing holds
  * its slots for the whole request budget, and the callers behind them have shorter limits.
  */
-async function awaitGatewaySlot(base: string, urgent: boolean, signal?: AbortSignal): Promise<() => void> {
-  const gate = slotsOf(base);
+async function awaitGatewaySlot(gate: GatewaySlots, urgent: boolean, signal?: AbortSignal): Promise<() => void> {
   const queue = urgent ? gate.urgent : gate.waiting;
   let resume = () => {};
   const turn = new Promise<void>((resolve) => { resume = resolve; });
@@ -779,11 +822,10 @@ async function awaitGatewaySlot(base: string, urgent: boolean, signal?: AbortSig
     await (signal ? raceAbort(turn, signal) : turn);
   } catch (cause) {
     const at = queue.indexOf(resume);
-    // Not in the queue: the slot is counted for this request already, and it gives it back.
-    if (at >= 0) {
-      queue.splice(at, 1);
-      throw new GatewayError(0, `network error: ${(cause as Error).message}`);
-    }
+    if (at >= 0) queue.splice(at, 1);
+    // Not in the queue: the slot is counted for this request already.
+    else releaseGatewaySlot(gate, urgent)();
+    throw new GatewayError(0, `network error: ${(cause as Error).message}`);
   }
   // `admitWaiting` already counted this slot; the release only gives it back.
   return releaseGatewaySlot(gate, urgent);
@@ -1193,6 +1235,47 @@ interface SessionOpenSnapshot {
   model: SessionModel;
 }
 
+/** The download of an attachment that is on its way. */
+interface AttachmentDownload {
+  owner: GatewayClient;
+  key: string;
+  controller: AbortController;
+  /** No tile shows it any more. */
+  isLeft: boolean;
+  /** It waits for a place. */
+  isQueued: boolean;
+}
+
+/** They share the places of their gateway, also with a client that the app replaced. */
+const attachmentDownloads = new Set<AttachmentDownload>();
+
+/** One read of a session that opens, for all its readers. */
+interface OpenRead {
+  /** The attach that it answers, or null for the click. */
+  attach: string | null;
+  controller: AbortController;
+  readers: number;
+  answer: Promise<SessionOpenSnapshot>;
+  answeredAt?: number;
+  /** End the wait between two tries. */
+  retryNow?: () => void;
+}
+
+/** Waits between failed reads of a session that a reader opened. The last one repeats. */
+const OPEN_RETRY_MS = [400, 800, 1_600, 3_000, 5_000];
+
+/** How often the read of an attach can be refused before the last refusal counts. */
+const REFUSED_ATTACH_TRIES = 3;
+
+/** An attach that comes later than this reads the session again. */
+const OPEN_ANSWER_FRESH_MS = 10_000;
+
+/** The gateway answered and will not change its mind. An overload or a timeout is no refusal. */
+function isRefusal(cause: unknown): boolean {
+  return cause instanceof GatewayError && cause.status >= 400 && cause.status < 500 &&
+    cause.status !== 408 && cause.status !== 429;
+}
+
 const sessionModelReads = new Map<string, Promise<SessionModel | null>>();
 
 /** Join a read without letting one caller cancel another. */
@@ -1448,8 +1531,11 @@ function dropSnapshot(key: string): void {
   transcriptPrefetchStamps.delete(key);
 }
 
-/** Keep visible answers before older LRU entries. Only visible rows can exceed the normal budget. */
-function trimSnapshotKind(key: string): void {
+/**
+ * Keep visible answers before older LRU entries. Only visible rows and the entry that is
+ * `written` now can exceed the normal budget.
+ */
+function trimSnapshotKind(key: string, written?: string): void {
   const target = snapshotParts(key);
   const scopes = SCOPED_SNAPSHOT_LIMITS.get(target.kind);
   if (scopes !== undefined) {
@@ -1462,7 +1548,7 @@ function trimSnapshotKind(key: string): void {
     const parts = snapshotParts(candidate);
     return parts.base === target.base && parts.kind === target.kind;
   });
-  const expendable = matching.filter((candidate) =>
+  const expendable = matching.filter((candidate) => candidate !== written &&
     !retainedTranscripts.has(candidate.replace('\u0000session\u0000', '\u0000transcript\u0000')),
   );
   for (const oldest of expendable.slice(0, Math.max(0, matching.length - limit))) {
@@ -1575,7 +1661,7 @@ export function cachedTerminalTurn(base: string, sid: string, tid: string): stri
 function writeSnapshot(key: string, value: unknown): void {
   snapshots.delete(key);
   snapshots.set(key, value);
-  trimSnapshotKind(key);
+  trimSnapshotKind(key, key);
   scheduleSnapshotFlush(snapshotStores);
 }
 
@@ -2355,6 +2441,7 @@ export class GatewayClient {
    * body. `304 Not Modified` is NOT an error here — it is the success case of a
    * revalidation, so it returns early, before the body read, with no data.
    * `urgent` queues it ahead of other waiting requests; see `awaitGatewaySlot`.
+   * `bodyGapMs` ends an answer that stops in the middle, for a caller that asks again.
    */
   private async requestFull<T>(
     method: string,
@@ -2366,6 +2453,7 @@ export class GatewayClient {
     transferBytes = 0,
     prepareBody?: () => unknown,
     deadlineFloorMs = REQUEST_TIMEOUT_MS,
+    bodyGapMs?: number,
   ): Promise<{
     status: number;
     data: T | undefined;
@@ -2384,8 +2472,8 @@ export class GatewayClient {
     // Queue for one of this gateway's few sockets BEFORE the clock starts: the
     // wait is this app's own backpressure, not a slow gateway, and reporting it
     // as a timeout would blame the machine for the app's own burst.
-    const release =
-      takeGatewaySlot(this.base, urgent) ?? (await awaitGatewaySlot(this.base, urgent, signal));
+    const gate = slotsOf(this.base);
+    const release = takeGatewaySlot(gate, urgent) ?? (await awaitGatewaySlot(gate, urgent, signal));
     if (prepareBody) {
       try {
         body = prepareBody();
@@ -2414,20 +2502,23 @@ export class GatewayClient {
     // A caller that aborted (screen unmounted, session switched) is not a stall,
     // and must keep reporting itself as one.
     const stalled = () => deadline.signal.aborted && !signal?.aborted;
-    const seconds = Math.round(timeoutMs / 1000);
+    let seconds = Math.round(timeoutMs / 1000);
     const attempt = linkSignals(signal ? [signal, deadline.signal] : [deadline.signal]);
     const attemptSignal = attempt.signal;
     try {
       let res: Response;
       try {
+        const send = (trySignal: AbortSignal, isFirst = true) => fetch(this.base + path, {
+          method,
+          headers,
+          body: body === undefined ? undefined : isRaw ? (body as Blob) : JSON.stringify(body),
+          signal: trySignal,
+          ...(oauth ? { redirect: 'error' as const } : {}),
+          // Chromium holds a GET until an equal one ends, unless it skips the cache.
+          ...(oauth || !isFirst ? { cache: 'no-store' as const } : {}),
+        });
         res = await raceAbort(
-          fetch(this.base + path, {
-            method,
-            headers,
-            body: body === undefined ? undefined : isRaw ? (body as Blob) : JSON.stringify(body),
-            signal: attemptSignal,
-            ...(oauth ? { redirect: 'error' as const, cache: 'no-store' as const } : {}),
-          }),
+          urgent && method === 'GET' ? firstAnswer(send, attemptSignal) : send(attemptSignal),
           attemptSignal,
         );
         exchangeStatus = res.status;
@@ -2446,7 +2537,10 @@ export class GatewayClient {
         };
       let text: string;
       try {
-        text = await raceAbort(res.text(), attemptSignal);
+        text = await raceAbort(bodyGapMs ? textWithoutGaps(res, bodyGapMs, () => {
+          seconds = bodyGapMs / 1000;
+          deadline.abort();
+        }) : res.text(), attemptSignal);
       } catch (e) {
         throw stalled()
           ? new GatewayError(0, `gateway stopped sending after ${seconds}s`)
@@ -4670,6 +4764,15 @@ export class GatewayClient {
   }
 
   /**
+   * Whether the cached turns of a session can stand for it until a read answers. An empty list
+   * cannot when the session has turns by now, for example from another device.
+   */
+  holdsTranscript(sid: string): boolean {
+    const turns = this.cachedTranscript(sid);
+    return !!turns && (turns.length > 0 || !this.cachedSession(sid)?.turn_count || !!this.cachedRunningTurn(sid));
+  }
+
+  /**
    * Warm one session's newest transcript page. Concurrent list polls and an opening
    * screen share the same flight; a newer row queues one re-check behind an older one.
    * `urgent` reads it ahead of queued polls, for a reader about to open the session.
@@ -5696,33 +5799,103 @@ export class GatewayClient {
     return merged;
   }
 
-  private readonly sessionOpenReads = new Map<string, Promise<SessionOpenSnapshot>>();
-  private readonly sessionOpenControllers = new Map<string, AbortController>();
+  /**
+   * The opening read of each session: one in flight, or the answer to a click until an attach
+   * takes it. The answer to an attach is not kept, because attach ids start again on a new stream.
+   */
+  private readonly openReads = new Map<string, OpenRead>();
 
-  /** All consumers of a reset share the same pre-read replay floor and HTTP response. */
-  sessionOpen(sid: string, reset: SseEvent, signal: AbortSignal): Promise<SessionOpenSnapshot> {
-    const key = JSON.stringify([sid, reset.epoch, reset.attach_id, reset.seq]);
-    return sharedRead(this.sessionOpenReads, key, () => {
-      this.sessionOpenControllers.get(sid)?.abort();
-      const controller = new AbortController();
-      this.sessionOpenControllers.set(sid, controller);
-      return this.retrySessionOpen(sid, reset.epoch, controller.signal).finally(() => {
-        if (this.sessionOpenControllers.get(sid) === controller) this.sessionOpenControllers.delete(sid);
-      });
-    }, signal);
+  /**
+   * Read a session as soon as its reader opens it. The live stream can be slow or dead, and a
+   * session with nothing to paint must not wait for it. `sessionOpen` takes the same answer
+   * for the attach when no event came in between, so a healthy open costs one read.
+   *
+   * It reads until the gateway answers, refuses or `signal` ends. `onFailure` gets each failed
+   * try and the number of tries before it.
+   */
+  async openSession(
+    sid: string, signal: AbortSignal, onFailure?: (cause: unknown, tries: number) => void,
+  ): Promise<SessionOpenSnapshot> {
+    signal.throwIfAborted();
+    const held = this.openReads.get(sid);
+    return this.joinOpen(sid, held && held.answeredAt === undefined ? held
+      : this.startOpen(sid, null, undefined, onFailure), signal);
   }
 
-  private async retrySessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
-    for (const delay of [0, 400, 800]) {
-      if (delay) await abortableDelay(delay, signal);
-      try {
-        return await this.readSessionOpen(sid, epoch, signal);
-      } catch {
-        signal.throwIfAborted();
+  /** All consumers of a reset share the same pre-read replay floor and HTTP response. */
+  async sessionOpen(sid: string, reset: SseEvent, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+    signal.throwIfAborted();
+    const attach = JSON.stringify([reset.epoch, reset.attach_id, reset.seq]);
+    const early = this.openReads.get(sid);
+    if (early?.attach === null) {
+      // The attach came, so the gateway answers again.
+      early.retryNow?.();
+      const opened = await this.joinOpen(sid, early, signal).catch(() => null);
+      signal.throwIfAborted();
+      // The gateway takes the cursor before it reads: the answer has each event up to it.
+      if (opened && opened.attach.epoch === reset.epoch && opened.attach.cursor >= (reset.seq ?? Infinity) &&
+          Date.now() - early.answeredAt! < OPEN_ANSWER_FRESH_MS) {
+        this.dropOpen(sid, early);
+        return opened;
       }
     }
-    await abortableDelay(1_600, signal);
-    return this.readSessionOpen(sid, epoch, signal);
+    const held = this.openReads.get(sid);
+    return this.joinOpen(sid, held?.attach === attach ? held : this.startOpen(sid, attach, reset.epoch), signal);
+  }
+
+  private startOpen(
+    sid: string, attach: string | null, epoch: unknown, onFailure?: (cause: unknown, tries: number) => void,
+  ): OpenRead {
+    this.openReads.get(sid)?.controller.abort();
+    const controller = new AbortController();
+    const answer = this.retrySessionOpen(sid, epoch, controller.signal, (cause, tries, retryNow) => {
+      read.retryNow = retryNow;
+      onFailure?.(cause, tries);
+    });
+    const read: OpenRead = { attach, controller, readers: 0, answer };
+    this.openReads.set(sid, read);
+    answer.then(() => {
+      read.answeredAt = Date.now();
+      if (attach !== null) this.dropOpen(sid, read);
+    }, () => this.dropOpen(sid, read));
+    return read;
+  }
+
+  private dropOpen(sid: string, read: OpenRead): void {
+    if (this.openReads.get(sid) === read) this.openReads.delete(sid);
+  }
+
+  /** Wait for `read`. It ends when its last reader leaves, and gives its request slot back. */
+  private joinOpen(sid: string, read: OpenRead, signal: AbortSignal): Promise<SessionOpenSnapshot> {
+    read.readers += 1;
+    signal.addEventListener('abort', () => {
+      read.readers -= 1;
+      if (read.readers) return;
+      read.controller.abort();
+      this.dropOpen(sid, read);
+    }, { once: true });
+    return raceAbort(read.answer, signal);
+  }
+
+  private async retrySessionOpen(
+    sid: string, epoch: unknown, signal: AbortSignal,
+    onFailure: (cause: unknown, tries: number, retryNow: () => void) => void,
+  ): Promise<SessionOpenSnapshot> {
+    for (let tries = 0; ; tries += 1) {
+      const asked = new AbortController();
+      try {
+        return await this.readSessionOpen(sid, epoch, signal);
+      } catch (cause) {
+        signal.throwIfAborted();
+        // The attach works, so one refusal of its read can come from a proxy or an update.
+        if (isRefusal(cause) && (epoch === undefined || tries >= REFUSED_ATTACH_TRIES)) throw cause;
+        onFailure(cause, tries, () => asked.abort());
+      }
+      const wait = linkSignals([signal, asked.signal]);
+      await abortableDelay(OPEN_RETRY_MS[Math.min(tries, OPEN_RETRY_MS.length - 1)], wait.signal);
+      wait.release();
+      signal.throwIfAborted();
+    }
   }
 
   private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
@@ -5730,13 +5903,13 @@ export class GatewayClient {
     const sections = 'queued,transcript,live_views,input_views,model';
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
-    const answer = await this.request<Session & SessionViewsAnswer & {
+    const { data } = await this.requestFull<Session & SessionViewsAnswer & {
       attach: AttachFloor; queued_turns: Turn[]; queue_paused: QueuePausedMarker | null;
       transcript: { turns: HeldTurn[]; total: number; offset: number; has_more: boolean };
       model_settings: SessionModel;
-    }>('GET', path, undefined, signal, true);
+    }>('GET', path, undefined, signal, undefined, true, 0, undefined, undefined, OPEN_BODY_GAP_MS);
     signal.throwIfAborted();
-    const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } = answer;
+    const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } = data!;
     if (typeof attach?.epoch !== 'string' || !Number.isSafeInteger(attach.cursor) ||
         !Array.isArray(queued_turns) || !Array.isArray(transcript?.turns) ||
         !Array.isArray(live_views?.views) || !Array.isArray(input_views?.requests) || !model_settings) {
@@ -6696,6 +6869,7 @@ export class GatewayClient {
     sid: string,
     iterationId: string,
     index: number,
+    isLong: boolean,
   ): Promise<ObjectUrl> {
     const key = GatewayClient.attachmentKey(sid, iterationId, index);
     const cached = this.attachmentSources.get(key);
@@ -6707,6 +6881,8 @@ export class GatewayClient {
       return cached;
     }
     const endpoint = this.attachmentEndpoint(sid, iterationId, index);
+    const left = new AbortController();
+    const download: AttachmentDownload = { owner: this, key, controller: left, isLeft: false, isQueued: false };
     const pending = (async () => {
       const stored = await readCachedAttachment(endpoint);
       if (stored) {
@@ -6719,23 +6895,32 @@ export class GatewayClient {
       // broken"; each retry is its own diagnostic request.
       const landingDelays = [60, 140, 300, 600];
       for (let attempt = 0; ; attempt += 1) {
+        const gate = slotsOf(this.base, 'downloads');
+        let release = takeGatewaySlot(gate, !isLong);
+        if (!release) {
+          download.isQueued = true;
+          this.endLeftDownloads();
+          release = await awaitGatewaySlot(gate, !isLong, left.signal);
+          download.isQueued = false;
+        }
         const diagnostic = startRequestDiagnostic(this.base, 'GET', endpoint, {
           transport: 'fetch',
           attempt: attempt + 1,
         });
         const deadline = answerDeadline();
+        const limit = linkSignals([left.signal, deadline.signal]);
         let status = 0;
         let failure: { cause: unknown } | undefined;
         try {
           const response = await raceAbort(
-            fetch(endpoint, { headers: this.headers(), signal: deadline.signal }),
-            deadline.signal,
+            fetch(endpoint, { headers: this.headers(), signal: limit.signal }),
+            limit.signal,
           );
           status = response.status;
           if (response.ok) {
             blob = await raceAbort(
               deadline.whole(response).then((answer) => answer.blob()),
-              deadline.signal,
+              limit.signal,
             );
           } else {
             const error = new GatewayError(response.status, `HTTP ${response.status}`);
@@ -6757,6 +6942,8 @@ export class GatewayClient {
             timedOut: deadline.signal.aborted,
           });
           deadline.clear();
+          limit.release();
+          release();
         }
         if (blob) break;
         await new Promise<void>((resolve) => window.setTimeout(resolve, landingDelays[attempt]));
@@ -6765,9 +6952,12 @@ export class GatewayClient {
       // Keeping it is best-effort and never blocks the source it just produced.
       void writeCachedAttachment(endpoint, blob);
       return playableSource(blob);
-    })();
-    pending.catch(() => this.attachmentSources.delete(key));
+    })().finally(() => attachmentDownloads.delete(download));
+    pending.catch(() => {
+      if (this.attachmentSources.get(key) === pending) this.attachmentSources.delete(key);
+    });
     this.attachmentSources.set(key, pending);
+    attachmentDownloads.add(download);
     // Twice: once for the COUNT bound, which is knowable immediately, and again
     // when the bytes have landed and the SIZE bound finally has numbers to add.
     this.evictAttachmentSources();
@@ -6778,14 +6968,42 @@ export class GatewayClient {
     return pending;
   }
 
-  /** The retained object URL used by image, audio, video, PDF, and frame elements. */
-  attachmentUrl(sid: string, iterationId: string, index: number): Promise<string> {
-    return this.attachmentSource(sid, iterationId, index).then((source) => source.url);
+  private attachmentDownload(key: string): AttachmentDownload | undefined {
+    return Array.from(attachmentDownloads).find((download) =>
+      download.owner === this && download.key === key && !download.controller.signal.aborted);
+  }
+
+  /**
+   * End the downloads that no tile shows any more, but only when another one needs a place:
+   * a reader who comes back to a clip finds it further on, not at its start.
+   */
+  private endLeftDownloads(): void {
+    const downloads = Array.from(attachmentDownloads).filter(({ owner, controller }) =>
+      owner.base === this.base && !controller.signal.aborted);
+    const isPlaceNeeded = downloads.some((download) => download.isQueued && !download.isLeft);
+    for (const { owner, key, controller, isLeft, isQueued } of downloads) {
+      if (!isLeft || !(isPlaceNeeded || isQueued)) continue;
+      const source = owner.attachmentSources.get(key);
+      owner.attachmentSources.delete(key);
+      controller.abort();
+      // Bytes from the store of the device can still come after this.
+      void source?.then((late) => late.dispose(), () => undefined);
+    }
+  }
+
+  /**
+   * The retained object URL used by image, audio, video, PDF, and frame elements. `isLong` is
+   * a recording or a clip that loads by itself, so it leaves a place to the rest.
+   */
+  attachmentUrl(sid: string, iterationId: string, index: number, isLong = false): Promise<string> {
+    return this.attachmentSource(sid, iterationId, index, isLong).then((source) => source.url);
   }
 
   /** The same retained download, read directly without fetching its object URL. */
   attachmentBlob(sid: string, iterationId: string, index: number): Promise<Blob> {
-    return this.attachmentSource(sid, iterationId, index).then((source) => source.blob);
+    // A save goes on after its tile is gone.
+    const release = this.retainAttachment(sid, iterationId, index);
+    return this.attachmentSource(sid, iterationId, index, false).then((source) => source.blob).finally(release);
   }
 
   /**
@@ -6870,6 +7088,8 @@ export class GatewayClient {
   ): () => void {
     const key = GatewayClient.attachmentKey(sid, iterationId, index);
     this.attachmentHolds.set(key, (this.attachmentHolds.get(key) ?? 0) + 1);
+    const running = this.attachmentDownload(key);
+    if (running) running.isLeft = false;
     let released = false;
     return () => {
       if (released) return;
@@ -6882,6 +7102,13 @@ export class GatewayClient {
       this.attachmentHolds.delete(key);
       // The screen just let go of this one: now the bound can be honoured.
       this.evictAttachmentSources();
+      // A tile that mounts again in the same commit takes its hold before this runs.
+      queueMicrotask(() => {
+        const download = this.attachmentDownload(key);
+        if (!download || this.attachmentHolds.has(key)) return;
+        download.isLeft = true;
+        this.endLeftDownloads();
+      });
     };
   }
 
@@ -7154,13 +7381,16 @@ export class GatewayClient {
    * POST one raw upload, reporting the bytes as they leave. XHR, not `fetch`:
    * `fetch` still cannot report upload progress in a WebView.
    */
-  private uploadWithProgress<T>(
+  private async uploadWithProgress<T>(
     path: string,
     body: Blob,
     extraHeaders: Record<string, string> | undefined,
     onSent: (bytes: number) => void,
     signal?: AbortSignal,
   ): Promise<T> {
+    const gate = slotsOf(this.base, 'uploads');
+    const isSmall = body.size <= SMALL_UPLOAD_BYTES;
+    const release = takeGatewaySlot(gate, isSmall) ?? (await awaitGatewaySlot(gate, isSmall, signal));
     const budget = requestDeadlineMs(body.size);
     return new Promise<T>((resolve, reject) => {
       const diagnostic = startRequestDiagnostic(this.base, 'POST', path, { transport: 'xhr' });
@@ -7206,7 +7436,7 @@ export class GatewayClient {
       } catch (cause) {
         fail(cause);
       }
-    });
+    }).finally(release);
   }
 
   private async postTurn(
@@ -7227,6 +7457,9 @@ export class GatewayClient {
       idempotency_key: clientId,
       ...(options.comments?.length ? { comments: options.comments } : {}),
     });
+    // A screen that opens next must not take this session for an empty one.
+    const row = this.cachedSession(sid);
+    if (row && !row.turn_count) writeSnapshot(this.snapshotKey('session', sid), { ...row, turn_count: 1 });
     for (const listener of turnSubmissionListeners) listener(sid, this.base);
     return submitted;
   }
@@ -7838,12 +8071,12 @@ export class GatewayClient {
 }
 
 /**
- * The first answer of several equal tries to open a stream. While all tries are silent,
- * another one starts each `SSE_TRY_GAP_MS`; the answer ends the tries that lost.
+ * The first answer of several equal tries of one GET. While all tries are silent, another
+ * one starts each `TRY_GAP_MS`; the answer ends the tries that lost.
  *
- * A lost try costs the gateway one empty stream: it has no session until the client sends
- * an attach request with its stream id, and nobody reads that id here. A failed try counts
- * only when no other try waits, so a refused connection still reports at once.
+ * A lost try of the event stream costs the gateway one empty stream: it has no session until
+ * the client sends an attach request with its stream id, and nobody reads that id here. A
+ * failed try counts only when no other try waits, so a refused connection still reports at once.
  */
 function firstAnswer(
   open: (signal: AbortSignal, isFirst: boolean) => Promise<Response>,
@@ -7868,8 +8101,8 @@ function firstAnswer(
     };
     const timer = setInterval(() => {
       if (signal.aborted) clearInterval(timer);
-      else if (silent.size < SSE_MAX_SILENT_TRIES) start(false);
-    }, SSE_TRY_GAP_MS);
+      else if (silent.size < MAX_SILENT_TRIES) start(false);
+    }, TRY_GAP_MS);
     start(true);
   });
 }

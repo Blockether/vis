@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { pendingFromGateway } from '../../lib/attachments';
 import {
-  GatewayError, TRANSCRIPT_PAGE, TURN_TERMINAL_EVENT_TYPES, cachedTerminalTurn,
+  GatewayError, TRANSCRIPT_PAGE, TURN_TERMINAL_EVENT_TYPES, abortableDelay, cachedTerminalTurn,
   isSettledTurnStatus, keepQueuedPaste, queuedTurnFromWire, sessionGoalFromWire,
   type SettledTurn,
 } from '../../lib/gateway';
@@ -43,6 +43,12 @@ const SETTLE_TAIL_TURNS = 4;
 // its persisted row.
 const SETTLE_RETRY_MS = [70, 150, 300, 600];
 
+// The third failed read of a session, about 1 s after the click, tells the reader why.
+const QUIET_OPEN_FAILURES = 2;
+
+// How long the stored turns of a session with a live turn wait for that turn.
+const LIVE_ATTACH_WAIT_MS = 1_000;
+
 // Waits between failed reads of how a turn ended. The next attach starts over.
 const STATUS_RETRY_MS = [1_000, 2_000, 5_000, 15_000, 30_000];
 
@@ -56,7 +62,7 @@ function landedTurn(event: SseEvent): Pick<Turn, 'turn_id' | 'status'> | null {
 }
 
 export function useSessionEvents({
-  route: { client, subscriptions, sid, onBack, onParent },
+  route: { client, subscriptions, sid, fresh, onBack, onParent },
   conversation: { setSession, setTurns, setTurnsFresh, setRefusedDraft, archiveRevisionRef },
   draft: { predictionTurn, setPrediction, draftMessageReadyRef },
   sessionNotices: { setError },
@@ -93,9 +99,17 @@ export function useSessionEvents({
     resumePinRef.current = false;
   });
 
+  const hasNothingToPaint = useEffectEvent(() => !fresh && !client.holdsTranscript(sid));
+
   useEffect(() => {
     let disposed = false;
     let isFirstAttach = true;
+    let isAttachReading = false;
+    let isAttachShown = false;
+    // The first attach can get the answer to the click. A change that the reader made after it is newer.
+    const modelRevisionAtClick = modelPrefRevisionRef.current;
+    const archiveRevisionAtClick = archiveRevisionRef.current;
+    let painted: Awaited<ReturnType<typeof client.openSession>> | undefined;
     const attachmentReads = new AbortController();
     transcriptProofSignal.current = attachmentReads.signal;
     let coldReads: AbortController | undefined;
@@ -134,6 +148,22 @@ export function useSessionEvents({
         recovery.proveElisions((item) => covered.has(item));
       });
     };
+    /** Show the session and its stored turns, unless a local change is newer than the read. */
+    const showOpened = (
+      opened: Awaited<ReturnType<typeof client.openSession>>, signal: AbortSignal, modelRevision: number, archiveRevision: number,
+    ) => {
+      reportSessionParent(opened.session);
+      const archiveMoved = archiveRevision !== archiveRevisionRef.current;
+      setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at ?? null } : opened.session);
+      if (!archiveMoved) setRefusedDraft(null);
+      if (modelRevision === modelPrefRevisionRef.current) {
+        const pref = opened.model.model ?? null;
+        client.noteSessionModel(sid, pref);
+        setModelPref(pref);
+      }
+      setDefaultPref(client.noteSessionDefaultModel(sid, opened.model.default ?? null));
+      return loadTranscript(opened.session, signal, opened.transcript);
+    };
     const readCold = async (controller: AbortController, snapshot: SessionAttached) => {
       const { signal } = controller;
       const recovery = subscriptions.recovery(sid);
@@ -142,24 +172,18 @@ export function useSessionEvents({
       const bound = recovery?.boundQueueIds();
       const readStartedAt = ++queueRevisionRef.current;
       const pauseRevision = queuePausedRevisionRef.current;
-      const modelRevision = modelPrefRevisionRef.current;
-      const archiveRevision = archiveRevisionRef.current;
+      const modelRevision = isFirstAttach ? modelRevisionAtClick : modelPrefRevisionRef.current;
+      const archiveRevision = isFirstAttach ? archiveRevisionAtClick : archiveRevisionRef.current;
       return client.sessionOpen(sid, snapshot, signal).catch(() => null)
         .then(async (opened) => {
           if (signal.aborted || !opened) return null;
+          isAttachShown = true;
           const ids = applyQueue(client.cachedQueuedTurns(sid) ?? [], client.cachedQueuePaused(sid), readStartedAt, pauseRevision);
           recovery?.proveQueueRead(ids, covered, bound);
-          reportSessionParent(opened.session);
-          const archiveMoved = archiveRevision !== archiveRevisionRef.current;
-          setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at ?? null } : opened.session);
-          if (!archiveMoved) setRefusedDraft(null);
-          if (modelRevision === modelPrefRevisionRef.current) {
-            const pref = opened.model.model ?? null;
-            client.noteSessionModel(sid, pref);
-            setModelPref(pref);
-          }
-          setDefaultPref(client.noteSessionDefaultModel(sid, opened.model.default ?? null));
-          const history = await loadTranscript(opened.session, signal, opened.transcript);
+          // The answer to the click can stand already, with older turns and changes that came after it.
+          const history = await (opened === painted
+            ? loadTranscript(opened.session, signal, client.cachedTranscript(sid) ?? opened.transcript)
+            : showOpened(opened, signal, modelRevision, archiveRevision));
           if (!history || signal.aborted) return null;
           pinAfterColdRead();
           return { history, floor: opened.attach };
@@ -481,6 +505,28 @@ export function useSessionEvents({
     };
     // Steps change by events and by reads of stale steps.
     const unsubscribeStore = store.subscribe(() => scheduleFlush(RUNNING_TURN_BODY_THROTTLE_MS));
+    // Read a session with nothing to paint beside its attach: the live stream can be slow or dead.
+    if (hasNothingToPaint()) {
+      const { signal } = attachmentReads;
+      const fail = (cause: unknown) => {
+        if (signal.aborted) return;
+        setError((cause as Error).message);
+        setLoading(false);
+      };
+      client.openSession(sid, signal, (cause, tries) => {
+        if (tries >= QUIET_OPEN_FAILURES) fail(cause);
+      }).then(async (opened) => {
+        if (opened.session.current_turn_id && !isAttachReading) {
+          // The attach brings the live turn, and its earlier steps go under the loading sheet.
+          // Stored turns before it would show for a moment and go under the sheet again.
+          await abortableDelay(LIVE_ATTACH_WAIT_MS, signal);
+        }
+        // The read of the attach can be slow or lost, so only its answer makes this one old.
+        if (signal.aborted || isAttachShown) return;
+        painted = opened;
+        if (await showOpened(opened, signal, modelRevisionAtClick, archiveRevisionAtClick)) pinAfterColdRead();
+      }).catch(fail);
+    }
     const unsubscribeEvents = subscriptions.subscribeOpenSession(sid, (event) => {
       if (event.type === 'session.deleted') {
         draftMessageReadyRef.current = null;
@@ -505,6 +551,7 @@ export function useSessionEvents({
         coldReads = new AbortController();
         const { signal } = coldReads;
         if (snapshot.reset) {
+          isAttachReading = true;
           eventQueue.length = 0;
           flushEvents(true);
           queueDeltasRef.current.clear();

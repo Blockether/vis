@@ -260,8 +260,9 @@ export default defineConfig(async ({ command, mode }) => {
       host: '127.0.0.1',
       port: 5273,
       // The first transform of the app takes about a second, so the server does it at start.
+      // The session screen loads after the list, and the first click must not wait for it.
       // Look opens its own page, so it warms that one.
-      warmup: { clientFiles: [look ? './src/look/main.tsx' : './src/main.tsx'] },
+      warmup: { clientFiles: look ? ['./src/look/main.tsx'] : ['./src/main.tsx', './src/screens/SessionScreen.tsx'] },
     },
   };
 });

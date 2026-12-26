@@ -81,6 +81,20 @@ it('keeps the full row the creation receipt carries', async () => {
   expect(client.cachedSession('s1')).not.toHaveProperty('model_settings');
 });
 
+// A session made with a first message opened like an empty one while its live stream was silent.
+it('knows that a new session has a turn when the gateway took its first message', async () => {
+  mockGateway({
+    createSession: { id: 'first-message', root: '/p', turn_count: 0, model_settings: { model: null, default: null } },
+    submitTurn: { turn_id: 't1', status: 'running' },
+  });
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+  await client.createSession({ root: '/p' });
+  expect(client.cachedSession('first-message')?.turn_count).toBe(0);
+  await client.submitTurn('first-message', 'hello');
+  expect(client.cachedSession('first-message')?.turn_count).toBe(1);
+});
+
 it('sends the group and launch options from the session create contract', async () => {
   const fields = gatewaySchema.$defs.session_create_request.properties;
   const gateway = mockGateway({ createSession: { id: 's1', model_settings: { model: null, default: null } } });

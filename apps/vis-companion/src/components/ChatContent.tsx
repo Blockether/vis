@@ -2250,7 +2250,7 @@ function useAttachmentMedia({ client, sid, attachment, captions }: AttachmentTil
     // still applies to everything off screen.
     const release = client.retainAttachment(sid, iterationId, index);
     client
-      .attachmentUrl(sid, iterationId, index)
+      .attachmentUrl(sid, iterationId, index, isAudio || isVideo)
       .then((next) => {
         if (alive) setUrl(next);
       })
@@ -2261,7 +2261,7 @@ function useAttachmentMedia({ client, sid, attachment, captions }: AttachmentTil
       alive = false;
       release();
     };
-  }, [client, sid, iterationId, index, isPlayable, attempt, visible]);
+  }, [client, sid, iterationId, index, isAudio, isVideo, isPlayable, attempt, visible]);
 
   const wavPeaks = useRecordingPeaks(client, sid, attachment, url);
   const { hasOwnLines, captionLines } = useAttachmentCaptions(client, sid, attachment, captions, visible);

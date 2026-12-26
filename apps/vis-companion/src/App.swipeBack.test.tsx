@@ -54,6 +54,21 @@ describe('phone session navigation', () => {
     view.unmount();
   });
 
+  // WebKit throws after 100 address changes in 10 s, and the error page replaced the app.
+  it('opens a session when the browser refuses the new address', async () => {
+    window.location.hash = '';
+    const view = renderApp({ machines: fleet() });
+    const push = vi.spyOn(history, 'pushState').mockImplementation(() => { throw new DOMException('', 'SecurityError'); });
+    restore = () => {
+      push.mockRestore();
+      view.restore();
+    };
+    fireEvent.click(await screen.findByText('Alpha one'));
+    expect(await screen.findByLabelText('Message Vis')).toBeVisible();
+    expect(push).toHaveBeenCalled();
+    view.unmount();
+  });
+
   it('keeps the session open for a drag that began inside the transcript', async () => {
     window.location.hash = '';
     const view = renderApp({ machines: fleet() });

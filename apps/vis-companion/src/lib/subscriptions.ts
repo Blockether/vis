@@ -65,6 +65,10 @@ type Stream = {
   detachTimer?: ReturnType<typeof setTimeout>;
   detachMs?: number;
   sending: boolean;
+  /** How long the next control request can stay without an answer. */
+  controlWaitMs: number;
+  /** Detached sessions whose request got no answer. It can still arrive, and end a later attach. */
+  lostDetaches: Set<string>;
 };
 
 const MAX_RECENT_SESSIONS = 7;
@@ -72,6 +76,14 @@ const RECENT_IDLE_MS = 5 * 60_000;
 const RESYNC_MIN_INTERVAL_MS = 1_000;
 const RECONNECT_GRACE_MS = 4_000;
 const REPLACE_ATTACH_WAIT_MS = 4_000;
+/**
+ * How long a control request can stay silent before a second one goes out. No other attach
+ * goes out meanwhile, and its connection can be dead while the stream lives. The gateway
+ * answers in a few milliseconds. When the second one is silent too, the gateway or the link
+ * is slow: the next request then waits `REQUEST_TIMEOUT_MS`. An answer sets the wait to twice
+ * its own time, so a slow link pays for one extra attach and not for one at each click.
+ */
+const CONTROL_WAIT_MS = 5_000;
 const SUPERVISOR_INTERVAL_MS = 10_000;
 const TASK_EVENTS = new Set(['task.started', 'task.updated', 'task.ended']);
 
@@ -381,6 +393,8 @@ export class SessionSubscriptionHub {
   private retryMs = ATTACH_RETRY_MS;
   private readonly needsSnapshot = new Set<string>();
   private accessBlocked = false;
+  /** The wait that the last answer set. A new stream starts with it: a wake does not make the link fast. */
+  private answeredWaitMs = CONTROL_WAIT_MS;
   private readonly stopWake: () => void;
   private readonly stopAway: () => void;
   private readonly supervisor: ReturnType<typeof setInterval>;
@@ -417,8 +431,14 @@ export class SessionSubscriptionHub {
 
   /** A screen that mounts needs a snapshot even if this session was kept open. */
   subscribeOpenSession(sid: string, listener: SessionListener): () => void {
+    // A window that stays in front gets no wake, so its click is the next try.
+    if (this.accessBlocked && !this.suspended) this.resync('subscribe');
     const entry = this.sessions.get(sid);
-    if (entry) this.requestAttach(entry);
+    if (entry) {
+      this.requestAttach(entry);
+      // Its reader waits now. Do not keep the wait of an earlier failure.
+      entry.retryAt = undefined;
+    }
     const off = this.subscribeSession(sid, listener);
     return () => {
       this.sessions.get(sid)?.recovery.stop();
@@ -699,14 +719,20 @@ export class SessionSubscriptionHub {
     this.scheduleControl();
   }
 
-  private unknown(sid: string, entry: Session, state: PendingGeneration, noSnapshot: boolean, sentBeforeTimeout?: number): void {
+  private unknown(
+    sid: string, entry: Session, state: PendingGeneration, noSnapshot: boolean, silence?: { sentAt: number; isQuickTry: boolean },
+  ): void {
     if (entry.state !== state) return;
     this.clearControlTimers(state);
     entry.unproven = entry.solo = true;
-    entry.snapshotWaitMs = Math.min(SNAPSHOT_WAIT_MAX_MS, 2 * (entry.snapshotWaitMs ?? REQUEST_TIMEOUT_MS));
+    // A quick try says nothing about how long a snapshot takes.
+    if (!silence?.isQuickTry) {
+      entry.snapshotWaitMs = Math.min(SNAPSHOT_WAIT_MAX_MS, 2 * (entry.snapshotWaitMs ?? REQUEST_TIMEOUT_MS));
+    }
     entry.snapshotMisses = noSnapshot ? (entry.snapshotMisses ?? 0) + 1 : 0;
     this.noteSessionConnection(sid);
-    this.backoff(entry, sentBeforeTimeout === undefined ? 0 : sentBeforeTimeout + entry.snapshotWaitMs);
+    // A slow gateway can still send the snapshot after the limit. A new attach would drop it.
+    this.backoff(entry, silence && !silence.isQuickTry ? silence.sentAt + entry.snapshotWaitMs! : 0);
     if (entry.snapshotMisses >= SNAPSHOT_MISS_LIMIT) {
       entry.retryAt = undefined;
       this.reconnectControl([sid]);
@@ -736,8 +762,8 @@ export class SessionSubscriptionHub {
   }
 
   resync(reason: GatewayStreamReason = 'resync'): void {
-    if (this.disposed || (this.accessBlocked && reason === 'wake')) return;
-    if (!this.accessBlocked && Date.now() - this.lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
+    if (this.disposed || Date.now() - this.lastResyncAt < RESYNC_MIN_INTERVAL_MS) return;
+    // A proxy or an update can refuse once, so each wake asks again.
     this.accessBlocked = false;
     this.lastResyncAt = Date.now();
     this.suspended = false;
@@ -777,6 +803,8 @@ export class SessionSubscriptionHub {
       this.detach(entry, resumePoint(entry, true));
       entry.unproven = entry.crossedBoundary = false;
       entry.snapshotMisses = 0;
+      // The wait was for the lost stream.
+      entry.retryAt = undefined;
       this.noteSessionConnection(sid);
     }
   }
@@ -805,7 +833,7 @@ export class SessionSubscriptionHub {
         takeRetryDelay: () => this.takeRetryDelay(),
         onReady: (ready, signal) => {
           if (this.transportGeneration !== generation) return;
-          this.stream = { ready, signal, lastId: 0, members: new Set(), sending: false };
+          this.stream = { ready, signal, lastId: 0, members: new Set(), sending: false, controlWaitMs: this.answeredWaitMs, lostDetaches: new Set() };
           this.setConnected(true);
           this.scheduleControl();
           for (const listener of this.fleetListeners) listener({ type: 'stream.ready' });
@@ -877,6 +905,11 @@ export class SessionSubscriptionHub {
   private async control(stream: Stream): Promise<void> {
     const plan = this.planControl(stream);
     if (!plan.detach.length && !plan.attach.length) return;
+    if (plan.attach.some(([sid]) => stream.lostDetaches.has(sid))) {
+      // The late detach is for the old stream only.
+      this.replaceStream('http_error');
+      return;
+    }
     const body: AttachControl = { attach: [], detach: [] };
     const added = new Set<string>();
     const sent = new Map<string, PendingGeneration>();
@@ -884,6 +917,8 @@ export class SessionSubscriptionHub {
     const abort = () => controller.abort();
     stream.signal.addEventListener('abort', abort, { once: true });
     let sentAt = 0;
+    let waitMs = 0;
+    let isSilent = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let failWait!: (error: Error) => void;
     const timeout = new Promise<never>((_, reject) => { failWait = reject; });
@@ -896,10 +931,12 @@ export class SessionSubscriptionHub {
         if (!attach.length && !detach.length) return null;
         body.detach = detach;
         sentAt = Date.now();
+        waitMs = stream.controlWaitMs;
         deadline = setTimeout(() => {
+          isSilent = true;
           failWait(new Error('Attach control timed out'));
           abort();
-        }, REQUEST_TIMEOUT_MS);
+        }, waitMs);
         for (const [sid, entry] of attach) {
           const before = entry.state;
           const proof = entry.recovery.tookAttach(sentAt, before.kind === 'attaching');
@@ -919,6 +956,10 @@ export class SessionSubscriptionHub {
         return body;
       }, controller.signal)]);
       if (this.stream !== stream) return;
+      if (sentAt) {
+        this.answeredWaitMs = Math.min(REQUEST_TIMEOUT_MS, Math.max(CONTROL_WAIT_MS, 2 * (Date.now() - sentAt)));
+        stream.controlWaitMs = this.answeredWaitMs;
+      }
       for (const sid of body.detach) stream.members.delete(sid);
       if (body.detach.length) stream.detachMs = undefined;
       for (const sid of result?.missing ?? []) {
@@ -941,12 +982,17 @@ export class SessionSubscriptionHub {
         return;
       }
       const refused = status === 400 || status === 409 || status === 413;
-      const timedOut = status === 0 && Date.now() >= sentAt + REQUEST_TIMEOUT_MS;
+      const silence = isSilent ? { sentAt, isQuickTry: waitMs < REQUEST_TIMEOUT_MS } : undefined;
+      if (silence) {
+        stream.controlWaitMs = REQUEST_TIMEOUT_MS;
+        // With an attach in it, a late request has an old ID and the gateway refuses it.
+        if (!body.attach.length) for (const sid of body.detach) stream.lostDetaches.add(sid);
+      }
       if (refused) for (const sid of added) stream.members.delete(sid);
       for (const [sid, state] of sent) {
         const entry = this.sessions.get(sid);
         if (!entry || entry.state !== state) continue;
-        if (!refused) { this.unknown(sid, entry, state, false, timedOut ? sentAt : undefined); continue; }
+        if (!refused) { this.unknown(sid, entry, state, false, silence); continue; }
         this.clearControlTimers(state);
         entry.state = { kind: 'detached', resume: state.resume, prior: state.prior, proof: state.proof };
         entry.snapshotMisses = 0;

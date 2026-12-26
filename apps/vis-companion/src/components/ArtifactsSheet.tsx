@@ -132,11 +132,10 @@ function useArtifactSource(
     if (!enabled || !iterationId || !sid) return;
     let alive = true;
     const release = client.retainAttachment(sid, iterationId, index);
-    Promise.all([
-      client.attachmentUrl(sid, iterationId, index),
-      client.attachmentBlob(sid, iterationId, index),
-    ])
-      .then(([url, blob]) => {
+    // Only this hold keeps the download alive, so the bytes are read when it is over.
+    client.attachmentUrl(sid, iterationId, index)
+      .then(async (url) => {
+        const blob = await client.attachmentBlob(sid, iterationId, index);
         if (alive) setResult({ request, source: { url, blob, iterationId, index } });
       })
       .catch(() => {

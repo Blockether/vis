@@ -304,7 +304,7 @@ describe('attachment visibility', () => {
     expect(attachmentUrl).not.toHaveBeenCalled();
     act(() => notify([{ target, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
     await waitFor(() => expect(screen.getByAltText('earlier.png')).toHaveAttribute('src', 'blob:visible'));
-    expect(attachmentUrl).toHaveBeenCalledExactlyOnceWith('s1', 'i1', 0);
+    expect(attachmentUrl).toHaveBeenCalledExactlyOnceWith('s1', 'i1', 0, false);
     const picture = screen.getByAltText('earlier.png');
     Object.defineProperties(picture, { naturalWidth: { value: 400 }, naturalHeight: { value: 860 } });
     fireEvent.load(picture);
@@ -313,6 +313,18 @@ describe('attachment visibility', () => {
     view.unmount();
     expect(release).toHaveBeenCalledOnce();
     expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('loads a recording and a clip as long files, so they leave a place to pictures', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const attachmentUrl = vi.fn(() => new Promise<string>(() => {}));
+    const client = { attachmentUrl, retainAttachment: () => () => {} } as unknown as GatewayClient;
+    render(<AttachmentRail client={client} sid="s1" attachments={[
+      iterationAttachment({ iteration_id: 'i1', index: 0, filename: 'talk.mp3', media_type: 'audio/mpeg' }),
+      iterationAttachment({ iteration_id: 'i1', index: 1, filename: 'clip.mp4', media_type: 'video/mp4' }),
+      iterationAttachment({ iteration_id: 'i1', index: 2, filename: 'plot.png', media_type: 'image/png' }),
+    ]} />);
+    expect(attachmentUrl.mock.calls).toEqual([['s1', 'i1', 0, true], ['s1', 'i1', 1, true], ['s1', 'i1', 2, false]]);
   });
 
   // User report: a step with many pictures was a tall grid with a "Load more" row.

@@ -239,6 +239,25 @@ describe('preparing NEW sessions before opening', () => {
     }
   });
 
+  // The new session looked like one with turns that load, because its row was the one to go.
+  it('keeps the row of a new session beside a full viewport', async () => {
+    const receipt = { ...row, id: 'made', root: '/p', turn_count: 0, model_settings: { model: null, default: null } };
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) =>
+      gatewayCall(input, init).route === 'createSession' ? Response.json(receipt) : page()));
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    const rows = Array.from({ length: 12 }, (_, index) => ({ ...row, id: `unread-${index}` }));
+    const release = rows.map((row) => client.retainTranscript(row));
+    try {
+      await vi.waitFor(() => expect(rows.filter((row) => client.cachedTranscript(row.id))).toHaveLength(12));
+      for (const { id } of rows) await client.session(id).catch(() => {});
+      await client.createSession({});
+      expect(client.cachedSession('made')?.turn_count).toBe(0);
+    } finally {
+      release.forEach((stop) => stop());
+    }
+  });
+
   it('retries a failed visible answer on the next project poll beyond the first ten rows', async () => {
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient(conn);

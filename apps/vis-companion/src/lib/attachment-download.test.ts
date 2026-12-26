@@ -212,6 +212,32 @@ describe('the memory tier', () => {
   });
 });
 
+// Each fast visit to a session kept its files in memory for the life of the app.
+it('gives back bytes that the device reads for a tile that is gone', async () => {
+  await new GatewayClient(CONN).attachmentUrl('s1', 'i1', 0);
+  const store = installFakeCacheStorage();
+  const bytes = new Response(new Uint8Array(1024), { headers: { 'Content-Type': 'image/png' } });
+  let read!: (hit: Response) => void;
+  store.match = (request) => String(request).endsWith('/0')
+    ? new Promise((resolve) => { read = resolve; }) : Promise.resolve(undefined);
+  globalThis.fetch = () => new Promise(() => {});
+  const client = new GatewayClient(CONN);
+  const show = (index: number) => {
+    const leave = client.retainAttachment('s1', 'i1', index);
+    client.attachmentUrl('s1', 'i1', index).catch(() => {});
+    return leave;
+  };
+  const leave = show(0);
+  await vi.waitFor(() => expect(read).toBeDefined());
+  leave();
+  const others = [1, 2, 3].map(show);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  read(bytes);
+  await vi.waitFor(() => expect(urls.made).toHaveLength(2));
+  await vi.waitFor(() => expect(urls.revoked).toEqual([urls.made[1]]));
+  for (const end of others) end();
+});
+
 describe('the time limit of one artifact download', () => {
   // The limit was 30 s for the whole download: a 30 MB video needed 1 MB/s.
   it('gives a large artifact the time that its bytes need', async () => {

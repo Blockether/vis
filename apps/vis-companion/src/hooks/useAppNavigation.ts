@@ -269,12 +269,15 @@ function useHashRoute(
     // session instead of returning to the list. Everything else — tab switches,
     // the gateway id backfilled into an already-open session — still rewrites
     // the current entry, so back never walks through cosmetic URL repairs.
-    if (openTarget && parseRoute(current).name !== 'session') {
-      history.pushState(null, '', desired);
-      pushedSessionRef.current = true;
+    const isOpening = !!openTarget && parseRoute(current).name !== 'session';
+    try {
+      if (isOpening) history.pushState(null, '', desired);
+      else history.replaceState(null, '', desired);
+    } catch {
+      // WebKit throws after 100 changes in 10 s. The session opens without its address.
       return;
     }
-    history.replaceState(null, '', desired);
+    if (isOpening) pushedSessionRef.current = true;
   }, [openTarget, ready, routeApplied, conns]);
 
   // Leaving a session is a history STEP, not a state reset: entering pushed an

@@ -231,6 +231,12 @@ export function renderSessionScreen({
     opened.set(event, read);
     return read;
   };
+  known.holdsTranscript ??= (sid: string) => {
+    const turns = call('cachedTranscript', sid) as HeldTurn[] | null | undefined;
+    return !!turns && (turns.length > 0 || !(call('cachedSession', sid) as Session | null)?.turn_count);
+  };
+  // The attach answers at once here, so nothing waits for the read beside it.
+  known.openSession ??= () => new Promise(() => {});
   known.noteSessionDefaultModel ??= (_sid: string, model: unknown) => model;
   // Anything else the screen or one of its children reaches for answers the way
   // an empty gateway does: a cache knows nothing, a request resolves to nothing.

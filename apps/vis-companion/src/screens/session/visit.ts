@@ -11,7 +11,7 @@ import { INITIAL_VISIBLE_TURNS } from './reading';
 import { seedRunningTurn } from './turn-data';
 
 export function useSessionVisit({
-  route: { client, sid, fresh },
+  route: { client, sid, isMade, fresh },
   conversation: { setSession, setTurns, turns, setTurnsFresh, draftMessageId },
   draft: {
     composerRef, setAttachmentsSnapshot, attachmentsRef, imageCounterRef, suggestion, setPrediction,
@@ -103,7 +103,7 @@ export function useSessionVisit({
     setAttachmentsSnapshot([...draft.attachments]);
     setPastes(new Map(draft.pastes.map((paste) => [paste.id, paste])));
     setEditingPaste(null);
-    setLoading(!fresh && cached === null);
+    setLoading(!fresh && !client.holdsTranscript(sid));
     setReadingPlace(savedPlace);
     setOpeningAtEnd(!fresh && !savedPlace);
     setVisibleTurnCount(INITIAL_VISIBLE_TURNS);
@@ -177,9 +177,9 @@ export function useSessionVisit({
   // Android and iOS apps never focus: a mouse or a trackpad can make them report a
   // fine pointer.
   useEffect(() => {
-    if (!fresh || shellHost() === 'native' || window.matchMedia?.('(pointer: coarse)').matches) return;
+    if (!isMade || shellHost() === 'native' || window.matchMedia?.('(pointer: coarse)').matches) return;
     composerRef.current?.focus({ preventScroll: true });
-  }, [sid, fresh, composerRef]);
+  }, [sid, isMade, composerRef]);
 
   return { changingVisit };
 }

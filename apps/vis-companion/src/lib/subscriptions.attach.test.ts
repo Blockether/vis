@@ -392,16 +392,16 @@ it('checks receipt proof again before sending a control', async () => {
   const accepted = h.recovery('a')!.beginSubmit();
   accepted('turn-a');
   let finish: () => void = () => {};
-  t.control.mockImplementationOnce((_id, body) => new Promise((resolve) => {
+  t.control.mockImplementation((_id, body) => new Promise((resolve) => {
     finish = () => resolve({ attached: body.attach, detached: [], missing: [] });
   }));
   h.subscribeSession('b', vi.fn());
   await vi.advanceTimersByTimeAsync(16_000);
-  expect(t.control).toHaveBeenCalledTimes(2);
+  expect(t.control).toHaveBeenCalledTimes(3);
   stream.emit({ type: 'turn.started', session_id: 'a', turn_id: 'turn-a', seq: 2 });
   finish();
   await vi.advanceTimersByTimeAsync(0);
-  expect(t.control).toHaveBeenCalledTimes(2);
+  expect(t.control).toHaveBeenCalledTimes(3);
 });
 
 
@@ -703,19 +703,144 @@ it('starts the snapshot deadline streak again after an HTTP failure', async () =
   expect(connected).toHaveBeenLastCalledWith(true);
 });
 
-it('keeps an access stop on wake until an explicit resync', async () => {
+it('tries a refused access again only on a wake or a click', async () => {
   vi.useFakeTimers();
   const t = attachTransport({}, { autoAttach: true });
   t.control.mockRejectedValueOnce(new GatewayError(403, 'Access denied'));
   const h = hub = new SessionSubscriptionHub(t.client);
   h.subscribeSession('a', vi.fn());
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(t.control).toHaveBeenCalledOnce();
+  // A proxy can refuse once. Without this, no session loaded until the page was loaded again.
+  t.control.mockRejectedValueOnce(new GatewayError(403, 'Access denied'));
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(t.control).toHaveBeenCalledTimes(2);
+  // A window that stays in front gets no wake.
+  h.subscribeOpenSession('b', vi.fn());
   await vi.advanceTimersByTimeAsync(0);
+  expect(t.control.mock.lastCall?.[1].attach.map(({ session_id }) => session_id)).toEqual(['b', 'a']);
+});
+
+// Regression, user report (paraphrased: a clicked session sometimes does not load): one attach
+// request without an answer kept its session silent for 60 s and every other one for 30 s.
+it('sends an attach again soon when the first request gets no answer', async () => {
+  vi.useFakeTimers();
+  const t = attachTransport({}, { autoAttach: true });
+  const answer = t.control.getMockImplementation()!;
+  const times: number[] = [];
+  const start = Date.now();
+  t.control.mockImplementation((id, body, signal) => {
+    times.push(Date.now() - start);
+    return times.length === 1 ? new Promise((_, reject) => {
+      signal?.addEventListener('abort', () => reject(new GatewayError(0, 'aborted')));
+    }) : answer(id, body, signal);
+  });
+  const h = hub = new SessionSubscriptionHub(t.client);
+  const [first, other] = [vi.fn(), vi.fn()];
+  h.subscribeOpenSession('first', first);
+  await vi.advanceTimersByTimeAsync(1_000);
+  h.subscribeOpenSession('other', other);
+  await vi.advanceTimersByTimeAsync(4_400);
+  expect(times).toEqual([0, 5_000, 5_400]);
+  expect(first).toHaveBeenCalledWith(expect.objectContaining({ type: 'session.attached' }));
+  expect(other).toHaveBeenCalledWith(expect.objectContaining({ type: 'session.attached' }));
+  expect(t.streams).toHaveLength(1);
+});
+
+/** A request on a dead connection. */
+const silent = (_id: string, _body: unknown, signal?: AbortSignal) => new Promise<never>((_, reject) => {
+  signal?.addEventListener('abort', () => reject(new GatewayError(0, 'aborted')));
+});
+
+it('waits for a late snapshot only after the second silent request', async () => {
+  vi.useFakeTimers();
+  const t = attachTransport({}, { autoAttach: true });
+  t.control.mockImplementationOnce(silent).mockImplementationOnce(silent);
+  const h = hub = new SessionSubscriptionHub(t.client);
+  h.subscribeOpenSession('a', vi.fn());
+  // The second request goes out at 5.4 s and gets the old limit of 60 s for its snapshot.
+  await vi.advanceTimersByTimeAsync(65_399);
+  expect(t.control).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.control).toHaveBeenCalledTimes(3);
+});
+
+it('sends an attach twice only once on a slow link', async () => {
+  vi.useFakeTimers();
+  const t = attachTransport({}, { autoAttach: true });
+  const answer = t.control.getMockImplementation()!;
+  t.control.mockImplementation(async (...call) => {
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    return answer(...call);
+  });
+  const h = hub = new SessionSubscriptionHub(t.client);
+  h.subscribeOpenSession('a', vi.fn());
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(t.control).toHaveBeenCalledTimes(2);
+  const seen = vi.fn();
+  h.subscribeOpenSession('b', seen);
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(seen).toHaveBeenCalledWith(expect.objectContaining({ type: 'session.attached' }));
+  expect(t.control).toHaveBeenCalledTimes(3);
+  // A wake takes a new stream on the same link.
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(t.streams).toHaveLength(2);
+  expect(t.control).toHaveBeenCalledTimes(4);
+});
+
+// A detach has no attach ID, so the gateway takes it also after the next attach of its session.
+it.each([2_000, 6_000])('takes a new stream for a session whose detach got no answer (opened after %i ms)', async (after) => {
+  vi.useFakeTimers();
+  const t = attachTransport({}, { autoAttach: true });
+  const h = hub = new SessionSubscriptionHub(t.client);
+  const answer = t.control.getMockImplementation()!;
+  let isLost = false;
+  t.control.mockImplementation((id, body, signal) => {
+    if (isLost || body.attach.length) return answer(id, body, signal);
+    isLost = true;
+    return silent(id, body, signal);
+  });
+  for (const sid of ['first', '2', '3', '4', '5', '6', '7', '8']) {
+    const leave = h.subscribeOpenSession(sid, vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    leave();
+  }
+  await vi.advanceTimersByTimeAsync(after);
+  expect(t.control.mock.lastCall?.[1]).toMatchObject({ attach: [], detach: ['first'] });
+  h.subscribeOpenSession('first', vi.fn());
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(t.streams).toHaveLength(2);
+  expect(t.control.mock.calls.filter(([, body]) => body.attach.some(({ session_id }) => session_id === 'first'))
+    .map(([id]) => id)).toEqual(['stream-1', 'stream-2']);
+});
+
+it('attaches at once on a new stream after requests without an answer', async () => {
+  vi.useFakeTimers();
+  const t = attachTransport({}, { autoAttach: true });
+  t.control.mockImplementationOnce(silent).mockImplementationOnce(silent);
+  const h = hub = new SessionSubscriptionHub(t.client);
+  h.subscribeOpenSession('a', vi.fn());
+  await vi.advanceTimersByTimeAsync(36_000);
+  expect(t.control).toHaveBeenCalledTimes(2);
   window.dispatchEvent(new Event('online'));
   await vi.advanceTimersByTimeAsync(1000);
-  expect(t.control).toHaveBeenCalledOnce();
-  h.resync();
+  expect(t.control).toHaveBeenCalledTimes(3);
+});
+
+it('attaches a session at once when its reader opens it again', async () => {
+  vi.useFakeTimers();
+  const t = attachTransport({}, { autoAttach: true });
+  const fail = new GatewayError(500, 'Watch installation failed');
+  for (let n = 0; n < 5; n += 1) t.control.mockRejectedValueOnce(fail);
+  const h = hub = new SessionSubscriptionHub(t.client);
+  const leave = h.subscribeOpenSession('a', vi.fn());
+  while (t.control.mock.calls.length < 5) await vi.advanceTimersByTimeAsync(100);
+  leave();
+  h.subscribeOpenSession('a', vi.fn());
   await vi.advanceTimersByTimeAsync(0);
-  expect(t.control).toHaveBeenCalledTimes(2);
+  expect(t.control).toHaveBeenCalledTimes(6);
 });
 
 it.each(['queued row', 'queue cancellation', 'accepted send'] as const)(
@@ -779,7 +904,7 @@ it.each([25_500, 35_500])('takes the first snapshot after %i ms of gateway servi
   h.subscribeConnection(connected, 'a');
   await vi.advanceTimersByTimeAsync(120_000);
   expect(connected).toHaveBeenLastCalledWith(true);
-  expect(t.control).toHaveBeenCalledOnce();
+  expect(t.control.mock.calls.length).toBeLessThanOrEqual(3);
   expect(t.streams).toHaveLength(1);
 });
 

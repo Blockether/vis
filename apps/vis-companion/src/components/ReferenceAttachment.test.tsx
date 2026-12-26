@@ -99,7 +99,7 @@ it('streams a recording and shows a card for a document, and never downloads eit
 
   // Only the attachment that the database keeps is downloaded, as before.
   await waitFor(() => expect(attachmentUrl).toHaveBeenCalledTimes(1));
-  expect(attachmentUrl).toHaveBeenCalledWith('s1', picture.iteration_id, picture.index);
+  expect(attachmentUrl).toHaveBeenCalledWith('s1', picture.iteration_id, picture.index, false);
   expect(attachmentBlob).not.toHaveBeenCalled();
 });
 

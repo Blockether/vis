@@ -78,7 +78,7 @@ export function useConversation({
   const archiveRevisionRef = useRef(0);
 
   return {
-    activityHistorySource, openingTranscript, session, setSession, setTurns, setFiledViews, applyFiled, turns,
+    activityHistorySource, session, setSession, setTurns, setFiledViews, applyFiled, turns,
     turnsFresh, setTurnsFresh, draftMessageId, previewSession, setRefusedDraft, isArchived, isUnarchiving,
     setUnarchiving, unarchiveError, setUnarchiveError, archiveRevisionRef,
   };
@@ -109,11 +109,11 @@ export function useSessionNotices({
 
 export function useTurnState({
   route: { client, subscriptions, sid, fresh },
-  conversation: { openingTranscript, session, turns },
+  conversation: { session, turns },
 }: Pick<SessionParts, 'route' | 'conversation'>) {
   // A cached transcript is already the honest first frame. Reserve the veil for
   // a genuinely cold open while its first transcript page crosses the network.
-  const [loading, setLoading] = useState(() => !fresh && openingTranscript === null);
+  const [loading, setLoading] = useState(() => !fresh && !client.holdsTranscript(sid));
   // Open on the hub's real state: a first frame that says "Reconnecting" over a live
   // socket flashes in the header on every switch.
   const [detailLabels, setDetailLabels] = useState<{ sid: string; agentName?: string; goal?: Session['goal'] } | null>(null);

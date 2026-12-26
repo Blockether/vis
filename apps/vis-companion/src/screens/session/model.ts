@@ -58,7 +58,8 @@ export interface SessionScreenProps {
 }
 
 export interface SessionParts {
-  route: SessionScreenProps & { fresh: boolean };
+  /** `isMade`: the reader just made or forked it. `fresh`: it also has no turns yet. */
+  route: SessionScreenProps & { isMade: boolean; fresh: boolean };
   conversation: ReturnType<typeof useConversation>;
   draft: ReturnType<typeof useDraft>;
   sessionNotices: ReturnType<typeof useSessionNotices>;

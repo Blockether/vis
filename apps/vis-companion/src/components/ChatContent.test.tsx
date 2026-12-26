@@ -1376,7 +1376,7 @@ describe('the attachment rail', () => {
       client={{ ...client, attachmentUrl } as unknown as GatewayClient}
       steps={storySteps([{ id: 'step-19', attachments: images }])} />);
     await waitFor(() => expect(view.container.querySelectorAll('img')).toHaveLength(2));
-    expect(attachmentUrl.mock.calls).toEqual([['s1', 'step-19', 0], ['s1', 'step-19', 1]]);
+    expect(attachmentUrl.mock.calls).toEqual([['s1', 'step-19', 0, false], ['s1', 'step-19', 1, false]]);
   });
 
   it.each([

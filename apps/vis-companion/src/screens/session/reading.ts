@@ -56,8 +56,8 @@ export function ballastRoomFor(transcript: HTMLElement, mounted: number, earlier
 // is frozen at that moment runs no animation frame, and a request suspended
 // with the app can settle never. The pending flag is consumed either way, so
 // nothing re-arms the reveal and the session looks permanently stuck. Reveal
-// unconditionally after this: a transcript that is still loading paints when it
-// lands, and an unreachable gateway shows its error instead of a spinner.
+// after this: a transcript that is still loading paints when it lands. Without
+// turns the pane keeps the sheet until it knows them or has an error to show.
 export const LOADING_VEIL_MAX_MS = 12_000;
 
 export function useTranscriptWindow() {
