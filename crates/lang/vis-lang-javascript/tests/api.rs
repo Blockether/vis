@@ -7,7 +7,7 @@ fn declaration_names_the_js_tools_without_implementations() {
     assert_eq!(value["alias"], "js");
     assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
     assert!(value.get("implementations").is_none());
-    assert_eq!(value["prompt"], vis_lang::PROMPT);
+    assert_eq!(value["prompt"], vis_lang::GUIDE);
     let methods = value["groups"][0]["methods"].as_array().unwrap();
     let tests = methods.iter().find(|row| row["id"] == "run_tests").unwrap();
     let names: Vec<_> = tests["parameters"]

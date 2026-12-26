@@ -15,10 +15,11 @@ class SessionGuideTest(unittest.TestCase):
 
     def test_language_tools_come_before_the_shell(self):
         core = self.prompts["core"]
-        self.assertIn("Language tools come before shell commands", core)
-        for alias in ("rs", "js", "py", "clj"):
-            self.assertIn(f"{alias}.run_tests", core)
-        self.assertNotIn("builds", self.prompts["capabilities"])
+        languages = core.index("- {{languages}}: check, run_tests and format")
+        self.assertLess(core.index("- Files: show("), languages)
+        self.assertLess(languages, core.index("- {{shell}}: git"))
+        self.assertIn('print(await apropos("regex"))', core)
+        self.assertIn('print(await doc("name"))', core)
 
     def test_the_guide_names_only_verbs_that_exist(self):
         text = " ".join(self.prompts.values())

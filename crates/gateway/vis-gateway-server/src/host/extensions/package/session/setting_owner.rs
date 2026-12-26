@@ -245,7 +245,7 @@ async fn skill_specs(
         global: target.sources.global && !user.as_os_str().is_empty(),
         project: target.sources.project,
         packages,
-        disabled: Default::default(),
+        ..Default::default()
     };
     let user = user.to_owned();
     crate::host::spawn_blocking(move || {

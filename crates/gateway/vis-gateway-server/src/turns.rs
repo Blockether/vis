@@ -747,9 +747,9 @@ impl NativeTurns {
             if !logs.is_empty() {
                 this.open_council_context(&sid, &turn, execution.route.as_ref(), child.is_none()).await;
             }
-            if !logs.is_empty() && prompt.is_none() {
+            if !logs.is_empty() && prompt.is_none() && child.is_some() {
                 let pos = base.messages.iter().take_while(|m| m.role == Role::System).count();
-                base.messages.insert(pos, text_message(Role::System, agents::role_guide(child.is_some())).with_kind(MessageKind::SystemInstruction));
+                base.messages.insert(pos, text_message(Role::System, agents::CHILD_GUIDE).with_kind(MessageKind::SystemInstruction));
             }
             let task_entry = turn.council_entry_id;
             let voice = turn.input.live_voice();

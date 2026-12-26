@@ -155,7 +155,7 @@ pub fn declaration() -> Value {
         serde_json::from_str(vis_lang::language_text!("declaration.json"))
             .expect("declaration.json is valid JSON");
     fields.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-    fields.insert("prompt".into(), vis_lang::PROMPT.into());
+    fields.insert("prompt".into(), vis_lang::GUIDE.into());
     fields.into()
 }
 
@@ -171,7 +171,7 @@ pub fn extension() -> Extension {
         "repl_stop",
     ]
     .into_iter()
-    .fold(Extension::new().prompt(vis_lang::PROMPT), |worker, id| {
+    .fold(Extension::new().prompt(vis_lang::GUIDE), |worker, id| {
         worker.tool(Method(id))
     })
 }

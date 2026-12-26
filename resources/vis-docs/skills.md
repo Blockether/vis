@@ -1,7 +1,8 @@
 # Skills
 
 A skill is a folder with a `SKILL.md` file for a task like a review or release.
-Vis puts its name and description in the prompt and reads the full skill when needed.
+Vis finds it by its name and description with `apropos` and reads the full skill with `doc` when needed.
+The prompt does not list the skills, so write a description with the words of the task.
 Claude Code, pi, OpenCode, and [standard agent skills](https://agentskills.io) work as they are.
 
 Use [`AGENTS.md`](project-instructions.md#project-rules-agents-md) for rules Vis needs every

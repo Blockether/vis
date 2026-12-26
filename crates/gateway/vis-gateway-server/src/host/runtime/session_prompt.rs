@@ -47,35 +47,60 @@ fn live_catalog_keeps_domain_tools_and_hides_internal_service_ids() {
 
 #[cfg(test)]
 #[test]
-fn first_system_message_teaches_bound_verbs_before_worker_start() {
+fn the_first_message_names_the_tools_of_the_session_and_leaves_the_rest_to_doc() {
     use vis_engine::prompt::{Audience, PromptInput, assemble};
     let desc = serde_json::from_value(serde_json::json!({
         "descriptor_version":1,"id":"fixture","display_name":"Fixture","language":"Fixture",
         "roles":["session"],"version":"1.0.0","session":{
             "tool":{"name":"run","source_parameter":"code","description":"Run code."},
             "state":{"ephemeral":"test"},
-            "prompts":{"core":"Use the runtime.","capabilities":"Sandbox."}
+            "prompts":{
+                "core":"Use the runtime.{{#languages}} {{languages}}: check.{{/languages}}{{#shell_on}} {{shell}}.{{/shell_on}}",
+                "capabilities":"Sandbox."
+            }
         }
     }))
     .unwrap();
-    let (_, _, _, runtime) = super::package_tool(&desc, false, None).unwrap();
+    let first = |shell, languages, audience| {
+        let (_, _, _, runtime) = super::package_tool(&desc, shell, None, languages).unwrap();
+        let mut sections = assemble(&PromptInput::default(), &runtime, audience);
+        sections.remove(0).content
+    };
+    let shell = crate::host::extensions::SHELL_VERB;
     for audience in [Audience::Leader, Audience::Subagent] {
-        let sections = assemble(&PromptInput::default(), &runtime, audience);
-        let body = &sections.first().unwrap().content;
-        assert!(body.contains("Use the runtime."));
-        for binding in super::bindings::with_session_services(Vec::new(), false) {
-            let verb = binding.tool.strip_prefix("session.").unwrap();
-            let prefix = format!("- `{verb}`: ");
-            assert_eq!(body.matches(&prefix).count(), 1, "{verb}: {body}");
-        }
-        assert!(body.contains("Prefer the project language tools over the shell"));
-        assert!(body.contains("One `check` call covers types and lint together"));
-        // A project rule that names a command must not send the model to the shell.
-        assert!(!body.contains("project rules ask for it"));
-        assert!(body.contains("`show`: Read numbered lines"));
-        assert!(body.contains("`edit`: Edit an existing file"));
-        assert!(body.contains("Do not reuse tool names"));
-        assert!(body.contains("1-based") && body.contains("exactly once"));
-        assert!(!body.contains("`session.") && !body.contains("__vis_"));
+        let body = first(true, "js, rs", audience);
+        let start = format!("You are Vis.\n\nUse the runtime. js, rs: check. {shell}.\n\n");
+        assert!(body.contains(&start), "{body}");
+        assert!(body.contains("Before the first call say in one sentence"));
+        let bare = first(false, "", audience);
+        assert!(bare.contains("Use the runtime.\n\n"), "{bare}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_built_in_runtime_has_a_short_first_message() {
+    use vis_engine::prompt::{Audience, PromptInput, assemble};
+    let desc = &super::interpreter::LANGUAGE;
+    let first = |shell| {
+        let (_, _, _, runtime) = super::package_tool(desc, shell, Some("/repo"), "js, rs").unwrap();
+        let mut sections = assemble(&PromptInput::default(), &runtime, Audience::Leader);
+        sections.remove(0).content
+    };
+    let body = first(true);
+    for text in [
+        "show(",
+        "grep(",
+        "- js, rs: check",
+        "fold_session(",
+        "apropos(",
+        "doc(",
+    ] {
+        assert!(body.contains(text), "{text}: {body}");
+    }
+    // Each session pays for this text in each step. Put help on a tool in its `doc` page.
+    assert!(body.len() < 2_200, "{}", body.len());
+    assert!(!body.contains("{{"), "{body}");
+    let shell = crate::host::extensions::SHELL_VERB;
+    assert!(body.contains(&format!("- {shell}: git")) && !first(false).contains(shell));
 }

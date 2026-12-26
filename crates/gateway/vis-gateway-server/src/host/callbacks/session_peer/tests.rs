@@ -836,7 +836,10 @@ async fn real_input_credits_park_and_closes_on_interrupt() {
         let answer = finish(&mut rx).await.1.unwrap();
         assert_eq!(answer["reason"], "timeout");
 
-        send(&bridge, &tx, 3, "session.ask_form", json!({"request":{"title":"A second question", "nodes":[{"id":"answer","type":"plaintext","label":"Answer"}]}}));
+        // The form of the help page opens as written.
+        let help = vis_guest::runtime::services::ASK_FORM_DOC.lines().find_map(|line| line.strip_prefix("request: ")).unwrap();
+        let example: Value = serde_json::from_str(help).unwrap();
+        send(&bridge, &tx, 3, "session.ask_form", json!({"request":example}));
         assert!(matches!(event(&mut rx).await, Event::Park(3, true)));
         drop(bridge);
         tokio::time::timeout(Duration::from_secs(3), async {

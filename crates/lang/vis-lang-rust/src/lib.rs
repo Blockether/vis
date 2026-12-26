@@ -38,7 +38,7 @@ fn encoded<T: serde::Serialize>(result: T) -> vis_extension::Result<serde_json::
 
 pub fn extension() -> Extension {
     Extension::new()
-        .prompt(vis_lang::PROMPT)
+        .prompt(vis_lang::GUIDE)
         .tool(workspace::WorkspaceTool)
         .tool(cargo_tools::CheckTool)
         .tool(cargo_tools::TestTool)

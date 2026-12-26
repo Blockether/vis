@@ -96,7 +96,7 @@ impl Installed {
             global: sources.global,
             project: sources.project,
             packages,
-            disabled: Default::default(),
+            ..Default::default()
         };
         let (_, user) = host_roots(&self.home)
             .map_err(|_| ApiError::new(500, "internal-error", "Cannot read the home folder."))?;
@@ -117,18 +117,20 @@ impl Installed {
 
     pub(super) fn refresh_skill_gate(&self, sid: &str, view: &SkillView) {
         if let Some(gate) = self.skill_gates.current(sid) {
-            *gate
+            let mut kept = gate
                 .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = view.clone();
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // The pages belong to the runtime of the turn, not to the skills.
+            let pages = std::mem::take(&mut kept.pages);
+            *kept = SkillView {
+                pages,
+                ..view.clone()
+            };
         }
     }
 
-    /// The prompt listing of the skills that the session can use, and the
-    /// skill view that the session worker must share.
-    pub(super) async fn skill_listing(
-        &self,
-        facts: &SessionFacts,
-    ) -> Option<(Option<String>, SkillView)> {
+    /// The skill view that the session worker must share: without the skills that are off.
+    pub(super) async fn skill_view(&self, facts: &SessionFacts) -> Option<SkillView> {
         let gateway = self.gateway.lock().upgrade()?;
         let (found, mut view) = self.skills(facts).await.ok()?;
         let usable = vis_gateway_core::skills::switched(&gateway, facts, found.clone())
@@ -139,24 +141,7 @@ impl Installed {
             .filter(|skill| !usable.iter().any(|kept| kept.name == skill.name))
             .map(|skill| skill.name.clone())
             .collect();
-        Some((
-            vis_gateway_core::skills::listing(&usable, facts.root.as_deref()),
-            view,
-        ))
-    }
-}
-
-/// Add the skill listing to the prompt as a built-in extension part.
-pub(super) fn add_listing(input: &mut prompt::PromptInput, listing: Option<String>) {
-    if let Some(text) = listing {
-        input.extensions.push(prompt::Extension {
-            name: "foundation-skills".into(),
-            alias: None,
-            builtin: false,
-            common: Some(text),
-            leader: None,
-            subagent: None,
-        });
+        Some(view)
     }
 }
 

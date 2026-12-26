@@ -731,10 +731,12 @@ impl Installed {
             return Ok(None);
         };
         let scope = lazy.scope.lock().clone();
+        let shell_on = self.shell_on(&facts.session.id).await;
         let (mut definition, source_key, language, prompt) = package_tool(
             lazy.package.descriptor(),
-            self.shell_on(&facts.session.id).await,
+            shell_on,
             facts.root.as_deref(),
+            &scope.extensions.languages(),
         )
         .ok_or_else(|| runtime_unavailable(&facts.session.runtime_id))?;
         if let Some(text) = &mut definition.description {
@@ -755,10 +757,11 @@ impl Installed {
         if let Some(catalog) = &scope.catalog {
             catalog.prompts.replace(Some(input.extensions.clone()));
         }
-        scope
-            .extensions
-            .add_project_guide(prompt.presentation.project.as_ref(), &mut input.extensions);
         base.guides.add(&mut input, &prompt, &standing, false);
+        let languages = scope
+            .extensions
+            .language_pages(prompt.presentation.project.as_ref());
+        lazy.set_pages(base.guides.pages(&prompt, shell_on, languages));
         prompt_inspector::apply_standing(&mut input, &standing, &prompt);
         if lazy.live_turn {
             lazy.prestart();
@@ -867,27 +870,27 @@ fn package_tool(
     desc: &Descriptor,
     shell_on: bool,
     root: Option<&str>,
+    languages: &str,
 ) -> Option<(ToolDefinition, String, String, prompt::Runtime)> {
     let session = desc.session.as_ref()?;
     let tool = &session.tool;
-    let core = bindings::core_rules(&session.prompts.core);
     let home = env::var_os("HOME").map(PathBuf::from);
     let session_root = root.map_or_else(String::new, |root| {
         crate::store::context::home_relative(Path::new(root), home.as_deref())
     });
+    let facts = sandbox_rules::Facts {
+        shell_on,
+        session_root: &session_root,
+        languages,
+    };
+    let render = |text: &str| sandbox_rules::render(text, facts);
     let prompt = prompt::Runtime {
         id: desc.id.clone(),
         display_name: desc.display_name.clone(),
         tool_name: tool.name.clone(),
-        core,
+        core: render(&session.prompts.core),
         sandbox_tag: "sandbox-shims".into(),
-        sandbox_body: sandbox_rules::render(
-            &session.prompts.capabilities,
-            sandbox_rules::Facts {
-                shell_on,
-                session_root: &session_root,
-            },
-        ),
+        sandbox_body: render(&session.prompts.capabilities),
         presentation: session
             .presentation
             .as_ref()
@@ -902,7 +905,7 @@ fn package_tool(
                     guides[Guide::CouncilLead as usize] = value.council_lead.clone();
                     guides[Guide::CouncilChild as usize] = value.council_child.clone();
                     guides[Guide::ParentHistory as usize] = value.parent_history_hint.clone();
-                    guides[Guide::Shell as usize] = value.shell.clone();
+                    guides[Guide::Shell as usize] = value.shell.as_deref().map(render);
                     guides[Guide::CouncilMessages as usize] = value.council_messages.clone();
                     guides[Guide::CouncilReply as usize] = value.council_reply.clone();
                     guides[Guide::History as usize] = value.history.clone();
@@ -1177,6 +1180,16 @@ pub(super) struct LazyWorker {
     /// The model of the turn, for an MCP sampling request.
     sampling: Option<Arc<super::mcp::SamplingModel>>,
     skills: vis_tools::native::SkillGate,
+}
+
+impl LazyWorker {
+    /// Give `doc` and `apropos` the pages of the tools of this turn.
+    fn set_pages(&self, pages: Vec<vis_tools::Guide>) {
+        self.skills
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pages = pages.into();
+    }
 }
 
 impl Drop for LazyWorker {

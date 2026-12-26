@@ -86,16 +86,21 @@ pub fn binding(tool: &str, required: &[&str], optional: &[&str], summary: &str) 
 }
 
 pub fn input_binding() -> ToolBinding {
-    binding(
-        SESSION_ASK_FORM,
-        &["request"],
-        &[],
-        "Show an input form in this session and wait for an answer.",
-    )
+    binding(SESSION_ASK_FORM, &["request"], &[], ASK_FORM_DOC)
 }
 
 /// The text search of the session root. Its options are the keys of one search spec.
 pub const SESSION_GREP: &str = "session.grep";
+
+/// The page of `doc("ask_form")`. A model cannot guess the shape of a form.
+pub const ASK_FORM_DOC: &str = r#"Show an input form in this session and wait for an answer.
+
+request: {"title": "Deploy", "nodes": [{"id": "env", "type": "plaintext", "label": "Which environment?"}]}
+type of a node: plaintext, multiline, password, otp, checkbox, toggle, select, range, datetime.
+toggle and select take options: [{"value": "prod", "label": "Production"}].
+Optional in a node: description, placeholder, default, is_required.
+Optional in the request: description, submit_label, cancel_label, is_cancellable, timeout_ms.
+Returns is_submitted, reason and values by the id of each node."#;
 
 /// The page of `doc("grep")`. Each key that the search reads is listed.
 pub const GREP_DOC: &str = "Search text in the session root.

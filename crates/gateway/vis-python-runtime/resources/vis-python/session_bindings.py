@@ -28,6 +28,10 @@ class InvokeFuture(asyncio.Future):
         super().__init__(loop=loop)
         self.drained = loop.create_future()
 
+    def __repr__(self):
+        """What a print of a call without `await` shows."""
+        return "Not awaited. Each tool call needs await: print(await doc('show'))."
+
     def __getitem__(self, key):
         raise TypeError(
             "Await the Vis call before indexing or slicing its result. "

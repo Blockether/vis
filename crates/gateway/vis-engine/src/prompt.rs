@@ -130,15 +130,6 @@ pub struct PromptInput {
     pub root_inventory: Vec<Value>,
     pub extensions: Vec<Extension>,
     pub standing_context: Option<String>,
-    pub council: Option<CouncilGuide>,
-}
-
-/// The host resolves whether Council is enabled and supplies the runtime's two guides.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CouncilGuide {
-    pub actual_child: bool,
-    pub leader: String,
-    pub child: String,
 }
 
 /// Assemble the exact independent messages in provider send order.
@@ -583,22 +574,6 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Se
             parts.push(part);
         }
     }
-    if let Some(guide) = &input.council {
-        let child = guide.actual_child || audience == Audience::Subagent;
-        let text = if child { &guide.child } else { &guide.leader };
-        if let Some(text) = normalized(Some(text)) {
-            let guide = PromptPart::new(
-                "extension:foundation-core",
-                "Council guide",
-                format!("{text}\n"),
-            );
-            let pos = parts
-                .iter()
-                .position(|part| part.label.starts_with("Extension:"))
-                .unwrap_or(parts.len());
-            parts.insert(pos, guide);
-        }
-    }
     parts.push(PromptPart::new(
         "context:memory",
         "Working memory",
@@ -655,12 +630,8 @@ mod tests {
         let section = project_turn_rules(&mut request, &base, "Speak in short sentences.");
         let labels = section.unwrap().parts.into_iter().map(|part| part.label);
         assert_eq!(
-            labels.skip(2).take(3).collect::<Vec<_>>(),
-            [
-                "Communication",
-                "Turn rules (voice)",
-                "Config system_prompt"
-            ]
+            labels.skip(2).take(2).collect::<Vec<_>>(),
+            ["Turn rules (voice)", "Config system_prompt"]
         );
         assert_eq!(request.len(), messages(&base).len());
     }
