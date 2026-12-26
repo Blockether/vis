@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import textwrap
@@ -208,6 +209,42 @@ def test_concurrent_ensure_starts_one_gateway(gateway):
     assert all(caller.returncode == 0 for caller in callers)
     assert len(urls) == 1
     assert len(_starts(home)) == 1
+
+
+def test_a_port_that_another_program_took_does_not_stop_the_start(gateway, tmp_path):
+    # The SDK chooses a free port before the gateway opens it. Another program can be faster.
+    command, home = gateway
+    stranger = tmp_path / "stranger"
+    launcher = tmp_path / "launcher.py"
+    launcher.write_text(
+        textwrap.dedent(
+            f"""
+            import os, socket, subprocess, sys
+            from pathlib import Path
+
+            stranger = Path({str(stranger)!r})
+            if not stranger.exists():
+                port = int(sys.argv[sys.argv.index("--port") + 1])
+                taken = socket.create_server(("127.0.0.1", port))
+                other = subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(60)"],
+                    pass_fds=[taken.fileno()],
+                    start_new_session=True,
+                )
+                stranger.write_text(str(other.pid))
+            os.execv(sys.executable, {command!r} + sys.argv[1:])
+            """
+        )
+    )
+    try:
+        with Client.local(
+            executable=[sys.executable, str(launcher)], home=home
+        ) as client:
+            assert client.routes.get_capabilities()["protocol"]["protocol"] > 0
+        # The first gateway found its port taken. The second one ran.
+        assert len(_starts(home)) == 2
+    finally:
+        os.kill(int(stranger.read_text()), signal.SIGKILL)
 
 
 def test_a_stale_record_is_replaced_without_ending_its_process(gateway):

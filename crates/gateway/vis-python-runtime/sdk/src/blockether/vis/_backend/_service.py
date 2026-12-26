@@ -36,8 +36,15 @@ from blockether.vis.errors import TransportError, VisTimeout
 _HOST = "127.0.0.1"
 # Errors quote at most this much of the gateway log, starting at a line.
 _LOG_TAIL = 4096
+# The gateway log says this when another program opened the chosen port first.
+_PORT_TAKEN = "Address already in use"
+_PORT_TRIES = 5
 # A started gateway that nobody waits for would stay a zombie of this process.
 _STARTED: list[subprocess.Popen[bytes]] = []
+
+
+class _PortTaken(TransportError):
+    """Another program opened the chosen port before the gateway."""
 
 
 class _Record(TypedDict):
@@ -299,6 +306,16 @@ def _free_port() -> int:
 def _start(
     folder: Path, command: list[str], startup_timeout: float
 ) -> tuple[_Record, str]:
+    """Start the gateway. Choose a new port when another program took the first one."""
+    for _ in range(_PORT_TRIES - 1):
+        with contextlib.suppress(_PortTaken):
+            return _launch(folder, command, startup_timeout)
+    return _launch(folder, command, startup_timeout)
+
+
+def _launch(
+    folder: Path, command: list[str], startup_timeout: float
+) -> tuple[_Record, str]:
     """Start the gateway, wait for its health and write its record."""
     token = secrets.token_urlsafe(32)
     fd = os.open(folder / "token", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -374,9 +391,10 @@ def _start(
             _write(folder, record)
             return record, token
         if process.poll() is not None:
-            raise TransportError(
-                f"shared local gateway exited with status {process.returncode}"
-                + _log_tail(log)
+            tail = _log_tail(log)
+            error = _PortTaken if _PORT_TAKEN in tail else TransportError
+            raise error(
+                f"shared local gateway exited with status {process.returncode}{tail}"
             )
         if time.monotonic() >= deadline:
             _signal_group(record, signal.SIGKILL)
