@@ -254,13 +254,15 @@ describe('justified prose', () => {
   });
 
   // Regression, user report: on a phone, short words left holes across a user message.
-  it('sets a hole between short words ragged in a narrow column', async () => {
+  it('leaves no hole between short words in a narrow column', async () => {
     width = 320;
     const text = 'dawaj poprawiaj, lecimy typowanie, rozkminianie optymalizowane';
     const view = render(<UserMessage>{text}</UserMessage>);
     await settle();
     const prose = view.getByText(/rozkminianie/).closest('p')!;
-    expect(endings(prose)).toEqual(['start', 'start']);
+    // The gaps stop at their limit and the letters take the rest.
+    expect(endings(prose)).toEqual(['justify', 'start']);
+    expect(parseFloat((prose.firstElementChild as HTMLElement).style.letterSpacing)).toBeCloseTo(0.35, 1);
     expect(prose.textContent).toBe(text);
   });
 
@@ -346,6 +348,39 @@ describe('justified prose', () => {
       'here: https://github.com/v/368',
     ]);
     expect(endings(prose)).toEqual(['start', 'start']);
+  });
+
+  // User report: a line with one gap beside a long ID ended short of its column.
+  it('spreads a small rest between letters when the gaps reach their limit', async () => {
+    width = 400;
+    const text = 'sion 19d66300_df3e_459b_ad35_e157d1d2f46a); Playwright follows here.';
+    const view = render(<JustifiedProse>{text}</JustifiedProse>);
+    await settle();
+    const prose = view.getByRole('paragraph');
+    expect(endings(prose)).toEqual(['justify', 'start']);
+    const spacing = parseFloat((prose.firstElementChild as HTMLElement).style.letterSpacing);
+    expect(spacing).toBeGreaterThan(0);
+    expect(spacing).toBeLessThan(CHAR * 0.16);
+    expect(prose.textContent).toBe(text);
+  });
+
+  // Regression, user report: on a phone, a path or an ID moved to the next line whole or got
+  // a false hyphen, and the lines beside it ended short.
+  it('breaks a path or an ID at its separators and never hyphenates it', async () => {
+    const text = 'Open (sample session /#/s/19d66300-df3e-459b-ad35-e157d1d2f46a) or src/typography.test.ts, and/or e.g. this.';
+    const view = render(<JustifiedProse enabled>{text}</JustifiedProse>);
+    const prose = view.getByRole('paragraph');
+    const tokens = [...prose.querySelectorAll('.hyphens-none')].map((token) =>
+      token.innerHTML.replaceAll('<wbr class="sm:hidden">', '').split('<wbr>'));
+    expect(tokens).toEqual([
+      ['/#/', 's/', '19d66300-', 'df3e-', '459b-', 'ad35-', 'e157d1d2f46a)'],
+      ['src/', 'typography.', 'test.ts,'],
+    ]);
+    // Only a phone also breaks inside a long part.
+    expect(prose.innerHTML).toContain('e157<wbr class="sm:hidden">d1d2<wbr class="sm:hidden">f46a)');
+    expect(prose.textContent).toBe(text);
+    await settle();
+    expect(prose.textContent).toBe(text);
   });
 
   // Regression, user report: a URL split across lines showed the whole address twice.

@@ -43,6 +43,11 @@ const LONG_TOKEN = 18;
  */
 const MAX_GAP = 2.5;
 /**
+ * When the gaps of a line reach `MAX_GAP`, its letters take the rest, up to this part of a
+ * natural space each: under 1px on a phone. A line that needs more ends ragged.
+ */
+const MAX_TRACKING = 0.16;
+/**
  * A column that holds fewer natural spaces than this is narrow, as on a phone. A few short
  * words can then fill a line with only two or three gaps, so every line is checked. A wider
  * column has gaps enough, and only a risky token is worth a read there.
@@ -111,6 +116,56 @@ function inlineContent(children: ReactNode): InlineContent | null {
   };
 }
 
+/** A path, file name, address or ID: it has a separator inside, and no word of prose does. */
+const PATH_TOKEN = /[^ \t\r\n\f]{12,}/g;
+const PATH_SHAPE = /[/_][^/]|\.[\p{L}\d]|\d[\p{L}\d]*-|-[\p{L}-]*\d/u;
+/** After a separator, with enough of the token on both sides. A short extension stays on its name. */
+const PATH_BREAK = /(?<=[^ ]{2}[/_-])(?=[^/_-][^ ]{3})|(?<=[^ ]{3}\.)(?=[^ ]{6})/u;
+
+/** A phone line has few gaps to stretch, so there a long part of a path also breaks inside. */
+const PHONE_BREAK = /(?<=^(?:.{4})+)(?=[\p{L}\d].{3})/u;
+
+/**
+ * Let the browser break each path at its separators. Without this it moves the path down
+ * whole or hyphenates it, and the line beside it ends short of the column.
+ * Links and code break by their own rules. `<wbr>` adds nothing to the text or to a copy.
+ */
+function withPathBreaks(value: ReactNode): ReactNode {
+  return Children.map(value, (part) => {
+    if (typeof part === 'string') {
+      const out: ReactNode[] = [];
+      let from = 0;
+      for (const { 0: token, index } of part.matchAll(PATH_TOKEN)) {
+        if (!PATH_SHAPE.test(token)) continue;
+        const pieces = token.split(PATH_BREAK);
+        let at = index;
+        out.push(
+          part.slice(from, index),
+          <span key={index} className="hyphens-none">
+            {pieces.map((piece, order) => piece.split(PHONE_BREAK).map((part, inner) => {
+              const key = at;
+              at += part.length;
+              const isBreak = order > 0 || inner > 0;
+              return (
+                <Fragment key={key}>
+                  {isBreak && <wbr className={inner > 0 ? 'sm:hidden' : undefined} />}
+                  {part}
+                </Fragment>
+              );
+            }))}
+          </span>,
+        );
+        from = index + token.length;
+      }
+      return from ? <>{out}{part.slice(from)}</> : part;
+    }
+    if (!isValidElement<InlineProps>(part)) return part;
+    const tag = typeof part.type === 'string' ? part.type : part.props.node?.tagName;
+    if (part.type !== Fragment && !(tag && ['strong', 'em', 'del', 's'].includes(tag))) return part;
+    return cloneElement(part, undefined, withPathBreaks(part.props.children));
+  });
+}
+
 /** Slice the React-owned inline tree, retaining links, styles and event handlers. */
 function inlineSlice(content: InlineContent, start: number, end: number): ReactNode {
   let offset = 0;
@@ -140,6 +195,8 @@ type ProseLine = {
   hyphen: boolean;
   /** Natural spacing: justified, its gaps would open wider than `MAX_GAP`. */
   ragged: boolean;
+  /** Pixels between letters that keep the gaps of a justified line at `MAX_GAP`. */
+  tracking: number;
 };
 
 const spaces = new Map<string, number>();
@@ -224,6 +281,8 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     if (content.atomic.some(([start, end]) => offset === start || offset === end)) return false;
     const [leaf] = locate(offset);
     const owner = getComputedStyle(leaf.parentElement ?? element);
+    // A path breaks at its `<wbr>` and never gets a hyphen.
+    if (owner.hyphens === 'none') return false;
     const letters = /\p{L}/u.test(text[offset - 1]) && /\p{L}/u.test(text[offset]);
     if (owner.hyphens === 'auto' && letters) {
       // Overflow wrapping breaks only a word wider than the column: a narrower word broke
@@ -300,7 +359,7 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     }
     return found;
   };
-  const lines: Omit<ProseLine, 'separator' | 'ragged'>[] = [];
+  const lines: Omit<ProseLine, 'separator' | 'ragged' | 'tracking'>[] = [];
   let lineStart = words[0].index;
   let lineEnd = lineStart;
   let bottom = Number.NaN;
@@ -383,6 +442,7 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
   const composed = lines.map((line, index): ProseLine => {
     const next = lines[index + 1];
     let ragged = false;
+    let tracking = 0;
     if (next) {
       // A line whose only spaces are inside code has no gap to stretch: code keeps its spaces.
       const gap = measured.slice(line.start, line.end).search(/[ \t\r\n\f]/);
@@ -390,10 +450,25 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
         gap < 0 ? /[ \t\r\n\f]/.test(text.slice(line.start, line.end).trim()) : wide(line.start + gap);
     }
     repaired ||= ragged;
+    if (ragged && next) {
+      const source = measured.slice(line.start, line.end);
+      const gaps = [...source.matchAll(/[ \t\r\n\f]+/g)];
+      const over = gaps.reduce((sum, { index: at }) => {
+        const gap = rects(line.start + at, line.start + at + 1)[0];
+        return sum + (gap ? gap.width - MAX_GAP * space : 0);
+      }, 0);
+      const each = over / (source.length + (line.hyphen ? 1 : 0));
+      if (each > 0 && each <= MAX_TRACKING * space) {
+        // Round down: the gaps take what is left, and the line never wraps.
+        tracking = Math.floor(each * 100) / 100;
+        ragged = false;
+      }
+    }
     return {
       ...line,
       separator: next ? text.slice(line.end, next.start) : '',
       ragged,
+      tracking,
     };
   });
   return repaired ? composed : null;
@@ -773,6 +848,7 @@ export function JustifiedProse({
   const content = useMemo(() => (enabled ? inlineContent(children) : null), [children, enabled]);
   // Another language splits words at other places, so its lines are not the same lines.
   const language = useContext(ProseLanguage);
+  const native = useMemo(() => (content ? withPathBreaks(content.children) : children), [content, children]);
   const signature = content && `${language ?? ''}\u0000${content.signature}`;
   const [composition, setComposition] = useState<Composition | null>(null);
 
@@ -916,6 +992,7 @@ export function JustifiedProse({
                   whiteSpace: 'normal',
                   overflowWrap: 'anywhere',
                   textAlignLast: line.ragged || index === lines.length - 1 ? 'start' : 'justify',
+                  letterSpacing: line.tracking ? `${line.tracking}px` : undefined,
                 }}
               >
                 {inlineSlice(content, line.start, line.end)}
@@ -926,7 +1003,7 @@ export function JustifiedProse({
               {line.separator}
             </Fragment>
           ))
-        : children}
+        : native}
     </Tag>
   );
 }
