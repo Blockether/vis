@@ -286,12 +286,7 @@ impl SqliteStore {
         replay: Option<&ReplayStep>,
     ) -> vis_store::Result<Option<String>> {
         let prose = input.assistant_prose.as_deref().unwrap_or_default().trim();
-        let thinking = input
-            .thinking
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
+        let thinking = input.thinking.as_deref().unwrap_or_default().trim();
         let tokens = input.tokens.clone().unwrap_or_default();
         let routing = input.llm_routing.as_ref();
         let selected = routing.and_then(|r| r.selected.as_ref());

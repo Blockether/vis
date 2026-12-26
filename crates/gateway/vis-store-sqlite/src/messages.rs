@@ -48,8 +48,8 @@ pub(crate) fn start(db: &Connection, turn: &str, input: &NewTurn, now: i64) -> R
         crate::execute_cached(
             db,
             "INSERT INTO session_message(id,turn_id,position,author_kind,author_session_id,council_entry_id,created_at)
-             VALUES(?1,?2,?3,'agent',(SELECT author_sid FROM council_entry WHERE id=?4),?4,?5)",
-            params![new_id(db)?, turn, position + 1, entry, now],
+             VALUES(?1,?2,?3+1,'agent',(SELECT author_sid FROM council_entry WHERE id=?4),?4,?5)",
+            params![new_id(db)?, turn, position, entry, now],
         )?;
     }
     Ok(())

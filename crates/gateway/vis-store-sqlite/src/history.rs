@@ -55,6 +55,30 @@ fn repack_guard(table: &str, trigger: &str) -> &'static str {
     }
 }
 
+/// The tables and columns that a cached history reads.
+const GUARDED: [(&str, &str); 5] = [
+    (
+        "session_turn_soul",
+        "id,session_state_id,position,created_at",
+    ),
+    (
+        "session_message",
+        "turn_id,position,iteration_id,content,council_entry_id",
+    ),
+    (
+        "session_turn_state",
+        "id,session_turn_soul_id,version,status,content_json",
+    ),
+    (
+        "session_turn_iteration",
+        "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose",
+    ),
+    (
+        "session_turn_step",
+        "session_turn_state_id,position,view,iteration_id",
+    ),
+];
+
 fn install_guards(db: &Connection) -> Result<()> {
     if one(
         db,
@@ -71,28 +95,7 @@ fn install_guards(db: &Connection) -> Result<()> {
         ticket INTEGER PRIMARY KEY, state TEXT NOT NULL UNIQUE, before INTEGER NOT NULL
     );",
     )?;
-    for (table, columns) in [
-        (
-            "session_turn_soul",
-            "id,session_state_id,position,created_at",
-        ),
-        (
-            "session_message",
-            "turn_id,position,iteration_id,content,council_entry_id",
-        ),
-        (
-            "session_turn_state",
-            "id,session_turn_soul_id,version,status,content_json",
-        ),
-        (
-            "session_turn_iteration",
-            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose",
-        ),
-        (
-            "session_turn_step",
-            "session_turn_state_id,position,view,iteration_id",
-        ),
-    ] {
+    for (table, columns) in GUARDED {
         for (event, name, changed) in [
             ("INSERT".to_owned(), "ai", &["NEW"][..]),
             ("DELETE".to_owned(), "ad", &["OLD"][..]),

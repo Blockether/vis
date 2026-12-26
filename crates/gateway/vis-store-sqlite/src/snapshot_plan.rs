@@ -141,9 +141,11 @@ fn restore_turn<E: From<Invalid>>(
             emit("session_turn_iteration", row, None)?;
             for sent in input.as_array().into_iter().flatten() {
                 let part = |key: &str| sent.get(key).cloned().unwrap_or(S::Null);
-                let files = match part("attachment_previews") {
-                    S::Null => S::Null,
-                    files => S::String(files.to_string()),
+                let files = part("attachment_previews");
+                let files = if files.is_null() {
+                    files
+                } else {
+                    S::String(files.to_string())
                 };
                 let fields = [
                     part("request"),
