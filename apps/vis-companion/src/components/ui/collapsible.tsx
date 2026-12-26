@@ -92,6 +92,9 @@ CollapsibleTrigger.displayName = 'CollapsibleTrigger';
  * A resize during opening or the settle window starts from the visible height.
  * Later growth, such as streamed output, appears at once.
  *
+ * A body that grows up stands above a box fixed to the bottom of the window. The space under it is
+ * not its limit, so the whole height moves.
+ *
  * An instant body has no motion. Inside a long transcript each frame of a slide lays out and
  * paints all rows below it, and the reader waited 200 ms for a step.
  */
@@ -105,10 +108,11 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
   open: boolean;
   isKept?: boolean;
   isInstant?: boolean;
+  growsUp?: boolean;
   onOpened?: () => void;
   /** A function renders only while the body is mounted. */
   children: ReactNode | (() => ReactNode);
-}>(function CollapsibleContent({ open, isKept = false, isInstant = false, className = '', onOpened, children, ...props }, forwardedRef) {
+}>(function CollapsibleContent({ open, isKept = false, isInstant = false, growsUp = false, className = '', onOpened, children, ...props }, forwardedRef) {
   const ref = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => ref.current as HTMLDivElement, []);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -130,7 +134,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     if (!fold || typeof fold.animate !== 'function') return false;
     // Only the part on screen moves. A tall body under the window edge snaps there unseen,
     // so its visible rows take the whole motion instead of one frame.
-    const seen = Math.max(0, (fold.ownerDocument.defaultView?.innerHeight ?? Infinity) - fold.getBoundingClientRect().top);
+    const seen = growsUp ? Infinity : Math.max(0, (fold.ownerDocument.defaultView?.innerHeight ?? Infinity) - fold.getBoundingClientRect().top);
     const from = Math.min(start, seen);
     const to = Math.min(end, seen);
     if (Math.abs(to - from) < 1) return false;
@@ -150,7 +154,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
       } else setMounted(false);
     }, { once: true });
     return true;
-  }, []);
+  }, [growsUp]);
   useLayoutEffect(() => {
     const fold = ref.current;
     const body = bodyRef.current;

@@ -10,7 +10,7 @@ import type { QueuedTurn } from '../lib/types';
 import { CornerDownRight, Hourglass } from 'lucide-react';
 import { reorderRowClass, useListReorder } from '../lib/use-list-reorder';
 import { MOTION_KEY } from '../lib/list-motion';
-import { CollapsibleTrigger } from './ui/collapsible';
+import { CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
 import { CheckIcon, ChevronIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
@@ -124,14 +124,19 @@ export function QueuedTurnsTray({
 
   const report = (cause: unknown) => onError((cause as Error).message);
 
+  const isShown = open || !inPhaseLine;
   const failedEdit = editError && queued.some((row) => row.turnId === editError.turnId) ? editError.message : null;
   const canSteerAll = markable.length > 1;
 
   return (
     <>
       {queued.length > 0 && (
-        <div hidden={inPhaseLine && !open && !failedEdit} data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
-          {(!inPhaseLine || (open && canSteerAll)) && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
+        // The composer stays at the bottom of the window: the list grows up from it. The folded rows
+        // stay mounted at zero height, so the closing motion shows and the pictures stay loaded.
+        // With its own header, only the list folds. The key swaps the two forms without a motion.
+        <CollapsibleContent key={inPhaseLine ? 'line' : 'header'} open={isShown} isKept growsUp hidden={false}>
+        <div data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
+          {(!inPhaseLine || canSteerAll) && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open || inPhaseLine ? 'border-b border-edge' : ''}`}>
             {!inPhaseLine && <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
               <Hourglass className="size-(--vis-icon-row) text-white" />
@@ -167,10 +172,10 @@ export function QueuedTurnsTray({
             )}
           </div>}
           {/* Limit the tray to four rows and keep it from scrolling sideways. */}
+          <CollapsibleContent open={open || inPhaseLine} isKept growsUp hidden={false}>
           <div
             ref={list}
             id={listId}
-            hidden={!open}
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
@@ -211,6 +216,8 @@ export function QueuedTurnsTray({
                                 ? 'Update Vis on the machine running this session to edit queued messages.'
                                 : (cause as Error).message;
                               setEditError({ turnId: item.turnId, message });
+                              // The error stands under the rows, so a folded queue opens to show it.
+                              setOpen(true);
                             })
                             .finally(() => markBusy(item.turnId, false));
                         }}
@@ -272,8 +279,10 @@ export function QueuedTurnsTray({
               })}
             </ul>
           </div>
+          </CollapsibleContent>
           {failedEdit && <Alert variant="destructive">{failedEdit}</Alert>}
         </div>
+        </CollapsibleContent>
       )}
     </>
   );

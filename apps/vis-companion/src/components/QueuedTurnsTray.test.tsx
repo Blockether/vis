@@ -89,13 +89,37 @@ describe('queued turns tray', () => {
       open={open} onOpenChange={vi.fn()} listId="queue" inPhaseLine
       running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
     const view = mount(tray(false, queued));
-    expect(view.container.firstElementChild).not.toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
+    expect(view.container.firstElementChild).toHaveClass('h-0');
+    expect(view.container.firstElementChild).toHaveAttribute('inert');
     view.rerender(tray(true, queued));
     expect(screen.getByRole('region', { name: 'Queued messages' })).toBeVisible();
     expect(screen.queryByText('Queued')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Steer all' })).toBeNull();
     view.rerender(tray(true, [queued[0], second]));
     expect(screen.getByRole('button', { name: 'Steer all' })).toBeVisible();
+  });
+
+  // User request: the list slides open and the composer under it stays still. A motion cut at the
+  // space under the list would jump at its end.
+  it('slides the list over its whole height, not only the space above the window edge', () => {
+    const animate = vi.fn(() => Object.assign(new EventTarget(), { cancel: vi.fn() }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, window.innerHeight - 100, 320, 200));
+    try {
+      const tray = (open: boolean) => <QueuedTurnsTray client={gateway()} sid="s" queued={queued}
+        open={open} onOpenChange={vi.fn()} listId="queue" inPhaseLine
+        running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />;
+      const view = mount(tray(false));
+      view.rerender(tray(true));
+      expect(animate).toHaveBeenLastCalledWith([{ blockSize: '0px' }, { blockSize: '200px' }], expect.anything());
+      view.rerender(tray(false));
+      expect(animate).toHaveBeenLastCalledWith([{ blockSize: '200px' }, { blockSize: '0px' }], expect.anything());
+    } finally {
+      rect.mockRestore();
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
   });
 
   // User decision: the whole row drags, so it needs no grip. The arrow keys stay.
