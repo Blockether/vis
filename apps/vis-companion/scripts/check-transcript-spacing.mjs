@@ -96,7 +96,7 @@ try {
       answer: await metrics('.type-answer p'),
       inline: await metrics('.type-answer p code'),
       block: await metrics('.type-answer pre code'),
-      literal: await metrics('.type-request p.text-left'),
+      requestBlock: await metrics('.type-request pre code'),
     };
     // Prose has the body size (`src/typography.css`). Code blocks are one step smaller.
     const body = ['12px', '18px'];
@@ -104,8 +104,9 @@ try {
     assert.ok(await page.locator('.type-answer p code').first().evaluate((node) =>
       getComputedStyle(node).fontFamily === getComputedStyle(node.parentElement).fontFamily),
     `${device}: inline code changed the prose font`);
-    assert.deepEqual(samples.literal, body);
     assert.deepEqual(samples.block, ['11px', '16px']);
+    // A request is Markdown with the look of an answer.
+    assert.deepEqual(samples.requestBlock, samples.block);
     assert.deepEqual(samples.request, body);
     assert.deepEqual(samples.answer, body);
     await checkResize('messages');
