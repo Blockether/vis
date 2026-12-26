@@ -3,6 +3,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Markdown, UserMessage } from './ChatContent';
 import { JustifiedProse } from './JustifiedProse';
+import { PROSE } from './ui/text';
 
 /** Every glyph and natural space is this wide; every line is this tall. */
 const CHAR = 8;
@@ -221,6 +222,13 @@ function endings(prose: Element) {
 }
 
 describe('justified prose', () => {
+  // Regression, user report: on an iPhone half of the lines were ragged. WebKit applies
+  // `text-wrap: pretty` to every line and breaks it early, so its gaps pass the limit.
+  it('fills each line instead of balancing it', () => {
+    expect(PROSE).toContain('text-justify');
+    expect(PROSE).not.toMatch(/text-(?:pretty|balance)/);
+  });
+
   // Regression, user report: on a phone, short words left holes across a user message.
   it('sets a hole between short words ragged in a narrow column', async () => {
     width = 320;

@@ -39,7 +39,7 @@ const LONG_TOKEN = 18;
  * wider than this many natural spaces keeps its natural spacing and ends ragged instead,
  * as the terminal client does. At 5, a line beside a long path showed holes of 4 spaces.
  */
-const MAX_GAP = 2;
+const MAX_GAP = 2.5;
 /**
  * A column that holds fewer natural spaces than this is narrow, as on a phone. A few short
  * words can then fill a line with only two or three gaps, so every line is checked. A wider

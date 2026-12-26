@@ -33,7 +33,8 @@ export const LIST_EDGE = 'pl-(--layout-gutter)';
 
 /**
  * Reasoning, answers, speech and requests share this native fallback. Native
- * justification aligns it. Hyphenation and balanced wrapping fit narrow screens.
+ * justification aligns it, and hyphenation fits narrow screens. No `text-pretty`: WebKit
+ * then ends lines early, and their gaps get too wide to justify.
  * `JustifiedProse` aligns a line to the left when its word gaps would be too wide.
  */
-export const PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-justify text-pretty';
+export const PROSE = 'hyphens-auto [hyphenate-limit-chars:6_3_3] text-justify';
