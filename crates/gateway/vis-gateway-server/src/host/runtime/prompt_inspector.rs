@@ -313,6 +313,15 @@ impl Installed {
         facts: &SessionFacts,
         sources: ConfigSources,
     ) -> Result<(prompt::PromptInput, Option<FileView>), ApiError> {
+        // The host reads these files outside the jail. A member can link to
+        // files of the gateway owner, so the host reads none for them.
+        if facts.is_member() {
+            let input = prompt::PromptInput {
+                agent_name: "Vis".into(),
+                ..Default::default()
+            };
+            return Ok((input, None));
+        }
         let id = &facts.session.id;
         let mut paths = self.configuration.paths.clone();
         paths.root = facts.root.clone();

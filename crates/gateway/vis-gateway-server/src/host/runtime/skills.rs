@@ -14,12 +14,18 @@ impl SkillGates {
         self.0.lock().get(sid)?.upgrade()
     }
 
-    fn for_worker(&self, sid: &str) -> SkillGate {
+    /// A new gate of a member is closed: a block can run before the first
+    /// turn sets the view.
+    fn for_worker(&self, sid: &str, is_member: bool) -> SkillGate {
         let mut gates = self.0.lock();
         if let Some(gate) = gates.get(sid).and_then(Weak::upgrade) {
             return gate;
         }
-        let gate = SkillGate::default();
+        let gate = SkillGate::new(std::sync::RwLock::new(if is_member {
+            closed()
+        } else {
+            SkillView::default()
+        }));
         gates.insert(sid.to_owned(), Arc::downgrade(&gate));
         gate
     }
@@ -33,6 +39,15 @@ impl SkillGates {
     }
 }
 
+/// The view of a member: no skill of the host.
+fn closed() -> SkillView {
+    SkillView {
+        global: false,
+        project: false,
+        ..Default::default()
+    }
+}
+
 impl Installed {
     /// The skills of a session in their order of precedence, before the
     /// switches, and the package folders that gave them. Sessions with the
@@ -41,6 +56,10 @@ impl Installed {
         &self,
         facts: &SessionFacts,
     ) -> Result<(Vec<Skill>, SkillView), ApiError> {
+        // Before the cache: it is shared by root and sources, not by owner.
+        if facts.is_member() {
+            return Ok((Vec::new(), closed()));
+        }
         let sources = self.prompt_sources(facts).await?;
         let key = prompt_cache::FoundKey::new(facts, sources);
         if let Some(found) = self.prompt_cache.found(&key) {
@@ -91,8 +110,9 @@ impl Installed {
     }
 
     /// The skill view that the worker of a session shares.
-    pub(super) fn skill_gate(&self, sid: &str) -> SkillGate {
-        self.skill_gates.for_worker(sid)
+    pub(super) fn skill_gate(&self, facts: &SessionFacts) -> SkillGate {
+        self.skill_gates
+            .for_worker(&facts.session.id, facts.is_member())
     }
 
     pub(super) fn refresh_skill_gate(&self, sid: &str, view: &SkillView) {
@@ -147,11 +167,11 @@ mod tests {
     #[test]
     fn skill_gates_hold_only_live_workers() {
         let gates = SkillGates::default();
-        let worker = gates.for_worker("live");
-        drop(gates.for_worker("gone"));
+        let worker = gates.for_worker("live", false);
+        drop(gates.for_worker("gone", false));
         gates.sweep();
         assert_eq!(gates.0.lock().len(), 1);
-        assert!(Arc::ptr_eq(&worker, &gates.for_worker("live")));
+        assert!(Arc::ptr_eq(&worker, &gates.for_worker("live", false)));
         gates.release("live");
         assert!(gates.0.lock().is_empty());
     }

@@ -216,9 +216,9 @@ def token():
             ..Default::default()
         },
     ));
-    let host = Installed {
+    let mut host = Installed {
         store: store.clone(),
-        home,
+        home: home.clone(),
         configuration: Default::default(),
         packages: vec![Arc::clone(&package)],
         _runtime_store: None,
@@ -241,6 +241,7 @@ def token():
         extension_scopes: Default::default(),
         retained: Default::default(),
     };
+    host.configuration.paths.home = home.to_string_lossy().into_owned();
     let made = store
         .session_create(NewSession {
             runtime_id: Some(package.descriptor().id.clone()),
@@ -312,6 +313,47 @@ def token():
                 .unwrap();
             assert!(catalog.declarations.is_empty());
             assert_eq!(host.extension_scopes.counts().0, 2);
+        }
+        // The host reads no prompt file and no skill for a member. The project
+        // is theirs, so a link in it could name files of the gateway owner.
+        #[cfg(all(unix, feature = "identity-bootstrap"))]
+        {
+            let skill = temp.0.join("alice/skills/proof-skill");
+            fs::create_dir_all(&skill).unwrap();
+            fs::write(
+                skill.join("SKILL.md"),
+                "---\nname: proof-skill\ndescription: Skill of Alice.\n---\nSteps.\n",
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(temp.0.join("alice/skills"), project.join(".vis/skills"))
+                .unwrap();
+            fs::write(home.join("SYSTEM.md"), "HOME-PROMPT").unwrap();
+            fs::write(temp.0.join("AGENTS.md"), "PARENT-GUIDANCE").unwrap();
+            let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
+            assert!(bobs.is_member() && !facts.is_member());
+            let mut seen = Vec::new();
+            for facts in [&facts, &bobs] {
+                let sources = ConfigSources::default();
+                let (input, _) = host.prompt_guidance(facts, sources).await.unwrap();
+                let input = format!("{input:?}");
+                let (skills, _) = host.skills(facts).await.unwrap();
+                // A block can run before the first turn sets the view.
+                let gate = host.skill_gate(facts);
+                let is_open = {
+                    let view = gate.read().unwrap();
+                    view.global || view.project
+                };
+                seen.push((
+                    input.contains("HOME-PROMPT"),
+                    input.contains("PARENT-GUIDANCE"),
+                    skills.iter().any(|skill| skill.name == "proof-skill"),
+                    is_open,
+                ));
+            }
+            assert_eq!(
+                seen,
+                [(true, true, true, true), (false, false, false, false)]
+            );
         }
         // A session that is gone opens nothing, also not the host scope.
         let gone = host

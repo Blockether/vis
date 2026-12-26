@@ -78,6 +78,10 @@ impl NativeStore {
     /// configuration that does not read counts as jailed.
     pub(crate) fn secret_jail(&self, session: String) -> StoreFuture<'_, bool> {
         Box::pin(async move {
+            let facts = self.session_scope(session.clone()).await?;
+            if facts.is_some_and(|facts| facts.is_member()) {
+                return Ok(true);
+            }
             let config = self.config_for(Some(session)).await;
             let sandboxes = config.and_then(|(config, _)| config.sandboxes().ok());
             Ok(sandboxes.is_none_or(|sandboxes| sandboxes.session.jail.enabled))

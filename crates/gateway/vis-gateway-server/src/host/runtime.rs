@@ -682,7 +682,7 @@ impl Installed {
             folds: Arc::default(),
             block_folds: Arc::default(),
             sampling,
-            skills: self.skill_gate(&facts.session.id),
+            skills: self.skill_gate(facts),
         };
         let mut active = self.active_prompts.lock();
         active.retain(|_, entry| entry.strong_count() != 0);

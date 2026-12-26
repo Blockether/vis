@@ -15,6 +15,7 @@ use vis_gateway_core::{
 
 const SID: &str = "00000000-0000-4000-8000-000000000055";
 const OTHER: &str = "00000000-0000-4000-8000-000000000066";
+const GONE: &str = "00000000-0000-4000-8000-000000000077";
 
 /// The store side: the rows a session saved, kept in memory.
 #[derive(Default)]
@@ -297,7 +298,14 @@ impl Shared {
 
 impl Store for Shared {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.host.session_get(id)
+        Box::pin(async move {
+            let known = id == SID || id == OTHER;
+            let mut facts = self.host.session_get(SID.into()).await?;
+            if let Some(facts) = &mut facts {
+                facts.session.id = id;
+            }
+            Ok(facts.filter(|_| known))
+        })
     }
 
     fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
@@ -403,6 +411,7 @@ fn a_change_during_the_load_is_not_lost() {
         Some("new-global-value"),
         "a secret for every session, stored while this one loads"
     );
+    assert_eq!(value(&gateway, GONE), None, "an unknown session");
 
     let (store, _, gateway) = shared();
     put(&gateway, "hunter2-long-value", "session");

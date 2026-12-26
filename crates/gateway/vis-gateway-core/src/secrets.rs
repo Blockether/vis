@@ -161,6 +161,8 @@ pub struct Secrets {
     loaded: std::collections::HashSet<String>,
     /// Sessions whose processes run in the jail. Only they get values.
     jailed: std::collections::HashSet<String>,
+    /// Sessions of a member. A global secret belongs to the gateway owner.
+    own_only: std::collections::HashSet<String>,
     globals: Option<BTreeMap<String, SecretRow>>,
     /// Counts the changes that rows read from the store before them do not have.
     revision: u64,
@@ -185,9 +187,13 @@ impl Secrets {
     pub fn load(&mut self, session: &str, rows: Vec<SecretRow>) {
         let mut entry = Entry::default();
         let mut globals = BTreeMap::new();
+        let own_only = self.own_only.contains(session);
         for row in rows {
             if row.session.is_none() {
                 globals.insert(row.name.clone(), row.clone());
+                if own_only {
+                    continue;
+                }
             }
             Self::keep(&mut entry, row);
         }
@@ -197,7 +203,8 @@ impl Secrets {
         // Secrets that masking found before the load stay.
         let found = self.sessions.remove(session).map(|old| old.rows);
         for (name, row) in found.into_iter().flatten() {
-            if !entry.rows.contains_key(&name) {
+            let is_closed = own_only && row.session.is_none();
+            if !is_closed && !entry.rows.contains_key(&name) {
                 Self::keep(&mut entry, row);
             }
         }
@@ -212,8 +219,17 @@ impl Secrets {
 
     /// Load what the store gave for `session` at `revision`. After a change on another
     /// thread it can be old: then nothing loads and the caller reads again.
-    fn load_read(&mut self, session: &str, revision: u64, rows: Vec<SecretRow>, jailed: bool) {
+    fn load_read(
+        &mut self,
+        session: &str,
+        revision: u64,
+        rows: Vec<SecretRow>,
+        (jailed, own_only): (bool, bool),
+    ) {
         if self.unloaded(session) == Some(revision) {
+            if own_only {
+                self.own_only.insert(session.to_owned());
+            }
             self.load(session, rows);
             self.set_jailed(session, jailed);
         }
@@ -255,7 +271,13 @@ impl Secrets {
                 .get(&row.name)
                 .is_none_or(|r| r.session.is_none())
         };
-        for entry in self.sessions.values_mut().filter(open) {
+        let own_only = &self.own_only;
+        let takes_globals = self
+            .sessions
+            .iter_mut()
+            .filter(|(session, _)| !own_only.contains(*session))
+            .map(|(_, entry)| entry);
+        for entry in takes_globals.filter(open) {
             Self::keep(entry, row.clone());
         }
         self.globals
@@ -304,6 +326,7 @@ impl Secrets {
         self.sessions.clear();
         self.loaded.clear();
         self.jailed.clear();
+        self.own_only.clear();
         self.globals = None;
     }
 
@@ -313,6 +336,7 @@ impl Secrets {
         self.sessions.remove(session);
         self.loaded.remove(session);
         self.jailed.remove(session);
+        self.own_only.remove(session);
     }
 
     /// Record whether the processes of `session` run in the jail.
@@ -616,9 +640,11 @@ impl Gateway {
                 return Ok(());
             };
             let jailed = store.secret_jail(session.to_owned()).await.unwrap_or(false);
+            let facts = store.session_scope(session.to_owned()).await?;
+            let own_only = facts.is_none_or(|facts| facts.is_member());
             let rows = store.secret_rows(session.to_owned()).await?;
             let mut secrets = self.secrets.lock();
-            secrets.load_read(session, revision, rows, jailed);
+            secrets.load_read(session, revision, rows, (jailed, own_only));
         }
     }
 }
