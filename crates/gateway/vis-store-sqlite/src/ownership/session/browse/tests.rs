@@ -114,7 +114,7 @@ fn private_pages_do_not_change_when_another_owner_writes() {
         .unwrap();
     store.write(|db| {
         db.execute("INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,llm_assistant_prose,llm_thinking)
-            VALUES('retry',?1,1,'done','',3,'replacement','reasoning')",[&retry])?;
+            VALUES('retry',?1,1,'done','',3,'replacement','reasoning')",[retry.as_str()])?;
         db.execute_batch("INSERT INTO council_entry(id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
             VALUES(1,'bob-1','active','test','council',3,'key','pin');
             INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,council_entry_id,created_at)

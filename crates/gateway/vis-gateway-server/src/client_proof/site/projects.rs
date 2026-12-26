@@ -1,12 +1,29 @@
 //! Read-only shares of projects in the main store. The portal checks the owner
-//! first. Shares live in memory: they end at withdrawal or at a gateway stop.
+//! first. A saved share is a record, never a right: after a start the host grants it
+//! again, only to a current member with a readable identity and for a project that is
+//! active at the start. A list, read, share, withdrawal or removal does this for each
+//! project that is active then. Only `withdraw_unreadable` does not. Each read checks the
+//! project again.
+//!
+//! Archiving a project pauses an open share: reads are closed, and they work again when
+//! the project is active again. A gateway start while the project is archived ends the
+//! share. The owner ends it with a withdrawal or removes the person. When the owner shares
+//! a project again, the old share closes just before the new grant. It stays closed if the
+//! grant or the member check after it fails. An earlier error leaves the old share as it was.
+//!
+//! While the record of an ended share cannot be deleted, the owner gets an error for the
+//! list and for every change. Other people keep their reads.
 use super::{Authority, Credential, Histories, IdentityId, Invalid, Roster, Target};
 use crate::client_proof::authority::Client;
 use crate::store::project_admin::{Action, Pin, ProjectAdmin, ProjectStore, Requests, Right};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_crypto::genesis::HumanId;
+use vis_store_sqlite::spaces::Spaces;
 
 /// One login, owned by the request. The store thread checks it again.
 pub(crate) struct Caller {
@@ -30,37 +47,309 @@ pub(crate) enum FileReply {
     Bytes(Vec<u8>),
 }
 
+type Shares = Arc<Lock<HashMap<(IdentityId, String), Pin>>>;
+
+/// A withdrawal closes the entry first, also when the store then keeps the right. So a
+/// read that copied its pin before must ask again before its result leaves.
+fn is_open(shares: &Shares, key: &(IdentityId, String)) -> vis_store::Result<()> {
+    let is_open = shares.lock().contains_key(key);
+    is_open.then_some(()).ok_or(vis_store::Error::Closed)
+}
+
 /// Handles for deferred requests.
 #[derive(Clone)]
 pub(crate) struct Projects {
     pub(super) store: ProjectStore,
     /// Every change holds this lock until its pin is recorded.
     pub(super) admin: Arc<Mutex<ProjectAdmin>>,
-    shares: Arc<Lock<HashMap<(IdentityId, String), Pin>>>,
+    shares: Shares,
+    /// Rights that the store may hold without a pin here: a grant or a withdrawal that
+    /// runs, or one that failed. Nobody can read with them. The owner sees them in the
+    /// list and can withdraw them again.
+    stuck: Arc<Lock<HashSet<(IdentityId, String)>>>,
+    saved: Arc<Lock<Option<Saved>>>,
+    /// Projects that were active when this gateway run started.
+    at_start: Arc<HashSet<String>>,
+}
+
+/// The records of the shares, and those that this gateway run did not grant yet.
+struct Saved {
+    spaces: Spaces,
+    /// Not granted yet. A share of an archived project waits here until the project is
+    /// active again.
+    pending: Vec<(HumanId, String)>,
+    /// Shares of people whose identity cannot be read. Closed in this gateway run. The
+    /// owner sees them and can end them.
+    unreadable: Vec<(IdentityId, String)>,
+    /// Ended shares whose record is still there. Each later use of the shares, by any
+    /// person, deletes them again.
+    failed: Vec<([u8; 32], String)>,
+    /// Removed people whose records are still there. The next use tries again.
+    gone: Vec<[u8; 32]>,
+}
+
+/// What the host knows about the person of a saved share.
+pub(crate) enum Known {
+    Member(HumanId),
+    /// No longer a member: the record goes away.
+    Gone,
+    /// The identity cannot be read: no access in this gateway run. The record stays.
+    Unreadable(IdentityId),
 }
 
 impl Projects {
-    pub(crate) fn new(store: ProjectStore, admin: ProjectAdmin) -> Self {
-        Self {
+    /// Call at the gateway start, then `prune`. A project that is archived now does not get
+    /// its saved shares back, also when it is active again before the first use.
+    pub(crate) async fn start(store: ProjectStore, admin: ProjectAdmin) -> Result<Self, Invalid> {
+        let active = store.call(|requests| requests.projects()).await;
+        let active = active.map_err(|_| Invalid)?;
+        Ok(Self {
+            at_start: Arc::new(active.into_iter().map(|(id, _)| id).collect()),
             store,
             admin: Arc::new(Mutex::new(admin)),
             shares: Arc::default(),
-        }
+            stuck: Arc::default(),
+            saved: Arc::default(),
+        })
     }
 
-    /// Only after the portal checked the live owner.
-    pub(crate) async fn share(&self, human: HumanId, project: String) -> Result<(), Invalid> {
+    /// Delete the records of projects that are not active at the gateway start. Without
+    /// this, a second restart before the first use could open an old share. So an error
+    /// must stop the start.
+    pub(super) fn prune(&self, mut spaces: Spaces) -> Result<(), Invalid> {
+        let mut pruned = Ok(());
+        for (id, project) in spaces.saved_shares().map_err(|_| Invalid)? {
+            if !self.at_start.contains(&project) && spaces.delete_share(&id, &project).is_err() {
+                pruned = Err(Invalid);
+            }
+        }
+        pruned
+    }
+
+    /// Read the records once for each gateway run. A failed read refuses every share.
+    pub(crate) fn open(
+        &self,
+        spaces: impl FnOnce() -> Result<Spaces, Invalid>,
+        person: impl Fn(&[u8; 32]) -> Known,
+    ) -> Result<(), Invalid> {
+        let mut saved = self.saved.lock();
+        if saved.is_none() {
+            let mut state = Saved {
+                spaces: spaces()?,
+                pending: Vec::new(),
+                unreadable: Vec::new(),
+                failed: Vec::new(),
+                gone: Vec::new(),
+            };
+            for (id, project) in state.spaces.saved_shares().map_err(|_| Invalid)? {
+                match person(&id) {
+                    // `prune` deletes these at the start. Never open one that is still here.
+                    Known::Member(_) | Known::Unreadable(_)
+                        if !self.at_start.contains(&project) =>
+                    {
+                        state.failed.push((id, project));
+                    }
+                    Known::Member(human) => state.pending.push((human, project)),
+                    // Nobody gets this share. A failure stays in the list of `gone`.
+                    Known::Gone => {
+                        let _ = state.delete_person(&id);
+                    }
+                    Known::Unreadable(person) => {
+                        state.unreadable.push((person, project));
+                        glog!("Cannot read the person of a saved project share. It stays closed.");
+                    }
+                }
+            }
+            *saved = Some(state);
+        }
+        Ok(())
+    }
+
+    fn record<T>(
+        &self,
+        change: impl FnOnce(&mut Saved) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        change(self.saved.lock().as_mut().ok_or(Invalid)?)
+    }
+
+    /// Grant the saved shares again. A share of an archived project waits. A person who
+    /// left after the records were read loses the record.
+    async fn restore(
+        &self,
+        admin: &mut ProjectAdmin,
+        authority: &Authority<Roster>,
+    ) -> Result<(), Invalid> {
+        let (pending, is_ready) = self.record(|saved| {
+            saved.retry();
+            Ok((saved.pending.clone(), saved.is_ready()))
+        })?;
+        if is_ready {
+            return Ok(());
+        }
+        let active = self.all().await?;
+        for (human, project) in pending {
+            // One failed check must not keep the other shares from their turn.
+            let is_current = match is_member(authority, human) {
+                Ok(is_member) => is_member,
+                Err(_) => {
+                    glog!(
+                        "Cannot check the person of a saved project share. The next use tries again."
+                    );
+                    continue;
+                }
+            };
+            if is_current {
+                if !active.iter().any(|(id, _)| *id == project) {
+                    continue;
+                }
+                self.closing(human, &project);
+                let granted = admin
+                    .grant(human, &project, vec![(Right::Read, u64::MAX)])
+                    .await;
+                // This share stays closed and the next use tries again. The others open.
+                let Ok(pin) = granted else {
+                    glog!("Cannot open a saved project share. The next use tries again.");
+                    let _ = self.undo(admin, human, project).await;
+                    continue;
+                };
+                // The person can leave during the grant.
+                match is_member(authority, human) {
+                    Ok(true) => {
+                        self.settled(human, &project)?;
+                        self.opened(human, project, pin);
+                    }
+                    Ok(false) => {
+                        let _ = self.record(|saved| saved.end(human, &project));
+                        let _ = self.undo(admin, human, project).await;
+                    }
+                    // The record stays in the queue, so the next use tries again.
+                    Err(_) => {
+                        let _ = self.undo(admin, human, project).await;
+                    }
+                }
+            } else {
+                // A failed delete goes to the log, not to the person who happens to call now.
+                let _ = self.record(|saved| saved.end(human, &project));
+            }
+        }
+        Ok(())
+    }
+
+    fn opened(&self, human: HumanId, project: String, pin: Pin) {
+        let key = (human.id(), project);
+        self.shares.lock().insert(key.clone(), pin);
+        self.stuck.lock().remove(&key);
+    }
+
+    /// Close the reads and keep the right in the list of the owner. Call it before a
+    /// wait that changes the right, so that a stop there does not hide the right.
+    fn closing(&self, human: HumanId, project: &str) {
+        let key = (human.id(), project.to_owned());
+        self.stuck.lock().insert(key.clone());
+        self.shares.lock().remove(&key);
+    }
+
+    /// Close the reads, then take back the right. If that fails, the share stays in the
+    /// list of the owner without a pin, and `forget` finds it.
+    async fn undo(
+        &self,
+        admin: &mut ProjectAdmin,
+        human: HumanId,
+        project: String,
+    ) -> Result<(), Invalid> {
+        self.closing(human, &project);
+        if admin.withdraw(human, &project).await.is_err() {
+            glog!("Cannot withdraw a project right. The share stays in the list of the owner.");
+            return Err(Invalid);
+        }
+        self.stuck.lock().remove(&(human.id(), project));
+        Ok(())
+    }
+
+    /// This share needs no more work from `restore`.
+    fn settled(&self, human: HumanId, project: &str) -> Result<(), Invalid> {
+        self.record(|saved| {
+            saved.settle(human.id().as_bytes(), project);
+            Ok(())
+        })
+    }
+
+    /// Call before a read or a list, so that it sees the saved shares.
+    pub(crate) async fn ready(&self, authority: &Authority<Roster>) -> Result<(), Invalid> {
+        let is_ready = self.record(|saved| {
+            saved.retry();
+            Ok(saved.is_ready())
+        })?;
+        if is_ready {
+            return Ok(());
+        }
         let mut admin = self.admin.lock().await;
+        self.restore(&mut admin, authority).await
+    }
+
+    /// For the owner only, after the last wait. A record that cannot be deleted could open
+    /// its share after a restart, so the owner gets an error until the delete works. This
+    /// list is in memory: if the gateway stops first, the share can come back.
+    pub(crate) fn check_records(&self) -> Result<(), Invalid> {
+        self.record(|saved| {
+            let is_clean = saved.failed.is_empty() && saved.gone.is_empty();
+            is_clean.then_some(()).ok_or(Invalid)
+        })
+    }
+
+    /// Only after the portal checked the live owner. The record is written under the lock
+    /// of the roster, so a removed person cannot get a late one. `forget` waits for `admin`.
+    pub(crate) async fn share(
+        &self,
+        human: HumanId,
+        project: String,
+        authority: &Authority<Roster>,
+    ) -> Result<(), Invalid> {
+        let mut admin = self.admin.lock().await;
+        self.restore(&mut admin, authority).await?;
+        // The owner must not get a success while an ended share can still come back.
+        self.check_records()?;
         let id = project.clone();
         self.store
             .call(move |requests| requests.shareable(&id))
             .await
             .map_err(|_| Invalid)?;
-        let pin = admin
+        authority.registry(|roster| {
+            let people = roster.people();
+            if !people.iter().any(|(id, _)| *id == human.id()) {
+                return Err(Invalid);
+            }
+            self.record(|saved| {
+                // A late delete for this person would also remove the new record.
+                if saved.gone.contains(human.id().as_bytes()) {
+                    return Err(Invalid);
+                }
+                let row = saved.spaces.save_share(human.id().as_bytes(), &project);
+                row.map_err(|_| Invalid)?;
+                saved.clear_failed(human.id().as_bytes(), &project);
+                // This grant replaces a share that waits.
+                saved.settle(human.id().as_bytes(), &project);
+                Ok(())
+            })
+        })?;
+        self.closing(human, &project);
+        let granted = admin
             .grant(human, &project, vec![(Right::Read, u64::MAX)])
-            .await
-            .map_err(|_| Invalid)?;
-        self.shares.lock().insert((human.id(), project), pin);
+            .await;
+        let Ok(pin) = granted else {
+            let _ = self.record(|saved| saved.end(human, &project));
+            let _ = self.undo(&mut admin, human, project).await;
+            return Err(Invalid);
+        };
+        // The person can leave during the grant. The owner must not see a success then.
+        // A failed check counts as a person who left.
+        if !is_member(authority, human).unwrap_or(false) {
+            // Both failures stay visible: in `check_records` and in the list of shares.
+            let _ = self.record(|saved| saved.end(human, &project));
+            let _ = self.undo(&mut admin, human, project).await;
+            return Err(Invalid);
+        }
+        self.opened(human, project, pin);
         Ok(())
     }
 
@@ -72,13 +361,22 @@ impl Projects {
             .map_err(|_| Invalid)
     }
 
-    /// Who can read what: person and project.
+    /// Person and project of each share that is open or waits, and of each right that is
+    /// still to withdraw. The owner can end each of them.
     pub(crate) fn shares(&self) -> Vec<(IdentityId, String)> {
-        self.shares.lock().keys().cloned().collect()
+        let mut all: HashSet<_> = self.shares.lock().keys().cloned().collect();
+        all.extend(self.stuck.lock().iter().cloned());
+        if let Some(saved) = self.saved.lock().as_ref() {
+            let waiting = saved.pending.iter();
+            all.extend(waiting.map(|(human, project)| (human.id(), project.clone())));
+            all.extend(saved.unreadable.iter().cloned());
+        }
+        all.into_iter().collect()
     }
 
     /// Projects that this person can read now.
     pub(crate) async fn shared(&self, caller: Caller) -> Result<Vec<(String, String)>, Invalid> {
+        self.ready(&caller.authority).await?;
         let human = caller.target.human;
         let pins: Vec<_> = self
             .shares
@@ -87,6 +385,7 @@ impl Projects {
             .filter(|((id, _), _)| *id == human)
             .map(|((_, project), pin)| (project.clone(), pin.clone()))
             .collect();
+        let shares = self.shares.clone();
         self.store
             .call(move |mut requests| {
                 let names: HashMap<_, _> = requests.projects()?.into_iter().collect();
@@ -99,6 +398,9 @@ impl Projects {
                         open.push((project, name.clone()));
                     }
                 }
+                // All together and last: a share can end while the others are checked.
+                let held = shares.lock();
+                open.retain(|(project, _)| held.contains_key(&(human, project.clone())));
                 Ok(open)
             })
             .await
@@ -113,14 +415,17 @@ impl Projects {
         project: String,
         read: impl FnOnce(&Requests<'_>, &str) -> vis_store::Result<T> + Send + 'static,
     ) -> Result<T, Invalid> {
+        self.ready(&caller.authority).await?;
         let key = (caller.target.human, project);
         let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
-        let (_, project) = key;
+        let shares = self.shares.clone();
         self.store
             .call(move |mut requests| {
-                caller.check(&mut requests, &project, &pin)?;
-                let value = read(&requests, &project)?;
-                caller.check(&mut requests, &project, &pin)?;
+                let project = &key.1;
+                caller.check(&mut requests, project, &pin)?;
+                let value = read(&requests, project)?;
+                caller.check(&mut requests, project, &pin)?;
+                is_open(&shares, &key)?;
                 Ok(value)
             })
             .await
@@ -136,17 +441,20 @@ impl Projects {
         project: String,
         query: FileQuery,
     ) -> Result<FileReply, Invalid> {
+        self.ready(&caller.authority).await?;
         let key = (caller.target.human, project);
         let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
-        let (_, project) = key;
+        let shares = self.shares.clone();
         self.store
             .call(move |mut requests| {
+                let project = &key.1;
                 // An archived project is closed, as it is for sessions.
-                requests.shareable(&project)?;
-                caller.check(&mut requests, &project, &pin)?;
-                let reply = caller.files(&mut requests, &project, &pin, &query)?;
-                requests.shareable(&project)?;
-                caller.check(&mut requests, &project, &pin)?;
+                requests.shareable(project)?;
+                caller.check(&mut requests, project, &pin)?;
+                let reply = caller.files(&mut requests, project, &pin, &query)?;
+                requests.shareable(project)?;
+                caller.check(&mut requests, project, &pin)?;
+                is_open(&shares, &key)?;
                 Ok(reply)
             })
             .await
@@ -154,24 +462,161 @@ impl Projects {
     }
 
     /// End every share of a removed person.
-    pub(crate) async fn forget(&self, human: HumanId) -> Result<(), Invalid> {
-        let held: Vec<_> = self
-            .shares()
-            .into_iter()
-            .filter(|(id, _)| *id == human.id())
-            .collect();
-        for (_, project) in held {
-            self.withdraw(human, project).await?;
+    pub(crate) async fn forget(
+        &self,
+        human: HumanId,
+        authority: &Authority<Roster>,
+    ) -> Result<(), Invalid> {
+        // Records first: a request that stops here must not bring access back later.
+        let mut held = Vec::new();
+        let mut ended = self.record(|saved| {
+            saved.retry();
+            // A restore that runs now can still grant these.
+            let own = saved.pending.iter().filter(|(id, _)| id.id() == human.id());
+            held.extend(own.map(|(_, project)| project.clone()));
+            saved.pending.retain(|(id, _)| id.id() != human.id());
+            saved.delete_person(human.id().as_bytes())
+        });
+        // Wait for a share or a restore that already runs. Its right is then in the list,
+        // and its record goes away here. A later share refuses this person.
+        let mut admin = self.admin.lock().await;
+        let late = self.record(|saved| saved.delete_person(human.id().as_bytes()));
+        // The first use after a start also settles the shares of the other people.
+        let restored = self.restore(&mut admin, authority).await;
+        drop(admin);
+        ended = late.and(restored).and(ended);
+        for (id, project) in self.shares() {
+            if id == human.id() && !held.contains(&project) {
+                held.push(project);
+            }
         }
-        Ok(())
+        // Try each one. One failure must not keep the other shares.
+        for project in held {
+            ended = self.withdraw(human, project, authority).await.and(ended);
+        }
+        ended.and(self.check_records())
     }
 
     /// Works for a project or a person that no longer exists.
-    pub(crate) async fn withdraw(&self, human: HumanId, project: String) -> Result<(), Invalid> {
+    pub(crate) async fn withdraw(
+        &self,
+        human: HumanId,
+        project: String,
+        authority: &Authority<Roster>,
+    ) -> Result<(), Invalid> {
+        // The store takes any spelling of an ID here. The records keep one.
+        let project = project.to_ascii_lowercase();
         let mut admin = self.admin.lock().await;
-        admin.withdraw(human, &project).await.map_err(|_| Invalid)?;
-        self.shares.lock().remove(&(human.id(), project));
-        Ok(())
+        // Close the reads first. Then try to delete the record and, also when that fails, to
+        // take back the right in the store. Reads stay closed if either one fails. A read
+        // that passed its last check before this can still arrive.
+        self.closing(human, &project);
+        let record = self.record(|saved| {
+            saved.retry();
+            saved.end(human, &project)
+        });
+        // This share has left the queue, so only the other saved shares open here.
+        let restored = self.restore(&mut admin, authority).await;
+        self.undo(&mut admin, human, project).await?;
+        // Also an error when the record of another ended share is still there.
+        record.and(restored).and(self.check_records())
+    }
+
+    /// End the share of a person whose identity cannot be read. If the identity became
+    /// unreadable after this run opened the share, reads work until this call. This closes
+    /// the reads and tries to delete the record. It does not open other saved shares. The
+    /// store cannot end an open right without the identity, so then the owner gets an error
+    /// and still sees the share in the list.
+    pub(crate) async fn withdraw_unreadable(
+        &self,
+        id: [u8; 32],
+        project: String,
+    ) -> Result<(), Invalid> {
+        let project = project.to_ascii_lowercase();
+        let _admin = self.admin.lock().await;
+        let is_this =
+            |(person, held): &&(IdentityId, String)| *person.as_bytes() == id && *held == project;
+        let live = self.shares.lock().keys().find(is_this).cloned();
+        if let Some(live) = live {
+            self.stuck.lock().insert(live.clone());
+            self.shares.lock().remove(&live);
+        }
+        self.record(|saved| {
+            saved.retry();
+            saved.settle(&id, &project);
+            saved.delete(&id, &project)
+        })?;
+        let is_stuck = self.stuck.lock().iter().any(|held| is_this(&held));
+        if is_stuck {
+            return Err(Invalid);
+        }
+        self.check_records()
+    }
+}
+
+fn is_member(authority: &Authority<Roster>, human: HumanId) -> Result<bool, Invalid> {
+    let people = authority.registry(|roster| Ok(roster.people()))?;
+    Ok(people.iter().any(|(id, _)| *id == human.id()))
+}
+
+impl Saved {
+    fn settle(&mut self, id: &[u8; 32], project: &str) {
+        self.pending
+            .retain(|(human, held)| human.id().as_bytes() != id || held != project);
+        self.unreadable
+            .retain(|(person, held)| person.as_bytes() != id || held != project);
+    }
+
+    fn is_ready(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// Leave the queue and delete the record in one step, under one lock. So a failed
+    /// delete cannot open the share later, and `check_records` never misses it.
+    fn end(&mut self, human: HumanId, project: &str) -> Result<(), Invalid> {
+        self.settle(human.id().as_bytes(), project);
+        self.delete(human.id().as_bytes(), project)
+    }
+
+    fn delete(&mut self, id: &[u8; 32], project: &str) -> Result<(), Invalid> {
+        self.clear_failed(id, project);
+        let row = self.spaces.delete_share(id, project);
+        row.map_err(|_| {
+            glog!("Cannot delete the record of an ended project share. The next use tries again.");
+            self.failed.push((*id, project.to_owned()));
+            Invalid
+        })
+    }
+
+    /// Delete every record of a removed person. A failure stays in `gone`.
+    fn delete_person(&mut self, id: &[u8; 32]) -> Result<(), Invalid> {
+        self.failed.retain(|(other, _)| other != id);
+        self.gone.retain(|other| other != id);
+        self.unreadable
+            .retain(|(person, _)| person.as_bytes() != id);
+        let rows = self.spaces.delete_shares_of(id);
+        rows.map_err(|_| {
+            glog!(
+                "Cannot delete the project shares of a removed person. The next use tries again."
+            );
+            self.gone.push(*id);
+            Invalid
+        })
+    }
+
+    fn clear_failed(&mut self, id: &[u8; 32], project: &str) {
+        self.failed
+            .retain(|(other, held)| other != id || held != project);
+    }
+
+    fn retry(&mut self) {
+        for (id, project) in std::mem::take(&mut self.failed) {
+            // A new failure puts it back in the list.
+            let _ = self.delete(&id, &project);
+        }
+        for id in std::mem::take(&mut self.gone) {
+            let _ = self.delete_person(&id);
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 //! Council between a member and the gateway owner. The store thread checks the
 //! login and both people again for every operation. Joined links are durable.
 use super::{
-    Genesis, IdentityId, Installation, Invalid, Kind, Site, projects::Caller, projects::Projects,
+    Genesis, IdentityId, Installation, Invalid, Kind, Site,
+    projects::{Caller, Known, Projects},
 };
 use crate::{
     client_proof::authority::Client,
@@ -21,7 +22,7 @@ use std::{
 use vis_codec::lock::Lock;
 use vis_crypto::genesis::HumanId;
 use vis_store::Error;
-use vis_store_sqlite::SqliteStore;
+use vis_store_sqlite::{SqliteStore, spaces::Spaces};
 
 /// Directories of the main store and of the separate Council database.
 #[derive(Clone)]
@@ -85,6 +86,11 @@ impl Council {
         }
     }
 
+    /// The database that also keeps the project shares.
+    fn spaces(&self, host: &Genesis) -> Result<Spaces, Invalid> {
+        desk::spaces(&self.places.council, host).map_err(|_| Invalid)
+    }
+
     /// The desk needs the claimed owner, so the first use opens it.
     pub(crate) fn open(
         &self,
@@ -95,7 +101,7 @@ impl Council {
         if desk.is_none() {
             let (host, owner) = installed()?;
             let open = |path: &Path| SqliteStore::open(path).map_err(|_| Invalid);
-            let spaces = desk::spaces(&self.places.council, &host).map_err(|_| Invalid)?;
+            let spaces = self.spaces(&host)?;
             let stores = (open(&self.places.main)?, open(&self.places.council)?);
             let opened = Desk::new(host, owner, stores, spaces, person).map_err(|_| Invalid)?;
             self.owner.set(Some(owner));
@@ -276,6 +282,34 @@ impl<I: Installation> Site<I> {
             },
         )?;
         Ok(council)
+    }
+
+    /// Call once at the gateway start, before anyone can make an archived project active.
+    pub(crate) fn prune_shares(&self) -> Result<(), Invalid> {
+        let projects = self.projects.as_ref().ok_or(Invalid)?;
+        let council = self.council.as_ref().ok_or(Invalid)?;
+        projects.prune(council.spaces(&self.installation.gateway()?)?)
+    }
+
+    /// Projects with their saved shares. Only a current member keeps a share.
+    pub(crate) fn open_shares(&self) -> Result<(), Invalid> {
+        let projects = self.projects.as_ref().ok_or(Invalid)?;
+        let council = self.council.as_ref().ok_or(Invalid)?;
+        let state = self.state.as_ref().ok_or(Invalid)?;
+        let people = state.authority.registry(|roster| Ok(roster.people()))?;
+        projects.open(
+            || council.spaces(&self.installation.gateway()?),
+            |id| {
+                let Some((held, _)) = people.iter().find(|(person, _)| person.as_bytes() == id)
+                else {
+                    return Known::Gone;
+                };
+                let person = state.evidence.load(Kind::Human, id).map_err(|_| Invalid);
+                person
+                    .and_then(|person| person.human_id())
+                    .map_or(Known::Unreadable(*held), Known::Member)
+            },
+        )
     }
 }
 

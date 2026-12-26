@@ -67,8 +67,13 @@ pub(super) async fn attach(
         .finish(store.clone())
         .await
         .map_err(|_| io::Error::other("Cannot open project sharing"))?;
+    let projects = Projects::start(projects, admin)
+        .await
+        .map_err(|_| io::Error::other("Cannot read the projects for sharing"))?;
     if let Some(portal) = PORTAL.lock().as_mut() {
-        portal.attach(Projects::new(projects, admin), places);
+        portal
+            .attach(projects, places)
+            .map_err(|_| io::Error::other("Cannot delete the saved shares of archived projects"))?;
         portal.reach(addresses);
     }
     Ok(())
@@ -229,7 +234,9 @@ mod tests {
             })))
         }
 
-        fn attach(&mut self, _: Projects, _: Places) {}
+        fn attach(&mut self, _: Projects, _: Places) -> Result<(), Invalid> {
+            Ok(())
+        }
 
         fn reach(&mut self, _: Vec<String>) {}
     }

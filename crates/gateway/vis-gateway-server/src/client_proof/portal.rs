@@ -78,7 +78,8 @@ pub(crate) trait Portal: Send {
     ) -> Result<Reply, Invalid>;
 
     /// Give the portal the project shares and Council once the main store is open.
-    fn attach(&mut self, projects: Projects, places: Places);
+    /// On an error the portal has no projects and no Council. The gateway must not start.
+    fn attach(&mut self, projects: Projects, places: Places) -> Result<(), Invalid>;
 
     /// Addresses for browser links, best first.
     fn reach(&mut self, addresses: Vec<String>);
@@ -262,9 +263,15 @@ impl<I: Installation + Send> Portal for Site<I> {
         }
     }
 
-    fn attach(&mut self, projects: Projects, places: Places) {
+    fn attach(&mut self, projects: Projects, places: Places) -> Result<(), Invalid> {
         self.council = Some(Council::new(projects.clone(), places));
         self.projects = Some(projects);
+        let pruned = self.prune_shares();
+        if pruned.is_err() {
+            self.council = None;
+            self.projects = None;
+        }
+        pruned
     }
 
     fn reach(&mut self, addresses: Vec<String>) {
@@ -283,13 +290,16 @@ impl<I: Installation> Site<I> {
     /// Remove first. A failed withdrawal cannot keep access: the login is gone.
     fn remove_person(&mut self, bearer: &Bearer, body: &[u8]) -> Result<Later, Invalid> {
         let Remove { human } = read(body)?;
-        let (_, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
+        let (state, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
+        let authority = state.authority.clone();
         self.people(target, &credential)?;
         let person = self.human(&human)?;
         self.remove(target, &credential, &unhex(&human).ok_or(Invalid)?)?;
         // Opened after the removal, a new desk already drops the saved links of
         // this person, also when their directory is damaged.
         let council = self.council.is_some().then(|| self.council());
+        // On a failure `forget` still ends the live shares and reports the error.
+        let _ = self.open_shares();
         let projects = self.projects.clone();
         Ok(Box::pin(async move {
             // Try both. One failure must not keep the other access.
@@ -299,7 +309,7 @@ impl<I: Installation> Site<I> {
                 None => Ok(()),
             };
             if let Some(projects) = projects {
-                projects.forget(person).await?;
+                projects.forget(person, &authority).await?;
             }
             links?;
             Ok(json!({"removed": true}))
@@ -315,6 +325,7 @@ impl<I: Installation> Site<I> {
             target,
             credential,
         };
+        self.open_shares()?;
         // Lists the people only for the live owner.
         let people = self.people(target, &caller.credential).ok();
         let rows = |list: Vec<(String, String)>| -> Vec<Value> {
@@ -329,7 +340,10 @@ impl<I: Installation> Site<I> {
                     if people.is_none() {
                         return Ok(json!({"projects": rows(projects.shared(caller).await?)}));
                     }
+                    projects.ready(&caller.authority).await?;
                     let list = rows(projects.all().await?);
+                    // After the last wait: a delete can fail while this list waits.
+                    projects.check_records()?;
                     let shares: Vec<_> = projects
                         .shares()
                         .into_iter()
@@ -348,16 +362,25 @@ impl<I: Installation> Site<I> {
                     .find(|p| p.id == person.id() && p.id != target.human)
                     .ok_or(Invalid)?;
                 Ok(Box::pin(async move {
-                    projects.share(person, project).await?;
+                    projects.share(person, project, &caller.authority).await?;
                     Ok(json!({"shared": true}))
                 }))
             }
             "/withdraw" => {
                 let Share { human, project } = read(body)?;
                 people.ok_or(Invalid)?;
-                let person = self.human(&human)?;
+                let id: [u8; 32] = unhex(&human).ok_or(Invalid)?;
+                let person = self.human(&human);
                 Ok(Box::pin(async move {
-                    projects.withdraw(person, project).await?;
+                    match person {
+                        Ok(person) => {
+                            projects
+                                .withdraw(person, project, &caller.authority)
+                                .await?;
+                        }
+                        // The owner can end this share also when the identity is damaged.
+                        Err(_) => projects.withdraw_unreadable(id, project).await?,
+                    }
                     Ok(json!({"withdrawn": true}))
                 }))
             }

@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS council_file (
     name TEXT NOT NULL, media_type TEXT NOT NULL, text TEXT NOT NULL,
     FOREIGN KEY(gateway, link) REFERENCES council_link(gateway, session) ON DELETE CASCADE
 ) STRICT;
-CREATE INDEX IF NOT EXISTS council_file_link ON council_file(gateway, link, id);";
+CREATE INDEX IF NOT EXISTS council_file_link ON council_file(gateway, link, id);
+CREATE TABLE IF NOT EXISTS project_share (
+    gateway TEXT NOT NULL, person BLOB NOT NULL CHECK(length(person)=32),
+    project TEXT NOT NULL, PRIMARY KEY(gateway, person, project)
+) STRICT;";
 
 /// One session that the owner selected, with the approval it had then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,6 +233,63 @@ impl Spaces {
         })?;
         Ok(rows.next().transpose()?)
     }
+
+    /// Record that a person may read a project. Saving it again changes nothing.
+    pub fn save_share(&mut self, person: &[u8; 32], project: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO project_share(gateway,person,project) VALUES (?1,?2,?3)
+             ON CONFLICT DO NOTHING",
+            params![self.gateway, person, project],
+        )?;
+        Ok(())
+    }
+
+    /// Every recorded share of this gateway: person and project.
+    pub fn saved_shares(&self) -> Result<Vec<([u8; 32], String)>> {
+        let mut query = self.db.prepare(
+            "SELECT person,project FROM project_share WHERE gateway=?1 ORDER BY person,project",
+        )?;
+        let rows = query.query_map([&self.gateway], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn delete_share(&mut self, person: &[u8; 32], project: &str) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM project_share WHERE gateway=?1 AND person=?2 AND project=?3",
+            params![self.gateway, person, project],
+        )?;
+        Ok(())
+    }
+
+    /// End every recorded share of a removed person.
+    pub fn delete_shares_of(&mut self, person: &[u8; 32]) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM project_share WHERE gateway=?1 AND person=?2",
+            params![self.gateway, person],
+        )?;
+        Ok(())
+    }
+
+    /// Make each delete of a share record fail, or let it work again.
+    #[cfg(feature = "test-space-opens")]
+    pub fn refuse_share_deletes(&self, is_refused: bool) -> Result<()> {
+        self.db.execute_batch(if is_refused {
+            "CREATE TRIGGER refuse_share_delete BEFORE DELETE ON project_share
+             BEGIN SELECT RAISE(ABORT, 'refused by a test'); END;"
+        } else {
+            "DROP TRIGGER refuse_share_delete;"
+        })?;
+        Ok(())
+    }
+
+    /// The number of share records of every gateway in this database.
+    #[cfg(feature = "test-space-opens")]
+    pub fn share_records(&self) -> Result<i64> {
+        let count = self
+            .db
+            .query_row("SELECT count(*) FROM project_share", [], |row| row.get(0))?;
+        Ok(count)
+    }
 }
 
 #[cfg(test)]
@@ -293,6 +354,29 @@ mod tests {
         assert!(other.saved_links().unwrap().is_empty());
         assert!(other.sent_files("one").unwrap().is_empty());
         assert_eq!(other.sent_file("one", first).unwrap(), None);
+    }
+
+    #[test]
+    fn shares_survive_a_restart_until_they_are_deleted() {
+        let dir = Directory::new();
+        let open = |gateway| Spaces::open(&dir.0, gateway).unwrap();
+        let (one, two) = ([1; 32], [2; 32]);
+        let mut home = open("home");
+        for (person, project) in [(one, "a"), (one, "a"), (one, "b"), (two, "a")] {
+            home.save_share(&person, project).unwrap();
+        }
+        let mut other = open("other");
+        other.save_share(&one, "a").unwrap();
+        home.delete_share(&one, "a").unwrap();
+        drop(home);
+
+        let mut home = open("home");
+        let kept = [(one, "b".to_owned()), (two, "a".to_owned())];
+        assert_eq!(home.saved_shares().unwrap(), kept);
+        home.delete_shares_of(&one).unwrap();
+        drop(home);
+        assert_eq!(open("home").saved_shares().unwrap(), kept[1..]);
+        assert_eq!(other.saved_shares().unwrap(), [(one, "a".to_owned())]);
     }
 
     #[test]
