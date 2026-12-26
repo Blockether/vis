@@ -33,6 +33,16 @@ it('renders a leading command beside a paste without changing the text', () => {
   expect(container.querySelector('[data-command]')).toBeNull();
 });
 
+// User report: a sent message showed `#` and `**`, but an answer did not.
+it('renders a sent message as an answer, with its chips in place', () => {
+  const { container } = render(<UserMessage>{'# Plan\nRead **[Attached File: src/main.ts] now**\n- a\n- b'}</UserMessage>);
+  const message = container.querySelector('[data-search-text]')!;
+  expect(message.textContent).not.toMatch(/[#*]/);
+  expect(message.querySelector('h1')?.textContent).toBe('Plan');
+  expect(message.querySelector('strong [data-file-reference]')?.textContent).toBe('main.ts');
+  expect([...message.querySelectorAll('li')].map((item) => item.textContent?.trim())).toEqual(['a', 'b']);
+});
+
 it('shows files inline beside a command and a folded paste', () => {
   const { container } = render(<UserMessage>{'/goal check [Attached File: src/main.ts] and [Attached File: docs/my file.md]\n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
   expect(container.querySelector('[data-command]')).not.toBeNull();

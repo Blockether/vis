@@ -1,7 +1,7 @@
 import {
   type SetStateAction, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from 'react';
-import type { ComposerEditorElement } from '../../components/ComposerEditor';
+import type { ComposerEditorElement } from '../../components/composer-box';
 import { attachmentUploadKey } from '../../lib/attachment-identity';
 import type { PendingAttachment } from '../../lib/attachments';
 import { insertCommentReferences } from '../../lib/composer-comments';

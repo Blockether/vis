@@ -1,4 +1,5 @@
-import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
+import { ComposerEditor } from '../components/ComposerEditor';
+import type { ComposerEditorElement } from '../components/composer-box';
 import { ComposerResponseControls } from '../components/ComposerResponseControls';
 import { LiveVoiceIcon, MicIcon, SendIcon, StopIcon } from '../components/icons';
 import { Plus } from 'lucide-react';

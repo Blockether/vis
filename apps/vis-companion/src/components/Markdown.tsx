@@ -30,7 +30,8 @@ import { DataTable } from './DataTable';
 import { CheckIcon } from './icons';
 import { JustifiedProse } from './JustifiedProse';
 import { FileUrlLink, SessionLink, TEXT_LINK as MARKDOWN_LINK, WebLink } from './linked-text';
-import { INLINE_CODE_CLASS } from './markdown-look';
+import { AUTHORED_MATH, authoredMarkdown, isLiteralLine, remarkAuthored, remarkChips } from '../lib/markdown-source';
+import { BLOCK_LOOK, HEADING_TYPE, MARKDOWN_LOOK } from './markdown-look';
 import { mediaMeta } from './media-info';
 import { MermaidBlock } from './MermaidBlock';
 
@@ -90,6 +91,14 @@ function rehypeStandaloneImages() {
 }
 
 const IMAGE_PLUGINS = [rehypeStandaloneImages];
+
+/** A message that a person wrote: the same look, with the grammar of `markdown-source`. */
+const AUTHORED_MARKDOWN = markdownRenderer({
+  remarkPlugins: [remarkMessageGfm, remarkAuthored, remarkChips, remarkBareLinks, remarkBreaks],
+  rehypePlugins: IMAGE_PLUGINS,
+  urlTransform: markdownUrlTransform,
+  math: AUTHORED_MATH,
+});
 
 /** A message: GitHub markdown, with figures and the links that this app opens. */
 const MESSAGE_MARKDOWN = markdownRenderer({
@@ -163,12 +172,26 @@ type MarkdownOptions = {
   hardBreaks?: boolean;
   /** Compose authored reasoning lines separately while retaining their hard breaks. */
   justifyHardBreaks?: boolean;
+  /** A person wrote the text: each new line is a new line, and nothing that they typed vanishes. */
+  authored?: boolean;
+  /** The chips of an authored text, in the order of `joinChips`. */
+  chips?: readonly ReactNode[];
   /** The enclosing result owns the frame and padding of nested code and diffs. */
   nested?: boolean;
   onOpenAttachment?: OpenAttachment;
   /** Embedded result dividers share the level below their enclosing step. */
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
 };
+
+/** An authored line that keeps its own spacing. */
+const LITERAL_LINE = 'whitespace-pre-wrap text-left';
+
+/** A line with the indent that `authoredMarkdown` kept, as the plain spaces of its author. */
+function asTyped(line: ReactNode[]): ReactNode[] {
+  const first = line.findIndex((part) => part !== '');
+  return line.map((part, index) =>
+    (index === first && typeof part === 'string' ? part.replace(/^\u00a0+/, (indent) => ' '.repeat(indent.length)) : part));
+}
 
 /** One piece of a markdown text: whole top-level blocks, without the frame of the text. */
 const MarkdownPiece = memo(function MarkdownPiece({
@@ -177,6 +200,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
   compact = false,
   hardBreaks = false,
   justifyHardBreaks = false,
+  authored = false,
+  chips,
   nested = false,
   onOpenAttachment,
   headingLevel,
@@ -215,7 +240,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
       </Button>
     );
   };
-  return (hardBreaks ? HARD_BREAK_MARKDOWN : MESSAGE_MARKDOWN)(children, {
+  const renderer = authored ? AUTHORED_MARKDOWN : hardBreaks ? HARD_BREAK_MARKDOWN : MESSAGE_MARKDOWN;
+  return renderer(children, {
+    ...(chips && { 'vis-chip': ({ index }: { index: number }) => <>{chips[index]}</> }),
     a: ({ children, href, title, node }) => {
       if (inlinePreview) return <span>{children}</span>;
       // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
@@ -280,18 +307,18 @@ const MarkdownPiece = memo(function MarkdownPiece({
     },
     blockquote: ({ children: quote }) => (
       <blockquote
-        className={`${compact ? 'my-(--layout-sm) pl-(--layout-md)' : 'my-(--layout-md) pl-(--layout-lg)'} border-l border-edge-strong text-dialog-hint`}
+        className={`${compact ? 'my-(--layout-sm) pl-(--layout-md)' : 'my-(--layout-md) pl-(--layout-lg)'} ${BLOCK_LOOK.quote}`}
       >
         {quote}
       </blockquote>
     ),
     code: ({ children: inline }) => (
-      <code className={INLINE_CODE_CLASS}>{inline}</code>
+      <code className={MARKDOWN_LOOK.code}>{inline}</code>
     ),
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-markdown-title', 'mb-(--layout-sm) mt-(--layout-xxl) type-markdown-title')} emphasis-heading spacing-headline text-heading-1`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-markdown-title', `mb-(--layout-sm) mt-(--layout-xxl) ${HEADING_TYPE.heading1}`)} ${MARKDOWN_LOOK.heading1}`}
       >
         {heading1}
       </h1>
@@ -299,7 +326,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h2: ({ children: heading2 }) => (
       <h2
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', 'mb-(--layout-compact) mt-(--layout-xl) type-heading')} emphasis-heading spacing-heading text-heading-2`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', `mb-(--layout-compact) mt-(--layout-xl) ${HEADING_TYPE.heading2}`)} ${MARKDOWN_LOOK.heading2}`}
       >
         {heading2}
       </h2>
@@ -307,7 +334,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h3: ({ children: heading3 }) => (
       <h3
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-section', 'mb-(--layout-xs) mt-(--layout-lg) type-section')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-section', `mb-(--layout-xs) mt-(--layout-lg) ${HEADING_TYPE.heading3}`)} ${MARKDOWN_LOOK.heading3}`}
       >
         {heading3}
       </h3>
@@ -315,7 +342,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h4: ({ children: heading4 }) => (
       <h4
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-description-compact', 'mb-(--layout-hairline) mt-(--layout-control) type-section', 'mb-(--layout-xs) mt-(--layout-wide) type-group')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-description-compact', 'mb-(--layout-hairline) mt-(--layout-control) type-section', `mb-(--layout-xs) mt-(--layout-wide) ${HEADING_TYPE.heading4}`)} ${MARKDOWN_LOOK.heading4}`}
       >
         {heading4}
       </h4>
@@ -323,7 +350,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h5: ({ children: heading5 }) => (
       <h5
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow casing-heading spacing-band', 'mb-(--layout-hairline) mt-(--layout-control) type-group', 'mb-(--layout-xs) mt-(--layout-md) type-description-compact')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow casing-heading spacing-band', 'mb-(--layout-hairline) mt-(--layout-control) type-group', `mb-(--layout-xs) mt-(--layout-md) ${HEADING_TYPE.heading5}`)} ${MARKDOWN_LOOK.heading5}`}
       >
         {heading5}
       </h5>
@@ -331,16 +358,17 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h6: ({ children: heading6 }) => (
       <h6
         aria-level={headingLevel}
-        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow', 'mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-description-compact')} emphasis-heading casing-heading spacing-group text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow', 'mb-(--layout-hairline) mt-(--layout-control) type-description-compact', `mb-(--layout-xs) mt-(--layout-md) ${HEADING_TYPE.heading6}`)} ${MARKDOWN_LOOK.heading6}`}
       >
         {heading6}
       </h6>
     ),
     hr: () => null,
     // A task item shows its box in the marker column, as the TUI shows `[✓]`.
-    li: ({ children: item, className }) => (
+    li: ({ children: item, className, value }) => (
       <JustifiedProse
         as="li"
+        value={typeof value === 'number' ? value : undefined}
         enabled={!nested}
         className={`my-(--layout-hairline) ${runningText} ${className?.includes('task-list-item') ? 'before:!content-none' : ''}`}
       >
@@ -379,7 +407,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     },
     p: ({ children: paragraph }) => {
       const paragraphClass = `${compact ? 'my-(--layout-sm)' : 'my-(--layout-control)'} ${runningText}`;
-      if (justifyHardBreaks && hardBreaks && !nested) {
+      if ((authored || (justifyHardBreaks && hardBreaks)) && !nested) {
         const lines: ReactNode[][] = [[]];
         for (const part of Children.toArray(paragraph)) {
           if (isValidElement(part) && part.type === 'br') {
@@ -399,12 +427,17 @@ const MarkdownPiece = memo(function MarkdownPiece({
           return (
             <div className={paragraphClass}>
               {keyed(lines, (line) => line.filter((part) => typeof part === 'string').join('')).map(({ item: line, key }) => (
-                <JustifiedProse key={key} className={`my-0 min-h-[1lh] ${runningText}`}>
-                  {line}
-                </JustifiedProse>
+                authored && isLiteralLine(extractText(line)) ? (
+                  <p key={key} className={`my-0 ${LITERAL_LINE}`}>{asTyped(line)}</p>
+                ) : (
+                  <JustifiedProse key={key} className={`my-0 min-h-[1lh] ${runningText}`}>
+                    {line}
+                  </JustifiedProse>
+                )
               ))}
             </div>
           );
+        if (authored && isLiteralLine(extractText(paragraph))) return <p className={`my-(--layout-control) ${LITERAL_LINE}`}>{asTyped(Children.toArray(paragraph))}</p>;
       }
       return (
         <JustifiedProse enabled={!nested} className={paragraphClass}>
@@ -496,7 +529,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         />
       );
     },
-    strong: ({ children: strong }) => <strong className="emphasis-heading">{strong}</strong>,
+    strong: ({ children: strong }) => <strong className={MARKDOWN_LOOK.strong}>{strong}</strong>,
     table: ({ children: table }) => (
       <div
         role="region"
@@ -578,7 +611,7 @@ export const Markdown = memo(function Markdown({
   searchText,
   ...options
 }: MarkdownOptions & { children: string; searchPart?: string; searchText?: boolean }) {
-  const pieces = useMarkdownPieces(children);
+  const pieces = useMarkdownPieces(options.authored ? authoredMarkdown(children) : children);
   const language = textLanguage(children);
   return (
     <ProseLanguage value={language}>
@@ -639,7 +672,7 @@ export const InlineMarkdown = memo(function InlineMarkdown({
     em: ({ children: content }) => <em>{content}</em>,
     del: ({ children: content }) => <del>{content}</del>,
     // The code span inherits the line's font size.
-    code: ({ children: code }) => <code className={INLINE_CODE_CLASS}>{code}</code>,
+    code: ({ children: code }) => <code className={MARKDOWN_LOOK.code}>{code}</code>,
     a: ({ children: label, href }) =>
       href && /^https?:\/\//i.test(href) ? (
         <a

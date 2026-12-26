@@ -211,6 +211,12 @@
   }
 }
 
+/* The end of a line that the message box sets by hand: see `LineFix` in composer-box.ts. */
+[data-joint]::after {
+  content: attr(data-joint);
+  white-space: pre;
+}
+
 /* The composer's reasoning chip swaps ONE word in place. Nothing is ever
    emptied while the gateway answers: the word blanking out to an ellipsis for
    the length of a round-trip read as a hole in the footer, not as progress.
@@ -466,6 +472,48 @@ p + .markdown-list {
   left: 0;
   top: 0;
   content: '\2022';
+}
+
+/* The same markers in the message box, where an item is no list element. */
+[data-marker],
+[data-task] {
+  position: relative;
+  padding-left: var(--marker-column, var(--layout-marker));
+}
+
+/* As in a rendered list, only the outer items get the mouse gutter. */
+@variant mouse {
+  [role='textbox'] > :is([data-marker], [data-task]) {
+    margin-left: var(--layout-xs);
+  }
+}
+
+[data-marker]::before {
+  position: absolute;
+  left: 0;
+  top: 0;
+  content: attr(data-marker);
+}
+
+[data-task]::before {
+  position: absolute;
+  left: 0;
+  top: 0.25lh;
+  box-sizing: border-box;
+  width: 1.5ch;
+  height: 1.5ch;
+  border: 1px solid var(--vis-color-field-edge);
+  opacity: 0.7;
+  content: '';
+}
+
+[data-task='done']::before {
+  display: grid;
+  place-content: center;
+  background: var(--vis-color-accent);
+  color: var(--color-accent-foreground);
+  opacity: 1;
+  content: '\2713';
 }
 
 /* The list sizes its own marker column: "9." fits three characters, "10." four and

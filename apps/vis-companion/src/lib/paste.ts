@@ -180,8 +180,8 @@ function splitImagePaths(part: { type: 'text'; text: string; key: string }): Use
   return out;
 }
 
-// The tags of a user message row: one authored line. A paste chip sits inside a line.
-const ROW_TAGS = new Set(['P', 'DIV']);
+// The tags that start a line of a user message. A paste chip sits inside a line.
+const ROW_TAGS = new Set(['P', 'DIV', 'LI', 'PRE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR']);
 
 /**
  * Copy a selection inside the parts of one user message with each closed paste written
@@ -197,21 +197,12 @@ export function copyWithPastes(event: ClipboardEvent<HTMLElement>): void {
   if (!(root.parentElement ?? root).contains(range.commonAncestorContainer)) return;
   const chips = Array.from(root.querySelectorAll('[data-paste], [data-file-reference], [data-command]'));
   if (!chips.some((paste) => range.intersectsNode(paste))) return;
-  let text = '';
-  let hasRow = false;
-  let afterBlock = false;
-  for (const child of Array.from(root.childNodes)) {
-    if (!range.intersectsNode(child)) continue;
-    const block = child instanceof Element && ROW_TAGS.has(child.tagName);
-    if (hasRow && (block || afterBlock)) text += '\n';
-    text += selectedText(child, range);
-    hasRow = true;
-    afterBlock = block;
-  }
+  const text = selectedText(root, range).replace(/^\n+|\n+$/g, '');
   event.preventDefault();
   event.clipboardData.setData('text/plain', text);
 }
 
+/** The selected words of `node`, with each row on its own line. */
 function selectedText(node: Node, range: Range): string {
   if (!range.intersectsNode(node)) return '';
   if (node.nodeType === Node.TEXT_NODE) {
@@ -224,7 +215,17 @@ function selectedText(node: Node, range: Range): string {
   if (node.hasAttribute('data-file-reference')) return node.getAttribute('data-file-reference') ?? '';
   // A paste chip, or any part of its label, stands for the whole paste.
   if (node.hasAttribute('data-paste')) return node.querySelector('code')?.textContent ?? '';
-  return Array.from(node.childNodes, (child) => selectedText(child, range)).join('');
+  if (node.tagName === 'BR') return '\n';
+  let text = '';
+  for (const child of Array.from(node.childNodes)) {
+    const words = selectedText(child, range);
+    if (!words) continue;
+    const isRow = child instanceof Element && ROW_TAGS.has(child.tagName);
+    // Text between two rows is only the layout of the page.
+    if (text && !text.endsWith('\n') && (isRow || words === '\n')) text += '\n';
+    if (words !== '\n' || child instanceof Element) text += words + (isRow && !words.endsWith('\n') ? '\n' : '');
+  }
+  return text;
 }
 
 export function pasteChipLabel(summary: string): string {

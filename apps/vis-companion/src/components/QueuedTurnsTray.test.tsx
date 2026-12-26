@@ -238,6 +238,16 @@ describe('queued turns tray', () => {
   });
 
   // User report: a paste opened from the queue was as narrow as its chip, a word per line.
+  // User request: a queued row shows the words of a message without Markdown marks or styles.
+  it('shows a Markdown message as plain words', () => {
+    const text = '# Plan\nCheck **the build** and `npm test`\n- one';
+    render(<QueuedTurnsTray client={gateway()} sid="s" queued={[{ ...second, request: text, preview: text }]}
+      running paused={null} onMove={vi.fn()} onEdit={noEdit} onError={vi.fn()} />);
+    const tray = screen.getByRole('region', { name: 'Queued messages' });
+    expect(tray.textContent?.replace(/\s+/g, ' ')).toContain('Plan Check the build and npm test • one');
+    expect(tray.querySelector('strong, code, h1, li ul')).toBeNull();
+  });
+
   it('opens a paste panel as wide as the queue, not the chip', () => {
     const preview = ['````vis-paste', '[Pasted #2: 1 line, 40B]', 'Zeby szukac dalej, potrzebuje dwoch rzeczy', '````', ' ddd'].join('\n');
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {

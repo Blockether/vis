@@ -11,7 +11,8 @@ import {
   collapsePastePlaceholders, createComposerPaste, expandPastePlaceholders, insertPasteReference, queuedPastes,
   shouldCollapsePaste, type ComposerPaste,
 } from '../lib/paste';
-import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
+import { ComposerEditor } from './ComposerEditor';
+import type { ComposerEditorElement } from './composer-box';
 import type { ComposerMark } from './ComposerMarks';
 import { SendIcon } from './icons';
 import { QueueEditTools } from './QueueEditTools';

@@ -106,8 +106,9 @@ import { NARROW_SCREEN } from '../lib/transcript-outline';
 import { MENU_WIDTH } from './ui/menu-sizes';
 import { framedPosition, menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Popover, PopoverContent } from '@/components/ui/popover';
+import { fenceMarks, isLiteralLine, joinChips, plainMarkdown } from '../lib/markdown-source';
 import { messageLinkParts } from '../lib/message-links';
-import { LinkedText, type OpenPath } from './linked-text';
+import { LinkedText } from './linked-text';
 import { ProseLanguage, textLanguage } from '../lib/text-language';
 import { useOpenPath } from '../lib/open-path';
 import { sessionWasStopped } from '../lib/fleet';
@@ -2408,14 +2409,14 @@ function deliveredPictures(
   });
 }
 
-/** Keep the queue's short preview, but open its pictures like a delivered message. */
+/** Keep the queue's short preview: its words in one look, and its chips, which open. */
 export function QueuedPreview({ item, client, sid }: { item: QueuedTurn; client: GatewayClient; sid: string }) {
   const previews: DeliveredPreview[] = item.attachments.map(({ filename, mediaType }) => ({ filename, media_type: mediaType }));
   const fetched = useDeliveredPictures(client, sid, {
     queued_turn_id: item.sending ? undefined : item.turnId,
     attachment_previews: previews,
   });
-  return <UserMessageParts parts={parseUserMessage(item.preview)} pictures={deliveredPictures(previews, fetched)} />;
+  return <UserMessageParts isPlain parts={parseUserMessage(item.preview)} pictures={deliveredPictures(previews, fetched)} />;
 }
 
 /** One delivered message: its text, its stored pictures once read, else its chips. */
@@ -2438,25 +2439,23 @@ function DeliveredMessage({
   const chips = previews.filter((preview) => !painted.has(preview.filename));
   return (
     <div
-      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
+      className={`min-w-0 break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
     >
       {/* The person already saw these pictures: each is a chip in the line, like a paste. */}
-      <UserMessageParts parts={parseUserMessage(deliveredText(message))} pictures={pictures} />
-      {chips.map((preview, previewIndex) => {
-        return (
-          <Fragment key={previewIndex}>
-            {' '}
-            <ImageChip label={`Image #${pictures.length + previewIndex + 1}`} src={null} alt={preview.filename} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
-          </Fragment>
-        );
-      })}
+      <UserMessageParts
+        parts={parseUserMessage(deliveredText(message))}
+        pictures={pictures}
+        after={keyed(chips, (preview) => preview.filename).map(({ item: preview, key }, index) => (
+          <ImageChip key={key} label={`Image #${pictures.length + index + 1}`} src={null} alt={preview.filename} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
+        ))}
+      />
     </div>
   );
 }
 
 const requestBand = 'min-w-0 rounded-none bg-code bleed-band py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} mt-(--layout-xxl) mouse:mt-(--layout-double-line)`;
-const requestText = `block whitespace-pre-wrap break-words type-request ${PROSE}`;
+const requestText = `block break-words type-request ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
@@ -5245,61 +5244,20 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
   );
 }
 
-function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath | null }) {
-  // Keep authored breaks and literal spacing. Native justification keeps ordinary lines
-  // aligned without collapsing their spaces.
-  // Indentation, tabs and fences mark literal lines, which stay left-aligned.
-  let fence = '';
-  // Authored lines never reorder; a repeated line counts its copies for its key.
-  const seen = new Map<string, number>();
-  const lines = text.split(/\r?\n/);
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  return lines.map((line) => {
-    const copy = seen.get(line) ?? 0;
-    seen.set(line, copy + 1);
-    const key = `${copy}:${line}`;
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    const literal = Boolean(fence || marker);
-    if (marker) {
-      if (!fence) {
-        fence = marker[1];
-      } else if (
-        marker[1][0] === fence[0] &&
-        marker[1].length >= fence.length &&
-        !line.slice(marker[0].length).trim()
-      ) {
-        fence = '';
-      }
-    }
-    const ordinarySpacing = !/[ \t]{2}|\t|\r/.test(line.replace(/([.!?…]["')\]]?) {2,}/gu, '$1 '));
-    const prose = line && !literal && line.trim() === line && !/[\t\r]/.test(line);
-    return prose && ordinarySpacing ? (
-      <JustifiedProse key={key} className={`${PROSE} whitespace-normal break-words`}>
-        {/* `JustifiedProse` reads strings, not a component: a line without links stays a string. */}
-        {messageLinkParts(line).some((part) => typeof part !== 'string')
-          ? <LinkedText text={line} openPath={openPath} />
-          : line}
-      </JustifiedProse>
-    ) : (
-      <p
-        key={key}
-        className={`min-h-[1lh] whitespace-pre-wrap break-words ${prose ? PROSE : 'text-left'} ${literal ? 'type-literal' : ''}`}
-      >
-        {literal ? line : <LinkedText text={line} openPath={openPath} />}
-      </p>
-    );
-  });
-}
-
+const NO_CHIPS: readonly ReactNode[] = [];
 const NO_USER_PICTURES: HeldAttachment[] = [];
 const NO_UNMARKED_PICTURES: ReturnType<typeof unmarkedPictures> = [];
 
+/** A line that the words after it cannot join: they would become code, a heading or a list item. */
+const CLOSED_LINE = /(?:^|\n)[ \t]*(?:`{3}|~{3}|[>#|]|(?:[-+*]|\d{1,9}[.)])[ \t])[^\n]*$/;
+
 /**
- * The parts of one user message: prose, image chips and collapsed pastes. The request
- * bubble and a queued message that a running turn received paint them the same way.
+ * The parts of one user message: its words, image chips and collapsed pastes. The request
+ * bubble and a queued message that a running turn received paint them the same way: as one
+ * Markdown text, with the look of an answer.
  */
 function UserMessageParts({
-  parts, pictures = NO_USER_PICTURES, stored, sid, turnId,
+  parts, pictures = NO_USER_PICTURES, stored, sid, turnId, after = NO_CHIPS, isPlain = false,
 }: {
   parts: UserMessagePart[];
   /** The pictures the person sent, in order: the nth image chip opens the nth picture. */
@@ -5307,9 +5265,12 @@ function UserMessageParts({
   stored?: StoredBytes;
   sid?: string;
   turnId?: string;
+  /** Chips after the words. */
+  after?: readonly ReactNode[];
+  /** One short line, such as a queue row: words without marks and without their look. */
+  isPlain?: boolean;
 }) {
 
-  const openPath = useOpenPath();
   // A composer marker such as `[IMAGE #1]` becomes the chip of the picture it names, in place.
   const marked = pictures.length ? markedPictures(parts, pictures) : null;
   const shown = marked?.parts ?? parts;
@@ -5329,54 +5290,49 @@ function UserMessageParts({
   // A picture with no `[Image #N]` in the text still becomes a chip, after the words.
   const rest = unclaimed.slice(markers.length);
   const extra = rest.length ? unmarkedPictures(rest) : NO_UNMARKED_PICTURES;
-  const separateChips = extra.length > 0 && shown.some((part) => part.type !== 'text' || part.text.trim());
+
   // Image and paste chips stay in their authored position within the text.
-  const hasInlineChip = shown.some((part) => part.type !== 'text');
+  const content: (string | { words: string; chip: ReactNode })[] = [];
+  shown.forEach((part, index) => {
+    if (part.type === 'text') {
+      if (index > 0 && shown[index - 1].type !== 'text' && /^[\p{L}\p{N}]/u.test(part.text)) content.push(' ');
+      if (index || !command) content.push(part.text);
+      else content.push({ words: command.name, chip: <CommandChip command={command} /> }, part.text.trimStart().slice(command.name.length));
+    } else if (part.type === 'file') {
+      content.push({ words: part.text, chip: <FileReferenceChip token={part.text} path={part.path} /> });
+    } else if (part.type === 'image') {
+      content.push({
+        words: part.summary,
+        chip: <StoredImageChip summary={part.summary} attachment={attachmentByPart.get(part.key)} stored={stored} sid={sid} turnId={turnId} />,
+      });
+    } else {
+      content.push({ words: part.content, chip: <PasteChip summary={part.summary} content={part.content} /> });
+    }
+  });
+  const last = [
+    ...extra.map(({ attachment, key, ordinal }) => (
+      <StoredImageChip key={key} summary={`Image #${imageCount + ordinal}`} attachment={attachment} stored={stored} sid={sid} turnId={turnId} />
+    )),
+    ...after,
+  ];
+  if (last.length) {
+    const words = shown.map((part) => (part.type === 'text' ? part.text : 'x')).join('').trimEnd();
+    for (const [index, chip] of last.entries()) {
+      if (index || words) content.push(!index && CLOSED_LINE.test(words) ? '\n\n' : ' ');
+      content.push({ words: '', chip });
+    }
+  }
+  if (isPlain) {
+    return content.map((part, index) => (
+      <Fragment key={index}>{typeof part === 'string' ? plainMarkdown(part) : part.chip}</Fragment>
+    ));
+  }
+  const text = joinChips(content);
   return (
     <div className="contents" onCopy={copyWithPastes}>
-      {shown.map((part, index) =>
-        part.type === 'text' ? (
-          index === 0 && command ? (
-            <span key={part.key}>
-              {part.text.slice(0, part.text.indexOf(command.name))}
-              <CommandChip command={command} />
-              <LinkedText text={part.text.trimStart().slice(command.name.length)} openPath={openPath} />
-            </span>
-          ) : hasInlineChip || !part.text ? (
-            <span key={part.key}>
-              {index > 0 && shown[index - 1].type !== 'text' && /^[\p{L}\p{N}]/u.test(part.text) ? ' ' : null}
-              <LinkedText text={part.text} openPath={openPath} />
-            </span>
-          ) : (
-            <UserRequestText key={part.key} text={part.text} openPath={openPath} />
-          )
-        ) : part.type === 'file' ? (
-          <FileReferenceChip key={part.key} token={part.text} path={part.path} />
-        ) : part.type === 'image' ? (
-          <StoredImageChip
-            key={part.key}
-            summary={part.summary}
-            attachment={attachmentByPart.get(part.key)}
-            stored={stored}
-            sid={sid}
-            turnId={turnId}
-          />
-        ) : (
-          <PasteChip key={part.key} summary={part.summary} content={part.content} />
-        ),
+      {text.trim() && (
+        <Markdown authored chips={content.flatMap((part) => (typeof part === 'string' ? [] : [part.chip]))}>{text}</Markdown>
       )}
-      {extra.map(({ attachment, key, ordinal }) => (
-        <Fragment key={key}>
-          {separateChips ? ' ' : null}
-          <StoredImageChip
-            summary={`Image #${imageCount + ordinal}`}
-            attachment={attachment}
-            stored={stored}
-            sid={sid}
-            turnId={turnId}
-          />
-        </Fragment>
-      ))}
     </div>
   );
 }
@@ -5615,13 +5571,30 @@ const SELECTED_CHIP = [
   'supports-[-webkit-touch-callout:none]:data-[selected]:bg-transparent',
 ].join(' ');
 
+/** The words of a paste, line by line. A paste can be a log or a program, so its marks are no Markdown. */
+function PastedLines({ text }: { text: string }) {
+  const openPath = useOpenPath();
+  const lines = text.replace(/\r\n/g, '\n').trimEnd().split('\n');
+  const isCode = fenceMarks(lines);
+  return keyed(lines, (line) => line).map(({ item: line, key }, index) =>
+    line && !isCode[index] && !isLiteralLine(line) ? (
+      <JustifiedProse key={key} className={`${PROSE} whitespace-normal break-words`}>
+        {/* `JustifiedProse` reads strings, not a component: a line without links stays a string. */}
+        {messageLinkParts(line).some((part) => typeof part !== 'string') ? <LinkedText text={line} openPath={openPath} /> : line}
+      </JustifiedProse>
+    ) : (
+      <p key={key} className="min-h-[1lh] whitespace-pre-wrap break-words text-left">
+        {isCode[index] ? line : <LinkedText text={line} openPath={openPath} />}
+      </p>
+    ));
+}
+
 /**
  * One folded paste, as a chip in the line where it was pasted. The panel shows the text
  * justified like the message. The hidden `code` keeps the text for `copyWithPastes`,
  * so copying the message copies the paste, never its label.
  */
 function PasteChip({ summary, content }: { summary: string; content: string }) {
-  const openPath = useOpenPath();
   const label = pasteChipLabel(summary);
   return (
     <InlineChip
@@ -5635,7 +5608,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
         data-paste-body
         className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-(--layout-md) py-(--layout-sm) type-request [&>:first-child]:pr-(--layout-rail) text-you-message-foreground ${PROSE}`}
       >
-        <UserRequestText text={content.replace(/\r?\n$/, '')} openPath={openPath} />
+        <PastedLines text={content} />
       </div>
     </InlineChip>
   );

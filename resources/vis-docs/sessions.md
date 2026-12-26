@@ -180,6 +180,12 @@ A Task is one operation, such as Bash or a tool call. **Background** lists Tasks
 
 **stopping…** stays until the Task ends. Then the row leaves **Background**. Its changes stay. When a subagent's turn ends, Vis stops its Bash processes, REPLs, and Tasks.
 
+### Format a message
+
+The message box shows Markdown while you type. `**now**` becomes a bold word, `- ` starts a list item, and a line with three backticks starts a code block. The marks do not show, but Vis gets the text as you typed it. Your sent message looks the same as an answer.
+
+To turn a heading, list item or quote back into plain text, press **Backspace** at its start. Tables and math show as typed until you send them. A queued message shows as plain words.
+
 ### Queue a message
 
 Press **Enter** to start a turn or add the message to the bottom of the queue under progress. The oldest runs next. Resume the queue after a failed turn. Edits keep their place, and the order is shared across clients and saved across gateway restarts.

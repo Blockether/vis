@@ -2,6 +2,7 @@
  * One line for each turn of a session: the words that opened it, the start of its
  * answer and its state. Also finds the turn rows of a transcript column.
  */
+import { plainMarkdown } from './markdown-source';
 import { councilRequestContent } from './council-request';
 import { parseUserMessage } from './paste';
 import type { ContentBlock, RequestKind, TurnCouncil } from './wire.generated';
@@ -86,7 +87,7 @@ export function promptLabel(request: string | undefined, attachments = 0): strin
   const words = parts
     .map((part) =>
       part.type === 'text'
-        ? part.text.split(IMAGE_TOKEN).join(' ')
+        ? plainMarkdown(part.text.split(IMAGE_TOKEN).join(' ').slice(0, 4 * LABEL_MAX))
         : part.type === 'file' ? part.path
         : part.type === 'paste'
           ? part.content.length > SHORT_PASTE_MAX

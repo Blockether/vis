@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { LinkedText, WebLink } from './linked-text';
 import { OpenPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
-import { ComposerEditor, type ComposerEditorElement } from './ComposerEditor';
+import { ComposerEditor } from './ComposerEditor';
+import type { ComposerEditorElement } from './composer-box';
 import type { ComposerMark } from './ComposerMarks';
 import { sessionRow } from '../test-wire';
 
@@ -609,5 +610,53 @@ describe('ComposerEditor', () => {
     fireEvent.paste(editor, { clipboardData: { files: [], getData: () => '<x>\r\n' } });
     expect(editor.value).toBe('a<x>\nb');
     expect(editor.selectionStart).toBe(5);
+  });
+
+  // User report: the box showed `#` and `**` in front of words that already looked like Markdown.
+  it('shows Markdown without its marks and keeps them in its value', () => {
+    const text = '# Plan\nRaz **dwa** i `trzy`\n- a\n1. b\n- [x] c\n> d\n```ts\nconst e = 1;\n```';
+    const { editor } = mount(text);
+    expect(editor.value).toBe(text);
+    expect(editor.textContent).toBe('Plan\nRaz dwa i trzy\nabcdconst e = 1;');
+    const blocks = [...editor.querySelectorAll<HTMLElement>('[data-block]')];
+    expect(blocks.map((block) => block.dataset.marker ?? block.dataset.task ?? '')).toEqual(['•', '1.', 'done', '', '']);
+    const look = (words: string) => [...editor.querySelectorAll<HTMLElement>('[data-run]')].find((run) => run.textContent === words)?.className;
+    expect(look('Plan')).toContain('type-');
+    expect(look('dwa')).toBeTruthy();
+    expect(look('trzy')).toContain('bg-');
+  });
+
+  it('keeps the caret and the words on their side of a hidden mark', () => {
+    const { editor } = mount('**ab** c');
+    editor.focus();
+    const type = (at: number, data: string) => {
+      editor.setSelectionRange(at, at);
+      fireEvent(editor, new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }));
+      return `${editor.value} @${editor.selectionStart}`;
+    };
+    expect(type(4, 'x')).toBe('**abx** c @5');
+    expect(type(7, 'y')).toBe('**abx**y c @8');
+  });
+
+  it.each([
+    ['Backspace', '# |Plan', '|Plan'],
+    ['Backspace', '- a\n- |b', '- a\n|b'],
+    ['Backspace', 'a **b**|', 'a |'],
+    ['Delete', 'a|\n- b', 'a|b'],
+  ])('%s at %j leaves %j', (key, before, after) => {
+    const { editor } = mount(before.replace('|', ''));
+    editor.focus();
+    editor.setSelectionRange(before.indexOf('|'), before.indexOf('|'));
+    fireEvent.keyDown(editor, { key });
+    expect(`${editor.value} @${editor.selectionStart}`).toBe(`${after.replace('|', '')} @${after.indexOf('|')}`);
+  });
+
+  it('copies the mark of the first line with several lines', () => {
+    const { editor } = mount('- a\n- **b**');
+    editor.focus();
+    editor.setSelectionRange(2, 11);
+    const setData = vi.fn();
+    fireEvent.copy(editor, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith('text/plain', '- a\n- **b**');
   });
 });

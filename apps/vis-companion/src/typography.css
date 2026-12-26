@@ -64,7 +64,6 @@
    Use viewport width even when a tablet has a mouse attached. */
 @layer components {
   /*                    Phone     Tablet       Desktop */
-  .type-request .type-literal { @apply text-body; }
   .type-request, .type-answer, .type-progress, .type-composer, .type-transcript,
   .type-turn-meta { @apply text-body; }
   .type-thinking      { @apply text-ui; }

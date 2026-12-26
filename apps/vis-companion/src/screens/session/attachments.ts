@@ -5,7 +5,7 @@ import {
 import type {
   ComposerAttachmentCommands, ComposerAttachmentSource,
 } from '../../components/ComposerAttachmentPicker';
-import type { ComposerEditorElement } from '../../components/ComposerEditor';
+import type { ComposerEditorElement } from '../../components/composer-box';
 import type { ComposerMarkCommands } from '../../components/ComposerMarks';
 import type { ComposerPayloadCommands } from '../../components/ComposerPayloadShelf';
 import type { AudioRecording } from '../../components/NativeRecorder';

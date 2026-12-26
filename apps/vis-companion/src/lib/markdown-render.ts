@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
-import remarkMath from 'remark-math';
+import remarkMath, { type Options as MathOptions } from 'remark-math';
 import { mathOptions, measureEquation, remarkMathDelimiters } from './markdown-math';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
@@ -20,7 +20,7 @@ import { blockOffsets, cachedTree, noteStarts } from './markdown-trees';
 export type MarkdownSettings = Pick<
   Options,
   'remarkPlugins' | 'rehypePlugins' | 'urlTransform' | 'allowedElements' | 'skipHtml' | 'unwrapDisallowed'
->;
+> & { math?: MathOptions };
 
 /** Renders one markdown text with the components of this render. */
 export type MarkdownRenderer = (text: string, components: Components) => ReactElement;
@@ -47,7 +47,7 @@ export function markdownRenderer(settings: MarkdownSettings): MarkdownRenderer {
   const math = !settings.allowedElements;
   const processor = unified()
     .use(remarkParse)
-    .use(math ? [remarkMath, remarkMathDelimiters] : [])
+    .use(math ? [[remarkMath, settings.math ?? {}], remarkMathDelimiters] : [])
     .use(settings.remarkPlugins ?? [])
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(settings.rehypePlugins ?? [])

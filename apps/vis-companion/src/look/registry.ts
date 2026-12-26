@@ -12,6 +12,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['visualization', 'review', 'file', 'phones'],
     load: async () => (await import('./comment')).CommentScene,
   },
+  Composer: {
+    states: ['empty', 'prose', 'markdown', 'chips'],
+    load: async () => (await import('./composer')).ComposerScene,
+  },
   FilePanel: {
     states: ['code', 'preview', 'links'],
     load: async () => (await import('./file-panel')).FilePanelScene,

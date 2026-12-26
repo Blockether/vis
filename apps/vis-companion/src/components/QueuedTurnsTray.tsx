@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import { GatewayError, isCommandRequest } from '../lib/gateway';
+import { plainMarkdown } from '../lib/markdown-source';
 import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/command-registry';
 import type { QueuePausedMarker } from '../lib/wire.generated';
@@ -214,7 +215,7 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        {!rich && (item.preview || item.attachments.map(file => file.filename).join(', ') || '(empty)')}
+                        {!rich && (plainMarkdown(item.preview) || item.attachments.map(file => file.filename).join(', ') || '(empty)')}
                       </Button>
                       {/* Preview chips keep their own buttons outside the edit button. */}
                       {rich && (

@@ -7,6 +7,7 @@ import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { OpenPathContext } from '../lib/open-path';
+import { fileLinkLabel } from '../lib/file-links';
 import { longUrlLabel } from '../lib/web-links';
 import { UserMessage } from './ChatContent';
 import { Markdown } from './Markdown';
@@ -90,7 +91,8 @@ it.each(fixture.cases)('links the bare URLs of a sent message: $name', ({ text, 
       <UserMessage>{text}</UserMessage>
     </OpenPathContext.Provider>,
   );
-  expect([...new Set(links(view.container))]).toEqual(urls);
+  // A file link shows the name of its file, as in an answer.
+  expect([...new Set(links(view.container))]).toEqual(urls.map((url) => fileLinkLabel(url, url) ?? url));
   // The link shows the URL as the user typed it, or its short label when it is long
   // (contract web-link-labels.json), and a web link opens outside the app.
   for (const a of view.container.querySelectorAll('a')) {
@@ -113,7 +115,7 @@ it('opens the file preview with the decoded path when a file URL is pressed', ()
       <UserMessage>{'Listen to file:///Users/me/Podcasts/my%20show.mp3.'}</UserMessage>
     </OpenPathContext.Provider>,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'file:///Users/me/Podcasts/my%20show.mp3' }));
+  fireEvent.click(screen.getByRole('button', { name: 'my show.mp3' }));
   expect(openPath).toHaveBeenCalledWith('/Users/me/Podcasts/my show.mp3');
   // A file URL never becomes a browser link.
   expect(view.container.querySelector('a')).toBeNull();
@@ -129,10 +131,10 @@ it('keeps a file URL as text when its encoding does not decode', () => {
   expect(view.container.textContent).toContain('Broken file:///tmp/a%E0%A4%A.mp3 here');
 });
 
-it('keeps a file URL as text when nothing can open it', () => {
+it('names a file URL that nothing can open', () => {
   const view = render(<UserMessage>{'See file:///tmp/a.mp3 now'}</UserMessage>);
   expect(view.container.querySelector('a, [data-slot="inline-button"]')).toBeNull();
-  expect(view.container.textContent).toContain('See file:///tmp/a.mp3 now');
+  expect(view.container.textContent).toContain('See a.mp3 now');
 });
 
 // GitHub markdown ends a bare URL only at a space, so the link of a JSON value took `"}` too.

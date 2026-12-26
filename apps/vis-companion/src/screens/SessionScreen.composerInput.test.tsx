@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import * as sessionHeader from '../components/SessionHeader';
 import { draftMessageKey, peekDraftMessage } from '../lib/draft-messages';
-import type { ComposerEditorElement } from '../components/ComposerEditor';
+import type { ComposerEditorElement } from '../components/composer-box';
 import { editNatively, renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 
 // Regression: typing lag was reported with both English and Polish keyboards.
