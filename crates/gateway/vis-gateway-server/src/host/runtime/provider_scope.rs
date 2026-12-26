@@ -648,7 +648,7 @@ mod tests {
     fn row() -> Loaded {
         Loaded {
             root: Some("/a".into()),
-            runtime: "python".into(),
+            runtime: "runtime".into(),
             sources: ConfigSources::default(),
             used: Instant::now(),
             lease: lease(),
@@ -731,7 +731,7 @@ mod tests {
     fn a_release_ends_a_scope_that_loads_at_the_same_time() {
         let row = || Loaded {
             root: None,
-            runtime: "python".into(),
+            runtime: "runtime".into(),
             sources: ConfigSources {
                 global: true,
                 project: true,
