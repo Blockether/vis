@@ -77,6 +77,7 @@ mod tests {
             context: Namespace::from_material("route", "tools"),
             at_ms: 5,
             messages,
+            ends: vec![2, 4],
         };
         let row = serde_json::to_value(&sent).unwrap();
         assert!(!row.to_string().contains("iVBORw0KGgo"));

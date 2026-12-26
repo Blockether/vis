@@ -38,6 +38,9 @@ pub struct Checkpoint {
     pub at_ms: u64,
     #[serde(with = "stored")]
     pub messages: Vec<Message>,
+    /// Each count of messages that the provider saved as a start. Only a mark saves one.
+    #[serde(default)]
+    pub ends: Vec<usize>,
 }
 
 /// The requests that the cache of the provider can hold for the next one.
@@ -110,15 +113,7 @@ impl Checkpoint {
     /// a removed picture changes the request from its own place on, and nothing that the
     /// history lost can come back. Changed rules follow the old messages as news.
     pub fn resume(&self, target: Target<'_>, messages: &[Message]) -> Result<Resumed, Miss> {
-        if self.route != *target.route {
-            return Err(Miss::Route);
-        }
-        if blank(&self.context.id) || self.context != *target.context {
-            return Err(Miss::Context);
-        }
-        if !fresh(self.at_ms, target.now_ms, ttl_ms(&target.route.provider)) {
-            return Err(Miss::Expired);
-        }
+        self.serves(target)?;
         let (rules, history) = split_rules(messages);
         let (sent_rules, sent) = split_rules(&self.messages);
         if rules.is_empty() || sent_rules.is_empty() {
@@ -136,6 +131,29 @@ impl Checkpoint {
         messages.extend(news);
         messages.extend(history.iter().skip(used).cloned());
         Ok(Resumed { messages, kept })
+    }
+
+    /// Whether the provider can still have this request for `target`.
+    fn serves(&self, target: Target<'_>) -> Result<(), Miss> {
+        if self.route != *target.route {
+            Err(Miss::Route)
+        } else if blank(&self.context.id) || self.context != *target.context {
+            Err(Miss::Context)
+        } else if !fresh(self.at_ms, target.now_ms, ttl_ms(&target.route.provider)) {
+            Err(Miss::Expired)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The saved starts that `messages` begin with.
+    pub fn saved_starts(&self, target: Target<'_>, messages: &[Message]) -> Vec<usize> {
+        if self.ends.is_empty() || self.serves(target).is_err() {
+            return Vec::new();
+        }
+        let shared = self.shared(messages);
+        let ends = self.ends.iter().copied();
+        ends.filter(|end| *end <= shared).collect()
     }
 
     /// The first moment when the provider can have forgotten the request.

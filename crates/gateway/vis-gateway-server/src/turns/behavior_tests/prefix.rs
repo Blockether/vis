@@ -1284,18 +1284,20 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
             {
                 return Err(report("a fold changed more than its step"));
             }
-            // OpenAI finds each equal start. Anthropic finds only the ends of earlier requests.
+            // OpenAI finds each equal start. Anthropic finds only a start that had a mark.
             // Another model starts again: the history has no thinking.
             let is_other = |s: &Seen| !s.is_summary && s.units[0] != new.units[0];
             let start = seen[..at].iter().rposition(is_other).map_or(0, |i| i + 1);
-            let ends = seen[start..at]
-                .iter()
-                .filter(|s| !s.is_refused && new.units.starts_with(&s.units));
-            let longest = ends.map(|s| s.units.len()).max().unwrap_or(0);
+            let sent = seen[start..at].iter().filter(|s| !s.is_refused);
+            let saved = sent.filter_map(|s| {
+                let equal = s.units.iter().zip(&new.units).take_while(|(a, b)| a == b);
+                let equal = equal.count();
+                s.marks.iter().copied().filter(|end| *end <= equal).max()
+            });
             let expected = if new.marks.is_empty() {
                 shared
             } else {
-                longest
+                saved.max().unwrap_or(0)
             };
             if new.read < expected {
                 return Err(report("the cache was not read"));

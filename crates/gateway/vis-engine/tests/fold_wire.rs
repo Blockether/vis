@@ -187,6 +187,7 @@ fn rescue(route: &Route) -> Checkpoint {
         context: Namespace::from_material(&route.provider, "fixed rules"),
         at_ms: 1000,
         messages: talk(steps),
+        ends: Vec::new(),
     }
 }
 

@@ -5,10 +5,12 @@ use std::borrow::Cow;
 use vis_engine::{
     cache::{Checkpoint, Namespace, Target},
     driver::CallRequest,
+    request_health::size,
 };
 use vis_llm_providers::{
     canonical::{
-        CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind, Role, Route,
+        CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
+        Role, Route,
     },
     codec::ProviderFacts,
     presets::ApiStyle,
@@ -19,6 +21,7 @@ pub(super) struct Prepared<'a> {
     route: Route,
     context: Namespace,
     at_ms: u64,
+    starts: Vec<usize>,
 }
 
 pub(super) fn prepare<'a>(
@@ -59,71 +62,127 @@ pub(super) fn prepare<'a>(
         now_ms: at_ms,
     };
     let mut request = Cow::Borrowed(request);
-    let mut shared = 0;
+    let mut starts = Vec::new();
     let prior = prefix.prior.as_deref();
-    if let Some(Ok(resumed)) = prior.map(|prior| prior.resume(target, &request.messages)) {
-        shared = resumed.kept;
+    if let Some((prior, Ok(resumed))) = prior.map(|p| (p, p.resume(target, &request.messages))) {
+        starts.extend(prior.ends.iter().filter(|end| **end <= resumed.kept));
         let mut next = request.into_owned();
         next.messages = resumed.messages;
         request = Cow::Owned(next);
     }
     if let Some(last) = &prefix.last {
-        shared = last.shared(&request.messages);
+        starts = last.saved_starts(target, &request.messages);
     }
-    if needs_mark(&request.messages, shared) {
-        mark_shared(&mut request.to_mut().messages, shared);
+    if request.messages.iter().any(is_marked) {
+        starts = place(&mut request.to_mut().messages, starts);
     }
     Some(Prepared {
         request,
         route,
         context,
         at_ms,
+        starts,
     })
 }
 
 /// The marks that one request can carry.
 const MARKS: usize = 4;
 
-/// The provider looks only a few blocks back from a mark. So the end of the messages that
-/// it already read needs its own mark: a fold can be far before the end of the request.
-fn needs_mark(messages: &[Message], shared: usize) -> bool {
-    let last = shared.checked_sub(1).and_then(|at| messages.get(at));
-    last.is_some_and(|m| m.role != Role::System && !is_marked(m)) && messages.iter().any(is_marked)
-}
-
 fn is_marked(message: &Message) -> bool {
     message.parts.iter().any(|part| part.cache.is_some())
 }
 
-/// Mark the last shared message. When there are too many marks, the oldest one after the
-/// rules goes: the marks at the end start the next request.
-fn mark_shared(messages: &mut [Message], shared: usize) {
-    let marks = || {
-        messages
-            .iter()
-            .flat_map(|m| &m.parts)
-            .filter_map(|p| p.cache)
+/// A line that goes away with the step after it. A saved start with that line is then lost.
+fn is_note(message: &Message) -> bool {
+    let kind = message.parts.kind();
+    matches!(
+        kind,
+        Some(MessageKind::PressureHint | MessageKind::ContextUpdate)
+    )
+}
+
+/// A thought takes no mark, and the wire has no blank text.
+fn can_end(message: &Message) -> bool {
+    let mut parts = message.parts.iter().map(|part| &part.content);
+    let last = parts.rfind(|part| !matches!(part, Content::Thinking { .. }));
+    message.role != Role::System
+        && last
+            .is_some_and(|part| !matches!(part, Content::Text { text } if text.trim().is_empty()))
+}
+
+/// Mark the end of the first `count` messages. Return whether that is a new mark.
+fn mark(messages: &mut [Message], count: usize, ttl: CacheTtl) -> bool {
+    let last = count.checked_sub(1).and_then(|at| messages.get_mut(at));
+    let part = last.filter(|m| can_end(m)).and_then(|message| {
+        let mut parts = message.parts.cache_marks();
+        parts.rfind(|(content, _)| !matches!(content, Content::Thinking { .. }))
+    });
+    part.is_some_and(|(_, mark)| mark.replace(ttl).is_none())
+}
+
+/// Place the marks after the rules. Return each start that the provider has after this
+/// request, as its count of messages.
+///
+/// A mark saves the start of the request up to it. A later request finds a saved start only
+/// from a mark at most 20 blocks after it. So the longest of `starts` gets a mark, and the
+/// last step of this request. A free mark halves the longest part without a saved start: a fold
+/// there then pays only for what follows that mark.
+fn place(messages: &mut [Message], mut starts: Vec<usize>) -> Vec<usize> {
+    let mut parts = messages.iter().flat_map(|m| m.parts.iter());
+    let ttl = parts.find_map(|part| part.cache);
+    let Some((ttl, marked)) = ttl.zip(messages.iter().rposition(is_marked)) else {
+        return starts;
     };
-    let Some(ttl) = marks().next() else {
-        return;
-    };
-    let mut extra = marks().count().saturating_add(1).saturating_sub(MARKS);
-    let turns = messages.iter_mut().filter(|m| m.role != Role::System);
-    for message in turns.filter(|m| is_marked(m)) {
+    let mut free = MARKS;
+    for message in messages.iter_mut().filter(|m| is_marked(m)) {
+        let is_rule = message.role == Role::System;
         for (_, mark) in message.parts.cache_marks().filter(|(_, m)| m.is_some()) {
-            if extra > 0 {
+            if is_rule {
+                free = free.saturating_sub(1);
+            } else {
                 *mark = None;
-                extra = extra.saturating_sub(1);
             }
         }
     }
-    let last = shared.checked_sub(1).and_then(|at| messages.get_mut(at));
-    if let Some((_, mark)) = last.and_then(|message| {
-        let mut parts = message.parts.cache_marks();
-        parts.rfind(|(content, _)| !matches!(content, Content::Thinking { .. }))
-    }) {
-        *mark = Some(ttl);
+    let mut sent = messages.iter().take(marked.saturating_add(1));
+    let last = sent.rposition(|message| !is_note(message));
+    let end = last.map_or(0, |at| at.saturating_add(1));
+    let messages = messages.get_mut(..end).unwrap_or_default();
+    let read = starts.iter().max().copied();
+    let mut places = read.into_iter().chain([end]);
+    while free > 0
+        && let Some(count) = places.next().or_else(|| middle(messages, &starts))
+    {
+        if mark(messages, count, ttl) {
+            free = free.saturating_sub(1);
+            starts.push(count);
+        }
     }
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+/// The end of a message that is farthest from each saved start, in tokens.
+fn middle(messages: &[Message], starts: &[usize]) -> Option<usize> {
+    let mut total = 0_u64;
+    let mut saved = vec![0];
+    let mut ends = Vec::new();
+    for (count, message) in (1..).zip(messages).filter(|(_, m)| m.role != Role::System) {
+        total = total.saturating_add(size(message).tokens);
+        if starts.contains(&count) {
+            saved.push(total);
+        } else if can_end(message) {
+            ends.push((total, count));
+        }
+    }
+    let far = ends.into_iter().map(|(total, count)| {
+        let gap = saved.iter().map(|start| start.abs_diff(total)).min();
+        (gap.unwrap_or_default(), count)
+    });
+    far.max()
+        .filter(|(gap, _)| *gap > 0)
+        .map(|(_, count)| count)
 }
 
 pub(super) fn namespace(
@@ -181,6 +240,7 @@ impl Prepared<'_> {
             context: self.context.clone(),
             at_ms: self.at_ms,
             messages,
+            ends: self.starts.clone(),
         }
     }
 

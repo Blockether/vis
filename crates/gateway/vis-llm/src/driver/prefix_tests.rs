@@ -288,26 +288,89 @@ fn each_step_of_a_continued_turn_has_a_mark_at_its_end() {
     }
 }
 
+/// The cache of Anthropic. A mark saves the start of the request up to it. The next request
+/// finds only a saved start that ends at most 20 blocks before one of its marks.
+#[derive(Default)]
+struct Anthropic(Vec<Vec<String>>);
+
+impl Anthropic {
+    /// The number of blocks that come from the cache.
+    fn read(&mut self, wire: &[Value]) -> usize {
+        let blocks = wire.iter().flat_map(|message| match &message["content"] {
+            Value::Array(blocks) => blocks.clone(),
+            text => vec![json!({"type":"text","text":text})],
+        });
+        let (mut units, mut marks) = (Vec::new(), Vec::new());
+        for mut block in blocks {
+            let fields = block.as_object_mut().unwrap();
+            let is_marked = fields.remove("cache_control").is_some();
+            units.push(block.to_string());
+            marks.extend(is_marked.then_some(units.len()));
+        }
+        // The rules have one of the four marks.
+        assert!(marks.len() <= 3, "{marks:?}");
+        let near = marks.iter().flat_map(|&at| at.saturating_sub(19)..=at);
+        let found = near.filter(|&end| self.0.iter().any(|old| old == &units[..end]));
+        let read = found.max().unwrap_or(0);
+        self.0
+            .extend(marks.iter().map(|&end| units[..end].to_vec()));
+        read
+    }
+}
+
+/// After a pause the provider saves the whole conversation again. The folds after it must not
+/// pay for all of it one more time.
 #[test]
-fn a_fold_far_from_the_end_has_a_mark_where_the_old_messages_end() {
-    let mut session = Session::new();
+fn a_fold_after_a_full_write_reads_most_of_the_old_messages() {
+    let gist = || text_message(Role::User, "gist").with_kind(MessageKind::FoldSummary);
+    for at in [20, 45, 60, 77] {
+        let (mut session, mut provider) = (Session::new(), Anthropic::default());
+        let mut messages = vec![text_message(Role::System, "Rules."), user("one")];
+        messages.extend((1..=40).flat_map(|index| step(1, index)));
+        assert_eq!(provider.read(&session.send(1, &messages)), 0);
+        session.end_turn();
+        messages.push(text_message(Role::Assistant, "answer"));
+        messages.push(user("two"));
+        for index in 1..=4 {
+            messages.extend(step(2, index));
+            provider.read(&session.send(2, &messages));
+        }
+        messages.splice(at..at + 2, [gist()]);
+        for (index, start) in [(5, at), (6, messages.len() - 2), (7, messages.len())] {
+            messages.extend(step(2, index));
+            if index > 5 {
+                messages.splice(start..start + 2, [gist()]);
+            }
+            let read = provider.read(&session.send(2, &messages));
+            // The rules are not in these blocks.
+            let (kept, all) = (start - 1, messages.len() - 1);
+            assert!(
+                (kept - read) * 3 <= all,
+                "fold {at}, step {index}: {read} of {kept} old blocks came from the cache"
+            );
+        }
+    }
+}
+
+/// The status line before a step goes away with the step. So the start that the provider
+/// saves must end before that line.
+#[test]
+fn a_fold_of_a_step_reads_everything_before_the_step() {
+    let (mut session, mut provider) = (Session::new(), Anthropic::default());
     let mut messages = vec![text_message(Role::System, "Rules."), user("one")];
-    for index in 1..=30 {
+    for index in 1..=8 {
+        let mut line = text_message(Role::User, "ctx 9k/250k tok");
+        line.parts.mark_context(index);
+        messages.push(line);
+        provider.read(&session.send(1, &messages));
         messages.extend(step(1, index));
     }
-    session.send(1, &messages);
-    session.end_turn();
-    messages.push(text_message(Role::Assistant, "answer"));
-    messages.push(user("two"));
-    // Fold the third step.
-    let gist = text_message(Role::User, "gist").with_kind(MessageKind::FoldSummary);
-    messages.splice(6..8, [gist]);
-    let next = session.send(2, &messages);
-    assert_eq!(next[5]["content"], "gist");
-    let marks = marked(&next);
-    assert_eq!(marks[0], 4);
-    assert_eq!(marks.last(), Some(&(next.len() - 1)));
-    assert!(marks.len() <= 3, "{marks:?}");
+    // The line, the call and the result of the last step.
+    let start = messages.len() - 3;
+    messages.truncate(start);
+    messages.push(text_message(Role::User, "gist").with_kind(MessageKind::FoldSummary));
+    // The rules are not in these blocks.
+    assert_eq!(provider.read(&session.send(1, &messages)), start - 1);
 }
 
 #[test]

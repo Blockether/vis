@@ -222,7 +222,7 @@ fn sound_tokens(base64: usize) -> u64 {
 }
 
 /// The local estimate of one message without its framing.
-pub(crate) fn size(message: &Message) -> Size {
+pub fn size(message: &Message) -> Size {
     message.size(measure)
 }
 

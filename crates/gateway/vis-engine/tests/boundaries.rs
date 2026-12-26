@@ -87,6 +87,7 @@ fn a_saved_request_resumes_only_for_the_same_rules_and_account() {
         context: context.clone(),
         at_ms: 20,
         messages: vec![stable.clone(), old.clone(), tail.clone()],
+        ends: Vec::new(),
     };
     let target = Target {
         route: &route,
@@ -167,6 +168,7 @@ fn changed_rules_follow_the_old_messages() {
         context: context.clone(),
         at_ms: 20,
         messages,
+        ends: Vec::new(),
     };
     let words = |messages: &[Message]| -> Vec<String> {
         let updates = messages
