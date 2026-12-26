@@ -68,3 +68,19 @@ it('refreshes an idle goal from the canonical reconnect snapshot', async () => {
   );
   expect(note).toHaveBeenCalledOnce();
 });
+
+it('reads the transcript only from the message that set the goal', async () => {
+  const goal = { ...STORY_GOAL, history: [
+    { status: 'active' as const, changed_at: 1000, actor: 'user' as const, reason: 'goal_set' as const, turn_id: 'turn-5' },
+  ] };
+  const turns = [{ turn_id: 'turn-100', status: 'completed', request: 'Latest', steps: [], revisions: [] }];
+  const transcriptEarlier = vi.fn(() => Promise.resolve(null));
+  renderSessionScreen({ session: sessionFixture({ goal, turn_count: 101 }), client: {
+    cachedTranscript: () => turns, transcript: () => Promise.resolve(turns),
+    transcriptWindow: () => ({ offset: 100, total: 101 }), transcriptEarlier,
+    forkPoints: () => Promise.resolve(Array.from({ length: 101 }, (_, index) => ({ turn_id: `turn-${index}` }))),
+  } });
+  fireEvent.click(await screen.findByTitle(/^Goal: Active/));
+  fireEvent.click(screen.getByTitle(STORY_GOAL.objective.trim()));
+  await waitFor(() => expect(transcriptEarlier).toHaveBeenCalledWith(expect.any(String), expect.anything(), 95));
+});

@@ -194,16 +194,19 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
-    // A phone shows the line only.
+    // A phone shows the time and the icons only.
     expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate', 'max-sm:hidden');
-    expect(goalText).not.toHaveTextContent('32s');
+    expect(within(goalText).getByText('32s')).toHaveClass('min-w-[7ch]');
+    // The words cannot change the width of the header.
+    expect(goalText).toHaveClass('sm:w-80');
     expect(goalText.className).not.toMatch(/(^| )bg-/);
     expect(goalText).not.toHaveTextContent('Goal blocked');
     // The status is the icon of the same state in Team.
     expect(goalText.querySelector('.lucide-lock')).toBeInTheDocument();
     fireEvent.click(goalText);
     expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(goal.objective.trim());
-    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('Goal blocked, 12/30 iterations, 32s');
+    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('32s');
+    expect(screen.getByRole('dialog', { name: 'Goal' })).not.toHaveTextContent('12/30');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(goalText).toHaveFocus();
@@ -225,12 +228,6 @@ describe('SessionHeader', () => {
       expect(mark).toHaveClass(icon);
       expect(mark?.closest(`.${ink}`)).toBeInTheDocument();
     }
-  });
-  it('counts the iterations of a goal without a limit', () => {
-    render(<SessionHeader model={{ ...model, goal: { ...STORY_GOAL, iteration_budget: null, iterations_used: 1 } }}
-      commands={{ toggleArtifacts: vi.fn() }} />);
-    fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Goal active, 1 iteration, ');
   });
   it('explains a stopped goal with the words of the model, or else with the reason', () => {
     const stop = (actor: 'model' | 'gateway', reason: 'model_blocked' | 'turn_failed', status: 'blocked' | 'paused'): SessionGoal => ({
@@ -258,35 +255,35 @@ describe('SessionHeader', () => {
     return jumpToGoalTurn;
   };
   const chain = () => document.querySelectorAll('[data-goal-chain] svg');
-  const titles = () => within(screen.getByRole('dialog')).getAllByRole('listitem').map((row) => row.querySelector('button')?.textContent);
+  const rows = () => within(screen.getByRole('dialog')).getAllByRole('listitem').map((row) => row.textContent);
 
-  it('draws the goals as one line, in the header and in the panel', async () => {
+  it('lists all goals in the panel with their times, newest first', async () => {
     const jump = showGoals([past('one'), past('two', 'cleared')]);
     await waitFor(() => expect(chain()).toHaveLength(3));
-    expect(screen.queryByRole('button', { name: /^Show all/ })).toBeNull();
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(titles()).toEqual([STORY_GOAL.objective.trim(), 'Objective two', 'Objective one']);
+    expect(rows().slice(1)).toEqual(['32sObjective two', '32sObjective one']);
     expect(screen.getByRole('dialog').querySelectorAll('[data-goal-link]')).toHaveLength(2);
-    const row = screen.getByRole('button', { name: 'Objective one' });
-    expect(row).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(row);
-    expect(screen.getByRole('dialog')).toHaveTextContent('Goal achieved, ');
-    fireEvent.click(screen.getByRole('button', { name: 'Go to message · Objective one' }));
+    fireEvent.click(screen.getByTitle('Objective one'));
     expect(jump).toHaveBeenCalledWith('turn-one');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('shows the last three goals, and the older ones behind an ellipsis', async () => {
+  it('shows the last three goals in the header, and the others in the panel only', async () => {
     showGoals([past('one'), past('two'), past('three'), past('four')]);
-    const older = await screen.findByRole('button', { name: 'Show all 5 goals' });
-    expect(older).toHaveTextContent('…');
-    expect(chain()).toHaveLength(3);
+    await waitFor(() => expect(chain()).toHaveLength(3));
+    expect(screen.queryByText('…')).toBeNull();
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(titles()).toEqual([STORY_GOAL.objective.trim(), 'Objective four', 'Objective three', '…2 earlier goals']);
-    fireEvent.click(screen.getByRole('button', { name: '2 earlier goals' }));
-    expect(titles()).toHaveLength(5);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    fireEvent.click(older);
-    expect(titles()).toHaveLength(5);
+    expect(rows()).toHaveLength(5);
+  });
+  it('goes to the message that set the goal, not to the one that replaced it', async () => {
+    const replaced: SessionGoal = { ...past('one', 'cleared'), history: [
+      { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 'set' },
+      { status: 'cleared', changed_at: 2000, actor: 'user', reason: 'goal_replaced', turn_id: 'next' },
+    ] };
+    const jump = showGoals([replaced]);
+    await waitFor(() => expect(chain()).toHaveLength(2));
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    fireEvent.click(screen.getByTitle('Objective one'));
+    expect(jump).toHaveBeenCalledWith('set');
   });
   it('leaves only the line for a cleared goal', () => {
     showGoals([], { ...STORY_GOAL, status: 'cleared' });
@@ -294,7 +291,7 @@ describe('SessionHeader', () => {
     const line = screen.getByRole('button', { name: 'Goals of this session' });
     expect(line).toHaveTextContent('');
     fireEvent.click(line);
-    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('Goal cleared');
+    expect(within(screen.getByRole('dialog', { name: 'Goal' })).getByLabelText('Goal cleared')).toBeInTheDocument();
   });
   it('says when it cannot read the earlier goals', async () => {
     const goals = () => Promise.reject(new Error('offline'));

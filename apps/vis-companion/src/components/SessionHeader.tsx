@@ -1,5 +1,5 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
-import { GoalChain, GoalLineage, OlderGoals } from './GoalLineage';
+import { GoalChain, GoalLineage, GoalTime } from './GoalLineage';
 import { goalDuration, GOAL_MARKS } from './goal-marks';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -42,7 +42,7 @@ const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => 
 function GoalMark({ goal, commands }: {
   goal: SessionGoal; commands: SessionHeaderCommands;
 }) {
-  const [panel, setPanel] = useState<{ at: MenuPosition | null; isWhole: boolean } | null>(null);
+  const [panel, setPanel] = useState<{ at: MenuPosition | null } | null>(null);
   const [goals, setGoals] = useState<SessionGoal[] | 'failed'>([]);
   const now = useClock(goal.status === 'active');
   const trigger = useRef<HTMLButtonElement>(null);
@@ -63,10 +63,10 @@ function GoalMark({ goal, commands }: {
     window.addEventListener('keydown', close, true);
     return () => window.removeEventListener('keydown', close, true);
   }, [panel]);
-  const open = (event: MouseEvent<HTMLButtonElement>, isWhole: boolean) => {
+  const open = (event: MouseEvent<HTMLButtonElement>) => {
     const box = (event.currentTarget.parentElement ?? event.currentTarget).getBoundingClientRect();
     const bottom = event.currentTarget.closest('header')?.getBoundingClientRect().bottom || box.bottom;
-    setPanel({ at: menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.browse.width), isWhole });
+    setPanel({ at: menuPosition({ top: box.top, bottom, right: box.right }, PANEL_SIZES.browse.width) });
     void commands.goals?.().then(setGoals, () => setGoals('failed'));
   };
   const jump = commands.jumpToGoalTurn && ((id: string) => {
@@ -77,32 +77,32 @@ function GoalMark({ goal, commands }: {
   const line = [...(goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id)), goal];
   return (
     <div className="flex min-w-0 items-center">
-      <OlderGoals goals={line} isOpen={!!panel?.isWhole} onClick={(event) => open(event, true)} />
-      <GoalTrigger ref={trigger} goals={line} goal={goal} duration={goalDuration(goal, now)} isOpen={!!panel} onClick={(event) => open(event, false)} />
+      <GoalTrigger ref={trigger} goals={line} goal={goal} now={now} isOpen={!!panel} onClick={open} />
       <Popover open={!!panel} onOpenChange={() => setPanel(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="browse" at={panel?.at ?? null}
-          className="overflow-x-hidden overflow-y-auto px-(--layout-lg) py-(--layout-sm) outline-none">
-          <GoalLineage goals={line} isWhole={!!panel?.isWhole} now={now} excerpt={commands.goalExcerpt} jump={jump} />
-          {goals === 'failed' && <p className="py-(--layout-xs) face-app type-control-detail text-dialog-hint">Earlier goals unavailable</p>}
+          className="overflow-x-hidden overflow-y-auto overscroll-contain py-(--layout-xs) outline-none">
+          <GoalLineage goals={line} now={now} excerpt={commands.goalExcerpt} jump={jump} />
+          {goals === 'failed' && <p className="px-(--layout-md) py-(--layout-compact) face-app type-team text-dialog-hint">Earlier goals unavailable</p>}
         </PopoverContent>
       </Popover>
     </div>
   );
 }
 
-function GoalTrigger({ ref, goals, goal, duration, isOpen, onClick }: {
-  ref: Ref<HTMLButtonElement>; goals: readonly SessionGoal[]; goal: SessionGoal; duration: string; isOpen: boolean;
+function GoalTrigger({ ref, goals, goal, now, isOpen, onClick }: {
+  ref: Ref<HTMLButtonElement>; goals: readonly SessionGoal[]; goal: SessionGoal; now: number; isOpen: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const isCleared = goal.status === 'cleared';
-  const label = isCleared ? 'Goals of this session' : `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
+  const label = isCleared ? 'Goals of this session' : `Goal: ${GOAL_STATUS[goal.status]} - ${goalDuration(goal, now)}`;
   return (
     <Button ref={ref} variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-h-6 min-w-0 max-w-80 items-center gap-(--layout-sm) px-(--layout-sm) text-left type-control-detail text-white ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
+      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-sm) px-(--layout-sm) face-app type-team text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
+      {/* A phone has no room for the words. The width stays while the goals load and the time ticks. */}
+      {!isCleared && <span className="min-w-0 flex-1 truncate text-right group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>}
+      {!isCleared && <GoalTime goal={goal} now={now} />}
       <GoalChain goals={goals} />
-      {/* A phone has room for the line only. The title has the time. */}
-      {!isCleared && <span className="min-w-0 truncate group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>}
     </Button>
   );
 }

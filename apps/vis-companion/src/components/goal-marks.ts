@@ -10,10 +10,12 @@ export const GOAL_MARKS: Record<SessionGoal['status'], { state: string; ink: str
   cleared: { state: 'cancelled', ink: 'text-warn', words: 'Goal cleared' },
 };
 
-/** Active wall time includes tools; inactive goals keep their persisted duration. */
-export function goalDuration({ time_used_ms, status, updated_at }: SessionGoal, now: number) {
-  const elapsed = time_used_ms + (status === 'active' ? Math.max(0, now - updated_at) : 0);
-  const seconds = Math.floor(elapsed / 1_000);
+/** Active wall time includes tools; inactive goals keep their persisted time. */
+export const goalTime = ({ time_used_ms, status, updated_at }: SessionGoal, now: number) =>
+  time_used_ms + (status === 'active' ? Math.max(0, now - updated_at) : 0);
+
+export function goalDuration(goal: SessionGoal, now: number) {
+  const seconds = Math.floor(goalTime(goal, now) / 1_000);
   const hours = Math.floor(seconds / 3_600);
   const minutes = Math.floor(seconds / 60) % 60;
   const mm = hours ? String(minutes).padStart(2, '0') : minutes;

@@ -114,7 +114,14 @@ export function useHeaderActions({
   const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent, onBack, setError);
   const headerCommands: SessionHeaderCommands = {
     goals: () => client.sessionGoals(sid),
-    jumpToGoalTurn: (id) => jumpToTurn(id, 0),
+    jumpToGoalTurn: (id) => {
+      if (turns.some((row) => row.turn_id === id)) return jumpToTurn(id, 0);
+      // Its position limits the read to the turns from there on, not the whole session.
+      void client.forkPoints(sid).then(
+        (points) => jumpToTurn(id, Math.max(0, points.findIndex((point) => point.turn_id === id))),
+        () => jumpToTurn(id, 0),
+      );
+    },
     goalExcerpt: (id) => {
       const turn = turns.find(row => row.turn_id === id);
       const block = turn?.content?.slice().reverse().find(item => item.type === 'prose');
