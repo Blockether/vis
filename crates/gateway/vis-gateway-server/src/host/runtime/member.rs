@@ -267,7 +267,7 @@ mod tests {
         let area = Area::new("member-boot");
         reserve(&area.at("people")).unwrap();
         let state = area.at("state");
-        let package = state.join("runtimes/python/1");
+        let package = state.join("runtimes/one/1");
         std::fs::create_dir_all(&package).unwrap();
         let opens = |path: PathBuf| check_boot(&state, &[path]).is_ok();
         let council = state.join("council");
