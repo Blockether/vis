@@ -56,9 +56,11 @@
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
 ## Dev instance
-- One dev instance: gateway on `127.0.0.1:17890`, Companion (Vite) on `127.0.0.1:15273`. Home: `~/.local/share/vis-dev-main/`.
+- One dev instance: gateway on `127.0.0.1:17890`, and it serves the one dev web too. Home: `~/.local/share/vis-dev-main/`.
 - Try changes on this instance and its real database. Never copy the database or home, and never start a second gateway to test.
-- Companion follows the checkout. The gateway keeps its old build until a restart. After gateway or contract changes,
+- After Companion changes run `.github/scripts/dev-web`, then test on `http://127.0.0.1:17890`. It builds the checkout in about
+  6 s, and the gateway serves it without a restart. An open tab needs a reload.
+- The gateway keeps its old build until a restart. After gateway or contract changes,
   run `cargo build -p vis-gateway-server --bin vis` and stop the gateway on 17890. launchd (`local.vis.dev.gateway`) starts it again
   from `target/debug/vis`. Never start it by hand or from a copy of the binary.
   Its job file is `gateway.plist` in the dev home, with `ProcessType` `Interactive`. Never use `launchctl submit`:

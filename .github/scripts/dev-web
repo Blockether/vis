@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build the Companion of this checkout for the dev gateway, which serves `target/debug/vis-web-dev`.
+# The gateway needs no restart. An open tab needs a reload.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+web=target/debug/vis-web-dev
+new=apps/vis-companion/dist-web
+
+# Two builds at once would write the same files.
+if [[ -z ${VIS_DEV_WEB_LOCKED-} ]]; then
+    mkdir -p "$web"
+    VIS_DEV_WEB_LOCKED=1 exec lockf -k target/debug/.vis-web-dev.lock .github/scripts/dev-web
+fi
+
+(cd apps/vis-companion && npm run --silent build:web)
+# The page comes last, when all its files are there. An open tab still loads parts of its own
+# build, so old files stay for two days.
+rsync -a --exclude index.html "$new/" "$web/"
+cp "$new/index.html" "$web/.index.html"
+mv "$web/.index.html" "$web/index.html"
+find "$web/assets" -type f -mtime +2 -delete
