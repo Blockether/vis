@@ -247,8 +247,7 @@ impl Worker {
     fn keep_apart(&self, owner: &str, root: Option<&str>) -> db::Result<()> {
         #[cfg(feature = "identity-bootstrap")]
         if owner == MAIN_OWNER
-            && root
-                .is_some_and(|root| crate::host::runtime::member::names(std::path::Path::new(root)))
+            && root.is_some_and(|root| crate::host::runtime::member::names(Path::new(root)))
         {
             return Err(db::Error::Invalid("This folder belongs to a member."));
         }

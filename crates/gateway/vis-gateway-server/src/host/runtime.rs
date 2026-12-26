@@ -2718,10 +2718,7 @@ pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
 
 /// Check the folder, and for a member also that the project of the session is still
 /// open. The facts of a session can be older than a change of its project.
-pub(super) async fn check_open_project(
-    store: &dyn vis_gateway_core::store::Store,
-    facts: &SessionFacts,
-) -> io::Result<()> {
+pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) -> io::Result<()> {
     check_member_root(facts)?;
     if !facts.is_member() {
         return Ok(());
