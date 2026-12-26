@@ -7,7 +7,7 @@ export const inlineChip = cva(
   {
     variants: {
       editing: { false: 'mouse:align-middle' },
-      split: { true: '', false: 'gap-(--layout-xs) px-(--layout-fixed-5)' },
+      split: { true: '', false: 'gap-(--layout-xs) px-(--layout-compact)' },
       tone: {
         default: 'text-accent-ink',
         goal: 'bg-ok/10 text-ok-ink',

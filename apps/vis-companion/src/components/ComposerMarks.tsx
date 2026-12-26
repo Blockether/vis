@@ -45,7 +45,7 @@ export function MarkChip({
         title={mark.kind === 'image' ? 'Open and edit this picture' : design ?? 'Edit this paste'}
         onMouseDown={keepKeyboard}
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
-        className="inline-flex h-4 items-center gap-(--layout-xs) px-(--layout-fixed-5) hover:text-dialog-foreground"
+        className="inline-flex h-4 items-center gap-(--layout-xs) pl-(--layout-compact) pr-(--layout-sm) hover:text-dialog-foreground"
       >
         <Icon className="size-(--vis-icon-mark)" />
         {design ? <span className="max-w-[46vw] truncate">{label}</span> : label}
@@ -57,7 +57,7 @@ export function MarkChip({
         title="Remove"
         onMouseDown={keepKeyboard}
         onClick={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
-        className="inline-flex h-4 min-w-5 items-center justify-center text-dialog-hint hover:text-err-ink"
+        className="inline-flex h-4 min-w-6 items-center justify-center text-dialog-hint hover:text-err-ink"
       >
         <CloseIcon className={iconSize.mark} />
       </Button>
