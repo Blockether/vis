@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onSettingChange } from '../../lib/gateway';
 import type { SessionModelPair } from '../../lib/wire.generated';
 import type { RouterModelDetails, RouterProvider, Toggle } from '../../lib/types';
+import { hasHardwarePointer } from '../../lib/pointer';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
 
@@ -96,7 +97,9 @@ export function useModelPreferences({
     const selection = modelSelection.current;
     modelSelection.current = null;
     const editor = composerRef.current;
-    if (editor && selection) {
+    // On a phone, focus outside a tap brings no keyboard, but the app makes room for one
+    // and jumps. The next tap on the draft brings both.
+    if (editor && selection && hasHardwarePointer()) {
       editor.focus({ preventScroll: true });
       editor.setSelectionRange(selection.start, selection.end);
     }

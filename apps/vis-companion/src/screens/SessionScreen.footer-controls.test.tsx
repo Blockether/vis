@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 
 import { mockGateway } from '../test-gateway';
+import { pointing } from '../test-pointer';
 import { GatewayClient } from '../lib/gateway';
 import type { RouterProvider } from '../lib/types';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
@@ -109,6 +110,7 @@ describe('composer response controls', () => {
   // Regression: on iOS, the focused composer's native caret paints through the
   // model sheet when a new session opens its picker without dismissing focus.
   it('restores the draft selection after closing the model picker', async () => {
+    pointing('fine');
     renderSessionScreen({ client: { onProviderLimits: () => () => {} } });
     const composer = screen.getByRole('textbox', { name: 'Message Vis' });
     const user = userEvent.setup();
@@ -123,6 +125,26 @@ describe('composer response controls', () => {
     await user.keyboard('{Escape}');
     expect(composer).toHaveFocus();
     expect(document.getSelection()?.toString()).toBe('me d');
+  });
+
+  // Regression, user report: on an iPhone the screen jumped after a pick. The draft took
+  // focus outside the tap, so the app made room for a keyboard that did not come.
+  it('does not focus the draft on a phone when the model picker closes', async () => {
+    pointing('coarse');
+    renderSessionScreen({ client: { onProviderLimits: () => () => {} } });
+    const composer = screen.getByRole('textbox', { name: 'Message Vis' });
+    const user = userEvent.setup();
+    fireEvent.change(composer, { target: { value: 'some draft' } });
+    composer.focus();
+    const focused = vi.fn();
+    composer.addEventListener('focus', focused);
+
+    await user.click(screen.getByRole('button', { name: 'Change provider and model' }));
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull();
+    expect(focused).not.toHaveBeenCalled();
+    expect(composer).toHaveTextContent('some draft');
   });
 
   it('leaves the keyboard down when the picker opened outside the draft', async () => {
