@@ -28,7 +28,7 @@
       --vis-icon-row: --spacing(3.5);
       --vis-icon-mark: --spacing(3);
       --vis-touch-target: --spacing(8);
-      --vis-action-gap: --spacing(2);
+      --vis-action-gap: --spacing(3);
       --vis-header-height: --spacing(8);
     }
   }

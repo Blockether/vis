@@ -62,7 +62,9 @@ it('derives every colour from the main colours of a theme', () => {
 
 it('gives each size two densities, and a finger never gets the smaller one', () => {
   expect([...mouse.keys()].sort()).toEqual([...touch.keys()].sort());
-  for (const [name, value] of touch) expect(value, name).toBeGreaterThan(mouse.get(name)!);
+  for (const [name, value] of touch) expect(value, name).toBeGreaterThanOrEqual(mouse.get(name)!);
+  // User report: the smaller gap of the desktop put the header arrows too close together.
+  expect(mouse.get('--vis-action-gap')).toBe(touch.get('--vis-action-gap'));
 });
 
 // An icon names its role. The density of the device sets its size.

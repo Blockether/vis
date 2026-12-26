@@ -188,7 +188,7 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
   if (!view.groups.length && count < 2 && !prepare && !expand && !collapse) return null;
   return (
     <div role="group" aria-label="Visualization controls" className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
-      <div className="grid min-h-8 px-(--layout-sm) grid-cols-[1fr_minmax(0,auto)_1fr] gap-x-(--layout-icon-gap) items-center">
+      <div className="grid min-h-8 px-(--layout-edge) grid-cols-[1fr_minmax(0,auto)_1fr] gap-x-(--layout-icon-gap) items-center">
         <SelectionActions prepare={prepare} picking={picking} picks={picks} togglePicking={togglePicking} />
         {count > 1 && <VariantPicker view={view} edit={edit} />}
         <ViewActions view={view} edit={edit} expand={expand} collapse={collapse} open={open} toggle={() => setOpen(!open)} />
