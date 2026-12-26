@@ -53,6 +53,9 @@ function editorAt(target: Element): HTMLElement | null {
   return null;
 }
 
+/** How long iOS Safari can hide the keyboard under a focused field. Traces show up to 950 ms. */
+const KEYBOARD_GAP_MS = 1500;
+
 // iPadOS Safari reports a Mac platform; only its touch points tell it apart.
 function isIosBrowser(): boolean {
   const nav = globalThis.navigator;
@@ -987,6 +990,14 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     // first: the field is already above the keys and Safari has nothing to reveal.
     let webPrepinHeight: number | null = null;
     let webFullHeight = 0;
+    let webWasCovered = false;
+    /** End the held height when no keyboard comes. */
+    const releaseWebPrepin = (delay: number) =>
+      webPrepinRelease.schedule(() => {
+        if (webPrepinHeight === null) return;
+        webPrepinHeight = null;
+        sync();
+      }, delay);
     const prepinWebKeyboard = () => {
       if (!webKeyboard || hasHardwarePointer() || isViewportRotating()) return false;
       const metrics = readViewportMetrics();
@@ -1063,6 +1074,18 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         // unpinned full-height shell would then hang off the bottom with the tab
         // bar and composer below the fold, so pin it to the physical device.
         const oversized = isViewportOversized(metrics);
+        // iOS can hide the keyboard for a moment while the field keeps focus, such as on a
+        // paste. An app that grows then puts the field under the returning keys, and Safari
+        // scrolls the page to show it. Keep the height until the keyboard is really gone.
+        if (
+          webKeyboard && webWasCovered && !covered && webPrepinHeight === null &&
+          pinnedShellHeight !== null && !hasHardwarePointer() &&
+          isKeyboardInputElement(document.activeElement)
+        ) {
+          webPrepinHeight = pinnedShellHeight;
+          releaseWebPrepin(KEYBOARD_GAP_MS);
+        }
+        webWasCovered = covered;
         if (webPrepinHeight !== null) {
           // Hold the predicted pin until the keyboard covers the page or focus leaves.
           if (!covered && isKeyboardInputElement(document.activeElement)) return;
@@ -1160,12 +1183,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       resync();
       schedule(() => revealFocusedEditor(el), 350);
       // No keyboard came up (a hardware keyboard, or focus left early): drop the guess.
-      if (prepinned)
-        webPrepinRelease.schedule(() => {
-          if (webPrepinHeight === null) return;
-          webPrepinHeight = null;
-          sync();
-        }, 1000);
+      if (prepinned) releaseWebPrepin(1000);
     };
 
     // iOS Safari scrolls the page about 200 ms after the keyboard is up, even when

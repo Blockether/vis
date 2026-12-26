@@ -246,6 +246,36 @@ describe('focusing a field in iOS Safari without a reveal pan', () => {
     vi.useRealTimers();
   });
 
+  // Regression, user report: the message box jumped on a paste. iOS hid the keyboard for a
+  // moment while the draft kept focus, the app grew, and Safari then scrolled the page.
+  it('keeps its height while the keyboard goes away for a moment and the field has focus', () => {
+    const composer = iosSafari();
+    const shell = screen.getByTestId('shell');
+    const keyboard = (height: number) => act(() => {
+      Object.assign(window.visualViewport!, { height });
+      window.dispatchEvent(new Event('resize'));
+    });
+    act(() => composer.focus());
+    keyboard(474);
+    expect(shell.style.height).toBe('474px');
+    act(() => { vi.advanceTimersByTime(2000); });
+
+    keyboard(796);
+    expect(shell.style.height).toBe('474px');
+    act(() => { vi.advanceTimersByTime(950); });
+    expect(shell.style.height).toBe('474px');
+    keyboard(474);
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(shell.style.height).toBe('474px');
+
+    // The keyboard stays away: the app takes the whole height.
+    keyboard(796);
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(document.activeElement).toBe(composer);
+    expect(shell.style.height).toBe('');
+    vi.useRealTimers();
+  });
+
   it('learns the whole keyboard while Safari shortens innerHeight', () => {
     const composer = iosSafari();
     const shell = screen.getByTestId('shell');
