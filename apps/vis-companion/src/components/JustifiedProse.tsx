@@ -3,6 +3,7 @@ import {
   cloneElement,
   Fragment,
   isValidElement,
+  useContext,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -10,6 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { ProseLanguage } from '../lib/text-language';
 import { flushSync } from 'react-dom';
 
 type InlineProps = { children?: ReactNode; node?: { tagName?: string } };
@@ -769,7 +771,9 @@ export function JustifiedProse({
 }) {
   const ref = useRef<HTMLParagraphElement & HTMLLIElement & HTMLSpanElement>(null);
   const content = useMemo(() => (enabled ? inlineContent(children) : null), [children, enabled]);
-  const signature = content?.signature ?? null;
+  // Another language splits words at other places, so its lines are not the same lines.
+  const language = useContext(ProseLanguage);
+  const signature = content && `${language ?? ''}\u0000${content.signature}`;
   const [composition, setComposition] = useState<Composition | null>(null);
 
   // Keyed by the signature: a parent render that repeats the same prose with new

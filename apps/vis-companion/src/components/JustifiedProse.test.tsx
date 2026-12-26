@@ -3,6 +3,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Markdown, UserMessage } from './ChatContent';
 import { JustifiedProse } from './JustifiedProse';
+import { ProseLanguage } from '../lib/text-language';
 import { PROSE } from './ui/text';
 
 /** Every glyph and natural space is this wide; every line is this tall. */
@@ -227,6 +228,29 @@ describe('justified prose', () => {
   it('fills each line instead of balancing it', () => {
     expect(PROSE).toContain('text-justify');
     expect(PROSE).not.toMatch(/text-(?:pretty|balance)/);
+  });
+
+  // User report: Polish words were split by English rules, as in "zapy-tać".
+  it('marks an answer and a request with their own language', async () => {
+    const answer = render(<Markdown>Zmiana jest na main, a testy przechodzą.</Markdown>);
+    expect(answer.getByText(/Zmiana/).closest('[lang]')).toHaveAttribute('lang', 'pl');
+    answer.unmount();
+    const request = render(<UserMessage>The change is on main and the tests pass.</UserMessage>);
+    expect(request.getByText(/change/).closest('[lang]')).toHaveAttribute('lang', 'en');
+    await settle();
+  });
+
+  it('reads the lines again when the language of the message changes', async () => {
+    const prose = (language?: string) => (
+      <ProseLanguage value={language}><JustifiedProse>{codedText}</JustifiedProse></ProseLanguage>
+    );
+    const view = render(prose());
+    await settle();
+    const first = reads.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    view.rerender(prose('pl'));
+    await settle();
+    expect(reads.mock.calls.length).toBeGreaterThan(first);
   });
 
   // Regression, user report: on a phone, short words left holes across a user message.

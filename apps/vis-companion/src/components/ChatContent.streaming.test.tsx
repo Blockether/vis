@@ -216,7 +216,8 @@ describe('an answer while its turn streams', () => {
     for (const state of states) {
       view.rerender(<Markdown>{state}</Markdown>);
       const whole = render(<Markdown>{state}</Markdown>);
-      expect(view.container.innerHTML, state).toBe(whole.container.innerHTML);
+      // The language appears later in a stream, so only the order of the attributes may differ.
+      expect(view.container.isEqualNode(whole.container), state).toBe(true);
       whole.unmount();
     }
     expect(view.container.textContent).toContain(ending);

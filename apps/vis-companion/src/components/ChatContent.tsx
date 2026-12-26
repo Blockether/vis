@@ -122,6 +122,7 @@ import { Popover, PopoverContent } from '@/components/ui/popover';
 import { linkedSessionId, messageLinkParts, remarkBareLinks } from '../lib/message-links';
 import { fileLinkLabel, fileLocation } from '../lib/file-links';
 import { TEXT_LINK as MARKDOWN_LINK, FileUrlLink, LinkedText, SessionLink, WebLink, type OpenPath } from './linked-text';
+import { ProseLanguage, textLanguage } from '../lib/text-language';
 import { repeatsUrl } from '../lib/web-links';
 import { useOpenPath } from '../lib/open-path';
 import { sessionWasStopped } from '../lib/fleet';
@@ -1095,16 +1096,19 @@ export const Markdown = memo(function Markdown({
   ...options
 }: MarkdownOptions & { children: string; searchPart?: string; searchText?: boolean }) {
   const pieces = useMarkdownPieces(children);
+  const language = textLanguage(children);
   return (
-    <div data-markdown="" data-search-parts={searchPart} data-search-text={searchText ? '' : undefined} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
-      {pieces.map((piece, index) => (
-        <Fragment key={piece.start}>
-          {/* The whole text also separates its blocks with a newline. */}
-          {index > 0 && '\n'}
-          <MarkdownPiece {...options}>{piece.text}</MarkdownPiece>
-        </Fragment>
-      ))}
-    </div>
+    <ProseLanguage value={language}>
+      <div lang={language} data-markdown="" data-search-parts={searchPart} data-search-text={searchText ? '' : undefined} className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
+        {pieces.map((piece, index) => (
+          <Fragment key={piece.start}>
+            {/* The whole text also separates its blocks with a newline. */}
+            {index > 0 && '\n'}
+            <MarkdownPiece {...options}>{piece.text}</MarkdownPiece>
+          </Fragment>
+        ))}
+      </div>
+    </ProseLanguage>
   );
 });
 
@@ -6880,6 +6884,16 @@ type UserMessageProps = {
   turnId?: string;
 };
 
+/** The words of a request, marked with their language. */
+function RequestText({ parts, children }: { parts: UserMessagePart[]; children: ReactNode }) {
+  const language = textLanguage(parts.map((part) => (part.type === 'text' ? part.text : '')).join(' '));
+  return (
+    <ProseLanguage value={language}>
+      <div lang={language} className={requestText} data-search-text>{children}</div>
+    </ProseLanguage>
+  );
+}
+
 /**
  * Most requests are words alone. They mount no store of attachment
  * bytes: on 2 000 turns those hooks were a tenth of the fibers and state of a turn.
@@ -6894,9 +6908,9 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   return (
     <article className={requestArticle} data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
-      <div className={requestText} data-search-text>
+      <RequestText parts={parts}>
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
-      </div>
+      </RequestText>
     </article>
   );
 });
@@ -6965,9 +6979,9 @@ function RichMessageBody({
   return (
     <>
       {hasBody ? (
-        <div className={requestText} data-search-text>
+        <RequestText parts={parts}>
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
-        </div>
+        </RequestText>
       ) : null}
       {attachments.length > 0 && (
         <UserAttachments attachments={attachments} stored={stored} />
