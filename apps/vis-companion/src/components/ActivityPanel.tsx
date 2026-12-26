@@ -82,6 +82,26 @@ function activityStepHeadline(row: ActivityRow): string {
   return [row.fallback?.headline ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
+/** A group head says what was done, once. The rows under it show only what it was done to. */
+const GROUP_TITLES = new Map([
+  ['Patch', 'Edited'], ['Search', 'Searched'], ['List', 'Listed'], ['Shell', 'Ran'],
+  ['Tests', 'Tested'], ['Checks', 'Checked'], ['Format', 'Formatted'], ['REPL', 'Evaluated'],
+]);
+
+/** The verbs that a row leaves to its group head. A failure keeps its own words. */
+const GROUP_VERBS = new Map([
+  ['Read', ['Read', 'Reading']],
+  ['Patch', ['Edited', 'Editing', 'Patched', 'Patching']],
+  ['Search', ['Searched', 'Searching']],
+  ['List', ['Listed', 'Listing']],
+]);
+
+/** The past-tense title of a group label. A language list after the label stays. */
+function groupTitle(label: string): string {
+  const [name] = label.split(' (');
+  return (GROUP_TITLES.get(name) ?? name) + label.slice(name.length);
+}
+
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
 
 function RunningCount({ count, className }: { count: number; className?: string }) {
@@ -913,7 +933,7 @@ const testMarks = {
 
 function ActivityDuration({ duration, className }: { duration: string; className?: string }) {
   return (
-    <TimeLabel clock transcript aria-label={`Duration ${duration}`} className={className}>{duration}</TimeLabel>
+    <TimeLabel clock inheritTypography aria-label={`Duration ${duration}`} className={cn('emphasis-regular', className)}>{duration}</TimeLabel>
   );
 }
 
@@ -1041,9 +1061,10 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     Boolean(error) ||
     hasChildren;
 
-  const searchVerb = groupLabel === 'Search' && (lead === 'Searched' || lead === 'Searching');
+  const verbInHead = groupLabel !== undefined &&
+    (groupLabel === lead || Boolean(GROUP_VERBS.get(groupLabel)?.includes(lead)));
   const argumentOnly =
-    (groupLabel === lead || searchVerb) && !rich && !linkedSummary && !cancelled && !testRun &&
+    verbInHead && !rich && !linkedSummary && !cancelled && !testRun &&
     Boolean(object || (caption && !captionIsOutcome));
   // A command can be longer than the row. When the head ends in an outcome or only in
   // metadata, the command gives way first. For rich results, the title takes priority.
@@ -1100,7 +1121,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
     <>
       {delta.additions + delta.deletions > 0 ? ' ' : null}
       {delta.additions + delta.deletions > 0 && (
-        <span className="ml-(--layout-fixed-5) face-app emphasis-regular text-dialog-hint">
+        <span className="ml-(--layout-fixed-5) shrink-0 face-app emphasis-regular text-dialog-hint figures-table">
           +{delta.additions} &minus;{delta.deletions}
         </span>
       )}
@@ -1179,7 +1200,7 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   return marked || languageKind(row) ? (
     <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
-      {step.singleTest && <span className="emphasis-heading">Tests</span>}
+      {step.singleTest && <span className="emphasis-heading">Tested</span>}
       {languageKind(row) && <LanguageLogo language={row.operation.split('.')[0]} />}
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
@@ -1193,19 +1214,15 @@ function stepDetailLayout({ labelGivesWay, rich }: StepDetails) {
 }
 
 function StepDetail({ row, step }: StepProps) {
-  const { rich, object, argumentOnly, patch, linkedSummary, commandError, testRun } = step;
+  const { rich, object, patch, linkedSummary, commandError, testRun } = step;
   return (
     <span
       className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${stepDetailLayout(step)}`}
     >
       {object && (
         <>
-        {!argumentOnly && (
-          <>
-            {' '}
-            <span aria-hidden="true" className="text-dialog-hint">·</span>
-          </>
-        )}
+        {' '}
+        <span aria-hidden="true" className="text-dialog-hint">·</span>
         <span className="min-w-0 flex-1 truncate emphasis-regular text-dialog-hint" title={object}>
           {row.operation === 'cat' || row.operation === 'patch' ? (
             <ActivityPath id={object} diff={patch} />
@@ -1227,6 +1244,24 @@ function StepDetail({ row, step }: StepProps) {
   );
 }
 
+/** What a row under a group head is about: its path or its query, without the verb. */
+function StepArgument({ row, step }: StepProps) {
+  const { object, patch } = step;
+  return (
+    <span className="flex min-w-0 items-baseline">
+      {object ? (
+        <span className="min-w-0 truncate emphasis-regular text-dialog-hint" title={object}>
+          {row.operation === 'cat' || row.operation === 'patch' ? (
+            <ActivityPath id={object} diff={patch} />
+          ) : (
+            <ActivityText text={object} format={row.summary_format} />
+          )}
+        </span>
+      ) : <StepCaption row={row} step={step} />}
+    </span>
+  );
+}
+
 function stepTriggerLayout({ openable, groupedShell }: StepDetails, separateSummary: boolean) {
   if (!openable) return 'flex gap-x-(--layout-gap)';
   if (separateSummary) return 'min-w-0 w-auto! max-w-[45%]';
@@ -1237,8 +1272,13 @@ function stepTriggerLayout({ openable, groupedShell }: StepDetails, separateSumm
 
 function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean; onToggle: () => void }) {
   const { Headline, rich, linkedSummary, nested, openable, argumentOnly, labelGivesWay } = step;
-  const label = <StepLabel row={row} step={step} labelGivesWay={labelGivesWay} />;
-  const detail = <StepDetail row={row} step={step} />;
+  const label = argumentOnly
+    ? <StepArgument row={row} step={step} />
+    : <StepLabel row={row} step={step} labelGivesWay={labelGivesWay} />;
+  // Without a verb, the counts still end on the right edge, under the counts of the group.
+  const detail = argumentOnly ? (
+    <span className="ml-auto flex shrink-0 items-baseline gap-x-(--layout-gap)"><StepMetadata step={step} /></span>
+  ) : <StepDetail row={row} step={step} />;
   const separateSummary = linkedSummary && !rich;
   const layout = stepTriggerLayout(step, separateSummary);
   return (
@@ -1254,16 +1294,16 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
           size="sm"
           inlineChevron
           className={`rhythm-trace after:inset-y-0 ${layout}`}
-          tally={argumentOnly ? undefined : detail}
+          tally={detail}
           onClick={onToggle}
         >
-          {argumentOnly ? detail : label}
+          {label}
         </CollapsibleTrigger>
       ) : (
         <div
           className={`min-h-6 items-center ${layout} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
         >
-          {!argumentOnly && label}
+          {label}
           {detail}
         </div>
       )}
@@ -1552,7 +1592,7 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
 
 function GroupFacts({ facts, states, failed }: { facts: string; states: ReturnType<typeof groupStates>; failed: boolean }) {
   return (
-    <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
+    <span className={`ml-auto min-w-0 break-words text-right emphasis-regular figures-table ${failed ? 'text-err-ink' : 'text-dialog-hint'}`}>
       {facts}
       {states.length > 0 && (
         <>
@@ -1648,8 +1688,7 @@ function ActivityGroup({
           {logos ? <>
             <span className="sr-only">{title}</span>
             <span aria-hidden="true" className="flex items-center gap-(--layout-xs) emphasis-heading">
-              {group.label.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
-              {!lone && ` ×${group.rows.length}`}
+              {title?.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
             </span>
           </> : <span className="min-w-0 break-words emphasis-heading">{title}</span>}
         </CollapsibleTrigger>
@@ -1940,7 +1979,7 @@ function groupHeading(group: OperationGroup, parent?: OperationGroup) {
   const singleton = group.rows.length === 1 && !group.language;
   const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
   if (singleton) return { groupLabel, singleton, lone };
-  const title = lone ? group.label : `${group.label} ×${group.rows.length}`;
+  const title = parent ? group.label : groupTitle(group.label);
   const languages = group.language
     ? [...new Set(group.rows.map((row) => row.operation.split('.')[0]))] : [];
   return {

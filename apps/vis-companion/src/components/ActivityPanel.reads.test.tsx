@@ -18,7 +18,7 @@ function reads(): ActivityProjection {
 function openReads(activity = reads()) {
   const view = render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  const group = screen.queryByRole('button', { name: /Read ×/ });
+  const group = document.querySelector<HTMLElement>('[data-activity-group] > button');
   if (group) fireEvent.click(group);
   return view;
 }
@@ -66,7 +66,7 @@ it('updates the summary-only row when another range arrives', () => {
   const activity = reads();
   const view = openReads({ ...activity, rows: activity.rows.slice(0, 1) });
   view.rerender(<ActivityPanel activity={activity} />);
-  fireEvent.click(screen.getByRole('button', { name: /Read ×2/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Read/ }));
   const row = document.querySelector('[data-activity-row]')!;
   expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(1);
   expect(row).toHaveTextContent('PLAN.md · lines 583–584, 615–616');

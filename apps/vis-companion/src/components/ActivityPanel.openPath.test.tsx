@@ -81,7 +81,7 @@ it.each([
       </OpenPathContext.Provider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    const group = screen.queryByRole('button', { name: /Read ×/ });
+    const group = document.querySelector<HTMLElement>('[data-activity-group] > button');
     if (group) fireEvent.click(group);
     const path = paths()[0];
     expect(path).toHaveAttribute('data-path', target);
@@ -153,7 +153,7 @@ it('opens the file a listed row names, and leaves a directory plain', () => {
     </OpenPathContext.Provider>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  const group = screen.queryByRole('button', { name: /List ×/ });
+  const group = document.querySelector<HTMLElement>('[data-activity-group] > button');
   if (group) fireEvent.click(group);
   fireEvent.click(screen.getByRole('button', { name: /Listed directory/ }));
 

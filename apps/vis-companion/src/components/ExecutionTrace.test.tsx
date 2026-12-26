@@ -462,7 +462,7 @@ describe('execution grouping', () => {
     const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
     expect(toggle).toHaveTextContent(/^Activity$/);
     expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
-    fireEvent.click(view.getByRole('button', { name: /Search ×7/ }));
+    fireEvent.click(view.getByRole('button', { name: /^Searched/ }));
     const rows = [...view.container.querySelectorAll('[data-activity-row]')];
     expect(rows).toHaveLength(7);
     expect(new Set(rows.map((row) => row.getAttribute('data-activity-row'))).size).toBe(7);
@@ -473,7 +473,7 @@ describe('execution grouping', () => {
     );
     view.rerender(<StepTrace whole steps={storySteps(data)} />);
     expect(view.getAllByRole('tab', { name: 'Activity', selected: true })).toHaveLength(1);
-    expect(view.getByRole('button', { name: /Search ×7/ })).toHaveAttribute(
+    expect(view.getByRole('button', { name: /^Searched/ })).toHaveAttribute(
       'aria-expanded',
       'true',
     );
@@ -496,7 +496,7 @@ describe('execution grouping', () => {
     const original = JSON.stringify(forms);
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations(forms))} />);
     expect(view.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: /Search ×2/ }));
+    fireEvent.click(view.getByRole('button', { name: /^Searched/ }));
     const rows = [...view.container.querySelectorAll('[data-activity-row]')];
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.getAttribute('data-activity-row'))).toEqual([

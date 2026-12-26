@@ -52,10 +52,29 @@ function projection(rows = [patchRow(1), patchRow(2)]): ActivityProjection {
 function openPatches(activity = projection()) {
   const view = render(<ActivityPanel activity={activity} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  const group = screen.queryByRole('button', { name: /Patch ×/ });
+  const group = document.querySelector<HTMLElement>('[data-activity-group] > button');
   if (group) fireEvent.click(group);
   return view;
 }
+
+it('names the group once and shows only the paths and equal-size counts under it', () => {
+  const rows = [patchRow(1), patchRow(2, 'other.md')].map((row) => {
+    delete row.presentation;
+    row.fallback = { headline: 'Edited', object: row.summary };
+    return row;
+  });
+  render(<ActivityPanel activity={projection(rows)} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  const group = screen.getByRole('button', { name: /^Edited/ });
+  expect(group).not.toHaveTextContent('×');
+  expect(within(group).getByText('2 files · +2 −2').className).not.toMatch(/\btype-/);
+  expect(within(group).getByLabelText('Duration 3ms').className).not.toMatch(/\btype-/);
+  fireEvent.click(group);
+  const steps = [...document.querySelectorAll('[data-activity-row]')];
+  expect(steps).toHaveLength(2);
+  for (const step of steps) expect(step).not.toHaveTextContent('Edited');
+  expect(steps[1]).toHaveTextContent('other.md');
+});
 
 it('groups built-in edits by file and keeps the preview short', () => {
   const rows = [1, 2, 3, 4].map((n) => {

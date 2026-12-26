@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 // Regression #201: group titles use presentation without changing operation identity.
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import groupingCases from '../../../../contract/fixtures/activity-groups.json';
 import { activityProjectionFromWire } from '../lib/activity';
 import { ActivityPanel } from './ActivityPanel';
 
 afterEach(cleanup);
+
+/** The head of the first search group. Two groups have the same title. */
+const searches = () =>
+  document.querySelector<HTMLElement>('[data-activity-group="0:search-1"] > button')!;
 
 it('labels extension groups and preserves disclosures, arguments and live failures', () => {
   const sample = groupingCases.find(
@@ -29,22 +33,21 @@ it('labels extension groups and preserves disclosures, arguments and live failur
       group.getAttribute('data-activity-group'),
     ),
   ).toEqual(['0:search-1', '0:status-1', '0:lookup-1']);
-  expect(screen.getByRole('button', { name: /Search reviews ×3/ })).toBeVisible();
-  expect(screen.getByRole('button', { name: /Search reviews ×2/ })).toBeVisible();
-  expect(screen.getByRole('button', { name: /Check review deployment ×2/ })).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /Search reviews/ })).toHaveLength(2);
+  expect(screen.getByRole('button', { name: /Check review deployment/ })).toBeVisible();
   // Closed groups show status in the tally; their operation details stay behind the chevron.
   expect(screen.queryByText(/Review service unavailable/)).toBeNull();
-  expect(screen.getByRole('button', { name: /Search reviews ×3/ }).textContent).toContain(
+  expect(searches().textContent).toContain(
     '1 failed',
   );
-  expect(screen.getByRole('button', { name: /Check review deployment ×2/ }).textContent).toContain(
+  expect(screen.getByRole('button', { name: /Check review deployment/ }).textContent).toContain(
     '1 running',
   );
   expect(screen.queryByText(/Waiting for deployment · running/)).toBeNull();
   expect(document.body.textContent).not.toContain('reviews.search');
   expect(document.body.textContent).not.toContain('reviews.deployment_status');
 
-  fireEvent.click(screen.getByRole('button', { name: /Search reviews ×3/ }));
+  fireEvent.click(searches());
   // The opened group lists the failed call; the reason itself waits inside that step.
   expect(document.body.textContent).not.toContain('Review service unavailable');
   fireEvent.click(
@@ -53,13 +56,12 @@ it('labels extension groups and preserves disclosures, arguments and live failur
     )!,
   );
   expect(document.body.textContent).toContain('Review service unavailable');
-  const group = screen.getByRole('list', {
-    name: 'Search reviews ×3 operations',
-  });
+  const group = searches().nextElementSibling as HTMLElement;
+  const argumentsHead = () => group.querySelector<HTMLElement>('[data-activity-arguments] > button')!;
   expect(
     group.querySelector('[data-activity-arguments]')?.getAttribute('data-activity-arguments'),
   ).toBe('0:search-1');
-  fireEvent.click(within(group).getByRole('button', { name: /Changes: 0 ×2/ }));
+  fireEvent.click(argumentsHead());
   expect(
     [...group.querySelectorAll('[data-activity-row]')].map((row) =>
       row.getAttribute('data-activity-row'),
@@ -72,12 +74,10 @@ it('labels extension groups and preserves disclosures, arguments and live failur
   settled.counts = { running: 0, succeeded: 6, failed: 1, cancelled: 0 };
   rerender(<ActivityPanel activity={settled} />);
   expect(
-    screen.getByRole('button', { name: /Search reviews ×3/ }).getAttribute('aria-expanded'),
+    searches().getAttribute('aria-expanded'),
   ).toBe('true');
   expect(
-    within(group)
-      .getByRole('button', { name: /Changes: 0 ×2/ })
-      .getAttribute('aria-expanded'),
+    argumentsHead().getAttribute('aria-expanded'),
   ).toBe('true');
 });
 
@@ -94,12 +94,12 @@ it('keeps an extension disclosure open when its fallback gains a headline', () =
   });
   const { rerender } = render(<ActivityPanel activity={missing} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  fireEvent.click(screen.getByRole('button', { name: /reviews.search ×4/ }));
+  fireEvent.click(screen.getByRole('button', { name: /reviews.search/ }));
   rerender(<ActivityPanel activity={presented} />);
   expect(
-    screen.getByRole('button', { name: /Search open reviews ×4/ }).getAttribute('aria-expanded'),
+    screen.getByRole('button', { name: /Search open reviews/ }).getAttribute('aria-expanded'),
   ).toBe('true');
-  expect(screen.getByRole('button', { name: /reviews.custom ×2/ })).toBeVisible();
-  expect(screen.getByRole('button', { name: /Read ×2/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /reviews.custom/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Read/ })).toBeVisible();
 });
 

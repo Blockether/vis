@@ -23,7 +23,7 @@ it('renders gateway fallback text and reads an old row by its operation name', (
   const projection = activityProjectionFromWire(activity)!;
   render(<ActivityPanel activity={projection} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  fireEvent.click(screen.getByRole('button', { name: /Read ×2/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Read/ }));
   expect(screen.getByText('Read by the gateway')).toBeVisible();
   expect(screen.getByText('canonical.rs')).toBeVisible();
   expect(screen.getByText('cat')).toBeVisible();
@@ -44,9 +44,9 @@ it('replaces a cached running headline with the latest gateway headline', async 
   );
   const view = render(paint(running));
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  fireEvent.click(await screen.findByRole('button', { name: /Read ×3/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Read/ }));
   expect(await screen.findByText('review-3-3.rs')).toBeVisible();
-  expect(screen.getByText('Reading')).toBeVisible();
+  expect(screen.queryByText('Reading')).toBeNull();
   load.mockImplementation(() => new Promise(() => {}));
   const failed = structuredClone(running);
   failed.state = 'failed';
@@ -79,7 +79,7 @@ it('keeps a newer loaded terminal row when an older receipt embeds the same row'
   );
   const view = render(paint(older));
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  fireEvent.click(await screen.findByRole('button', { name: /Read ×3/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Read/ }));
   expect(screen.getByText('Read complete')).toBeVisible();
   expect(screen.queryByText('Still reading')).toBeNull();
   expect(document.querySelectorAll('[data-activity-row="0:op-3"]')).toHaveLength(1);
@@ -141,12 +141,12 @@ it('keeps grouped rows and disclosures on a failed read, then retries', async ()
   );
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('History unavailable');
-  fireEvent.click(screen.getByRole('button', { name: /Read ×6/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Read/ }));
   expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(6);
   fireEvent.click(screen.getByRole('button', { name: 'Reload operations' }));
   expect(await screen.findByText('review-3-3.rs')).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByRole('button', { name: /Read ×7/ })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: /^Read/ })).toHaveAttribute('aria-expanded', 'true');
 });
 
 it('keeps one band open and aborts stale grouped work when a live history settles', async () => {
@@ -184,7 +184,7 @@ it('keeps one band open and aborts stale grouped work when a live history settle
     '7 operations · 1 failed · 1 cancelled',
   );
   expect(screen.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
-  expect(screen.getByRole('button', { name: /Read ×7/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Read/ })).toBeVisible();
 });
 
 it('reads every retained page to the tail with no control to press', async () => {

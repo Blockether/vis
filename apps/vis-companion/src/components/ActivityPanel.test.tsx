@@ -108,7 +108,7 @@ it('shows the original commands and arguments inside a Shell group', () => {
     },
   }));
   paintActivity({ activity });
-  fireEvent.click(screen.getByRole('button', { name: /Shell ×4/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Ran/ }));
   for (const command of commands) {
     const label = screen.getByText(command.join(' '));
     expect(label).toBeVisible();
@@ -139,8 +139,8 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   expect(within(head).getByTitle(command)).toHaveClass('truncate');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
-  // The same size as the time of the step row above the list.
-  expect(time).toHaveClass('type-turn-meta');
+  // The time takes the size of its own row, like the counts beside it.
+  expect(time.className).not.toMatch(/\btype-/);
   fireEvent.click(head);
   const terminal = screen.getByRole('group', { name: 'Terminal' });
   expect(terminal).not.toHaveClass('border-l');
@@ -391,8 +391,10 @@ describe('joined Activity operation groups', () => {
     const activity = activityProjectionFromWire(argumentCases[0].projection)!;
     const { rerender } = render(<ActivityPanel activity={activity} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: /Search ×5/ }));
-    const repeat = screen.getByRole('button', { name: /same query ×2/ });
+    fireEvent.click(screen.getAllByRole('button', { name: /^Searched/ }).find(
+      (button) => button.parentElement?.hasAttribute('data-activity-group'))!);
+    const repeat = document.querySelector<HTMLElement>('[data-activity-arguments] > button')!;
+    expect(repeat).toHaveTextContent('same query');
     expect(repeat.textContent).toContain('1 running');
     expect(repeat.textContent).toContain('1 failed');
     expect(repeat.getAttribute('aria-expanded')).toBe('false');
@@ -440,9 +442,7 @@ describe('joined Activity operation groups', () => {
         }}
       />,
     );
-    expect(
-      screen.getByRole('button', { name: /same query ×2/ }).getAttribute('aria-expanded'),
-    ).toBe('true');
+    expect(repeat.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('First search: 2 matches')).toBeVisible();
     fireEvent.click(
       document.querySelector<HTMLElement>(
@@ -460,9 +460,9 @@ describe('joined Activity operation groups', () => {
     });
     expect(initiallyShut.textContent).toContain('ACTIVITY');
     expect(initiallyShut.textContent).toContain('3 observations');
-    expect(screen.queryByRole('button', { name: /Read ×3/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Read/ })).toBeNull();
     fireEvent.click(initiallyShut);
-    const group = screen.getByRole('button', { name: /Read ×3/ });
+    const group = screen.getByRole('button', { name: /^Read/ });
     expect(group.textContent).toContain('1 file');
     expect(group.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(group);
@@ -475,13 +475,13 @@ describe('joined Activity operation groups', () => {
         }}
       />,
     );
-    expect(screen.getByRole('button', { name: /Read ×4/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /^Read/ }).getAttribute('aria-expanded')).toBe(
       'true',
     );
     const band = screen.getByRole('button', { name: /Collapse Activity/ });
     fireEvent.click(band);
     fireEvent.click(screen.getByRole('button', { name: /Expand Activity/ }));
-    expect(screen.getByRole('button', { name: /Read ×4/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /^Read/ }).getAttribute('aria-expanded')).toBe(
       'true',
     );
   });
@@ -521,12 +521,12 @@ describe('joined Activity operation groups', () => {
         }}
       />,
     );
-    expect(screen.queryByRole('button', { name: /Read ×3/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Read/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    expect(screen.getByRole('button', { name: /Read ×3/ }).textContent).toContain('1 failed');
-    expect(screen.getByRole('button', { name: /Read ×3/ }).textContent).toContain('1 cancelled');
+    expect(screen.getByRole('button', { name: /^Read/ }).textContent).toContain('1 failed');
+    expect(screen.getByRole('button', { name: /^Read/ }).textContent).toContain('1 cancelled');
     expect(screen.queryByText(/Permission denied/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Read ×3/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Read/ }));
     expect(screen.queryByText(/Permission denied/)).toBeNull();
     fireEvent.click(
       document.querySelector<HTMLElement>('[data-activity-row="0:b"] [data-disclosure-toggle]')!,
@@ -551,14 +551,14 @@ describe('joined Activity operation groups', () => {
     }));
     const { rerender } = render(<ActivityPanel activity={{ ...activity, rows }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: /Shell ×2/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ran/ }));
     const next = {
       ...activity,
       rows: rows.map((row) => ({ ...row, state: 'succeeded' as const })),
     };
     const original = JSON.stringify(next);
     rerender(<ActivityPanel activity={next} />);
-    expect(screen.getByRole('button', { name: /Shell ×2/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /^Ran/ }).getAttribute('aria-expanded')).toBe(
       'true',
     );
     expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(2);
@@ -908,11 +908,11 @@ describe('what the axis does while the work is still moving', () => {
     const { rerender } = render(<ActivityPanel activity={activity} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     expect(document.querySelector('[data-activity-row="0:live-4"]')).toBeNull();
-    expect(screen.getByRole('button', { name: /Search ×7/ }).textContent).toContain('1 running');
+    expect(screen.getByRole('button', { name: /^Searched/ }).textContent).toContain('1 running');
     expect(screen.queryByText(/search-6 · running/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Search ×7/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Searched/ }));
     expect(document.querySelector('[data-activity-row="0:live-6"]')).toBeVisible();
-    const groupRows = screen.getByRole('list', { name: 'Search ×7 operations' });
+    const groupRows = screen.getByRole('list', { name: 'Searched operations' });
     expect(groupRows).not.toHaveTextContent(/Searched|Searching/);
     const step = within(groupRows).getByRole('button', { name: /search-4/ });
     fireEvent.click(step);
@@ -926,9 +926,9 @@ describe('what the axis does while the work is still moving', () => {
       />,
     );
     expect(screen.getByText('result-4')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Search ×7/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Searched/ }));
     expect(document.querySelector('[data-activity-row="0:live-4"]')).toBeNull();
-    expect(screen.getByRole('button', { name: /Search ×7/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /^Searched/ }).getAttribute('aria-expanded')).toBe(
       'false',
     );
   });
@@ -948,7 +948,7 @@ describe('what the axis does while the work is still moving', () => {
     }));
     render(<ActivityPanel activity={{ ...base, rows }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    const group = screen.getByRole('button', { name: /Search ×6/ });
+    const group = screen.getByRole('button', { name: /^Searched/ });
     expect(group.textContent).toContain('1 failed');
     expect(group.textContent).toContain('1 cancelled');
     fireEvent.click(group);
@@ -1175,7 +1175,7 @@ it('sums the time of a finished Shell group in its heading', () => {
   });
   activity.rows = [49, 26, 62, 132].map((ms, index) => shell(`s${index}`, index + 1, ms));
   const { rerender } = render(<ActivityPanel activity={activity} inline />);
-  const head = () => screen.getByRole('button', { name: /^Shell ×4/ });
+  const head = () => screen.getByRole('button', { name: /^Ran/ });
   expect(within(head()).getByLabelText('Duration 269ms')).toBeVisible();
   activity.rows = [...activity.rows.slice(0, 3), shell('s3', 4)];
   rerender(<ActivityPanel activity={{ ...activity }} inline />);
