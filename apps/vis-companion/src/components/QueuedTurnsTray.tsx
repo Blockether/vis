@@ -7,7 +7,7 @@ import { hasPasteFence } from '../lib/paste';
 import { useCommands } from '../lib/command-registry';
 import type { QueuePausedMarker } from '../lib/wire.generated';
 import type { QueuedTurn } from '../lib/types';
-import { CornerDownRight, Hourglass } from 'lucide-react';
+import { CornerDownRight, ListPlus } from 'lucide-react';
 import { reorderRowClass, useListReorder } from '../lib/use-list-reorder';
 import { MOTION_KEY } from '../lib/list-motion';
 import { CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
@@ -15,6 +15,7 @@ import { CheckIcon, ChevronIcon, TrashIcon } from './icons';
 import { QueuedPreview } from './ChatContent';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { FOOTER_TITLE } from './ui/classes';
 
 type QueuedTurnsTrayProps = {
@@ -39,12 +40,45 @@ type QueuedTurnsTrayProps = {
   inPhaseLine?: boolean;
 };
 
-// Steer all: quiet words with an icon. The invisible reach stays inside the row.
-const STEER_CLASS = 'relative inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap face-app type-trace-copy '
-  + 'text-accent-ink enabled:hover:underline focus-visible:underline focus-visible:outline-none disabled:opacity-50 '
-  + 'after:absolute after:inset-x-0 after:-inset-y-2 after:content-[""] mouse:after:-inset-y-1';
+/** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
+function canSendNow(item: QueuedTurn): boolean {
+  return !isCommandRequest(item.request);
+}
 
-/** The queue in the running line: an hourglass and the count. It opens the list above the composer. */
+/**
+ * Send the whole queue into the running turn. User decision: one message has its own button, so this
+ * one starts at two. The key C-x q s works while the control is out of view.
+ */
+export function SteerAll({ client, sid, queued, running, onError, isShown = true, className }:
+  Pick<QueuedTurnsTrayProps, 'client' | 'sid' | 'queued' | 'running' | 'onError'> & { isShown?: boolean; className?: string }) {
+  const [isSending, setSending] = useState(false);
+  const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
+  const canSend = !isSending && markable.some((item) => item.deliver !== 'next_iteration');
+  const send = () => {
+    setSending(true);
+    void client
+      .sendQueueNow(sid)
+      .catch((cause: unknown) => onError((cause as Error).message))
+      .finally(() => setSending(false));
+  };
+  useCommands({ 'queue-send-all-now': canSend && send });
+  if (!isShown || markable.length < 2) return null;
+  return (
+    <Button
+      variant="plain"
+      aria-label="Steer all"
+      title="Steer all: add all eligible messages to the running turn at its next step"
+      disabled={!canSend}
+      // The reach ends where the reach of the queue control starts.
+      className={cn('relative shrink-0 text-accent-ink enabled:hover:text-white focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 after:absolute after:-left-4 after:right-0 after:-inset-y-3 after:content-[""] mouse:after:-inset-y-1.5', className)}
+      onClick={send}
+    >
+      <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />
+    </Button>
+  );
+}
+
+/** The queue in the running line: its icon and the count. It opens the list under the line. */
 export function QueueToggle({ count, open, onOpenChange, listId }: {
   count: number;
   open: boolean;
@@ -56,15 +90,10 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
     <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={onOpenChange}
       aria-label={`Queued, ${count}`} aria-controls={listId} title="Queued messages"
       className="relative w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] mouse:after:-inset-y-1.5">
-      <Hourglass aria-hidden="true" className="size-(--vis-icon-row)" />
+      <ListPlus aria-hidden="true" className="size-(--vis-icon-row)" />
       <span className={`${FOOTER_TITLE} figures-table`}>{count}</span>
     </CollapsibleTrigger>
   );
-}
-
-/** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
-function canSendNow(item: QueuedTurn): boolean {
-  return !isCommandRequest(item.request);
 }
 
 /**
@@ -89,24 +118,12 @@ export function QueuedTurnsTray({
   // The screen previews moves. Other actions wait for the gateway.
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [resuming, setResuming] = useState(false);
-  const [sendingAll, setSendingAll] = useState(false);
   const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
   const canMove = queued.length > 1;
-  const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
-  const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
   const list = useRef<HTMLDivElement>(null);
   const { row, rowKeys } = useListReorder(list, queued.map(item => item.turnId),
     (from, to) => onMove(queued[from], to + 1), !open || moving || busyIds.size > 0 || queued.some(item => !!item.sending));
-  const sendAllNow = () => {
-    setSendingAll(true);
-    void client
-      .sendQueueNow(sid)
-      .catch(report)
-      .finally(() => setSendingAll(false));
-  };
-  // C-x q s and C-x q e run the same actions as the tray.
   useCommands({
-    'queue-send-all-now': !sendingAll && unmarked.length > 0 && sendAllNow,
     'queue-edit': queued.length > 0 && (() => {
       setOpen(true);
       requestAnimationFrame(() => list.current?.focus());
@@ -126,7 +143,6 @@ export function QueuedTurnsTray({
 
   const isShown = open || !inPhaseLine;
   const failedEdit = editError && queued.some((row) => row.turnId === editError.turnId) ? editError.message : null;
-  const canSteerAll = markable.length > 1;
 
   return (
     <>
@@ -136,12 +152,12 @@ export function QueuedTurnsTray({
         // With its own header, only the list folds. The key swaps the two forms without a motion.
         <CollapsibleContent key={inPhaseLine ? 'line' : 'header'} open={isShown} isKept growsUp hidden={false}>
         <div data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
-          {(!inPhaseLine || canSteerAll) && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open || inPhaseLine ? 'border-b border-edge' : ''}`}>
-            {!inPhaseLine && <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
+          {!inPhaseLine && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
+            <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
-              <Hourglass className="size-(--vis-icon-row) text-white" />
+              <ListPlus aria-hidden="true" className="size-(--vis-icon-row) text-white" />
               <span className={`${FOOTER_TITLE} text-code-duration`}>Queued</span>
-            </CollapsibleTrigger>}
+            </CollapsibleTrigger>
             {paused && (
               <Button
                 variant="ghost" size="icon"
@@ -157,19 +173,7 @@ export function QueuedTurnsTray({
                 <ChevronIcon className="size-(--vis-icon-action)" />
               </Button>
             )}
-            {/* User decision: one markable row has its own button, so this one starts at two. */}
-            {canSteerAll && (
-              <Button
-                variant="plain"
-                title="Add all eligible messages to the running turn at its next step"
-                disabled={sendingAll || unmarked.length === 0}
-                className={`${STEER_CLASS} ml-auto`}
-                onClick={sendAllNow}
-              >
-                <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />
-                Steer all
-              </Button>
-            )}
+            <SteerAll client={client} sid={sid} queued={queued} running={running} onError={onError} className="ml-auto" />
           </div>}
           {/* Limit the tray to four rows and keep it from scrolling sideways. */}
           <CollapsibleContent open={open || inPhaseLine} isKept growsUp hidden={false}>
@@ -196,7 +200,8 @@ export function QueuedTurnsTray({
                     {...row(index)}
                     className={`${reorderRowClass} flex min-h-11 items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 mouse:min-h-9 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
-                    <Hourglass aria-hidden="true" className={`size-(--vis-icon-row) shrink-0 ${isMarked ? 'text-ok-ink' : 'text-accent-ink'}`} />
+                    {/* The order in which the messages run. */}
+                    <span aria-hidden="true" className={`w-(--vis-icon-row) shrink-0 text-center face-app type-trace-copy figures-table ${isMarked ? 'text-ok-ink' : 'text-dialog-hint'}`}>{index + 1}</span>
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
                       <Button
                         {...(canMove && rowKeys(index))}

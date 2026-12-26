@@ -39,7 +39,7 @@ describe('the queue in the running line', () => {
     const toggle = screen.getByRole('button', { name: 'Queued, 2', expanded: false });
     expect(container.querySelector('[data-live-phase]')).toContainElement(toggle);
     expect(toggle).toHaveTextContent(/^2$/);
-    expect(toggle.querySelector('svg')).toHaveClass('lucide-hourglass');
+    expect(toggle.querySelector('svg')).toHaveClass('lucide-list-plus');
     fireEvent.click(toggle);
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(true);
   });

@@ -72,7 +72,8 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, renderPh
     'toggle-agent-timeline': !mix && teams.length > 0 && switchTimeline,
     'agent-team': teams.length > 0 && (() => setOpen(true)),
   });
-  if (teams.length === 0) return renderPhase?.(false) ?? null;
+  // The same place in the tree with and without a team, so the queue under the phase keeps its state.
+  if (teams.length === 0) return <>{renderPhase?.(false)}{null}</>;
   // One table for all docked teams, so each child has one row and one key. The leader of the
   // running turn heads it only when that turn started a team.
   const members = teams.flat();

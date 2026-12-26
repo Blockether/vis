@@ -190,7 +190,7 @@ To turn a heading, list item or quote back into plain text, press **Backspace** 
 
 Press **Enter** to start a turn or add the message to the bottom of the queue under progress. The oldest runs next. Resume the queue after a failed turn. Edits keep their place, and the order is shared across clients and saved across gateway restarts.
 
-While a turn runs, the hourglass and the count in the running line open the queue.
+While a turn runs, the queue icon and the count in the running line open the queue.
 
 | Action | Desktop or phone |
 |---|---|
@@ -203,7 +203,7 @@ While a turn runs, the hourglass and the count in the running line open the queu
 
 | Where | Whole queue | One row |
 |---|---|---|
-| Desktop or phone | **Steer all** | **Steer** |
+| Desktop or phone | **Steer all** arrow beside the count, while the queue is open | **Steer** arrow |
 
 **Next step** marks a sent row. Choose it again to make the message wait for the next turn. The running turn reads marked messages and images in queue order at its next step. Vis shows each as **You** under **Queued · sent now · iter N**, with the receiving iteration. Images survive app reloads.
 

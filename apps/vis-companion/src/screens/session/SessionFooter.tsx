@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { AgentDock, TeamPhase } from '../../components/AgentDock';
 import { TurnPhaseLine } from '../../components/ChatContent';
 import { QueueEditDialog } from '../../components/QueueEditDialog';
-import { QueuedTurnsTray, QueueToggle } from '../../components/QueuedTurnsTray';
+import { QueuedTurnsTray, QueueToggle, SteerAll } from '../../components/QueuedTurnsTray';
 import { SessionArchivedBar } from '../../components/SessionArchived';
 import { ArrowDownIcon } from '../../components/icons';
 import { speechOutput } from '../../lib/speech';
@@ -48,18 +48,52 @@ export function PhaseStatus({ model, joined, queue }: { model: SessionViewModel;
   );
 }
 
-type QueueFold = { open: boolean; onOpenChange: (open: boolean) => void; listId: string };
+/** The running line and the queue right under it. The team, if any, follows both. */
+function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boolean }) {
+  const { client, sid } = model.route;
+  const { setError } = model.sessionNotices;
+  const { running, runningTurn } = model.turnState;
+  const { queueMove, visibleQueue, queuePaused } = model.turnQueue;
+  const { editQueued, moveQueued } = model.queuedDrafts;
+  // The fold belongs to one session: another session starts folded.
+  const [openQueue, setOpenQueue] = useState<string | null>(null);
+  const fold = {
+    open: openQueue === sid,
+    onOpenChange: (open: boolean) => setOpenQueue(open ? sid : null),
+    listId: useId(),
+  };
+  // A subagent and an archived session take no input, so they show no queue.
+  const queued = model.headerModel.isSubagent || model.conversation.isArchived ? [] : visibleQueue;
+  // Without a running line, or with a paused queue to continue, the queue keeps its own header.
+  const inPhaseLine = runningTurn?.status === 'running' && !queuePaused && queued.length > 0;
+  const rows = { client, sid, queued, running, onError: setError };
 
-function SessionComposer({ model, queueFold, queueInPhaseLine }: {
-  model: SessionViewModel;
-  queueFold: QueueFold;
-  queueInPhaseLine: boolean;
-}) {
+  return (
+    <>
+      <PhaseStatus model={model} joined={joined} queue={inPhaseLine && (
+        <>
+          <SteerAll {...rows} isShown={fold.open} className="mr-(--layout-xs)" />
+          <QueueToggle count={queued.length} {...fold} />
+        </>
+      )} />
+      <QueuedTurnsTray
+        key={sid}
+        {...rows}
+        {...fold}
+        paused={queuePaused}
+        moving={queueMove !== null}
+        onMove={moveQueued}
+        onEdit={editQueued}
+        inPhaseLine={inPhaseLine}
+      />
+    </>
+  );
+}
+
+function SessionComposer({ model }: { model: SessionViewModel }) {
   const { client, sid } = model.route;
   const { session, draftMessageId, isArchived, isUnarchiving, unarchiveError } = model.conversation;
-  const { setError } = model.sessionNotices;
-  const { running } = model.turnState;
-  const { setQueued, queueDeltasRef, queueMove, visibleQueue, noteQueueDelta, queuePaused } = model.turnQueue;
+  const { setQueued, queueDeltasRef, noteQueueDelta } = model.turnQueue;
   const {
     voicePhase,
     setLiveVoiceActive,
@@ -69,7 +103,7 @@ function SessionComposer({ model, queueFold, queueInPhaseLine }: {
     liveVoiceRequest,
     isVoicePanelShown,
   } = model.voiceState;
-  const { rememberQueued, queueEdit, setQueueEdit, editQueued, moveQueued } = model.queuedDrafts;
+  const { rememberQueued, queueEdit, setQueueEdit } = model.queuedDrafts;
   const { advertisedAttachmentLimits } = model.recorderOptions;
   const { unarchive } = model.sessionSubmission;
   const { title } = model.sessionTitle;
@@ -117,20 +151,6 @@ function SessionComposer({ model, queueFold, queueInPhaseLine }: {
             }}
           />
         )}
-        <QueuedTurnsTray
-          key={sid}
-          client={client}
-          sid={sid}
-          queued={visibleQueue}
-          paused={queuePaused}
-          running={running}
-          moving={queueMove !== null}
-          onMove={moveQueued}
-          onEdit={editQueued}
-          onError={setError}
-          {...queueFold}
-          inPhaseLine={queueInPhaseLine}
-        />
         <ComposerCard model={model} />
       </div>
     </>
@@ -148,18 +168,6 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
   const { runningTurnId } = model.visibleTurns;
   const { agents, clocks, runningLeader } = model.sessionTeam;
   const { isSubagent } = model.headerModel;
-  const { visibleQueue, queuePaused } = model.turnQueue;
-  // The running line and the list sit in two places, with the team between them, so the footer
-  // owns the fold. It belongs to one session: another session starts folded.
-  const [openQueue, setOpenQueue] = useState<string | null>(null);
-  const queueFold: QueueFold = {
-    open: openQueue === sid,
-    onOpenChange: (open) => setOpenQueue(open ? sid : null),
-    listId: useId(),
-  };
-  // Without a running line, or with a paused queue to continue, the queue keeps its own header.
-  const queueInPhaseLine = model.turnState.runningTurn?.status === 'running' && !queuePaused
-    && !isSubagent && !isArchived && visibleQueue.length > 0;
 
   return (
     <>
@@ -197,10 +205,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
 
         {/* The live team of this session, above the composer. */}
         <AgentDock
-          renderPhase={joined => (
-            <PhaseStatus model={model} joined={joined}
-              queue={queueInPhaseLine && <QueueToggle count={visibleQueue.length} {...queueFold} />} />
-          )}
+          renderPhase={joined => <PhaseAndQueue model={model} joined={joined} />}
           agents={agents}
           clocks={clocks}
           sid={sid}
@@ -212,7 +217,7 @@ export function SessionFooter({ model }: { model: SessionViewModel }) {
         {/* A subagent session takes no input: its leader gives it work. */}
         {!isSubagent && (
           <>
-            <SessionComposer model={model} queueFold={queueFold} queueInPhaseLine={queueInPhaseLine} />
+            <SessionComposer model={model} />
           </>
         )}
       </footer>

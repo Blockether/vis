@@ -95,9 +95,11 @@ describe('queued turns tray', () => {
     view.rerender(tray(true, queued));
     expect(screen.getByRole('region', { name: 'Queued messages' })).toBeVisible();
     expect(screen.queryByText('Queued')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Steer all' })).toBeNull();
     view.rerender(tray(true, [queued[0], second]));
-    expect(screen.getByRole('button', { name: 'Steer all' })).toBeVisible();
+    // User decision: the running line holds Steer all, so the list has no row for it.
+    expect(screen.queryByRole('button', { name: 'Steer all' })).toBeNull();
+    // User decision: a number for each row, because the hourglass also means a waiting agent.
+    expect(screen.getAllByRole('listitem').map(item => item.firstElementChild?.textContent)).toEqual(['1', '2']);
   });
 
   // User request: the list slides open and the composer under it stays still. A motion cut at the
@@ -155,7 +157,7 @@ describe('queued turns tray', () => {
     const onMove = vi.fn();
     render(<Tray client={gateway()} sid="s" queued={[queued[0], second]}
       running paused={null} onMove={onMove} onEdit={noEdit} onError={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Queued' }).querySelector('svg')).toHaveClass('lucide-hourglass');
+    expect(screen.getByRole('button', { name: 'Queued' }).querySelector('svg')).toHaveClass('lucide-list-plus');
     const rows = screen.getAllByRole('listitem');
     rows.forEach((row, i) => {
       vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, i * 36, 320, 36));
@@ -495,7 +497,9 @@ describe('steer now', () => {
     );
 
     const all = screen.getByRole('button', { name: 'Steer all' });
-    expect(all).toHaveTextContent(/^Steer all$/);
+    // User decision: an icon, as on the rows.
+    expect(all).toHaveTextContent('');
+    expect(all.querySelector('svg')).toHaveClass('lucide-corner-down-right');
     fireEvent.click(all);
     expect(client.sendQueueNow).toHaveBeenCalledWith('session-1');
     await waitFor(() => expect(onError).toHaveBeenCalledWith('gateway away'));
