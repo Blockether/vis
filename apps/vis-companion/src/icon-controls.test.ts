@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import type { ESTree } from 'vite';
 import { expect, it } from 'vitest';
-import { childNodes, parseModule } from '../scripts/syntax.ts';
+import { childNodes, parseModule, walk } from '../scripts/syntax.ts';
 import { buttonVariants } from './components/ui/button-variants';
 import { copyEdgeClass } from './components/ui/copy-button-variants';
 
@@ -48,7 +48,7 @@ function localBoxes(file: string, source: string) {
       if (item.type === 'JSXAttribute' && item.name.name === key) return item.value;
     }
   }
-  function visit(node: ESTree.Node) {
+  walk(parseModule(source, file), (node) => {
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init) {
       declarations.set(node.id.name, node.init);
     }
@@ -71,9 +71,7 @@ function localBoxes(file: string, source: string) {
         if (bad.length) errors.push(`${file}:${source.slice(0, node.start).split('\n').length} ${bad.join(' ')}`);
       }
     }
-    childNodes(node).forEach(visit);
-  }
-  visit(parseModule(source, file));
+  });
   return errors;
 }
 

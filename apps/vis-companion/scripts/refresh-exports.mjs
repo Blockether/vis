@@ -32,7 +32,7 @@ function names(binding) {
 export function badExports(source, file = 'module.tsx') {
   const text = (node) => node ? source.slice(node.start, node.end) : '';
   function component(node) {
-    if (/^Class/.test(node.type)) return base.test(text(node.superClass));
+    if (node.type.startsWith('Class')) return base.test(text(node.superClass));
     return /Function/.test(node.type) || (node.type === 'CallExpression' && wrapper.test(text(node.callee)));
   }
   const locals = new Map();

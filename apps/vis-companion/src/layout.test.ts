@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import type { ESTree } from 'vite';
 import { expect, it } from 'vitest';
-import { childNodes, parseModule } from '../scripts/syntax.ts';
+import { parseModule, walk } from '../scripts/syntax.ts';
 
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
   exclude: ['**/*.test.*'],
@@ -104,15 +104,53 @@ it('uses shared spacing inside expanded settings', () => {
   expect(readFileSync('src/layout.css', 'utf8')).toContain('@utility settings-expanded');
 });
 
-/** Visit each JSX element of `source`, with the node around it. */
-function eachElement(file: string, source: string, check: (element: ESTree.JSXElement, parent?: ESTree.Node) => void) {
-  function visit(node: ESTree.Node, parent?: ESTree.Node) {
-    if (node.type === 'VariableDeclarator') constants(node);
-    if (node.type === 'JSXElement') check(node, parent);
-    childNodes(node).forEach((child) => visit(child, node));
+const lineOf = (source: string, node: ESTree.Node) => source.slice(0, node.start).split('\n').length;
+const tagName = (source: string, { openingElement: { name } }: ESTree.JSXElement) => source.slice(name.start, name.end);
+/** The source of an attribute's value, with its quotes or braces. */
+function attributeText(source: string, tag: ESTree.JSXOpeningElement, key: string) {
+  for (const item of tag.attributes) {
+    if (item.type === 'JSXAttribute' && item.name.name === key && item.value) return source.slice(item.value.start, item.value.end);
   }
-  visit(parseModule(source, file));
 }
+
+// A row that already owns the gutter must not inherit another inset from its wrapper.
+function rowInsets(file: string, source: string) {
+  const errors: string[] = [];
+  const leading = /\bp[xls]?-\(--layout-|\brail-list-row\b/;
+  const trailing = /\bp[re]-\(--layout-/;
+  const constants = new Map<string, string>();
+  const classes = (tag: ESTree.JSXOpeningElement) => (attributeText(source, tag, 'className') ?? '')
+    .replace(/\b[A-Z][A-Z_]+\b/g, (name) => constants.get(name) ?? name);
+  walk(parseModule(source, file), (node, parent) => {
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init?.type === 'Literal'
+      && typeof node.init.value === 'string') constants.set(node.id.name, node.init.value);
+    if (node.type !== 'JSXElement') return;
+    const text = source.slice(node.openingElement.start, node.openingElement.end);
+    const tag = tagName(source, node);
+    const own = classes(node.openingElement);
+    const row = /^(SearchInput|SettingsSearch|Item|DropdownMenuItem)$/.test(tag) || own.includes('rail-list-row');
+    const line = lineOf(source, node);
+    if (row && parent?.type === 'JSXElement') {
+      const wrapper = classes(parent.openingElement);
+      // A trailing action can own the right edge beside a flexible row.
+      const hasAction = parent.children.some((child) => child.start >= node.end && child.type !== 'JSXText'
+        && !(child.type === 'JSXExpressionContainer' && child.expression.type === 'JSXEmptyExpression'));
+      if (leading.test(wrapper) || (trailing.test(wrapper) && !hasAction)) {
+        errors.push(`${file}:${line} ${tag} already has a gutter. Remove the wrapper inset.`);
+      }
+    }
+    if (row && /\bp[xlrse]?-\(--layout-/.test(own)) {
+      errors.push(`${file}:${line} ${tag} overrides the shared gutter.`);
+    }
+    const list = tag === 'ul' && /\b(?:role|aria-label)=/.test(text);
+    const option = /\brole=['"]option['"]/.test(text);
+    if ((list || option) && /\bpx-\(--layout-(?!gutter\))/.test(own)) {
+      errors.push(`${file}:${line} Use the shared gutter for cards or put the inset on clickable rows.`);
+    }
+  });
+  return errors;
+}
+
 it('detects doubled gutters even when both elements use layout tokens', () => {
   expect(rowInsets('a.tsx', '<div className="sm:px-(--layout-sm)"><SearchInput /></div>')).toHaveLength(1);
   expect(rowInsets('a.tsx', '<div className="py-(--layout-sm)"><SearchInput /></div>')).toEqual([]);
@@ -131,24 +169,18 @@ it('keeps list and search insets consistent across Companion', () => {
 
 // User report: each bar had its own side padding, so icons never stood on one line.
 function barInsets(file: string, source: string) {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const errors: string[] = [];
-  function visit(node: ts.Node) {
-    if (ts.isJsxOpeningElement(node)) {
-      const tag = node.tagName.getText();
-      const attr = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === 'className');
-      const own = attr?.getText() ?? '';
-      const ruled = /(?<![\w:-])border-[bt](?![\w-])/.test(own) && /\bitems-(?:center|stretch)\b/.test(own) && /\bmin-h-/.test(own);
-      if (tag === 'header' || tag === 'footer' || (tag === 'div' && ruled)) {
-        // The macOS window controls need their own room. A bare safe area adds no inset of its own.
-        const local = own.match(/(?<![\w-])(?<!window-top:|titlebar:)p[xlrse]-\(--layout-(?!(?:gutter|edge|nested|live-inset|safe-left|safe-right)\))[\w-]+\)/);
-        const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        if (local) errors.push(`${file}:${line} ${local[0]}. Use edge-start and edge-end, or the gutter.`);
-      }
+  walk(parseModule(source, file), (node) => {
+    if (node.type !== 'JSXElement' || node.openingElement.selfClosing) return;
+    const tag = tagName(source, node);
+    const own = attributeText(source, node.openingElement, 'className') ?? '';
+    const ruled = /(?<![\w:-])border-[bt](?![\w-])/.test(own) && /\bitems-(?:center|stretch)\b/.test(own) && /\bmin-h-/.test(own);
+    if (tag === 'header' || tag === 'footer' || (tag === 'div' && ruled)) {
+      // The macOS window controls need their own room. A bare safe area adds no inset of its own.
+      const local = own.match(/(?<![\w-])(?<!window-top:|titlebar:)p[xlrse]-\(--layout-(?!(?:gutter|edge|nested|live-inset|safe-left|safe-right)\))[\w-]+\)/);
+      if (local) errors.push(`${file}:${lineOf(source, node)} ${local[0]}. Use edge-start and edge-end, or the gutter.`);
     }
-    ts.forEachChild(node, visit);
-  }
-  visit(tree);
+  });
   return errors;
 }
 
