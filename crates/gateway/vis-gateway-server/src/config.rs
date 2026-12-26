@@ -82,10 +82,23 @@ fn fits(value: &serde_json::Value, remaining: &mut usize) -> bool {
         }
 }
 
+/// The folder whose configuration files count. The files in the folder of a member set
+/// nothing on this machine, so there only the files of the machine count.
+pub(crate) fn open_root(root: Option<String>) -> Option<String> {
+    #[cfg(feature = "identity-bootstrap")]
+    let root = root.filter(|root| !crate::host::runtime::member::owns(Path::new(root)));
+    root
+}
+
+fn open_paths(mut paths: ConfigPaths) -> ConfigPaths {
+    paths.root = open_root(paths.root);
+    paths
+}
+
 impl ConfigFiles for NativeConfigFiles {
     fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet> {
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || read(&paths))
+            tokio::task::spawn_blocking(move || read(&open_paths(paths)))
                 .await
                 .map_err(|_| ConfigError::Io)
         })
@@ -93,9 +106,10 @@ impl ConfigFiles for NativeConfigFiles {
 
     fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()> {
         Box::pin(async move {
-            let written = tokio::task::spawn_blocking(move || write(&paths, expected, edit))
-                .await
-                .map_err(|_| ConfigError::Io)?;
+            let written =
+                tokio::task::spawn_blocking(move || write(&open_paths(paths), expected, edit))
+                    .await
+                    .map_err(|_| ConfigError::Io)?;
             crate::host::prompt_watch::bump();
             written
         })

@@ -51,6 +51,12 @@ pub(super) fn belongs(root: &str, owner: &str) -> bool {
         .is_some_and(|held| held == owner)
 }
 
+/// Whether the text of `root_dir` is a folder of a member. It does not read the disk, so
+/// the store can ask. A start and a read of settings also check the real path.
+pub(crate) fn names(root_dir: &Path) -> bool {
+    AREAS.lock().iter().any(|area| root_dir.starts_with(area))
+}
+
 /// Whether `root_dir` belongs to a member, by its real path and by its given path.
 pub(crate) fn owns(root_dir: &Path) -> bool {
     let real = canonicalize(root_dir);

@@ -232,6 +232,29 @@ impl Worker {
         Ok(())
     }
 
+    /// Refuse a folder of a member for the gateway owner. The member writes the files
+    /// there, and a session of the owner would read them with the owner's rights. Only the
+    /// text of the path counts here: a slow disk must not stop the store writer.
+    #[cfg_attr(
+        not(feature = "identity-bootstrap"),
+        expect(
+            clippy::unused_self,
+            clippy::unnecessary_wraps,
+            unused_variables,
+            reason = "Only a gateway with members has such folders"
+        )
+    )]
+    fn keep_apart(&self, owner: &str, root: Option<&str>) -> db::Result<()> {
+        #[cfg(feature = "identity-bootstrap")]
+        if owner == MAIN_OWNER
+            && root
+                .is_some_and(|root| crate::host::runtime::member::names(std::path::Path::new(root)))
+        {
+            return Err(db::Error::Invalid("This folder belongs to a member."));
+        }
+        Ok(())
+    }
+
     fn delete_session_tree(&mut self, id: &str) -> db::Result<Vec<String>> {
         let deleted = self.db.session_delete_tree(id)?.deleted_session_ids;
         // The store writer also publishes checkpoints and copies fork state.
@@ -1156,6 +1179,7 @@ impl Store for NativeStore {
         name: String,
     ) -> StoreFuture<'_, Project> {
         self.call(move |w| {
+            w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
             if let Some(found) = w.db.project_get_by_root(owner.as_deref(), &root)? {
                 return Ok(project(found));
             }
@@ -1180,6 +1204,8 @@ impl Store for NativeStore {
     }
     fn project_create(&self, input: NewProject) -> StoreFuture<'_, Project> {
         self.call(move |w| {
+            let owner = input.owner_id.as_deref().unwrap_or(MAIN_OWNER);
+            w.keep_apart(owner, input.root.as_deref())?;
             w.db.project_create(&db::NewProject {
                 name: input.name,
                 owner_id: input.owner_id,
@@ -1192,6 +1218,11 @@ impl Store for NativeStore {
     }
     fn project_patch(&self, id: String, patch: ProjectPatch) -> StoreFuture<'_, Option<Project>> {
         changed(self.call(move |w| {
+            if let Some(root) = patch.root.as_deref()
+                && let Some(before) = w.db.project_get(&id)?
+            {
+                w.keep_apart(&before.owner_id, Some(root))?;
+            }
             Ok(w.db
                 .project_update(
                     &id,
@@ -1457,6 +1488,8 @@ impl Store for NativeStore {
                 w.db.session_set_project(&id, project)?;
             }
             let root = source.root.unwrap_or_else(current_dir);
+            let owner = source.session.owner_id.as_deref();
+            w.keep_apart(owner.unwrap_or(MAIN_OWNER), Some(&root))?;
             let created = finish_fork(w, &id, &through, &root)?;
             let facts = w
                 .session_facts(&created)?
@@ -1494,6 +1527,7 @@ impl Store for NativeStore {
             });
             let should_file = input.project_id.is_none() && root.is_some();
             let root = root.unwrap_or_else(current_dir);
+            w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
             let id = w.db.session_create(&db::NewSession {
                 root: root.clone(),
                 title: input.title,
@@ -1591,6 +1625,10 @@ impl Store for NativeStore {
         root: String,
     ) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| {
+            if let Some(session) = w.db.session_get(&id)? {
+                let owner = session.owner_id.as_deref().unwrap_or(MAIN_OWNER);
+                w.keep_apart(owner, Some(&root))?;
+            }
             w.db.session_change_root(&id, &root)?;
             w.session_facts(&id)
         })

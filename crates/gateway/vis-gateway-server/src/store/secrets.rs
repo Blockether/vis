@@ -132,7 +132,7 @@ impl NativeStore {
             if is_closed {
                 return Ok(Vec::new());
             }
-            let root = facts.and_then(|facts| facts.root);
+            let root = crate::config::open_root(facts.and_then(|facts| facts.root));
             let read = Config::read(
                 Arc::new(NativeConfigFiles::default()),
                 ConfigPaths {

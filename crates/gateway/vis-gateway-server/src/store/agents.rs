@@ -50,6 +50,11 @@ pub(super) fn create(store: &NativeStore, mut input: AgentCreate) -> StoreFuture
             input.checkpoint = crate::turns::project_agent_checkpoint(input.checkpoint.take())
                 .ok_or(db::Error::Invalid("Invalid parent checkpoint."))?;
         }
+        // A child takes the folder and the owner of its parent.
+        if let Some(parent) = w.session_page(&input.parent)? {
+            let owner = parent.session.owner_id.as_deref();
+            w.keep_apart(owner.unwrap_or(super::MAIN_OWNER), parent.root.as_deref())?;
+        }
         Ok(w.db.agent_create(&input)?.into())
     })
 }

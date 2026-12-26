@@ -107,6 +107,9 @@ impl Snapshots for NativeStore {
                                 .map(|p| p.to_string_lossy().into_owned())
                         })
                         .ok_or_else(|| invalid("The session root of the import is unavailable."))?;
+                    // An import always belongs to the gateway owner.
+                    w.keep_apart(super::MAIN_OWNER, Some(&root))
+                        .map_err(|e| mapped(e, invalid))?;
                     let (id, created) =
                         w.db.restore_snapshot(
                             &tree,

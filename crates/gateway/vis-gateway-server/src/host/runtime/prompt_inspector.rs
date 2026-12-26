@@ -322,6 +322,13 @@ impl Installed {
             };
             return Ok((input, None));
         }
+        super::check_member_root(facts).map_err(|_| {
+            ApiError::new(
+                403,
+                "session/member-folder",
+                "This folder belongs to a member.",
+            )
+        })?;
         let id = &facts.session.id;
         let mut paths = self.configuration.paths.clone();
         paths.root = facts.root.clone();

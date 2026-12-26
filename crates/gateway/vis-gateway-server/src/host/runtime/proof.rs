@@ -541,6 +541,13 @@ def token():
                 ..Default::default()
             };
             assert!(host.prepare_session(new(None)).await.is_err());
+            // The gateway owner starts nothing in the folder of a member.
+            let taken = NewSession {
+                root: Some(own.to_string_lossy().into_owned()),
+                ..new(None)
+            };
+            let error = host.prepare_session(taken).await.unwrap_err();
+            assert_eq!(error.status, 403);
             let owner = bob.session.owner_id;
             let ready = host.prepare_session(new(owner.clone())).await.unwrap();
             assert_eq!(ready.owner, owner);
@@ -568,6 +575,17 @@ def token():
             }
             let project = Some("From project".to_owned());
             assert_eq!(seen, [(None, false, true), (project, true, false)]);
+            let mut taken = facts.clone();
+            taken.root = Some(own.to_string_lossy().into_owned());
+            assert!(host.worker(&taken, "proof", None, None).await.is_err());
+            // A stored project can still name the folder: its files stay closed.
+            let paths = vis_config::ConfigPaths {
+                root: taken.root,
+                ..host.configuration.paths.clone()
+            };
+            let files = host.configuration.files.clone();
+            let read = Config::read(files, paths, ConfigSources::default()).await;
+            assert!(read.unwrap().raw()["agent_name"].is_null());
         }
     })
     .await;
@@ -922,4 +940,63 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
     let ran = block("print('refuse-me')").await;
     assert_eq!(ran.trim(), "refuse-me");
     worker
+}
+
+/// An archived or deleted project ends the right of its sessions to start.
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_member_session_needs_an_open_project() {
+    use vis_gateway_core::store::{NewProject, NewSession, ProjectPatch, Store as _};
+    let base = std::env::temp_dir().join(format!("vis-member-open-{}", std::process::id()));
+    let people = base.join("people");
+    std::fs::create_dir_all(people.join("bob")).unwrap();
+    let base = std::fs::canonicalize(&base).unwrap();
+    let (people, root) = (base.join("people"), base.join("people/bob"));
+    let path = base.join("vis.mdb");
+    let bob = vis_store_sqlite::ownership::session::provision(
+        &vis_store_sqlite::SqliteStore::open(&path).unwrap(),
+        "bob",
+    )
+    .unwrap();
+    let (store, opened, worker) =
+        crate::store::NativeStore::start(path.to_string_lossy().into_owned(), base.clone())
+            .unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    member::reserve(&people).unwrap();
+    member::bind(&root, &bob).unwrap();
+    let project = store
+        .project_create(NewProject {
+            name: "Personal".into(),
+            owner_id: Some(bob.clone()),
+            root: Some(root.to_string_lossy().into_owned()),
+            color: None,
+        })
+        .await
+        .unwrap();
+    let made = store
+        .session_create(NewSession {
+            owner: Some(bob),
+            project_id: Some(project.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let archive = |archived: bool| {
+        let patch = ProjectPatch {
+            archived: Some(archived),
+            ..Default::default()
+        };
+        store.project_patch(project.id.clone(), patch)
+    };
+    let mut seen = vec![check_open_project(&store, &made.facts).await.is_ok()];
+    archive(true).await.unwrap();
+    seen.push(check_open_project(&store, &made.facts).await.is_ok());
+    archive(false).await.unwrap();
+    seen.push(check_open_project(&store, &made.facts).await.is_ok());
+    store.project_delete(project.id.clone()).await.unwrap();
+    seen.push(check_open_project(&store, &made.facts).await.is_ok());
+    assert_eq!(seen, [true, false, true, false]);
+    drop(store);
+    worker.join().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -436,6 +436,20 @@ impl Installed {
             }
             input.extensions = Some(Vec::new());
         }
+        // Refuse before anything reads the folder.
+        #[cfg(feature = "identity-bootstrap")]
+        if !is_member
+            && input
+                .root
+                .as_deref()
+                .is_some_and(|root| member::owns(Path::new(root)))
+        {
+            return Err(ApiError::new(
+                403,
+                "session/member-folder",
+                "This folder belongs to a member.",
+            ));
+        }
         let mut paths = self.configuration.paths.clone();
         if is_member {
             paths.root = None;
@@ -2353,7 +2367,7 @@ impl LazyWorker {
     }
 
     async fn start(&self, config: Config, shell_on: bool) -> io::Result<retained::Worker> {
-        check_member_root(&self.facts)?;
+        check_open_project(&self.store, &self.facts).await?;
         let sandboxes = config.sandboxes().map_err(io::Error::other)?;
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
@@ -2361,6 +2375,7 @@ impl LazyWorker {
         let resources = self.resources.clone();
         let home = self.home.clone();
         let root_dir = self.facts.root.as_ref().map(PathBuf::from);
+        let is_member = self.facts.is_member();
         let sid = self.facts.session.id.clone();
         let reviewed = self.package.clone();
         let store = self.home.join("runtimes");
@@ -2402,8 +2417,11 @@ impl LazyWorker {
             crate::host::spawn_blocking(move || {
                 let (jail, scope, authority, scratch) =
                     prepare(&home, root_dir, sid, &resources, &sandboxes)?;
-                super::files::search_settings(&home, &scope.root, &raw);
-                vis_tools::native::index::prewarm(scope.root.clone());
+                // The host does not index the folder of a member on its own.
+                if !is_member {
+                    super::files::search_settings(&home, &scope.root, &raw);
+                    vis_tools::native::index::prewarm(scope.root.clone());
+                }
                 let named_roots = (
                     named_roots(&sandboxes.session, &scope, &authority.policy)?,
                     policy_settings::builtin_roots(&authority.policy, &scope.home),
@@ -2589,7 +2607,9 @@ impl LazyWorker {
         };
         let sid = &self.facts.session.id;
         let id = &self.facts.session.runtime_id;
-        let vc = root_dir.to_str().map_or("none", crate::host::vc::vcs_kind);
+        // The host does not look into the folder of a member.
+        let own_root = root_dir.to_str().filter(|_| !self.facts.is_member());
+        let vc = own_root.map_or("none", crate::host::vc::vcs_kind);
         self.session_context.replace(
             SessionContext::live(
                 sid,
@@ -2679,13 +2699,55 @@ pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
         .is_some_and(|(root, owner)| member::belongs(root, owner));
     #[cfg(not(feature = "identity-bootstrap"))]
     let is_own = false;
-    if facts.is_member() && !is_own {
+    #[cfg(feature = "identity-bootstrap")]
+    let is_foreign = !facts.is_member()
+        && facts
+            .root
+            .as_deref()
+            .is_some_and(|root| member::owns(Path::new(root)));
+    #[cfg(not(feature = "identity-bootstrap"))]
+    let is_foreign = false;
+    if is_foreign || (facts.is_member() && !is_own) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "The session of a member has no folder of a member.",
+            "This session does not belong to its folder.",
         ));
     }
     Ok(())
+}
+
+/// Check the folder, and for a member also that the project of the session is still
+/// open. The facts of a session can be older than a change of its project.
+pub(super) async fn check_open_project(
+    store: &dyn vis_gateway_core::store::Store,
+    facts: &SessionFacts,
+) -> io::Result<()> {
+    check_member_root(facts)?;
+    if !facts.is_member() {
+        return Ok(());
+    }
+    let failed = |_| io::Error::other("Cannot read the project of the session.");
+    let live = store
+        .session_scope(facts.session.id.clone())
+        .await
+        .map_err(failed)?
+        .filter(|live| live.root == facts.root && live.session.owner_id == facts.session.owner_id);
+    let project = match live.and_then(|live| live.session.project_id) {
+        Some(id) => store.project_get(id).await.map_err(failed)?,
+        None => None,
+    };
+    let is_open = project.is_some_and(|project| {
+        project.archived_at.is_none()
+            && Some(&project.owner_id) == facts.session.owner_id.as_ref()
+            && project.root == facts.root
+    });
+    if is_open {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "The project of this session is not open.",
+    ))
 }
 
 /// The real path of a session root.

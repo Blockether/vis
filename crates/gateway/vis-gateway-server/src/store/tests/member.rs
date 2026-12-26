@@ -609,3 +609,104 @@ async fn the_host_reads_no_file_in_the_folder_of_a_member() {
     // The session of the gateway owner is the control.
     assert_eq!(seen, [(true, true), (false, false)]);
 }
+
+/// A folder of a member holds files that the member writes. A session of the gateway
+/// owner there would read them with the rights of the owner.
+#[tokio::test]
+async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let folder = |name: &str| {
+        let folder = home.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let (own, his) = (folder("alice"), folder("people/bob/files"));
+    crate::host::runtime::member::reserve(&home.0.join("people")).unwrap();
+    let project = |root: &String| vis_gateway_core::store::NewProject {
+        name: "Project".into(),
+        owner_id: Some("local".into()),
+        root: Some(root.clone()),
+        color: None,
+    };
+    let session = |root: &String| NewSession {
+        root: Some(root.clone()),
+        ..Default::default()
+    };
+    let mine = store.project_create(project(&own)).await.unwrap();
+    let made = store.session_create(session(&own)).await.unwrap();
+    let id = made.facts.session.id;
+    let patch = vis_gateway_core::store::ProjectPatch {
+        root: Some(his.clone()),
+        ..Default::default()
+    };
+    let opened = [
+        store.project_create(project(&his)).await.is_ok(),
+        store.project_patch(mine.id, patch).await.is_ok(),
+        store.session_create(session(&his)).await.is_ok(),
+        store.session_change_root(id, his.clone()).await.is_ok(),
+    ];
+    assert_eq!(opened, [false; 4]);
+    // The other ways to get a project or a session refuse the folder too.
+    let folder = his.clone();
+    let (old, turn) = store
+        .call(move |w| {
+            let id = w.db.session_create(&db::NewSession {
+                root: folder,
+                claimed: Some(true),
+                ..Default::default()
+            })?;
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id: id.clone(),
+                user_request: Some("Check the receipt".into()),
+                ..Default::default()
+            })?;
+            Ok((id, turn))
+        })
+        .await
+        .unwrap();
+    let import = |root: &String| {
+        let steps = json!([{"source": "user", "message": "Check the receipt"}]);
+        let agent = json!({"name": "fixture", "model_name": "fixture-model"});
+        let file = json!({"schema_version": "ATIF-v1.8", "agent": agent, "steps": steps});
+        let options = vis_gateway_core::services::SnapshotImport {
+            root: Some(root.clone()),
+            ..Default::default()
+        };
+        store.import(serde_json::to_vec(&file).unwrap(), 1 << 20, options)
+    };
+    assert!(import(&own).await.is_ok());
+    let child = vis_contract::agents::AgentCreate {
+        id: "99999999-2222-4333-8444-555555555555".into(),
+        state_id: "99999999-2222-4333-8444-555555555556".into(),
+        parent: old.clone(),
+        turn,
+        task: "Check".into(),
+        title: "Child".into(),
+        role: vis_contract::agents::AgentRole::Research,
+        status: vis_contract::agents::AgentStatus::Running,
+        model: "m".into(),
+        provider: "p".into(),
+        inherited_turns: 0,
+        key: "k".into(),
+        fingerprint: "f".into(),
+        checkpoint: json!({}),
+        created_at: 1,
+        after: Vec::new(),
+    };
+    let opened = [
+        store.agent_create(child).await.is_ok(),
+        store
+            .project_ensure(None, his.clone(), "Project".into())
+            .await
+            .is_ok(),
+        import(&his).await.is_ok(),
+        store.session_fork(old, None).await.is_ok(),
+    ];
+    assert_eq!(opened, [false; 4]);
+    drop(store);
+    worker.join().unwrap();
+}

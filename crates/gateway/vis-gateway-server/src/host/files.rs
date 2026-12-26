@@ -8,7 +8,7 @@ use vis_gateway_core::{
     ApiError, Request, Response,
     ports::BoxFuture,
     services::{ApiFuture, Configuration, FileCall, FileContent, FileHost},
-    store::Store,
+    store::{SessionFacts, Store},
 };
 use vis_guest::Namespace;
 use vis_policy::{Policy, Rule};
@@ -60,7 +60,18 @@ pub(super) async fn grant(
         .session_scope(sid.clone())
         .await?
         .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
-    runtime::check_member_root(&facts).map_err(|_| denied())?;
+    grant_for(store, configuration, sid, facts).await
+}
+
+async fn grant_for(
+    store: &dyn Store,
+    configuration: &Configuration,
+    sid: String,
+    facts: SessionFacts,
+) -> Result<FileGrant, ApiError> {
+    runtime::check_open_project(store, &facts)
+        .await
+        .map_err(|_| denied())?;
     let is_member = facts.is_member();
     let root_dir = facts.root.ok_or_else(unavailable)?;
     let mut paths = configuration.paths.clone();
@@ -78,7 +89,9 @@ pub(super) async fn grant(
         if crate::server::canonical(&root_dir)? != root_dir {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        search_settings(&state, &root_dir, &raw);
+        if !is_member {
+            search_settings(&state, &root_dir, &raw);
+        }
         let policy = runtime::filesystem_policy(&state, &home, &root_dir, &sandboxes)?;
         file_grant(sid, root_dir, home, state, policy)
     })
@@ -173,7 +186,15 @@ impl FileHost for SessionFiles {
 
     fn prewarm(&self, sid: String) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            if let Ok(grant) = self.grant(sid).await {
+            // The host does not index the folder of a member on its own.
+            let Ok(Some(facts)) = self.store.session_scope(sid.clone()).await else {
+                return;
+            };
+            if facts.is_member() {
+                return;
+            }
+            let grant = grant_for(&*self.store, &self.configuration, sid, facts).await;
+            if let Ok(grant) = grant {
                 index::prewarm(grant.scope.root);
             }
         })
