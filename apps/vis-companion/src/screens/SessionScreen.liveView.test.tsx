@@ -143,6 +143,7 @@ it('keeps the phone sidebar open after the click that follows a tap', async () =
   // The phone sheet puts its close button under the same fingertip.
   fireEvent.click(screen.queryByRole('button', close) ?? toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', close).parentElement).toHaveClass('gap-(--layout-icon-gap)');
   fireEvent.click(screen.getByRole('button', close));
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });

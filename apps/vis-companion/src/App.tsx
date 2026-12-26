@@ -916,13 +916,12 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
             {mark}
           </div>
         ))}
-        {/* Global destinations share the same labelled icon controls. The negative margin
-            takes back the empty face beside the last 16px glyph, so it ends on the bar's
-            inset exactly as the mark starts on it. */}
-        <div data-tauri-drag-region className="-mr-(--layout-sm) ml-auto flex h-12 items-center gap-(--layout-gap) mouse:-mr-(--layout-compact)">
+        {/* Global destinations share the same labelled icon controls. An icon control has no
+            empty face, so the last glyph ends on the bar's inset as the mark starts on it. */}
+        <div data-tauri-drag-region className="ml-auto flex h-12 items-center gap-(--layout-icon-gap)">
           {/* The icon links of a white label. A phone has no room for them beside the mark. */}
           {brand.links && brand.links.length > 0 && (
-            <div className="hidden items-center gap-(--layout-gap) sm:flex">
+            <div className="hidden items-center gap-(--layout-icon-gap) sm:flex">
               {brand.links.map((link) => (
                 <Button key={`${link.label} ${link.href}`} asChild variant="external-link">
                   <a href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>

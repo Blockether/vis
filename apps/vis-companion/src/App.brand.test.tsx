@@ -48,5 +48,10 @@ describe('the header of a white label', () => {
     const handbook = screen.getByRole('link', { name: 'Handbook', hidden: true });
     expect(handbook.getAttribute('href')).toBe('https://acme.example/handbook');
     expect(handbook.getAttribute('target')).toBe('_blank');
+    // The icons keep the shared gap and end on the edge of the bar.
+    const icons = handbook.parentElement!;
+    expect(icons).toHaveClass('gap-(--layout-icon-gap)');
+    expect(icons.parentElement).toHaveClass('gap-(--layout-icon-gap)');
+    expect(icons.parentElement!.className).not.toContain('-mr-');
   });
 });
