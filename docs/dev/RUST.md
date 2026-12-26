@@ -1,0 +1,52 @@
+# Rust, contract and runtimes
+
+## Layout
+- One Cargo workspace. Crates: `crates/<group>/<crate>`. Membership: `.github/scripts/check-layout`.
+  Owners: `docs/subsystems/README.md`.
+- Vis TUI paused. Last version: `apps/vis-tui/` at `5f9a2209bf60fc84081d972ba27fe0f974c3930f`.
+- `contract/` owns wire keys, vocabulary, bounds and fixtures. Test wire values against it.
+  Update gateway, Companion and SDK together on contract changes.
+- Typed durations (human or model): `timeout` (Council: `reply_timeout`), float seconds.
+  Wire, JSON and storage: integer milliseconds, durations `_ms`, instants `_at`. Migrate old rows on key renames.
+- `vis-gateway-server` supplies sockets, files, clocks and processes to `vis-gateway-core` and `vis-contract` via ports.
+- Python runtime and SDK: `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
+  values, bind tools and interrupt. Gateway owns supervision, tasks, shells, checkpoints and validation.
+- All languages have the same tool calls: `vis_lang::CALLS`. One text (`vis_lang::GUIDE`) is on the `doc` page of each
+  language, and a test checks each language. Other arguments are only in the `doc` of a tool.
+- Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
+  Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
+- One interface. Drop the old one at cutover. No version names or compatibility shims.
+
+## Work
+- User-visible bug: first write a failing test. Snapshot failure: fix the code.
+- New dependency: record why and size cost in `docs/deps/<crate>.md`.
+- Lint exception: `#[expect(lint, reason = "...")]`. Name the invariant.
+- Runtime repo paths: find workspace `Cargo.toml` from the current directory. Never use `env!("CARGO_MANIFEST_DIR")`.
+- External runtime or `vis-jail`: push upstream before updating its pin in `contract/engine/`.
+
+## Checks
+Use these tools, not `cargo test` or `npm test` in the shell. Use named arguments for `check` and `run_tests`.
+
+| Target | Tools | Arguments |
+| --- | --- | --- |
+| Rust | `rs.check`, `rs.run_tests` | `package` for each touched crate |
+| Companion | `js.check`, `js.run_tests` | `cwd="apps/vis-companion"` |
+| Python runtime | `py.check`, `py.run_tests` | `cwd="crates/gateway/vis-python-runtime"` |
+
+- Run `rs.format(paths=...)` on changed `.rs` files. For a test target, pass a root from
+  `rs.workspace()` (`test_paths`) as `paths`.
+- `js.check` runs `npm run typecheck` and `npm run lint` of the Companion too, and `rs.check` is Clippy on all targets.
+  Outside a Vis session run them yourself: CI does.
+- Push only after the checks pass.
+- Changed `vis-gen` inputs (including `contract/schema/` or `contract/engine/`): run
+  `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.
+- Leave workspace checks and `.github/scripts/` to CI. Each `main` run finishes.
+  The next covers all commits pushed during it.
+- Clippy in the shell: `cargo clippy -p <crate> --all-targets`. No `--no-deps` and nothing after `--`: each other
+  form makes the next one check all crates again (13-22 s, not 0.2 s). To fail on warnings, set `CARGO_BUILD_WARNINGS=deny`.
+- Name the crate with `-p` in each `cargo` command.
+- On a dev machine run `.github/scripts/dev-cargo` once, and again when `rust-toolchain.toml` changes. It sets a nightly
+  Cargo with the stable compiler for this checkout, so each `-p` uses the same library features. Stable Cargo builds all
+  crates again for each set of features and keeps the old ones: `target/` grew to 235 GB in a day.
+- Share one `target/`. Logs and scratch files go in `/tmp`, never in `~/.cache`.
+- Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
