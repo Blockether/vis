@@ -1,7 +1,7 @@
 use super::common::*;
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    services::{ApiFuture, SettingTarget},
+    services::{ApiFuture, HostSettings, SettingTarget},
     store::{SettingChanges, SettingOwner, StoreError},
 };
 use serde::Deserialize;
@@ -38,6 +38,9 @@ pub(super) struct Target {
     label: String,
     project: Option<(String, String)>,
     provider: Option<String>,
+    /// The session of a member. It takes the settings of the machine and its
+    /// own saved values. The host reads no file and runs no extension for it.
+    pub(crate) is_member: bool,
 }
 
 impl Target {
@@ -138,6 +141,7 @@ pub(super) fn target<'a>(
             root: None,
             project: None,
             provider: None,
+            is_member: false,
         };
         if scope == SettingScope::Global {
             return if id.is_none() {
@@ -164,6 +168,7 @@ pub(super) fn target<'a>(
                 let root = g.services().sessions.canonical_root(id.into()).await?;
                 project = store.project_by_root(None, root).await?;
             }
+            project = project.filter(|project| project.owner_id == "local");
             let found = project.as_ref().ok_or_else(absent)?;
             result.id = Some(found.id.clone());
             result.label = found.name.clone();
@@ -174,8 +179,11 @@ pub(super) fn target<'a>(
                 None
             }
             .ok_or_else(absent)?;
-            result.root = found.root;
-            project = if let Some(pid) = found.session.project_id {
+            result.is_member = found.is_member();
+            result.root = found.root.filter(|_| !result.is_member);
+            project = if result.is_member {
+                None
+            } else if let Some(pid) = found.session.project_id {
                 store.project_get(pid).await?
             } else if let Some(root) = &result.root {
                 store.project_by_root(None, root.clone()).await?
@@ -274,10 +282,11 @@ pub(super) async fn creation_settings(
     let scope = Target {
         scope: SettingScope::Session,
         id: Some(session.id.clone()),
-        root: facts.root.clone(),
+        root: facts.root.clone().filter(|_| !facts.is_member()),
         provider: session.model_pref.as_ref().map(|pin| pin.provider.clone()),
         project: None,
         label: String::new(),
+        is_member: facts.is_member(),
     };
     let inputs = SettingInputs::read(g, &scope).await?;
     let project = inputs.config.project_raw();
@@ -439,7 +448,11 @@ impl SettingInputs {
             .clone()
     }
 
-    fn refresh_secrets(&self, g: &Gateway) {
+    fn refresh_secrets(&self, g: &Gateway, target: &Target) {
+        // A member never changes the state of the whole gateway.
+        if target.is_member {
+            return;
+        }
         // Redaction is global. Recheck the jail for each session on next use.
         g.set_secrets_redact(crate::secrets::redact_setting(&self.config.global_raw()));
         g.secrets().lock().reset();
@@ -498,7 +511,7 @@ pub async fn session_setting(gateway: &Gateway, sid: &str, key: &str) -> Result<
         .ok_or_else(missing)?;
     let target = target(gateway, SettingScope::Session, Some(sid)).await?;
     let inputs = SettingInputs::read(gateway, &target).await?;
-    inputs.refresh_secrets(gateway);
+    inputs.refresh_secrets(gateway, &target);
     let value = inputs.builtin(&target, spec);
     if value.is_array() || value.is_object() {
         return Err(missing());
@@ -547,16 +560,16 @@ impl Resolved {
                 sources,
                 session,
             } = &inputs;
-            inputs.refresh_secrets(g);
+            inputs.refresh_secrets(g, &target);
             let own = session.clone().unwrap_or_default();
             let project = config.project_raw();
             let access_layers = inputs.layers(&target, &project);
-            let host = g
-                .services()
-                .configuration
-                .settings
-                .catalog(target.settings(*sources))
-                .await?;
+            let host = if target.is_member {
+                HostSettings::default()
+            } else {
+                let settings = &g.services().configuration.settings;
+                settings.catalog(target.settings(*sources)).await?
+            };
             let own_index = access_layers
                 .iter()
                 .rposition(|l| l.scope == target.scope)

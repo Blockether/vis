@@ -173,6 +173,18 @@ fn global_only(request: &Request, body: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// MCP servers run with the rights and the tokens of the gateway owner.
+fn owner_only(target: &settings::Target) -> Result<(), ApiError> {
+    if target.is_member {
+        return Err(mcp::fault(
+            403,
+            "mcp/owner-only",
+            "MCP servers are not available in this session",
+        ));
+    }
+    Ok(())
+}
+
 struct Scope {
     owners: Vec<SettingOwner>,
     id: Option<String>,
@@ -191,7 +203,9 @@ impl From<settings::Target> for Scope {
 
 impl Scope {
     async fn read(g: &Gateway, r: &Request, body: &Value) -> Result<Self, ApiError> {
-        Ok(settings::request_target(g, r, body).await?.into())
+        let target = settings::request_target(g, r, body).await?;
+        owner_only(&target)?;
+        Ok(target.into())
     }
     fn current(&self) -> &SettingOwner {
         static GLOBAL: SettingOwner = SettingOwner::Global;
@@ -476,6 +490,7 @@ fn app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Respo
             mcp::require_method(&method, true)?;
             let sid = path_id(p, "sid");
             let scope = settings::target(g, SettingScope::Session, Some(&sid)).await?;
+            owner_only(&scope)?;
             g.services()
                 .mcp
                 .call(

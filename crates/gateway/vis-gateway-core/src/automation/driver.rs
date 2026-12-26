@@ -186,6 +186,8 @@ async fn finish(g: &Gateway, row: &AutomationRecord, mut run: Run) -> Result<(),
 /// The session that the automation names.
 async fn target_session(g: &Gateway, id: &SessionId) -> Result<SessionFacts, ApiError> {
     let facts = g.services().store.session_get(id.to_string()).await?;
+    // Every automation belongs to the gateway owner.
+    let facts = facts.filter(|facts| !facts.is_member());
     facts.ok_or_else(|| {
         ApiError::new(
             404,

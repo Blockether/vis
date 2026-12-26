@@ -97,6 +97,8 @@ impl NativeStore {
                 .await
                 .ok()
                 .flatten()
+                // The project of a member never sets gateway rules.
+                .filter(|facts| !facts.is_member())
                 .and_then(|facts| facts.root),
             None => None,
         };

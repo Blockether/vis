@@ -216,9 +216,196 @@ async fn a_member_session_never_gets_a_global_secret() {
     let gone = g.secrets().lock().delete(Some(&bobs), "BEFORE_KEY");
     assert!(gone.unwrap());
     assert_eq!(names(&bobs).await, ["OWN_KEY"]);
+    // The routes of a member session change only its own secrets.
+    let path = |sid: &String, name: &str| format!("/v1/sessions/{sid}/secrets/{name}");
+    let global = json!({"value": "from-bob", "scope": "global"});
+    let put = g.handle(request("PUT", &path(&bobs, "BOB_KEY"), global.clone()));
+    let refused = put.await.status;
+    let gone = call(
+        &g,
+        "DELETE",
+        &path(&bobs, "BEFORE_KEY"),
+        json!({}),
+        200,
+        None,
+    )
+    .await;
+    let kept = store.secret_rows(alice.clone()).await.unwrap();
+    let kept: Vec<_> = kept.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        (refused, gone, kept),
+        (403, json!(false), vec!["BEFORE_KEY"])
+    );
+    let own = json!({"value": "from-bob"});
+    call(&g, "PUT", &path(&bobs, "BOB_KEY"), own, 200, None).await;
+    call(&g, "DELETE", &path(&bobs, "BOB_KEY"), json!({}), 200, None).await;
+    // The owner still writes and deletes a global secret.
+    call(&g, "PUT", &path(&alice, "ALICE_KEY"), global, 200, None).await;
+    let gone = call(
+        &g,
+        "DELETE",
+        &path(&alice, "ALICE_KEY"),
+        json!({}),
+        200,
+        None,
+    )
+    .await;
+    assert_eq!(gone, json!(true));
     // The jail of a member does not depend on a configuration.
     assert!(store.secret_jail(bobs.clone()).await.unwrap());
     assert!(!store.secret_jail(alice.clone()).await.unwrap());
+    drop((g, store));
+    worker.join().unwrap();
+}
+
+/// The gateway acts for its owner here: it reads project files outside the
+/// jail and starts turns that no person asked for.
+#[tokio::test]
+async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
+    use vis_gateway_core::automation::Scheduler;
+    use vis_gateway_core::secrets::{SecretRow, Source};
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let store = Arc::new(store);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            routing: Arc::new(TestRouting),
+            configuration: vis_gateway_core::services::Configuration {
+                files: Arc::new(crate::config::NativeConfigFiles::default()),
+                paths: vis_config::ConfigPaths {
+                    home: home.0.to_string_lossy().into_owned(),
+                    root: None,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let folder = home.0.join("project");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("vis.yml"),
+        "toggles: {thinking_summary: false}\njail: {secrets_retention_days: 1}\n",
+    )
+    .unwrap();
+    let root = folder.to_string_lossy().into_owned();
+    let (alice, bobs, project) = store
+        .call(move |w| {
+            let project = w.db.project_create(&db::NewProject {
+                owner_id: Some(bob.clone()),
+                name: "Personal".into(),
+                root: Some(root.clone()),
+                ..Default::default()
+            })?;
+            let add = |owner_id: Option<String>| {
+                w.db.session_create(&db::NewSession {
+                    root: root.clone(),
+                    owner_id,
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+            };
+            Ok((add(None)?, add(Some(bob))?, project.id))
+        })
+        .await
+        .unwrap();
+
+    // The file in the project changes the owner's session, never the member's.
+    let summaries = async |sid: &String| g.thinking_summaries(sid).await.unwrap();
+    let seen = (summaries(&alice).await, summaries(&bobs).await);
+    let status = async |scope: &str, id: &String| {
+        let path = format!("/v1/settings?scope={scope}&target_id={id}");
+        g.handle(request("GET", &path, Value::Null)).await.status
+    };
+    let personal = status("project", &project).await;
+
+    let mut runs = Vec::new();
+    for sid in [&alice, &bobs] {
+        let input = json!({
+            "name": "Report", "prompt": "hello", "deliver_only": true,
+            "triggers": [{"kind": "every", "seconds": 3600}],
+            "target": {"mode": "session", "session_id": sid},
+        });
+        let row = call(&g, "POST", "/v1/automations", input, 200, None).await;
+        let id = row["id"].as_str().unwrap();
+        let path = format!("/v1/automations/{id}/run");
+        let run = call(&g, "POST", &path, json!({}), 200, None).await;
+        Scheduler::default().pass(&g).await.unwrap();
+        let id = run["id"].as_str().unwrap();
+        let path = format!("/v1/automations/runs/{id}");
+        let run = call(&g, "GET", &path, Value::Null, 200, None).await;
+        runs.push(run["status"].clone());
+    }
+    assert_eq!(
+        (seen, personal, runs),
+        (
+            (false, true),
+            404,
+            vec![json!("completed"), json!("failed")]
+        )
+    );
+    assert_eq!(status("session", &bobs).await, 200);
+
+    // Reading the settings of a member keeps the loaded secrets of the others.
+    let live = |sid: &String| SecretRow {
+        session: Some(sid.clone()),
+        name: "LIVE_KEY".into(),
+        kind: "test".into(),
+        source: Source::Detected,
+        value: "value-of-live".into(),
+        hosts: None,
+        created_at: 1,
+    };
+    let mut kept = Vec::new();
+    for reader in [&bobs, &alice] {
+        g.with_secrets(&alice, |_| ()).await.unwrap();
+        g.secrets().lock().put(live(&alice)).unwrap();
+        assert_eq!(status("session", reader).await, 200);
+        kept.push(g.secrets().lock().value(&alice, "LIVE_KEY").is_some());
+    }
+    // The project file shortens the life of an owner's secret only.
+    let later = i64::try_from(crate::server::wall_ms()).unwrap() + 2 * 86_400_000;
+    let mut alive = Vec::new();
+    for sid in [&bobs, &alice] {
+        store.secret_put(live(sid)).await.unwrap();
+        let sid = sid.clone();
+        let rows = store.call(move |w| w.db.secret_rows(&sid, later));
+        alive.push(rows.await.unwrap().len());
+    }
+    // MCP servers run with the rights of the gateway owner.
+    let mut servers = Vec::new();
+    for sid in [&bobs, &alice] {
+        let place = json!({"scope": "session", "target_id": sid});
+        let list = format!("/v1/mcp/servers?scope=session&target_id={sid}");
+        let list = g.handle(request("GET", &list, Value::Null)).await.status;
+        let logout = "/v1/mcp/servers/notes/auth/logout";
+        let logout = g.handle(request("POST", logout, place)).await.status;
+        let app = format!("/v1/sessions/{sid}/mcp-apps/rpc");
+        let ask = json!({"server": "notes", "method": "tools/call", "params": {"name": "read"}});
+        let app = call(&g, "POST", &app, ask, 200, None).await;
+        let refused = |text: &str| text.contains("not available in this session");
+        servers.push((list, logout, refused(&app["error"]["message"].to_string())));
+    }
+    assert_eq!(
+        (kept, alive, servers),
+        (
+            vec![true, false],
+            vec![1, 0],
+            vec![(403, 403, true), (200, 404, false)]
+        )
+    );
     drop((g, store));
     worker.join().unwrap();
 }
