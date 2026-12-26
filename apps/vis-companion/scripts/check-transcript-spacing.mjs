@@ -33,8 +33,10 @@ try {
       assert.deepEqual(errors, [], `${device}/${state}: ${errors.join(', ')}`);
     };
     const expected = 16;
-    // Two steps with no text between them: the closed first one gives 4px back (`src/index.css`).
-    const closedSteps = 12;
+    // Text is 16px of ink in a taller line, so rounding moves a gap by one pixel at most.
+    const slack = 1;
+    // Two closed steps with no text between them stand 26px apart, title to title.
+    const closedSteps = 10;
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=visualization&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="visualization"]');
     await page.evaluate(() => document.fonts.ready);
@@ -44,7 +46,13 @@ try {
         range.selectNodeContents(node);
         return range.getBoundingClientRect();
       };
-      const marks = [...document.querySelectorAll('[data-step-digest] > svg:first-child')].map((node) => node.getBoundingClientRect());
+      // A step row starts with its title. A row without one must fail here, not measure the text above it.
+      const marks = [...document.querySelectorAll('[data-step-digest]')].map((node) => {
+        const title = node.querySelector('span');
+        if (!title?.textContent.trim()) throw new Error('A step row has no title');
+        return ink(title);
+      });
+      if (!marks.length) throw new Error('No step rows');
       const texts = [...document.querySelectorAll('.type-progress p, .type-answer p')].map(ink);
       return frames.map((frame) => {
         const box = frame.closest('.border-edge-strong').getBoundingClientRect();
@@ -58,7 +66,7 @@ try {
     assert.equal(previews.length, 3);
     for (const [index, gaps] of previews.entries()) {
       for (const [side, gap] of Object.entries(gaps)) {
-        assert.ok(Math.abs(gap - expected) <= 1, `${device}/visualization ${index}: gap ${side} ${gap}, expected ${expected}`);
+        assert.ok(Math.abs(gap - expected) <= slack, `${device}/visualization ${index}: gap ${side} ${gap}, expected ${expected}`);
       }
     }
     await checkResize('visualization');
@@ -163,8 +171,9 @@ try {
             }
             if (el.matches('[data-digest-row]')) {
               // A range over the whole button includes clipped screen-reader labels.
-              const mark = el.querySelector('[data-step-digest] > svg:first-child');
-              add('digest', el, mark.getBoundingClientRect());
+              const title = el.querySelector('[data-step-digest] span');
+              if (!title?.textContent.trim()) throw new Error('A step row has no title');
+              add('digest', el, ink(title));
               boxes.at(-1).isClosed = !!el.querySelector(':scope > button:first-child[aria-expanded="false"]');
               continue;
             }
@@ -188,7 +197,7 @@ try {
         if (current.kind === 'panel' && boxes[i - 1].kind !== 'digest') continue;
         const gap = current.top - boxes[i - 1].bottom;
         const wanted = current.kind === 'digest' && boxes[i - 1].isClosed ? closedSteps : expected;
-        assert.ok(Math.abs(gap - wanted) < 1, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${wanted}`);
+        assert.ok(Math.abs(gap - wanted) <= slack, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${wanted}`);
         checked++;
       }
       assert.ok(checked >= 7, `${device}/${state}: missing transcript parts`);
