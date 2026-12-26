@@ -241,7 +241,9 @@ def token():
         extension_scopes: Default::default(),
         retained: Default::default(),
     };
+    host.configuration.files = Arc::new(crate::config::NativeConfigFiles::default());
     host.configuration.paths.home = home.to_string_lossy().into_owned();
+    let host = Arc::new(host);
     let made = store
         .session_create(NewSession {
             runtime_id: Some(package.descriptor().id.clone()),
@@ -298,6 +300,100 @@ def token():
             .unwrap();
         assert!(turn.is_some());
         assert_eq!(host.extension_scopes.counts().0, 2);
+        // A new root releases the scope while a turn loads it. The turn goes on.
+        {
+            let sid = &plain.facts.session.id;
+            host.release_extension_session(sid).await;
+            let held = host.extension_scopes.loading.lock(sid).await;
+            let release = async {
+                while !host.provider_scopes.is_loading(sid) {
+                    tokio::task::yield_now().await;
+                }
+                host.provider_scopes.release(sid);
+                drop(held);
+            };
+            // Another request waits first. The load that ends keeps its catalog.
+            let root = plain.facts.root.as_ref().map(PathBuf::from);
+            let sources = ConfigSources::default();
+            let other = host.extension_scope(sid, root, sources, package.clone());
+            let load = host.provider_scope(sid, true);
+            let (other, loaded, ()) = tokio::join!(other, load, release);
+            assert!(loaded.unwrap().is_some());
+            assert!(other.unwrap().workers.is_active());
+            assert!(!host.provider_scopes.is_loading(sid));
+            assert_eq!(host.extension_scopes.counts().0, 2);
+
+            // The root changes before the load begins, but after it read the old one.
+            let old = PathBuf::from(plain.facts.root.as_deref().unwrap());
+            let next = old.join("next");
+            fs::create_dir_all(next.join(".vis/extensions")).unwrap();
+            host.release_extension_session(sid).await;
+            let held = host.provider_scopes.loading.lock(sid).await;
+            let change = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let root = next.to_string_lossy().into_owned();
+                store.session_change_root(sid.clone(), root).await.unwrap();
+                host.release_extension_session(sid).await;
+                drop(held);
+            };
+            let (loaded, ()) = tokio::join!(host.provider_scope(sid, true), change);
+            assert!(loaded.unwrap().is_some());
+            let next = next.canonicalize().unwrap();
+            assert_eq!(host.provider_scopes.root_of(sid), Some(next.clone()));
+
+            // The release came before the load kept the catalog of the old root.
+            // The new root has no extension, so nothing else would discard it.
+            let bare = old.join("bare");
+            fs::create_dir_all(&bare).unwrap();
+            host.release_extension_session(sid).await;
+            let held = host.extension_scopes.loading.lock(sid).await;
+            let change = async {
+                while !host.provider_scopes.is_loading(sid) {
+                    tokio::task::yield_now().await;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let root = bare.to_string_lossy().into_owned();
+                store.session_change_root(sid.clone(), root).await.unwrap();
+                host.provider_scopes.release(sid);
+                drop(held);
+            };
+            let (loaded, ()) = tokio::join!(host.provider_scope(sid, true), change);
+            assert!(loaded.unwrap().is_none());
+            assert_eq!(host.extension_scopes.counts().0, 1);
+            let root = next.to_string_lossy().into_owned();
+            store.session_change_root(sid.clone(), root).await.unwrap();
+            assert!(host.provider_scope(sid, true).await.unwrap().is_some());
+            assert_eq!(host.extension_scopes.counts().0, 2);
+
+            // The request that changes the root is cancelled before its release.
+            host.release_extension_session(sid).await;
+            let held = host.extension_scopes.loading.lock(sid).await;
+            let change = async {
+                while !host.provider_scopes.is_loading(sid) {
+                    tokio::task::yield_now().await;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let root = old.to_string_lossy().into_owned();
+                store.session_change_root(sid.clone(), root).await.unwrap();
+                drop(held);
+            };
+            let (loaded, ()) = tokio::join!(host.provider_scope(sid, true), change);
+            assert!(loaded.unwrap().is_some());
+            assert_eq!(host.provider_scopes.root_of(sid), Some(old.clone()));
+            // The load of the new root replaced the unused catalog of the old one.
+            assert_eq!(host.extension_scopes.counts().0, 2);
+
+            // To withdraw an old catalog leaves the new one of the same root.
+            let root = Some(old.clone());
+            let open = || host.extension_scope(sid, root.clone(), sources, package.clone());
+            let before = open().await.unwrap();
+            host.release_extension_session(sid).await;
+            let after = open().await.unwrap();
+            host.extension_scopes.withdraw(&before);
+            assert!(after.workers.is_active());
+            assert_eq!(host.extension_scopes.counts().0, 2);
+            assert!(host.provider_scope(sid, true).await.unwrap().is_some());
+        }
         // The same project gives a member no extension and starts no worker.
         #[cfg(feature = "identity-bootstrap")]
         {
@@ -394,6 +490,28 @@ def token():
         let (loaded, ()) = tokio::join!(load, delete);
         assert!(loaded.is_err());
         assert_eq!(host.extension_scopes.counts().0, 2);
+        // A block of a member reads no setting from the project, and leaves the
+        // masking of the gateway alone.
+        #[cfg(feature = "identity-bootstrap")]
+        {
+            fs::write(project.join("vis.yml"), "agent_name: From project\n").unwrap();
+            let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
+            let mut seen = Vec::new();
+            for facts in [&bobs, &facts] {
+                let sid = &facts.session.id;
+                gw.set_secrets_redact(false);
+                gw.secrets().lock().set_jailed(sid, true);
+                let block = host.worker(facts, "proof", None, None).await.unwrap();
+                let (_, config, _) = block.unwrap().block_inputs().await.unwrap();
+                seen.push((
+                    config.raw()["agent_name"].as_str().map(str::to_owned),
+                    gw.secrets_redact(),
+                    gw.secrets().lock().is_jailed(sid),
+                ));
+            }
+            let project = Some("From project".to_owned());
+            assert_eq!(seen, [(None, false, true), (project, true, false)]);
+        }
     }
     .await;
     drop(host);

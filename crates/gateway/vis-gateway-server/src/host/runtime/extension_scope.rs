@@ -216,6 +216,11 @@ impl Scopes {
         });
     }
 
+    /// Discard one catalog. Another request can have kept a newer one for the same root.
+    pub(super) fn withdraw(&self, catalog: &Arc<Catalog>) {
+        self.discard(|row| !Arc::ptr_eq(&row.catalog, catalog));
+    }
+
     /// Register one running automation under the scope that approved it.
     pub(super) fn watch(
         &self,
@@ -250,6 +255,8 @@ impl Scopes {
     }
 
     pub(super) async fn release(&self, sid: &str) {
+        self.discard(|row| row.key.session != sid);
+        // Once more for a load that began before this release.
         let _load = self.loading.lock(sid).await;
         self.discard(|row| row.key.session != sid);
     }
@@ -593,8 +600,7 @@ impl Installed {
         self.retained.reload_session(&sid);
         // The rest changes other sessions and the automations of the gateway.
         if facts.is_member() {
-            let none = self.no_extensions(&sid);
-            return Ok(none.reload_report(&home, &user, root.as_deref(), sources));
+            return Ok(Default::default());
         }
         self.stop_unapproved().await;
         let catalog = self
@@ -662,7 +668,10 @@ impl Installed {
     }
 
     pub(crate) async fn release_extension_session(&self, sid: &str) {
+        // End a provider load first, so that it cannot keep an old catalog.
+        self.provider_scopes.release(sid);
         self.extension_scopes.release(sid).await;
+        // Once more for a load that took the old catalog between the two.
         self.provider_scopes.release(sid);
         let gateway = self.gateway.lock().upgrade();
         if let Some(gw) = gateway {

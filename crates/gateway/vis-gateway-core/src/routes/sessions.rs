@@ -474,7 +474,7 @@ pub(super) async fn release_held(g: &Gateway, id: String) {
 }
 
 /// Also forget the client extensions of a deleted session.
-pub(super) async fn release_deleted(g: &Gateway, id: String) {
+pub(crate) async fn release_deleted(g: &Gateway, id: String) {
     g.services().client_extensions.detach_session(&id);
     release_held(g, id).await;
 }

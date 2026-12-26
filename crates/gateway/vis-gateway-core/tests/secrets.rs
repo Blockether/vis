@@ -281,6 +281,7 @@ type Act = Box<dyn FnOnce() + Send>;
 struct Shared {
     host: Host,
     is_jailed: AtomicBool,
+    is_member: AtomicBool,
     act: Lock<Option<Act>>,
 }
 
@@ -303,6 +304,9 @@ impl Store for Shared {
             let mut facts = self.host.session_get(SID.into()).await?;
             if let Some(facts) = &mut facts {
                 facts.session.id = id;
+                if self.is_member.load(Ordering::SeqCst) {
+                    facts.session.owner_id = Some("bob".into());
+                }
             }
             Ok(facts.filter(|_| known))
         })
@@ -398,6 +402,16 @@ fn reset_and_read(gateway: &Arc<Gateway>) -> impl FnOnce() + Send + 'static {
     move || {
         gateway.secrets().lock().reset();
         ready(gateway.secrets_load(SID)).unwrap();
+    }
+}
+
+#[test]
+fn a_member_session_is_jailed_whatever_the_setting_says() {
+    for is_member in [false, true] {
+        let (store, _, gateway) = shared();
+        store.is_member.store(is_member, Ordering::SeqCst);
+        ready(gateway.secrets_load(SID)).unwrap();
+        assert_eq!(gateway.secrets().lock().is_jailed(SID), is_member);
     }
 }
 

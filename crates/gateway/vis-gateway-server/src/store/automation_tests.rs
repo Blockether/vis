@@ -664,3 +664,73 @@ async fn automation_recovery_keeps_live_owners_and_marks_abandoned_runs_once() {
     drop(store);
     worker.join().unwrap();
 }
+
+/// A persistent automation goes on in the session of its last run. It must not
+/// follow that id into a session of a member.
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_persistent_automation_never_goes_on_in_a_member_session() {
+    use vis_store_sqlite::{SqliteStore, ownership::session::provision};
+    let home = Shadow::new();
+    let path = home.0.join("run.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Arc::new(store);
+    let turns = Arc::new(FakeTurns {
+        store: store.clone(),
+        requests: Default::default(),
+        silent: AtomicBool::new(false),
+    });
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::new(1_750_000_000_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            turns: turns.clone(),
+            ..Default::default()
+        },
+    );
+    let mut went_on = Vec::new();
+    for owner_id in [None, Some(bob)] {
+        let last = store
+            .call(move |w| {
+                w.db.session_create(&db::NewSession {
+                    root: "/project".into(),
+                    owner_id,
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+            })
+            .await
+            .unwrap();
+        let input = json!({
+            "name": "Report", "prompt": "hello",
+            "triggers": [{"kind": "every", "seconds": 3600}],
+            "target": {"mode": "persistent", "root": "/project"},
+        });
+        let row = call(&g, "POST", "/v1/automations", input, 200, None).await;
+        let id = row["id"].as_str().unwrap();
+        let mut before = claimed(&format!("before-{id}"), id, RunStatus::Completed, None);
+        before.run.session_id = Some(last.as_str().into());
+        assert!(store.automation_claim(before).await.unwrap().is_some());
+
+        let path = format!("/v1/automations/{id}/run");
+        let run = call(&g, "POST", &path, json!({}), 200, None).await;
+        Scheduler::default().pass(&g).await.unwrap();
+        let path = format!("/v1/automations/runs/{}", run["id"].as_str().unwrap());
+        let run = call(&g, "GET", &path, Value::Null, 200, None).await;
+        let used = run["session_id"].as_str().map(str::to_owned);
+        went_on.push((used.is_some(), used.as_deref() == Some(last.as_str())));
+    }
+    assert_eq!(went_on, [(true, true), (true, false)]);
+    assert_eq!(turns.requests.lock().len(), 2);
+    drop((g, turns, store));
+    worker.join().unwrap();
+}

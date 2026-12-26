@@ -2,6 +2,7 @@
 mod absent;
 
 use super::*;
+use std::collections::BTreeSet;
 use std::sync::{
     Arc, Mutex as SharedMutex, PoisonError, Weak,
     atomic::{AtomicBool, Ordering},
@@ -11,13 +12,15 @@ use vis_codec::lock::Lock;
 use vis_gateway_core::extensions::{AuthPrint, ProviderBindings, ProviderCallback};
 
 const MAX_SCOPES: usize = 16;
+/// How often one request loads a scope that a release ends during the load.
+const LOADS: usize = 3;
 const CALLBACK_MS: u64 = 5_000;
 
 /// Lock order: `table`, then `absent`.
 #[derive(Default)]
 pub(super) struct Scopes {
     table: Lock<Table>,
-    loading: ScopeLoads,
+    pub(super) loading: ScopeLoads,
     absent: absent::Absent,
 }
 
@@ -26,6 +29,8 @@ struct Table {
     /// Counts the reloads. What a load found before a reload is not kept.
     generation: u64,
     rows: BTreeMap<String, Loaded>,
+    /// The sessions that load a scope now. A release ends the load too.
+    begun: BTreeSet<String>,
 }
 
 struct Loaded {
@@ -54,17 +59,47 @@ impl Scopes {
     }
 
     pub(super) fn release(&self, sid: &str) {
+        let mut table = self.table.lock();
+        table.rows.remove(sid);
+        table.begun.remove(sid);
+    }
+
+    /// End the kept scope. A load that runs now goes on.
+    fn remove(&self, sid: &str) {
         self.table.lock().rows.remove(sid);
+    }
+
+    #[cfg(test)]
+    pub(super) fn root_of(&self, sid: &str) -> Option<PathBuf> {
+        self.table.lock().rows.get(sid)?.root.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_loading(&self, sid: &str) -> bool {
+        self.table.lock().begun.contains(sid)
     }
 
     pub(super) fn invalidate(&self, root: Option<&Path>) {
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
         let mut table = self.table.lock();
         table.generation = table.generation.wrapping_add(1);
+        // A load that runs now can hold old files. It ends and loads again.
+        table.begun.clear();
         self.absent.clear();
         table
             .rows
             .retain(|_, entry| !covers(root.as_deref(), entry.root.as_deref()));
+    }
+
+    /// Keep the scope that `session` loaded, unless a reload or a release came
+    /// after the load began.
+    fn admit(&self, generation: u64, session: &str, row: Loaded) -> bool {
+        let mut table = self.table.lock();
+        let is_current = table.begun.contains(session) && table.generation == generation;
+        if is_current {
+            insert(&mut table.rows, session, row);
+        }
+        is_current
     }
 
     /// Run `keep` on the rows, unless a reload came after `generation`.
@@ -75,6 +110,49 @@ impl Scopes {
             keep(&mut table.rows);
         }
         is_current
+    }
+}
+
+/// The mark of one load. It goes away with the load, also after an early return.
+struct Begun<'a> {
+    scopes: &'a Scopes,
+    session: &'a str,
+    /// Set when a release took the mark before the load was over.
+    ended: &'a AtomicBool,
+}
+
+impl Drop for Begun<'_> {
+    fn drop(&mut self) {
+        if !self.scopes.table.lock().begun.remove(self.session) {
+            self.ended.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A kept scope whose session was not read again yet. It goes away with an error
+/// or a cancelled request.
+struct Unchecked<'a> {
+    scopes: &'a Scopes,
+    session: &'a str,
+    lease: Option<Arc<Lease>>,
+}
+
+impl Unchecked<'_> {
+    fn confirm(mut self) {
+        self.lease = None;
+    }
+}
+
+impl Drop for Unchecked<'_> {
+    fn drop(&mut self) {
+        let Some(lease) = self.lease.take() else {
+            return;
+        };
+        let mut table = self.scopes.table.lock();
+        let is_same = |row: &Loaded| Arc::ptr_eq(&row.lease, &lease);
+        if table.rows.get(self.session).is_some_and(is_same) {
+            table.rows.remove(self.session);
+        }
     }
 }
 
@@ -396,37 +474,61 @@ impl Installed {
         session: &str,
         turn: bool,
     ) -> Result<Option<Arc<Lease>>, ApiError> {
-        let Some(facts) = self.store.session_scope(session.into()).await? else {
-            return Ok(None);
+        again(|ended| self.load_provider_scope(session, turn, ended)).await
+    }
+
+    async fn load_provider_scope(
+        &self,
+        session: &str,
+        turn: bool,
+        ended: Arc<AtomicBool>,
+    ) -> Result<Option<Arc<Lease>>, ApiError> {
+        let scopes = &self.provider_scopes;
+        let _load = scopes.loading.lock(session).await;
+        // Mark the load before the session is read. A deletion or a new root is
+        // saved first and releases the scope after that: it is read here, or the
+        // release ends this load.
+        let generation = {
+            let mut table = scopes.table.lock();
+            table.begun.insert(session.into());
+            table.generation
         };
-        if facts.session.archived_at.is_some() || facts.is_member() {
-            self.provider_scopes.release(session);
-            return Ok(None);
-        }
-        if self.resources.is_none() || self.gateway.lock().strong_count() == 0 {
-            return Ok(None);
-        }
-        let root = facts.root.as_ref().map(PathBuf::from);
-        let root = root.map(|root| root.canonicalize().unwrap_or(root));
+        let _begun = Begun {
+            scopes,
+            session,
+            ended: &ended,
+        };
+        // Read the settings first. Nothing waits between the session and the kept scope.
         let sources = self
             .store
             .settings_read(vis_gateway_core::store::SettingOwner::Session(
                 session.into(),
             ))
-            .await?;
-        let sources = ConfigSources::from_saved(sources.get(vis_config::SESSION_SOURCES));
+            .await;
+        let facts = self.store.session_scope(session.into()).await?;
+        let Some(facts) =
+            facts.filter(|facts| facts.session.archived_at.is_none() && !facts.is_member())
+        else {
+            scopes.remove(session);
+            return Ok(None);
+        };
+        if self.resources.is_none() || self.gateway.lock().strong_count() == 0 {
+            return Ok(None);
+        }
+        let root = facts.root.as_ref().map(PathBuf::from);
+        let root = root.map(|root| root.canonicalize().unwrap_or(root));
+        let sources = ConfigSources::from_saved(sources?.get(vis_config::SESSION_SOURCES));
         let runtime = &facts.session.runtime_id;
         let (home, user) = host_roots(&self.home).map_err(|_| config_error())?;
         if !crate::host::extensions::layers(&home, &user, root.as_deref())
             .any(|(layer, path)| layer.enabled(sources) && path.is_dir())
         {
-            self.provider_scopes.release(session);
+            scopes.remove(session);
             return Ok(None);
         }
-        let scopes = &self.provider_scopes;
-        let _load = scopes.loading.lock(session).await;
-        let generation = {
+        {
             let mut table = scopes.table.lock();
+            let table = &mut *table;
             if let Some(row) = table.rows.get_mut(session).filter(|row| {
                 row.runtime == *runtime
                     && row.root == root
@@ -434,11 +536,13 @@ impl Installed {
                     && row.lease.live()
             }) {
                 row.used = Instant::now();
+                // A release or a reload of this project would have removed the row,
+                // so a reload of another project does not end this load.
+                table.begun.insert(session.into());
                 return Ok(Some(row.lease.clone()));
             }
             table.rows.remove(session);
-            table.generation
-        };
+        }
         let Some(package) = self.package(runtime).filter(|package| can_run(package)) else {
             return Ok(None);
         };
@@ -475,22 +579,51 @@ impl Installed {
             auth: Default::default(),
         });
         let row = Loaded {
-            root,
+            root: root.clone(),
             runtime: runtime.to_owned(),
             sources,
             used: Instant::now(),
             lease: lease.clone(),
         };
-        if !scopes.keep(generation, |rows| insert(rows, session, row)) {
+        if !scopes.admit(generation, session, row) {
+            // The release may have come before the catalog of an old root was
+            // kept. Another request may use a catalog of the current root.
+            let now = self.store.session_scope(session.into()).await?;
+            if now.is_none_or(|now| now.root != facts.root) {
+                self.extension_scopes.withdraw(&catalog);
+            }
             return Err(revoked());
         }
-        // A session deleted during the load was released before this row was kept.
-        if !matches!(self.store.session_scope(session.into()).await, Ok(Some(_))) {
-            scopes.release(session);
+        // A cancelled request can delete the session or change its root without a release.
+        let unchecked = Unchecked {
+            scopes,
+            session,
+            lease: Some(lease.clone()),
+        };
+        let now = self.store.session_scope(session.into()).await?;
+        if now.is_none_or(|now| now.root != facts.root || now.session.archived_at.is_some()) {
+            // Another request can use this catalog. It ends when it is idle.
+            ended.store(true, Ordering::SeqCst);
             return Err(revoked());
         }
+        unchecked.confirm();
         Ok(Some(lease))
     }
+}
+
+/// Load again when a release ended the load: a new root releases the scope, but the
+/// session goes on. What an ended load read can be old, so its answer never counts.
+async fn again<T, F: Future<Output = Result<T, ApiError>>>(
+    load: impl Fn(Arc<AtomicBool>) -> F,
+) -> Result<T, ApiError> {
+    for _ in 0..LOADS {
+        let ended = Arc::new(AtomicBool::new(false));
+        let loaded = load(ended.clone()).await;
+        if !ended.load(Ordering::SeqCst) {
+            return loaded;
+        }
+    }
+    Err(revoked())
 }
 
 /// Add the scope of a session. The scope that waited longest makes room for it.
@@ -512,6 +645,56 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use vis_gateway_core::testing::race;
 
+    fn row() -> Loaded {
+        Loaded {
+            root: Some("/a".into()),
+            runtime: "python".into(),
+            sources: ConfigSources::default(),
+            used: Instant::now(),
+            lease: lease(),
+        }
+    }
+
+    #[test]
+    fn a_reload_of_another_project_makes_a_load_run_again() {
+        let scopes = Scopes::default();
+        let ended = AtomicBool::new(false);
+        scopes.table.lock().begun.insert("s".into());
+        let mark = Begun {
+            scopes: &scopes,
+            session: "s",
+            ended: &ended,
+        };
+        scopes.invalidate(Some(Path::new("/b")));
+        assert!(!scopes.admit(1, "s", row()));
+        drop(mark);
+        assert!(ended.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_scope_that_was_not_checked_goes_away_alone() {
+        let scopes = Scopes::default();
+        let keep = || {
+            let row = row();
+            let lease = row.lease.clone();
+            scopes.table.lock().rows.insert("s".into(), row);
+            Unchecked {
+                scopes: &scopes,
+                session: "s",
+                lease: Some(lease),
+            }
+        };
+        drop(keep());
+        assert!(scopes.root_of("s").is_none());
+        keep().confirm();
+        assert!(scopes.root_of("s").is_some());
+        // Another request replaced the scope: its row stays.
+        let old = keep();
+        scopes.table.lock().rows.insert("s".into(), row());
+        drop(old);
+        assert!(scopes.root_of("s").is_some());
+    }
+
     fn lease() -> Arc<Lease> {
         Arc::new(Lease {
             session: "s".into(),
@@ -529,6 +712,44 @@ mod tests {
         assert!(covers(path("/a"), path("/a")) && covers(path("/a"), path("/a/b")));
         assert!(!covers(path("/a"), path("/ab")) && !covers(path("/a/b"), path("/a")));
         assert!(!covers(path("/a"), None));
+    }
+
+    #[tokio::test]
+    async fn the_answer_of_an_ended_load_never_counts() {
+        for (releases, expected) in [(0, Some(1)), (2, Some(3)), (LOADS, None)] {
+            let loads = AtomicUsize::new(0);
+            let load = |ended: Arc<AtomicBool>| {
+                let count = loads.fetch_add(1, Ordering::SeqCst);
+                ended.store(count < releases, Ordering::SeqCst);
+                std::future::ready(Ok(count + 1))
+            };
+            assert_eq!(again(load).await.ok(), expected);
+        }
+    }
+
+    #[test]
+    fn a_release_ends_a_scope_that_loads_at_the_same_time() {
+        let row = || Loaded {
+            root: None,
+            runtime: "python".into(),
+            sources: ConfigSources {
+                global: true,
+                project: true,
+            },
+            used: Instant::now(),
+            lease: lease(),
+        };
+        let scopes = Scopes::default();
+        scopes
+            .table
+            .lock()
+            .begun
+            .extend(["s".into(), "other".into()]);
+        scopes.release("s");
+        assert!(!scopes.admit(0, "s", row()));
+        assert!(scopes.admit(0, "other", row()));
+        let table = scopes.table.lock();
+        assert!(table.rows.keys().eq(["other"]) && !table.begun.contains("s"));
     }
 
     #[test]

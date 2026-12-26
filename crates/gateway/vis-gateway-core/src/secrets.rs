@@ -339,6 +339,13 @@ impl Secrets {
         self.own_only.remove(session);
     }
 
+    /// Read the secrets of a jailed session again at the next use. It stays jailed,
+    /// so a failed read masks with less, but never stops the masking.
+    pub fn refresh_jailed(&mut self, session: &str) {
+        self.unload(session);
+        self.set_jailed(session, true);
+    }
+
     /// Record whether the processes of `session` run in the jail.
     pub fn set_jailed(&mut self, session: &str, on: bool) {
         if on {
@@ -639,9 +646,11 @@ impl Gateway {
             let Some(revision) = self.secrets.lock().unloaded(session) else {
                 return Ok(());
             };
-            let jailed = store.secret_jail(session.to_owned()).await.unwrap_or(false);
             let facts = store.session_scope(session.to_owned()).await?;
-            let own_only = facts.is_none_or(|facts| facts.is_member());
+            let own_only = facts.as_ref().is_none_or(|facts| facts.is_member());
+            // A member always runs jailed, also when the setting cannot be read.
+            let jailed = facts.is_some_and(|facts| facts.is_member())
+                || store.secret_jail(session.to_owned()).await.unwrap_or(false);
             let rows = store.secret_rows(session.to_owned()).await?;
             let mut secrets = self.secrets.lock();
             secrets.load_read(session, revision, rows, (jailed, own_only));

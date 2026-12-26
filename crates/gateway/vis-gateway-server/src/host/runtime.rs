@@ -2180,7 +2180,9 @@ impl LazyWorker {
     /// events may arrive after the next block has already started.
     async fn block_inputs(&self) -> io::Result<(BlockInputs, Config, bool)> {
         let mut paths = self.configuration.paths.clone();
-        paths.root = self.facts.root.clone();
+        // The files in the project of a member set nothing on this machine.
+        let is_member = self.facts.is_member();
+        paths.root = self.facts.root.clone().filter(|_| !is_member);
         let files = self.configuration.files.clone();
         let (inputs, config) = tokio::join!(
             self.store.block_inputs(self.facts.session.id.clone()),
@@ -2190,20 +2192,26 @@ impl LazyWorker {
         let config = config.map_err(io::Error::other)?;
         let sources = ConfigSources::from_saved(inputs.session.get(vis_config::SESSION_SOURCES));
         let scoped;
-        let settings = if sources == ConfigSources::default() && inputs.root == paths.root {
-            &config
-        } else {
-            paths.root.clone_from(&inputs.root);
-            scoped = Config::read(files, paths, sources)
-                .await
-                .map_err(io::Error::other)?;
-            &scoped
-        };
+        let settings =
+            if is_member || sources == ConfigSources::default() && inputs.root == paths.root {
+                &config
+            } else {
+                paths.root.clone_from(&inputs.root);
+                scoped = Config::read(files, paths, sources)
+                    .await
+                    .map_err(io::Error::other)?;
+                &scoped
+            };
         if let Some(gw) = self.gateway.upgrade() {
-            gw.set_secrets_redact(vis_gateway_core::secrets::redact_setting(
-                &settings.global_raw(),
-            ));
-            gw.secrets().lock().reset();
+            if is_member {
+                // Only the own secrets, so that an expired one goes away.
+                gw.secrets().lock().refresh_jailed(&self.facts.session.id);
+            } else {
+                gw.set_secrets_redact(vis_gateway_core::secrets::redact_setting(
+                    &settings.global_raw(),
+                ));
+                gw.secrets().lock().reset();
+            }
         }
         let host = self
             .host

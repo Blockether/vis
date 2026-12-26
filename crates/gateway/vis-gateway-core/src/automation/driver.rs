@@ -175,7 +175,14 @@ async fn finish(g: &Gateway, row: &AutomationRecord, mut run: Run) -> Result<(),
     if update.await? {
         if let Some(id) = temporary {
             // A completed run keeps its answer, not the temporary session.
-            let _ = store.session_delete(id.to_string()).await;
+            for id in store
+                .session_delete(id.to_string())
+                .await
+                .unwrap_or_default()
+            {
+                g.secrets().lock().unload(&id);
+                crate::routes::sessions::release_deleted(g, id).await;
+            }
         }
         delivery::status(g, &run);
         delivery::terminal(g, row, &run).await?;
@@ -188,13 +195,15 @@ async fn target_session(g: &Gateway, id: &SessionId) -> Result<SessionFacts, Api
     let facts = g.services().store.session_get(id.to_string()).await?;
     // Every automation belongs to the gateway owner.
     let facts = facts.filter(|facts| !facts.is_member());
-    facts.ok_or_else(|| {
-        ApiError::new(
-            404,
-            "session-not-found",
-            "The target session does not exist.",
-        )
-    })
+    facts.ok_or_else(no_target)
+}
+
+fn no_target() -> ApiError {
+    ApiError::new(
+        404,
+        "session-not-found",
+        "The target session does not exist.",
+    )
 }
 
 /// The model that a new session gets. The callback of an extension uses none.
@@ -235,6 +244,7 @@ async fn session(g: &Gateway, row: &AutomationRecord, run: &Run) -> Result<Sessi
         let runs = latest_runs(g, row).await?;
         if let Some(last) = runs.into_iter().find_map(|record| record.run.session_id)
             && let Some(facts) = services.store.session_get(last.to_string()).await?
+            && !facts.is_member()
         {
             return Ok(facts);
         }
@@ -263,6 +273,10 @@ async fn session(g: &Gateway, row: &AutomationRecord, run: &Run) -> Result<Sessi
         })
         .await?;
     let created = services.store.session_create(new).await?;
+    // A repeated key can answer with an older session.
+    if created.facts.is_member() {
+        return Err(no_target());
+    }
     if created.is_new && !matches!(target, Target::Temporary(_)) {
         services.events.created(&created.facts);
     }
