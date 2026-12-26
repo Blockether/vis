@@ -79,6 +79,7 @@ fn answer(reply: Reply) -> Value {
     match reply {
         Reply::Pending => json!({"state": "pending"}),
         Reply::Declined => json!({"state": "declined"}),
+        Reply::Expired => json!({"state": "expired"}),
         Reply::Joined => json!({"state": "joined"}),
         Reply::Updated => json!({"state": "updated"}),
         Reply::Ticket(ticket, choices) => json!({"ticket": ticket, "sessions": rows(choices)}),

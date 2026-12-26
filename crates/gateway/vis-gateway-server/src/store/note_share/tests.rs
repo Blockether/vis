@@ -501,6 +501,7 @@ fn invite_and_edit(main: bool) {
         });
         let (author, reader) = (clients.client(0), clients.client(1));
         assert!(pair.invitation(&reader, InviteAction::Invite).is_err());
+        expire_once(&mut pair, &author, &reader);
         let declined = decide_once(&mut pair, &author, &reader, None);
         let (chosen, second, other) = decide_once(&mut pair, &author, &reader, Some(&declined.0));
         edit_links(&mut pair, &author, &reader, [&chosen, &second]);
@@ -523,6 +524,41 @@ fn invite_and_edit(main: bool) {
         drop(pair);
         std::fs::remove_dir_all(home).unwrap();
     });
+}
+
+/// An invitation lasts 10 minutes. After that its shown choice is void, and
+/// the author learns that nobody answered.
+fn expire_once(
+    pair: &mut Pair,
+    author: &Client<'_, impl Approved>,
+    reader: &Client<'_, impl Approved>,
+) {
+    let age = |pair: &mut Pair, seconds| {
+        let link = pair.connection.as_mut().unwrap();
+        link.age_offer(std::time::Duration::from_secs(seconds));
+    };
+    pair.invitation(author, InviteAction::Invite).unwrap();
+    age(pair, 590);
+    assert!(matches!(
+        pair.invitation(author, InviteAction::Status),
+        Ok(Reply::Pending)
+    ));
+    let Ok(Reply::Ticket(ticket, choices)) = pair.invitation(reader, InviteAction::Check) else {
+        panic!("missing invitation");
+    };
+    age(pair, 10);
+    let ids = [choices[0].0.clone()];
+    assert!(
+        pair.invitation(reader, InviteAction::Decide(&ticket, Some(&ids)))
+            .is_err()
+    );
+    for _ in 0..2 {
+        assert!(matches!(
+            pair.invitation(author, InviteAction::Status),
+            Ok(Reply::Expired)
+        ));
+    }
+    assert!(pair.invitation(reader, InviteAction::Check).is_err());
 }
 
 /// Without `declined` the reader declines; the first value is that used ticket.

@@ -70,8 +70,9 @@ function Council({ call, session }: { call: Call; session: string }) {
 
   return <section aria-label="Council" className="grid gap-(--layout-gap) border-t border-edge pt-(--layout-md)">
     <h3 className="type-navigation-title">Council</h3>
-    {(state === 'none' || state === 'declined') && <>
+    {(state === 'none' || state === 'declined' || state === 'expired') && <>
       {state === 'declined' && <p>The owner declined the invitation.</p>}
+      {state === 'expired' && <p>The invitation expired before the owner answered.</p>}
       <p>The owner sees your name and this invitation, not this session.</p>
       <Button disabled={busy} onClick={invite}>Invite the owner</Button>
     </>}

@@ -50,6 +50,9 @@ impl Approval {
     }
 }
 
+/// How long the reader can answer an invitation.
+const INVITE_MS: i64 = 10 * 60 * 1000;
+
 struct Offer {
     projects: Projects,
     key: Invitation,
@@ -78,6 +81,8 @@ pub(in crate::store) struct Connection {
     reader: HumanId,
     selected: Vec<(String, u64)>,
     offer: Option<Offer>,
+    /// The last invitation ran out before the reader answered.
+    expired: bool,
 
     generations: [u64; 4],
 }
@@ -101,6 +106,7 @@ pub(crate) enum Reply {
     Updated,
     Pending,
     Declined,
+    Expired,
     Joined,
     Ticket(String, Vec<(String, String)>),
 }
@@ -155,6 +161,14 @@ impl Connection {
             self.edit = None;
         }
     }
+    /// Move the open invitation back in time.
+    #[cfg(test)]
+    pub fn age_offer(&mut self, by: Duration) {
+        let offer = self.offer.as_mut().unwrap();
+        offer.issued = offer.issued.checked_sub(by).unwrap();
+        offer.expires_at -= i64::try_from(by.as_millis()).unwrap();
+    }
+
     pub fn space(&self) -> &SharedSpaceId {
         &self.space
     }
@@ -206,6 +220,7 @@ impl Connection {
             author: (author, row.session.clone()),
             reader,
             offer: None,
+            expired: false,
             generations: [
                 admin,
                 session,
@@ -399,6 +414,7 @@ impl Participants<'_> {
                             author: (a.owner, from.to_string()),
                             reader: b.owner,
                             offer: None,
+                            expired: false,
                             selected: Vec::new(),
                         });
                     }
@@ -529,13 +545,15 @@ impl Participants<'_> {
                         };
                     }
                     if link.offer.as_ref().is_some_and(|o| {
-                        o.issued.elapsed() >= Duration::from_secs(60) || at >= o.expires_at
+                        o.issued.elapsed() >= Duration::from_millis(INVITE_MS.unsigned_abs())
+                            || at >= o.expires_at
                     }) {
                         link.offer = None;
+                        link.expired = true;
                     }
                     match action {
                         Action::Invite if link.offer.is_none() => {
-                            let expires_at = at.checked_add(60000).ok_or(Error::Closed)?;
+                            let expires_at = at.checked_add(INVITE_MS).ok_or(Error::Closed)?;
                             let ticket = nonce()?;
                             let key = spaces.invite(
                                 &admin,
@@ -554,10 +572,13 @@ impl Participants<'_> {
                                 issued: Instant::now(),
                                 expires_at,
                             });
+                            link.expired = false;
                             Ok(Reply::Pending)
                         }
                         Action::Status => Ok(if link.offer.is_some() {
                             Reply::Pending
+                        } else if link.expired {
+                            Reply::Expired
                         } else {
                             Reply::Declined
                         }),

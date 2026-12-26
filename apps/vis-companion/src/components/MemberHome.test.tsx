@@ -60,6 +60,16 @@ it('reads a shared project without any action on it', async () => {
   expect(screen.queryByRole('region', { name: 'Council' })).toBeNull();
 });
 
+it('says that an invitation expired and lets the member invite again', async () => {
+  const call = gateway({ ...linked, 'council/status': { state: 'expired' } });
+  await openPersonal(call);
+  await screen.findByText('The invitation expired before the owner answered.');
+  expect(screen.queryByText('The owner declined the invitation.')).toBeNull();
+  press('Invite the owner');
+  await screen.findByText('Waiting for the owner to answer.');
+  expect(call).toHaveBeenCalledWith('council/invite', { session: 's1' });
+});
+
 it('drops a withdrawn project and its transcript on refresh', async () => {
   let shared = true;
   const call = gateway({ projects: () => ({ projects: shared ? [{ id: 'growth', name: 'Growth' }] : [] }) });

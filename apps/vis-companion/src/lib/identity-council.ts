@@ -139,11 +139,11 @@ export function councilShare(call: Call, session: string) {
   };
 }
 
-export type LinkState = 'none' | 'pending' | 'declined' | 'joined';
+export type LinkState = 'none' | 'pending' | 'declined' | 'expired' | 'joined';
 
 function linkState(value: unknown): LinkState {
   const { state } = record(value);
-  if (state !== 'pending' && state !== 'declined' && state !== 'joined') throw new Error('Invalid Council state');
+  if (state !== 'pending' && state !== 'declined' && state !== 'expired' && state !== 'joined') throw new Error('Invalid Council state');
   return state;
 }
 
