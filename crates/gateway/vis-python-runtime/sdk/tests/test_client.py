@@ -582,18 +582,21 @@ def test_stream_budget_and_malformed_frames_fail_visibly():
 
 
 def test_timeout_is_not_a_second_post():
-    release = threading.Event()
+    arrived, release = threading.Event(), threading.Event()
 
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
+        arrived.set()
         release.wait(30)
         return 200, {}
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         try:
+            # A busy machine needs time to send the request before the timeout.
             with pytest.raises(VisTimeout):
-                _create(client, title="slow", timeout=0.02)
+                _create(client, title="slow", timeout=0.5)
+            assert arrived.wait(30)
             assert (
                 sum(row[0] == "POST" and row[1] == "/v1/sessions" for row in calls) == 1
             )
