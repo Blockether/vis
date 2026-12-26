@@ -40,9 +40,11 @@ change when the body of a function changes. The ledger has no role in lint.
 
 ## How to use the rules
 
-Keep the full scan in `npm run lint`. It fails on any reported finding,
-a partial scan or inconsistent counts. The React Doctor baseline and its
-update command are gone. Fast Refresh also runs without a baseline.
+React Doctor is gone since 2026-12-26. Its full scan took 11 s and 160
+packages. From 2026-12-20 on it reported 95 places: 47 were complexity
+counts, and React Compiler or the Fast Refresh check also saw 24. Seven
+of its rules find real bugs. Oxlint runs them now from
+`oxlint-plugin-react-doctor`. Fast Refresh runs without a baseline.
 
 ## Fast Refresh audit
 

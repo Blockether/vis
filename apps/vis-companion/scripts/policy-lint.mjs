@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { globSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import config from '../doctor.config.mjs';
 
 const cwd = path.resolve(import.meta.dirname, '..');
 const files = globSync([
@@ -22,17 +21,6 @@ for (const file of files) {
   });
 }
 
-for (const pattern of config.ignore?.files ?? []) {
-  const hidden = files.find(file => path.matchesGlob(file, pattern));
-  if (hidden) failures.push(`doctor.config.mjs: ${pattern} hides ${hidden}`);
-}
-const disabled = (setting) => {
-  const level = Array.isArray(setting) ? setting[0] : setting;
-  return level === 'off' || level === 0 || level === false;
-};
-if (config.ignore?.overrides?.length || Object.values(config.rules ?? {}).some(disabled)) {
-  failures.push('doctor.config.mjs: lint rules must apply across the project');
-}
 if (!files.length) throw new Error('No lint inputs found');
 if (failures.length) {
   console.error(failures.join('\n'));

@@ -3,7 +3,7 @@
 // command fails when one check fails.
 import { spawn } from 'node:child_process';
 
-const CHECKS = ['policy-lint', 'design-lint', 'react-compiler-lint', 'react-doctor-lint', 'surface-lint', 'refresh-lint', 'start-chunk-lint'];
+const CHECKS = ['policy-lint', 'design-lint', 'react-compiler-lint', 'surface-lint', 'refresh-lint', 'start-chunk-lint'];
 
 const results = await Promise.all(
   CHECKS.map(

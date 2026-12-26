@@ -16,8 +16,6 @@
     "no-control-regex": "off",
     // Memo keys can name a new visit or a new layout. React Compiler checks the hooks.
     "react/exhaustive-deps": "off",
-    // Layout effects measure first and set state after. React Compiler checks the hooks.
-    "react/set-state-in-effect": "off",
     // Vite makes the default export of `?worker&url`. TypeScript checks the others.
     "import/default": "off",
     // A listener can change the list that calls it, so the loop reads a copy.
@@ -32,6 +30,26 @@
     "vitest/require-to-throw-message": "off"
   },
   "overrides": [
+    {
+      // Real bugs that the rules of Oxlint miss: a leak, a late answer, state on the wrong row.
+      "files": ["src/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*"],
+      "jsPlugins": ["oxlint-plugin-react-doctor"],
+      "rules": {
+        "react-doctor/effect-needs-cleanup": "error",
+        "react-doctor/no-adjust-state-on-prop-change": "error",
+        "react-doctor/no-array-index-as-key": "error",
+        "react-doctor/no-create-object-url-without-revoke": "error",
+        "react-doctor/no-prop-callback-in-effect": "error",
+        "react-doctor/no-set-state-after-await-in-effect": "error",
+        "react-doctor/no-whole-object-default-losing-per-key-defaults": "error"
+      }
+    },
+    {
+      // The measured height decides whether the body stays mounted.
+      "files": ["src/components/ui/collapsible.tsx"],
+      "rules": { "react/set-state-in-effect": "off" }
+    },
     {
       // The table of a test holds elements, and no list shows them.
       "files": ["**/*.test.tsx"],
