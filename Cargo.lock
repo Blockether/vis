@@ -3737,6 +3737,7 @@ version = "1.10.0"
 dependencies = [
  "serde",
  "serde_json",
+ "similar",
  "vis-codec",
  "vis-config",
  "vis-contract",

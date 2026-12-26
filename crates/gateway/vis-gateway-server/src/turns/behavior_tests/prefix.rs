@@ -42,6 +42,8 @@ struct Vendor {
     kept: Lock<Vec<Vec<String>>>,
     edits: Lock<Vec<String>>,
     aim: Lock<Option<String>>,
+    /// The text of AGENTS.md.
+    guide: Lock<String>,
     now: AtomicU64,
     calls: AtomicU64,
     /// How far the wall clock of the driver is behind the real one.
@@ -368,6 +370,9 @@ impl Inference for Words {
 const FULL_IN_NEXT_TURN: u64 = 3_000;
 const SUMMARY: &str = "summary";
 const RULES: &str = "rules";
+const CHANGES: &str = "<instruction-changes>";
+/// The voice rules are the longest change of the rules in these sessions.
+const LONG_TALK: u64 = 1_000;
 const AIM: &str = "Keep the wire stable";
 
 /// A tool that waits until the test sent a message.
@@ -553,6 +558,12 @@ impl Factories for Real {
                     input: prompt::PromptInput {
                         agent_name: "Vis".into(),
                         standing_context: Some("The project is in /work.".into()),
+                        guidance: vec![prompt::Guidance {
+                            scope: prompt::GuidanceScope::Project,
+                            name: "AGENTS.md".into(),
+                            path: "/work/AGENTS.md".into(),
+                            body: format!("Use short words.{}", *self.vendor.guide.lock()),
+                        }],
                         ..Default::default()
                     },
                     live: Arc::default(),
@@ -610,8 +621,10 @@ enum Act {
     Drop,
     /// Fold all of the oldest turn that no fold hides.
     FoldTurn,
+    /// The user edits AGENTS.md before the turn.
+    Rules,
 }
-const ACTS: [Act; 28] = [
+const ACTS: [Act; 29] = [
     Act::Text,
     Act::Steps,
     Act::Picture,
@@ -640,6 +653,7 @@ const ACTS: [Act; 28] = [
     Act::Aim,
     Act::Drop,
     Act::FoldTurn,
+    Act::Rules,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -964,7 +978,11 @@ impl World {
         let picture = ("a.png", "image/png", PNG);
         let recording = ("a.wav", "audio/wav", "AQ==");
         match act {
-            Act::Text => {
+            Act::Text | Act::Rules => {
+                if act == Act::Rules {
+                    *self.vendor.guide.lock() = format!("\nThis is rule {turn}.");
+                    self.vendor.edits.lock().push(RULES.into());
+                }
                 steps.clear();
                 self.plan([text]);
                 self.turn(request, "completed").await;
@@ -1141,6 +1159,30 @@ fn talk(seen: &Seen) -> &[String] {
     &seen.units[start.unwrap_or(seen.units.len())..]
 }
 
+/// The start of `sent` can have old rules. Then its last list of changes names each new line.
+fn knows_rules(sent: &Seen, saved: &Seen) -> bool {
+    let rules = |s: &Seen| {
+        // The first unit has the cache key of the session.
+        let units = &s.units[1..s.units.len() - talk(s).len()];
+        let texts = units.iter().map(|unit| unit.replace("\\\\", "\\"));
+        let lines = texts.flat_map(|t| t.split("\\n").map(str::to_owned).collect::<Vec<_>>());
+        lines
+            .filter(|line| !line.trim().is_empty())
+            .collect::<Vec<_>>()
+    };
+    let (old, new) = (rules(sent), rules(saved));
+    let is_news = |unit: &&String| unit.contains(CHANGES) || unit.contains("apply again as they");
+    let last = talk(sent).iter().rfind(is_news);
+    if old == new {
+        return last.is_none_or(|unit| !unit.contains(CHANGES));
+    }
+    last.is_some_and(|unit| {
+        let told: HashSet<_> = unit.split("\\n").collect();
+        let is_known = |line: &&String| old.contains(line) || told.contains(&*format!("+{line}"));
+        new.iter().all(|line| is_known(&line))
+    })
+}
+
 /// Compare each request with the one before it. Only a fold, a summary and new rules may
 /// change what was sent, a fold only from its own step on. All before that comes from the
 /// cache.
@@ -1217,6 +1259,16 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
             {
                 return Err(report("the rules changed more than the rules"));
             }
+            // Only a short talk starts again with the new rules. A voice turn saves its answer
+            // as plain words, so the status before that answer can go.
+            if old.units.len() > shared + 1
+                && !is_whole
+                && !is_displaced
+                && edits.iter().all(|edit| edit == RULES)
+                && tokens(talk(old)) > LONG_TALK
+            {
+                return Err(report("new rules moved a long talk"));
+            }
             let folded = |scope: &String| {
                 old.units[shared..]
                     .iter()
@@ -1231,20 +1283,19 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
                 return Err(report("a fold changed more than its step"));
             }
             // OpenAI finds each equal start. Anthropic finds only the ends of earlier requests.
-            // New rules start again, and so does another model: the history has no thinking.
-            let rules = |s: &Seen| s.edits.iter().filter(|edit| *edit == RULES).count();
+            // Another model starts again: the history has no thinking.
             let is_other = |s: &Seen| !s.is_summary && s.units[0] != new.units[0];
             let start = seen[..at].iter().rposition(is_other).map_or(0, |i| i + 1);
-            let ends = seen[start..at].iter().filter(|s| {
-                !s.is_refused && rules(s) == rules(new) && new.units.starts_with(&s.units)
-            });
+            let ends = seen[start..at]
+                .iter()
+                .filter(|s| !s.is_refused && new.units.starts_with(&s.units));
             let longest = ends.map(|s| s.units.len()).max().unwrap_or(0);
             let expected = if new.marks.is_empty() {
                 shared
             } else {
                 longest
             };
-            if new.read < expected && !edits.iter().any(|edit| edit == RULES) {
+            if new.read < expected {
                 return Err(report("the cache was not read"));
             }
         }
@@ -1295,6 +1346,8 @@ fn meaning(said: &mut Said, units: &[String]) -> Vec<Arc<str>> {
             "<goal_continuation>",
             r#""text":"Goal "#,
             r#""text":"Goal: "#,
+            CHANGES,
+            "apply again as they",
         ];
         let is_hint = is_hint.iter().any(|mark| unit.contains(mark));
         let line: Option<Arc<str>> = (!is_hint).then(|| without_ids(unit).into());
@@ -1333,11 +1386,15 @@ fn compare(place: Place, acts: &[Act]) -> Result<(), String> {
         // The saved history is a bit smaller, without thinking. A summary can then keep one step
         // more or less, and the two sessions differ from there on.
         for (at, (sent, saved)) in seen.iter().zip(&plain).enumerate() {
-            // The first unit has the cache key of the session.
-            let (a, b) = (&sent.units[1..], &saved.units[1..]);
-            let (a, b) = (meaning(&mut said, a), meaning(&mut said, b));
+            let (a, b) = (
+                meaning(&mut said, talk(sent)),
+                meaning(&mut said, talk(saved)),
+            );
             if sent.is_summary != saved.is_summary || sent.is_summary && a != b {
                 break;
+            }
+            if answer.is_ok() && !knows_rules(sent, saved) {
+                answer = Err(format!("request {at} does not know the rules"));
             }
             if answer.is_ok() && a != b {
                 let at_unit = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
@@ -1508,6 +1565,29 @@ fn a_session_with_too_many_pictures_keeps_the_cache() {
     ]
     .concat();
     run_all(places().into_iter().map(|p| (p, acts.clone())).collect());
+}
+
+/// An edit of AGENTS.md and a voice turn come after the old messages.
+#[test]
+fn new_rules_keep_a_long_talk_in_the_cache() {
+    run(async {
+        for place in places() {
+            let acts = [Act::Steps, Act::Steps, Act::Rules, Act::Voice, Act::Restart];
+            let seen = play(
+                place,
+                &[&acts[..], &[Act::Rules, Act::Text]].concat(),
+                false,
+            )
+            .await;
+            let last = seen.last().unwrap();
+            assert!(last.units.starts_with(&seen[0].units), "{place:?}");
+            assert!(tokens(&last.units[..last.read]) * 10 > tokens(&last.units) * 8);
+            let count = |text| talk(last).iter().filter(|u| u.contains(text)).count();
+            // A subagent does not read AGENTS.md. It gets only the voice rules.
+            let changes = if place.kind == Kind::Subagent { 1 } else { 3 };
+            assert_eq!(count(CHANGES), changes, "{place:?}");
+        }
+    });
 }
 
 #[test]

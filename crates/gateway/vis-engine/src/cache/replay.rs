@@ -130,6 +130,7 @@ fn is_hint(message: &Message) -> bool {
                 MessageKind::PressureHint
                     | MessageKind::CouncilMessage
                     | MessageKind::RuntimeNotice
+                    | MessageKind::RulesUpdate
             )
         )
 }

@@ -7,7 +7,7 @@ use vis_engine::{
     queue::{self, SessionQueue},
     transcript::text_message,
 };
-use vis_llm_providers::canonical::{CacheTtl, MessageKind, Role, Route, Usage};
+use vis_llm_providers::canonical::{CacheTtl, Content, Message, MessageKind, Role, Route, Usage};
 use vis_testkit::assert_schema;
 
 #[test]
@@ -126,6 +126,109 @@ fn a_saved_request_resumes_only_for_the_same_rules_and_account() {
         ..target
     };
     assert_eq!(checkpoint.resume(moved, &request), Err(Miss::Context));
+}
+
+#[test]
+fn changed_rules_follow_the_old_messages() {
+    let route = Route {
+        provider: "p".into(),
+        model: "m".into(),
+    };
+    let context = Namespace {
+        id: "namespace".into(),
+        fixed_prefix_weight: 50,
+    };
+    let target = Target {
+        route: &route,
+        context: &context,
+        now_ms: 21,
+    };
+    let rules = |second: &str| {
+        let guide = format!("Use short words.\n{second}\nRun the tests.");
+        [
+            text_message(Role::System, "You are Vis."),
+            text_message(Role::System, guide),
+        ]
+    };
+    let user = |text: &str| text_message(Role::User, text).with_kind(MessageKind::UserRequest);
+    let talk = |turns: usize| -> Vec<Message> {
+        let turn = |at| {
+            let answer = format!("Answer {at}. {}", "word ".repeat(400));
+            [
+                user(&format!("Question {at}")),
+                text_message(Role::Assistant, answer),
+            ]
+        };
+        (0..turns).flat_map(turn).collect()
+    };
+    let join = |rules: [Message; 2], talk: Vec<Message>| [rules.to_vec(), talk].concat();
+    let sent = |messages: Vec<Message>| Checkpoint {
+        route: route.clone(),
+        context: context.clone(),
+        at_ms: 20,
+        messages,
+    };
+    let words = |messages: &[Message]| -> Vec<String> {
+        let updates = messages
+            .iter()
+            .filter(|m| m.parts.kind() == Some(MessageKind::RulesUpdate));
+        updates
+            .map(|m| match &m.parts[0].content {
+                Content::Text { text } => text.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    };
+
+    // The old messages stay as they were. The change comes after them.
+    let old = join(rules("Ask first."), talk(2));
+    let next = join(rules("Never ask."), talk(3));
+    let first = sent(old.clone()).resume(target, &next).unwrap();
+    assert_eq!(first.kept, old.len());
+    assert_eq!(first.messages[..old.len()], old);
+    assert_eq!(first.messages[old.len() + 1..], next[old.len()..]);
+    let [told] = words(&first.messages).try_into().unwrap();
+    assert!(
+        told.contains("\n-Ask first.\n+Never ask.\n") && !told.contains("You are Vis"),
+        "{told}"
+    );
+
+    // The next turn has the same rules, so it says nothing new.
+    let last = sent(first.messages.clone());
+    let next = join(rules("Never ask."), talk(4));
+    let second = last.resume(target, &next).unwrap();
+    assert_eq!(second.kept, first.messages.len());
+    assert_eq!(second.messages[..second.kept], first.messages);
+    assert_eq!(words(&second.messages).len(), 1);
+    assert_eq!(last.loss(&route, 21, &next), Loss::Provider);
+
+    // Each change names the difference to the rules at the start.
+    let third = last
+        .resume(target, &join(rules("Ask twice."), talk(4)))
+        .unwrap();
+    assert_eq!(third.kept, first.messages.len());
+    let [_, told] = words(&third.messages).try_into().unwrap();
+    assert!(told.contains("\n-Ask first.\n+Ask twice.\n"), "{told}");
+    let back = last
+        .resume(target, &join(rules("Ask first."), talk(4)))
+        .unwrap();
+    assert_eq!(back.kept, first.messages.len());
+    let [_, told] = words(&back.messages).try_into().unwrap();
+    assert!(!told.contains("ask."), "{told}");
+
+    // A fold takes the news away, so it comes again after the messages that stay.
+    let mut folded = join(rules("Never ask."), talk(4));
+    folded[4] = text_message(Role::User, "gist").with_kind(MessageKind::FoldSummary);
+    let again = last.resume(target, &folded).unwrap();
+    assert_eq!(again.kept, 4);
+    assert_eq!(words(&again.messages[4..5]).len(), 1);
+    assert_eq!(again.messages[5..], folded[4..]);
+
+    // A short talk starts again with the new rules: the change is longer than the talk.
+    let short = sent(join(rules("Ask first."), vec![user("Hello")]));
+    let next = join(rules("Never ask."), vec![user("Hello"), user("Now?")]);
+    assert_eq!(short.resume(target, &next), Err(Miss::Rules));
+    assert_eq!(short.loss(&route, 21, &next), Loss::Rules);
 }
 
 #[test]

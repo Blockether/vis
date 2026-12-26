@@ -10,6 +10,7 @@ publish.workspace = true
 vis-injection-guard = { path = "../vis-injection-guard" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
+similar = "=2.7.0"
 vis-codec = { path = "../../wire/vis-codec" }
 vis-config = { path = "../vis-config" }
 vis-contract = { path = "../../wire/vis-contract" }

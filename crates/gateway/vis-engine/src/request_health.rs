@@ -491,6 +491,7 @@ fn message_label(message: &Message) -> &'static str {
             MessageKind::DelegatedContext => "Delegated context",
             MessageKind::CouncilMessage => "Council messages",
             MessageKind::RuntimeNotice => "Runtime notices",
+            MessageKind::RulesUpdate => "Changed instructions",
         };
     }
     // Older rows have only wire roles and structured parts, not trusted text markers.

@@ -119,6 +119,8 @@ pub enum MessageKind {
     DelegatedContext,
     CouncilMessage,
     RuntimeNotice,
+    /// The rules at the start of the conversation changed. They stay as they were sent.
+    RulesUpdate,
 }
 
 /// Trusted checkpoint data. Never serialized as part of a provider message.

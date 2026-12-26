@@ -2,6 +2,7 @@
 
 use crate::queue::blank;
 pub mod replay;
+mod rules;
 mod stored;
 
 use serde::{Deserialize, Serialize};
@@ -107,7 +108,7 @@ impl Checkpoint {
     /// Send the old messages again as they were, up to the first one that `messages` does
     /// not say too. The rest comes from `messages`. So a fold, a masked secret, a retry or
     /// a removed picture changes the request from its own place on, and nothing that the
-    /// history lost can come back.
+    /// history lost can come back. Changed rules follow the old messages as news.
     pub fn resume(&self, target: Target<'_>, messages: &[Message]) -> Result<Resumed, Miss> {
         if self.route != *target.route {
             return Err(Miss::Route);
@@ -120,13 +121,19 @@ impl Checkpoint {
         }
         let (rules, history) = split_rules(messages);
         let (sent_rules, sent) = split_rules(&self.messages);
-        if rules.is_empty() || !same_messages(sent_rules, rules) {
+        if rules.is_empty() || sent_rules.is_empty() {
             return Err(Miss::Rules);
         }
-        let (mut kept, used) = replay::keep(sent, history);
-        let mut messages = rules.to_vec();
-        messages.append(&mut kept);
+        let (mut old, used) = replay::keep(sent, history);
+        let news = rules::news(sent_rules, rules, &old).map_err(|_| Miss::Rules)?;
+        let mut messages = if same_messages(sent_rules, rules) {
+            rules.to_vec()
+        } else {
+            rules::marked(sent_rules, rules)
+        };
+        messages.append(&mut old);
         let kept = messages.len();
+        messages.extend(news);
         messages.extend(history.iter().skip(used).cloned());
         Ok(Resumed { messages, kept })
     }
@@ -145,10 +152,13 @@ impl Checkpoint {
             Loss::Route
         } else if !fresh(self.at_ms, now_ms, ttl_ms(&route.provider)) {
             Loss::Expired
-        } else if !same_messages(sent_rules, rules) {
-            Loss::Rules
         } else {
             let (kept, used) = replay::keep(sent, history);
+            if sent_rules.is_empty() != rules.is_empty()
+                || rules::news(sent_rules, rules, &kept).is_err()
+            {
+                return Loss::Rules;
+            }
             if kept.len() == sent.len() {
                 return Loss::Provider;
             }
