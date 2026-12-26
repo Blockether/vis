@@ -32,6 +32,11 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
 }
 
 pub(crate) fn vc_files(root: &Path) -> Option<Vec<String>> {
+    // Git runs outside the jail and follows a `.git` file to any repository.
+    #[cfg(feature = "identity-bootstrap")]
+    if crate::host::runtime::member::owns(root) {
+        return None;
+    }
     let output = git(
         root,
         &[
@@ -114,5 +119,27 @@ mod tests {
             "vc-files_service",
             &json!({"payload":null,"result":files}),
         );
+    }
+
+    /// A `.git` file of a member can name a repository outside the project.
+    #[cfg(feature = "identity-bootstrap")]
+    #[test]
+    fn git_never_reads_the_project_of_a_member() {
+        let (_, home) = crate::host::runtime::scratch::create("vis-member-git-").unwrap();
+        let area = home.join("personal");
+        let files = area.join("bob/files");
+        std::fs::create_dir_all(&files).unwrap();
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&files)
+            .status();
+        assert!(made.unwrap().success());
+        std::fs::write(files.join("note.md"), "x").unwrap();
+        let before = vc_files(&files);
+        crate::host::runtime::member::reserve(&area).unwrap();
+        let after = vc_files(&files);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(before.map(|files| files.len()), Some(1));
+        assert_eq!(after, None);
     }
 }

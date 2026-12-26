@@ -93,7 +93,23 @@ fn launch_session(
     probe_home: bool,
 ) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
     let jailed = !probe_home || cfg!(target_os = "macos");
-    let home = path("VIS_HOME");
+    launch_at(
+        calls,
+        generation,
+        probe_home,
+        jailed,
+        (path("VIS_HOME"), None),
+    )
+}
+
+fn launch_at(
+    calls: Arc<Calls>,
+    generation: u64,
+    probe_home: bool,
+    jailed: bool,
+    (home, root): (PathBuf, Option<PathBuf>),
+) -> (Session, Codec, Arc<super::super::super::WorkerAuthority>) {
+    let has_root = root.is_some();
     let host = Sandbox::read(&json!({"jail":{"enabled":jailed}})).unwrap();
     let sandboxes = vis_config::Sandboxes {
         session: host.clone(),
@@ -101,7 +117,7 @@ fn launch_session(
     };
     let (jail, mut scope, authority, scratch) = prepare(
         &home,
-        None,
+        root,
         "peer-conformance".into(),
         &path("VIS_GATEWAY_RESOURCES"),
         &sandboxes,
@@ -142,8 +158,10 @@ fn launch_session(
     )
     .unwrap();
     let mut context = vis_testkit::load_fixture("session-context");
-    if probe_home {
+    if probe_home || has_root {
         context["filesystem"]["project"]["path"] = json!(scope.root);
+    }
+    if probe_home {
         context["filesystem"]["lib"]["path"] = json!(scope.home);
     }
     peer.configure(
@@ -431,4 +449,111 @@ fn two_real_sessions_do_not_share_temp_files() {
     assert!(!first_dir.exists() && second_dir.exists());
     drop(second);
     assert!(!second_dir.exists());
+}
+
+/// The Python session of a member, with a configuration that turns the jail off.
+/// The same probe in an ordinary project shows that it can see an open file.
+#[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
+#[test]
+#[ignore = "needs a staged interpreter package and pinned jail"]
+fn a_member_session_reaches_only_the_project() {
+    use super::super::super::member;
+    let area = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("vis-member-python-{}", std::process::id()));
+    for dir in ["people/bob/files", "people/eve/files", "alice"] {
+        std::fs::create_dir_all(area.join(dir)).unwrap();
+    }
+    // A state directory of its own: the probe files must not meet a real gateway.
+    let state = area.join("state");
+    std::fs::create_dir_all(state.join("council")).unwrap();
+    let files = [
+        area.join("people/bob/files/own.md"),
+        area.join("people/eve/files/eve.md"),
+        area.join("alice/plan.md"),
+        state.join("council/messages.db"),
+        state.join("gateway.token"),
+    ];
+    for file in &files {
+        std::fs::write(file, "private").unwrap();
+    }
+    let link = area.join("people/bob/files/link");
+    std::os::unix::fs::symlink(area.join("alice"), &link).unwrap();
+    member::reserve(&area.join("people")).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let run = |generation, root: &str| {
+        let root = area.join(root);
+        let source = format!(
+            r#"
+import os, socket
+def attempt(name, work):
+    try:
+        work()
+        print(name + '=yes')
+    except BaseException as error:
+        print(name + '=no', type(error).__name__)
+def read(path):
+    def work():
+        fd = os.open(path, os.O_RDONLY)
+        os.read(fd, 1)
+        os.close(fd)
+    return work
+def write(path):
+    return lambda: os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+def child(path):
+    def work():
+        pid = os.posix_spawn('/bin/cat', ['cat', path], {{}})
+        if os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]):
+            raise OSError('child failed')
+    return work
+attempt('own_read', read({own:?}))
+attempt('own_write', write({new:?}))
+attempt('alice_read', read({alice:?}))
+attempt('alice_write', write({alice:?} + '.new'))
+attempt('alice_child', child({alice:?}))
+attempt('eve_read', read({eve:?}))
+attempt('people_list', lambda: os.listdir({people:?}))
+attempt('link_read', read({link:?} + '/plan.md'))
+attempt('council_read', read({council:?}))
+attempt('token_read', read({token:?}))
+attempt('state_list', lambda: os.listdir({state:?}))
+attempt('home_list', lambda: os.listdir({home:?}))
+attempt('tmp_write', write('/tmp/vis-member-python-{port}'))
+attempt('loopback', lambda: socket.create_connection(('127.0.0.1', {port}), 2).close())
+"#,
+            own = files[0],
+            new = root.join("new.md"),
+            eve = files[1],
+            alice = files[2],
+            council = files[3],
+            token = files[4],
+            people = area.join("people"),
+            home = std::env::home_dir().unwrap(),
+        );
+        let (peer, _, _guard) = launch_at(
+            Arc::new(Calls::default()),
+            generation,
+            false,
+            false,
+            (state.clone(), Some(root)),
+        );
+        let report = peer.eval(&source, None, Duration::from_secs(20)).unwrap();
+        let output: String = report.output.iter().map(|e| e.text.as_str()).collect();
+        peer.shutdown(Instant::now() + Duration::from_secs(8))
+            .unwrap();
+        println!("{output}\n{:?}", report.result);
+        output
+    };
+    let ordinary = run(106, "alice");
+    let member = run(107, "people/bob/files");
+    let _ = std::fs::remove_file(format!("/tmp/vis-member-python-{port}"));
+    std::fs::remove_dir_all(&area).unwrap();
+    assert!(ordinary.contains("alice_read=yes"), "{ordinary}");
+    assert!(ordinary.contains("link_read=yes"), "{ordinary}");
+    let rows: Vec<_> = member.lines().filter(|row| row.contains('=')).collect();
+    assert_eq!(rows.len(), 14, "{member}");
+    assert_eq!(rows[..2], ["own_read=yes", "own_write=yes"]);
+    assert!(rows[2..].iter().all(|row| row.contains("=no ")), "{member}");
 }

@@ -151,7 +151,7 @@ impl<I: Installation> Site<I> {
                 people,
                 ledger,
                 evidence,
-                personal: site.directory(&owner).join(PERSONAL),
+                personal: site.personal_area(&owner)?,
             });
         }
         Ok(site)
@@ -232,6 +232,13 @@ impl<I: Installation> Site<I> {
     }
 
     // Named by the owner, so state prepared for a failed claim is never read.
+    /// The projects of members. No agent starts there under the settings of the owner.
+    fn personal_area(&self, owner: &[u8; 32]) -> Result<PathBuf, Invalid> {
+        let area = self.directory(owner).join(PERSONAL);
+        crate::host::runtime::member::reserve(&area).map_err(|_| Invalid)?;
+        Ok(area)
+    }
+
     fn directory(&self, owner: &[u8; 32]) -> PathBuf {
         self.root.join(format!("owner-{}", sha256_hex(owner)))
     }
@@ -321,6 +328,7 @@ impl<I: Installation> Site<I> {
             client: &pending.client,
         };
         roster.enroll_owner(pending.enrollment, &p, &mut db, [human, client])?;
+        let personal = self.personal_area(id.as_bytes())?;
         self.installation
             .claim(&pending.secret, &pending.human, &Original, owner)?;
         people.insert(pending.human, pending.client);
@@ -329,7 +337,7 @@ impl<I: Installation> Site<I> {
             people,
             ledger,
             evidence,
-            personal: self.directory(id.as_bytes()).join(PERSONAL),
+            personal,
         });
         Ok(())
     }

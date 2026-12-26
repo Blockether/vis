@@ -117,6 +117,15 @@ fn spawn(
     spec: &McpStdio,
 ) -> io::Result<(Option<Held>, ProcessPipe)> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
+    // The settings of the owner cannot start a program outside the jail for a member.
+    #[cfg(feature = "identity-bootstrap")]
+    if policy.is_none()
+        && root
+            .as_deref()
+            .is_some_and(crate::host::runtime::member::owns)
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let resources = super::super::runtime::gateway_resources()?;
     let name = Path::new(&spec.command);
     let executable = if name.is_absolute() {
@@ -232,6 +241,25 @@ mod tests {
         time::{Duration, Instant},
     };
     use vis_gateway_core::ports::Random;
+
+    #[cfg(feature = "identity-bootstrap")]
+    #[test]
+    fn a_member_server_never_starts_on_the_host() {
+        let parent = Scratch(env::temp_dir().join(crate::server::NativeRandom.uuid().unwrap()));
+        let (state, root) = (parent.0.join("state"), parent.0.join("people/bob/files"));
+        for dir in [&state, &root] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        crate::host::runtime::member::reserve(&parent.0.join("people")).unwrap();
+        let spec = McpStdio {
+            command: "/bin/sh".into(),
+            args: Some(vec!["-c".into(), "echo open".into()]),
+            ..McpStdio::default()
+        };
+        let refused = spawn(&state, Some(root), None, &spec).err().unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert!(spawn(&state, Some(state.clone()), None, &spec).is_ok());
+    }
 
     /// Production code, not a model. A jailed MCP server shares no `/tmp` file with
     /// another server or the host. Without a session jail it does not start. Keep it:

@@ -11,6 +11,8 @@ mod egress;
 mod extension_scope;
 pub(in crate::host) mod interpreter;
 pub(crate) mod managed;
+#[cfg(feature = "identity-bootstrap")]
+pub(crate) mod member;
 mod prompt_cache;
 mod prompt_inspector;
 #[cfg(test)]
@@ -2307,7 +2309,7 @@ impl LazyWorker {
         let sandboxes = sandboxes.clone();
         let admitted = crate::host::spawn_blocking(move || {
             let (state, home) = host_roots(&state)?;
-            let root = root.map_or(Ok(saved_root), canonicalize)?;
+            let root = root.map_or(Ok(saved_root), session_root)?;
             let policy = filesystem_policy(&state, &home, &root, &sandboxes)?;
             let inode = retained::inode(&root)?;
             Ok::<_, io::Error>((home, root, policy, inode))
@@ -2603,14 +2605,19 @@ pub(super) fn prepare(
 ) -> io::Result<Prepared> {
     let (state, home) = host_roots(state)?;
     let settings_root = root_dir.as_deref().unwrap_or(&state);
-    let (namespace, scratch) =
-        if policy_settings::policy(&sandboxes.session, settings_root, &home, &state)?.enabled {
-            jailed_scratch()?
-        } else {
-            turn_scratch()?
-        };
+    #[cfg(feature = "identity-bootstrap")]
+    let is_member = member::owns(settings_root);
+    #[cfg(not(feature = "identity-bootstrap"))]
+    let is_member = false;
+    let (namespace, scratch) = if is_member
+        || policy_settings::policy(&sandboxes.session, settings_root, &home, &state)?.enabled
+    {
+        jailed_scratch()?
+    } else {
+        turn_scratch()?
+    };
     let cleanup = ScratchDir(scratch.clone());
-    let root_dir = root_dir.map_or_else(|| Ok(scratch.clone()), canonicalize)?;
+    let root_dir = root_dir.map_or_else(|| Ok(scratch.clone()), session_root)?;
     let policy = filesystem_policy(&state, &home, &root_dir, sandboxes)?;
     let scope = Scope {
         session: sid,
@@ -2632,6 +2639,14 @@ pub(super) fn prepare(
         },
         scratch,
     ))
+}
+
+/// The real path of a session root.
+fn session_root(root: PathBuf) -> io::Result<PathBuf> {
+    let real = canonicalize(&root)?;
+    #[cfg(feature = "identity-bootstrap")]
+    member::keep_real(&root, &real)?;
+    Ok(real)
 }
 
 fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
@@ -2833,6 +2848,10 @@ pub(super) fn filesystem_policy(
     root_dir: &Path,
     sandboxes: &Sandboxes,
 ) -> io::Result<Policy> {
+    #[cfg(feature = "identity-bootstrap")]
+    if member::owns(root_dir) {
+        return member::member_policy(state, home, root_dir);
+    }
     if !root_dir.is_dir()
         || root_dir.starts_with(state)
         || state.starts_with(root_dir)

@@ -79,6 +79,9 @@ pub struct Policy {
     pub write_rules: Option<Vec<Rule>>,
     pub network: Network,
     pub keychain: bool,
+    /// Keep each writable root directory in place: a process inside cannot
+    /// delete, rename or replace it. Only macOS enforces this.
+    pub pin_roots: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,6 +149,7 @@ impl Policy {
                     .iter()
                     .all(|p| read(p) || (canonical_path(p) && covered(&self.process_read, p)))
                 && (!desired.keychain || self.keychain)
+                && (!self.pin_roots || desired.pin_roots)
                 && self.network.bounds(&desired.network));
         if keeps_denies && bounded {
             Ok(())
@@ -273,6 +277,7 @@ impl Policy {
             unix_socket_dirs: Vec::new(),
             inbound: self.network.inbound.clone(),
             keychain: self.keychain,
+            pin_roots: self.pin_roots,
             exec_root: None,
             exec_files: Vec::new(),
             landlock_shell: false,
@@ -306,6 +311,9 @@ pub struct Profile {
     pub egress: Egress,
     pub inbound: Vec<u16>,
     pub keychain: bool,
+    /// Keep each writable root directory in place: a process inside cannot
+    /// delete, rename or replace it. Only macOS enforces this.
+    pub pin_roots: bool,
     /// Use the interactive work profile in the namespace-free Linux jail.
     pub landlock_shell: bool,
     /// Filter the supplied environment without adding launch defaults.

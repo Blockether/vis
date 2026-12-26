@@ -6,6 +6,11 @@ use vis_contract::foreign;
 
 /// Git is optional. Only decorate rows already authorized by the file picker.
 pub(crate) fn file_badges(root: &Path, rows: &mut Value) {
+    // Git runs outside the jail and follows a `.git` file to any repository.
+    #[cfg(feature = "identity-bootstrap")]
+    if crate::host::runtime::member::owns(root) {
+        return;
+    }
     let Some(rows) = rows.as_array_mut().filter(|rows| !rows.is_empty()) else {
         return;
     };

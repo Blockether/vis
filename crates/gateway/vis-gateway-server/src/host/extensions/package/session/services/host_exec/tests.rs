@@ -647,3 +647,17 @@ fn linux_jailed_background_before_handoff() {
         assert_eq!(n, count(), "still running: {case}");
     }
 }
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn no_program_runs_on_the_host_for_a_member() {
+    let (_scratch, approved, _) = reviewed();
+    let home = approved.session_root.clone().unwrap();
+    let area = home.join("personal");
+    let files = area.join("bob/files");
+    std::fs::create_dir_all(&files).unwrap();
+    crate::host::runtime::member::reserve(&area).unwrap();
+    let (_, allowed) = review(json!({"cat":{"reason":"Read the fixture.","jail":false}}));
+    let state = Some(home.clone());
+    assert!(Approved::new(allowed, home, Some(files), state, None).is_none());
+}

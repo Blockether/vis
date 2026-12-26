@@ -104,6 +104,14 @@ impl Approved {
         state: Option<PathBuf>,
         vis_home: Option<PathBuf>,
     ) -> Option<Self> {
+        // These programs run outside the jail. A member never gets one.
+        #[cfg(feature = "identity-bootstrap")]
+        if session_root
+            .as_deref()
+            .is_some_and(crate::host::runtime::member::owns)
+        {
+            return None;
+        }
         #[cfg(unix)]
         return state.filter(|_| !programs.is_empty()).and_then(|state| {
             let live = std::sync::Arc::<Live>::default();

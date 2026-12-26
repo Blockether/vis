@@ -212,6 +212,15 @@ fn spawn(
     spec: &McpStdio,
 ) -> io::Result<Started> {
     let bad = || io::Error::other("Invalid MCP launch configuration.");
+    // The settings of the owner cannot start a program outside the jail for a member.
+    #[cfg(feature = "identity-bootstrap")]
+    if policy.is_none()
+        && root
+            .as_deref()
+            .is_some_and(crate::host::runtime::member::owns)
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let resources = env::var_os("VIS_GATEWAY_RESOURCES")
         .map(PathBuf::from)
         .or_else(|| {

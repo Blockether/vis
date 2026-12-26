@@ -189,6 +189,19 @@ pub(crate) fn compile(
     )?;
     filters(&mut sb, "subpath", &rw)?;
     sb.push(')');
+    // The next start resolves a grant again. A process that could replace the
+    // granted directory with a link would choose what that start opens.
+    for root in &rw {
+        let nested = Path::new(root)
+            .ancestors()
+            .skip(1)
+            .any(|parent| parent.to_str().is_some_and(|parent| rw.contains(parent)));
+        if profile.pin_roots && !nested && Path::new(root).is_dir() {
+            sb.push_str("(deny file-write-unlink");
+            filters(&mut sb, "literal", [root])?;
+            sb.push(')');
+        }
+    }
     deny(
         &mut sb,
         "file-write*",

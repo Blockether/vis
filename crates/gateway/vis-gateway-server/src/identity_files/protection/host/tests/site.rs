@@ -1647,6 +1647,14 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     {
         let mut site = Site::open(installed(&host), &host.root).unwrap();
         claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+        // The claim reserves the projects of members, and nothing else.
+        let owner = fs::read_dir(&host.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap();
+        let owns = crate::host::runtime::member::owns;
+        assert!(owns(&owner.join("personal").join("bob")) && !owns(&owner));
     }
     for name in ["council", "main"] {
         fs::DirBuilder::new()
