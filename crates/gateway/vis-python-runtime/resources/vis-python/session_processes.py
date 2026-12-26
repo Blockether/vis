@@ -898,7 +898,8 @@ class ShellTask:
 
     `stdout` and `stderr` are the whole text so far, also while the command runs.
     A text over 16 MB keeps its start and its end, and says how much it leaves out.
-    Filter or slice them in Python: `r.stdout[8000:16000]`.
+    `print(r)` shows the whole output, the errors if there are any, and how a command
+    failed. Filter or slice the streams in Python: `r.stdout[8000:16000]`.
     """
 
     def __init__(self, task, process=None, check=False):
@@ -990,10 +991,14 @@ class ShellTask:
         }
 
     def __repr__(self):
-        # A task prints as its state and its output, not as its whole log.
-        return session_display.shell(
-            {**self.facts(), "stdout": self.stdout, "stderr": self.stderr}
-        )
+        # In a list or a dict, a task is its state and the start of its output.
+        return session_display.shell(self._shown())
+
+    def __str__(self):
+        return session_display.shell_print(self._shown())
+
+    def _shown(self):
+        return {**self.facts(), "stdout": self.stdout, "stderr": self.stderr}
 
 
 class Waited(tuple):

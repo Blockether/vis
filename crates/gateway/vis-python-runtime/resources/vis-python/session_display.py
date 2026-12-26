@@ -922,6 +922,32 @@ def shell(facts):
     return "\n".join([head, *filter(None, [note]), *rest])
 
 
+def shell_print(facts):
+    """A printed shell task: its whole output, as `grep` and `show` print theirs.
+
+    stdout comes first and unchanged, so a character of the print is the same
+    character of `.stdout`. stderr follows when there is any. The state comes last,
+    and only when the output does not already say that the command worked: a cut in
+    the middle of a long print keeps the end.
+    """
+    head = shell_head(facts)
+    has_worked = head.startswith("✓")
+    out = text_of(facts.get("stdout")).rstrip("\n")
+    err = text_of(facts.get("stderr")).rstrip("\n")
+    if has_worked:
+        # Progress and warnings. The whole text is the reason only after a failure.
+        err = "\n".join(stream(err, ".stderr", MAX_LINES))
+    parts = [out] if out.strip() else []
+    if err.strip():
+        parts.append(f"[stderr]\n{err}")
+    note = text_of(facts.get("note"))
+    if note and one_line(note) not in head:
+        parts.append(note)
+    if not parts or not has_worked:
+        parts.append(head)
+    return "\n".join(parts)
+
+
 def shell_wait(done, pending):
     """Several shell tasks: how many ended, and one line each, without output."""
     lines = [

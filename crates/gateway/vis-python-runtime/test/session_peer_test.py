@@ -672,7 +672,8 @@ print(*result)
             "{{shell}}.list()",
         ):
             self.assertIn(example, prompts["capabilities"])
-        self.assertIn("filter `r.stdout` in Python", prompts["capabilities"])
+        self.assertIn("print(await {{shell}}(command))", prompts["capabilities"])
+        self.assertIn("in r.stdout.splitlines()", prompts["capabilities"])
 
     def named_roots(self, names=("project", "library", "other")):
         """Named directories outside the scratch, each with one readable file."""

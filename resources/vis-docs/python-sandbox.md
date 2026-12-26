@@ -199,9 +199,16 @@ Set `wait=0` to return at once or `wait=None` to wait without a time limit.
 message. Wait on the same tasks later.
 
 ```python
-sh = await bash("git status --short")
-print(sh.returncode, sh.stdout, sh.stderr)
+print(await bash("git status --short"))
+
+sh = await bash("cargo test")
+print("\n".join(line for line in sh.stdout.splitlines() if "FAILED" in line))
 ```
+
+A print shows the whole stdout, as `grep` and `show` print their text. After it comes
+`[stderr]`, if the command wrote any. The last line says how the command ended, if it failed,
+still runs or wrote nothing. When a command works, the print keeps 20 lines of stderr and names
+the rest. To show less, filter the text, as in the second example.
 
 ```python
 sh = await bash("python -m pytest", wait=0)

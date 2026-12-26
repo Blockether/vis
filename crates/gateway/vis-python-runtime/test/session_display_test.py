@@ -1004,6 +1004,64 @@ class ShellSummaryTest(unittest.TestCase):
         self.assertEqual(session_display.MAX_LINES, len(lines))
         self.assertEqual("… 22 more lines in .stdout", lines[-1])
 
+    def test_a_print_of_a_command_that_worked_is_its_whole_output(self):
+        text = "\n".join(f"  line {n}" + "x" * 300 for n in range(400)) + "\n"
+        task = shell_task(
+            {"status": "exited", "exit": 0, "pid": 1, "duration_ms": 9, "stdout": text}
+        )
+        # A character of the print is the same character of `stdout`.
+        self.assertEqual(text.rstrip("\n"), str(task))
+        self.assertEqual(text.rstrip("\n"), f"{task}")
+        self.assertEqual(session_display.MAX_LINES, len(repr(task).splitlines()))
+
+    def test_a_print_of_a_silent_command_says_how_it_ended(self):
+        task = shell_task(
+            {
+                "status": "exited",
+                "exit": 0,
+                "pid": 1,
+                "duration_ms": 342,
+                "stdout": "\n",
+            }
+        )
+        self.assertEqual("✓ exit 0 · 342ms", str(task))
+
+    def test_a_print_of_a_failed_command_ends_with_the_reason(self):
+        errors = "\n".join(f"error {n}" for n in range(60))
+        task = shell_task(
+            {
+                "status": "exited",
+                "exit": 101,
+                "pid": 1,
+                "duration_ms": 842,
+                "stdout": "compiling\n",
+                "stderr": errors + "\n",
+            }
+        )
+        self.assertEqual(
+            f"compiling\n[stderr]\n{errors}\n✗ exit 101 · 842ms", str(task)
+        )
+
+    def test_a_print_keeps_the_errors_of_a_command_that_worked_short(self):
+        row = {"status": "exited", "exit": 0, "pid": 1, "duration_ms": 9}
+        task = shell_task({**row, "stdout": "done\n", "stderr": "no such file: a\n"})
+        self.assertEqual("done\n[stderr]\nno such file: a", str(task))
+        noise = "\n".join(f"Compiling {n}" for n in range(60))
+        shown = str(shell_task({**row, "stdout": "", "stderr": noise})).splitlines()
+        self.assertEqual(["[stderr]", "Compiling 0"], shown[:2])
+        self.assertEqual("… 40 more lines in .stderr", shown[-1])
+
+    def test_a_print_of_a_running_command_ends_with_its_state(self):
+        task = shell_task(
+            {"status": "running", "pid": 48, "uptime_ms": 1240, "stdout": "ready\n"}
+        )
+        self.assertEqual("ready\n⟳ running · pid 48 · 1.24s", str(task))
+
+    def test_a_print_names_the_log_of_a_very_long_output(self):
+        note = "Output: 60.0 MB. Full log: ~/job.log"
+        row = {"status": "exited", "exit": 0, "pid": 1, "duration_ms": 9, "note": note}
+        self.assertEqual(f"a\n{note}", str(shell_task({**row, "stdout": "a\n"})))
+
     def test_a_wait_counts_the_tasks_and_still_unpacks(self):
         done = [
             shell_task({"status": "exited", "exit": 0, "pid": 1, "duration_ms": 1240})
