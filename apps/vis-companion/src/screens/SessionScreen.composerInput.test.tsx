@@ -205,6 +205,14 @@ describe('native composer input', () => {
 
   // WebKit issue #164077: a correction can precede its input notification.
   // Unrelated transcript renders must not write the stale React snapshot back.
+  // User request: a thin rule parts the model from the send button.
+  it('puts a rule between the model button and send', () => {
+    renderSessionScreen();
+    const rule = document.querySelector('[data-composer-rule]')!;
+    expect(rule.previousElementSibling).toHaveAttribute('data-composer-controls');
+    expect(rule.nextElementSibling).toBe(screen.getByRole('button', { name: 'Send message' }));
+  });
+
   it('preserves a native correction before the input event arrives', () => {
     const view = renderSessionScreen();
     const composer = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;

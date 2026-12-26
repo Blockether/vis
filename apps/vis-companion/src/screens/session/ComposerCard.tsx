@@ -130,6 +130,9 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
         <ComposerRecorder model={model} />
         <div className="min-w-0 flex-1" />
         <ComposerResponseControls controls={responseControls} />
+        {/* The same thin rule as in the model button parts the model from stop and send. Its
+            margin takes back the padding of that button, so both sides have one gap. */}
+        <span data-composer-rule aria-hidden="true" className="-ml-(--layout-md) h-3 w-px shrink-0 bg-edge max-sm:-ml-(--layout-compact)" />
         {/* The stop affordance retires the moment the cancel is
         accepted: the running-turn bubble then carries the single "Vis is
         cancelling" line, and the finished turn carries "Cancelled by
