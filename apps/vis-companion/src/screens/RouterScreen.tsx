@@ -1,6 +1,6 @@
 import { useAbortableLoad } from '../lib/use-abortable-load';
 import { hasHardwarePointer } from '../lib/pointer';
-import { useCallback, useEffect, useLayoutEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { SessionModelPair } from '../lib/wire.generated';
 import type { RouterProvider } from '../lib/types';
@@ -15,6 +15,7 @@ import { Text } from '@/components/ui/text';
 import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { layoutViewport } from '../lib/viewport-metrics';
 import { ProviderLimitMeters, ProviderSummary } from '../components/ProviderAuth';
 import {
   defaultFirstProviders,
@@ -71,28 +72,35 @@ export type ReasoningLevels = {
 /** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */
 const ANCHORED_WIDTH = 680;
 
-/** The panel stands on its button, left edges aligned. It follows the button when the
- *  window or the app changes its height, such as when the keyboard closes. */
-function useAnchorPosition(anchor: HTMLElement | null | undefined): MenuPosition | null {
+/** The panel stands on its button, left edges aligned. An iPhone moves the button while its
+ *  keyboard closes and sends no event for each step, so an open panel looks at every frame. */
+function useAnchorPosition(anchor: HTMLElement | null | undefined) {
+  const panel = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<MenuPosition | null>(null);
   useLayoutEffect(() => {
     if (!anchor) return;
+    let frame = 0;
+    let last = '';
     const place = () => {
+      frame = requestAnimationFrame(place);
       // A button that left the page has an empty box: keep the last place.
       if (!anchor.isConnected) return;
       const box = anchor.getBoundingClientRect();
-      setAt(menuPosition({ top: box.top, bottom: box.bottom, right: box.left + ANCHORED_WIDTH }, ANCHORED_WIDTH));
+      // The panel is laid out in its layer, which can differ from the window on iOS.
+      const layer = panel.current?.parentElement?.getBoundingClientRect();
+      const [top, viewport] = layer?.height ? [layer.top, layer] : [0, layoutViewport()];
+      const next = menuPosition(
+        { top: box.top - top, bottom: box.bottom - top, right: box.left + ANCHORED_WIDTH }, ANCHORED_WIDTH, viewport,
+      );
+      const key = JSON.stringify(next);
+      if (key === last) return;
+      last = key;
+      setAt(next);
     };
     place();
-    window.addEventListener('resize', place);
-    const moves = new ResizeObserver(place);
-    for (let box = anchor.parentElement; box; box = box.parentElement) moves.observe(box);
-    return () => {
-      window.removeEventListener('resize', place);
-      moves.disconnect();
-    };
+    return () => cancelAnimationFrame(frame);
   }, [anchor]);
-  return at;
+  return { at, panel };
 }
 
 /**
@@ -142,7 +150,7 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, pin, anchor }: Pr
   const canPick = Boolean(sid || onChoose);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const at = useAnchorPosition(anchor);
+  const { at, panel } = useAnchorPosition(anchor);
   // Reset hints are coarse: render once a minute.
   const now = useClock(true, 60_000);
 
@@ -172,7 +180,7 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, pin, anchor }: Pr
     }
   }
   return {
-    pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery, at,
+    pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery, at, panel,
     now, isPinned, rows, hasModels, words, matches, onSearchKey,
   };
 }
@@ -181,7 +189,7 @@ type PickerView = ReturnType<typeof usePicker>;
 
 function AnchoredPicker({ picker, options }: { picker: PickerView; options: Props }) {
   const { onChoose, onClose, reasoning, knobs } = options;
-  const { pref, pick, picking, providers, err, expanded, setExpanded, query, setQuery, at,
+  const { pref, pick, picking, providers, err, expanded, setExpanded, query, setQuery, at, panel,
     now, isPinned, rows, words, matches, onSearchKey } = picker;
   const shown = expanded ?? (rows.some((provider) => provider.id === pref?.provider) ? pref?.provider : rows[0]?.id);
   const current = rows.find((provider) => provider.id === shown);
@@ -205,6 +213,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
   return (
     <Popover open onOpenChange={(open) => !open && onClose()}>
       <PopoverContent
+        ref={panel}
         size="menu"
         label="Model"
         at={at}

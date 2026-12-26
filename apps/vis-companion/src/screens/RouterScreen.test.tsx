@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The picker opens in `Modal`, which PORTALS into the document — there is no document
 // in the `node` environment. Each case renders the dialog and reads where it landed.
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -154,6 +154,22 @@ describe('the anchored model picker', () => {
     expect(panel.getAttribute('data-slot')).toBe('popover-content');
     expect(screen.getByRole('navigation', { name: 'Providers' })).toBeTruthy();
     expect(screen.queryByText('Auto')).toBeNull();
+    button.remove();
+  });
+
+  // User report: on an iPhone the picker opened while the keyboard closed, and it stayed
+  // far above its button. A move of the button sends no event.
+  it('follows its button when the button moves without an event', async () => {
+    cleanup();
+    const button = document.createElement('button');
+    document.body.append(button);
+    let top = 400;
+    button.getBoundingClientRect = () => new DOMRect(40, top, 160, 30);
+    render(<ProviderRouterDialog client={STORY_FLEET_CLIENT} sid={STORY_SESSION.id} onClose={noop} pin={null} anchor={button} />);
+    const panel = await screen.findByRole('dialog', { name: 'Model' });
+    panel.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 440, 900);
+    top = 800;
+    await waitFor(() => expect(panel.style.getPropertyValue('--menu-bottom')).toBe('106px'));
     button.remove();
   });
 
