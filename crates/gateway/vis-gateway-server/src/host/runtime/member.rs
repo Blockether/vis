@@ -17,6 +17,40 @@ pub(crate) fn reserve(area: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The one owner of each member project. A session of another owner gets nothing there.
+static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
+
+/// Give the project at `root` to the store row `owner`. The host calls this after it
+/// checked the person. The path must be real and inside a reserved directory.
+pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
+    let is_inside = AREAS
+        .lock()
+        .iter()
+        .any(|area| root != area && root.starts_with(area));
+    if !is_inside || !root.is_dir() || canonicalize(root)? != root {
+        return Err(not_real());
+    }
+    let mut places = PLACES.lock();
+    // A folder around or inside the folder of another member would open that one too.
+    let is_taken = places
+        .iter()
+        .any(|(place, held)| held != owner && (place.starts_with(root) || root.starts_with(place)));
+    if is_taken {
+        return Err(not_real());
+    }
+    places.insert(root.to_owned(), owner.to_owned());
+    Ok(())
+}
+
+/// Whether the host gave exactly this folder to `owner`. The text of a bound path is
+/// inside a reserved directory, so a later link there cannot make it an ordinary project.
+pub(super) fn belongs(root: &str, owner: &str) -> bool {
+    PLACES
+        .lock()
+        .get(Path::new(root))
+        .is_some_and(|held| held == owner)
+}
+
 /// Whether `root_dir` belongs to a member, by its real path and by its given path.
 pub(crate) fn owns(root_dir: &Path) -> bool {
     let real = canonicalize(root_dir);
@@ -104,6 +138,28 @@ mod tests {
         // An ordinary project keeps the settings of the owner.
         assert!(!owns(&area.at("alice")));
         assert!(!policy("alice").unwrap().enabled);
+    }
+
+    #[test]
+    fn a_member_folder_has_one_owner() {
+        let area = Area::new("member-owner");
+        reserve(&area.at("people")).unwrap();
+        let (bob, eve) = (area.at("people/bob/files"), area.at("people/eve/files"));
+        let is_open = |root: &Path, owner: &str| belongs(root.to_str().unwrap(), owner);
+        assert!(!is_open(&bob, "bob"), "a folder without an owner is open");
+        bind(&bob, "bob").unwrap();
+        bind(&bob, "bob").unwrap();
+        bind(&eve, "eve").unwrap();
+        assert!(is_open(&bob, "bob") && is_open(&eve, "eve"));
+        assert!(!is_open(&bob, "eve") && !is_open(&eve, "bob"));
+        assert!(bind(&bob, "eve").is_err());
+        let inside = bob.join("inside");
+        std::fs::create_dir_all(&inside).unwrap();
+        for overlap in [&inside, &area.at("people/bob")] {
+            assert!(bind(overlap, "eve").is_err(), "{}", overlap.display());
+        }
+        assert!(bind(&area.at("alice"), "bob").is_err());
+        assert!(bind(&area.at("people"), "bob").is_err());
     }
 
     /// A link in the area of members must not turn into an ordinary project.

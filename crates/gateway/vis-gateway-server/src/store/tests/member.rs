@@ -1,7 +1,10 @@
 //! A session of one owner stays closed to the sessions of another owner.
 
 use super::*;
-use vis_gateway_core::history::{Query, read, read_text};
+use vis_gateway_core::{
+    history::{Query, read, read_text},
+    services::Snapshots as _,
+};
 use vis_store_sqlite::{SqliteStore, ownership::session::provision};
 
 #[tokio::test]
@@ -488,8 +491,121 @@ async fn a_member_session_starts_only_in_an_own_project() {
     }
     let same = store.session_change_root(id.clone(), his.clone()).await;
     assert_eq!(same.unwrap().unwrap().root, Some(his.clone()));
+    // A new folder of an owner project moves only the sessions of that owner.
+    let (moved, was_refused) = store
+        .call({
+            let (his, to, bobs) = (his.clone(), folder("moved"), bobs.clone());
+            move |w| {
+                let project = w.db.project_create(&db::NewProject {
+                    name: "Same folder".into(),
+                    root: Some(his.clone()),
+                    ..Default::default()
+                })?;
+                let own = w.db.session_create(&db::NewSession {
+                    root: his,
+                    claimed: Some(true),
+                    ..Default::default()
+                })?;
+                let patch = db::ProjectPatch {
+                    root: Some(Some(to.clone())),
+                    ..Default::default()
+                };
+                w.db.project_update(&project.id, &patch)?;
+                let was_refused = w.db.project_update(&bobs, &patch).is_err();
+                Ok(((own, to), was_refused))
+            }
+        })
+        .await
+        .unwrap();
+    // The session stays in an open project with the same folder.
+    let moves = store
+        .call({
+            let (id, bob, bobs) = (id.clone(), bob.clone(), bobs.clone());
+            let (his, other) = (his.clone(), folder("bob-two"));
+            move |w| {
+                let second = w.db.project_create(&db::NewProject {
+                    owner_id: Some(bob),
+                    name: "Second".into(),
+                    root: Some(other),
+                    ..Default::default()
+                })?;
+                let mut moves = vec![
+                    w.db.session_set_project(&id, Some(&bobs)).is_ok(),
+                    w.db.session_set_project(&id, None).is_ok(),
+                    w.db.session_set_project(&id, Some(&second.id)).is_ok(),
+                ];
+                let archive = |archived| db::ProjectPatch {
+                    archived: Some(archived),
+                    ..Default::default()
+                };
+                w.db.project_update(&bobs, &archive(true))?;
+                moves.push(w.db.session_set_project(&id, Some(&bobs)).is_ok());
+                moves.push(w.db.session_change_root(&id, &his).is_ok());
+                w.db.project_update(&bobs, &archive(false))?;
+                Ok(moves)
+            }
+        })
+        .await
+        .unwrap();
+    // A change to the folder that it has already is no change.
+    assert_eq!(moves, [true, false, false, false, true]);
+    let own = store.session_scope(moved.0).await.unwrap().unwrap();
+    assert_eq!(own.root, Some(moved.1));
     let facts = store.session_scope(id).await.unwrap().unwrap();
     assert_eq!(facts.root, Some(his));
+    assert!(was_refused, "the folder of a member project changed");
     drop(store);
     worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn the_host_reads_no_file_in_the_folder_of_a_member() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let folder = home.0.join("project");
+    fs::create_dir_all(folder.join(".git")).unwrap();
+    fs::write(folder.join(".env"), "API_TOKEN=words-from-the-file\n").unwrap();
+    let root = folder.to_string_lossy().into_owned();
+    let sessions = store
+        .call(move |w| {
+            [None, Some(bob)]
+                .map(|owner_id| {
+                    let id = w.db.session_create(&db::NewSession {
+                        root: root.clone(),
+                        owner_id,
+                        claimed: Some(true),
+                        ..Default::default()
+                    })?;
+                    w.db.turn_create(&db::NewTurn {
+                        session_id: id.clone(),
+                        user_request: Some("words-from-the-file".into()),
+                        ..Default::default()
+                    })?;
+                    Ok::<_, db::Error>(id)
+                })
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    for id in sessions {
+        let context = store.session_context(id.clone()).await.unwrap().unwrap();
+        let export = store
+            .trajectory(id, 1 << 20, "test".into(), String::new())
+            .await
+            .unwrap()
+            .unwrap();
+        // The export hides the values that the host finds in `.env`.
+        let is_hidden = !export.to_string().contains("words-from-the-file");
+        seen.push((context["session_vc"]["kind"] == "git", is_hidden));
+    }
+    drop(store);
+    worker.join().unwrap();
+    // The session of the gateway owner is the control.
+    assert_eq!(seen, [(true, true), (false, false)]);
 }

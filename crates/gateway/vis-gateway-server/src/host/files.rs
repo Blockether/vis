@@ -61,9 +61,11 @@ pub(super) async fn grant(
         .await?
         .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
     runtime::check_member_root(&facts).map_err(|_| denied())?;
+    let is_member = facts.is_member();
     let root_dir = facts.root.ok_or_else(unavailable)?;
     let mut paths = configuration.paths.clone();
-    paths.root = Some(root_dir.clone());
+    // The host never reads a settings file that a member can write.
+    paths.root = (!is_member).then(|| root_dir.clone());
     let config = Config::read(configuration.files.clone(), paths, ConfigSources::default())
         .await
         .map_err(|_| denied())?;

@@ -164,8 +164,9 @@ pub struct Secrets {
     /// Sessions of a member. A global secret belongs to the gateway owner.
     own_only: std::collections::HashSet<String>,
     /// Sessions of a member that read their rows again at the next use. Until then the
-    /// old values stay hidden in text, but nothing can list or use them.
-    stale: std::collections::HashSet<String>,
+    /// old values stay hidden in text, but nothing can list or use them. The names are
+    /// the secrets that masking found since then: the next read keeps them.
+    stale: HashMap<String, std::collections::BTreeSet<String>>,
     globals: Option<BTreeMap<String, SecretRow>>,
     /// Counts the changes that rows read from the store before them do not have.
     revision: u64,
@@ -204,11 +205,11 @@ impl Secrets {
             self.globals = Some(globals);
         }
         // Secrets that masking found before the load stay. Rows of an earlier load go.
-        let is_stale = self.stale.remove(session);
-        let old = self.sessions.remove(session).filter(|_| !is_stale);
-        let found = old.map(|old| old.rows);
+        let fresh = self.stale.remove(session);
+        let found = self.sessions.remove(session).map(|old| old.rows);
         for (name, row) in found.into_iter().flatten() {
-            let is_closed = own_only && row.session.is_none();
+            let is_old = fresh.as_ref().is_some_and(|fresh| !fresh.contains(&name));
+            let is_closed = is_old || own_only && row.session.is_none();
             if !is_closed && !entry.rows.contains_key(&name) {
                 Self::keep(&mut entry, row);
             }
@@ -266,7 +267,12 @@ impl Secrets {
             }
         }
         if let Some(s) = row.session.clone() {
-            Self::keep(self.sessions.entry(s).or_default(), row);
+            let is_stale = self.stale.contains_key(&s);
+            let entry = self.sessions.entry(s).or_default();
+            if is_stale {
+                Self::retire(entry, &row.name);
+            }
+            Self::keep(entry, row);
             return Ok(());
         }
         // A session secret of the same name wins over a global one.
@@ -310,6 +316,16 @@ impl Secrets {
         };
         if let Some(s) = session {
             if let Some(entry) = self.sessions.get_mut(s) {
+                if let Some(fresh) = self.stale.get_mut(s)
+                    && entry
+                        .rows
+                        .get(name)
+                        .is_some_and(|r| r.source != Source::Config && r.session.is_some())
+                {
+                    fresh.remove(name);
+                    Self::retire(entry, name);
+                    return Ok(true);
+                }
                 forget(entry, false)?;
             }
             return Ok(gone);
@@ -334,7 +350,9 @@ impl Secrets {
         let members = &self.own_only;
         self.sessions.retain(|session, _| members.contains(session));
         self.jailed.retain(|session| members.contains(session));
-        self.stale.extend(self.sessions.keys().cloned());
+        for session in self.sessions.keys() {
+            self.stale.entry(session.clone()).or_default();
+        }
     }
 
     /// Drop a session, for example after it was deleted.
@@ -353,7 +371,7 @@ impl Secrets {
         self.revision = self.revision.wrapping_add(1);
         self.loaded.remove(session);
         if self.sessions.contains_key(session) {
-            self.stale.insert(session.to_owned());
+            self.stale.entry(session.to_owned()).or_default();
         }
         self.set_jailed(session, true);
     }
@@ -362,7 +380,7 @@ impl Secrets {
     fn usable(&self, session: &str) -> Option<&Entry> {
         self.sessions
             .get(session)
-            .filter(|_| !self.stale.contains(session))
+            .filter(|_| !self.stale.contains_key(session))
     }
 
     /// Record whether the processes of `session` run in the jail.
@@ -424,6 +442,9 @@ impl Secrets {
                 hosts: None,
                 created_at: now,
             };
+            if let Some(fresh) = self.stale.get_mut(session) {
+                fresh.insert(row.name.clone());
+            }
             entry.rows.insert(row.name.clone(), row.clone());
             found.push(row);
         }
@@ -467,6 +488,22 @@ impl Secrets {
         }
         restored.text = out;
         Ok(restored)
+    }
+
+    /// Take the row `name` away but keep its value hidden in text until the next read.
+    fn retire(entry: &mut Entry, name: &str) {
+        entry.rows.remove(name);
+        // A name can also hold a value that was hidden here before.
+        let Some(value) = entry.vault.value(name).map(str::to_owned) else {
+            return;
+        };
+        let hidden = (1_u64..)
+            .map(|n| format!("OLD_SECRET_{n}"))
+            .find(|hidden| entry.vault.value(hidden).is_none());
+        if let Some(hidden) = hidden {
+            // The value moves to the new name. It is not empty, so this cannot fail.
+            let _ = entry.vault.insert(&hidden, &value);
+        }
     }
 
     fn keep(entry: &mut Entry, row: SecretRow) {
@@ -827,6 +864,53 @@ mod tests {
             s.load_read("m", revision, Vec::new(), (true, true));
             assert_eq!(s.mask("m", "long-password-1", 1).text, "long-password-1");
         }
+    }
+
+    #[test]
+    fn changes_before_the_next_read_of_a_member_uncover_nothing() {
+        let mut s = Secrets::default();
+        let old = |name, value| row(Some("m"), name, value, None);
+        let rows = vec![old("PW", "long-password-1"), old("KEY", "long-password-2")];
+        let revision = s.unloaded("m").unwrap();
+        s.load_read("m", revision, rows, (true, true));
+        s.refresh_jailed("m");
+        let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
+        assert_eq!(s.mask("m", &token, 1).found.len(), 1);
+        s.put(old("PW", "long-password-3")).unwrap();
+        assert!(s.delete(Some("m"), "KEY").unwrap());
+        assert!(!s.delete(Some("m"), "KEY").unwrap());
+        // A new secret can have the name that hides an old value.
+        for n in 1..4 {
+            let value = format!("long-password-new-{n}");
+            let name = format!("OLD_SECRET_{n}");
+            s.put(row(Some("m"), &name, &value, None)).unwrap();
+        }
+        // A second refresh, as after a failed read, forgets nothing either.
+        s.refresh_jailed("m");
+        s.reset();
+        for value in [
+            "long-password-1",
+            "long-password-2",
+            "long-password-3",
+            &token,
+        ] {
+            assert!(!s.mask("m", value, 1).text.contains(value), "{value}");
+        }
+        assert!(s.list("m").is_empty());
+        // The read brings the stored rows. The found value stays, the old ones go.
+        let revision = s.unloaded("m").unwrap();
+        s.load_read(
+            "m",
+            revision,
+            vec![old("PW", "long-password-3")],
+            (true, true),
+        );
+        for value in ["long-password-3", &token] {
+            assert!(!s.mask("m", value, 1).text.contains(value), "{value}");
+        }
+        assert_eq!(s.value("m", "PW"), Some("long-password-3"));
+        assert_eq!(s.list("m").len(), 2);
+        assert_eq!(s.mask("m", "long-password-2", 1).text, "long-password-2");
     }
 
     #[test]

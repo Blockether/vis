@@ -67,6 +67,8 @@ impl Snapshots for NativeStore {
                     let info = session(r.db, &id).map_err(|e| mapped(e, incomplete))?;
                     let root = info
                         .as_ref()
+                        // The host reads no file from the folder of a member.
+                        .filter(|row| !row.is_member())
                         .and_then(|row| row.root.as_deref())
                         .map(Path::new);
                     let scrub = redact::new(r.home, root, token);

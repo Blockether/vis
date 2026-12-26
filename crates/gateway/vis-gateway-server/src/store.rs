@@ -1451,6 +1451,11 @@ impl Store for NativeStore {
             let source = w
                 .session_facts(&id)?
                 .ok_or(db::Error::Invalid("Missing source session."))?;
+            if source.is_member() {
+                // The same project again: this refuses a closed one and another folder.
+                let project = source.session.project_id.as_deref();
+                w.db.session_set_project(&id, project)?;
+            }
             let root = source.root.unwrap_or_else(current_dir);
             let created = finish_fork(w, &id, &through, &root)?;
             let facts = w
@@ -1598,8 +1603,18 @@ impl Store for NativeStore {
     }
     fn session_context(&self, id: String) -> StoreFuture<'_, Option<Value>> {
         let sid = id.clone();
-        let context = self.call(move |w| w.session_context(&id));
-        Box::pin(async move { Ok(context.await?.map(|view| Self::overlay_context(&sid, view))) })
+        let context = self.call(move |w| {
+            let Some(view) = w.session_context(&id)? else {
+                return Ok(None);
+            };
+            let owner = w.db.session_get(&id)?.and_then(|session| session.owner_id);
+            Ok(Some((view, owner.is_some_and(|owner| owner != "local"))))
+        });
+        Box::pin(async move {
+            Ok(context
+                .await?
+                .map(|(view, is_member)| Self::overlay_context(&sid, view, is_member)))
+        })
     }
     fn session_mark_read(
         &self,

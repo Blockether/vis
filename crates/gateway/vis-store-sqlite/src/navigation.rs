@@ -62,6 +62,18 @@ pub(crate) fn assign_project(db: &Connection, sid: &str, pid: Option<&str>) -> R
     if let Some(pid) = pid {
         check_project_owner(db, sid, pid)?;
     }
+    // A member stays in an open project with the folder of the session.
+    let is_closed = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_soul s WHERE s.id=?1 AND coalesce(s.owner_id,'local')<>'local'
+         AND NOT EXISTS(SELECT 1 FROM project p WHERE p.id=?2 AND p.archived_at IS NULL AND p.root=(
+            SELECT r.root FROM session_state st JOIN session_root r ON r.id=st.root_id
+            WHERE st.session_soul_id=s.id ORDER BY st.version DESC LIMIT 1)))",
+        params![sid, pid],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if is_closed {
+        return Err(Error::Invalid("A member session stays in its project."));
+    }
     db.execute("UPDATE session_soul SET project_position=CASE WHEN ?2 IS NULL THEN 0 WHEN ?2=project_id THEN project_position
          ELSE (SELECT coalesce(max(project_position)+1,0) FROM session_soul WHERE project_id=?2) END,
         project_id=?2 WHERE id=?1",params![sid,pid])?;
@@ -153,13 +165,19 @@ impl NavigationStore for SqliteStore {
         }
         self.write(|db| {
             let Some(before)=get_project(db,id)? else {return Ok(None)};
+            // The host chooses the folder of a member, and no patch can change it.
+            if before.owner_id!="local" && input.root.as_ref().is_some_and(|root| *root!=before.root) {
+                return Err(Error::Invalid("The folder of a member project stays."));
+            }
             let now=now_ms();
             db.execute("UPDATE project SET name=coalesce(?2,name),color=CASE WHEN ?3 THEN ?4 ELSE color END,
                 position=coalesce(?5,position),archived_at=CASE WHEN ?6 IS NULL THEN archived_at WHEN ?6 THEN ?7 END,
                 root=CASE WHEN ?8 THEN ?9 ELSE root END WHERE id=?1",
                 params![id,input.name,input.color.is_some(),input.color.as_ref().and_then(Option::as_ref),input.position,input.archived,now,input.root.is_some(),input.root.as_ref().and_then(Option::as_ref)])?;
             if let (Some(from),Some(Some(to)))=(&before.root,&input.root) && from!=to {
-                db.execute("UPDATE session_root SET root=?2 WHERE root=?1",params![from,to])?;
+                db.execute("UPDATE session_root SET root=?2 WHERE root=?1 AND id NOT IN (SELECT st.root_id FROM session_soul s
+                    JOIN session_state st ON st.session_soul_id=s.id
+                    WHERE coalesce(s.owner_id,'local')<>'local' AND st.root_id IS NOT NULL)",params![from,to])?;
                 db.execute("DELETE FROM automation WHERE owner_root=?2 AND (owner_extension,owner_key) IN (SELECT owner_extension,owner_key FROM automation WHERE owner_root=?1)",params![from,to])?;
                 db.execute("UPDATE automation SET owner_root=?2, definition=json_set(definition,'$.target.root',?2),updated_at=max(?3,updated_at+1) WHERE owner_root=?1",params![from,to,now])?;
             }
@@ -196,6 +214,7 @@ impl NavigationStore for SqliteStore {
                 for id in ids {
                     db.execute("UPDATE session_soul SET project_id=?1,project_position=(SELECT coalesce(max(project_position)+1,0)
                         FROM session_soul WHERE project_id=?1) WHERE id=?2 AND project_id IS NULL
+                        AND (coalesce(owner_id,'local')='local' OR NOT EXISTS(SELECT 1 FROM project WHERE id=?1))
                         AND NOT EXISTS(SELECT 1 FROM project p WHERE p.id=?1
                             AND p.owner_id<>coalesce(session_soul.owner_id,'local'))",params![pid,id])?;
                 }

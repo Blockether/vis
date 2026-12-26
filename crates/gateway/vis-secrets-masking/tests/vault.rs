@@ -162,3 +162,26 @@ fn short_values_are_masked_as_whole_words() {
     vault.remove("PIN");
     assert_eq!(vault.mask("pin 4711"), "pin 4711");
 }
+
+#[test]
+fn a_value_that_looks_like_an_encoded_secret_uncovers_nothing() {
+    let (plain, encoded) = ("sample passphrase", "sample%20passphrase");
+    for order in [
+        [("PW", plain), ("OTHER", encoded)],
+        [("OTHER", encoded), ("PW", plain)],
+    ] {
+        let mut vault = vis_secrets_masking::Vault::new();
+        for (name, value) in order {
+            vault.insert(name, value).unwrap();
+        }
+        assert_eq!(vault.names(), ["OTHER", "PW"]);
+        assert_eq!(vault.mask(plain), "[secret:PW]");
+        assert_eq!(vault.mask(encoded), "[secret:OTHER]");
+        // The encoded form of the other secret stays masked.
+        vault.remove("OTHER");
+        assert_eq!(vault.mask(encoded), "[secret:PW]");
+        vault.remove("PW");
+        assert_eq!(vault.mask(plain), plain);
+        assert_eq!(vault.mask(encoded), encoded);
+    }
+}

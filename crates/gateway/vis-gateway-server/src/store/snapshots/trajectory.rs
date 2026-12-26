@@ -33,7 +33,9 @@ pub(super) fn run(
             .or_default()
             .push(agent);
     }
-    let mut scrub = redact::new(home, top.root.as_deref().map(Path::new), token);
+    // The host reads no file from the folder of a member.
+    let root = top.root.as_deref().filter(|_| !top.is_member());
+    let mut scrub = redact::new(home, root.map(Path::new), token);
     let mut done = BTreeSet::new();
     let mut build = Builder {
         store,
@@ -113,6 +115,7 @@ impl Builder<'_> {
         }
         self.done.insert(sid.clone());
         if depth != 0
+            && !facts.is_member()
             && let Some(root) = facts.root.as_deref().map(Path::new)
         {
             self.scrub

@@ -270,7 +270,7 @@ def token():
         .await
         .unwrap();
     assert!(created);
-    async {
+    Box::pin(async {
         let lease = host
             .provider_scope(&facts.session.id, false)
             .await
@@ -511,6 +511,27 @@ def token():
                 .err()
                 .expect("a member worker started outside the area");
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            // A reserved folder is open only for the member that the host gave it to.
+            let owner = bobs.session.owner_id.clone().unwrap();
+            let people = fs::canonicalize(&temp.0).unwrap().join("people");
+            let place = |name: &str| {
+                let folder = people.join(name).join("files");
+                fs::create_dir_all(&folder).unwrap();
+                folder
+            };
+            let (own, foreign, free) = (place("bob"), place("eve"), place("free"));
+            member::reserve(&people).unwrap();
+            member::bind(&own, &owner).unwrap();
+            member::bind(&foreign, "eve").unwrap();
+            let opens = |root: &Path| {
+                let mut facts = bobs.clone();
+                facts.root = Some(root.to_string_lossy().into_owned());
+                check_member_root(&facts).is_ok()
+            };
+            assert_eq!(
+                [&own, &foreign, &free].map(|root| opens(root)),
+                [true, false, false]
+            );
             // The project file picks the runtime of the owner, never of a member.
             fs::write(project.join("vis.yml"), "runtime: missing-runtime\n").unwrap();
             let bob = store.session_scope(member.clone()).await.unwrap().unwrap();
@@ -548,7 +569,7 @@ def token():
             let project = Some("From project".to_owned());
             assert_eq!(seen, [(None, false, true), (project, true, false)]);
         }
-    }
+    })
     .await;
     drop(host);
     drop(gw);

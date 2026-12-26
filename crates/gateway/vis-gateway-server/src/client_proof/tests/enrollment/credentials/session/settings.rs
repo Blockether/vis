@@ -90,6 +90,7 @@ fn private_settings_never_grant_access() {
             .project_create(&NewProject {
                 owner_id: Some(rows[0].1.clone()),
                 name: "project".into(),
+                root: Some("/fixture".into()),
                 ..Default::default()
             })
             .unwrap()

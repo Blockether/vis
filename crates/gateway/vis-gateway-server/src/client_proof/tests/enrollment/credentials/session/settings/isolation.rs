@@ -47,12 +47,18 @@ fn private_preferences_stay_with_the_session_in_every_space() {
             .project_create(&NewProject {
                 owner_id: Some(rows[0].1.clone()),
                 name: "shared context".into(),
+                root: Some("/fixture".into()),
                 ..Default::default()
             })
             .unwrap()
             .id;
         let [first, second] = ["first", "second"]
             .map(|name| store.space_create(Some(&rows[0].1), name, None).unwrap().id);
+        // Each owner has a folder of their own.
+        let inputs = ["/fixture", "/fixture-other"].map(|root| NewSession {
+            root: root.into(),
+            ..Default::default()
+        });
         let [alice, bob] = [0, 1].map(|i| {
             let c = clients.client(i);
             let id = Sessions {
@@ -60,7 +66,7 @@ fn private_preferences_stay_with_the_session_in_every_space() {
                 store: &store,
                 members: &pins,
             }
-            .create(c.credential, c.target, c.parties, &input)
+            .create(c.credential, c.target, c.parties, &inputs[i])
             .unwrap();
             assert!(store.session_settings(&id).unwrap().is_empty());
             assert!(
@@ -83,6 +89,7 @@ fn private_preferences_stay_with_the_session_in_every_space() {
             .project_create(&NewProject {
                 owner_id: Some(rows[1].1.clone()),
                 name: "other".into(),
+                root: Some("/fixture-other".into()),
                 ..Default::default()
             })
             .unwrap();

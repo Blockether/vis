@@ -209,7 +209,10 @@ impl Vault {
             return Err(InsertError::Empty);
         }
         self.remove(name);
-        if let Some(old) = self.names.get(value).cloned() {
+        // `value` can also be an encoded form of another secret, which then stays.
+        if let Some(old) = self.names.get(value).cloned()
+            && self.values.get(&old).is_some_and(|held| held == value)
+        {
             self.remove(&old);
         }
         self.keep(name.to_owned(), value);
@@ -220,11 +223,24 @@ impl Vault {
     pub fn remove(&mut self, name: &str) -> Option<String> {
         let value = self.values.remove(name)?;
         self.found.retain(|f| f.name != name);
+        let mut lost = Vec::new();
         for form in forms(&value) {
             if self.names.get(&form).is_some_and(|n| n == name) {
                 self.names.remove(&form);
                 self.forget_form(&form);
+                lost.push(form);
             }
+        }
+        // A form that another secret has too stays masked.
+        let mut shared: Vec<(String, String)> = self
+            .values
+            .iter()
+            .filter(|(_, held)| forms(held).iter().any(|form| lost.contains(form)))
+            .map(|(name, held)| (name.clone(), held.clone()))
+            .collect();
+        shared.sort_unstable();
+        for (name, held) in shared {
+            self.keep(name, &held);
         }
         Some(value)
     }
@@ -398,7 +414,11 @@ impl Vault {
     /// Store `value` under `name` with its encoded forms.
     fn keep(&mut self, name: String, value: &str) {
         for form in forms(value) {
-            if self.names.contains_key(&form) {
+            if let Some(holder) = self.names.get_mut(&form) {
+                // The value itself wins over an encoded form of another secret.
+                if form == value {
+                    holder.clone_from(&name);
+                }
                 continue;
             }
             if let Some(k) = head(form.as_bytes()) {

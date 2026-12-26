@@ -2143,6 +2143,8 @@ impl LazyWorker {
             .session_context
             .lock()
             .project_root()
+            // The host does not look into the folder of a member.
+            .filter(|_| !self.facts.is_member())
             .map(PathBuf::from);
         let (snapshot, _, environment, council) = tokio::join!(
             self.store.session_context(sid.clone()),
@@ -2666,14 +2668,18 @@ pub(super) fn prepare(
     ))
 }
 
-/// The files choose the sandbox of a session, so a member must have a reserved
-/// folder. Any other folder would get the sandbox of the gateway owner.
+/// The files choose the sandbox of a session, so a member must have the folder that
+/// the host gave to this owner. Any other folder would get the sandbox of the gateway owner.
 pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
     #[cfg(feature = "identity-bootstrap")]
-    let is_reserved = |root: &String| member::owns(Path::new(root));
+    let is_own = facts
+        .root
+        .as_deref()
+        .zip(facts.session.owner_id.as_deref())
+        .is_some_and(|(root, owner)| member::belongs(root, owner));
     #[cfg(not(feature = "identity-bootstrap"))]
-    let is_reserved = |_: &String| false;
-    if facts.is_member() && !facts.root.as_ref().is_some_and(is_reserved) {
+    let is_own = false;
+    if facts.is_member() && !is_own {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "The session of a member has no folder of a member.",

@@ -312,7 +312,9 @@ impl Installed {
     ) -> Result<(Arc<Base>, prompt::PromptInput, context::Fields), ApiError> {
         let base = self.prompt_base(facts).await?;
         let snapshot = self.store.session_context(facts.session.id.clone()).await?;
-        let standing = standing_fields(snapshot, facts.root.as_deref()).await;
+        // The host does not look into the folder of a member.
+        let own_root = facts.root.as_deref().filter(|_| !facts.is_member());
+        let standing = standing_fields(snapshot, own_root).await;
         let mut input = base.input.clone();
         if !projects.is_empty()
             && let Some((scope, policy)) = &base.files
@@ -374,7 +376,9 @@ impl Installed {
                 .map(|dir| PathBuf::from(&dir.dir))
                 .filter(|dir| !dir.starts_with(&home)),
         );
-        let root = facts.root.as_deref().map(std::path::Path::new);
+        // The host does not look into the folder of a member.
+        let root = facts.root.as_deref().filter(|_| !facts.is_member());
+        let root = root.map(std::path::Path::new);
         prompt_watch::folders(root, &user, others)
             .is_some_and(|folders| self.prompt_cache.watch.ensure(&folders, &global))
     }

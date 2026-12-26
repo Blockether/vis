@@ -387,13 +387,18 @@ impl Worker {
 }
 
 impl NativeStore {
-    pub(super) fn overlay_context(sid: &str, view: Value) -> Value {
+    /// The host does not look into the folder of a member.
+    pub(super) fn overlay_context(sid: &str, view: Value, is_member: bool) -> Value {
         let mut view = context_fields(view);
         debug_assert_eq!(view.get("session_id").and_then(Value::as_str), Some(sid));
         if let Some(root) = view.get("session_root").and_then(Value::as_str) {
-            let kind = crate::host::vc::vcs_kind(root);
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            let shown = home_relative(Path::new(root), home.as_deref());
+            let (kind, shown) = if is_member {
+                ("none", root.to_owned())
+            } else {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let shown = home_relative(Path::new(root), home.as_deref());
+                (crate::host::vc::vcs_kind(root), shown)
+            };
             view.insert("session_root".into(), Value::String(shown));
             view.insert("session_vc".into(), json!({"kind":kind}));
         }
@@ -534,7 +539,10 @@ mod tests {
             "session_access":{"is_jailed":false},
             "session_shells":{"live":{}}
         });
-        assert_eq!(NativeStore::overlay_context("sid", view.clone()), view);
+        assert_eq!(
+            NativeStore::overlay_context("sid", view.clone(), false),
+            view
+        );
     }
 
     #[tokio::test]
