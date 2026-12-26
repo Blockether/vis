@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { Dialog, DialogContent } from './components/ui/dialog';
 import { Popover, PopoverContent } from './components/ui/popover';
+import { GOAL_MARKS } from './components/goal-marks';
+import { stampViewport } from './lib/host';
 
 const read = (file: string) => readFileSync(file, 'utf8');
 const sources = globSync('src/**/*.{ts,tsx}', { exclude: ['**/*.test.*', 'src/{look,prototypes,dev}/**'] })
@@ -17,9 +19,40 @@ it('marks focus with the accent edge, never with the amber fill', () => {
   expect(sources.filter(({ source }) => faint.test(source)).map(({ file }) => file)).toEqual([]);
 });
 
-it('lets a phone zoom the page, and gives its fields 16px so focus does not zoom', () => {
+it('lets a phone zoom the page, and gives its form fields 16px so focus does not zoom', () => {
   expect(read('index.html')).not.toMatch(/maximum-scale|user-scalable/);
   expect(read('src/typography.css')).toMatch(/@media \(pointer: coarse\) \{\s*input[^{]*textarea[^{]*\{\s*font-size: 16px;/);
+});
+
+// User report: on a phone the draft was larger than the messages and its own suggestion.
+it('types the draft at the size of the messages on a phone', () => {
+  const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');
+  expect(coarse).not.toContain('contenteditable');
+  expect(read('src/components/ComposerResponseControls.tsx')).toMatch(/data-composer-controls[\s\S]*?type-composer-copy/);
+});
+
+// User request: the live line above the composer has the ground of the active goal.
+it('gives the live line and the active goal one background', () => {
+  expect(read('src/colors.css')).toMatch(/--color-live-surface:/);
+  expect(GOAL_MARKS.active.tint).toBe('bg-live-surface');
+  for (const file of ['src/components/AgentDock.tsx', 'src/screens/session/SessionFooter.tsx']) {
+    expect(read(file)).toMatch(/data-live-phase className=[^>]*bg-live-surface/);
+  }
+});
+
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15';
+const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36';
+it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS: %s', (agent, isFixed) => {
+  const meta = document.createElement('meta');
+  meta.name = 'viewport';
+  meta.content = 'width=device-width';
+  document.head.append(meta);
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
+  stampViewport();
+  stampViewport();
+  expect(meta.content).toBe(isFixed ? 'width=device-width, maximum-scale=1' : 'width=device-width');
+  meta.remove();
+  vi.restoreAllMocks();
 });
 
 it('gives list, menu and settings rows the 44px height of a finger', () => {

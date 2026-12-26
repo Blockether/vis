@@ -84,6 +84,17 @@ export function stampShellHost(root: HTMLElement = document.documentElement): Sh
   return host;
 }
 
+/**
+ * iOS zooms the page into a focused field under 16px. This limit stops that, and iOS
+ * Safari still lets two fingers zoom. Android would block them, so only iOS gets it.
+ */
+export function stampViewport(): void {
+  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (isIos && meta && !meta.content.includes('maximum-scale')) meta.content += ', maximum-scale=1';
+}
+
 type PakeHost = Window & { pakeConfig?: { hide_title_bar?: boolean } };
 
 /** Is the macOS desktop window without its title bar, with the traffic lights over the page? */

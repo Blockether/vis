@@ -6,7 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { loadBrand } from './lib/brand';
 import { captureContextMenu, captureLinkClicks } from './lib/desktop';
 import { installDiagnostics } from './lib/diagnostics';
-import { loadHost, stampShellHost } from './lib/host';
+import { loadHost, stampShellHost, stampViewport } from './lib/host';
 import { perfActive } from './lib/perf';
 import { getAppearance, watchAppearance, watchThemePref } from './lib/storage';
 import { followSystemTheme, paintAppearance, paintStoredTheme, paintThemePref } from './lib/theme';
@@ -25,6 +25,7 @@ captureContextMenu();
 // The desktop app and a browser tab share this bundle. Name the host before the first
 // paint, so window styling (`desktop:`) never shows in a tab (#381).
 stampShellHost();
+stampViewport();
 // The palette is decided before the first render, never after it: `App` used to
 // read the preference through the native bridge and repaint from an effect, so
 // a dark-theme device painted the light default first — a white sheet under the

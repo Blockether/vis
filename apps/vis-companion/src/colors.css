@@ -48,6 +48,8 @@
      three of those six palettes, a band that must be LOUD takes the pair. */
   --color-accent-ink: var(--vis-color-warning);
   --color-accent-surface: var(--vis-color-warning-bg);
+  /* What runs now: the active goal in the header and the live line above the composer. */
+  --color-live-surface: color-mix(in oklab, var(--vis-color-warning) 15%, transparent);
   /* The favorite is a FILLED accent mark on its own 15% tint, and a fill has no edge
      of its own: #ffc420 on #fcf0d3 measures 1.37:1, so the star is carried by shape
      alone, and seven of the twelve shipped palettes leave it under the 3:1 a non-text

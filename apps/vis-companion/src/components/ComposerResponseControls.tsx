@@ -85,7 +85,7 @@ export function ComposerResponseControls({
       onClick={(event) => model.choose(event.currentTarget)}
       aria-label="Change provider and model"
       title={model.title}
-      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center justify-center gap-(--layout-compact) rounded-none bg-transparent px-(--layout-md) type-secondary max-sm:px-(--layout-compact) text-dialog-foreground transition-colors hover:bg-hover hover:text-white mouse:h-7"
+      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center justify-center gap-(--layout-compact) rounded-none bg-transparent px-(--layout-md) type-composer-copy max-sm:px-(--layout-compact) text-dialog-foreground transition-colors hover:bg-hover hover:text-white mouse:h-7"
     >
       {model.mark}
       <span className="truncate emphasis-label">{name}</span>

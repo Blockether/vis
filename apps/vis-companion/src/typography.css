@@ -426,12 +426,12 @@ code.bg-result-path:not(pre code) { font: inherit; }
 }
 
 /* iOS zooms the page into a focused field under 16px, and the page allows pinch zoom.
-   So a finger types at 16px. Unlayered, so it wins over the text class of the field. */
+   So a form field has 16px. The draft keeps the size of the messages, and `stampViewport`
+   stops its zoom. Unlayered, so it wins over the text class of the field. */
 @media (pointer: coarse) {
   input:not([type='range'], [type='checkbox'], [type='radio']),
   textarea,
-  select,
-  [contenteditable='true'] {
+  select {
     font-size: 16px;
     line-height: 24px;
   }
