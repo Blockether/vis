@@ -156,7 +156,7 @@ describe('gateway runs', () => {
     const view = render(<div data-keeps-reading-position><div role="feed">
       <StepTrace whole steps={storySteps([{ id: 'one', blocks: [{ code: 'check()' }] }])} />
       <TurnAgents agents={[{ session_id: 'a', team_id: 'one', parent_id: 'lead', leader_id: 'lead',
-        status: 'completed', task: 'Review', iterations_used: 1 }]} onOpen={vi.fn()} />
+        status: 'completed', task: 'Review', title: 'Review', iterations_used: 1 }]} onOpen={vi.fn()} />
     </div></div>);
     const feed = view.getByRole('feed');
     const viewport = feed.parentElement!;

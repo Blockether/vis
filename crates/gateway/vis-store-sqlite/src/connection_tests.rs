@@ -1118,6 +1118,73 @@ fn generation(db: &Connection) -> i64 {
     db.query_row(GENERATION_READ, [], |r| r.get(0)).unwrap()
 }
 
+/// Generation 56: each agent has a title. An older one gets the first line of its task.
+#[test]
+fn upgrades_generation_55_with_a_title_for_each_agent() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    let nullable = schema()
+        .unwrap()
+        .split_once("-- BEGIN SESSION AGENT")
+        .and_then(|(_, tail)| tail.split_once("-- END SESSION AGENT"))
+        .unwrap()
+        .0
+        .replace(
+            "TEXT NOT NULL CHECK (trim(title) <> '')",
+            "TEXT CHECK (title IS NULL OR trim(title) <> '')",
+        );
+    db.execute_batch(&format!("DROP TABLE session_agent; {nullable}"))
+        .unwrap();
+    db.execute(
+        "INSERT INTO session_soul(id,created_at) VALUES('leader',0)",
+        [],
+    )
+    .unwrap();
+    let long = "Ł".repeat(70);
+    let cases = [
+        ("Task", Some("Kept"), "Kept"),
+        ("\r\n \tFirst line \r\nSecond", None, "First line"),
+        (long.as_str(), None, &long[..120]),
+    ];
+    for (index, (task, title, _)) in cases.iter().enumerate() {
+        let id = format!("child{index}");
+        db.execute(
+            "INSERT INTO session_soul(id,created_at) VALUES(?1,1)",
+            [&id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,
+               inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at)
+             VALUES(?1,'leader','leader','team',?2,?3,1,0,?1,'f','',1)",
+            (&id, task, title),
+        )
+        .unwrap();
+    }
+    db.execute("UPDATE vis_schema SET generation=55", [])
+        .unwrap();
+    drop(db);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            let titles = crate::rows(
+                db,
+                "SELECT title FROM session_agent ORDER BY rowid",
+                [],
+                |r| r.get::<_, String>(0),
+            )?;
+            assert_eq!(titles, cases.map(|(_, _, title)| title));
+            assert_eq!(generation(db), GENERATION);
+            assert!(
+                db.execute("UPDATE session_agent SET title=NULL", [])
+                    .is_err()
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
 #[test]
 fn upgrades_generations_49_and_50_without_agent_limits() {
     use rusqlite::types::Value::Text;
@@ -1136,6 +1203,9 @@ fn upgrades_generations_49_and_50_without_agent_limits() {
             let cell = expected[row].iter_mut().find(|(name, _)| name == column);
             cell.unwrap().1 = Text(text.into());
         };
+        for row in 1..5 {
+            set(row, "title", "check");
+        }
         set(0, "status", "failed");
         set(
             0,

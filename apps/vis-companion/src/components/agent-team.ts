@@ -61,16 +61,6 @@ export function spawnOrder(agents: readonly AgentsAgent[]): AgentsAgent[] {
 }
 
 /**
- * The name of an agent for people: its title, else its task id in capitals, the same as its key.
- * A child from before task ids gets `AN`, its place in the spawn order of its team.
- */
-export function agentLabel(agent: AgentsAgent, agents: readonly AgentsAgent[]): string {
-  if (agent.title?.trim()) return agent.title.trim();
-  const team = spawnOrder(agents.filter((other) => other.team_id === agent.team_id));
-  return agentKey(agent, team.findIndex((other) => other.session_id === agent.session_id));
-}
-
-/**
  * The status word of an agent, with the theme ink that agrees with it: `waiting`, `queued`,
  * `running`, `done`, `failed`, `cancelled` or `blocked`. The views write the word in capitals.
  * `waiting` and `blocked` tasks did not start: a task in their `after` did not complete yet, or

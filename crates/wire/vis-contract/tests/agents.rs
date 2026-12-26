@@ -157,7 +157,7 @@ fn team_rows_have_the_fields_of_the_contract() {
 #[test]
 fn an_agent_has_the_fields_of_the_contract() {
     let minimal = json!({"session_id":"c", "parent_id":"p", "leader_id":"p", "team_id":"t",
-        "task":"Check", "status":"queued", "iterations_used":0});
+        "task":"Check", "title":"Checks", "status":"queued", "iterations_used":0});
     let full = json!({"id":"a1", "session_id":"c", "parent_id":"p", "leader_id":"p",
         "team_id":"t", "task":"Check", "title":"Checks", "role":"verify", "status":"completed",
         "after":["a2"], "iterations_used":3, "provider":"test", "model":"first",

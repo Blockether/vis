@@ -54,9 +54,9 @@ fn add_team(store: &SqliteStore) -> (String, String) {
     store
         .write(|db| {
             db.execute(
-                "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,depth,inherited_turns,
+                "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,inherited_turns,
                  spawn_key,spawn_fingerprint,checkpoint,created_at,ordinal)
-                 VALUES(?1,?2,?2,?3,'work',1,0,'key','print','{}',1,1)",
+                 VALUES(?1,?2,?2,?3,'work','Work',1,0,'key','print','{}',1,1)",
                 [&child, &leader, &turn],
             )?;
             Ok(())

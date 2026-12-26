@@ -54,7 +54,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
   const steps = opened.map(({ sid }, index): AgentStep => {
     const team = documentAt(index)?.agents ?? [];
     const agent = team.find((row) => row.session_id === sid);
-    return agent ? agentStep(agent, team) : { label: data.descendants[sid]?.session.title || sid };
+    return agent ? agentStep(agent) : { label: data.descendants[sid]?.session.title || sid };
   });
   const openDepth = (depth: number) => setView({ opened: opened.slice(0, depth), top: opened[depth].parentTop });
   return (

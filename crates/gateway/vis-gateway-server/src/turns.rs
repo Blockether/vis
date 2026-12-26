@@ -3882,9 +3882,17 @@ mod tests {
     #[test]
     fn final_answer_waits_for_direct_children_except_cancel_requested_attempts() {
         let agent = |sid: &str, parent: &str, status| {
-            let task = "Work".to_owned();
             let (sid, parent) = (sid.into(), parent.into());
-            Agent::new(sid, parent, "parent".into(), "turn".into(), task, status, 0)
+            let work = || "Work".to_owned();
+            Agent::new(
+                sid,
+                parent,
+                "parent".into(),
+                "turn".into(),
+                work(),
+                work(),
+                status,
+            )
         };
         let mut rows = [
             agent("waiting", "parent", AgentStatus::Waiting),

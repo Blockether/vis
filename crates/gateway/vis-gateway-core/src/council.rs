@@ -1054,16 +1054,17 @@ mod tests {
 
     fn child(status: AgentStatus) -> Agent {
         let leader = || "leader".into();
-        let task = "check".to_owned();
-        Agent::new(
+        let mut row = Agent::new(
             "child".into(),
             leader(),
             leader(),
             "first".into(),
-            task,
+            "Check".into(),
+            "check".into(),
             status,
-            3,
-        )
+        );
+        row.iterations_used = 3;
+        row
     }
 
     #[test]

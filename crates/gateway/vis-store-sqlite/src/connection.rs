@@ -12,6 +12,7 @@ use vis_contract::foreign;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 56 gives each agent a title.
 /// Generation 55 keeps the past goals of a session. A cancelled goal is a cleared one.
 /// Generation 54 calls a group a Space in table and column names.
 /// Generation 53 stores the length of a recording in milliseconds.
@@ -30,7 +31,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 55;
+pub const GENERATION: i64 = 56;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -662,7 +663,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=54 => (),
+        32..=55 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     name_spaces(db)?;
@@ -688,7 +689,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
     add_table(db, "session_turn_step", "TURN STEPS")?;
     add_table(db, "session_past_goal", "PAST GOALS")?;
     clear_cancelled_goals(db)?;
-    remove_agent_limits(db)?;
+    rebuild_agents(db)?;
     migrate_spaces(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
@@ -757,18 +758,19 @@ fn migrate_spaces(db: &Connection) -> Result<()> {
 
 /// Rebuild the agent table, because SQLite cannot change a CHECK in place. Run it after
 /// `migrate_council_pings`: it closes pings in the new form of that table.
-fn remove_agent_limits(db: &Connection) -> Result<()> {
-    if !db.column_exists(None, "session_agent", "iteration_budget")? {
-        return Ok(());
-    }
+fn rebuild_agents(db: &Connection) -> Result<()> {
+    let has_limits = db.column_exists(None, "session_agent", "iteration_budget")?;
     let schema = schema()?;
     let (ddl, _) = schema
         .split_once("-- BEGIN SESSION AGENT")
         .and_then(|(_, tail)| tail.split_once("-- END SESSION AGENT"))
         .ok_or(Error::Invalid("Missing session agent schema."))?;
-    db.execute_batch(crate::sql::AGENT_LIMITS_OPEN)?;
+    db.execute_batch(crate::sql::AGENTS_OPEN)?;
     db.execute_batch(ddl)?;
-    db.execute_batch(crate::sql::AGENT_LIMITS_CLOSE)?;
+    db.execute_batch(crate::sql::AGENTS_CLOSE)?;
+    if has_limits {
+        db.execute_batch(crate::sql::AGENT_LIMIT_REQUESTS)?;
+    }
     Ok(())
 }
 

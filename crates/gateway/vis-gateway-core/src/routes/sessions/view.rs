@@ -264,15 +264,17 @@ mod tests {
             let row = (id == "child").then(|| {
                 let status = AgentStatus::Completed;
                 let lead = || "lead".into();
-                Agent::new(
+                let mut row = Agent::new(
                     id.into(),
                     lead(),
                     lead(),
                     "t1".into(),
+                    "Check".into(),
                     "check".into(),
                     status,
-                    1,
-                )
+                );
+                row.iterations_used = 1;
+                row
             });
             Box::pin(async move { Ok(row) })
         }

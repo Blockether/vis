@@ -41,7 +41,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start children from strings or {\"task\": ..., \"role\": \"research|implement|verify\", \"title\": ...}. Returns one handle per child. To wait for earlier children, call again in the same turn with {\"task\": \"Summarize\", \"after\": [kids[0], kids[1]]} in tasks. The child starts when all listed tasks complete. Omit after for independent tasks. Pass handles to council.publish as ping.",
+        "Start children from {\"title\": ..., \"task\": ..., \"role\": \"research|implement|verify\"}. The title is required: one short line that names the work for people. Returns one handle per child. To wait for earlier children, call again in the same turn with {\"title\": \"Summarize the checks\", \"task\": \"Summarize\", \"after\": [kids[0], kids[1]]} in tasks. The child starts when all listed tasks complete. Omit after for independent tasks. Pass handles to council.publish as ping.",
     ),
     (
         "council.cancel",

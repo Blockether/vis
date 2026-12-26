@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 55;
+pub(crate) const GENERATION: i64 = 56;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -15,18 +15,22 @@ pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
 pub(crate) const DISPLAY_REQUEST_FROM: i64 = 31;
 pub(crate) const DISPLAY_REQUEST_UPGRADE: &str =
     "ALTER TABLE session_turn_soul ADD COLUMN display_request TEXT;";
-/// Generation 51 rebuilds `session_agent`: this runs before the new table exists.
-pub(crate) const AGENT_LIMITS_OPEN: &str = "DROP INDEX idx_session_agent_team;
+/// Generations 51 and 56 rebuild `session_agent`: this runs before the new table exists.
+pub(crate) const AGENTS_OPEN: &str = "DROP INDEX idx_session_agent_team;
 DROP INDEX idx_session_agent_parent;
 DROP INDEX idx_session_agent_leader_status;
 DROP INDEX idx_session_agent_ordinal;
 ALTER TABLE session_agent RENAME TO old_session_agent;";
-/// Copy the agents into the new table. An old agent at its limit failed. A request for more
-/// steps or files that nobody answered ends, because nobody can grant it.
-pub(crate) const AGENT_LIMITS_CLOSE: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iterations_used,
+/// Copy the agents into the new table. An old agent at its limit failed. An agent without a
+/// title gets the first line of its task, at most 60 characters.
+pub(crate) const AGENTS_CLOSE: &str = "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,role,title,status,depth,iterations_used,
   inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,resumed_turns,resumed_at,result,outcome,
   finished_at,ordinal,after,runs,worked_ms,turn_ids,claimed_at,started_at)
-SELECT session_id,parent_id,leader_id,team_id,task,role,title,
+SELECT session_id,parent_id,leader_id,team_id,task,role,
+  coalesce(title,(
+    SELECT nullif(trim(substr(line,1,60)),'') FROM (
+      SELECT trim(substr(body,1,instr(body||char(10),char(10))-1),' '||char(9)) AS line FROM (
+        SELECT ltrim(replace(old.task,char(13),char(10)),' '||char(9)||char(10)) AS body))),'Subagent'),
   CASE status WHEN 'budget_limited' THEN 'failed' ELSE status END,
   depth,iterations_used,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at,resumed_turns,resumed_at,
   CASE status WHEN 'budget_limited' THEN coalesce(nullif(result,'')||' ','')||'(Stopped at the former step limit.)' ELSE result END,
@@ -37,8 +41,9 @@ SELECT session_id,parent_id,leader_id,team_id,task,role,title,
     FROM json_each(old.runs)) ELSE runs END,
   worked_ms,turn_ids,claimed_at,started_at
 FROM old_session_agent old ORDER BY old.rowid;
-DROP TABLE old_session_agent;
-UPDATE council_ping SET state='interrupted'
+DROP TABLE old_session_agent;";
+/// A request for more steps or files that nobody answered ends, because nobody can grant it.
+pub(crate) const AGENT_LIMIT_REQUESTS: &str = "UPDATE council_ping SET state='interrupted'
 WHERE state IN ('pending','delivered') AND reply_entry_id IS NULL AND entry_id IN (
   SELECT e.id FROM council_entry e JOIN session_agent a ON a.session_id=e.author_sid
   WHERE e.reply_required=1 AND council_ping.recipient_sid=a.parent_id

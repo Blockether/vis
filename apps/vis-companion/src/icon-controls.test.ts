@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
-import ts from 'typescript';
+import type { ESTree } from 'vite';
 import { expect, it } from 'vitest';
+import { childNodes, parseModule } from '../scripts/syntax.ts';
 import { buttonVariants } from './components/ui/button-variants';
 import { copyEdgeClass } from './components/ui/copy-button-variants';
 
@@ -29,51 +30,50 @@ it('keeps icon faces bare in every button state and size', () => {
 });
 
 function localBoxes(file: string, source: string) {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const declarations = new Map<string, ts.Expression>();
+  const declarations = new Map<string, ESTree.Expression>();
   const errors: string[] = [];
-  function styles(node: ts.Node, seen = new Set<string>()): string[] {
-    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) return boxes(node.text);
-    if (ts.isIdentifier(node) && !seen.has(node.text)) {
-      seen.add(node.text);
-      const value = declarations.get(node.text);
+  const text = (node?: ESTree.Node | null) => node ? source.slice(node.start, node.end) : undefined;
+  function styles(node: ESTree.Node, seen = new Set<string>()): string[] {
+    if (node.type === 'Literal') return typeof node.value === 'string' ? boxes(node.value) : [];
+    if (node.type === 'TemplateElement') return boxes(node.value.cooked ?? '');
+    if (node.type === 'Identifier' && !seen.has(node.name)) {
+      seen.add(node.name);
+      const value = declarations.get(node.name);
       if (value) return styles(value, seen);
     }
-    return node.getChildren(tree).flatMap((child) => styles(child, seen));
+    return childNodes(node).flatMap((child) => styles(child, seen));
   }
-  function visit(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      declarations.set(node.name.text, node.initializer);
+  function attribute(element: ESTree.JSXElement, key: string) {
+    for (const item of element.openingElement.attributes) {
+      if (item.type === 'JSXAttribute' && item.name.name === key) return item.value;
     }
-    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const tag = ts.isJsxElement(node) ? node.openingElement : node;
-      const name = tag.tagName.getText(tree);
-      const attr = (key: string) => tag.attributes.properties.find(
-        (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(tree) === key,
-      )?.initializer;
-      const content = ts.isJsxElement(node) ? node.children.filter((c) => !ts.isJsxText(c) || c.text.trim()) : [];
-      const single = content.length === 1 && /^(?:<(?:\w*Icon|svg)\b|\{(?:\w+\.)?(?:icon|mark)\})/.test(content[0].getText(tree));
-      const size = attr('size')?.getText(tree);
-      const variant = attr('variant')?.getText(tree);
-      const iconSlot = (name === 'CopyButton' && content.length === 0) || (name === 'DropdownMenu' && attr('icon'));
+  }
+  function visit(node: ESTree.Node) {
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init) {
+      declarations.set(node.id.name, node.init);
+    }
+    if (node.type === 'JSXElement') {
+      const name = text(node.openingElement.name)!;
+      const content = node.children.filter((child) => child.type !== 'JSXText' || child.raw?.trim());
+      const single = content.length === 1 && /^(?:<(?:\w*Icon|svg)\b|\{(?:\w+\.)?(?:icon|mark)\})/.test(text(content[0])!);
+      const size = text(attribute(node, 'size'));
+      const variant = text(attribute(node, 'variant'));
+      const iconSlot = (name === 'CopyButton' && content.length === 0) || (name === 'DropdownMenu' && attribute(node, 'icon'));
       if (iconSlot || /^(?:CloseButton|SidebarToggle|IconButton)$/.test(name) ||
         (/^(?:Button|ButtonBase|button|a|Toggle)$/.test(name) && (single || /^["']icon/.test(size ?? '')))) {
-        const classes = attr('className');
-        const style = attr('style')?.getText(tree) ?? '';
-        const bad = classes ? styles(classes) : [];
-        if (single && ts.isJsxSelfClosingElement(content[0])) {
-          const glyph = content[0].attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(tree) === 'className');
-          if (glyph && ts.isJsxAttribute(glyph) && glyph.initializer) bad.push(...styles(glyph.initializer));
-        }
+        const glyph = single && content[0].type === 'JSXElement' && content[0].openingElement.selfClosing ? content[0] : undefined;
+        const style = text(attribute(node, 'style')) ?? '';
+        const bad = [attribute(node, 'className'), glyph && attribute(glyph, 'className')]
+          .flatMap((classes) => classes ? styles(classes) : []);
         if (single && name === 'Button' && (!variant || /^["'](?:default|outline|ghost|remove|destructive|overlay|link|meta-picker)["']$/.test(variant))
           && !size?.includes('icon')) bad.push('icon uses a text face');
         if (/\b(?:padding\w*|background\w*|borderRadius)\s*:/.test(style)) bad.push(style);
-        if (bad.length) errors.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${bad.join(' ')}`);
+        if (bad.length) errors.push(`${file}:${source.slice(0, node.start).split('\n').length} ${bad.join(' ')}`);
       }
     }
-    ts.forEachChild(node, visit);
+    childNodes(node).forEach(visit);
   }
-  visit(tree);
+  visit(parseModule(source, file));
   return errors;
 }
 

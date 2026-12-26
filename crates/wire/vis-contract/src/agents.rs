@@ -3,6 +3,53 @@
 include!("agents_gen.rs");
 
 impl Agent {
+    /// An agent that did no work yet. Each optional field is absent.
+    #[must_use]
+    pub const fn new(
+        session_id: crate::ids::SessionId,
+        parent_id: crate::ids::SessionId,
+        leader_id: crate::ids::SessionId,
+        team_id: crate::ids::TurnId,
+        title: String,
+        task: String,
+        status: AgentStatus,
+    ) -> Self {
+        Self {
+            id: None,
+            session_id,
+            parent_id,
+            leader_id,
+            team_id,
+            task,
+            title,
+            role: None,
+            status,
+            after: None,
+            iterations_used: 0,
+            provider: None,
+            model: None,
+            pending_input: None,
+            pending_input_count: None,
+            question: None,
+            question_entry_id: None,
+            activity: None,
+            note: None,
+            result: None,
+            outcome: None,
+            created_at: None,
+            resumed_at: crate::nullable::Nullable::Absent,
+            started_at: None,
+            finished_at: None,
+            inherited_turns: None,
+            resumed_turns: None,
+            turn_ids: None,
+            worked_ms: None,
+            busy_started_at: None,
+            elapsed_ms: None,
+            runs: None,
+        }
+    }
+
     /// The leader turns in which the agent worked, oldest first.
     #[must_use]
     pub fn turns(&self) -> &[crate::ids::TurnId] {
@@ -27,8 +74,8 @@ pub struct AgentCreate {
     pub parent: String,
     pub turn: String,
     pub task: String,
-    pub session_title: String,
-    pub title: Option<String>,
+    /// The label of the child for people. Its session has the same title.
+    pub title: String,
     pub role: AgentRole,
     pub status: AgentStatus,
     pub model: String,

@@ -220,16 +220,16 @@ class Council(Entity):
         self,
         task: str,
         *,
-        title: str | None = None,
+        title: str,
         role: str | None = None,
         key: str | None = None,
     ) -> Subagent:
-        """Start one subagent for this task."""
+        """Start one subagent for this task. The title is its short name for people."""
         ...
 
     @operation("Council.run", kind="method", validate=_run_request)
-    def run(self, tasks: list[str | dict[str, Any]]) -> list[SubagentTask]:
-        """Start the specified subagent tasks."""
+    def run(self, tasks: list[dict[str, Any]]) -> list[SubagentTask]:
+        """Start subagent tasks. Each one needs a ``title`` and a ``task``."""
         ...
 
     @operation("Council.wait", kind="method")

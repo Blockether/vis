@@ -1,12 +1,12 @@
 // Build browser_probe as in browser-crypto.mjs, then run this script with Node.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { transformSync } from 'oxc-transform-react';
 import { chromium, webkit } from 'playwright';
-import ts from 'typescript';
 
 const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/examples/browser_probe.wasm', import.meta.url));
 const source = readFileSync(new URL('../src/lib/browser-identity.ts', import.meta.url), 'utf8');
-const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+const script = transformSync('browser-identity.ts', source).code;
 const origins = ['https://client.invalid', 'https://other.invalid'];
 
 async function open(page, origin) {

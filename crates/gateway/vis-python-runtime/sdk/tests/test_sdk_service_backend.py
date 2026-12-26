@@ -229,9 +229,13 @@ def test_package_council_task_observer_uses_the_call_thread(is_async):
 
     async def run():
         (child,) = (
-            await aio.Council().run(["Check the contract"])
+            await aio.Council().run(
+                [{"title": "Check the contract", "task": "Check the contract"}]
+            )
             if is_async
-            else vis.Council().run(["Check the contract"])
+            else vis.Council().run(
+                [{"title": "Check the contract", "task": "Check the contract"}]
+            )
         )
         assert (await asyncio.wait_for(child, 3)).status == "completed"
 
@@ -239,6 +243,8 @@ def test_package_council_task_observer_uses_the_call_thread(is_async):
         "demo", {"call": "first", "context": {"session": {"id": "leader"}}}, exchange
     ):
         with pytest.raises(errors.NotSupported, match=r"Use await aio\.Council\.run"):
-            vis.Council().run(["Check the contract"])
+            vis.Council().run(
+                [{"title": "Check the contract", "task": "Check the contract"}]
+            )
         asyncio.run(run())
     assert reads == ["/v1/sessions/leader/events-since"]

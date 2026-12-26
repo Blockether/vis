@@ -3036,7 +3036,7 @@ class AgentsAgent(TypedDict):
     leader_id: str
     team_id: str
     task: str
-    title: NotRequired[str]
+    title: str
     role: NotRequired[AgentsRole]
     status: Literal[
         "waiting",

@@ -413,7 +413,7 @@ def test_real_council_disabled(tmp_path, monkeypatch, engines):
         )
         team = Council(session=session)
         with pytest.raises(errors.GatewayError) as refused:
-            team.run(["Work"])
+            team.run([{"title": "Work", "task": "Work"}])
         assert refused.value.status == 409
         with pytest.raises(errors.GatewayError) as disabled:
             team.members()
@@ -1056,7 +1056,7 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch):
         tool_code=(
             "if session['agent']['role'] == 'leader':\n"
             "    if '_fixture_child' not in globals():\n"
-            "        [_fixture_child] = await council.run([{'task': 'Report fixture evidence'}])\n"
+            "        [_fixture_child] = await council.run([{'title': 'Fixture', 'task': 'Report fixture evidence'}])\n"
             "        _fixture_result = await _fixture_child\n"
             "        print('Fixture child: ' + _fixture_result['session_id'])\n"
             "else:\n"

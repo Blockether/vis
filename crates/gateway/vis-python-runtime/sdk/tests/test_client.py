@@ -1133,7 +1133,7 @@ def test_task_observer_retries_only_transient_pages_from_its_cursor(code):
         raise AssertionError(parsed.path)
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        (child,) = _council(client, "leader").run(["work"])
+        (child,) = _council(client, "leader").run([{"title": "work", "task": "work"}])
         assert child in wait([child], timeout=3).done
         if code == 403:
             with pytest.raises(PermissionDenied) as raised:
@@ -1602,6 +1602,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         "leader_id": "example",
         "team_id": "task",
         "task": "Check the contract",
+        "title": "Contract",
         "status": "running",
         "iterations_used": 1,
         "provider": "fixture",
@@ -1657,8 +1658,10 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         council.get(1)
         council.publish("Entry")
         council.wake("Finished")
-        council.spawn("Check the contract")
-        (task,) = council.run(["Check the contract"])
+        council.spawn("Check the contract", title="Contract")
+        (task,) = council.run(
+            [{"title": "Check the contract", "task": "Check the contract"}]
+        )
         assert not task.cancel()
         assert task.record().session_id == "child"
         assert council.changed().result()["cursor"] == "next"

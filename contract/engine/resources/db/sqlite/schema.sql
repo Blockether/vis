@@ -162,9 +162,9 @@ CREATE TABLE session_agent (
   task             TEXT NOT NULL CHECK (trim(task) <> ''),
   -- A label for people from the agents contract, for example research. It sets no limit.
   role             TEXT,
-  -- A short one-line label for people from council.run. NULL = people see the child number.
+  -- A short one-line label for people from council.run.
   -- The agents contract owns its length, so this table does not repeat it.
-  title            TEXT CHECK (title IS NULL OR trim(title) <> ''),
+  title            TEXT NOT NULL CHECK (trim(title) <> ''),
   -- waiting = a task in after did not end yet; blocked = a task in after did not complete.
   status           TEXT NOT NULL DEFAULT 'queued'
                    CHECK (status IN ('waiting', 'queued', 'running', 'completed', 'failed', 'cancelled',

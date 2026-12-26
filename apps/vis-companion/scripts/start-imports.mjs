@@ -1,15 +1,13 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
+import { parseModule } from './syntax.ts';
 
 /** The modules that `source` loads with itself. `import()` and type-only imports are not among them. */
 export function staticImports(source, file = 'module.tsx') {
-  const root = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
-  return root.statements.flatMap((node) => {
-    if (ts.isImportDeclaration(node)) return node.importClause?.isTypeOnly ? [] : [node.moduleSpecifier.text];
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) return [node.moduleSpecifier.text];
-    return [];
-  });
+  return parseModule(source, file).body
+    .filter((node) => /^(Import|ExportNamed|ExportAll)Declaration$/.test(node.type) && node.source)
+    .filter((node) => (node.importKind ?? node.exportKind) !== 'type')
+    .map((node) => node.source.value);
 }
 
 /** Each module that loads with `entry`, with the imports that lead to it. App files are relative to `src`. */

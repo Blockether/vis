@@ -15,6 +15,12 @@ use vis_contract::{
 
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 
+/// The arguments of a run: each task text with a title.
+fn titled<T: AsRef<str>>(tasks: impl IntoIterator<Item = T>) -> Value {
+    let task = |task: T| json!({"title":"Check", "task":task.as_ref()});
+    json!({"tasks":tasks.into_iter().map(task).collect::<Vec<_>>()})
+}
+
 fn facts(id: String) -> SessionFacts {
     SessionFacts {
         session: Session {
@@ -195,9 +201,9 @@ impl Store for Scheduler {
                 parent(),
                 parent(),
                 spec.turn.into(),
+                spec.title,
                 spec.task,
                 spec.status,
-                0,
             );
             agent.id = AgentRef::new(rows.len() as u64 + 1);
             rows.push(agent.clone());
@@ -327,13 +333,13 @@ fn run_rejects_controls_before_creating_any_child() {
     let error = ready(run(
         &gw,
         &parent,
-        json!({"tasks":["first","\u{1b}[31mboom\u{1b}[0m"]}),
+        titled(["first", "\u{1b}[31mboom\u{1b}[0m"]),
     ))
     .unwrap_err();
     assert!(error.message().contains("contains controls"), "{error:?}");
     assert!(scheduler.rows.lock().is_empty());
     assert!(scheduler.admitted.lock().is_empty());
-    ready(run(&gw, &parent, json!({"tasks":["boom"]}))).unwrap();
+    ready(run(&gw, &parent, titled(["boom"]))).unwrap();
     assert_eq!(scheduler.admitted.lock().len(), 1);
 }
 
@@ -354,7 +360,7 @@ fn assert_promotion_failure(task: &str, message: &str) {
     let batch = ready(run(
         &gw,
         &parent,
-        json!({"tasks":["1","2","3","4","5","6","7","8",task,"next"]}),
+        titled(["1", "2", "3", "4", "5", "6", "7", "8", task, "next"]),
     ))
     .unwrap();
     let rows = scheduler.rows.lock();
@@ -392,7 +398,7 @@ fn a_new_leader_activation_recovers_orphans_without_touching_admitted_turns() {
     let batch = ready(run(
         &gw,
         &parent,
-        json!({"tasks":["before publish","after publish","pending", "admitted"]}),
+        titled(["before publish", "after publish", "pending", "admitted"]),
     ))
     .unwrap();
     let child = |index: usize| batch[index].session_id.to_string();
@@ -416,8 +422,8 @@ fn a_second_run_adds_a_child_to_the_active_team() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let parent = facts(LEADER.into());
-    let first = ready(run(&gw, &parent, json!({"tasks":["first"]}))).unwrap();
-    let next = ready(run(&gw, &parent, json!({"tasks":["next"]}))).unwrap();
+    let first = ready(run(&gw, &parent, titled(["first"]))).unwrap();
+    let next = ready(run(&gw, &parent, titled(["next"]))).unwrap();
     assert_ne!(first[0].session_id, next[0].session_id);
     assert_eq!(
         (first[0].id.to_string(), next[0].id.to_string()),
@@ -433,7 +439,7 @@ fn a_second_run_adds_a_child_to_the_active_team() {
 fn a_ping_continues_a_failed_child_under_the_same_task_id() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
-    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let batch = ready(run(&gw, &facts(LEADER.into()), titled(["first"]))).unwrap();
     let child = batch[0].session_id.to_string();
     ready(scheduler.agent_patch(child.clone(), AgentStatus::Failed.into())).unwrap();
     let mut message = Message::new("continue".into(), Some("active".into()));
@@ -452,7 +458,7 @@ fn a_ping_continues_a_failed_child_under_the_same_task_id() {
 fn ending_a_task_wakes_its_waiter() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
-    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let batch = ready(run(&gw, &facts(LEADER.into()), titled(["first"]))).unwrap();
     let task = &batch[0].id.to_string();
     let running = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
     let running = json!(running);
@@ -477,7 +483,7 @@ fn ending_a_task_wakes_its_waiter() {
 fn a_task_names_the_cancelled_leader_turn_that_ended_it() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
-    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let batch = ready(run(&gw, &facts(LEADER.into()), titled(["first"]))).unwrap();
     let task = &batch[0].id.to_string();
     assert_eq!(ready(cancelled_turn(&gw, LEADER, task)).unwrap(), None);
     let child = batch[0].session_id.to_string();
@@ -490,12 +496,7 @@ fn a_task_names_the_cancelled_leader_turn_that_ended_it() {
 fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
-    let batch = ready(run(
-        &gw,
-        &facts(LEADER.into()),
-        json!({"tasks":["refuse","next"]}),
-    ))
-    .unwrap();
+    let batch = ready(run(&gw, &facts(LEADER.into()), titled(["refuse", "next"]))).unwrap();
     let result = ready(guest_task(
         &gw,
         LEADER,
@@ -536,16 +537,16 @@ impl crate::services::Events for TeamEvents {
 }
 
 fn only_child(status: AgentStatus) -> Agent {
-    let task = "check".to_owned();
     let mut row = Agent::new(
         "child".into(),
         LEADER.into(),
         LEADER.into(),
         "t1".into(),
-        task,
+        "Check".into(),
+        "check".into(),
         status,
-        1,
     );
+    row.iterations_used = 1;
     row.id = AgentRef::new(1);
     row
 }
@@ -616,7 +617,7 @@ fn a_leader_runs_as_many_children_as_the_contract_allows() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let tasks: Vec<_> = (0..=limit).map(|n| format!("task {n}")).collect();
-    ready(run(&gw, &facts(LEADER.into()), json!({"tasks":tasks}))).unwrap();
+    ready(run(&gw, &facts(LEADER.into()), titled(tasks))).unwrap();
     let rows = scheduler.rows.lock();
     assert_eq!(
         rows.iter()
@@ -631,7 +632,7 @@ fn a_leader_runs_as_many_children_as_the_contract_allows() {
 fn a_late_finish_keeps_the_follow_up() {
     let scheduler = Arc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
-    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let batch = ready(run(&gw, &facts(LEADER.into()), titled(["first"]))).unwrap();
     let id = batch[0].session_id.to_string();
     let previous = scheduler.rows.lock()[0].clone();
     ready(scheduler.agent_patch(id.clone(), AgentStatus::Cancelled.into())).unwrap();
@@ -650,7 +651,7 @@ fn a_cancel_during_a_finish_is_kept() {
         ..Default::default()
     });
     let gw = gateway(scheduler.clone());
-    let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
+    let batch = ready(run(&gw, &facts(LEADER.into()), titled(["first"]))).unwrap();
     let id = batch[0].session_id.as_str();
     let previous = scheduler.rows.lock()[0].clone();
     ready(finish(&gw, id, &previous, AgentStatus::Completed)).unwrap();

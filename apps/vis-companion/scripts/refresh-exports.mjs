@@ -1,88 +1,75 @@
-import ts from 'typescript';
+import { parseModule } from './syntax.ts';
 
 const componentName = /^[A-Z][a-z0-9]/;
-const wrappers = new Set(['memo', 'forwardRef', 'lazy', 'React.memo', 'React.forwardRef', 'React.lazy']);
-const bases = new Set(['Component', 'PureComponent', 'React.Component', 'React.PureComponent']);
+const wrapper = /^(React\.)?(memo|forwardRef|lazy)$/;
+const base = /^(React\.)?(Pure)?Component$/;
 
 function unwrap(node) {
-  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
-    node = node.expression;
-  }
+  while (['ParenthesizedExpression', 'TSAsExpression', 'TSSatisfiesExpression'].includes(node.type)) node = node.expression;
   return node;
 }
 
 function literal(node) {
-  return ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ||
-    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind) ||
-    (ts.isIdentifier(node) && node.text === 'undefined') ||
-    (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(node.operand));
-}
-
-function component(node) {
-  if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-    return node.heritageClauses?.some((clause) =>
-      clause.token === ts.SyntaxKind.ExtendsKeyword && bases.has(clause.types[0]?.expression.getText()));
-  }
-  return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node) ||
-    (ts.isCallExpression(node) && wrappers.has(node.expression.getText()));
+  if (node.type === 'Literal') return node.value === null ? node.raw === 'null' : /^(string|number|boolean)$/.test(typeof node.value);
+  return (node.type === 'TemplateLiteral' && node.expressions.length === 0) ||
+    (node.type === 'Identifier' && node.name === 'undefined') ||
+    (node.type === 'UnaryExpression' && node.operator === '-' && typeof node.argument.value === 'number');
 }
 
 function names(binding) {
-  if (ts.isIdentifier(binding)) return [binding.text];
-  return binding.elements.flatMap((item) => ts.isOmittedExpression(item) ? [] : names(item.name));
+  switch (binding?.type) {
+    case 'Identifier': return [binding.name];
+    case 'ObjectPattern': return binding.properties.flatMap((item) => names(item.value ?? item));
+    case 'ArrayPattern': return binding.elements.flatMap(names);
+    case 'AssignmentPattern': return names(binding.left);
+    case 'RestElement': return names(binding.argument);
+    default: return [];
+  }
 }
 
 // Inspect local declarations before aliases. Renaming a hook in an export
 // list does not turn it into a component. Type-only exports vanish at runtime.
 export function badExports(source, file = 'module.tsx') {
-  const root = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  if (root.parseDiagnostics.length) {
-    throw new Error(file + ': ' + ts.flattenDiagnosticMessageText(root.parseDiagnostics[0].messageText, '\n'));
+  const text = (node) => node ? source.slice(node.start, node.end) : '';
+  function component(node) {
+    if (/^Class/.test(node.type)) return base.test(text(node.superClass));
+    return /Function/.test(node.type) || (node.type === 'CallExpression' && wrapper.test(text(node.callee)));
   }
   const locals = new Map();
   const exported = [];
-  for (const node of root.statements) {
-    if (ts.isExportDeclaration(node)) {
-      if (node.isTypeOnly) continue;
-      const clause = node.exportClause;
-      if (!clause || !ts.isNamedExports(clause)) exported.push(['*']);
-      else {
-        for (const item of clause.elements) {
-          if (item.isTypeOnly) continue;
-          const local = (item.propertyName ?? item.name).text;
-          exported.push([item.name.text, node.moduleSpecifier ? undefined : local]);
-        }
-      }
-      continue;
+  // Each name that a declaration makes, with its value when that value cannot change.
+  function declare(node) {
+    if (node.declare) return [];
+    let made = [];
+    if (node.type === 'VariableDeclaration') {
+      made = node.declarations.flatMap(({ id, init }) => {
+        const value = node.kind === 'const' && id.type === 'Identifier' && init ? unwrap(init) : undefined;
+        return names(id).map((name) => [name, value]);
+      });
+    } else if (/^(FunctionDeclaration|TSDeclareFunction|ClassDeclaration|TSEnumDeclaration|TSModuleDeclaration)$/.test(node.type)) {
+      made = [[node.id?.name ?? 'default', node]];
     }
-    if (ts.isExportAssignment(node)) {
-      const value = unwrap(node.expression);
-      if (ts.isIdentifier(value)) exported.push(['default', value.text]);
-      else {
-        const name = value.name?.text ?? 'default';
-        locals.set(name, value);
-        exported.push(['default', name]);
+    for (const [name, value] of made) locals.set(name, value);
+    return made.map(([name]) => name);
+  }
+  for (const node of parseModule(source, file).body) {
+    if (node.type === 'ExportAllDeclaration') {
+      if (node.exportKind !== 'type') exported.push(['*']);
+    } else if (node.type === 'ExportNamedDeclaration') {
+      if (node.declaration) exported.push(...declare(node.declaration).map((name) => [name, name]));
+      if (node.exportKind === 'type') continue;
+      for (const item of node.specifiers) {
+        if (item.exportKind === 'type') continue;
+        exported.push([item.exported.name ?? item.exported.value, node.source ? undefined : item.local.name]);
       }
-      continue;
-    }
-    const flags = ts.getCombinedModifierFlags(node);
-    if (flags & ts.ModifierFlags.Ambient) continue;
-    function record(name, value) {
-      locals.set(name, value);
-      if (flags & ts.ModifierFlags.Export) {
-        exported.push([flags & ts.ModifierFlags.Default ? 'default' : name, name]);
-      }
-    }
-    if (ts.isVariableStatement(node)) {
-      const fixed = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
-      for (const decl of node.declarationList.declarations) {
-        const value = fixed && ts.isIdentifier(decl.name) && decl.initializer ? unwrap(decl.initializer) : undefined;
-        for (const name of names(decl.name)) record(name, value);
-      }
-    } else if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) ||
-               ts.isEnumDeclaration(node) || ts.isModuleDeclaration(node)) {
-      record(node.name?.text ?? 'default', node);
-    }
+    } else if (node.type === 'ExportDefaultDeclaration') {
+      if (node.declaration.type === 'TSInterfaceDeclaration') continue;
+      const [declared] = declare(node.declaration);
+      const value = unwrap(node.declaration);
+      const name = declared ?? (value.type === 'Identifier' ? value.name : value.id?.name ?? 'default');
+      if (!declared && value.type !== 'Identifier') locals.set(name, value);
+      exported.push(['default', name]);
+    } else declare(node);
   }
 
   return exported.flatMap(([name, local]) => {

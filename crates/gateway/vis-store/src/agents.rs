@@ -20,7 +20,7 @@ pub struct AgentRow {
     pub created_at: u64,
     pub resumed_turns: u64,
     pub resumed_at: Option<u64>,
-    pub title: Option<String>,
+    pub title: String,
     pub result: Option<String>,
     pub outcome: Option<AgentOutcome>,
     pub finished_at: Option<u64>,
@@ -41,7 +41,6 @@ impl From<AgentRow> for Agent {
         let turns: Vec<_> = row.turn_ids.into_iter().map(Into::into).collect();
         Self {
             id: row.id,
-            title: row.title,
             role: row.role,
             after: filled(row.after),
             result: row.result,
@@ -57,14 +56,15 @@ impl From<AgentRow> for Agent {
             busy_started_at: row.busy_started_at,
             elapsed_ms: Some(row.elapsed_ms),
             runs: filled(row.runs),
+            iterations_used: row.iterations_used,
             ..Self::new(
                 row.session_id.into(),
                 row.parent_id.into(),
                 row.leader_id.into(),
                 row.team_id.into(),
+                row.title,
                 row.task,
                 row.status,
-                row.iterations_used,
             )
         }
     }

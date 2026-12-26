@@ -4924,7 +4924,7 @@ export type Agents = AgentsAgent;
 export interface AgentsSpawn {
   task: string;
   /** A short label for people: one line of 1 to 60 characters. */
-  title?: string;
+  title: string;
   role?: AgentsRole;
   /** The tasks that must complete before this task starts: task ids such as a1, or session ids. */
   after?: string[];
@@ -4932,15 +4932,12 @@ export interface AgentsSpawn {
 }
 
 export interface AgentsRun {
-  tasks: (
-    | string
-    | {
-        task: string;
-        title?: string;
-        role?: AgentsRole;
-        after?: string[];
-      }
-  )[];
+  tasks: {
+    task: string;
+    title: string;
+    role?: AgentsRole;
+    after?: string[];
+  }[];
 }
 
 export interface AgentsSubagentTask {
@@ -5001,7 +4998,7 @@ export interface AgentsAgent {
   leader_id: string;
   team_id: string;
   task: string;
-  title?: string;
+  title: string;
   role?: AgentsRole;
   status:
     | 'waiting'

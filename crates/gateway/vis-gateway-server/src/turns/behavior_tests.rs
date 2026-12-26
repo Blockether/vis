@@ -1039,8 +1039,7 @@ pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> St
             parent: parent.into(),
             turn: "team".into(),
             task: "Try once.".into(),
-            session_title: "Child".into(),
-            title: None,
+            title: "Child".into(),
             role: AgentRole::Research,
             status: AgentStatus::Failed,
             model: "test-model".into(),
@@ -1896,7 +1895,7 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
                     sid,
                     turn,
                     "council.run",
-                    json!({"tasks":["Check parser"]}),
+                    json!({"tasks":[{"title":"Parser","task":"Check parser"}]}),
                 )
                 .await
                 .unwrap();

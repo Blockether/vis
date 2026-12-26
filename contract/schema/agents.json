@@ -15,7 +15,7 @@
           "pattern": "\\S"
         },
         "title": {
-          "description": "A short label for people: one line of 1 to 60 characters. Without it, people see the child number, such as A2.",
+          "description": "A short label for people: one line of 1 to 60 characters. Each subagent has one.",
           "type": "string",
           "minLength": 1,
           "maxLength": 60,
@@ -43,7 +43,8 @@
         }
       },
       "required": [
-        "task"
+        "task",
+        "title"
       ],
       "additionalProperties": false
     },
@@ -54,32 +55,26 @@
             "type": "array",
             "minItems": 1,
             "items": {
-              "anyOf": [
-                {
+              "type": "object",
+              "properties": {
+                "task": {
                   "$ref": "#/$defs/spawn/properties/task"
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "task": {
-                      "$ref": "#/$defs/spawn/properties/task"
-                    },
-                    "title": {
-                      "$ref": "#/$defs/spawn/properties/title"
-                    },
-                    "role": {
-                      "$ref": "#/$defs/spawn/properties/role"
-                    },
-                    "after": {
-                      "$ref": "#/$defs/spawn/properties/after"
-                    }
-                  },
-                  "required": [
-                    "task"
-                  ],
-                  "additionalProperties": false
+                "title": {
+                  "$ref": "#/$defs/spawn/properties/title"
+                },
+                "role": {
+                  "$ref": "#/$defs/spawn/properties/role"
+                },
+                "after": {
+                  "$ref": "#/$defs/spawn/properties/after"
                 }
-              ]
+              },
+              "required": [
+                "task",
+                "title"
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -416,6 +411,7 @@
         "leader_id",
         "team_id",
         "task",
+        "title",
         "status",
         "iterations_used"
       ],

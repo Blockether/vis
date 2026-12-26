@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { transformSync } from 'oxc-transform-react';
 import { chromium, webkit } from 'playwright';
-import ts from 'typescript';
 import { decode } from './decode-invitation.mjs';
 
 // Fail both sides of the pipe if either browser stalls before the second scan.
@@ -17,9 +17,7 @@ let returned;
 
 const source = ['enrollment', 'applicantQr'].map(name =>
   readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8')).join('\n');
-const script = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
+const script = transformSync('enrollment.ts', source).code;
 
 async function probe(engine) {
   const browser = await engine.launch();

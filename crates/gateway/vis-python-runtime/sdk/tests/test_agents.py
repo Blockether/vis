@@ -21,6 +21,7 @@ CHILD = {
     "leader_id": "leader",
     "team_id": "task",
     "task": "Check the contract",
+    "title": "Contract",
     "role": "verify",
     "status": "running",
     "iterations_used": 1,
@@ -48,7 +49,7 @@ def _spawn(row):
         return council_compatible(method, path, body) or (200, row)
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        return _team(client).spawn("Check the contract")
+        return _team(client).spawn("Check the contract", title="Contract")
 
 
 def _record(row):
@@ -68,7 +69,9 @@ def _record(row):
         raise AssertionError((method, path))
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        (task,) = _team(client).run(["Check the contract"])
+        (task,) = _team(client).run(
+            [{"title": "Check the contract", "task": "Check the contract"}]
+        )
         return task.record()
 
 
@@ -193,7 +196,7 @@ def test_async_council_run_records_and_cancels_a_task():
                 AsyncClient.gateway(url) as client,
                 client.bind(session="leader"),
             ):
-                (task,) = await aio.Council().run(["Check"])
+                (task,) = await aio.Council().run([{"title": "Check", "task": "Check"}])
                 assert (task.id, task.session_id) == ("a1", "child")
                 assert (await task.record()).status == "running"
                 assert await task.cancel()
@@ -217,6 +220,7 @@ def test_managed_team_transport():
         assert isinstance(team, Council)
         child = team.spawn(
             "Check the contract",
+            title="Contract",
             role="verify",
             key="contract",
         )
@@ -233,6 +237,7 @@ def test_managed_team_transport():
                 "/v1/sessions/leader/agents",
                 {
                     "task": "Check the contract",
+                    "title": "Contract",
                     "role": "verify",
                     "key": "contract",
                 },
@@ -311,7 +316,7 @@ def test_one_owner_task_loop_ignores_oversized_unrelated_frames(count):
         raise AssertionError(route.path)
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        handles = _team(client).run(["Check"] * count)
+        handles = _team(client).run([{"title": "Check", "task": "Check"}] * count)
         try:
             assert opened.wait(30)
             assert wait(handles, timeout=0.05).not_done == set(handles)
@@ -373,7 +378,7 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
         Client.gateway(url) as client,
         client.bind(session="leader"),
     ):
-        [agent] = Council().run(["Check"])
+        [agent] = Council().run([{"title": "Check", "task": "Check"}])
         assert opened.wait(30)
         first = Shell.attach("process")
         attached = Shell.attach("process")
@@ -457,7 +462,7 @@ def test_task_observer_worker_death_requires_cancellation_evidence(death):
         raise AssertionError(route.path)
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        (child,) = _team(client).run(["work"])
+        (child,) = _team(client).run([{"title": "work", "task": "work"}])
         if death == "unknown":
             with pytest.raises(GatewayError) as failure:
                 _result(child)
@@ -492,7 +497,7 @@ def test_child_controls_answer_records_without_settling_the_task():
                 after=1 if ids != ("a1",) else 0,
             )
         if path.endswith("/run"):
-            if json.loads(body)["tasks"][0] == "Check":
+            if json.loads(body)["tasks"][0]["task"] == "Check":
                 submitted[:] = ["a1"]
                 return 200, [{"id": "a1", "session_id": "child"}]
             submitted[:] = ["a2", "a3"]
@@ -518,7 +523,7 @@ def test_child_controls_answer_records_without_settling_the_task():
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         team = _team(client)
-        (task,) = team.run(["Check"])
+        (task,) = team.run([{"title": "Check", "task": "Check"}])
         assert task.session_id
         assert (task.id, task.session_id, task.task_id) == ("a1", "child", "a1")
         assert task.record().question == "May I write docs?"
@@ -536,8 +541,8 @@ def test_child_controls_answer_records_without_settling_the_task():
         assert not task.cancel()
         followup, dependent = team.run(
             [
-                {"task": "Continue", "role": "implement"},
-                {"task": "Verify", "after": [task, "a3"]},
+                {"title": "Continue", "task": "Continue", "role": "implement"},
+                {"title": "Verify", "task": "Verify", "after": [task, "a3"]},
             ]
         )
         assert (followup.id, followup.session_id, followup.task_id) == (
@@ -549,18 +554,20 @@ def test_child_controls_answer_records_without_settling_the_task():
         assert _result(dependent).status == "blocked"
         assert task.result().answer == task.record().answer == "Checked"
         with pytest.raises(ValueError, match="another session"):
-            _team(client, sid="unowned").run([{"task": "Continue", "after": [task]}])
+            _team(client, sid="unowned").run(
+                [{"title": "Continue", "task": "Continue", "after": [task]}]
+            )
         launches = [
             json.loads(body)
             for method, path, _, body in calls
             if path.endswith("/agents/run")
         ]
         assert launches == [
-            {"tasks": ["Check"]},
+            {"tasks": [{"title": "Check", "task": "Check"}]},
             {
                 "tasks": [
-                    {"task": "Continue", "role": "implement"},
-                    {"task": "Verify", "after": ["child", "a3"]},
+                    {"title": "Continue", "task": "Continue", "role": "implement"},
+                    {"title": "Verify", "task": "Verify", "after": ["child", "a3"]},
                 ]
             },
         ]
@@ -603,7 +610,7 @@ def test_cancel_observes_host_settlement_and_sends_one_mutation(accepted):
         )
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        (task,) = _team(client).run(["Check"])
+        (task,) = _team(client).run([{"title": "Check", "task": "Check"}])
         assert task.cancel() is accepted
         assert cancelled.is_set() and not task.done()
         settled.set()
@@ -678,7 +685,7 @@ def test_extension_task_polls_on_the_background_host_door():
         SimpleNamespace(request=exchange, contract_problems=contract_problems)
     )
     with _binding.bind(_binding.Binding(backend, "host", session_id="leader")):
-        (task,) = Council().run(["Check"])
+        (task,) = Council().run([{"title": "Check", "task": "Check"}])
         assert polled.wait(3)
         assert not wait([task], timeout=0.16).done
         assert task.cancel()
@@ -707,7 +714,7 @@ def test_foreign_task_status_is_not_accepted_as_a_child_result():
         )
 
     with endpoint(respond) as (url, _), Client.gateway(url) as client:
-        (task,) = _team(client).run(["Check"])
+        (task,) = _team(client).run([{"title": "Check", "task": "Check"}])
         assert wait([task], timeout=3).done == {task}
         assert isinstance(task.exception(), ProtocolError)
         with pytest.raises(ProtocolError):
@@ -790,7 +797,7 @@ def test_unavailable_council_binding_does_not_block_team_controls(code):
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         team = _team(client)
-        team.spawn("Check the contract")
+        team.spawn("Check the contract", title="Contract")
         for communicate in (
             lambda: team.space_id,
             team.members,
@@ -833,14 +840,17 @@ def test_group_members_are_not_the_managed_team():
 @pytest.mark.parametrize(
     "opts",
     [
-        {"task": " "},
-        {"task": "x", "role": " "},
+        {"task": " ", "title": "x"},
+        {"task": "x", "title": " "},
+        {"task": "x", "title": "x", "role": " "},
     ],
 )
 def test_spawn_rejects_invalid_input_before_http(opts):
     with endpoint(council_compatible) as (url, calls), Client.gateway(url) as client:
         with pytest.raises(ValueError):
             _team(client).spawn(**opts)
+        with pytest.raises(TypeError, match="title"):
+            _team(client).spawn("x")
         assert not any("/agents" in path for _, path, _, _ in calls)
 
 
@@ -871,24 +881,30 @@ def test_team_and_child_fields_are_frozen():
     "operation,kwargs",
     [
         ("run", {"tasks": []}),
-        ("run", {"tasks": [{"task": "x", "key": "k"}]}),
-        ("run", {"tasks": [{"task": "x", "child": "a1"}]}),
-        ("run", {"tasks": [{"task": "x", "iteration_budget": 4}]}),
-        ("run", {"tasks": [{"task": "x", "files": {"write": ["a"]}}]}),
+        ("run", {"tasks": ["Check"]}),
+        ("run", {"tasks": [{"task": "Check"}]}),
+        ("run", {"tasks": [{"task": "x", "title": "x", "key": "k"}]}),
+        ("run", {"tasks": [{"task": "x", "title": "x", "child": "a1"}]}),
+        ("run", {"tasks": [{"task": "x", "title": "x", "iteration_budget": 4}]}),
+        ("run", {"tasks": [{"task": "x", "title": "x", "files": {"write": ["a"]}}]}),
         ("answer", {"session_id": "child", "text": ""}),
-        ("run", {"tasks": [{"task": "x", "provider": "p", "model": "small"}]}),
+        (
+            "run",
+            {"tasks": [{"task": "x", "title": "x", "provider": "p", "model": "small"}]},
+        ),
         (
             "run",
             {
                 "tasks": [
                     {
                         "task": "x",
+                        "title": "x",
                         "allowed_models": [{"provider": "p", "model": "small"}],
                     }
                 ]
             },
         ),
-        ("spawn", {"task": "x", "key": ""}),
+        ("spawn", {"task": "x", "title": "x", "key": ""}),
     ],
 )
 def test_team_operations_validate_before_http(operation, kwargs):
@@ -901,14 +917,26 @@ def test_team_operations_validate_before_http(operation, kwargs):
 @pytest.mark.parametrize(
     "operation,kwargs,code",
     [
-        ("spawn", {"task": "Check the contract"}, "inactive-session"),
-        ("spawn", {"task": "Check the contract"}, "no-checkpoint"),
         (
             "spawn",
-            {"task": "Check the contract", "key": "retry"},
+            {"task": "Check the contract", "title": "Contract"},
+            "inactive-session",
+        ),
+        ("spawn", {"task": "Check the contract", "title": "Contract"}, "no-checkpoint"),
+        (
+            "spawn",
+            {"task": "Check the contract", "title": "Contract", "key": "retry"},
             "idempotency-conflict",
         ),
-        ("run", {"tasks": [{"task": "Continue", "after": ["unowned"]}]}, "not-owned"),
+        (
+            "run",
+            {
+                "tasks": [
+                    {"title": "Continue", "task": "Continue", "after": ["unowned"]}
+                ]
+            },
+            "not-owned",
+        ),
     ],
 )
 def test_host_refusals_remain_errors_without_retry(operation, kwargs, code):
@@ -934,7 +962,7 @@ def test_empty_team_and_default_spawn():
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         team = _team(client)
-        team.spawn("Check the contract")
+        team.spawn("Check the contract", title="Contract")
         assert not hasattr(team, "route")
         bodies = [
             json.loads(body)
@@ -942,7 +970,7 @@ def test_empty_team_and_default_spawn():
             if "/agents" in path and method == "POST"
         ]
         assert bodies == [
-            {"task": "Check the contract"},
+            {"task": "Check the contract", "title": "Contract"},
         ]
 
 
@@ -959,6 +987,7 @@ def test_all_lifecycle_states_and_optional_response_defaults(status):
             "leader_id",
             "team_id",
             "task",
+            "title",
             "iterations_used",
         )
     }
@@ -980,6 +1009,7 @@ def test_managed_team_recipe(capsys):
         team = _team(client)
         child = team.spawn(
             "Check the SDK contract; report test evidence and remaining risks",
+            title="SDK contract",
             key="sdk-contract",
         )
         assert child.session_id == CHILD["session_id"]

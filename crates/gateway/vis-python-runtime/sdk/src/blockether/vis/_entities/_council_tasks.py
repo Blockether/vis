@@ -198,6 +198,7 @@ class Subagent:
     leader_id: str
     team_id: str
     task: str
+    title: str
     status: str
     iterations_used: int
     role: str | None = None
@@ -208,7 +209,6 @@ class Subagent:
     question_entry_id: int | None = None
     activity: str | None = None
     note: str | None = None
-    title: str | None = None
     result: str | None = None
     outcome: str | None = None
     created_at: int | None = None

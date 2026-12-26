@@ -29,7 +29,6 @@ import {
   isLive,
   hasStarted,
   agentStatus,
-  agentLabel,
   teamClockTime,
   type LeaderLane,
   leaderParts,
@@ -82,7 +81,7 @@ function StatusDots({ agents }: { agents: readonly AgentsAgent[] }) {
   const rest = rows.length - MAX_DOTS;
   return (
     <span className="flex shrink-0 items-baseline gap-(--layout-compact)" data-team-dots>
-      <span role="img" aria-label={rows.map((agent) => `${agentLabel(agent, rows)} ${agentStatus(agent).text}`).join(', ')} className="flex translate-y-[calc(0.1875rem_-_0.5cap)] items-center gap-(--layout-xs)">
+      <span role="img" aria-label={rows.map((agent) => `${agent.title} ${agentStatus(agent).text}`).join(', ')} className="flex translate-y-[calc(0.1875rem_-_0.5cap)] items-center gap-(--layout-xs)">
         {rows.slice(0, MAX_DOTS).map((agent) => (
           <span key={agent.session_id} className={`size-1.5 ${STATUS_DOT[agentStatus(agent).text]}`} />
         ))}
@@ -240,7 +239,7 @@ function columnWidths(rows: readonly AgentsAgent[], leader?: LeaderLane): CSSPro
   const widest = (least: string, words: string[]) => Math.max(least.length, ...words.map((word) => word.length));
   return {
     '--role': `${Math.max(leader ? LEADER_ROLE.length : 0, ROLE_WIDTH)}ch`,
-    '--title': `${widest('title', rows.map((agent) => agentLabel(agent, rows))) + 1}ch`,
+    '--title': `${widest('title', rows.map((agent) => agent.title)) + 1}ch`,
     '--time': `${leader ? LEADER_TIME_WIDTH : 7}ch`,
   } as CSSProperties;
 }
@@ -329,15 +328,15 @@ function FocusTable({ rows, leader, onSelect, now }: TableProps) {
       const time = agentTime(agent, now);
       return <Button variant="plain" nativeClick key={agent.session_id} disabled={!hasStarted(agent)} onClick={() => onSelect(agent.session_id)}
         className="grid w-full grid-cols-[auto_1fr_auto] items-baseline gap-x-(--layout-md) border-l border-accent-ink pl-(--layout-sm) text-left hover:bg-panel">
-        <b>{agentLabel(agent, rows)}</b><StatusWord status={agentStatus(agent)}/>
+        <b>{agent.title}</b><StatusWord status={agentStatus(agent)}/>
         <TimeLabel className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</TimeLabel>
         <span className="col-span-full text-dialog-hint"><RowNote>{agentUpdate(agent, rows)}</RowNote></span>
       </Button>;
     })}
     {done.length > 0 && <details className="border-t border-edge-strong pt-(--layout-sm)">
-      <summary className="cursor-pointer text-ok-ink">Done · {done.map(agent => agentLabel(agent, rows)).join(' · ')}</summary>
+      <summary className="cursor-pointer text-ok-ink">Done · {done.map(agent => agent.title).join(' · ')}</summary>
       {done.map(agent => <Button variant="plain" nativeClick key={agent.session_id} className="block w-full py-(--layout-xs) text-left" onClick={() => onSelect(agent.session_id)}>
-        <b>{agentLabel(agent, rows)} </b><RowNote>{agentUpdate(agent, rows)}</RowNote>
+        <b>{agent.title} </b><RowNote>{agentUpdate(agent, rows)}</RowNote>
       </Button>)}
     </details>}
   </div>;
@@ -372,7 +371,7 @@ function ActivityRows({ rows, leader, onSelect, now, tree }: TableProps & { tree
                   {done ? '✓' : running ? (tree ? '✳' : '◉') : '·'}
                 </span>
                 <span className="min-w-0 truncate group-enabled:group-hover:underline">
-                  <span className={done ? 'text-dialog-hint' : 'emphasis-strong'}>{agentLabel(agent, rows)}</span>
+                  <span className={done ? 'text-dialog-hint' : 'emphasis-strong'}>{agent.title}</span>
                   {tree && <span className="ml-(--layout-sm) hidden text-dialog-hint sm:inline">{agentRole(agent).text}</span>}
                 </span>
                 <span className="flex items-baseline gap-(--layout-gap) whitespace-nowrap figures-table">
@@ -709,7 +708,7 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className="flex min-w-0 items-center gap-(--layout-gap)">
                   <AgentRoleIcon agent={agent} />
-                  {agent.title?.trim() && <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agent.title.trim()}</span>}
+                  <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agent.title}</span>
                 </span>
                 <span className="sr-only">{status.text}</span>
               </AgentReply>
@@ -792,7 +791,7 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
             >
               <span className={`order-2 casing-heading ${role.ink}`}>{role.text}</span>
               <Tooltip className="order-1 min-w-0" content={taskNote(agent.task)}>
-                <span className="emphasis-strong [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
+                <span className="emphasis-strong [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agent.title}</span>
               </Tooltip>
               {update && (
                 <Tooltip className="order-5 col-span-3 min-w-0" content={<RowNote>{update}</RowNote>}>
@@ -831,7 +830,7 @@ function WideAgentTable(props: TableProps) {
               >
                 <span className={`casing-heading ${role.ink}`}>{role.text}</span>
                 <Tooltip className="min-w-0" content={taskNote(agent.task)}>
-                  <span className="emphasis-strong [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
+                  <span className="emphasis-strong [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agent.title}</span>
                 </Tooltip>
                 <Tooltip className="min-w-0" content={update && <RowNote>{update}</RowNote>}>
                   <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
@@ -922,7 +921,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                 >
                   <span className={`group-enabled:group-hover:underline ${role.ink}`}>
                     {keys[index]}
-                    <span className="sr-only"> {agent.title?.trim()}</span>
+                    <span className="sr-only"> {agent.title}</span>
                   </span>
                   <span aria-hidden className="relative h-2 self-center">
                     {parts.map((part) => (
@@ -956,7 +955,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
               <span className={role.ink}>{keys[index]}</span>
               <span className={`casing-heading ${role.ink}`}>{role.text}</span>
               <Tooltip className="min-w-0" content={taskNote(agent.task)}>
-                <span className="emphasis-strong [overflow-wrap:anywhere]">{agent.title?.trim()}</span>
+                <span className="emphasis-strong [overflow-wrap:anywhere]">{agent.title}</span>
               </Tooltip>
               <Tooltip className={LEGEND_NOTE} content={update && <RowNote>{update}</RowNote>}>
                 <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>

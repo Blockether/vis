@@ -415,26 +415,25 @@ fn put(args: &mut Value, key: &str, value: Value) {
     }
 }
 
-fn fit_title(args: &mut Value) -> Result<(), ApiError> {
-    if args.get("title").is_some() {
-        let title = needed(args, "title")?;
-        if title.trim().is_empty() || title.contains(['\r', '\n']) {
-            return Err(invalid(
-                "Give the subagent a non-empty, single-line title or omit it.",
-            ));
-        }
-        // Only the display label is bounded. Preserve the full task.
-        let title: String = title.trim().chars().take(60).collect();
-        put(args, "title", title.into());
+fn fit_title(args: &mut Value) -> Result<String, ApiError> {
+    let title = str_field(args, "title").map_or("", str::trim);
+    if title.is_empty() || title.contains(['\r', '\n']) {
+        return Err(invalid(
+            "Each subagent needs a title: one short line for people, like \
+             {\"title\": \"Check the parser\", \"task\": ...}. No subagent started.",
+        ));
     }
-    Ok(())
+    // Only the display label is bounded. Preserve the full task.
+    let title: String = title.chars().take(60).collect();
+    put(args, "title", title.as_str().into());
+    Ok(title)
 }
 
 /// One task to start.
 #[derive(Debug)]
 struct SpawnRequest {
     task: String,
-    title: Option<String>,
+    title: String,
     role: AgentRole,
     after: Vec<String>,
     key: Option<String>,
@@ -453,7 +452,7 @@ fn read_spawn(mut args: Value, batch: bool) -> Result<SpawnRequest, ApiError> {
         },
     )?;
     council::safe_text(needed(&args, "task")?, 65_536)?;
-    fit_title(&mut args)?;
+    let title = fit_title(&mut args)?;
     if args.get("key").is_some() {
         bounded(&args, "key", 256, false)?;
     }
@@ -470,7 +469,7 @@ fn read_spawn(mut args: Value, batch: bool) -> Result<SpawnRequest, ApiError> {
     };
     Ok(SpawnRequest {
         task: needed(&args, "task")?.into(),
-        title: str_field(&args, "title").map(str::to_owned),
+        title,
         role,
         after,
         key: str_field(&args, "key").map(str::to_owned),
@@ -632,14 +631,12 @@ async fn spawn(
         status = AgentStatus::Waiting;
     }
     let child = council::call_id(gw)?;
-    let title = request.title.clone();
     let created = store
         .agent_create(AgentCreate {
             id: child.clone(),
             state_id: council::call_id(gw)?,
             parent: sid.clone(),
             turn: context.turn_id,
-            session_title: title.unwrap_or_else(|| request.task.chars().take(80).collect()),
             task: request.task,
             title: request.title,
             role: request.role,
@@ -1368,23 +1365,20 @@ async fn run(
 ) -> Result<Vec<SubagentTask>, ApiError> {
     allowed_fields(&args, &["tasks"])?;
     let tasks = match args.get_mut("tasks").map(Value::take) {
-        Some(Value::Array(tasks)) if !tasks.is_empty() => tasks,
+        Some(Value::Array(tasks)) if !tasks.is_empty() && tasks.iter().all(Value::is_object) => {
+            tasks
+        }
         _ => {
             return Err(invalid(
-                "Invalid subagent run arguments: tasks. Give a non-empty list of strings or \
-                 {\"task\": ..., \"role\": \"research|implement|verify\"}. No subagent started.",
+                "Invalid subagent run arguments: tasks. Give a non-empty list of \
+                 {\"title\": ..., \"task\": ..., \"role\": \"research|implement|verify\"}. No subagent started.",
             ));
         }
     };
     let owner = &parent.session.id;
     let mut requests = Vec::with_capacity(tasks.len());
     for task in tasks {
-        let args = if task.is_string() {
-            json!({"task":task})
-        } else {
-            task
-        };
-        requests.push(read_spawn(args, true)?);
+        requests.push(read_spawn(task, true)?);
     }
     let batch = council::call_id(gw)?;
     let mut started = Vec::new();
@@ -2403,8 +2397,19 @@ mod tests {
 
     fn child(id: &str, team: &str, status: AgentStatus) -> Agent {
         let leader = || "leader".into();
-        let task = "check".to_owned();
-        Agent::new(id.into(), leader(), leader(), team.into(), task, status, 1)
+        let (title, task) = ("Check".to_owned(), "check".to_owned());
+        Agent {
+            iterations_used: 1,
+            ..Agent::new(
+                id.into(),
+                leader(),
+                leader(),
+                team.into(),
+                title,
+                task,
+                status,
+            )
+        }
     }
 
     fn reply_to(id: u64) -> CouncilEntry {
@@ -2442,9 +2447,13 @@ mod tests {
             let args = |title: Value| json!({"task":task, "title":title});
             let request = read_spawn(args("Ł".repeat(65).into()), batch).unwrap();
             assert_eq!(request.task, task);
-            assert_eq!(request.title.unwrap().chars().count(), 60);
-            for invalid in [json!(" "), json!("two\nlines"), json!(42)] {
+            assert_eq!(request.title.chars().count(), 60);
+            for invalid in [json!(null), json!(" "), json!("two\nlines"), json!(42)] {
                 assert!(read_spawn(args(invalid), batch).is_err());
+            }
+            // A title is never optional, and a bare task text has none.
+            for untitled in [json!({"task":task}), json!(task)] {
+                assert!(read_spawn(untitled, batch).is_err());
             }
         }
     }

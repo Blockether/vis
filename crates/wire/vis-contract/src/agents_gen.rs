@@ -93,11 +93,9 @@ pub struct Agent {
     pub team_id: crate::ids::TurnId,
     /// Bounds: `minLength` 1.
     pub task: String,
-    /// A short label for people: one line of 1 to 60 characters. Without it, people see the child
-    /// number, such as A2.
+    /// A short label for people: one line of 1 to 60 characters. Each subagent has one.
     /// Bounds: `minLength` 1, `maxLength` 60, `pattern` `^[^\r\n]*\S[^\r\n]*$`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<AgentRole>,
     pub status: AgentStatus,
@@ -184,55 +182,6 @@ pub struct Agent {
     /// of its status, so a failed run stays visible after a resume.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runs: Option<Vec<AgentRun>>,
-}
-
-impl Agent {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(
-        session_id: crate::ids::SessionId,
-        parent_id: crate::ids::SessionId,
-        leader_id: crate::ids::SessionId,
-        team_id: crate::ids::TurnId,
-        task: String,
-        status: AgentStatus,
-        iterations_used: u64,
-    ) -> Self {
-        Self {
-            id: None,
-            session_id,
-            parent_id,
-            leader_id,
-            team_id,
-            task,
-            title: None,
-            role: None,
-            status,
-            after: None,
-            iterations_used,
-            provider: None,
-            model: None,
-            pending_input: None,
-            pending_input_count: None,
-            question: None,
-            question_entry_id: None,
-            activity: None,
-            note: None,
-            result: None,
-            outcome: None,
-            created_at: None,
-            resumed_at: crate::nullable::Nullable::Absent,
-            started_at: None,
-            finished_at: None,
-            inherited_turns: None,
-            resumed_turns: None,
-            turn_ids: None,
-            worked_ms: None,
-            busy_started_at: None,
-            elapsed_ms: None,
-            runs: None,
-        }
-    }
 }
 
 /// The receipt from the sandbox tool council.cancel. A terminal child keeps its original status.

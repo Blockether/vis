@@ -195,7 +195,8 @@ Reuse `after` and the same filters. Reading leaves notifications pending.
 
 ### Choose who to notify
 
-In a session block, `kids = await council.run(["Check the parser"])` starts a child.
+In a session block, `kids = await council.run([{"title": "Check the parser", "task": "Run the parser tests"}])`
+starts a child. Each task needs a `title`: people see it in the team.
 Call `council.run` again in the same turn to add children to the team. To reach the
 first child instead, use `await council.publish(content, ping=[kids[0]])`.
 Pass the whole handle, not its token. A handle names one task; the ping goes to the

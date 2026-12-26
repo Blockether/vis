@@ -14,7 +14,6 @@ import { stageGraph, stageLayout } from './team-stages';
 import { TeamArrows, TeamView as TeamViewContext } from './team-view';
 import { TurnAgents } from './AgentTeam';
 import {
-  agentLabel,
   agentStatus,
   agentTime,
   agentBars,
@@ -43,7 +42,7 @@ function waitActivity(operation: string, duration_ms?: number): NonNullable<Held
   };
 }
 const child: AgentsAgent = { session_id: 'child', parent_id: 'leader', leader_id: 'leader', team_id: 'turn-1',
-  task: 'Verify the contract', status: 'running', iterations_used: 2,
+  task: 'Verify the contract', title: 'Contract', status: 'running', iterations_used: 2,
   provider: 'p', model: 'small', created_at: T0 };
 const props = { onOpen: vi.fn() };
 
@@ -315,28 +314,6 @@ describe('agent rows', () => {
     expect(agentStatus({ ...child, status: 'cancelled' } as AgentsAgent)).toEqual({ text: 'cancelled', ink: 'text-warn' });
   });
 
-  it('names an agent by its title, else by #N in the spawn order of its team', () => {
-    const team = [
-      { ...child, session_id: 'b', created_at: T0 + 2 },
-      { ...child, session_id: 'a', created_at: T0 + 1, title: '  Map routes ' },
-      { ...child, session_id: 'other', team_id: 'turn-2', created_at: T0 },
-    ];
-    expect(team.map((agent) => agentLabel(agent, team))).toEqual(['A2', 'Map routes', 'A1']);
-  });
-
-  // User report: an untitled agent of a later team stood as `A5 | A1`, two numbers for one agent.
-  it('shows one identifier for an untitled agent: its task id, with only the role icon beside it', () => {
-    const team = [4, 5].map((n) => ({ ...child, session_id: `v${n}`, id: `a${n}`, title: undefined, role: 'verify' as const, created_at: T0 + n }));
-    expect(team.map((agent) => agentLabel(agent, team))).toEqual(['A4', 'A5']);
-    renderOpen(<TeamViewContext.Provider value="mix">
-      <AgentDock sid="leader" runningTurnId="turn-1" onOpen={vi.fn()} agents={team} />
-    </TeamViewContext.Provider>);
-    expect(document.body.textContent).not.toMatch(/A[12]/);
-    expect(document.body.textContent).toContain('A4');
-    expect(document.body.textContent).not.toContain('verify');
-    expect(screen.getAllByRole('img', { name: 'verify' })).toHaveLength(2);
-  });
-
   // User report 2026-11-21: each follow-up Council ping reset the time of an agent.
   // The store keeps the time of the ended tasks in worked_ms, so a row adds no earlier task.
   it('adds the current task to the stored time of an agent, and stops it while the agent does not work', () => {
@@ -554,7 +531,7 @@ describe('agent rows', () => {
     expect(agentUpdate({ ...child, status: 'failed', result: 'Read 41 of 60 files' })).toBe('Read 41 of 60 files');
     expect(agentUpdate({ ...child, status: 'failed' })).toBeUndefined();
     renderOpen(<TurnAgents {...props} agents={[{ ...child, ...asks, note: 'The bug is in tokenize' }]} />);
-    expect(rowTexts()[0]).toMatch(/^—A1The bug is in tokenize/);
+    expect(rowTexts()[0]).toMatch(/^—ContractThe bug is in tokenize/);
     expect(screen.queryByText(/old API/)).not.toBeInTheDocument();
   });
 
@@ -575,7 +552,7 @@ describe('agent rows', () => {
       { ...child, session_id: 'late', created_at: T0 + 5, pending_input: true },
       { ...child, session_id: 'early', created_at: T0 + 1, status: 'completed' },
     ]} />);
-    expect(rowTexts()).toEqual([expect.stringMatching(/^—A1done$/), expect.stringMatching(/^—A2Verify the contract.*\d+[hms]running$/)]);
+    expect(rowTexts()).toEqual([expect.stringMatching(/^—Contractdone$/), expect.stringMatching(/^—ContractVerify the contract.*\d+[hms]running$/)]);
   });
 
   // A form of a subagent opens in the form prompt of the leader session, like any
@@ -610,8 +587,8 @@ describe('agent rows', () => {
   // User report 2026-11-03: a row opened a sheet with an Open button before the agent session.
   it('opens the session of an agent from its row, with no sheet between', () => {
     const onOpen = vi.fn();
-    renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[child, { ...child, session_id: 'second' }]} />);
-    fireEvent.click(screen.getByRole('button', { name: /^—A2/ }));
+    renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[child, { ...child, session_id: 'second', title: 'Second' }]} />);
+    fireEvent.click(screen.getByRole('button', { name: /^—Second/ }));
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('second');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -866,8 +843,8 @@ describe('leader row', () => {
     fireEvent.click(screen.getByRole('button', { expanded: false }));
     expect(tableRows()).toEqual([
       'leaderI wait for the reviews.15srunning',
-      expect.stringMatching(/^—A1/),
-      expect.stringMatching(/^—A1/),
+      expect.stringMatching(/^—Contract/),
+      expect.stringMatching(/^—Contract/),
     ]);
   });
 });
@@ -925,15 +902,15 @@ describe('agent team reader', () => {
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 1, total: 2 },
       agents: [{ ...child, session_id: 'second', status: 'queued' }] });
-    expect(rowTexts().filter((text) => text?.startsWith('—A'))).toHaveLength(2);
+    expect(rowTexts().filter((text) => text?.startsWith('—Contract'))).toHaveLength(2);
     await stream.refresh();
     stream.detail([{ ...child, status: 'completed' }]);
     expect(screen.getByText('done')).toBeInTheDocument();
-    expect(rowTexts().filter((text) => text?.startsWith('—A'))).toHaveLength(1);
+    expect(rowTexts().filter((text) => text?.startsWith('—Contract'))).toHaveLength(1);
     expect(remember).toHaveBeenLastCalledWith('leader', [{ ...child, status: 'completed' }]);
     await stream.refresh();
     stream.detail();
-    expect(screen.queryByRole('button', { name: /^—A1/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^—Contract/ })).not.toBeInTheDocument();
   });
 
   // User report 2026-11-22: the gateway gives the stored clock of each team. The detail frame
@@ -1009,6 +986,6 @@ describe('agent team reader', () => {
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 0 },
       agents: [], removed: [child.session_id], team_clocks: [{ turn_id: 'turn-1', worked_ms: 0 }] });
-    expect(screen.queryByRole('button', { name: /^—A1/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^—Contract/ })).not.toBeInTheDocument();
   });
 });

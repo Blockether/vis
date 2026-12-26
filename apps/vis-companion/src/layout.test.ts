@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
-import ts from 'typescript';
+import type { ESTree } from 'vite';
 import { expect, it } from 'vitest';
+import { childNodes, parseModule } from '../scripts/syntax.ts';
 
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
   exclude: ['**/*.test.*'],
@@ -103,53 +104,15 @@ it('uses shared spacing inside expanded settings', () => {
   expect(readFileSync('src/layout.css', 'utf8')).toContain('@utility settings-expanded');
 });
 
-// A row that already owns the gutter must not inherit another inset from its wrapper.
-function rowInsets(file: string, source: string) {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-  const errors: string[] = [];
-  const leading = /\bp[xls]?-\(--layout-|\brail-list-row\b/;
-  const trailing = /\bp[re]-\(--layout-/;
-  const constants = new Map<string, string>();
-  type Tag = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
-  function classes(tag: Tag) {
-    const attr = tag.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === 'className');
-    const text = attr && ts.isJsxAttribute(attr) ? attr.initializer?.getText() ?? '' : '';
-    return text.replace(/\b[A-Z][A-Z_]+\b/g, (name) => constants.get(name) ?? name);
+/** Visit each JSX element of `source`, with the node around it. */
+function eachElement(file: string, source: string, check: (element: ESTree.JSXElement, parent?: ESTree.Node) => void) {
+  function visit(node: ESTree.Node, parent?: ESTree.Node) {
+    if (node.type === 'VariableDeclarator') constants(node);
+    if (node.type === 'JSXElement') check(node, parent);
+    childNodes(node).forEach((child) => visit(child, node));
   }
-  function visit(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && node.initializer && ts.isStringLiteral(node.initializer)) {
-      constants.set(node.name.getText(), node.initializer.text);
-    }
-    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
-      const tag = node.tagName.getText();
-      const parent = ts.isJsxOpeningElement(node) ? node.parent.parent : node.parent;
-      const own = classes(node);
-      const row = /^(SearchInput|SettingsSearch|Item|DropdownMenuItem)$/.test(tag) || own.includes('rail-list-row');
-      const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-      if (row && ts.isJsxElement(parent)) {
-        const wrapper = classes(parent.openingElement);
-        // A trailing action can own the right edge beside a flexible row.
-        const hasAction = parent.children.some((child) =>
-          child.pos >= node.end && !ts.isJsxText(child) && !(ts.isJsxExpression(child) && !child.expression));
-        if (leading.test(wrapper) || (trailing.test(wrapper) && !hasAction)) {
-          errors.push(`${file}:${line} ${tag} already has a gutter. Remove the wrapper inset.`);
-        }
-      }
-      if (row && /\bp[xlrse]?-\(--layout-/.test(own)) {
-        errors.push(`${file}:${line} ${tag} overrides the shared gutter.`);
-      }
-      const list = tag === 'ul' && /\b(?:role|aria-label)=/.test(node.getText());
-      const option = /\brole=['"]option['"]/.test(node.attributes.getText());
-      if ((list || option) && /\bpx-\(--layout-(?!gutter\))/.test(own)) {
-        errors.push(`${file}:${line} Use the shared gutter for cards or put the inset on clickable rows.`);
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(tree);
-  return errors;
+  visit(parseModule(source, file));
 }
-
 it('detects doubled gutters even when both elements use layout tokens', () => {
   expect(rowInsets('a.tsx', '<div className="sm:px-(--layout-sm)"><SearchInput /></div>')).toHaveLength(1);
   expect(rowInsets('a.tsx', '<div className="py-(--layout-sm)"><SearchInput /></div>')).toEqual([]);

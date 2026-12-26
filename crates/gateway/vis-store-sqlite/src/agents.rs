@@ -451,7 +451,7 @@ impl AgentStore for SqliteStore {
                     input.state_id,
                     id,
                     root_id,
-                    input.session_title,
+                    input.title,
                     input.model,
                     input.provider,
                     at
@@ -574,8 +574,8 @@ mod tests {
         let child = create("child", "tui");
         let other = create("other", "api");
         db.write(|sql| {
-            sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at)
-            VALUES(?1,?2,?2,'team','check',1,0,'k','f',X'',1)",params![child,leader])?;
+            sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at)
+            VALUES(?1,?2,?2,'team','check','Check',1,0,'k','f',X'',1)",params![child,leader])?;
             Ok(())
         }).unwrap();
         (db, leader, child, other)
@@ -698,8 +698,8 @@ mod tests {
                 })
                 .unwrap();
             db.write(|sql| {
-                sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,status,created_at)
-                VALUES(?1,?2,?2,'team','check',1,0,?1,'f',?3,'completed',1)", params![id, leader, legacy.to_string()])?;
+                sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,status,created_at)
+                VALUES(?1,?2,?2,'team','check','Check',1,0,?1,'f',?3,'completed',1)", params![id, leader, legacy.to_string()])?;
                 Ok(())
             }).unwrap();
             ids.push(id);
@@ -908,7 +908,7 @@ mod tests {
         };
         let mut row = json!({
             "session_id":child, "parent_id":leader, "leader_id":leader, "team_id":"team",
-            "task":"check", "role":"research", "status":"queued", "iterations_used":0,
+            "task":"check", "title":"Check", "role":"research", "status":"queued", "iterations_used":0,
             "inherited_turns":0, "created_at":1,
             "resumed_turns":0, "resumed_at":null, "worked_ms":0
         });
