@@ -69,6 +69,7 @@
   `home/.vis/runtimes/<id>/<version>` of the dev home before the restart. The gateway does not do this in dev.
   Move away `home/.vis/runtimes/.release-<sha256 of "<id>/<version>">.sha256` too. It holds the digest of the first
   package of that version, and with another package no session can run a tool. Then run one tool call in a session.
+  Never import the SDK from that package or change its files: sessions stop when they differ from the reviewed ones.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.
 
 ## Checks

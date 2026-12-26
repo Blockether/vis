@@ -14,10 +14,12 @@ pub(crate) use cache_windows::Cache;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    fmt,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::SystemTime,
 };
 use vis_codec::etag::{Sha256Hex, sha256_hex};
 
@@ -113,17 +115,56 @@ impl Package {
     /// Read the whole package, then check or publish its review marker.
     fn full_review(&self, store: &Path) -> io::Result<String> {
         let digest = self.digest()?;
-        mark(store, &self.marker(store)?, &digest)?;
-        Ok(digest)
+        if self.mark(store, &digest)? {
+            return Ok(digest);
+        }
+        if let Some(digest) = self.digest_after_sweep(store)?
+            && self.mark(store, &digest)?
+        {
+            return Ok(digest);
+        }
+        Err(self.changed())
     }
 
     /// Recheck a package digest without approving any other bytes for its version.
     pub fn verify(&self, store: &Path, digest: &str) -> io::Result<()> {
         check_managed_digest(self, store, digest)?;
-        if self.digest()? != digest {
-            return Err(bad("Install the original runtime release bytes."));
+        if self.digest()? != digest && self.digest_after_sweep(store)?.as_deref() != Some(digest) {
+            return Err(self.changed());
         }
+        self.check_mark(store, digest)
+    }
+
+    /// Publish `digest` in the review marker of a new release. Return whether the marker holds it.
+    fn mark(&self, store: &Path, digest: &str) -> io::Result<bool> {
         mark(store, &self.marker(store)?, digest)
+    }
+
+    fn check_mark(&self, store: &Path, digest: &str) -> io::Result<()> {
+        if self.mark(store, digest)? {
+            return Ok(());
+        }
+        Err(self.changed())
+    }
+
+    /// Remove the litter that came after the review. If there was some, read the package again.
+    fn digest_after_sweep(&self, store: &Path) -> io::Result<Option<String>> {
+        let marker = match fs::symlink_metadata(self.marker(store)?) {
+            Ok(marker) => marker,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if sweep(self.root(), marker.modified()?)? {
+            return self.digest().map(Some);
+        }
+        Ok(None)
+    }
+
+    fn changed(&self) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            ChangedPackage(self.root().to_owned()),
+        )
     }
 
     /// Recheck a digest during admission. A new or changed package needs a full digest.
@@ -142,12 +183,73 @@ impl Package {
         if self.root() != store.join(id).join(version) {
             return Err(bad("Keep the runtime release in its store."));
         }
-        let digest = sha256_hex(format!("{id}/{version}").as_bytes());
-        Ok(store.join(format!(".release-{digest}.sha256")))
+        Ok(marker_path(&store, id, version))
     }
 }
 
-fn mark(store: &Path, path: &Path, digest: &str) -> io::Result<()> {
+/// The files of an installed runtime package are not the reviewed ones.
+#[derive(Debug)]
+pub struct ChangedPackage(PathBuf);
+
+impl fmt::Display for ChangedPackage {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            out,
+            "Files in the runtime package {} changed after its install. Restart the gateway to \
+             put the original files back. If you installed this runtime yourself, install it again.",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for ChangedPackage {}
+
+/// Remove the files that other programs add to a folder they only read: the bytecode of a
+/// module that a script imports, and the view settings of Finder. They can write them again.
+/// Keep the files from before `reviewed`: a release can ship bytecode. Return whether
+/// something was removed.
+fn sweep(root: &Path, reviewed: SystemTime) -> io::Result<bool> {
+    let mut removed = false;
+    let mut pending = vec![root.to_owned()];
+    while let Some(folder) = pending.pop() {
+        let is_cache = folder.ends_with("__pycache__");
+        for entry in folder.read_dir()? {
+            let path = entry?.path();
+            let metadata = checked(root, &path)?;
+            if metadata.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            // An interpreter writes `x.pyc.<number>` first and then renames it.
+            let is_litter = name == ".DS_Store" || is_cache && name.contains(".pyc");
+            if is_litter && metadata.modified()? > reviewed {
+                fs::remove_file(&path)?;
+                removed = true;
+            }
+        }
+        // This keeps a folder that still has files.
+        removed |= is_cache && fs::remove_dir(&folder).is_ok();
+    }
+    Ok(removed)
+}
+
+fn marker_path(store: &Path, id: &str, version: &str) -> PathBuf {
+    let digest = sha256_hex(format!("{id}/{version}").as_bytes());
+    store.join(format!(".release-{digest}.sha256"))
+}
+
+/// Remove the review marker of a release, so the next review publishes a new one.
+/// Call this only for files that are the same as those of the gateway bundle.
+pub fn forget_review(store: &Path, id: &str, version: &str) -> io::Result<()> {
+    match fs::remove_file(marker_path(store, id, version)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Publish the marker if there is none. Return whether it holds `digest`.
+fn mark(store: &Path, path: &Path, digest: &str) -> io::Result<bool> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     match input(path) {
         Ok(file) => return check_marker(file, digest),
@@ -177,13 +279,10 @@ fn mark(store: &Path, path: &Path, digest: &str) -> io::Result<()> {
     result
 }
 
-fn check_marker(file: File, digest: &str) -> io::Result<()> {
+fn check_marker(file: File, digest: &str) -> io::Result<bool> {
     let mut bytes = Vec::new();
     file.take(65).read_to_end(&mut bytes)?;
-    if bytes != digest.as_bytes() {
-        return Err(bad("The reviewed runtime package has changed."));
-    }
-    Ok(())
+    Ok(bytes == digest.as_bytes())
 }
 
 fn tree_bytes(
@@ -387,8 +486,8 @@ mod tests {
     fn review_marker_never_changes_under_same_path() {
         let root = tempfile::tempdir().unwrap();
         let marker = root.path().join("release");
-        mark(root.path(), &marker, &"0".repeat(64)).unwrap();
-        assert!(mark(root.path(), &marker, &"1".repeat(64)).is_err());
+        assert!(mark(root.path(), &marker, &"0".repeat(64)).unwrap());
+        assert!(!mark(root.path(), &marker, &"1".repeat(64)).unwrap());
         assert_eq!(fs::read_to_string(&marker).unwrap(), "0".repeat(64));
         fs::remove_file(marker).unwrap();
     }

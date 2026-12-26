@@ -1,6 +1,6 @@
 //! Cache a verified package on filesystems with reliable Unix change times.
 
-use super::{MAX_ENTRIES, NAME, Package, manifest_bytes, mark, sha256_hex};
+use super::{MAX_ENTRIES, NAME, Package, manifest_bytes, sha256_hex};
 
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -114,7 +114,7 @@ impl Cache {
         if let Some(verified) = cached.as_mut()
             && verified.matches(package, |old| unchanged(root, old))
         {
-            mark(store, &package.marker(store)?, &verified.digest)?;
+            package.check_mark(store, &verified.digest)?;
             return Ok(verified.digest.clone());
         }
         *cached = None;
@@ -155,7 +155,7 @@ impl Cache {
             && verified.digest == digest
             && verified.matches(package, unchanged)
         {
-            return mark(store, &package.marker(store)?, digest);
+            return package.check_mark(store, digest);
         }
         *cached = None;
         let before = stamp().filter(|v| v.manifest == package.manifest_sha256);

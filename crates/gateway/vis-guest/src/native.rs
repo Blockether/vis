@@ -47,7 +47,7 @@ pub use peer::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 pub use process::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess};
 #[cfg(any(unix, windows))]
 pub use pump::{LaunchStderr, LocalStart, PackageRuntime, SharedExtension, SharedPackage};
-pub use review::{PackageDigestInput, PackageSha256};
+pub use review::{ChangedPackage, PackageDigestInput, PackageSha256, forget_review};
 pub use target::Target;
 
 #[cfg(any(unix, windows))]

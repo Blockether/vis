@@ -5,7 +5,7 @@
 //! the watch reports nothing, an admission uses the digest again. Any event,
 //! a lost event list or an error makes the next admission compute the digest.
 
-use super::{Package, mark};
+use super::Package;
 use std::{io, path::Path, sync::Mutex};
 
 #[derive(Debug, Default)]
@@ -29,7 +29,7 @@ impl Cache {
             && verified.manifest == package.manifest_sha256
             && verified.watch.quiet(package.root())
         {
-            mark(store, &package.marker(store)?, &verified.digest)?;
+            package.check_mark(store, &verified.digest)?;
             return Ok(verified.digest.clone());
         }
         *cached = None;
@@ -56,7 +56,7 @@ impl Cache {
             && verified.manifest == package.manifest_sha256
             && verified.watch.quiet(package.root())
         {
-            return mark(store, &package.marker(store)?, digest);
+            return package.check_mark(store, digest);
         }
         *cached = None;
         // A change during the digest is an event of this watch.

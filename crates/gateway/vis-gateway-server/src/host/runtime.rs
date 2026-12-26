@@ -72,7 +72,7 @@ use vis_gateway_core::{
 use vis_guest::jail::files::{Authority, Identity};
 #[cfg(unix)]
 use vis_guest::jail::{Jail, Launcher};
-use vis_guest::native::{Package, Target};
+use vis_guest::native::{ChangedPackage, Package, Target, forget_review};
 use vis_guest::{
     Namespace,
     runtime::{self, Descriptor, Object, Role, package},
@@ -939,7 +939,8 @@ pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<
 
 /// Stage like [`stage_bundled`] and also replace a version whose files differ from
 /// the bundle. The version does not change with each SDK change, and an old SDK
-/// does not fit a new gateway. The caller holds the store lock, so nobody uses it.
+/// does not fit a new gateway. The next review then approves the files of the bundle.
+/// The caller holds the store lock, so nobody uses it.
 fn refresh_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<bool> {
     let replace = !managed::overrides(&home.join("runtimes"), id);
     stage_versions(bundle, home, id, replace)
@@ -950,7 +951,8 @@ fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Re
     if !package::valid_id(id) || !source.is_dir() {
         return Ok(false);
     }
-    let parent = home.join("runtimes").join(id);
+    let store = home.join("runtimes");
+    let parent = store.join(id);
     let mut staged = false;
     for entry in fs::read_dir(&source)? {
         let entry = entry?;
@@ -959,23 +961,30 @@ fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Re
         }
         let destination = parent.join(entry.file_name());
         let is_old = destination.exists();
-        if is_old && (!replace || holds_tree(&entry.path(), &destination)?) {
+        let is_current = is_old && (!replace || same_tree(&entry.path(), &destination)?);
+        if replace && is_current {
+            forget_review(&store, id, &entry.file_name().to_string_lossy())?;
+        }
+        if is_current {
             continue;
         }
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&parent)?;
-        let id = NativeRandom
+        let stage = NativeRandom
             .uuid()
             .ok_or_else(|| io::Error::other("Cannot make a staging name."))?;
-        let scratch = parent.join(format!(".stage-{id}"));
+        let scratch = parent.join(format!(".stage-{stage}"));
         let result = copy_tree(&entry.path(), &scratch)
             .and_then(|()| swap_in(&scratch, &destination, is_old));
         if result.is_err() {
             let _ = fs::remove_dir_all(&scratch);
         }
         result?;
+        if replace {
+            forget_review(&store, id, &entry.file_name().to_string_lossy())?;
+        }
         staged = true;
     }
     Ok(staged)
@@ -1003,14 +1012,17 @@ fn swap_in(scratch: &Path, destination: &Path, is_old: bool) -> io::Result<()> {
     moved
 }
 
-/// True when `to` holds each file of `from` with the same bytes. `to` can hold
-/// more, such as the bytecode that a runtime writes.
-fn holds_tree(from: &Path, to: &Path) -> io::Result<bool> {
+/// True when `to` holds the files of `from` with the same bytes, and no other files.
+/// The review of a package counts each file.
+fn same_tree(from: &Path, to: &Path) -> io::Result<bool> {
+    if fs::read_dir(from)?.count() != fs::read_dir(to)?.count() {
+        return Ok(false);
+    }
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let (source, target) = (entry.path(), to.join(entry.file_name()));
         let same = if entry.file_type()?.is_dir() {
-            target.is_dir() && holds_tree(&source, &target)?
+            target.is_dir() && same_tree(&source, &target)?
         } else {
             target.is_file()
                 && fs::metadata(&target)?.len() == entry.metadata()?.len()
@@ -1945,7 +1957,7 @@ fn failed_start(error: &io::Error) -> ToolResult {
     failed("Cannot start the confined session worker.".into())
 }
 
-/// End the turn when neither Linux jail can run the worker policy.
+/// End the turn when no later call can start a worker either.
 fn worker_start_failure(error: &io::Error) -> ToolResult {
     if error
         .get_ref()
@@ -1954,6 +1966,15 @@ fn worker_start_failure(error: &io::Error) -> ToolResult {
         return ToolResult {
             fatal: true,
             ..failed(error.to_string())
+        };
+    }
+    if error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<ChangedPackage>())
+    {
+        return ToolResult {
+            fatal: true,
+            ..failed(format!("Cannot start the confined session worker. {error}"))
         };
     }
     #[cfg(all(

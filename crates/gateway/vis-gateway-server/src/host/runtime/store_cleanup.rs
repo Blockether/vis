@@ -376,10 +376,6 @@ mod tests {
         drop(port);
         selected(&home.0, &bundle, false).unwrap();
         assert_eq!(toy(), b"new");
-        // A second start keeps the same copy, with the files that the runtime wrote.
-        fs::write(old.join("bin/cache"), b"").unwrap();
-        selected(&home.0, &bundle, false).unwrap();
-        assert!(old.join("bin/cache").is_file());
         assert_eq!(
             fs::read_dir(home.0.join("runtimes/toy")).unwrap().count(),
             1
@@ -389,6 +385,44 @@ mod tests {
         fs::write(home.0.join("runtimes/.managed-toy.json"), "{}").unwrap();
         selected(&home.0, &bundle, false).unwrap();
         assert_eq!(toy(), b"own");
+    }
+
+    /// User report: a script imported the SDK from the package of the live gateway. That
+    /// left bytecode there, and no session could start a worker, also after a restart.
+    #[test]
+    fn a_package_with_new_files_works_again() {
+        let home = Home::new();
+        let bundle = home.select("chosen", "");
+        let source = write_package(&bundle, "1.0.0", 1);
+        selected(&home.0, &bundle, false).unwrap();
+        let store = home.0.join("runtimes");
+        let review = || {
+            let target = Target::host().unwrap();
+            let package = Package::resolve_at(&home.0, "toy", "1.0.0", target).unwrap();
+            package.review(&store)
+        };
+        review().unwrap();
+        let bin = store.join("toy/1.0.0/bin");
+        // The review itself removes bytecode and the files of Finder.
+        fs::create_dir(bin.join("__pycache__")).unwrap();
+        fs::write(bin.join("__pycache__/toy.pyc"), b"").unwrap();
+        fs::write(bin.join(".DS_Store"), b"").unwrap();
+        review().unwrap();
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), 1);
+        // Any other file stops the session. A restart puts the package back.
+        fs::write(bin.join("extra"), b"").unwrap();
+        let failure = super::super::worker_start_failure(&review().unwrap_err());
+        assert!(failure.fatal, "each later call would fail too");
+        let text = failure.error.unwrap();
+        assert!(text.contains("toy/1.0.0"), "{text}");
+        assert!(text.contains("Restart the gateway"), "{text}");
+        selected(&home.0, &bundle, false).unwrap();
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), 1);
+        review().unwrap();
+        // An update can carry other files for the same version.
+        fs::write(source.root().join("bin/toy"), b"new").unwrap();
+        selected(&home.0, &bundle, false).unwrap();
+        review().unwrap();
     }
 
     #[test]
