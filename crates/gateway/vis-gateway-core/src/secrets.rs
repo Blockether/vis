@@ -189,13 +189,13 @@ impl Secrets {
         let mut globals = BTreeMap::new();
         let own_only = self.own_only.contains(session);
         for row in rows {
-            if row.session.is_none() {
+            let is_global = row.session.is_none();
+            if is_global {
                 globals.insert(row.name.clone(), row.clone());
-                if own_only {
-                    continue;
-                }
             }
-            Self::keep(&mut entry, row);
+            if !is_global || !own_only {
+                Self::keep(&mut entry, row);
+            }
         }
         if self.globals.is_none() {
             self.globals = Some(globals);
