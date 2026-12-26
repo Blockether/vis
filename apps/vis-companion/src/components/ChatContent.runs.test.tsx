@@ -105,6 +105,38 @@ describe('gateway runs', () => {
     expect(feed.style.getPropertyValue('--team-fold-space')).toBe('80px');
   });
 
+  // User report: a closed step left an empty space above the composer.
+  it.each([false, true])('gives the space of a closed body back (reduced motion: %s)', (isReduced) => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal('matchMedia', () => ({ matches: isReduced }));
+    try {
+      const { result } = renderHook(() => useTranscriptFold());
+      const viewport = document.createElement('div');
+      viewport.dataset.keepsReadingPosition = '';
+      const feed = viewport.appendChild(document.createElement('div'));
+      feed.setAttribute('role', 'feed');
+      const body = feed.appendChild(document.createElement('div'));
+      result.current.fold.current = body;
+      vi.spyOn(body, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 80));
+      vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 700));
+      const minimum = () => Number.parseFloat(feed.style.getPropertyValue('--team-fold-min'));
+      result.current.closeBody();
+      expect(minimum()).toBe(700);
+      if (!isReduced) {
+        frames.shift()!(1000);
+        frames.shift()!(1100);
+        expect(minimum()).toBeGreaterThan(620);
+        expect(minimum()).toBeLessThan(700);
+      }
+      frames.shift()!(1200);
+      expect(feed).not.toHaveAttribute('data-team-fold');
+      expect(frames).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the tabs in place when the next panel is shorter at the end of the transcript', () => {
     const view = render(<div data-keeps-reading-position><div role="feed">
       <StepTrace whole steps={storySteps([{

@@ -3726,7 +3726,7 @@ const TraceSegment = memo(function TraceSegment({
 }: TraceSegmentProps) {
 
   const body = useId();
-  const { fold, hold, settle } = useTranscriptFold();
+  const { fold, hold, closeBody, settle } = useTranscriptFold();
   const { open, waiting, ready, toggle } = useStepDisclosure(`trace:${segment.key}`);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
@@ -3766,7 +3766,7 @@ const TraceSegment = memo(function TraceSegment({
             body={body}
             isOpen={open}
             onToggle={button => {
-              if (ready) hold();
+              if (ready) closeBody();
               toggle(button);
             }}
           >

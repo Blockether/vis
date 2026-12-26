@@ -998,9 +998,9 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
   const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
-  const { fold, hold, settle } = useTranscriptFold();
+  const { fold, closeBody, settle } = useTranscriptFold();
   function toggleTeam() {
-    if (isOpen) hold();
+    if (isOpen) closeBody();
     setOpen(value => !value);
   }
   const line = useId();
