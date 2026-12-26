@@ -663,15 +663,16 @@ print(*result)
         self.assertIn("`print(inspect.signature(helper))`", prompts["core"])
         self.assertIn('ctx["filesystem"]', prompts["core"])
         self.assertIn('Path("~/file").expanduser()', prompts["core"])
+        self.assertIn("files -> `grep`, `show`, `ls`", prompts["core"])
         for example in (
-            "`ls`, `grep`, `show` and `edit` directly for files",
+            'await gather({{shell}}("git status"), grep("TODO"))',
             "await {{shell}}(",
             "await r.wait()",
             "{{shell}}.wait([a,b], timeout=30)",
             "{{shell}}.list()",
         ):
             self.assertIn(example, prompts["capabilities"])
-        self.assertIn("r.stdout.splitlines()", prompts["capabilities"])
+        self.assertIn("filter `r.stdout` in Python", prompts["capabilities"])
 
     def named_roots(self, names=("project", "library", "other")):
         """Named directories outside the scratch, each with one readable file."""
