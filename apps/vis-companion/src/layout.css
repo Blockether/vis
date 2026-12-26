@@ -133,6 +133,27 @@
    What stands in a box is one gutter further in; the box's border counts as part of it. */
 @utility edge-start { padding-left: max(var(--layout-edge), env(safe-area-inset-left)); }
 @utility edge-end { padding-right: max(var(--layout-edge), env(safe-area-inset-right)); }
+/* A band in the column paints to the edges of the column, and its text keeps the line of the column.
+   A box that skips its paint clips what leaves it, so each such box around a band bleeds too. */
+@utility bleed-area {
+  --bleed-start: max(var(--layout-edge), env(safe-area-inset-left));
+  --bleed-end: max(var(--layout-edge), env(safe-area-inset-right));
+}
+@utility bleed {
+  margin-left: calc(-1 * var(--bleed-start, 0px));
+  margin-right: calc(-1 * var(--bleed-end, 0px));
+  padding-left: var(--bleed-start, 0px);
+  padding-right: var(--bleed-end, 0px);
+}
+/* Outside a column the band keeps the inset of a box. */
+@utility bleed-band {
+  margin-left: calc(-1 * var(--bleed-start, 0px));
+  margin-right: calc(-1 * var(--bleed-end, 0px));
+  padding-left: var(--bleed-start, var(--layout-gutter));
+  padding-right: var(--bleed-end, var(--layout-gutter));
+}
+/* Upright dots fill the middle 4 of 24 units of their icon. Their ink ends on the text line. */
+@utility dots-flush-end { margin-right: calc(var(--vis-icon-row) * -10 / 24); }
 @utility edge-inner { padding-inline: calc(var(--layout-gutter) - var(--layout-pixel)); }
 
 /* The frame supplies the top border. Keep the fold divider inside the row. */

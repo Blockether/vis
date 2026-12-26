@@ -61,9 +61,11 @@
 }
 
 [data-transcript-preview] .transcript-column {
+  --bleed-start: var(--layout-gutter);
+  --bleed-end: var(--layout-gutter);
   padding: var(--layout-gutter);
 }
 
 [data-transcript-preview] [data-transcript-message][data-search-side="request"] {
-  margin: 0;
+  margin-block: 0;
 }

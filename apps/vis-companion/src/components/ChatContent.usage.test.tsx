@@ -37,6 +37,8 @@ describe('goal usage footer', () => {
       const full = provider + '/model, 100→20 ↺ 70, 42.6 tok/s, ~$0.0123, 1.2s';
       expect(view.container.querySelector('footer')).toHaveTextContent(provider + '/model, ~$0.0123, 1.2s');
       const button = view.getByRole('button', { name: 'Usage details' });
+      // User report: the dots stopped short of the right edge of the text.
+      expect(button).toHaveClass('dots-flush-end');
       fireEvent.click(button);
       expect(view.getByRole('dialog')).toHaveTextContent(full);
     },

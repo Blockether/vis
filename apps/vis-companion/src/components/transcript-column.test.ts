@@ -10,6 +10,10 @@ describe('transcriptColumnClass', () => {
       .toEqual(expect.arrayContaining(['pb-(--layout-lg)', 'sm:pb-(--layout-xxl)']));
   });
 
+  it('lets a request band reach its edges', () => {
+    expect(transcriptColumnClass({ empty: false }).split(' ')).toContain('bleed-area');
+  });
+
   it('centres the new-session cue the same way in both states', () => {
     expect(transcriptColumnClass({ empty: true, isLive: true })).toBe(transcriptColumnClass({ empty: true }));
   });

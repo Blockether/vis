@@ -63,7 +63,7 @@ describe('a queued message delivered into the turn', () => {
     const [band] = bands(container);
     // User report: the band said `step N`; the transcript counts iterations, so it says `iter N`.
     // User report: `You` sat on its own row below `Queued`; it now leads the header row.
-    expect(band).toHaveClass('bg-code', 'rounded-none');
+    expect(band).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
     expect(band?.firstElementChild).toHaveTextContent(/^You/);
     expect(band?.querySelector('.ml-auto, .text-right')).toBeNull();
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);

@@ -1370,7 +1370,7 @@ function FooterStats({ meta, note, actions }: { meta: string; note: string | nul
       {more && <Button
         variant="ghost"
         size="icon"
-        className={messageAction}
+        className={`${messageAction} dots-flush-end`}
         aria-label="Usage details"
         aria-haspopup="dialog"
         aria-expanded={!!at}
@@ -3494,7 +3494,7 @@ function DeliveredMessage({
   );
 }
 
-const requestBand = 'min-w-0 rounded-none bg-code px-(--layout-gutter) py-(--layout-sm) text-you-message-foreground';
+const requestBand = 'min-w-0 rounded-none bg-code bleed-band py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} mt-(--layout-xxl) mouse:mt-(--layout-double-line)`;
 const requestText = `block whitespace-pre-wrap break-words type-request ${PROSE}`;
 
@@ -5362,7 +5362,7 @@ export function TranscriptChunk({
     <ChunkHoldContext.Provider value={hold}>
       <section
         ref={paintSkip}
-        className="flex flex-col"
+        className="flex flex-col bleed"
         style={shown ? undefined : { height: placeholder }}
         data-turn-chunk
         // The first turn, for a reader whose line falls in the chunk while it stands empty.
@@ -5821,7 +5821,7 @@ export const AssistantMessage = memo(function AssistantMessage(props: AssistantM
 
   return (
     <article
-      className={`flow-root mt-(--layout-lg) w-full ${turn.request_kind === 'council' ? 'max-sm:mt-(--layout-xs)' : ''}`}
+      className={`flow-root bleed mt-(--layout-lg) ${turn.request_kind === 'council' ? 'max-sm:mt-(--layout-xs)' : ''}`}
       aria-busy={streaming}
       ref={paintSkip}
       data-transcript-message

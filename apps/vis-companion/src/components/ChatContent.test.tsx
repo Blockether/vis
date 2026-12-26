@@ -115,8 +115,12 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(request.querySelectorAll('[data-message-actions]')).toHaveLength(1);
     expect(requestHeader).toHaveTextContent(/^YouT28/);
     expect(answer.firstElementChild).toHaveTextContent(/^VisT28/);
-    expect(request).toHaveClass('bg-code', 'rounded-none');
+    // User report: the band indented its text. It bleeds to the column edge, so its text keeps the line of the answer.
+    expect(request).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
     expect(request).not.toHaveClass('border');
+    // The answer can skip its paint, which clips at its box: that box reaches the same edge.
+    expect(answer).toHaveClass('bleed');
+    expect(answer).not.toHaveClass('w-full');
     expect(request.querySelector('[data-search-text]')!.className).not.toMatch(/ml-auto|rounded-2xl|max-w-\[85%/);
     expect(answer.firstElementChild).toHaveClass('justify-start');
     expect(answer.firstElementChild!.querySelector('.ml-auto')).toHaveTextContent('T28');
