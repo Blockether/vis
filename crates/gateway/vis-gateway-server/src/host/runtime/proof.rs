@@ -186,7 +186,22 @@ ext = Extension("restore-proof", description="Restore proof.")
 def token():
     return None
 "#).unwrap();
-    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+    let path_db = home.join("vis.mdb");
+    #[cfg(feature = "identity-bootstrap")]
+    let member = {
+        use vis_store::SessionStore as _;
+        let db = vis_store_sqlite::SqliteStore::open(&path_db).unwrap();
+        let bob = vis_store_sqlite::ownership::session::provision(&db, "bob").unwrap();
+        db.session_create(&vis_store::NewSession {
+            root: project.to_string_lossy().into_owned(),
+            owner_id: Some(bob),
+            claimed: Some(true),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let (store, opened, worker) =
+        NativeStore::start(path_db.to_string_lossy().into_owned(), home.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let gw = Arc::new(Gateway::with_services(
         vis_gateway_core::Config::default(),
@@ -281,6 +296,61 @@ def token():
             .await
             .unwrap();
         assert!(turn.is_some());
+        assert_eq!(host.extension_scopes.counts().0, 2);
+        // The same project gives a member no extension and starts no worker.
+        #[cfg(feature = "identity-bootstrap")]
+        {
+            assert!(host.provider_scope(&member, true).await.unwrap().is_none());
+            let catalog = host
+                .extension_scope(
+                    &member,
+                    Some(project.clone()),
+                    ConfigSources::default(),
+                    package.clone(),
+                )
+                .await
+                .unwrap();
+            assert!(catalog.declarations.is_empty());
+            assert_eq!(host.extension_scopes.counts().0, 2);
+        }
+        // A session that is gone opens nothing, also not the host scope.
+        let gone = host
+            .extension_scope(
+                "00000000-0000-4000-8000-000000000000",
+                Some(project.clone()),
+                ConfigSources::default(),
+                package.clone(),
+            )
+            .await;
+        assert!(gone.is_err());
+        assert_eq!(host.extension_scopes.counts().0, 2);
+        // A session deleted while its load waits leaves no scope behind.
+        let late = store
+            .session_create(NewSession {
+                runtime_id: Some(package.descriptor().id.clone()),
+                root: Some(project.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .facts
+            .session
+            .id;
+        let turn = host.extension_scopes.loading.lock(&late).await;
+        let load = host.extension_scope(
+            &late,
+            Some(project.clone()),
+            ConfigSources::default(),
+            package.clone(),
+        );
+        let delete = async {
+            // The load reaches the lock before the row goes away.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            store.session_delete(late.clone()).await.unwrap();
+            drop(turn);
+        };
+        let (loaded, ()) = tokio::join!(load, delete);
+        assert!(loaded.is_err());
         assert_eq!(host.extension_scopes.counts().0, 2);
     }
     .await;

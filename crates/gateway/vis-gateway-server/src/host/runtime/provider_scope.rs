@@ -399,7 +399,7 @@ impl Installed {
         let Some(facts) = self.store.session_scope(session.into()).await? else {
             return Ok(None);
         };
-        if facts.session.archived_at.is_some() {
+        if facts.session.archived_at.is_some() || facts.is_member() {
             self.provider_scopes.release(session);
             return Ok(None);
         }
@@ -482,6 +482,11 @@ impl Installed {
             lease: lease.clone(),
         };
         if !scopes.keep(generation, |rows| insert(rows, session, row)) {
+            return Err(revoked());
+        }
+        // A session deleted during the load was released before this row was kept.
+        if !matches!(self.store.session_scope(session.into()).await, Ok(Some(_))) {
+            scopes.release(session);
             return Err(revoked());
         }
         Ok(Some(lease))

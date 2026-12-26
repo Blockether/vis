@@ -170,6 +170,17 @@ pub struct SessionFacts {
     pub team: vis_contract::agents::TeamCounts,
 }
 
+impl SessionFacts {
+    /// A session of a person other than the owner of the gateway. It gets none
+    /// of the rights that the owner has on this machine.
+    pub fn is_member(&self) -> bool {
+        self.session
+            .owner_id
+            .as_deref()
+            .is_some_and(|owner| owner != "local")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionCreation {
     pub facts: SessionFacts,

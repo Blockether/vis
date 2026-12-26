@@ -1232,7 +1232,12 @@ impl NativeTurns {
     }
 }
 
+/// None for a member: the gateway itself connects to a server over HTTP, so no
+/// jail holds that connection.
 pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
+    if facts.is_member() {
+        return Vec::new();
+    }
     let mut owners = vec![SettingOwner::Global];
     owners.extend(facts.session.project_id.clone().map(SettingOwner::Project));
     owners.push(SettingOwner::Session(facts.session.id.clone()));

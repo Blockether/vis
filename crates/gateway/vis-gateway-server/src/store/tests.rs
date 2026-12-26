@@ -20,6 +20,8 @@ mod context_reopen;
 mod council_changed;
 mod council_pings;
 mod council_scope;
+#[cfg(feature = "identity-bootstrap")]
+mod member;
 mod session_facts;
 
 #[test]

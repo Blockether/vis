@@ -18,7 +18,7 @@ use vis_gateway_core::{
 #[derive(Default)]
 pub(super) struct Scopes {
     rows: Lock<Vec<ScopeRow>>,
-    loading: ScopeLoads,
+    pub(super) loading: ScopeLoads,
     /// The loads that run now. A reload starts those that it covers again, so it
     /// waits for no load and holds back no other session.
     running: Lock<Vec<(Option<PathBuf>, Weak<Notify>)>>,
@@ -401,6 +401,35 @@ impl Installed {
             .await
     }
 
+    /// The empty id is the host scope. An unknown session opens nothing.
+    async fn is_member_session(&self, sid: &str) -> io::Result<bool> {
+        if sid.is_empty() {
+            return Ok(false);
+        }
+        let facts = self.store.session_scope(sid.into()).await;
+        let facts = facts.map_err(|_| io::Error::other("The session is not available."))?;
+        facts
+            .map(|facts| facts.is_member())
+            .ok_or_else(|| io::Error::other("The session does not exist."))
+    }
+
+    fn no_extensions(&self, sid: &str) -> Catalog {
+        let attachments = AttachmentOwner::default();
+        let gateway = self.gateway.lock().clone();
+        Catalog {
+            workers: Arc::new(Workers::for_session(
+                gateway,
+                attachments.clone(),
+                sid.into(),
+            )),
+            declarations: Vec::new(),
+            failed: Vec::new(),
+            attachments,
+            prompts: Lock::default(),
+            context_digest: extension_digest(&[]),
+        }
+    }
+
     pub(super) fn extension_scope<'a>(
         &'a self,
         sid: &'a str,
@@ -409,6 +438,14 @@ impl Installed {
         runtime: Arc<Package>,
     ) -> BoxFuture<'a, io::Result<Arc<Catalog>>> {
         Box::pin(async move {
+            let scopes = &self.extension_scopes;
+            // Read the session under the lock: `release` waits for it, so the
+            // scope of a deleted session cannot stay.
+            let _load = scopes.loading.lock(sid).await;
+            // Extension workers have the rights of the gateway owner.
+            if self.is_member_session(sid).await? {
+                return Ok(Arc::new(self.no_extensions(sid)));
+            }
             let resources = self
                 .resources
                 .as_deref()
@@ -419,8 +456,6 @@ impl Installed {
                 runtime: runtime.root().into(),
                 sources,
             };
-            let scopes = &self.extension_scopes;
-            let _load = scopes.loading.lock(sid).await;
             if let Some(catalog) = scopes
                 .rows
                 .lock()
@@ -556,6 +591,11 @@ impl Installed {
         self.release_extension_session(&sid).await;
         // After the scope ended: a worker that starts before this line can have old tools.
         self.retained.reload_session(&sid);
+        // The rest changes other sessions and the automations of the gateway.
+        if facts.is_member() {
+            let none = self.no_extensions(&sid);
+            return Ok(none.reload_report(&home, &user, root.as_deref(), sources));
+        }
         self.stop_unapproved().await;
         let catalog = self
             .extension_scope(&sid, root.clone(), sources, package)

@@ -53,7 +53,7 @@ pub async fn read(
     query: &Query,
 ) -> Result<Value, ApiError> {
     let sid = crate::agents::resolve(g, actor, target.unwrap_or(actor)).await?;
-    let facts = session(g, &sid).await?;
+    let facts = session(g, actor, &sid).await?;
     let turns = range(query, facts.turn_count)?;
     if let Some(words) = query.search.as_deref() {
         return search(g, &facts, turns, words).await;
@@ -62,10 +62,24 @@ pub async fn read(
     index(g, &facts, turns, selected).await
 }
 
-async fn session(g: &Gateway, sid: &str) -> Result<SessionFacts, ApiError> {
-    crate::routes::sessions::lookup(g, sid)
-        .await?
-        .ok_or_else(|| ApiError::new(404, "not-found", format!("Session {sid} does not exist.")))
+/// The session `sid`, for a reader of the same owner. A session of another
+/// owner gives the answer of a missing one.
+async fn session(g: &Gateway, actor: &str, sid: &str) -> Result<SessionFacts, ApiError> {
+    use crate::routes::sessions::lookup;
+    let missing = || ApiError::new(404, "not-found", format!("Session {sid} does not exist."));
+    let facts = lookup(g, sid).await?.ok_or_else(missing)?;
+    if !actor.eq_ignore_ascii_case(sid) {
+        let reader = lookup(g, actor).await?.ok_or_else(missing)?;
+        if owner(&reader) != owner(&facts) {
+            return Err(missing());
+        }
+    }
+    Ok(facts)
+}
+
+/// A session without an owner belongs to the owner of the gateway.
+fn owner(facts: &SessionFacts) -> &str {
+    facts.session.owner_id.as_deref().unwrap_or("local")
 }
 
 /// Selected turns as store offsets.
@@ -697,7 +711,7 @@ pub async fn read_text(
     let address = Address::decode(reference)?;
     // Reading a handle takes the same access as read().
     let sid = crate::agents::resolve(g, actor, target).await?;
-    let facts = session(g, &sid).await?;
+    let facts = session(g, actor, &sid).await?;
     let gone = || ApiError::new(404, "not-found", "This text is no longer kept.");
     let turn_of = |turn: i64| {
         if (1..=facts.turn_count).contains(&turn) {

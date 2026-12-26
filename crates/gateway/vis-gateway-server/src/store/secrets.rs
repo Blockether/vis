@@ -117,10 +117,16 @@ impl NativeStore {
     /// and a project without references gives no rows.
     pub(crate) fn config_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
         Box::pin(async move {
-            let root = self
-                .session_scope(session.clone())
-                .await?
-                .and_then(|facts| facts.root);
+            let facts = self.session_scope(session.clone()).await?;
+            // A reference can name a variable of the gateway process. The empty id
+            // is the gateway itself; an unknown session gets nothing.
+            let is_closed = facts
+                .as_ref()
+                .map_or(!session.is_empty(), |facts| facts.is_member());
+            if is_closed {
+                return Ok(Vec::new());
+            }
+            let root = facts.and_then(|facts| facts.root);
             let read = Config::read(
                 Arc::new(NativeConfigFiles::default()),
                 ConfigPaths {
