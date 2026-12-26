@@ -93,7 +93,7 @@ Project templates override `~/.vis/prompts/`. [Extension commands](extension-api
 
 | Control | What it shows |
 |---|---|
-| Goal in Companion's header | The present objective, its active time and the status icons of the last three goals. A phone omits the objective. Click it for up to 50 latest goals, newest first, each with its active time. The line points up to `Now`, the present of the session. Open a goal for its changes and the time until the next one. The arrow of a goal or a change goes to its message. |
+| Goal in Companion's header | The present objective and the status icons of the last three goals. A phone omits the objective. Click it for up to 50 latest goals, newest first, each with its active time. The line points up to `Now`, the present of the session. Open a goal for its state, the last words of the model, its changes and the time until the next one. The arrow of a goal or a change goes to its message. |
 
 [Control goals from your code](project-instructions-api.md#set-a-goal).
 

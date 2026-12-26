@@ -1,5 +1,5 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
-import { GoalChain, GoalLineage, GoalTime } from './GoalLineage';
+import { GoalChain, GoalLineage } from './GoalLineage';
 import { goalDuration, GOAL_MARKS } from './goal-marks';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -76,7 +76,8 @@ function GoalMark({ goal, commands }: {
   // The live goal is newer than its row in the list.
   const line = [...(goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id)), goal];
   return (
-    <div className="flex min-w-0 items-center">
+    // The inset of the tint is not part of the gap to the next icon.
+    <div className="-mr-(--layout-sm) flex min-w-0 items-center">
       <GoalTrigger ref={trigger} goals={line} goal={goal} now={now} isOpen={!!panel} onClick={open} />
       <Popover open={!!panel} onOpenChange={() => setPanel(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="rows" at={panel?.at ?? null}
@@ -98,10 +99,9 @@ function GoalTrigger({ ref, goals, goal, now, isOpen, onClick }: {
   return (
     <Button ref={ref} variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-sm) px-(--layout-md) face-app type-team text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
-      {/* A phone has no room for the words. The width stays while the goals load and the time ticks. */}
+      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-md) px-(--layout-sm) face-app type-team text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
+      {/* A phone has no room for the words. The width stays while the goals load. */}
       {!isCleared && <span className="min-w-0 flex-1 truncate text-right group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>}
-      {!isCleared && <GoalTime goal={goal} now={now} />}
       <GoalChain goals={goals} />
     </Button>
   );

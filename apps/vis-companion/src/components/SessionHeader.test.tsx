@@ -194,9 +194,9 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
-    // A phone shows the time and the icons only.
+    // A phone shows the icons only.
     expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate', 'max-sm:hidden');
-    expect(within(goalText).getByText('32s')).toHaveClass('w-[8ch]');
+    expect(goalText).not.toHaveTextContent('32s');
     // The words cannot change the width of the header.
     expect(goalText).toHaveClass('sm:w-80');
     expect(goalText.className).not.toMatch(/(^| )bg-/);
@@ -268,7 +268,8 @@ describe('SessionHeader', () => {
     const toggle = screen.getByRole('button', { name: /Objective one$/, expanded: false });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveTextContent('Goal achieved');
+    // An open goal keeps its words in place and adds its state.
+    expect(toggle).toHaveTextContent(/Objective one.*Goal achieved/);
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button', { name: 'Go to goal · Objective one' }));
     expect(jump).toHaveBeenCalledWith('turn-one');
