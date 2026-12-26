@@ -11,11 +11,9 @@ import {
   type MouseEvent,
   type MouseEventHandler,
   type ReactNode,
-  type Ref,
 } from 'react';
 import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
-import type { PullPhase } from '../lib/pull-to-search';
 import {
   ChevronIcon,
   CollapseAllIcon,
@@ -23,7 +21,6 @@ import {
   LoadingIcon,
   NewSessionIcon,
   PlusIcon,
-  SearchIcon,
   DropdownChevronIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -31,7 +28,6 @@ import {
 import { DropdownMenu } from '@/components/ui/dropdown-menu';
 import { SearchTrigger } from '@/components/ui/search-input';
 import { Button } from '@/components/ui/button';
-import { overlayLayer } from '@/components/ui/layers';
 import { cn } from '@/lib/utils';
 import { HEADER_TRAIL, sessionStatusTone } from './navigator-style';
 
@@ -50,38 +46,6 @@ const HEADER_TYPE = 'type-navigation-title';
  * A lower rule separates each sticky heading from the content below.
  */
 const HEADER_BAND = 'project-row-height items-stretch z-10';
-
-/**
- * The session list's pull gesture takes over the app bar with the action a release would take.
- * Its overlay frame clips the band at the safe-area edge: a touch at the top writes an inline
- * -100% translation before we know whether it is a pull or a normal scroll, which would
- * otherwise override the idle offset and expose a strip above the app bar.
- */
-export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<HTMLDivElement> }) {
-  const isShown = phase !== 'none';
-  const isArmed = phase === 'armed';
-  const { position } = overlayLayer();
-  return (
-    <div
-      aria-hidden="true"
-      className={`pointer-events-none ${position} inset-x-0 top-[env(safe-area-inset-top)] z-40 h-12 overflow-hidden`}
-    >
-      <div
-        ref={ref}
-        className={`flex h-full items-center justify-center gap-(--layout-gap) border-b border-edge-strong face-app type-navigation-caption transition-[translate] duration-150 motion-reduce:transition-none ${
-          isShown ? 'translate-y-0' : '-translate-y-full'
-        } ${isArmed ? 'bg-accent-surface text-accent-ink' : 'bg-level-project text-dialog-hint'}`}
-      >
-        <SearchIcon
-          className={`size-(--vis-icon-row) shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
-            isArmed ? 'scale-125' : 'scale-100'
-          }`}
-        />
-        {isArmed ? 'Release to search' : 'Pull to search'}
-      </div>
-    </div>
-  );
-}
 
 /**
  * A row's disclosure sits just inside its separate menu cell. A small end inset

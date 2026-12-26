@@ -6,9 +6,8 @@
  *
  * Nothing native offers it here: a Capacitor shell is ONE web page with no
  * navigation stack under it, so a swipe means exactly what this page decides it
- * means. It is read from touches and it commits on the LIFT — the same shape as
- * `lib/pull-to-search` — so a stroke begun by accident can always be taken back
- * by carrying the finger home again.
+ * means. It is read from touches and it commits on the LIFT, so a stroke begun by
+ * accident can always be taken back by carrying the finger home again.
  *
  * AND IT HAS TO LOOK LIKE THE PHONE'S OWN. A way back that only jumps reads as a
  * bug on iOS, so the stroke DRAGS: the transcript rides the finger with the list

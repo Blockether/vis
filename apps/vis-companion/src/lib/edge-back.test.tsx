@@ -3,9 +3,8 @@ import { act, render } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// jsdom cannot build a `Touch`, so the same dispatch helpers the pull gesture
-// uses carry these fingers too.
-import { drag, fireTouch } from './pull-to-search.fixture';
+// jsdom cannot build a `Touch`, so these helpers dispatch the fingers.
+import { drag, fireTouch } from './touch.fixture';
 import {
   EDGE_BACK_PX,
   EDGE_EASING,

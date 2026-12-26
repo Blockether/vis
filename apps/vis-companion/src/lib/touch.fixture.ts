@@ -5,11 +5,15 @@
  * touches: [...] })` cannot describe a finger at all — the init dictionary
  * refuses a plain object, and an event built without one arrives with an empty
  * `TouchList`. These helpers dispatch the same events carrying the only two
- * things the gesture reads: how many fingers are down, and where the first one
- * is. That is the whole surface `usePullToSearch` listens to.
+ * things a gesture reads: how many fingers are down, and where the first one
+ * is.
  */
 
-import type { PullPoint } from './pull-to-search';
+/** A finger, in client coordinates. */
+export interface TouchPoint {
+  readonly x: number;
+  readonly y: number;
+}
 
 export type TouchPhase = 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel';
 
@@ -23,7 +27,7 @@ export type TouchPhase = 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel'
 export function fireTouch(
   element: Element,
   type: TouchPhase,
-  fingers: PullPoint[],
+  fingers: TouchPoint[],
   timeStamp?: number,
 ): Event {
   const event = new Event(type, { bubbles: true, cancelable: true });
@@ -42,25 +46,11 @@ export function fireTouch(
  */
 export function drag(
   element: Element,
-  from: PullPoint,
-  through: PullPoint[],
+  from: TouchPoint,
+  through: TouchPoint[],
   ending: 'lift' | 'cancel' = 'lift',
 ): void {
   fireTouch(element, 'touchstart', [from]);
   for (const at of through) fireTouch(element, 'touchmove', [at]);
   fireTouch(element, ending === 'lift' ? 'touchend' : 'touchcancel', []);
-}
-
-/** Pull straight down by `distance` from the top of the list, and lift. */
-export function pullDown(
-  element: Element,
-  distance: number,
-  ending: 'lift' | 'cancel' = 'lift',
-): void {
-  const from = { x: 180, y: 120 };
-  const steps = [Math.round(distance / 2), distance].map((down) => ({
-    x: from.x,
-    y: from.y + down,
-  }));
-  drag(element, from, steps, ending);
 }

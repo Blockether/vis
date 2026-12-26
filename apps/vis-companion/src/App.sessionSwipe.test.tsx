@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { renderApp, sessionArrived } from './app-harness';
-import { drag } from './lib/pull-to-search.fixture';
+import { drag } from './lib/touch.fixture';
 import { listSession } from './screens/sessions-screen-harness';
 
 vi.mock('./lib/host', async (original) => ({

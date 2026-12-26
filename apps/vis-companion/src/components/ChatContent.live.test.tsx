@@ -9,7 +9,7 @@ import { activityHistoryPage } from '../dev/activity-history';
 import type { GatewayClient } from '../lib/gateway';
 import { liveOwnerMatches, liveRecordFromText, liveViewFromWire } from '../lib/live-view';
 import { dismissTopLayer, EDGE_SETTLE_MS } from '../lib/edge-back';
-import { drag } from '../lib/pull-to-search.fixture';
+import { drag } from '../lib/touch.fixture';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
 import { storySteps, storyTrace } from '../dev/story-steps';
 import { iterationAttachment } from '../test-wire';

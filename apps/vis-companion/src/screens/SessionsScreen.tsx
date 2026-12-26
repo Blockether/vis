@@ -19,7 +19,6 @@ import {
   NewSessionRow,
   SearchRow,
   ProjectsHeader,
-  PullToSearchHint,
 } from '../components/SessionNavigator';
 import { NavigatorSkeleton } from '../components/SessionList';
 import {
@@ -41,7 +40,6 @@ import {
   rowOffset,
   useListScrollPark,
 } from '../lib/list-scroll';
-import { usePullToSearch, type PullPhase } from '../lib/pull-to-search';
 import { keepWheelSpin } from '../lib/wheel-spin';
 import { ProjectFolderSheet } from '../components/ProjectFolderSheet';
 import { useDeskRail, useFitRows, useMouseDensity } from '../lib/fit-rows';
@@ -140,9 +138,7 @@ export type Props = {
   machineActions?: ReactNode;
   /**
    * Open the search dialog — the same door the app bar's glass is. It is `null`
-   * while the dialog is ALREADY open, which stands the list's pull-down gesture
-   * (`lib/pull-to-search`) down: a hint promising a dialog the reader is already
-   * in is the screen lying to them.
+   * while the dialog is already open.
    */
   onSearch: (() => void) | null;
   /** Whether the search dialog stands over the app. The list under it never filters. */
@@ -161,13 +157,9 @@ export type Props = {
 }
 
 function useScroll(
-  { isVisible, onSearch }: Props,
+  { isVisible }: Props,
   { fleetState, listRef }: ReturnType<typeof useFleet>,
 ) {
-  const hintRef = useRef<HTMLDivElement>(null);
-  // How far the finger has pulled the top of the list down, in the only three
-  // steps the screen paints. It changes at most twice per gesture, never per frame.
-  const [pullPhase, setPullPhase] = useState<PullPhase>('none');
   // The reading position is put back at most once per mount, and never after the
   // reader has taken the scroller over.
   const restoredRef = useRef(false);
@@ -205,20 +197,12 @@ function useScroll(
     isVisible,
   );
 
-  // AT THE TOP OF THE LIST, A PULL IS A QUESTION ABOUT SEARCH. The glass that opens
-  // the search dialog sits in the far top corner of the app bar; the thumb already
-  // reading this list has a gesture for it, and every native list answers it.
-  usePullToSearch(listRef, hintRef, setPullPhase, onSearch);
-
   // A wheel spun over the transcript keeps moving the transcript when the pointer
   // drifts onto this list before the spin stops.
   useEffect(() => {
     const element = listRef.current;
     return element ? keepWheelSpin(element) : undefined;
   }, [listRef]);
-  return {
-    hintRef, pullPhase,
-  };
 }
 
 export type ListedSessions = ReturnType<typeof useListed>;
@@ -531,7 +515,7 @@ function useSessionsView(props: Props) {
   const favorite = useFavorite(fleet, machineReader, projectUpdates);
   const stream = useStream(props, machineReader, fleet, projectUpdates, pollReader, forget);
   const polling = usePolling(props, fleet, stream, machineReader, pollReader);
-  const scroll = useScroll(props, fleet);
+  useScroll(props, fleet);
   const searchStatus = useSearchStatus(props, search);
   const listed = useListed(props, fleet);
   const matches = useMatches(props, search, fleet, searchStatus, listed);
@@ -544,7 +528,7 @@ function useSessionsView(props: Props) {
   const searchSelection = useSearchSelection(props, search, searchStatus, listed, matches, commands);
   const layout = useLayout(fleet, projectUpdates, machineBadges);
   return {
-    props, fleet, search, retries, pollReader, projectUpdates, scroll, searchStatus, listed, matches,
+    props, fleet, search, retries, pollReader, projectUpdates, searchStatus, listed, matches,
     machineBadges, commands, sections, searchSelection, layout,
   };
 }
@@ -706,7 +690,6 @@ export function SessionsScreen(props: Props) {
     : undefined;
   const failedProject = failedMachine && projectGroups(failedMachine.overview, failedMachine.sessions ?? [])
     .find((group) => group.root === createError?.missingRoot && group.projectId);
-  const { hintRef, pullPhase } = view.scroll;
   const { notices, sessionImport, sessionExport } = view.commands;
   const loadError = fleetError(view.fleet.machines);
   const { newSessionAtTop, newSessionRow } = view.layout;
@@ -753,19 +736,9 @@ export function SessionsScreen(props: Props) {
       {/* Overlay the viewport edge so it stays visible while headers scroll underneath.
           Sharing the first header's pixel avoids a doubled rule or a layout shift. */}
       <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-page before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-20 before:border-t before:border-edge-strong sm:max-h-full">
-        {/* The pull reports itself where the search door lives: it takes over the app bar
-            until the finger releases, instead of inserting a new band above the list.
-
-            IT HANGS IN THE APP'S OVERLAY LAYER, NOT IN THIS SCREEN. The band is pinned to
-            the glass, which holds only while nothing above it is transformed — and the back
-            swipe out of a session (`lib/edge-back`) drags this whole pane. A `fixed` element
-            inside a transformed ancestor is pinned to THAT ancestor, so the band's resting
-            place, one band height above the top, landed back on the glass under the app bar
-            for the length of every stroke. */}
-        {createPortal(<PullToSearchHint phase={pullPhase} ref={hintRef} />, overlayLayer().host)}
         {sessionExport.menu && <ExportChoices {...sessionExport.menu} />}
         <SessionImport {...sessionImport.input} />
-        {/* The export toast hangs in the overlay layer too, so it shows above the session
+        {/* The export toast hangs in the overlay layer, so it shows above the session
             search, whose rows have the same export action. */}
         {notices.page &&
           createPortal(

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fireTouch } from './pull-to-search.fixture';
+import { fireTouch } from './touch.fixture';
 import {
   DROP_TARGET_ATTRIBUTE,
   EDGE_PULL_PX,

@@ -541,9 +541,7 @@ function SessionRail({
         // the row the human taps IS the destination.
         share={pendingShare}
         onDiscardShare={discardShare}
-        // The list's own way into the search dialog: a pull at the top of it
-        // opens the same door the app bar's glass is — so while the dialog is
-        // already open, the gesture has nothing left to open and stands down.
+        // The search row at the top of the list opens the same dialog as the app bar.
         onSearch={searching ? null : openSearch}
         isSearchOpen={searching}
         onCloseSearch={closeSearch}
