@@ -98,8 +98,8 @@ describe('queued turns tray', () => {
     view.rerender(tray(true, [queued[0], second]));
     // User decision: the running line holds Steer all, so the list has no row for it.
     expect(screen.queryByRole('button', { name: 'Steer all' })).toBeNull();
-    // User decision: a number for each row, because the hourglass also means a waiting agent.
-    expect(screen.getAllByRole('listitem').map(item => item.firstElementChild?.textContent)).toEqual(['1', '2']);
+    // User decision: a row shows the message only, with no number.
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).not.toContainEqual(expect.stringMatching(/^\d/));
   });
 
   // User request: the list slides open and the composer under it stays still. A motion cut at the
@@ -444,7 +444,6 @@ describe('steer now', () => {
     // Busy, not rewritten: the gateway's `turn.queued.updated` paints the mark.
     expect(screen.getByText('Summarize the failed checks')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Steer, queued message 1' })).toBeEnabled();
-    expect(screen.queryByText('Next step')).not.toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Steer, queued message 2' })).toBeEnabled(),
     );
@@ -472,9 +471,11 @@ describe('steer now', () => {
       />,
     );
 
-    expect(screen.getByText('Next step')).toHaveClass('text-ok-ink');
+    // User decision: the green check alone marks the row.
+    expect(screen.queryByText('Next step')).toBeNull();
     // User report: a marked row still said Send it now. Its button now names the undo.
     const unsend = screen.getByRole('button', { name: 'Undo steering, queued message 2' });
+    expect(unsend).toHaveClass('text-ok-ink');
     expect(unsend.querySelector('svg')).toHaveClass('lucide-check');
     fireEvent.click(unsend);
     expect(client.markQueuedTurn).toHaveBeenCalledWith('session-1', 'turn-3', 'turn_end');

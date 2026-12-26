@@ -40,6 +40,10 @@ type QueuedTurnsTrayProps = {
   inPhaseLine?: boolean;
 };
 
+// The icon of a row action. The invisible reach fills the row and meets the next icon halfway.
+const ROW_ICON_CLASS = 'relative shrink-0 focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 '
+  + 'after:absolute after:-inset-2 after:content-[""]';
+
 /** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
 function canSendNow(item: QueuedTurn): boolean {
   return !isCommandRequest(item.request);
@@ -183,7 +187,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*2.75rem)] mouse:max-h-[calc(4*2.25rem)]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*var(--layout-field))]"
           >
             <ul role="list" className="m-0 list-none divide-y divide-edge">
               {queued.map((item, index) => {
@@ -198,10 +202,8 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(index)}
-                    className={`${reorderRowClass} flex min-h-11 items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 mouse:min-h-9 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
+                    className={`${reorderRowClass} flex min-h-[calc(var(--layout-field)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
-                    {/* The order in which the messages run. */}
-                    <span aria-hidden="true" className={`w-(--vis-icon-row) shrink-0 text-center face-app type-trace-copy figures-table ${isMarked ? 'text-ok-ink' : 'text-dialog-hint'}`}>{index + 1}</span>
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
                       <Button
                         {...(canMove && rowKeys(index))}
@@ -235,20 +237,19 @@ export function QueuedTurnsTray({
                           <QueuedPreview item={item} client={client} sid={sid} />
                         </label>
                       )}
-                      {isMarked && <span className="block type-trace-caption text-ok-ink">Next step</span>}
                     </div>
-                    {/* The composer's own icon face and gap: Steer stands over Stop, and the bin over Send. */}
-                    <div data-reorder-ignore className="flex shrink-0 items-center icon-row">
+                    {/* User decision: rows as low as the running line, with its icon size. */}
+                    <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-lg)">
                       {sendNow ? (
                         <Button
-                          variant="composer"
+                          variant="plain"
                           aria-label={
                             isMarked
                               ? `Undo steering, queued message ${index + 1}`
                               : `Steer, queued message ${index + 1}`
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Steer: add this message to the running turn at its next step'}
-                          className={isMarked ? 'text-ok-ink' : 'text-accent-ink'}
+                          className={cn(ROW_ICON_CLASS, isMarked ? 'text-ok-ink' : 'text-accent-ink')}
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -259,14 +260,14 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          {isMarked ? <CheckIcon /> : <CornerDownRight aria-hidden="true" />}
+                          {isMarked ? <CheckIcon className="size-(--vis-icon-row)" /> : <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />}
                         </Button>
                       ) : null}
                       <Button
                         aria-label={`Delete queued message ${index + 1}`}
                         title="Delete queued message"
-                        variant="composer"
-                        className="enabled:hover:text-err-ink"
+                        variant="plain"
+                        className={cn(ROW_ICON_CLASS, 'text-dialog-hint enabled:hover:text-err-ink')}
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -276,7 +277,7 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        <TrashIcon />
+                        <TrashIcon className="size-(--vis-icon-row)" />
                       </Button>
                     </div>
                   </li>

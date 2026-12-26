@@ -180,22 +180,24 @@ describe('a queued turn after a failed request', () => {
       await act(async () => events.emit(attached('s1')));
       expect(readSession).toHaveBeenCalledTimes(2);
     }
+    // The Steer control, which shows the delivery mode, needs a running turn.
+    act(() => events.emit({ type: 'turn.started', seq: 1, turn_id: 'live', request: 'Work' } as unknown as SseEvent));
     act(() =>
       events.emit({
         type: 'turn.queued.updated',
-        seq: 1,
+        seq: 2,
         turn_id: 'waiting',
         request: 'Next request',
         deliver,
       } as unknown as SseEvent),
     );
     await advance(150);
-    expect(screen.queryByText('Next step') !== null).toBe(marks);
+    expect(screen.queryByRole('button', { name: 'Undo steering, queued message 1', hidden: true }) !== null).toBe(marks);
 
     await act(async () => {
       staleRead.resolve();
     });
-    expect(screen.queryByText('Next step') !== null).toBe(marks);
+    expect(screen.queryByRole('button', { name: 'Undo steering, queued message 1', hidden: true }) !== null).toBe(marks);
     expect(screen.getByText('Next request')).toBeInTheDocument();
   });
 
@@ -204,8 +206,9 @@ describe('a queued turn after a failed request', () => {
     renderSessionScreen({ subscriptions: events });
     const request = 'Check first\nsecond';
     const row = { turn_id: 'paste', request, request_preview: 'Check first second' };
+    act(() => events.emit({ type: 'turn.started', seq: 1, turn_id: 'live', request: 'Work' } as unknown as SseEvent));
     act(() => events.emit({
-      ...row, type: 'turn.queued', seq: 1,
+      ...row, type: 'turn.queued', seq: 2,
       display_request: ['Check ', '````vis-paste', '[Pasted #1: 2 lines, 12B]', 'first', 'second', '````'].join('\n'),
     } as unknown as SseEvent));
     const chip = { name: /^Pasted #1/ };
@@ -213,8 +216,8 @@ describe('a queued turn after a failed request', () => {
     fireEvent.click(await screen.findByRole('button', chip));
     const lines = document.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))');
     expect(Array.from(lines, (line) => line.textContent)).toEqual(['first', 'second']);
-    act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 2, deliver: 'next_iteration' } as unknown as SseEvent));
-    expect(await screen.findByText('Next step')).toBeVisible();
+    act(() => events.emit({ ...row, type: 'turn.queued.updated', seq: 3, deliver: 'next_iteration' } as unknown as SseEvent));
+    expect(await screen.findByRole('button', { name: 'Undo steering, queued message 1' })).toBeVisible();
     expect(screen.getByRole('button', chip)).toBeVisible();
   });
 
