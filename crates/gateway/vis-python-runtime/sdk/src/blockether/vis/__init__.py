@@ -36,11 +36,11 @@ if _TYPE_CHECKING:
     from blockether.vis._declare import Extension, Setting
     from blockether.vis._entities.attachment import Attachment
     from blockether.vis._entities.council import Council
-    from blockether.vis._entities.space import Space
     from blockether.vis._entities.inputrequest import InputRequest
     from blockether.vis._entities.model import Model
     from blockether.vis._entities.session import Session
     from blockether.vis._entities.shell import Shell
+    from blockether.vis._entities.space import Space
     from blockether.vis._entities.view import View
     from blockether.vis._entities.voice import Voice
 
