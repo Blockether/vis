@@ -16,7 +16,7 @@ const LINK_LOOK = "emphasis-label text-link hover:text-link-hover";
 
 /** The look of a link in running text. A URL breaks at any character. */
 export const TEXT_LINK =
-  "emphasis-label text-link hover:text-link-hover break-all";
+  "emphasis-label text-link hover:text-link-hover break-all hyphens-none";
 
 const LINK_MARK = "mr-(--layout-word) inline-block size-(--vis-icon-mark) align-middle";
 
@@ -107,11 +107,14 @@ export function WebLink({
   label,
   title,
   isShortened = true,
+  hasMark = true,
 }: {
   href: string;
   label: ReactNode;
   title?: string;
   isShortened?: boolean;
+  /** False for the rest of a link that starts on an earlier line. */
+  hasMark?: boolean;
 }) {
   const pageTitle = usePageTitle(href);
   const isGitHub = isGitHubUrl(href);
@@ -134,7 +137,7 @@ export function WebLink({
       rel="noreferrer"
     >
       {withMark(
-        isGitHub ? (
+        !hasMark ? null : isGitHub ? (
           <GitHubMark className={LINK_MARK} />
         ) : (
           <WebLinkIcon className={LINK_MARK} />

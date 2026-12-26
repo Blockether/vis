@@ -62,6 +62,28 @@ describe('Council reply', () => {
     expect(open).toHaveBeenCalledWith('anti');
   });
 
+  // User report: the tooltip of the sender covered the preview, and a narrow, tall panel
+  // covered the conversation.
+  it('opens a wide, short preview without a tooltip over it', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      { left: 24, top: 40, right: 1024, bottom: 60, width: 1000, height: 20 } as DOMRect,
+    );
+    try {
+      render(
+        <OpenSessionContext.Provider value={vi.fn()}>
+          <AssistantMessage turn={turn} />
+        </OpenSessionContext.Provider>,
+      );
+      expect(screen.getByRole('button', { name: 'Anti injection' })).not.toHaveAttribute('title');
+      fireEvent.click(screen.getByRole('button', { name: 'in reply to' }));
+      const { style } = screen.getByRole('dialog');
+      expect(style.getPropertyValue('--menu-width')).toBe('640px');
+      expect(style.getPropertyValue('--menu-max-height')).toBe('320px');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('previews the same message across the reply prefix and sender', () => {
     vi.useFakeTimers();
     try {

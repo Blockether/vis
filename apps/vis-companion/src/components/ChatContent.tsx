@@ -58,7 +58,7 @@ import {
   formCodeLanguage,
   isRuntimeCodeBlock,
 } from '../lib/transcript-display';
-import { isForkNotice, isLeaderCancelNotice, PREVIEW_WIDTH } from '../lib/transcript-outline';
+import { isForkNotice, isLeaderCancelNotice } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import {
   advanceSplit,
@@ -735,10 +735,14 @@ const MarkdownPiece = memo(function MarkdownPiece({
     a: ({ children, href, title, node }) => {
       if (inlinePreview) return <span>{children}</span>;
       // A link to a file shows `name · L12`, as the TUI does (contract file-links.json).
-      const text = hastText(node);
+      // `JustifiedProse` splits a link across lines: each part then shows only its own text.
+      const whole = hastText(node);
+      const shown = extractText(children);
+      const isPart = shown !== '' && shown !== whole && whole.includes(shown);
+      const text = isPart ? shown : whole;
       const sid = href && linkedSessionId(href);
       if (sid) return <SessionLink sid={sid} label={text} />;
-      const label = (href && fileLinkLabel(href, text)) || children;
+      const label = (!isPart && href && fileLinkLabel(href, text)) || children;
       const local = href && isLocalHref(href);
       const attachmentId =
         attachmentIdFromHref(href ?? '') ||
@@ -757,7 +761,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
       // A link to GitHub shows its mark. A short bare URL stays whole; one that the author
       // marked, `<url>` or `[url](url)`, gets its short name. A long URL is always short.
       const isMarked = !node?.properties?.dataBare;
-      return <WebLink href={href} label={repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} />;
+      return <WebLink href={href} label={repeatsUrl(text, href) ? text : label} title={title} isShortened={isMarked} hasMark={!isPart || whole.startsWith(shown)} />;
     },
     // A model names the image it attached by the path it wrote, which is on the
     // gateway host. Only a web image loads here; a session artifact opens in the reader.
@@ -6188,7 +6192,8 @@ function CouncilPreview({ turn }: { turn: HeldTurn }) {
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   return (
     <div className="min-h-0 overflow-auto overscroll-contain px-(--layout-md) py-(--layout-control) emphasis-regular">
-      <div data-council-body className={`pr-(--layout-rail) type-copy text-dialog-foreground ${PROSE}`}>
+      {/* Requests are full of paths. Hyphenation split them and opened holes in narrow lines. */}
+      <div data-council-body className={`pr-(--layout-rail) type-copy text-dialog-foreground ${PROSE} [&_li]:hyphens-none [&_p]:hyphens-none`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
     </div>
@@ -6211,7 +6216,6 @@ function CouncilReply({ turn, client, compact }: { turn: HeldTurn; client?: Gate
         sender={linked && (
           <Button variant="plain" nativeClick
             type="button"
-            title={sender.full}
             className="inline-flex min-w-0 items-center emphasis-regular max-sm:max-w-[16ch] text-accent-ink group-hover/reply:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
@@ -6466,6 +6470,9 @@ function unmarkedPictures(pictures: HeldAttachment[]) {
 
 type ChipKind = 'paste' | 'image' | 'council';
 
+/** A Council preview is wide and short, so the conversation under it stays in view. */
+const COUNCIL_PANEL = { width: 640, maxHeight: 320 };
+
 /**
  * The panel spans the column of the message, so text wraps and justifies
  * like the words around it. A narrower panel broke short lines into wide gaps.
@@ -6478,8 +6485,9 @@ function chipPanelPosition(chip: HTMLElement, kind: ChipKind): MenuPosition {
   const column = columnElement.getBoundingClientRect();
   const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
   const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);
-  const width = kind === 'council' ? Math.min(PREVIEW_WIDTH, column.width) : column.width;
+  const width = kind === 'council' ? Math.min(COUNCIL_PANEL.width, column.width) : column.width;
   const framed = framedPosition({ top: box.top, right: box.right, bottom: lineBottom }, { left: column.left, width });
+  if (kind === 'council') framed.maxHeight = Math.min(framed.maxHeight ?? Infinity, COUNCIL_PANEL.maxHeight);
   // Below the chip, the panel starts at the foot of the line: a gap would show the tops of the next line.
   return framed.top !== undefined && framed.top >= box.bottom ? { ...framed, top: Math.round(lineBottom) } : framed;
 }

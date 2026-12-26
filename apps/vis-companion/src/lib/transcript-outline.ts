@@ -249,6 +249,3 @@ export function transcriptRows(column: Element | null): HTMLElement[] {
     row.dataset.turnChunk !== undefined ? rowsAndChunks(row) : [row],
   );
 }
-
-/** The width of the Council answer preview, in pixels. */
-export const PREVIEW_WIDTH = 320;

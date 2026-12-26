@@ -18,6 +18,8 @@ const codedText = coded.replaceAll('`', '');
 let width = 240;
 /** Like `text-wrap: pretty`: a lone word on the last line takes the word before it along. */
 let pretty = false;
+/** `break-all` also splits a word wider than the column, as in a bare URL. */
+let wordBreak = 'normal';
 let resize: ResizeObserverCallback;
 let disconnect: ReturnType<typeof vi.fn>;
 let reads: ReturnType<typeof vi.fn>;
@@ -40,7 +42,8 @@ function layoutOf(root: Element): Box[] {
     while (index < text.length && breakable(index)) index++;
     const start = index;
     while (index < text.length && !breakable(index)) index++;
-    if (index > start) words.push([start, index]);
+    const step = wordBreak === 'break-all' ? Math.floor(width / CHAR) : Infinity;
+    for (let at = start; at < index; at += step) words.push([at, Math.min(index, at + step)]);
   }
   const lines: [number, number][][] = [];
   /** Every placed word, in reading order. */
@@ -119,6 +122,7 @@ function clientRects(this: Range) {
 beforeEach(() => {
   width = 240;
   pretty = false;
+  wordBreak = 'normal';
   disconnect = vi.fn();
   fonts = Object.assign(new EventTarget(), {
     ready: Promise.resolve(),
@@ -153,7 +157,7 @@ beforeEach(() => {
       paddingLeft: '0px',
       paddingRight: '0px',
       hyphens: 'manual',
-      wordBreak: 'normal',
+      wordBreak,
       overflowWrap: 'normal',
     };
     return new Proxy(style, {
@@ -304,6 +308,19 @@ describe('justified prose', () => {
       'here: https://github.com/v/368',
     ]);
     expect(endings(prose)).toEqual(['start', 'start']);
+  });
+
+  // Regression, user report: a URL split across lines showed the whole address twice.
+  it('shows a split URL once', async () => {
+    width = 160;
+    wordBreak = 'break-all';
+    const text = 'Vite runs on http://127.0.0.1:15273 for this check.';
+    const view = render(<Markdown>{text}</Markdown>);
+    await settle();
+    const parts = view.getAllByRole('link');
+    expect(parts.map((part) => part.textContent).join('')).toBe('http://127.0.0.1:15273');
+    expect(parts.map((part) => part.querySelectorAll('svg').length)).toEqual([1, 0]);
+    expect(view.getByRole('paragraph').textContent).toBe(text);
   });
 
   it('keeps native lines when the risky token opens no wide gap', async () => {
