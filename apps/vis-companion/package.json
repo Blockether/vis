@@ -33,7 +33,6 @@
     "test:spacing": "node scripts/check-transcript-spacing.mjs",
     "look": "node scripts/look.mjs",
     "lint": "oxlint && node scripts/lint.mjs",
-    "postinstall": "npm rebuild typescript-7",
     "cap:config": "node scripts/gen-capacitor-config.mjs",
     "sync": "cap sync",
     "presync": "npm run cap:config",
@@ -140,8 +139,7 @@
     "playwright": "1.65.1",
     "react-doctor": "0.9.23",
     "tailwindcss": "4.3.5",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-7": "npm:typescript@7.0.2",
+    "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.1"
   }

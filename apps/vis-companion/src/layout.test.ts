@@ -129,23 +129,23 @@ function rowInsets(file: string, source: string) {
     const tag = tagName(source, node);
     const own = classes(node.openingElement);
     const row = /^(SearchInput|SettingsSearch|Item|DropdownMenuItem)$/.test(tag) || own.includes('rail-list-row');
-    const line = lineOf(source, node);
+    const at = () => `${file}:${lineOf(source, node)}`;
     if (row && parent?.type === 'JSXElement') {
       const wrapper = classes(parent.openingElement);
       // A trailing action can own the right edge beside a flexible row.
       const hasAction = parent.children.some((child) => child.start >= node.end && child.type !== 'JSXText'
         && !(child.type === 'JSXExpressionContainer' && child.expression.type === 'JSXEmptyExpression'));
       if (leading.test(wrapper) || (trailing.test(wrapper) && !hasAction)) {
-        errors.push(`${file}:${line} ${tag} already has a gutter. Remove the wrapper inset.`);
+        errors.push(`${at()} ${tag} already has a gutter. Remove the wrapper inset.`);
       }
     }
     if (row && /\bp[xlrse]?-\(--layout-/.test(own)) {
-      errors.push(`${file}:${line} ${tag} overrides the shared gutter.`);
+      errors.push(`${at()} ${tag} overrides the shared gutter.`);
     }
     const list = tag === 'ul' && /\b(?:role|aria-label)=/.test(text);
     const option = /\brole=['"]option['"]/.test(text);
     if ((list || option) && /\bpx-\(--layout-(?!gutter\))/.test(own)) {
-      errors.push(`${file}:${line} Use the shared gutter for cards or put the inset on clickable rows.`);
+      errors.push(`${at()} Use the shared gutter for cards or put the inset on clickable rows.`);
     }
   });
   return errors;
