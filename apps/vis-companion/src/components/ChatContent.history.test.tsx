@@ -305,6 +305,10 @@ describe('attachment visibility', () => {
     act(() => notify([{ target, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
     await waitFor(() => expect(screen.getByAltText('earlier.png')).toHaveAttribute('src', 'blob:visible'));
     expect(attachmentUrl).toHaveBeenCalledExactlyOnceWith('s1', 'i1', 0);
+    const picture = screen.getByAltText('earlier.png');
+    Object.defineProperties(picture, { naturalWidth: { value: 400 }, naturalHeight: { value: 860 } });
+    fireEvent.load(picture);
+    expect(screen.getByRole('button', { name: 'Open earlier.png full screen' }).parentElement).toHaveStyle({ aspectRatio: '400 / 860' });
     expect(retainAttachment).toHaveBeenCalledExactlyOnceWith('s1', 'i1', 0);
     view.unmount();
     expect(release).toHaveBeenCalledOnce();

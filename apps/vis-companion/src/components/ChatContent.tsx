@@ -2414,7 +2414,7 @@ function PictureContent({ name, media, layout, galleryAt, onSize }: MediaTilePro
         setAttempt((current) => current + 1);
       }}
       onSize={onSize}
-      className={isTile ? mediaTileContentClass : mediaContentClass}
+      className={mediaTileContentClass}
     />
   );
 }
@@ -2431,6 +2431,7 @@ function PictureTile(props: MediaTileProps) {
     <MediaPlate
       name={name}
       meta={mediaMeta(attachment)}
+      size={isVideo ? undefined : size}
       action={
         isVideo && !failed ? (
           <MediaShareButton

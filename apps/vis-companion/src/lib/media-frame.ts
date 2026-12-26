@@ -33,17 +33,18 @@ export interface PictureSize {
   height: number;
 }
 
-/** The plate's frame and figure styles once the picture's size is known. */
+/** The style of the plate's frame once the picture's size is known. */
 export interface PlateFit {
   aspectRatio: string;
   width: string;
 }
 
 /**
- * The plate fitted to a picture whose size is known before it decodes: the frame
- * takes the picture's own ratio, and the plate is no wider than the column, the
- * picture's own pixels or the 60svh height cap at that ratio. User report: the 4:3
- * reservation framed a wide or tall screenshot in bands of empty mat on two sides.
+ * The frame fitted to a picture whose size is known: it takes the picture's own ratio,
+ * and is no wider than the column or the picture's own pixels. It is never taller than
+ * the 4:3 reservation (75% of the column, 60svh at most), so a picture that loads never
+ * pushes the transcript down. User report: the 4:3 reservation framed a wide or tall
+ * screenshot in bands of empty mat on two sides.
  * `undefined` keeps the reservation of the class for a picture of unknown size.
  */
 export function plateFit(size: PictureSize | null | undefined): PlateFit | undefined {
@@ -51,7 +52,7 @@ export function plateFit(size: PictureSize | null | undefined): PlateFit | undef
   const ratio = `${size.width} / ${size.height}`;
   return {
     aspectRatio: ratio,
-    width: `min(100%, ${size.width}px, calc(60svh * ${ratio}))`,
+    width: `min(100%, ${size.width}px, calc(min(75%, 60svh) * ${ratio}))`,
   };
 }
 
@@ -62,6 +63,10 @@ export function plateFit(size: PictureSize | null | undefined): PlateFit | undef
  */
 export const mediaCaptionClass =
   'flex min-w-0 items-center gap-(--layout-gap) border border-t-0 border-code-edge bg-thinking-surface px-(--layout-sm) py-(--layout-xs) face-app type-badge text-footer-muted';
+
+/** The name and size under a picture, on the page itself like the line under a carousel. */
+export const mediaLineClass =
+  'mt-(--layout-xs) flex min-w-0 items-center gap-(--layout-gap) face-app type-media-badge text-footer-muted';
 
 /**
  * ONE picture is a PLATE; several are a GALLERY.
@@ -94,8 +99,9 @@ export const mediaCarouselClass =
 export const mediaTileFrameClass =
   'block aspect-[4/3] h-48 min-w-16 max-w-full shrink-0 snap-start overflow-hidden border border-code-edge bg-code mouse:h-72';
 
-/** The picture fills its tile. The ratios match, so only a picture that meets the
- *  width limits of the tile (a panorama, a thin strip) loses its edges here. */
+/** The picture fills its tile or plate, which has its ratio. `object-contain` would leave
+ *  a sliver of mat beside the border. Only a picture that meets the width limits of a
+ *  tile (a panorama, a thin strip) loses more than a sliver of its edges. */
 export const mediaTileContentClass = 'block h-full w-full object-cover object-center';
 
 /**

@@ -17,9 +17,9 @@ const frame = (html: string) => /<div class="([^"]*)"/u.exec(html)?.[1] ?? '';
 // site once per state; now it is spelled by the plate, once.
 describe('MediaPlate', () => {
   // User report: a wide or tall screenshot stood in the 4:3 reservation between two
-  // bands of empty mat. When its size is known before it decodes, the frame takes the
-  // picture's own ratio, the figure its width, and the frame keeps every class.
-  it("fits a known picture's frame and figure to the picture, and nothing else", () => {
+  // bands of empty mat. When its size is known, the frame takes the ratio and the width
+  // of the picture, and keeps every class.
+  it("fits the frame of a known picture to the picture, and nothing else", () => {
     const plate = (size?: { width: number; height: number }) =>
       renderToStaticMarkup(
         <MediaPlate name="shot.png" meta="PNG · 8B" size={size}>
@@ -27,10 +27,8 @@ describe('MediaPlate', () => {
         </MediaPlate>,
       );
     expect(frame(plate({ width: 851, height: 332 }))).toBe(mediaFrameClass);
-    expect(plate({ width: 851, height: 332 })).toContain('style="aspect-ratio:851 / 332"');
     const tall = plate({ width: 390, height: 844 });
-    expect(tall).toContain('style="aspect-ratio:390 / 844"');
-    expect(tall).toContain('style="width:min(100%, 390px, calc(60svh * 390 / 844))"');
+    expect(tall).toContain('style="aspect-ratio:390 / 844;width:min(100%, 390px, calc(min(75%, 60svh) * 390 / 844))"');
     expect(plate()).not.toContain('style=');
   });
 });

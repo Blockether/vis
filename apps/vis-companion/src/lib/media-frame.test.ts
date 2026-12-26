@@ -7,8 +7,8 @@ import {
 
 describe('the plate fit', () => {
 
-  it('keeps the plate inside the column, its own pixels and the height cap', () => {
-    expect(plateFit({ width: 390, height: 844 })?.width).toBe('min(100%, 390px, calc(60svh * 390 / 844))');
+  it('keeps the frame inside the column, its own pixels and the reserved height', () => {
+    expect(plateFit({ width: 390, height: 844 })?.width).toBe('min(100%, 390px, calc(min(75%, 60svh) * 390 / 844))');
   });
 
 });

@@ -17,6 +17,7 @@ import { isZipMedia } from '../lib/artifacts';
 import {
   mediaCaptionClass,
   mediaFrameClass,
+  mediaLineClass,
   mediaCarouselClass,
   mediaTileFrameClass,
   plateFit,
@@ -61,7 +62,7 @@ export function MediaPlate({
   meta?: string;
   /** A control docked at the caption's end, e.g. a clip's `MediaShareButton`. */
   action?: ReactNode;
-  /** The picture's own size when it is known before its bytes decode; see `plateFit`. */
+  /** Only for a picture: its own size, or `null` until it is known. See `plateFit`. */
   size?: PictureSize | null;
   children: ReactNode;
 }) {
@@ -71,14 +72,14 @@ export function MediaPlate({
     // block that opens a step takes the stack's gap and adds none of its own,
     // or the whitespace above a gallery and the whitespace below it stop
     // matching.
-    // A fitted plate is as wide as its picture, so the caption under it is too.
-    <figure className="mt-(--layout-control) min-w-0 first:mt-0" style={fit ? { width: fit.width } : undefined}>
-      <div className={mediaFrameClass} style={fit ? { aspectRatio: fit.aspectRatio } : undefined}>
+    <figure className="mt-(--layout-control) min-w-0 first:mt-0">
+      <div className={mediaFrameClass} style={fit}>
         {children}
       </div>
       {name || action ? (
-        <figcaption className={mediaCaptionClass}>
-          <span className="min-w-0 flex-1 truncate">{name}</span>
+        // A picture can be narrower than its name, so its caption is a line and not a docked strip.
+        <figcaption className={size === undefined ? mediaCaptionClass : mediaLineClass}>
+          <span className={cn('min-w-0 truncate', size === undefined && 'flex-1')}>{name}</span>
           {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
           {action}
         </figcaption>
