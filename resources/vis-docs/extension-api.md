@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 ext = Extension("vis-inventory", description="Look up parts.", alias="inventory")
 
 @ext.tool
-def quantity(part: str) -> int:
+async def quantity(part: str) -> int:
     """Return the count for a part."""
     log.info("Looking up %s", part)
     return {"gear": 12}.get(part, 0)
@@ -51,12 +51,13 @@ from blockether.vis import Extension
 ext = Extension()
 
 @ext.tool
-def quantity(part: str) -> int:
+async def quantity(part: str) -> int:
     return {"gear": 12}.get(part, 0)
 ```
 
 | Binding | Rule |
 | --- | --- |
+| Function | Define each tool with `async def`. Loading refuses a plain `def`. |
 | Function name | Match the tool ID or set `@ext.tool(name="quantity")`. Bind each callback once. Loading reports missing, duplicate, or unknown bindings. |
 | Arguments | Pass required ones by position in declaration order and optional ones by name. Vis rejects positional-only and variadic parameters. |
 | Defaults and aliases | Match each optional Python default in JSON `default`. An array can match a list or tuple. Use canonical names in the handler. Callers can substitute one name from `aliases`. |
@@ -107,7 +108,7 @@ Gateway records use `types.Setting`.
 include_details = ext.setting("include_details", label="Include details", default=False)
 
 @ext.tool
-def report() -> str:
+async def report() -> str:
     """Read the inventory report."""
     return "12 gears in stock" if include_details.get() else "Inventory available"
 ```
@@ -206,7 +207,7 @@ class Stock:
     warehouse: str
 
 @ext.tool
-def stock() -> Stock:
+async def stock() -> Stock:
     """List the parts at the main warehouse."""
     return Stock(parts=["gear", "shaft"], warehouse="main")
 ```
@@ -285,8 +286,8 @@ text, `slash.ok(text, body=None, data=None)`, or `slash.error(text, body=None, d
 from blockether.vis import slash
 
 @ext.slash("stock", description="Show the inventory count.", usage="PART")
-def stock_command(args: str):
-    return slash.ok(f"Count: {quantity(args.strip())}")
+async def stock_command(args: str):
+    return slash.ok(f"Count: {await quantity(args.strip())}")
 ```
 
 ## Automations

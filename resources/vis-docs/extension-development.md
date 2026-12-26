@@ -70,7 +70,7 @@ def status_activity(*, phase, result, **_):
 
 
 @ext.tool(activity=activity.Activity(label="Check integration status", show_start=False, render=status_activity))
-def integration_status() -> str:
+async def integration_status() -> str:
     """Read the integration status."""
     return status()
 ```

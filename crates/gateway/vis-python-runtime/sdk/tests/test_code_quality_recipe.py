@@ -37,13 +37,10 @@ def test_recipe_runs_after_py3_and_supplies_context(recipe):
     (hook,) = registration["op_hooks"]
     assert hook["ops"] == ["py3"]
     assert hook["phase"] == "after"
-    assert "not been checked" in module.context({})["code_quality"]["findings"][0]
+    assert "not been checked" in module.context({})
     call_example(hook["fn"], {"op": "py3", "args": [], "result": {"stdout": ""}})
-    assert module.context({})["code_quality"] == {
-        "checked": 0,
-        "limit": 3,
-        "findings": [],
-    }
+    # Vis leaves out a context that is not text.
+    assert module.context({}) == "Nesting report:\n"
 
 
 @pytest.mark.parametrize(
@@ -142,7 +139,7 @@ def test_registered_check_presents_the_edit_check_fix_cycle(recipe, gateway):
         )
         report = invoke("first")
         with client.bind(session=sid, extension=tool):
-            assert report == module.context({})["code_quality"]
+            assert "\n".join(report["findings"]) in module.context({})
         assert report["findings"] == ["src/orders.py:4: nesting 4 exceeds 3"]
         assert len(shown) == 1  # This quick local check has no running presentation.
         assert shown[-1]["headline"] == "Check code nesting"

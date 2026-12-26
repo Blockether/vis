@@ -104,7 +104,7 @@ ext = Extension("greeting-example", description="Greet one person.", alias="gree
 
 
 @ext.tool
-def greet(name: str) -> str:
+async def greet(name: str) -> str:
     """Greet one person."""
     return "Hello, " + name
 

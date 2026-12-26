@@ -451,11 +451,8 @@ async def after_edit(call):
 
 
 def context(env):
-    return {
-        "code_quality": state.get(
-            REPORT_KEY, {"findings": ["Nesting has not been checked yet."]}
-        )
-    }
+    report = state.get(REPORT_KEY, {"findings": ["Nesting has not been checked yet."]})
+    return "Nesting report:\n" + "\n".join(report["findings"])
 
 
 ext = Extension(
@@ -474,7 +471,7 @@ For large projects, scan fewer files or use your own analyzer.
 
 ### Use the findings
 
-`state` keeps the report per project. The context callback adds it to `ctx["extensions"]["project-nesting"]["code_quality"]` at the start of the next
+`state` keeps the report per project. The context callback adds it as text to the prompt at the start of the next
 turn. Vis ignores the after hook's return value.
 
 ```python

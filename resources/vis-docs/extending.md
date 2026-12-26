@@ -25,8 +25,8 @@ Prompts and skills guide Vis. They can't register tools, run code, or grant perm
 This greeting tool uses the standard library and bundled SDK. You can skip pip, uv, the manifest,
 and a virtual environment.
 
-Review extensions before loading them. Discovered files run in a jail with read-only access to their
-directory.
+An extension runs with your rights: the [process jail](jail.md) is off by default. Review its code before
+you load it. With the jail on, a discovered file can read only its own directory.
 [Review requests for more access](extension-packages.md#approve-access-for-a-loose-extension).
 
 ### 1. Create the entry file
