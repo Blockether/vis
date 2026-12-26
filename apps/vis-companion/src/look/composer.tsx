@@ -7,6 +7,7 @@ import type { ComposerMark } from '../components/ComposerMarks';
 const noop = () => {};
 const marks: ComposerMark[] = [
   { token: '[IMAGE #1]', name: 'screen.png', kind: 'image', id: 'a', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' },
+  { token: '[Pasted #1]', name: 'pasted block 1', kind: 'paste', id: 1 },
 ];
 const drafts: Record<string, string> = {
   empty: '',
@@ -21,7 +22,7 @@ const drafts: Record<string, string> = {
     'const wartosc = policz(pierwszy, drugi, trzeci, czwarty);',
     '```',
   ].join('\n'),
-  chips: 'Tutaj jest obrazek [IMAGE #1] oraz link https://github.com/Blockether/vis i **ważna** reszta zdania, która zawija się dalej.',
+  chips: 'Tutaj jest obrazek [IMAGE #1], wklejka [Pasted #1] oraz link https://github.com/Blockether/vis i **ważna** reszta zdania, która zawija się dalej.',
 };
 
 /** A draft in the message box above the message that it becomes. */

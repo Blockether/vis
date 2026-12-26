@@ -24,7 +24,7 @@ export type ComposerMarkCommands = {
 
 /**
  * A marker drawn in the message box, as it looks in a sent message: the label opens the
- * picture or the paste, × removes it. It sits in the text, so it is as wide as it looks.
+ * picture or the paste, × after the divider removes it. It sits in the text, so it is as wide as it looks.
  */
 export function MarkChip({
   mark, commands, onView,
@@ -45,11 +45,12 @@ export function MarkChip({
         title={mark.kind === 'image' ? 'Open and edit this picture' : design ?? 'Edit this paste'}
         onMouseDown={keepKeyboard}
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
-        className="inline-flex h-4 items-center gap-(--layout-xs) pl-(--layout-fixed-5) hover:text-dialog-foreground"
+        className="inline-flex h-4 items-center gap-(--layout-xs) px-(--layout-fixed-5) hover:text-dialog-foreground"
       >
         <Icon className="size-(--vis-icon-mark)" />
         {design ? <span className="max-w-[46vw] truncate">{label}</span> : label}
       </Button>
+      <span aria-hidden="true" data-chip-divider className="h-3 w-px shrink-0 bg-code-duration/40" />
       <Button variant="plain" nativeClick
         type="button"
         aria-label={`Remove ${mark.name}`}
