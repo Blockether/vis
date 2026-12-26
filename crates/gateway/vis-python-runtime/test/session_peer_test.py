@@ -531,8 +531,9 @@ print(*result)
                 recipe(guides["council_lead"], "watch ="),
                 recipe(guides["council_lead"], "batch ="),
                 recipe(guides["council_lead"], "await task.operation"),
-                recipe(session["prompts"]["core"], "print(await grep("),
-                recipe(session["prompts"]["core"], "print(hits.splitlines()"),
+                recipe(session["prompts"]["core"], "files = await grep("),
+                recipe(session["prompts"]["core"], "hits = await grep("),
+                recipe(session["prompts"]["core"], 'print("\\n".join(line for line in'),
                 "print(tree, hits, s.turns[0].position, text, batch['done'])",
             ]
         )
@@ -593,8 +594,16 @@ print(*result)
             counts["args"], {"query": ["TODO", "FIXME"], "is_files_only": True}
         )
         host.send({"id": counts["id"], "value": "counts"})
-        result, output = self.terminal(host, 5)
-        self.assertEqual(output, "counts\n['hits']\nfiles hits 1 hello [0]\n", result)
+        outputs: list[str] = []
+        kept = self.read_past_output(host, 5, outputs)
+        self.assertEqual(kept["args"], {"query": "timeout", "paths": ["src"]})
+        host.send({"id": kept["id"], "value": "a hit\na test hit\nb hit"})
+        result, output = self.terminal(host, 5, outputs)
+        self.assertEqual(
+            output,
+            "a hit\nb hit\nfiles a hit\na test hit\nb hit 1 hello [0]\n",
+            result,
+        )
 
     def test_mcp_tools_bind_natively_past_the_metadata_limit(self):
         host = self.host()
@@ -664,6 +673,7 @@ print(*result)
         self.assertIn('ctx["filesystem"]', prompts["core"])
         self.assertIn('Path("~/file").expanduser()', prompts["core"])
         self.assertIn("files -> `grep`, `show`, `ls`", prompts["core"])
+        self.assertIn("in a variable. Print only the lines", prompts["core"])
         for example in (
             'await gather({{shell}}("git status"), grep("TODO"))',
             "await {{shell}}(",
@@ -672,7 +682,9 @@ print(*result)
             "{{shell}}.list()",
         ):
             self.assertIn(example, prompts["capabilities"])
-        self.assertIn("print(await {{shell}}(command))", prompts["capabilities"])
+        self.assertIn(
+            "r = await {{shell}}(command)`. `print(r)`", prompts["capabilities"]
+        )
         self.assertIn("in r.stdout.splitlines()", prompts["capabilities"])
 
     def named_roots(self, names=("project", "library", "other")):
