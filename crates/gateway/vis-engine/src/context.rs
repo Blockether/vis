@@ -357,6 +357,15 @@ pub fn utilization(
     }
 }
 
+/// `84k` for 84 100 tokens.
+pub fn short_count(tokens: u64) -> String {
+    if tokens >= 1000 {
+        format!("{}k", tokens.saturating_add(500) / 1000)
+    } else {
+        tokens.to_string()
+    }
+}
+
 fn hint(used: u64, budget: Budget, fold_call: impl FnOnce() -> Option<String>) -> Option<String> {
     let cap = budget.auto_compress_above;
     let at_limit = budget.model_input_limit > 0 && used >= budget.model_input_limit;
@@ -372,32 +381,17 @@ fn hint(used: u64, budget: Budget, fold_call: impl FnOnce() -> Option<String>) -
     } else {
         "FOLD SOON"
     };
-    let fmt = |n: u64| {
-        if n >= 1000 {
-            format!("{}k", n.saturating_add(500) / 1000)
-        } else {
-            n.to_string()
-        }
-    };
-    let mut text = format!(
-        "{action}: handled context {} of {} compaction budget. ",
-        fmt(used),
-        fmt(cap)
-    );
+    let mut text = format!("{action}: ");
     let Some(call) = fold_call() else {
         return required.then(|| {
             if at_limit {
                 format!(
                     "ACTION REQUIRED: Input limit reached: {} of {}. Keep tool output small.",
-                    fmt(used),
-                    fmt(budget.model_input_limit)
+                    short_count(used),
+                    short_count(budget.model_input_limit)
                 )
             } else {
-                format!(
-                    "ACTION REQUIRED: Context at or over budget: {} of {}. Keep tool output small.",
-                    fmt(used),
-                    fmt(cap)
-                )
+                "ACTION REQUIRED: Context at or over budget. Keep tool output small.".into()
             }
         });
     };
@@ -405,8 +399,8 @@ fn hint(used: u64, budget: Budget, fold_call: impl FnOnce() -> Option<String>) -
         let _ = write!(
             text,
             "Input limit reached: {} of {}. ",
-            fmt(used),
-            fmt(budget.model_input_limit)
+            short_count(used),
+            short_count(budget.model_input_limit)
         );
     }
     text.push_str(if required {

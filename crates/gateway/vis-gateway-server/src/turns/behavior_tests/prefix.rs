@@ -367,8 +367,9 @@ impl Inference for Words {
 }
 
 /// With this limit the third turn gets full after its first request.
-const FULL_IN_NEXT_TURN: u64 = 3_000;
+const FULL_IN_NEXT_TURN: u64 = 3_200;
 const SUMMARY: &str = "summary";
+const WARNINGS: [&str; 3] = ["FOLD SOON: ", "FOLD NOW: ", "ACTION REQUIRED: "];
 const RULES: &str = "rules";
 const CHANGES: &str = "<instruction-changes>";
 /// The voice rules are the longest change of the rules in these sessions.
@@ -1244,7 +1245,7 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
                 )
             };
             // The warning about a full context stays only as long as the model needs it.
-            let is_warning = |unit: &String| unit.contains("compaction budget");
+            let is_warning = |unit: &String| WARNINGS.iter().any(|text| unit.contains(text));
             let is_whole = old.units[shared..].iter().all(is_warning);
             let pictures =
                 |units: &[String]| units.iter().map(|u| u.matches(PNG).count()).sum::<usize>();
@@ -1261,7 +1262,8 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
             }
             // Only a short talk starts again with the new rules. A voice turn saves its answer
             // as plain words, so the status before that answer can go.
-            if old.units.len() > shared + 1
+            let is_status = |unit: &String| is_meter(unit) || unit.contains(r#""text":"Goal"#);
+            if !old.units[shared..].iter().all(is_status)
                 && !is_whole
                 && !is_displaced
                 && edits.iter().all(|edit| edit == RULES)
@@ -1272,7 +1274,7 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
             let folded = |scope: &String| {
                 old.units[shared..]
                     .iter()
-                    .take(5)
+                    .take(6)
                     .any(|unit| unit.contains(scope.as_str()))
             };
             if !is_whole
@@ -1304,6 +1306,16 @@ fn check(seen: &[Seen], said: &mut Said) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The line before a step: `ctx 84k/250k tok · $0.41 · 6:05`.
+fn is_meter(unit: &str) -> bool {
+    let text = unit.split_once(r#""text":""#).map_or("", |(_, text)| text);
+    let line = text.split_once('"').map_or("", |(line, _)| line);
+    let time = line.rsplit(" · ").next().and_then(|t| t.split_once(':'));
+    time.is_some_and(|(hours, rest)| {
+        hours.parse::<u64>().is_ok() && rest.chars().all(|c| c == ':' || c.is_ascii_digit())
+    })
 }
 
 /// The names of calls and sessions are different in each run.
@@ -1341,7 +1353,6 @@ fn meaning(said: &mut Said, units: &[String]) -> Vec<Arc<str>> {
         let is_hint = [
             "\"type\":\"thinking\"",
             "\"type\":\"reasoning\"",
-            "compaction budget",
             "Council ping —",
             "<goal_continuation>",
             r#""text":"Goal "#,
@@ -1349,7 +1360,11 @@ fn meaning(said: &mut Said, units: &[String]) -> Vec<Arc<str>> {
             CHANGES,
             "apply again as they",
         ];
-        let is_hint = is_hint.iter().any(|mark| unit.contains(mark));
+        let is_hint = is_meter(unit)
+            || is_hint
+                .iter()
+                .chain(&WARNINGS)
+                .any(|mark| unit.contains(mark));
         let line: Option<Arc<str>> = (!is_hint).then(|| without_ids(unit).into());
         lines.extend(line.clone());
         said.insert(unit.clone(), line);

@@ -215,12 +215,12 @@ fn pressure_message(text: &str) -> bool {
         .into_iter()
         .any(|title| {
             text.strip_prefix(title).is_some_and(|body| {
-                body.starts_with(": handled context ") && body.contains(" compaction budget.")
+                body.starts_with(": ") && body.trim_end().ends_with(" preserve earlier facts.")
             })
         })
         || [
             "Context over budget: ",
-            "ACTION REQUIRED: Context at or over budget: ",
+            "ACTION REQUIRED: Context at or over budget",
             "ACTION REQUIRED: Input limit reached: ",
         ]
         .into_iter()
@@ -381,14 +381,14 @@ mod tests {
         for _ in 0..8 {
             history.push(text_message(
                 Role::User,
-                "FOLD NOW: handled context 810 of 900 compaction budget. Suggested scope: fold parent.",
+                "FOLD NOW: Make room. Suggested scope: fold parent. Keep a gist and preserve earlier facts.",
             ));
         }
         let projected = DelegationCheckpoint::from_messages(&history)
             .dialogue
             .unwrap();
         assert!(projected.contains("Prior work"));
-        assert!(!projected.contains("compaction budget"));
+        assert!(!projected.contains("FOLD NOW"));
     }
 
     #[test]

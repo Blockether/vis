@@ -112,7 +112,6 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
                 .collect();
             assert_eq!(hints.len(), 1, "{hints:?}");
             assert!(hints[0].starts_with(warning), "{hints:?}");
-            assert!(hints[0].contains("of 900 compaction budget"), "{hints:?}");
         }
         let db = home.db();
         assert!(db.session_pressure(&parent).unwrap().measurement.is_none());

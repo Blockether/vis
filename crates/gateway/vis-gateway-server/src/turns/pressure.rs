@@ -15,6 +15,8 @@ pub(super) struct Measurement {
     consumed: bool,
     sent_revision: Option<u64>,
     budget: Option<Budget>,
+    /// The size above which Vis summarizes, as it was at the last reading.
+    cap: Option<u64>,
     low_yield: u8,
     compaction: Compaction,
 }
@@ -71,6 +73,7 @@ impl Measurement {
             tokens: Some(tokens),
             revision,
             budget: Some(budget),
+            cap: Some(cap),
             ..Self::default()
         };
         let is_futile = if self.revision == revision {
@@ -114,6 +117,7 @@ impl Measurement {
                 .and_then(Value::as_u64)
                 .filter(|n| *n > 0),
             revision,
+            cap: view.get("auto_compress_above").and_then(Value::as_u64),
             stale: view
                 .get("stale")
                 .and_then(Value::as_bool)
@@ -139,6 +143,13 @@ impl TurnPolicy {
     fn awaiting_measurement(&self) -> bool {
         let last = self.measured.get();
         last.stale || last.revision != self.revision()
+    }
+
+    /// The last measured input and its budget, unless a fold changed the context since then.
+    pub(super) fn context_size(&self) -> Option<(u64, Option<u64>)> {
+        let last = self.measured.get();
+        let tokens = last.tokens.filter(|_| !self.awaiting_measurement())?;
+        Some((tokens, last.cap.filter(|cap| *cap > 0)))
     }
 
     pub(super) fn before_fold_input(&self) -> Option<u64> {

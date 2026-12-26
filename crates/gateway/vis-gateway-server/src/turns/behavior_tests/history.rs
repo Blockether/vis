@@ -117,9 +117,12 @@ fn a_message_sent_into_a_turn_stays_in_every_later_request() {
             only(&later, &png);
             only(&later, "recorded words");
         }
-        // The same history gives the same bytes.
+        // The same history gives the same bytes. The store does not keep the line with the
+        // size and the price that comes before each step.
         let (second, third) = (request(&script, 2), request(&script, 3));
-        assert_eq!(second[..], third[..second.len()]);
+        let (line, history) = second.split_last().unwrap();
+        assert!(line.contains("0:0"), "{line}");
+        assert_eq!(history, &third[..history.len()]);
         h.stop().await;
     });
 }

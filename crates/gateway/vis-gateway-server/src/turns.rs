@@ -36,6 +36,7 @@ pub(crate) mod goals;
 mod host_commands;
 mod injection;
 mod media;
+mod meter;
 pub(crate) use fold_audit::FoldAudit;
 mod pressure;
 mod restart;
@@ -790,6 +791,13 @@ impl NativeTurns {
             } else {
                 (None, None)
             };
+            // A restart forgets the cost of the steps before it.
+            let spent_before = if replay.is_some() {
+                let saved = this.0.store.saved_turn(sid.clone(), id.clone()).await;
+                saved.ok().flatten().map_or(0.0, |turn| turn.total_cost)
+            } else {
+                0.0
+            };
             let previous = this.0.store.session_utilization(sid.clone()).await;
             let measured = match previous {
                 Ok(snapshot) => snapshot,
@@ -826,6 +834,7 @@ impl NativeTurns {
                 delivered: Lock::default(),
                 refused_requests: Lock::default(),
                 resumed: replay.is_some(),
+                spent_before,
                 sections,
                 roots,
                 turn_prompt: Lock::default(),
@@ -2599,6 +2608,8 @@ struct TurnPolicy {
     /// Open requests the answer gate refused once; the same set passes.
     refused_requests: Lock<Option<Vec<i64>>>,
     resumed: bool,
+    /// What the turn cost before the restart that it resumes from.
+    spent_before: f64,
     sections: Vec<prompt::Section>,
     roots: Vec<Value>,
     turn_prompt: Lock<Option<prompt::Section>>,
@@ -3270,7 +3281,8 @@ impl driver::Policy for TurnPolicy {
         let Ok(context) = self.live_context(run, index).await else {
             return Vec::new();
         };
-        let mut input = Vec::from_iter(context);
+        let mut input = Vec::from_iter(self.meter(index).await);
+        input.extend(context);
         input.extend(self.council_message(run).await);
         let mut state = self.state.lock().await;
         let mut queue = state.queue.clone();

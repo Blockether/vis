@@ -1525,7 +1525,7 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
                 .iter()
                 .flat_map(|m| &m.parts)
                 .filter_map(|p| match &p.content {
-                    Content::Text { text } if text.contains("compaction budget.") => {
+                    Content::Text { text } if text.ends_with("preserve earlier facts.") => {
                         Some(text.as_str())
                     }
                     _ => None,
@@ -3046,7 +3046,7 @@ fn image_rescue(compact: Option<&'static str>) {
             let calls = script.calls.lock();
             assert_eq!(calls.len(), 3);
             let text = |call: &CallRequest| serde_json::to_string(&call.request.messages).unwrap();
-            assert!(text(&calls[0]).contains("compaction budget."));
+            assert!(text(&calls[0]).contains("Suggested scope: "));
             let summaries = script.summaries.lock();
             assert_eq!(summaries.len(), 1);
             assert!(summaries[0].request.tools.is_empty());
@@ -3067,7 +3067,7 @@ fn image_rescue(compact: Option<&'static str>) {
                 let ids = text.split_once("Image IDs (not shown): ").unwrap().1;
                 let ids = ids.split_once('"').unwrap().0;
                 assert_eq!(ids.split(", ").count(), 2, "{ids}");
-                assert!(!text.contains("compaction budget."));
+                assert!(!text.contains("Suggested scope: "));
             }
         }
         let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
