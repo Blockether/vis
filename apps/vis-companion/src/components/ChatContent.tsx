@@ -681,7 +681,9 @@ function BlockFailure({ block }: { block: HeldBlock }) {
   return (
     <div className="min-w-0 border-l border-err-ink/50" data-block-failure>
       {lines ? (
-        <SyntaxCodeBlock {...failureExcerpt(lines)} markNote={message} language={formCodeLanguage(block)} compact bare frameless />
+        <div className="px-(--layout-sm) py-(--layout-xs)">
+          <SyntaxCodeBlock {...failureExcerpt(lines)} markNote={message} language={formCodeLanguage(block)} compact bare frameless padded={false} />
+        </div>
       ) : <FailureMessage>{message}</FailureMessage>}
     </div>
   );
@@ -737,14 +739,14 @@ function BlockCode({ value, language, stop, failed, error }: {
 }) {
   return (
     <section className="relative isolate min-w-0 px-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
-      <div data-code-body>
+      <div data-code-body className="py-(--layout-sm)">
         <SyntaxCodeBlock
           value={failed ? failed.code.trimEnd() : value}
           language={language}
           startLine={failed ? 1 : undefined}
           lineMarks={failed ? markedLines(failed.first, Math.min(failed.last, failed.code.trimEnd().split('\n').length)) : undefined}
           markNote={failed ? error : undefined}
-          compact bare frameless
+          compact bare frameless padded={false}
         />
       </div>
       {stop && <Text variant="tally">({stop})</Text>}

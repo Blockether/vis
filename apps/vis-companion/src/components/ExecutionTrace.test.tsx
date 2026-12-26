@@ -85,6 +85,15 @@ describe('execution grouping', () => {
     expect(view.getByRole('tabpanel')).not.toHaveTextContent('formatted');
   });
 
+  // User report: the code stood further right than its output.
+  it('starts code and output at the same left edge', () => {
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ code: 'print(42)', stdout: '42' }]))} />);
+    const code = view.container.querySelector('[data-execution-code]')!;
+    expect(code).toHaveClass('px-(--layout-sm)');
+    expect(view.container.querySelector('[data-code-result]')).toHaveClass('mx-(--layout-sm)');
+    for (const row of code.querySelectorAll('code > div')) expect(row.className).not.toMatch(/(^| )p[xl]-/);
+  });
+
   it('shows each diagnostic in Activity and beside its code', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps([{
       id: 'one', thinking: 'Check the file.', blocks: [{ status: 'failed',
