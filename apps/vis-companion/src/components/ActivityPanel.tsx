@@ -83,25 +83,6 @@ function activityStepHeadline(row: ActivityRow): string {
   return [receiptHeadline(row) ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
-/** A group head says what was done, once. The rows under it show only what it was done to. */
-const GROUP_TITLES = new Map([
-  ['Search', 'Searched'], ['List', 'Listed'], ['Shell', 'Ran'],
-  ['Tests', 'Tested'], ['Checks', 'Checked'], ['Format', 'Formatted'], ['REPL', 'Evaluated'],
-]);
-
-/** The verbs that a row leaves to its group head. A failure keeps its own words. */
-const GROUP_VERBS = new Map([
-  ['Read', ['Read', 'Reading']],
-  ['Search', ['Searched', 'Searching']],
-  ['List', ['Listed', 'Listing']],
-]);
-
-/** The title of a group label: past tense, but a file change is `Patch`. A language list after the label stays. */
-function groupTitle(label: string): string {
-  const [name] = label.split(' (');
-  return (GROUP_TITLES.get(name) ?? name) + label.slice(name.length);
-}
-
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
 
 function RunningCount({ count, className }: { count: number; className?: string }) {
@@ -1061,10 +1042,8 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     Boolean(error) ||
     hasChildren;
 
-  const verbInHead = groupLabel !== undefined &&
-    (groupLabel === lead || Boolean(GROUP_VERBS.get(groupLabel)?.includes(lead)));
   const argumentOnly =
-    verbInHead && !rich && !linkedSummary && !cancelled && !testRun &&
+    groupLabel === lead && !rich && !linkedSummary && !cancelled && !testRun &&
     Boolean(object || (caption && !captionIsOutcome));
   // A command can be longer than the row. When the head ends in an outcome or only in
   // metadata, the command gives way first. For rich results, the title takes priority.
@@ -1200,7 +1179,7 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   return marked || languageKind(row) ? (
     <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
-      {step.singleTest && <span className="emphasis-heading">Tested</span>}
+      {step.singleTest && <span className="emphasis-heading">Tests</span>}
       {languageKind(row) && <LanguageLogo language={row.operation.split('.')[0]} />}
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
@@ -1979,7 +1958,7 @@ function groupHeading(group: OperationGroup, parent?: OperationGroup) {
   const singleton = group.rows.length === 1 && !group.language;
   const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
   if (singleton) return { groupLabel, singleton, lone };
-  const title = parent ? group.label : groupTitle(group.label);
+  const title = group.label;
   const languages = group.language
     ? [...new Set(group.rows.map((row) => row.operation.split('.')[0]))] : [];
   return {

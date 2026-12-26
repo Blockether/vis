@@ -86,12 +86,19 @@ const TEST_LANGUAGES: Readonly<Record<string, string>> = {
   clj: 'CLOJURE',
 };
 
-const PATCH_VERBS: ReadonlySet<string> = new Set(['Edited', 'Editing', 'Patched', 'Patching']);
+/** The one name of each file operation, and the verbs that receipts have for it. */
+const OPERATION_NAMES = new Map<string, { name: string; verbs: readonly string[] }>([
+  ['patch', { name: 'Patch', verbs: ['Edited', 'Editing', 'Patched', 'Patching'] }],
+  ['grep', { name: 'Search', verbs: ['Searched', 'Searching'] }],
+  ['cat', { name: 'Read', verbs: ['Reading'] }],
+  ['ls', { name: 'List', verbs: ['Listed', 'Listing'] }],
+]);
 
-/** The headline of a receipt. A file change is always `Patch`, whatever verb the receipt has. */
+/** The headline of a receipt. An operation keeps one name in every state. A failure keeps its own words. */
 export function receiptHeadline(row: ActivityRow): string | undefined {
   const headline = row.presentation?.headline ?? row.fallback?.headline;
-  return row.operation === 'patch' && headline && PATCH_VERBS.has(headline.trim()) ? 'Patch' : headline;
+  const operation = OPERATION_NAMES.get(row.operation);
+  return headline && operation?.verbs.includes(headline.trim()) ? operation.name : headline;
 }
 
 /** The group of a language tool row: `<language>.<tool>` with a language presenter. */

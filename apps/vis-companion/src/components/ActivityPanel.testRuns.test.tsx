@@ -50,7 +50,7 @@ function paint(rows: ActivityRow[]) {
 
 it('shows one test run once without a disclosure for counts alone', () => {
   paint([{ ...run('js', 'js.run_tests', 12, 0, 1), duration_ms: 125 }]);
-  const row = screen.getByText('Tested').closest('[data-activity-row]')!;
+  const row = screen.getByText('Tests').closest('[data-activity-row]')!;
   expect(row).toHaveTextContent('12 passed');
   expect(row).toHaveTextContent('125ms');
   expect(row.querySelector('button')).toBeNull();
@@ -62,7 +62,7 @@ it('opens failure details directly from a single test row', () => {
   const js = run('js', 'js.run_tests', 23, 31, 1);
   js.presentation!.content!.push({ type: 'text', text: 'Failure details' });
   paint([js]);
-  const head = screen.getByRole('button', { name: /^Tested/ });
+  const head = screen.getByRole('button', { name: /^Tests/ });
   expect(head).toHaveTextContent('23 passed · 31 failed');
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
   fireEvent.click(head);
@@ -75,7 +75,7 @@ it('opens failure details directly from a single test row', () => {
 
 it('joins runs of several languages into one Tests group', () => {
   paint([run('js', 'js.run_tests', 23, 31, 1), run('rs', 'rs.run_tests', 41, 0, 2)]);
-  const group = screen.getByRole('button', { name: /^Tested \(JS, RUST\)/ });
+  const group = screen.getByRole('button', { name: /^Tests \(JS, RUST\)/ });
   expect(group.querySelector('[title="passed"]')).toHaveTextContent('64 passed');
   expect(group.querySelector('[title="failed"]')).toHaveTextContent('31 failed');
   expect(group.querySelector('.lucide-circle-check')).toBeInTheDocument();
@@ -102,9 +102,9 @@ it('groups language checks and formats by language, as plain rows', () => {
     check('rs', 'rs.check', 'lint', 'no findings in 9 files', true, 2),
     check('fmt', 'js.format', 'format', '1 file reformatted', true, 3),
   ]);
-  const checks = screen.getByRole('button', { name: /^Checked \(PY, RUST\)/ });
+  const checks = screen.getByRole('button', { name: /^Checks \(PY, RUST\)/ });
   expect(checks).toHaveTextContent('1 failed');
-  const format = screen.getByRole('button', { name: /^Formatted \(JS\)/ });
+  const format = screen.getByRole('button', { name: /^Format \(JS\)/ });
   expect(format).toHaveTextContent('1 file reformatted');
   fireEvent.click(checks);
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
@@ -115,7 +115,7 @@ it('names concurrent test tools and shows the language marks beside the results'
   const rows = [run('r', 'rs.run_tests', 1, 0, 1), run('c', 'clj.run_tests', 1, 0, 2)];
   expect(digestCaption('', rows, [], [])).toBe('Testing Rust and Clojure');
   paint(rows);
-  fireEvent.click(screen.getByRole('button', { name: /^Tested/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   for (const id of ['r', 'c']) {
     const row = document.querySelector(`[data-activity-row="0:${id}"]`)!;
     expect(row.querySelector('[data-language-logo]')).not.toBeNull();
@@ -135,7 +135,7 @@ it.each([
   row.presentation!.headline = `${operation} · vis-engine`;
   expect(digestCaption('', [row], [], [])).toBe(`${title} · vis-engine`);
   paint([row]);
-  fireEvent.click(screen.getByRole('button', { name: /^(Checked|Formatted) / }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Checks|Format) / }));
   expect(document.body).toHaveTextContent(`${title} · vis-engine`);
   expect(document.body).not.toHaveTextContent(operation);
 });
@@ -152,7 +152,7 @@ it('keeps test targets while the tools run and prefers them to a thinking headin
 it('uses a distinct mark for every built-in language and shows only the count beside it', () => {
   const languages = ['rs', 'clj', 'py', 'js'];
   paint(languages.map((lang, i) => run(lang, lang + '.run_tests', 1, 0, i)));
-  fireEvent.click(screen.getByRole('button', { name: /^Tested/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   for (const language of languages) {
     const row = document.querySelector(`[data-activity-row="0:${language}"]`)!;
     expect(row.querySelector('.sr-only')).toHaveTextContent(/Rust|Clojure|Python|JavaScript/);
@@ -168,7 +168,7 @@ it('sizes the result columns for single, double and triple digit counts', () => 
   tally.total = 138;
   tally.segments.push({ label: 'skipped', count: 3, tone: 'idle' });
   paint([run('rs', 'rs.run_tests', 1, 0, 2), row]);
-  fireEvent.click(screen.getByRole('button', { name: /^Tested/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   const counts = document.querySelectorAll('[data-activity-row="0:clj"] [data-count-digits]');
   // Spare column width belongs after the number, away from its icon.
   for (const count of document.querySelectorAll('[data-count-digits]')) {
@@ -183,7 +183,7 @@ it('ends each test tally with its duration and sums the group before rounding', 
     { ...run('js', 'js.run_tests', 8, 1, 1), duration_ms: 625 },
     { ...run('rs', 'rs.run_tests', 4, 0, 2), duration_ms: 875 },
   ]);
-  const group = screen.getByRole('button', { name: /^Tested/ });
+  const group = screen.getByRole('button', { name: /^Tests/ });
   expect(group.querySelector('[data-activity-tally]')).toHaveTextContent('12 passed · 1 failed');
   fireEvent.click(group);
   for (const [element, duration] of [
@@ -203,7 +203,7 @@ it('omits a partial total when a run has no duration', () => {
     { ...run('js', 'js.run_tests', 8, 1, 1), duration_ms: 625 },
     { ...run('rs', 'rs.run_tests', 4, 0, 2), duration_ms: undefined },
   ]);
-  expect(screen.getByRole('button', { name: /^Tested/ }).querySelector('time')).toBeNull();
+  expect(screen.getByRole('button', { name: /^Tests/ }).querySelector('time')).toBeNull();
 });
 
 it('keeps the test target visible beside its logo and the language accessible', () => {

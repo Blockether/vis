@@ -28,7 +28,7 @@ it.each([false, true])('keeps grouped List concise (streamed: %s)', (streamed) =
   );
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   if (streamed) view.rerender(<ActivityPanel activity={activity} />);
-  const group = screen.getByRole('button', { name: /^Listed/ });
+  const group = screen.getByRole('button', { name: /^List/ });
   expect(group).toHaveAttribute('aria-expanded', 'false');
   expect(document.querySelector('[data-activity-row]')).toBeNull();
   expect(screen.queryByRole('table')).toBeNull();

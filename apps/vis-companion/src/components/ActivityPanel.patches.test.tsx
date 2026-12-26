@@ -86,6 +86,18 @@ it.each(['Edited', 'Patched', 'Patching'])('calls one patch Patch, also when its
   expect(step).not.toHaveTextContent(headline);
 });
 
+it.each([
+  ['grep', 'Search', 'Searched'], ['grep', 'Search', 'Searching'],
+  ['cat', 'Read', 'Reading'], ['ls', 'List', 'Listed'],
+])('names %s %s, also when its receipt says %s', (operation, name, headline) => {
+  const row = { ...patchRow(1), operation, evidence: [], fallback: { headline, object: 'AGENTS.md' } };
+  delete row.presentation;
+  openPatches(projection([row]));
+  const step = document.querySelector('[data-activity-row]')!;
+  expect(step.textContent).toMatch(new RegExp(`^${name}\\b`));
+  expect(step).not.toHaveTextContent(headline);
+});
+
 it('groups built-in edits by file and keeps the preview short', () => {
   const rows = [1, 2, 3, 4].map((n) => {
     const row = patchRow(n);
