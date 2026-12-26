@@ -281,7 +281,7 @@ describe('gateway runs', () => {
       } }],
     };
     const view = render(<StepTrace whole steps={storySteps([step])} />);
-    const digest = view.getByRole('button', { name: /Edited lib.rs.*1 mutation/ });
+    const digest = view.getByRole('button', { name: /Patch lib.rs.*1 mutation/ });
     expect(digest.querySelector(':scope > svg:not(.lucide-chevron-right)')).toBeNull();
     expect(view.container).not.toHaveTextContent('Ordinary prose');
     const attachments = [iterationAttachment({ media_type: 'image/png', filename: 'preview.png' })];

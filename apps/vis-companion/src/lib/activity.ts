@@ -86,6 +86,14 @@ const TEST_LANGUAGES: Readonly<Record<string, string>> = {
   clj: 'CLOJURE',
 };
 
+const PATCH_VERBS: ReadonlySet<string> = new Set(['Edited', 'Editing', 'Patched', 'Patching']);
+
+/** The headline of a receipt. A file change is always `Patch`, whatever verb the receipt has. */
+export function receiptHeadline(row: ActivityRow): string | undefined {
+  const headline = row.presentation?.headline ?? row.fallback?.headline;
+  return row.operation === 'patch' && headline && PATCH_VERBS.has(headline.trim()) ? 'Patch' : headline;
+}
+
 /** The group of a language tool row: `<language>.<tool>` with a language presenter. */
 export function languageKind(row: ActivityRow): LanguageKind | undefined {
   return Object.hasOwn(LANGUAGE_GROUPS, row.presenter) && /^[a-z0-9]+\.[a-z_]+$/.test(row.operation)

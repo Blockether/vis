@@ -38,6 +38,7 @@ import {
   workTitle,
   languageKind,
   operationGroups,
+  receiptHeadline,
   mergeActivity,
   type OperationGroup,
 } from '../lib/activity';
@@ -78,25 +79,24 @@ function activityStepObject(row: ActivityRow): string {
 }
 
 function activityStepHeadline(row: ActivityRow): string {
-  if (row.presentation) return row.presentation.headline;
-  return [row.fallback?.headline ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
+  if (row.presentation) return receiptHeadline(row) ?? row.presentation.headline;
+  return [receiptHeadline(row) ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
 /** A group head says what was done, once. The rows under it show only what it was done to. */
 const GROUP_TITLES = new Map([
-  ['Patch', 'Edited'], ['Search', 'Searched'], ['List', 'Listed'], ['Shell', 'Ran'],
+  ['Search', 'Searched'], ['List', 'Listed'], ['Shell', 'Ran'],
   ['Tests', 'Tested'], ['Checks', 'Checked'], ['Format', 'Formatted'], ['REPL', 'Evaluated'],
 ]);
 
 /** The verbs that a row leaves to its group head. A failure keeps its own words. */
 const GROUP_VERBS = new Map([
   ['Read', ['Read', 'Reading']],
-  ['Patch', ['Edited', 'Editing', 'Patched', 'Patching']],
   ['Search', ['Searched', 'Searching']],
   ['List', ['Listed', 'Listing']],
 ]);
 
-/** The past-tense title of a group label. A language list after the label stays. */
+/** The title of a group label: past tense, but a file change is `Patch`. A language list after the label stays. */
 function groupTitle(label: string): string {
   const [name] = label.split(' (');
   return (GROUP_TITLES.get(name) ?? name) + label.slice(name.length);
@@ -979,7 +979,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const running = row.state === 'running';
   const cancelled = row.state === 'cancelled';
   const presentation = row.presentation;
-  const headline = testTitle(row) ?? workTitle(row) ?? presentation?.headline ?? row.fallback?.headline ?? row.operation;
+  const headline = testTitle(row) ?? workTitle(row) ?? receiptHeadline(row) ?? row.operation;
   const error = stepError(row);
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.

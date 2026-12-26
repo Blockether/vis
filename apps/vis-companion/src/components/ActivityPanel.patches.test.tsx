@@ -65,15 +65,25 @@ it('names the group once and shows only the paths and equal-size counts under it
   });
   render(<ActivityPanel activity={projection(rows)} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  const group = screen.getByRole('button', { name: /^Edited/ });
+  const group = screen.getByRole('button', { name: /^Patch/ });
   expect(group).not.toHaveTextContent('×');
   expect(within(group).getByText('2 files · +2 −2').className).not.toMatch(/\btype-/);
   expect(within(group).getByLabelText('Duration 3ms').className).not.toMatch(/\btype-/);
   fireEvent.click(group);
   const steps = [...document.querySelectorAll('[data-activity-row]')];
   expect(steps).toHaveLength(2);
-  for (const step of steps) expect(step).not.toHaveTextContent('Edited');
+  for (const step of steps) expect(step).not.toHaveTextContent(/Edited|Patch/);
   expect(steps[1]).toHaveTextContent('other.md');
+});
+
+it.each(['Edited', 'Patched', 'Patching'])('calls one patch Patch, also when its receipt says %s', (headline) => {
+  const row = patchRow(1);
+  delete row.presentation;
+  row.fallback = { headline, object: row.summary };
+  openPatches(projection([row]));
+  const step = document.querySelector('[data-activity-row]')!;
+  expect(step).toHaveTextContent(/^Patch/);
+  expect(step).not.toHaveTextContent(headline);
 });
 
 it('groups built-in edits by file and keeps the preview short', () => {

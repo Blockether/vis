@@ -1,4 +1,4 @@
-import { testTitle, workTitle } from './activity';
+import { receiptHeadline, testTitle, workTitle } from './activity';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { ActivityRow, IterationAttachment } from './wire.generated';
 import type { HeldBlock } from './types';
@@ -75,9 +75,9 @@ function shellTitle(command: string): string {
 function activityTitle(row: ActivityRow | undefined): string {
   if (!row) return '';
   if (row.presenter === 'shell') return shellTitle(row.presentation?.headline || row.summary);
-  const fallback = row.fallback;
-  const action = [fallback?.headline, fallback?.object].filter(Boolean).join(' ');
-  const label = row.presentation?.headline.trim() || action;
+  const headline = receiptHeadline(row)?.trim();
+  const label = row.presentation && headline ? headline
+    : [row.presentation ? row.fallback?.headline : headline, row.fallback?.object].filter(Boolean).join(' ');
   return row.operation === 'grep' || row.operation === 'search' ? commandLabel(label) : label;
 }
 
