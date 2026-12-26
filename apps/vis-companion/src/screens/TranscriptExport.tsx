@@ -9,7 +9,7 @@ import { SessionStatsPanel } from '../components/SessionList';
 import { TRANSCRIPT_SCROLLER_CLASS } from '../components/transcript-layout';
 import { StoredTurnRow } from '../components/TranscriptRows';
 import { transcriptColumnClass } from '../components/transcript-column';
-import { SyntaxCodeBlock } from '../components/ChatContent';
+import { SyntaxCodeBlock } from '../components/CodeBlock';
 import { ChevronIcon } from '../components/icons';
 import { Button } from '@/components/ui/button';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';

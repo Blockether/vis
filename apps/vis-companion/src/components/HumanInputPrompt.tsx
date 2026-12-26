@@ -22,7 +22,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { COMMAND_ICONS } from './command-icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';
-import { Markdown } from './ChatContent';
+import { Markdown } from './Markdown';
 import { hasSystemPasteMenu, hideSystemPasteMenu, moveSystemPasteMenu, showSystemPasteMenu } from '../lib/paste-menu';
 import { GatewayError, type GatewayClient } from '../lib/gateway';
 import { watchViewSnapshot } from '../lib/view-snapshot';

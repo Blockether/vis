@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { Markdown } from './ChatContent';
+import { Markdown } from './Markdown';
 
 // The real renderer draws here: Pele needs no browser layout. This suite checks
 // that a `mermaid` fence reaches the diagram block at all, and that a fence Pele

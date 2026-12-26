@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Markdown, UserMessage } from './ChatContent';
+import { UserMessage } from './ChatContent';
+import { Markdown } from './Markdown';
 import { JustifiedProse } from './JustifiedProse';
 import { ProseLanguage } from '../lib/text-language';
 import { PROSE } from './ui/text';

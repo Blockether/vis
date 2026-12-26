@@ -8,10 +8,10 @@ import {
   ErrorBlockCard,
   AttachmentRail,
   StepTrace,
-  Markdown,
   SpeechBlock,
   UserMessage,
 } from './ChatContent';
+import { Markdown } from './Markdown';
 import { ProviderSettingsContext } from './chat-content';
 import { openStepsMarkup, renderOpenSteps } from './trace-harness';
 import { ArtifactLinkContext } from '../lib/artifact-links';

@@ -13,7 +13,7 @@ import { useChunkDisclosure } from '../lib/chunk-hold';
 import { useClock } from '../lib/clock';
 import { FOOTER_TITLE } from './ui/classes';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
-import { InlineMarkdown, Markdown } from './ChatContent';
+import { InlineMarkdown, Markdown } from './Markdown';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { StateIcon } from './StateIcon';
 import { Button } from '@/components/ui/button';

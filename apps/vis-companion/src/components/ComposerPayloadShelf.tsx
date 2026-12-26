@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DocOverlay } from './DocArtifact';
-import { LocalAttachmentPreview } from './ChatContent';
+import { LocalAttachmentPreview } from './Markdown';
 import { overlayLayer } from './ui/layers';
 import type { PendingAttachment } from '../lib/attachments';
 import type { ComposerComment } from '../lib/composer-comments';

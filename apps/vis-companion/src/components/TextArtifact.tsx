@@ -3,7 +3,7 @@ import { keyed } from '../lib/keyed';
 import { memo, useCallback, useState } from 'react';
 import { isMarkdownMedia, isSubtitleMedia } from '../lib/artifacts';
 import { parseSubtitles, type SubtitleCue } from '../lib/subtitles';
-import { Markdown } from './ChatContent';
+import { Markdown } from './Markdown';
 import { clockTime } from './media-info';
 import { Text } from '@/components/ui/text';
 import { readArtifactText } from './text-reader';

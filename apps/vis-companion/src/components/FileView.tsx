@@ -18,7 +18,7 @@ import {
 import { fileName, type SessionFileRead } from "../lib/session-file";
 import type { FilePreview, IterationAttachment, TranscriptionSegment } from '../lib/wire.generated';
 import { commentLines, type FileComment } from "../lib/file-comments";
-import { Markdown } from "./ChatContent";
+import { Markdown } from "./Markdown";
 import { MediaRecording, RecordingPlayer } from "./Media";
 import { mediaMeta } from "./media-info";
 import { Button, ButtonBase } from "@/components/ui/button";

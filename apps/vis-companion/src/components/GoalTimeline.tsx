@@ -5,7 +5,7 @@ import { GOAL_MARKS } from './goal-marks';
 import { StateIcon } from './StateIcon';
 import { TraceRow, traceGrid } from './TraceRow';
 import { Button } from './ui/button';
-import { InlineMarkdown } from './ChatContent';
+import { InlineMarkdown } from './Markdown';
 
 const reasons: Record<GoalTransition['reason'], string> = {
   goal_set: 'Goal set',

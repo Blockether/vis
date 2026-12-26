@@ -25,7 +25,7 @@ import type {
   LiveCanvasPicture,
   LiveTone,
 } from '../lib/live-view';
-import { Markdown } from './ChatContent';
+import { Markdown } from './Markdown';
 import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerIcon } from './icons';
 
 // Keep the comment mark above the item as it grows against the camera.

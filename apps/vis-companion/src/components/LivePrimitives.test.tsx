@@ -5,7 +5,7 @@ import fixture from '../../../../contract/fixtures/live-primitives.json';
 import logic from '../../../../contract/fixtures/live-logic.json';
 import viewSchema from '../../../../contract/schema/view.json';
 import type { AppActionResult } from '../lib/app-actions';
-import { Markdown } from './ChatContent';
+import { Markdown } from './Markdown';
 import { LiveViewPanel } from './LiveView';
 import { applyLivePatch, liveViewFromWire, nestedLiveNodes, type LiveNode, type LiveView } from '../lib/live-view';
 

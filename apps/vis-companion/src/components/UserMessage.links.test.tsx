@@ -8,7 +8,8 @@ import type { SseEvent } from '../lib/types';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { OpenPathContext } from '../lib/open-path';
 import { longUrlLabel } from '../lib/web-links';
-import { Markdown, UserMessage } from './ChatContent';
+import { UserMessage } from './ChatContent';
+import { Markdown } from './Markdown';
 import { sessionRow } from '../test-wire';
 
 afterEach(cleanup);

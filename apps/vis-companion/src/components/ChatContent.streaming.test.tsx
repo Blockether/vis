@@ -43,7 +43,8 @@ vi.mock('../lib/markdown-render', async (importOriginal) => {
   };
 });
 
-const { StepTrace, Markdown } = await import('./ChatContent');
+const { StepTrace } = await import('./ChatContent');
+const { Markdown } = await import('./Markdown');
 
 function attachment(position: number): IterationAttachment {
   return {

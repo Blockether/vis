@@ -3,7 +3,7 @@ import { memo, type ReactElement, type ReactNode, useEffect, useState } from 're
 import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
 import { useOpenPath } from '../lib/open-path';
 import { InlineButton } from './ui/button';
-import { Markdown } from './ChatContent';
+import { Markdown } from './Markdown';
 import { readArtifactText } from './text-reader';
 import { Text } from '@/components/ui/text';
 

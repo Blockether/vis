@@ -13,7 +13,9 @@ import { Fragment, useContext, useEffect, useEffectEvent, useMemo, useState } fr
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { MARK_INK, TONE_WORD } from '../lib/view-ink';
-import { InlineMarkdown, Markdown, SyntaxCodeBlock, transcriptEnterClass } from './ChatContent';
+import { transcriptEnterClass } from './ChatContent';
+import { SyntaxCodeBlock } from './CodeBlock';
+import { InlineMarkdown, Markdown } from './Markdown';
 import { InlineButton, LoadMore } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';

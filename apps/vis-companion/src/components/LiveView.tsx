@@ -45,7 +45,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import { Toggle } from '@/components/ui/toggle';
-import { InlineMarkdown } from './ChatContent';
+import { InlineMarkdown } from './Markdown';
 import { HumanInputFieldRow } from './HumanInputPrompt';
 import { AppCommandMenu, DiffNodeView, ThreadNodeView, type AppNodeActions } from './AppNodes';
 import { LiveCanvas } from './LiveCanvas';

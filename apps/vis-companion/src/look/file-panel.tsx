@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { FilePanel } from "../components/FilePanel";
 import { FilePreview } from "../components/FilePreview";
-import { Markdown } from "../components/ChatContent";
+import { Markdown } from "../components/Markdown";
 import type { GatewayClient } from "../lib/gateway";
 import type { FileComment } from "../lib/file-comments";
 import { OpenPathContext } from "../lib/open-path";

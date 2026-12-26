@@ -3,7 +3,8 @@ import { Fragment } from 'react';
 import type { LiveBadge, LiveStep, LiveTone } from '../lib/live-view';
 import { CODE_DEFAULT_CLASS, highlightSegments } from '../lib/syntax';
 import { tallySum, visibleTallySegments, type CodeLines, type CompareRow, type TallyDetail } from '../lib/view-detail';
-import { InlineMarkdown, SyntaxCodeBlock } from './ChatContent';
+import { SyntaxCodeBlock } from './CodeBlock';
+import { InlineMarkdown } from './Markdown';
 import { BAR_INK, MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { LineMark } from './ViewTone';
 
