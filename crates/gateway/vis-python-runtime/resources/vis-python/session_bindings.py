@@ -238,14 +238,15 @@ def stub(binding, revision, invoke, facts):
             return invoke(revision, tool_id, kwargs)
         try:
             bound = signature.bind_partial(*args, **kwargs)
-        except TypeError:
+        except TypeError as error:
             old = sorted(kwargs.keys() & OLD_TIMEOUTS)
             if old and "timeout" in signature.parameters:
                 raise TypeError(
                     f"{path[-1]}() got an unexpected keyword argument"
                     f" {old[0]!r}; use timeout=<seconds>"
                 ) from None
-            raise
+            takes = ", ".join(signature.parameters) or "no arguments"
+            raise TypeError(f"{error}; {'.'.join(path)} takes {takes}") from None
         if discovery:
             return invoke(revision, tool_id, dict(bound.arguments, facts=facts))
         payload = {wire_names[k]: v for k, v in bound.arguments.items()}

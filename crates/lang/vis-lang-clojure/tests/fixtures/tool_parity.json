@@ -108,7 +108,7 @@
       "coverage": true,
       "prefix": "test.app",
       "ns": "app.core-test",
-      "timeout_s": 45
+      "timeout": 45
     },
     "answers": {
       "test": {
@@ -342,7 +342,7 @@
       "(/ 1 0)"
     ],
     "options": {
-      "timeout_ms": 1100
+      "timeout": 1.1
     },
     "answers": {
       "repl-eval": {
@@ -405,7 +405,7 @@
       "(Thread/sleep 100)"
     ],
     "options": {
-      "timeout_ms": 10
+      "timeout": 0.01
     },
     "answers": {
       "repl-eval": {

@@ -29,7 +29,7 @@ mod state_directory;
 mod views;
 pub(in crate::host) use automation::{AutomationCall, run_automation};
 
-use super::manifest::{Audience, Kind, Manifest, Parameter, Phase, Tool, Whole};
+use super::manifest::{Audience, Manifest, Parameter, Phase, Tool, Whole};
 use super::*;
 use crate::host::extensions::loose_review;
 use crate::server::Canonical;
@@ -2439,34 +2439,6 @@ fn project_parameters(contract: &mut Object) {
     }
 }
 
-fn argument_label(p: Parameter) -> String {
-    let has = |kind| p.kinds.has(kind);
-    let mut label = p.name;
-    if has(Kind::Array) {
-        label.push_str(if has(Kind::String) { "+" } else { "[]" });
-    } else if has(Kind::Boolean) {
-        let is_on = p.default == Some(Value::Bool(true));
-        label.push_str(if is_on { "=true" } else { "~" });
-    } else if has(Kind::Integer) {
-        label.push('#');
-    } else if has(Kind::Number) && label != "timeout" {
-        label.push_str(":number");
-    }
-    let default = match p.default {
-        Some(Value::Number(number)) => number.to_string(),
-        Some(Value::String(text)) => text,
-        _ => String::new(),
-    };
-    if !default.is_empty() {
-        label.push('=');
-        label.push_str(&default);
-    }
-    if p.required {
-        label.push('!');
-    }
-    label
-}
-
 fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>) -> String {
     runtime.map_or_else(
         || name.to_owned(),
@@ -2474,33 +2446,8 @@ fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>
     )
 }
 
-/// The methods by language prefix and arguments, in the order of the methods.
-/// Group equal signatures only. A partial selection must never imply extra calls.
-fn signature_groups(
-    signatures: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
-    languages: usize,
-    shared: bool,
-) -> Vec<((String, String), Vec<String>)> {
-    let mut groups = BTreeMap::<_, Vec<_>>::new();
-    for ((method, mut args), aliases) in signatures {
-        if shared {
-            args.retain(|a| a != "cwd");
-        }
-        let prefix = if aliases.len() == languages && languages > 1 {
-            "*".to_owned()
-        } else {
-            aliases.into_iter().collect::<Vec<_>>().join(",")
-        };
-        groups
-            .entry((prefix, args.join(" ")))
-            .or_default()
-            .push(method);
-    }
-    let mut groups = groups.into_iter().collect::<Vec<_>>();
-    groups.sort_by(|a, b| a.1.cmp(&b.1));
-    groups
-}
-
+/// One guide for all languages, because each of them has the same calls. It names the calls
+/// that some languages do not have apart.
 fn project_guide<'a>(
     runtime: Option<&vis_engine::prompt::ProjectGuide>,
     tools: impl Iterator<Item = (&'a str, ToolBinding)>,
@@ -2508,92 +2455,35 @@ fn project_guide<'a>(
     use std::fmt::Write as _;
     let sep = runtime.map_or(".", |g| g.separator.as_str());
     let mut languages = BTreeMap::new();
-    let mut methods = BTreeSet::new();
-    let mut signatures = BTreeMap::<_, BTreeSet<_>>::new();
-    let mut exceptions = Vec::new();
-    let mut checks = Vec::new();
-    let mut example = None;
-    let mut count = 0_usize;
+    let mut own = BTreeSet::new();
     for (language, tool) in tools {
         let Some((alias, method)) = tool.tool.split_once(['.', '/']) else {
             continue;
         };
         languages.insert(alias.to_owned(), language);
-        methods.insert(method.to_owned());
-        let params = tool.contract.get("parameters");
-        let params = params.and_then(|rows| Vec::<Parameter>::deserialize(rows).ok());
-        let params = params.unwrap_or_default().into_iter();
-        let mut params: Vec<_> = params.map(argument_label).collect();
-        // Named arguments have no order. Keep required fields first.
-        params.sort_by_key(|field| (!field.ends_with('!'), field.clone()));
-        let name = format!("{alias}{sep}{method}");
-        // A model looks for the tool of each command that a project rule names.
-        if matches!(method, "check" | "run_tests" | "format")
-            && let Some(line) = tool.summary.lines().next().filter(|line| !line.is_empty())
-        {
-            checks.push(format!("\n{name}: {line}"));
+        if !vis_lang::CALLS.iter().any(|(name, _)| *name == method) {
+            own.insert(format!("{alias}{sep}{method}"));
         }
-        if !params.iter().any(|p| p == "cwd") {
-            exceptions.push(name);
-        } else if method == "repl_status" && params.len() == 1 && example.is_none() {
-            example = Some(name);
-        }
-        signatures
-            .entry((method.to_owned(), params))
-            .or_default()
-            .insert(alias.to_owned());
-        count += 1;
     }
-    if count == 0 {
+    let Some(first) = languages.keys().next() else {
         return String::new();
-    }
-    let mut text = String::new();
+    };
+    let mut text = String::from(" Each language has the same calls:");
     for (name, language) in &languages {
         let _ = write!(text, " {name}={language}");
     }
-    text.push_str(". * all.\n");
+    text.push_str(".\n");
     if let Some(g) = runtime {
-        if let Some(name) = example {
-            let _ = write!(text, "{} ", g.example.replace("{name}", &name));
-        }
-        text.push_str(&g.usage);
+        let example = g.example.replace("{name}", &format!("{first}{sep}check"));
+        let _ = writeln!(text, "{example} {}", g.usage);
     }
-    text.push_str("\nOptional text. ! required, + text/list, [] list, ~ bool=false, # int. Timeouts numeric seconds except _ms.");
-    let shared = exceptions.len() < count.div_ceil(2);
-    if shared {
-        text.push_str(" cwd everywhere");
-        if !exceptions.is_empty() {
-            let _ = write!(text, " except {}", exceptions.join(","));
-        }
-        text.push('.');
+    text.push_str(vis_lang::GUIDE);
+    if languages.contains_key("rs") {
+        text.push_str(" The calls of rs also take package.");
     }
-    if methods.contains("format") {
-        text.push_str(" Format: paths or source.");
-    }
-    for ((prefix, args), names) in signature_groups(signatures, languages.len(), shared) {
-        let _ = write!(text, "\n{prefix}{sep}{}", names.join(","));
-        if !args.is_empty() {
-            let _ = write!(text, " {args}");
-        }
-    }
-    checks.sort();
-    text.extend(checks);
-    if languages.contains_key("rs") && methods.contains("workspace") {
-        text.push_str("\nRust workspace→package,test_paths.");
-    }
-    if methods.iter().any(|m| m.starts_with("repl_")) {
-        text.push_str("\nREPL persists per project/language until stop/restart.");
-    }
-    for (method, keys) in [
-        ("check", "is_clean diagnostics"),
-        ("run_tests", "is_passed failures"),
-        ("format", "changed/source"),
-        ("repl_eval", "value output"),
-        ("repl_status", "state"),
-    ] {
-        if methods.contains(method) {
-            let _ = write!(text, "\n{method}→{keys}");
-        }
+    if !own.is_empty() {
+        let own = own.into_iter().collect::<Vec<_>>().join(", ");
+        let _ = write!(text, "\nNot in each language: {own}.");
     }
     text
 }
@@ -2729,50 +2619,51 @@ mod tests {
     }
 
     #[test]
-    fn signature_groups_preserve_types_and_partial_language_availability() {
-        use vis_guest::runtime::services::binding;
-        let mut row = binding("py.check", &[], &[], "Run Ruff and Pyright.\n\nDetails.");
-        row.contract.insert("parameters".into(),json!([{"name":"paths","type":["string","array"]},{"name":"dry","type":"boolean","default":false}]));
-        let mut other = row.clone();
-        other.tool = "clj.check".to_owned();
-        other.contract["parameters"]
-            .as_array_mut()
-            .unwrap()
-            .reverse();
-        let text = project_guide(
-            None,
-            [
-                ("python", row),
-                ("clojure", other),
-                ("rust", binding("rs.workspace", &[], &[], "")),
-            ]
-            .into_iter(),
-        );
-        assert!(text.contains("clj,py.check dry~ paths+"));
-        assert!(!text.contains("*.check"));
-        assert!(text.contains("\npy.check: Run Ruff and Pyright.") && !text.contains("Details."));
-        assert!(!text.contains("repl_status"));
-        assert!(project_guide(None, std::iter::empty()).is_empty());
+    fn each_language_has_the_calls_and_arguments_of_the_guide() {
+        for declaration in [
+            vis_lang_rust::declaration(),
+            vis_lang_clojure::declaration(),
+            vis_lang_python::declaration(),
+            vis_lang_javascript::declaration(),
+        ] {
+            let tools = declaration["groups"][0]["methods"].as_array().unwrap();
+            for (name, arguments) in vis_lang::CALLS {
+                let place = format!("{} {name}", declaration["name"]);
+                let tool = tools.iter().find(|tool| tool["id"] == name);
+                let rows = tool.expect(&place)["parameters"].as_array().unwrap();
+                for argument in arguments.iter().chain(&["cwd"]) {
+                    let is_there = rows.iter().any(|row| row["name"] == *argument);
+                    assert!(is_there, "{place}: {argument}");
+                }
+                let shown = match arguments {
+                    [] => name.to_owned(),
+                    _ => format!("{name}({})", arguments.join(", ")),
+                };
+                assert!(vis_lang::GUIDE.contains(&shown), "{shown}");
+            }
+        }
     }
 
     #[test]
-    fn project_signatures_follow_the_runtime_and_declared_parameters() {
+    fn the_guide_is_the_same_for_each_language_and_follows_the_runtime() {
         use vis_guest::runtime::services::binding;
-        let guide = |runtime| {
-            project_guide(
-                runtime,
-                [
-                    ("python", binding("py.repl_status", &[], &["cwd"], "")),
-                    ("rust", binding("rs.repl_status", &[], &["cwd"], "")),
-                    ("python", binding("py.run_tests", &["path"], &["extra"], "")),
-                    ("rust", binding("rs.workspace", &[], &[], "")),
-                ]
-                .into_iter(),
-            )
+        let guide = |runtime, names: &[(&'static str, &str)]| {
+            let tools = names
+                .iter()
+                .map(|(language, name)| (*language, binding(name, &[], &[], "")));
+            project_guide(runtime, tools)
         };
-        let unknown = guide(None);
-        assert!(!unknown.contains("await"));
-        assert!(unknown.contains("py.run_tests path! extra"));
+        assert!(guide(None, &[]).is_empty());
+        let names = [
+            ("python", "py.check"),
+            ("rust", "rs.check"),
+            ("rust", "rs.workspace"),
+        ];
+        let plain = guide(None, &names);
+        assert!(plain.starts_with(" Each language has the same calls: py=python rs=rust.\n"));
+        assert!(plain.contains(vis_lang::GUIDE) && !plain.contains("await"));
+        assert!(plain.ends_with("Not in each language: rs.workspace."));
+        assert!(guide(None, &names[..1]).ends_with(vis_lang::GUIDE));
         let syntax = vis_engine::prompt::ProjectGuide {
             separator: "::".into(),
             example: "run {name} here".into(),
@@ -2787,13 +2678,9 @@ mod tests {
             "images::render"
         );
         assert_eq!(extension_name("images.render", None), "images.render");
-        let toy = guide(Some(&syntax));
-        assert!(toy.contains("*::repl_status cwd"));
-        assert!(toy.contains("py::run_tests path! extra"));
-        assert!(toy.contains("rs::workspace"));
-        assert!(toy.contains("run py::repl_status here"));
-        assert!(toy.contains("Run a task."));
-        assert!(!toy.contains("await"));
+        let toy = guide(Some(&syntax), &names);
+        assert!(toy.contains("run py::check here Run a task.\n"));
+        assert!(toy.ends_with("Not in each language: rs::workspace."));
     }
 
     #[test]

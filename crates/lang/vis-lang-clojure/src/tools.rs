@@ -370,8 +370,10 @@ mod tests {
     #[test]
     fn an_evaluation_keeps_its_own_limit_and_a_margin() {
         assert_eq!(Args::default().eval_ms(), 30_000);
-        let short: Args = read(json!({"timeout_ms": 1100}));
+        let short: Args = read(json!({"timeout": 1.1}));
         assert_eq!((short.eval_ms(), eval_seconds(&short)), (1100, 60.0));
+        let wrong: Args = read(json!({"timeout": -1}));
+        assert_eq!((wrong.eval_ms(), wrong.test_seconds()), (30_000, 900.0));
     }
 
     #[test]

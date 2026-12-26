@@ -230,9 +230,9 @@
       {
         "default": 900,
         "doc": "Seconds before the run is abandoned.",
-        "name": "timeout_s",
+        "name": "timeout",
         "required": false,
-        "type": "integer"
+        "type": "number"
       }
     ],
     "result": {
@@ -397,11 +397,11 @@
         "type": "string"
       },
       {
-        "default": 30000,
-        "doc": "Milliseconds to wait for the answer.",
-        "name": "timeout_ms",
+        "default": 30,
+        "doc": "Seconds to wait for the answer.",
+        "name": "timeout",
         "required": false,
-        "type": "integer"
+        "type": "number"
       }
     ],
     "result": {

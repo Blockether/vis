@@ -18,8 +18,8 @@
 - Companion relay: no device tokens or OAuth callbacks.
 - Python runtime and SDK: `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
   values, bind tools and interrupt. Gateway owns supervision, tasks, shells, checkpoints and validation.
-- Generate project tool signatures from declarations in each runtime's system prompt.
-  Keep shared rules there and tool descriptions execution-specific.
+- All languages have the same tool calls: `vis_lang::CALLS`. The prompt describes them once, and a test checks
+  each language. Other arguments are only in the `doc` of a tool. Keep shared rules in the runtime's system prompt.
 - Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
   Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.

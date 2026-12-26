@@ -2,6 +2,8 @@
 //!
 //! Arguments in, one JSON-lines request out. All clients share these request fixtures.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use vis_extension::{Error, Result};
@@ -37,8 +39,9 @@ pub struct Args {
     pub has_coverage: bool,
     #[serde(deserialize_with = "words")]
     pub prefixes: Option<Vec<String>>,
+    /// Seconds that a test run or an evaluation may take.
     #[serde(deserialize_with = "or_default")]
-    pub timeout_s: Option<f64>,
+    pub timeout: Option<f64>,
     #[serde(deserialize_with = "or_default")]
     pub port: u64,
     #[serde(deserialize_with = "or_default")]
@@ -47,19 +50,24 @@ pub struct Args {
     pub code: String,
     #[serde(deserialize_with = "or_default")]
     pub ns: String,
-    #[serde(deserialize_with = "or_default")]
-    pub timeout_ms: Option<u64>,
 }
 
 impl Args {
     /// Seconds a test call may take.
     pub fn test_seconds(&self) -> f64 {
-        self.timeout_s.unwrap_or(900.0)
+        self.limit(900).as_secs_f64()
     }
 
     /// Milliseconds an evaluation waits for its own answer.
     pub fn eval_ms(&self) -> u64 {
-        self.timeout_ms.unwrap_or(30_000)
+        u64::try_from(self.limit(30).as_millis()).map_or(u64::MAX, |ms| ms.max(1))
+    }
+
+    /// The time limit of the call. A value that is no duration gives the default.
+    fn limit(&self, default: u64) -> Duration {
+        let given = |s| Duration::try_from_secs_f64(s).ok();
+        let default = Duration::from_secs(default);
+        self.timeout.and_then(given).unwrap_or(default)
     }
 }
 

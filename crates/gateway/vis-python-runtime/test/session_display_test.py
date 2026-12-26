@@ -807,6 +807,24 @@ class ToolSummaryTest(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, f"'{old}'; use timeout=<seconds>"):
                 wait(kids, mode="all", **{old: 1})
 
+    def test_a_wrong_argument_names_the_tool_and_what_it_takes(self):
+        def param(name):
+            return {"name": name, "kind": "positional_or_keyword", "required": False}
+
+        tool = {
+            "id": "vis-lang-rust.check",
+            "path": ["rs", "check"],
+            "params": [param("cwd"), param("package")],
+        }
+        check = session_bindings.stub(
+            session_bindings.declaration(tool), 1, lambda *call: call, {}
+        )
+        takes = r"; rs\.check takes cwd, package$"
+        with self.assertRaisesRegex(TypeError, "argument 'paths'" + takes):
+            check(paths=["src"])
+        with self.assertRaisesRegex(TypeError, "too many positional arguments" + takes):
+            check(".", "a", "b")
+
     def test_an_attachment_names_its_id_name_and_size(self):
         value = [
             dict(ATTACHMENT),

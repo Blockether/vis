@@ -264,10 +264,6 @@ impl Default for Kinds {
 }
 
 impl Kinds {
-    pub(crate) fn has(&self, kind: Kind) -> bool {
-        self.all().contains(&kind)
-    }
-
     pub(crate) fn accept(&self, value: &Value) -> bool {
         self.all().iter().any(|kind| kind.accepts(value))
     }

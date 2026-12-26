@@ -49,3 +49,24 @@ pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run, said};
 
 /// Shared guidance for the built-in project tools.
 pub const PROMPT: &str = "Project tools.";
+
+/// The calls that each language has, with the arguments that each language takes. All of them
+/// take `cwd` too. The prompt shows this table once, for all languages. The other arguments are
+/// only in the `doc` of a tool.
+pub const CALLS: [(&str, &[&str]); 7] = [
+    ("check", &[]),
+    ("run_tests", &["paths", "keyword", "timeout"]),
+    ("format", &["paths", "dry"]),
+    ("repl_start", &[]),
+    ("repl_eval", &["code", "timeout"]),
+    ("repl_status", &[]),
+    ("repl_stop", &[]),
+];
+
+/// What [`CALLS`] do. A model looks here for the command that a project rule names.
+pub const GUIDE: &str = "\
+- check: types and lint of the project. Does cargo check, cargo clippy, npm run typecheck, npm run lint, tsc, eslint, ruff check, pyright, mypy, clj-kondo. Returns is_clean, diagnostics.
+- run_tests(paths, keyword, timeout): cargo test, npm test, vitest, jest, pytest, Kaocha. Returns is_passed, failures.
+- format(paths, dry): cargo fmt, prettier, biome format, ruff format, zprint. dry alone checks the whole project, as cargo fmt --check does. Returns changed.
+- repl_start, repl_eval(code, timeout), repl_status, repl_stop: one REPL for each language and folder until a stop. Eval returns value, output.
+Each call takes cwd. timeout is in seconds. The doc of a tool has its other arguments.";
