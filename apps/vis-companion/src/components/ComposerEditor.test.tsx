@@ -651,6 +651,22 @@ describe('ComposerEditor', () => {
     expect(`${editor.value} @${editor.selectionStart}`).toBe(`${after.replace('|', '')} @${after.indexOf('|')}`);
   });
 
+  // The browser starts a selection at the first word, after the hidden mark of its line.
+  it('leaves an empty box when everything that shows is deleted', () => {
+    const { editor } = mount('# Plan\n- a');
+    editor.focus();
+    editor.setSelectionRange(2, 10);
+    fireEvent(editor, new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true }));
+    expect(editor.value).toBe('');
+  });
+
+  it('selects the hidden marks too when it selects everything', () => {
+    const { editor } = mount('# Plan\n- a');
+    editor.focus();
+    fireEvent.keyDown(editor, { key: 'a', metaKey: true });
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([0, 10]);
+  });
+
   it('copies the mark of the first line with several lines', () => {
     const { editor } = mount('- a\n- **b**');
     editor.focus();

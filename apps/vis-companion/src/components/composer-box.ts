@@ -159,6 +159,7 @@ export class ComposerBox {
     };
     listen('keydown', (event) => {
       this.undoKey(event);
+      this.allKey(event);
       this.chipKey(event);
       this.letterKey(event);
     });
@@ -277,7 +278,7 @@ export class ComposerBox {
   /** Puts `text` in place of the selection, as typing would. */
   insert(text: string) {
     const document = this.root.ownerDocument;
-    const range = this.selection();
+    const range = text ? this.selection() : withMarks(this.doc(), this.selection());
     // Native insertText can leave extra breaks on Enter or when replacing a chip.
     if (
       text !== '\n' && !this.includesChip(range) && !touchesHidden(this.doc(), range.start, range.end) && this.focused() && typeof document.execCommand === 'function' &&
@@ -418,6 +419,16 @@ export class ComposerBox {
     if (key !== 'z' && !(key === 'y' && event.ctrlKey)) return;
     event.preventDefault();
     this.step(key === 'z' && !event.shiftKey);
+  }
+
+  /** Select all. The browser would start after the hidden mark of the first line. */
+  private allKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.altKey || event.shiftKey || this.composing || event.key.toLowerCase() !== 'a') return;
+    // On a Mac, Control-A goes to the start of the line.
+    const { platform } = this.root.ownerDocument.defaultView?.navigator ?? navigator;
+    if (!event.metaKey && (!event.ctrlKey || /^(?:Mac|iP)/.test(platform))) return;
+    event.preventDefault();
+    this.select(0, this.read().length);
   }
 
   private chipKey(event: KeyboardEvent) {
@@ -601,9 +612,10 @@ export class ComposerBox {
       start = offsetAt(this.root, target.startContainer, target.startOffset);
       end = offsetAt(this.root, target.endContainer, target.endOffset);
     }
-    if (start === end || !touchesHidden(doc, start, end)) return;
+    const span = withMarks(doc, { start, end });
+    if (start === end || !touchesHidden(doc, span.start, span.end)) return;
     event.preventDefault();
-    this.apply(editMarkdown(doc, start, end));
+    this.replace(span, '');
   }
 
   /** The caret, when nothing is selected. */
@@ -962,6 +974,12 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:**:text-inherit',
   ].join(' ');
   return host;
+}
+
+/** `span`, or the whole text when it holds everything that shows. A mark without words would stay unseen. */
+function withMarks({ text, runs }: MarkdownDoc, span: Span): Span {
+  const isAll = span.start < span.end && runs.every((run) => run.hidden || (run.start >= span.start && run.end <= span.end));
+  return isAll ? { start: 0, end: text.length } : span;
 }
 
 /** The ends of a selection, to tell whether it is still the same. */
