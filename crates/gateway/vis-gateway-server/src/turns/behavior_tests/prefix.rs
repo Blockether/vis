@@ -3,6 +3,7 @@
 //! model of the prompt cache of Anthropic (marks) and of OpenAI (the longest equal start).
 use super::*;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use vis_contract::gateway::{FaultDetail, SourceSpan};
 use vis_llm::{Configured, CredentialError, Credentials, Definition, ModelDriver, Resolved};
 use vis_llm_providers::ports::{
     Abort, ByteStream, ClockPort, Headers, HttpPort, HttpRequest, HttpResponse, PortError,
@@ -440,6 +441,12 @@ impl Tools for Work {
         Box::pin(async move {
             let source = call.source.clone();
             let mut text = format!("output of {source} {}", "word ".repeat(120));
+            let fault = source.find("fault").map(|at| FaultDetail {
+                span: SourceSpan {
+                    start: at as u64,
+                    end: source.len() as u64,
+                },
+            });
             match source.as_str() {
                 "image" => {
                     let store = self.turns.0.store.clone();
@@ -472,6 +479,8 @@ impl Tools for Work {
             }
             ToolResult {
                 stdout: Some(text),
+                error: fault.as_ref().map(|_| "Error: bad".into()),
+                result_detail: fault,
                 ..ToolResult::default()
             }
         })
@@ -565,6 +574,8 @@ enum Act {
     Picture,
     /// A tool makes a picture.
     Plot,
+    /// A call prints, then fails at one line of its code.
+    Fault,
     /// The speech engine writes the words of a recording for a model that does not hear.
     Recording,
     Files,
@@ -600,11 +611,12 @@ enum Act {
     /// Fold all of the oldest turn that no fold hides.
     FoldTurn,
 }
-const ACTS: [Act; 27] = [
+const ACTS: [Act; 28] = [
     Act::Text,
     Act::Steps,
     Act::Picture,
     Act::Plot,
+    Act::Fault,
     Act::Recording,
     Act::Files,
     Act::Steer,
@@ -968,6 +980,10 @@ impl World {
             }
             Act::Plot => {
                 self.plan([Next::Call("image".into()), call(2), text]);
+                self.turn(request, "completed").await;
+            }
+            Act::Fault => {
+                self.plan([Next::Call("before\nfault here".into()), call(2), text]);
                 self.turn(request, "completed").await;
             }
             Act::Recording => {

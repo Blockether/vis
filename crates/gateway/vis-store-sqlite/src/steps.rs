@@ -248,6 +248,7 @@ fn stored_call(block: StepBlock) -> StoredCall {
         tool_call_id: block.tool_call_id,
         stdout: block.stdout,
         error: block.error,
+        result_detail: block.result_detail,
         unfinished,
         ..StoredCall::default()
     }

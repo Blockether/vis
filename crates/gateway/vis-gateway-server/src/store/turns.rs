@@ -142,16 +142,24 @@ fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
     })
 }
 
+/// The result as the model read it. Name each field: a field that is lost here changes the
+/// old messages, and the next turn pays for all of them again.
 fn replay_result(call: StoredCall) -> ToolResult {
     ToolResult {
         stdout: call.stdout,
         model_text: call.model_text,
         error: call.error,
+        result_detail: call.result_detail,
         fold_count: call.fold_count,
         fold_span: call.fold_span,
         is_timeout: call.is_timeout,
         unfinished: call.unfinished,
-        ..ToolResult::default()
+        // The model does not read these.
+        fatal: false,
+        is_repaired: call.is_repaired,
+        display_code: None,
+        attachments: Vec::new(),
+        activity: None,
     }
 }
 
