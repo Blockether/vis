@@ -31,13 +31,13 @@ it('types the draft at the size of the messages on a phone', () => {
   expect(read('src/components/ComposerResponseControls.tsx')).toMatch(/data-composer-controls[\s\S]*?type-composer-copy/);
 });
 
-// User request: the model in the composer has the ground of the active goal.
-it('gives the model button and the active goal one background', () => {
+// User request: the model button in the composer has no fill of its own.
+it('keeps the live background on the active goal, not on the model button', () => {
   expect(read('src/colors.css')).toMatch(/--color-live-surface:/);
   expect(GOAL_MARKS.active.tint).toBe('bg-live-surface');
   const button = read('src/components/ComposerResponseControls.tsx').split('\n').find((line) => line.includes('type-composer-copy'));
-  expect(button).toMatch(/(?<![\w:-])bg-live-surface/);
-  expect(button).not.toMatch(/(?<![\w:-])bg-transparent/);
+  expect(button).toMatch(/(?<![\w:-])bg-transparent/);
+  expect(button).not.toContain('bg-live-surface');
 });
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15';
