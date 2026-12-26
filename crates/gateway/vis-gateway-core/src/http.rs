@@ -84,6 +84,7 @@ pub struct Request {
     pub peer: Peer,
     owned_stdio: bool,
     agent_session: Option<String>,
+    member: Option<String>,
     pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
@@ -114,6 +115,7 @@ impl Request {
             peer: Peer::default(),
             owned_stdio: false,
             agent_session: None,
+            member: None,
             admission: None,
             body: InputBody::Absent,
             gzip: false,
@@ -133,6 +135,17 @@ impl Request {
     pub fn with_agent_session(mut self, session: &str) -> Self {
         self.agent_session = Some(session.into());
         self
+    }
+
+    /// Record the person whose login the host checked for this request, as the owner
+    /// of their rows in the store. Never populate it from socket headers.
+    pub fn with_member(mut self, owner: &str) -> Self {
+        self.member = Some(owner.into());
+        self
+    }
+
+    pub(crate) fn member(&self) -> Option<&str> {
+        self.member.as_deref()
     }
 
     pub fn agent_session(&self) -> Option<&str> {

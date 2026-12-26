@@ -215,9 +215,37 @@ enum Admission {
     Voice,
     Host,
     Private,
+    /// A person other than the owner of the gateway. The host checked the login.
+    Member,
     Gateway {
         exact: bool,
     },
+}
+
+/// The routes that a member can use. Each one checks who owns what it touches.
+/// Every other route is closed, also a new one.
+const MEMBER_ROUTES: &[(Method, &str)] = &[];
+
+/// Whether the route answers everybody, also without a credential.
+fn is_open(request: &Request) -> bool {
+    let path = request.path.as_str();
+    let method = Method::parse(&request.method);
+    path.starts_with("/v1/hooks/")
+        || path.starts_with("/docs/")
+        || ROUTES.iter().any(|route| {
+            route.path == path
+                && (route.audience == Audience::Public
+                    || (Some(route.method) == method && route.security == Security::Public))
+        })
+}
+
+/// Whether the request carries the login of a person. Only the host can check it.
+fn names_person(request: &Request) -> bool {
+    request
+        .headers
+        .get("authorization")
+        .and_then(|value| value.split_whitespace().next())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("vis-identity"))
 }
 
 fn unauthorized() -> ApiError {
@@ -411,7 +439,11 @@ impl Gateway {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
+        // Without this a gateway that asks for no token would take a person for its owner.
+        // It comes first, so such a request uses up no ticket.
+        let is_unchecked = names_person(&request) && request.member().is_none();
         let mut response = match coding.as_str() {
+            _ if is_unchecked && !is_open(&request) => unauthorized().response(),
             "" | "identity" => self.admit(&mut request).await,
             "gzip" => {
                 request.use_gzip();
@@ -485,14 +517,14 @@ impl Gateway {
             Ok(proof) => proof,
             Err(error) => return error.response(),
         };
-        let open = hook
-            || path.starts_with("/docs/")
-            || ROUTES.iter().any(|route| {
-                route.path == path
-                    && (route.audience == Audience::Public
-                        || (Some(route.method) == method && route.security == Security::Public))
-            });
-        let admission = if let Some(params) = media {
+        let open = is_open(request);
+        let admission = if let Some(owner) = request.member() {
+            // First, so no ticket and no open route changes what a member can do.
+            if proof.is_some() || owner.is_empty() || owner == "local" {
+                return unauthorized().response();
+            }
+            Admission::Member
+        } else if let Some(params) = media {
             if !routes::voice::claim(self, request, params).await {
                 return routes::voice::invalid_ticket().response();
             }
@@ -553,6 +585,17 @@ impl Gateway {
             .iter()
             .find_map(|route| match_path(route.path, path).map(|p| (route.path, p)))
         {
+            if matches!(request.admission, Some(Admission::Member))
+                && !MEMBER_ROUTES
+                    .iter()
+                    .any(|(open, path)| Some(*open) == method && *path == pattern)
+            {
+                return Err(ApiError::new(
+                    403,
+                    "member/closed",
+                    "This part of the gateway is only for its owner.",
+                ));
+            }
             let route = ROUTES
                 .iter()
                 .find(|r| r.path == pattern && Some(r.method) == method)
