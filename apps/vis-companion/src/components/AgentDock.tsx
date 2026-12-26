@@ -23,7 +23,7 @@ export function TeamPhase({ phase, iteration, startedAt, wait, busy }: {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
-    <div data-live-phase className={`min-w-0 select-none border border-b-0 border-edge-strong bg-live-surface edge-inner ${FOOTER_TITLE} text-code-duration`}>
+    <div data-live-phase className={`min-w-0 select-none border border-b-0 border-edge-strong edge-inner ${FOOTER_TITLE} text-code-duration`}>
       <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
         <span className="shimmer-text truncate text-white">{phase}...</span>
         <PhaseMeta iteration={iteration} time={startedAt === undefined ? null : formatAgentTime(Math.max(0, now - startedAt))} />
