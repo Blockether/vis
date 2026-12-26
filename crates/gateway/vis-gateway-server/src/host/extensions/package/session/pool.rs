@@ -113,8 +113,8 @@ mod unix {
             if self.packages < 2 {
                 return Ok(None);
             }
-            let mut environment =
-                BTreeMap::from([("TMPDIR".into(), text(&prepared.run)?.to_owned())]);
+            let mut environment = prepared.variables.clone();
+            environment.insert("TMPDIR".into(), text(&prepared.run)?.to_owned());
             if let Some(directory) = &prepared.state_directory {
                 environment.insert("VIS_HOME".into(), directory.clone());
             }
@@ -249,6 +249,7 @@ mod unix {
             policy: Policy::default(),
             state_directory: None,
             programs: BTreeMap::new(),
+            variables: BTreeMap::new(),
             mode: JailMode::Off,
             home: home.map(Path::to_owned),
         })

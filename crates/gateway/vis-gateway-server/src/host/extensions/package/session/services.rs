@@ -120,6 +120,8 @@ pub(super) struct Services {
     scratch: Option<scratch::Directories>,
     state_directory: Option<String>,
     host_env: Vec<String>,
+    /// The values of the declared variables, as the worker got them at its start.
+    variables: BTreeMap<String, String>,
     host_exec: Option<host_exec::Approved>,
     caller: Option<(String, crate::store::guest_files::Active)>,
 }
@@ -140,6 +142,7 @@ enum Service {
     VcFiles,
     TempDir,
     StateDir,
+    Env,
     HostEnv,
     HostExec,
     Log,
@@ -174,6 +177,7 @@ impl Service {
             "vc-files" => Self::VcFiles,
             "temp-dir" => Self::TempDir,
             "state-dir" => Self::StateDir,
+            "env" => Self::Env,
             "host-env" => Self::HostEnv,
             "host-exec" => Self::HostExec,
             "log" => Self::Log,
@@ -276,6 +280,7 @@ impl Services {
             scratch: None,
             state_directory: None,
             host_env: vec![],
+            variables: BTreeMap::new(),
             host_exec: None,
             caller: None,
         }
@@ -330,6 +335,11 @@ impl Services {
 
     pub(super) fn with_host_env(mut self, names: &[String]) -> Self {
         self.host_env = names.to_vec();
+        self
+    }
+
+    pub(super) fn with_variables(mut self, variables: BTreeMap<String, String>) -> Self {
+        self.variables = variables;
         self
     }
 
@@ -522,6 +532,10 @@ impl HostCalls for Services {
             return Ok(host_exec::call(self.host_exec.as_ref(), payload, &cancel));
         }
         let value = match service {
+            Service::Env => {
+                let name = payload.as_str().ok_or(HostFailure)?;
+                json!(self.variables.get(name))
+            }
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if !self.host_env.iter().any(|allowed| allowed == name) {

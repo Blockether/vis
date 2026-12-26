@@ -1165,6 +1165,7 @@ struct InstalledLaunch<'a> {
     policy: Policy,
     state_directory: Option<PathBuf>,
     programs: BTreeMap<String, PathBuf>,
+    variables: BTreeMap<String, String>,
     #[cfg(unix)]
     mode: JailMode,
     /// The Vis home of an installed package.
@@ -1194,6 +1195,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
         mut policy,
         state_directory,
         programs,
+        variables,
         mode,
         home,
         ..
@@ -1204,6 +1206,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
                 jail: Launcher::unconfined(loaded, user.clone(), run.to_owned()),
                 access: None,
                 programs,
+                variables,
                 proxy: None,
                 path: None,
                 homes: loose_review::worker::Homes {
@@ -1243,6 +1246,7 @@ async fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_revie
         jail: loose::launcher(loaded, user, run, launch.boot, profile),
         access: None,
         programs,
+        variables,
         homes: loose_review::worker::Homes {
             user: None,
             state: state_directory.filter(|_| path.is_some()),
@@ -1263,6 +1267,7 @@ fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::wor
         policy,
         state_directory,
         programs,
+        variables,
         ..
     } = launch;
     let mut profile = policy
@@ -1273,6 +1278,7 @@ fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::wor
         jail: loose::launcher(Jail::load(resources, run)?, user, run, boot, profile),
         access: None,
         programs,
+        variables,
         proxy: None,
         path: None,
         homes: Default::default(),
@@ -1303,9 +1309,33 @@ struct Prepared {
     policy: Policy,
     state_directory: Option<String>,
     programs: BTreeMap<String, PathBuf>,
+    variables: BTreeMap<String, String>,
     vis_home: Option<PathBuf>,
     sources: ConfigSources,
     user: PathBuf,
+}
+
+/// The values of the variables that an installed package declares. A name without a value
+/// is absent. A loose file gets its variables after its own access check.
+async fn declared_variables(
+    snapshot: &Snapshot,
+    sources: ConfigSources,
+) -> BTreeMap<String, String> {
+    let names = snapshot.declaration.permissions.env.clone();
+    let names = names.filter(|names| !names.is_empty() && snapshot.source_dir.is_none());
+    let (Some(names), Some(home)) = (names, &snapshot.vis_home) else {
+        return BTreeMap::new();
+    };
+    let root = snapshot.session_root.as_deref();
+    let Some(mut environment) = loose_review::worker::Environment::load(home, root, sources).await
+    else {
+        return BTreeMap::new();
+    };
+    let read = tokio::task::spawn_blocking(move || {
+        let value = |name: String| environment.resolve(&name).map(|value| (name, value));
+        names.into_iter().filter_map(value).collect()
+    });
+    read.await.unwrap_or_default()
 }
 
 /// Build the host services of `snapshot` and its bind request.
@@ -1315,6 +1345,7 @@ fn prepare(
     snapshot: Snapshot,
     host: &HostContext,
     options: StartOptions,
+    variables: BTreeMap<String, String>,
 ) -> io::Result<Prepared> {
     let StartOptions {
         specs,
@@ -1424,6 +1455,7 @@ fn prepare(
         .with_settings(settings)
         .with_scratch(run.clone(), scratch)
         .with_host_env(env)
+        .with_variables(variables.clone())
         .with_host_exec(
             host_programs,
             user.clone(),
@@ -1479,6 +1511,7 @@ fn prepare(
         policy,
         state_directory,
         programs,
+        variables,
         vis_home,
         sources,
         user,
@@ -1575,7 +1608,8 @@ fn start_pooled<'a>(
     pool: Option<Arc<pool::Pool>>,
 ) -> vis_gateway_core::ports::BoxFuture<'a, io::Result<(Worker, Bound, Declaration)>> {
     Box::pin(async move {
-        let mut prepared = prepare(&runtime, user, snapshot, host, options)?;
+        let variables = declared_variables(&snapshot, options.sources).await;
+        let mut prepared = prepare(&runtime, user, snapshot, host, options, variables)?;
         #[cfg(test)]
         let native_started = prepared.native_entry.is_some().then(Instant::now);
         let (peer, hello, bound) = if let Some((home, identity)) = prepared.loose_review.take() {
@@ -1687,6 +1721,7 @@ async fn installed_worker(
         policy: prepared.policy.clone(),
         state_directory: prepared.state_directory.clone().map(PathBuf::from),
         programs: prepared.programs.clone(),
+        variables: prepared.variables.clone(),
         #[cfg(unix)]
         mode,
         #[cfg(unix)]

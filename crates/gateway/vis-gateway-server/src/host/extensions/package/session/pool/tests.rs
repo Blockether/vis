@@ -20,6 +20,8 @@ fn snapshot(
         r#"import os
 from pathlib import Path
 
+from blockether.vis.aio import context
+
 async def crash():
     marker = Path(os.environ["TMPDIR"]) / "crashed"
     if not marker.exists():
@@ -32,13 +34,14 @@ async def proof():
         os.environ["VIS_HOME"],
         os.environ["TMPDIR"],
         os.environ.get("VIS_EXTENSION_EXECUTABLES"),
+        [os.environ.get("ALPHA_TOKEN"), await context.env("ALPHA_TOKEN")],
     ]
 
 async def temp():
     own = Path(os.environ["TMPDIR"])
     (own / "MARK").write_text(own.name)
     seen = []
-    for path in ["/tmp/MARK", "HOME/alpha/MARK", "HOME/beta/MARK"]:
+    for path in ["/tmp/MARK", "ROOT/alpha/MARK", "ROOT/beta/MARK"]:
         try:
             seen.append(Path(path).read_text())
         except OSError:
@@ -51,7 +54,7 @@ async def temp():
     return seen
 "#
         .replace("MARK", &mark(home))
-        .replace("HOME", home.to_str().unwrap()),
+        .replace("ROOT", home.to_str().unwrap()),
     )
     .unwrap();
     Snapshot {
@@ -62,6 +65,7 @@ async def temp():
         declaration: manifest::declared(
             json!({"contract_version":2, "name":name, "description":"Inspect this worker.",
             "implementations":{(runtime):"proof.py"},
+            "permissions":{"env": if name == "alpha" { vec!["ALPHA_TOKEN"] } else { vec![] }},
             "tools":[
                 {"id":"proof","doc":"Inspect this worker.","parameters":[],"result":{"type":"array"}},
                 {"id":"temp","doc":"Try temp files.","parameters":[],"result":{"type":"array"}},
@@ -306,7 +310,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     fs::create_dir(&home.0).unwrap();
     fs::write(
         home.0.join("config.yaml"),
-        format!("jail:\n  enabled: {jailed}\n"),
+        format!("jail:\n  enabled: {jailed}\nenvironment:\n  ALPHA_TOKEN:\n    literal: one\n"),
     )
     .unwrap();
     let (store, opened, _) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
@@ -370,6 +374,9 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     }
     assert_eq!(alpha[3], json!(json!(tool).to_string()), "{alpha}");
     assert_eq!(beta[3], Value::Null, "{beta}");
+    // Only the package that declares a variable gets it, in its process and through the SDK.
+    assert_eq!(alpha[4], json!(["one", "one"]), "{alpha}");
+    assert_eq!(beta[4], json!([null, null]), "{beta}");
     if shared {
         recover(&catalog, [&alpha, &beta, &gamma]).await;
     }

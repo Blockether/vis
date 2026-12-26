@@ -201,6 +201,7 @@ async fn declaration(
         jail,
         access: None,
         programs: BTreeMap::new(),
+        variables: BTreeMap::new(),
         proxy: None,
         path: Some(PathBuf::new()),
         homes: Default::default(),

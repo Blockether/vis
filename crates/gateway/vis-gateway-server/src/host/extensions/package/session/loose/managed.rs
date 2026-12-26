@@ -205,6 +205,7 @@ impl WorkerLaunch {
             jail,
             access: Some(access.clone()),
             programs: BTreeMap::new(),
+            variables: BTreeMap::new(),
             proxy: proxy.clone(),
             path: Some(path),
             homes: Default::default(),
@@ -349,6 +350,10 @@ impl RuntimeWorker for Managed {
     fn is_active(&self) -> bool {
         self.live.is_active()
     }
+    fn process_key(&self) -> usize {
+        self.live.wire().process_key()
+    }
+
     fn is_busy(&self) -> bool {
         self.live.wire().is_busy()
     }

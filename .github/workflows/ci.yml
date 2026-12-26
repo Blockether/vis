@@ -357,7 +357,7 @@ jobs:
         run: |
           # Production code, not a model. Keep these tests: they are evidence for USER-23.
           export VIS_GATEWAY_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
-          export VIS_UPSYNC_RUNTIME_HOME="$VIS_GATEWAY_RESOURCES"
+          export VIS_UPSYNC_RUNTIME_HOME="$VIS_GATEWAY_RESOURCES" VIS_TEST_RUNTIME_PACKAGES=true
           setting=kernel.apparmor_restrict_unprivileged_userns
           before=$(sysctl -n "$setting")
           trap 'sudo sysctl -q -w "$setting=$before"' EXIT
@@ -367,7 +367,8 @@ jobs:
             for name in \
               two_real_sessions_do_not_share_temp_files \
               two_jailed_servers_do_not_share_temp_files \
-              two_jailed_extensions_do_not_share_temp_files; do
+              two_jailed_extensions_do_not_share_temp_files \
+              installed_packages_keep_their_own_state_in_shared_and_dedicated_workers; do
               home=$(mktemp -d "$RUNNER_TEMP/vis-temp.XXXXXX")
               log="$home.log"
               VIS_HOME="$home" cargo test --locked -j2 -p vis-gateway-server --lib "$name" -- --ignored --test-threads=1 > "$log" 2>&1 || { cat "$log"; exit 1; }

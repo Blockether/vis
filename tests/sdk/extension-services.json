@@ -36,8 +36,7 @@
     ],
     "unavailable": [],
     "loose_only": [
-      "access-request",
-      "env"
+      "access-request"
     ]
   },
   "external": {
@@ -54,7 +53,6 @@
       "bus-publish",
       "bus-subscribe",
       "caller",
-      "config",
       "context-detached",
       "context-provider",
       "env",
@@ -65,22 +63,13 @@
       "live",
       "model-list",
       "notify",
-      "process",
       "project-root",
       "provider-auth-print",
-      "python-runtime",
       "secret-forget",
       "secret-reveal",
       "session-root",
       "setting",
       "setting-root",
-      "shell",
-      "shell-attach",
-      "shell-cancel",
-      "shell-list",
-      "shell-output",
-      "shell-send",
-      "shell-wait",
       "speech",
       "speech-events",
       "speech-model",
@@ -100,20 +89,7 @@
       "vc-files",
       "voice-sample"
     ],
-    "unavailable": [
-      "config",
-      "python-runtime"
-    ],
-    "loose_only": [
-      "env",
-      "process",
-      "shell",
-      "shell-attach",
-      "shell-cancel",
-      "shell-list",
-      "shell-output",
-      "shell-send",
-      "shell-wait"
-    ]
+    "unavailable": [],
+    "loose_only": []
   }
 }

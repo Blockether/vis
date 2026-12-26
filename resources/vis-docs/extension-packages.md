@@ -95,7 +95,7 @@ install. If both kinds match in that scope, Vis reports both and removes neither
 | Field | What it grants |
 | --- | --- |
 | `files` | Paths for the extension worker. Each row has `path`, `mode` (`read` or `read_write`) and `reason`. A path is absolute, or starts with `~`, `${root}` or `${workspace}`. |
-| `env` | Names of gateway variables that the worker gets. Vis records names, not values. |
+| `env` | Names of the variables that the worker gets, from `environment` in the configuration, the project's `.env` files or the gateway. Vis records names, not values. |
 | `executables` | Host programs, by name. See below. |
 
 The old top-level keys `grants`, `env`, `executables` and `unjailed` are refused. Move them into

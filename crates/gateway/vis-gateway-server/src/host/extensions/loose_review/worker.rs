@@ -192,6 +192,8 @@ pub(in crate::host::extensions) struct Launch {
     pub access: Option<Arc<Access>>,
     /// The reviewed programs of an installed package. A loose worker uses `access`.
     pub programs: BTreeMap<String, PathBuf>,
+    /// The declared variables of an installed package. A loose worker uses `access`.
+    pub variables: BTreeMap<String, String>,
     pub proxy: Option<Arc<Proxy>>,
     /// `PATH` of a jailed worker. `None` keeps the `PATH` of the user, for a
     /// worker that runs without the jail.
@@ -264,6 +266,12 @@ impl vis_guest::native::Launcher for Launch {
         purpose: vis_guest::native::LaunchPurpose,
         stdio: vis_guest::native::LaunchStdio,
     ) -> io::Result<Box<dyn vis_guest::native::WorkerProcess>> {
+        for (name, value) in &self.variables {
+            // The worker keeps its own paths, such as `TMPDIR`.
+            if !command.get_envs().any(|(own, _)| own == name.as_str()) {
+                command.env(name, value);
+            }
+        }
         Self::environment(
             &mut command,
             self.path.as_deref(),

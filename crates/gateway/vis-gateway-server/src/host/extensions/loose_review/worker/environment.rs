@@ -64,7 +64,7 @@ impl Environment {
             .cloned()
     }
 
-    pub(super) fn resolve(&mut self, name: &str) -> Option<String> {
+    pub(in crate::host::extensions) fn resolve(&mut self, name: &str) -> Option<String> {
         let named = |key: &Option<String>| {
             let key = key.as_deref().map(str::trim);
             key.filter(|key| !key.is_empty()).map(str::to_owned)
