@@ -44,6 +44,7 @@ import {
   shareOf,
   agentBars,
   agentKey,
+  nameBesideKey,
 } from './agent-team';
 export type { Span, LeaderLane, AgentBar } from './agent-team';
 
@@ -709,7 +710,7 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className="flex min-w-0 items-center gap-(--layout-gap)">
                   <AgentRoleIcon agent={agent} />
-                  <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agentLabel(agent, rows)}</span>
+                  <span aria-hidden={!agent.title?.trim() || undefined} className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{nameBesideKey(agent)}</span>
                 </span>
                 <span className="sr-only">{status.text}</span>
               </AgentReply>
@@ -922,7 +923,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                 >
                   <span className={`group-enabled:group-hover:underline ${role.ink}`}>
                     {keys[index]}
-                    <span className="sr-only"> {agentLabel(agent, rows)}</span>
+                    <span className="sr-only"> {nameBesideKey(agent)}</span>
                   </span>
                   <span aria-hidden className="relative h-2 self-center">
                     {parts.map((part) => (
@@ -956,7 +957,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
               <span className={role.ink}>{keys[index]}</span>
               <span className={`casing-heading ${role.ink}`}>{role.text}</span>
               <Tooltip className="min-w-0" content={taskNote(agent.task)}>
-                <span className="emphasis-strong [overflow-wrap:anywhere]">{agentLabel(agent, rows)}</span>
+                <span className="emphasis-strong [overflow-wrap:anywhere]">{agent.title?.trim()}</span>
               </Tooltip>
               <Tooltip className={LEGEND_NOTE} content={update && <RowNote>{update}</RowNote>}>
                 <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>

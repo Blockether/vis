@@ -324,6 +324,17 @@ describe('agent rows', () => {
     expect(team.map((agent) => agentLabel(agent, team))).toEqual(['A2', 'Map routes', 'A1']);
   });
 
+  // User report: an untitled agent of a later team stood as `A5 | A1`, two numbers for one agent.
+  it('shows one identifier for an untitled agent: its task id, with its role as the name', () => {
+    const team = [4, 5].map((n) => ({ ...child, session_id: `v${n}`, id: `a${n}`, title: undefined, role: 'verify' as const, created_at: T0 + n }));
+    expect(team.map((agent) => agentLabel(agent, team))).toEqual(['A4', 'A5']);
+    renderOpen(<TeamViewContext.Provider value="mix">
+      <AgentDock sid="leader" runningTurnId="turn-1" onOpen={vi.fn()} agents={team} />
+    </TeamViewContext.Provider>);
+    expect(document.body.textContent).not.toMatch(/A[12]/);
+    expect(document.body.textContent).toMatch(/A4\s*verify/);
+  });
+
   // User report 2026-11-21: each follow-up Council ping reset the time of an agent.
   // The store keeps the time of the ended tasks in worked_ms, so a row adds no earlier task.
   it('adds the current task to the stored time of an agent, and stops it while the agent does not work', () => {
