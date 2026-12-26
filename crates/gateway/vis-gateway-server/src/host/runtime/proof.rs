@@ -586,6 +586,64 @@ def token():
             let files = host.configuration.files.clone();
             let read = Config::read(files, paths, ConfigSources::default()).await;
             assert!(read.unwrap().raw()["agent_name"].is_null());
+            // A worker that runs already takes no block after its project closed.
+            use vis_gateway_core::store::{NewProject, NewSession, ProjectPatch};
+            let owner = bobs.session.owner_id.clone();
+            let personal = store
+                .project_create(NewProject {
+                    name: "Personal".into(),
+                    owner_id: owner.clone(),
+                    root: Some(own.to_string_lossy().into_owned()),
+                    color: None,
+                })
+                .await
+                .unwrap();
+            let made = store
+                .session_create(NewSession {
+                    owner,
+                    project_id: Some(personal.id.clone()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let (turn, definition, ..) = host
+                .tool(&made.facts, "turn", None, None)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut ran = Vec::new();
+            for index in 0..2 {
+                let call = Invocation {
+                    run: Run {
+                        session_id: made.facts.session.id.clone(),
+                        turn_id: "turn".into(),
+                        run_id: "run".into(),
+                    },
+                    iteration: index,
+                    index: 0,
+                    call: vis_llm_providers::canonical::ToolCall {
+                        id: format!("call-{index}"),
+                        name: definition.name.clone(),
+                        input: Value::Null,
+                    },
+                    source: "print('ran here')".into(),
+                    provider: None,
+                };
+                let result = turn.evaluate(call, None).await;
+                ran.push((
+                    result.stdout.is_some_and(|text| text.contains("ran here")),
+                    result.error.is_some(),
+                ));
+                let patch = ProjectPatch {
+                    archived: Some(true),
+                    ..Default::default()
+                };
+                store
+                    .project_patch(personal.id.clone(), patch)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(ran, [(true, false), (false, true)]);
         }
     })
     .await;
@@ -988,6 +1046,21 @@ async fn a_member_session_needs_an_open_project() {
         };
         store.project_patch(project.id.clone(), patch)
     };
+    // The programs of the gateway host run outside the jail.
+    let files = crate::host::files::SessionFiles {
+        store: Arc::new(store.clone()),
+        configuration: Default::default(),
+    };
+    let sid = Some(made.facts.session.id.clone());
+    let openers = vis_gateway_core::services::FileHost::files(
+        &files,
+        &vis_gateway_core::Request::new("GET", "/"),
+        sid,
+        vis_gateway_core::services::FileCall::Openers,
+    )
+    .await;
+    assert_eq!(openers.unwrap_err().status, 403);
+    drop(files);
     let mut seen = vec![check_open_project(&store, &made.facts).await.is_ok()];
     archive(true).await.unwrap();
     seen.push(check_open_project(&store, &made.facts).await.is_ok());

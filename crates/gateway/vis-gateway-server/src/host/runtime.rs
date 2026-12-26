@@ -1578,6 +1578,15 @@ impl LazyWorker {
         }
         // A dropped evaluation may have left a save in flight.
         take_folds(&self.folds, &self.block_folds).await;
+        // A kept worker does not see that the project of a member closed meanwhile.
+        if self.facts.is_member()
+            && let Err(error) = check_open_project(&self.store, &self.facts).await
+        {
+            *slot = None;
+            self.live.replace(None);
+            self.prior.replace(None);
+            return Err(Box::new(failed(error.to_string())));
+        }
         Ok(admitted)
     }
 
@@ -2371,6 +2380,10 @@ impl LazyWorker {
         let sandboxes = config.sandboxes().map_err(io::Error::other)?;
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
+        #[cfg(feature = "identity-bootstrap")]
+        if self.facts.is_member() {
+            member::check_boot(&self.home, &package.boot_paths())?;
+        }
         let interpreter = interpreter::worker_identity(&package);
         let resources = self.resources.clone();
         let home = self.home.clone();

@@ -56,11 +56,15 @@ pub(super) async fn grant(
     configuration: &Configuration,
     sid: String,
 ) -> Result<FileGrant, ApiError> {
-    let facts = store
-        .session_scope(sid.clone())
-        .await?
-        .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
+    let facts = session_facts(store, &sid).await?;
     grant_for(store, configuration, sid, facts).await
+}
+
+async fn session_facts(store: &dyn Store, sid: &str) -> Result<SessionFacts, ApiError> {
+    store
+        .session_scope(sid.to_owned())
+        .await?
+        .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))
 }
 
 async fn grant_for(
@@ -213,7 +217,13 @@ impl FileHost for SessionFiles {
             ) {
                 return self.picker().await?.pick(call).await;
             }
-            let grant = self.grant(sid.ok_or_else(unavailable)?).await?;
+            let sid = sid.ok_or_else(unavailable)?;
+            let facts = session_facts(&*self.store, &sid).await?;
+            // These programs run on the gateway host, outside the jail.
+            if facts.is_member() && matches!(call, FileCall::Open { .. } | FileCall::Openers) {
+                return Err(denied());
+            }
+            let grant = grant_for(&*self.store, &self.configuration, sid, facts).await?;
             match call {
                 FileCall::Sdk(action) => grant.sdk_action(action).await,
                 FileCall::Suggest { .. } => {

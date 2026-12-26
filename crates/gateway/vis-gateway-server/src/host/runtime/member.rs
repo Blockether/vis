@@ -152,6 +152,13 @@ fn is_same_place(_: &Path, _: &Path) -> bool {
     false
 }
 
+/// Whether the real path `inner` is `outer` or inside it, by its text or on disk.
+fn is_within(outer: &Path, inner: &Path) -> bool {
+    inner.starts_with(outer)
+        || canonicalize(outer).is_ok_and(|real| inner.starts_with(real))
+        || is_same_place(outer, inner)
+}
+
 /// Whether `root_dir` belongs to a member, by its real path and by its given path.
 pub(crate) fn owns(root_dir: &Path) -> bool {
     if names(root_dir) {
@@ -182,6 +189,26 @@ fn not_real() -> io::Error {
     )
 }
 
+/// Refuse a runtime whose files would open the gateway state or the folder of
+/// another member. In the state directory only the installed runtimes are open.
+pub(super) fn check_boot(state: &Path, boot: &[PathBuf]) -> io::Result<()> {
+    let state = canonicalize(state)?;
+    let runtimes = state.join("runtimes");
+    let areas = AREAS.lock().clone();
+    for path in boot {
+        let real = canonicalize(path)?;
+        let is_private = is_within(&state, &real) && !is_within(&runtimes, &real);
+        let holds_member = areas.iter().any(|area| is_within(&real, &area.path));
+        if is_private || is_within(&real, &state) || holds_member || owns(&real) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The runtime of this session shares a folder with the gateway state.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The fixed policy of a member: the jail is always on, only the files of the
 /// project are open, and there is no network. No configuration takes part, so
 /// neither a project file nor a machine setting can relax it.
@@ -200,12 +227,27 @@ pub(in crate::host) fn member_policy(
     {
         return Err(not_real());
     }
+    // A read rule for the state directory would also close the runtime package in it.
+    // So nothing that the jail opens may hold that directory or lie in it: see also
+    // `check_boot`.
+    // The project is checked too, because the other members are beside it.
+    let system = vis_guest::jail::system_read().iter().map(PathBuf::from);
+    // The Landlock shell opens these two folders.
+    let programs = [".local/bin", ".cargo/bin"].map(|bin| home.join(bin));
+    let is_open = |open: PathBuf| {
+        is_within(&open, &state) || is_within(&state, &open) || is_within(&open, &root)
+    };
+    if system.chain(programs).any(is_open) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The gateway state or the project is in a folder that every session can read.",
+        ));
+    }
     let deny = Rule::literal(state).map_err(io::Error::other)?;
     Ok(Policy {
         enabled: true,
         read_write: vec![root],
         pin_roots: true,
-        deny_read: vec![deny.clone()],
         deny_write: vec![deny],
         // An empty allowlist would open every public host.
         network: vis_policy::Network {
@@ -219,6 +261,63 @@ pub(in crate::host) fn member_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runtime_around_the_state_starts_no_member() {
+        let area = Area::new("member-boot");
+        reserve(&area.at("people")).unwrap();
+        let state = area.at("state");
+        let package = state.join("runtimes/python/1");
+        std::fs::create_dir_all(&package).unwrap();
+        let opens = |path: PathBuf| check_boot(&state, &[path]).is_ok();
+        let council = state.join("council");
+        std::fs::create_dir_all(&council).unwrap();
+        assert!(opens(package.clone()) && opens(area.at("alice")));
+        assert!(!opens(state.clone()) && !opens(council.clone()));
+        assert!(!opens(state.parent().unwrap().to_owned()));
+        let mut closed = vec![area.at("people"), area.at("people/bob/files")];
+        // The second real path of the same folder on macOS.
+        #[cfg(target_os = "macos")]
+        {
+            let alias = |path: &Path| {
+                Path::new("/System/Volumes/Data").join(path.strip_prefix("/").unwrap())
+            };
+            assert!(opens(alias(&package)));
+            closed.extend([alias(&council), alias(&state), alias(&area.at("people"))]);
+        }
+        let opened: Vec<_> = closed
+            .into_iter()
+            .filter(|path| opens(path.clone()))
+            .collect();
+        assert!(opened.is_empty(), "{opened:?}");
+    }
+
+    /// The jail opens the system folders to every process, so the state of the
+    /// gateway must not lie in one of them.
+    #[cfg(unix)]
+    #[test]
+    fn a_state_folder_that_the_jail_opens_starts_no_member() {
+        let area = Area::new("member-state");
+        let (state, home) = (area.at("state"), area.at("home"));
+        let root = area.at("people/bob/files");
+        assert!(member_policy(&state, &home, &root).is_ok());
+        assert!(member_policy(Path::new("/usr/lib"), &home, &root).is_err());
+        // A shell on Linux can also read the programs of the user.
+        let mut opened = Vec::new();
+        for bin in [".local/bin", ".cargo/bin"] {
+            let inside = home.join(bin).join("vis");
+            std::fs::create_dir_all(&inside).unwrap();
+            if member_policy(&inside, &home, &root).is_ok() {
+                opened.push(format!("state in {bin}"));
+            }
+            if member_policy(&state, &home, &inside).is_ok() {
+                opened.push(format!("project in {bin}"));
+            }
+        }
+        assert!(opened.is_empty(), "{opened:?}");
+        // The programs of the user can also lie in the state directory.
+        assert!(member_policy(&home, &home, &root).is_err());
+    }
 
     #[test]
     fn no_configuration_opens_the_project_of_a_member() {
