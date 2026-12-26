@@ -238,18 +238,18 @@ class Box {
       value: {
         configurable: true,
         get: () => box.read(),
-        set: (text: string) => box.write(String(text)),
+        set: (text: string) => { box.write(String(text)); },
       },
       textLength: { configurable: true, get: () => box.read().length },
       selectionStart: {
         configurable: true,
         get: () => box.selection().start,
-        set: (start: number) => box.select(start, Math.max(start, box.selection().end)),
+        set: (start: number) => { box.select(start, Math.max(start, box.selection().end)); },
       },
       selectionEnd: {
         configurable: true,
         get: () => box.selection().end,
-        set: (end: number) => box.select(Math.min(end, box.selection().start), end),
+        set: (end: number) => { box.select(Math.min(end, box.selection().start), end); },
       },
       setSelectionRange: {
         configurable: true,

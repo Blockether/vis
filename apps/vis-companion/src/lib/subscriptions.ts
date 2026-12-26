@@ -1171,7 +1171,7 @@ export class SessionSubscriptionHub {
     this.deleted.clear();
   }
 
-  private *memoryCells(): Iterable<MemoryCell> {
+  *memoryCells(): Iterable<MemoryCell> {
     yield { source: 'stream hubs', bytes: 0, entries: 1 };
     for (const [sid, entry] of this.sessions) {
       yield { source: 'session attaches', session: sid, bytes: 0, entries: 1 };

@@ -2405,7 +2405,7 @@ export class GatewayClient {
   }
 
   /** What this instance holds, for the memory overlay (`perf.ts`). */
-  private *memoryCells(): Iterable<MemoryCell> {
+  *memoryCells(): Iterable<MemoryCell> {
     yield { source: 'gateway clients', bytes: 0, entries: 1 };
     for (const [key, bytes] of this.attachmentSizes) {
       yield { source: 'attachments', session: key.split('\u0000')[0], bytes, entries: 1 };
