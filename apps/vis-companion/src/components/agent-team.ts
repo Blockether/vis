@@ -70,11 +70,6 @@ export function agentLabel(agent: AgentsAgent, agents: readonly AgentsAgent[]): 
   return agentKey(agent, team.findIndex((other) => other.session_id === agent.session_id));
 }
 
-/** The name beside the key of an agent: its title, else its role word. It never repeats a number. */
-export function nameBesideKey(agent: AgentsAgent): string {
-  return agent.title?.trim() || agent.role?.trim() || '';
-}
-
 /**
  * The status word of an agent, with the theme ink that agrees with it: `waiting`, `queued`,
  * `running`, `done`, `failed`, `cancelled` or `blocked`. The views write the word in capitals.

@@ -44,7 +44,6 @@ import {
   shareOf,
   agentBars,
   agentKey,
-  nameBesideKey,
 } from './agent-team';
 export type { Span, LeaderLane, AgentBar } from './agent-team';
 
@@ -710,7 +709,7 @@ function TeamTree({ rows, leader, now, onSelect, dock, stageControl }: TableProp
                 <span title={status.text} className={`${status.ink} figures-table`}>{agentKey(agent, index)}</span>
                 <span className="flex min-w-0 items-center gap-(--layout-gap)">
                   <AgentRoleIcon agent={agent} />
-                  <span aria-hidden={!agent.title?.trim() || undefined} className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{nameBesideKey(agent)}</span>
+                  {agent.title?.trim() && <span className={`truncate group-enabled:group-hover:underline text-white ${running ? 'emphasis-strong' : ''}`}>{agent.title.trim()}</span>}
                 </span>
                 <span className="sr-only">{status.text}</span>
               </AgentReply>
@@ -923,7 +922,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                 >
                   <span className={`group-enabled:group-hover:underline ${role.ink}`}>
                     {keys[index]}
-                    <span className="sr-only"> {nameBesideKey(agent)}</span>
+                    <span className="sr-only"> {agent.title?.trim()}</span>
                   </span>
                   <span aria-hidden className="relative h-2 self-center">
                     {parts.map((part) => (

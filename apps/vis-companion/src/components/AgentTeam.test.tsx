@@ -325,14 +325,16 @@ describe('agent rows', () => {
   });
 
   // User report: an untitled agent of a later team stood as `A5 | A1`, two numbers for one agent.
-  it('shows one identifier for an untitled agent: its task id, with its role as the name', () => {
+  it('shows one identifier for an untitled agent: its task id, with only the role icon beside it', () => {
     const team = [4, 5].map((n) => ({ ...child, session_id: `v${n}`, id: `a${n}`, title: undefined, role: 'verify' as const, created_at: T0 + n }));
     expect(team.map((agent) => agentLabel(agent, team))).toEqual(['A4', 'A5']);
     renderOpen(<TeamViewContext.Provider value="mix">
       <AgentDock sid="leader" runningTurnId="turn-1" onOpen={vi.fn()} agents={team} />
     </TeamViewContext.Provider>);
     expect(document.body.textContent).not.toMatch(/A[12]/);
-    expect(document.body.textContent).toMatch(/A4\s*verify/);
+    expect(document.body.textContent).toContain('A4');
+    expect(document.body.textContent).not.toContain('verify');
+    expect(screen.getAllByRole('img', { name: 'verify' })).toHaveLength(2);
   });
 
   // User report 2026-11-21: each follow-up Council ping reset the time of an agent.
