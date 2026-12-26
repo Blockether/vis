@@ -451,7 +451,7 @@ fn two_real_sessions_do_not_share_temp_files() {
     assert!(!second_dir.exists());
 }
 
-/// The Python session of a member, with a configuration that turns the jail off.
+/// The session of a member, with a configuration that turns the jail off.
 /// The same probe in an ordinary project shows that it can see an open file.
 #[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
 #[test]
@@ -461,7 +461,7 @@ fn a_member_session_reaches_only_the_project() {
     let area = std::env::temp_dir()
         .canonicalize()
         .unwrap()
-        .join(format!("vis-member-python-{}", std::process::id()));
+        .join(format!("vis-member-session-{}", std::process::id()));
     for dir in ["people/bob/files", "people/eve/files", "alice"] {
         std::fs::create_dir_all(area.join(dir)).unwrap();
     }
@@ -520,7 +520,7 @@ attempt('council_read', read({council:?}))
 attempt('token_read', read({token:?}))
 attempt('state_list', lambda: os.listdir({state:?}))
 attempt('home_list', lambda: os.listdir({home:?}))
-attempt('tmp_write', write('/tmp/vis-member-python-{port}'))
+attempt('tmp_write', write('/tmp/vis-member-session-{port}'))
 attempt('loopback', lambda: socket.create_connection(('127.0.0.1', {port}), 2).close())
 "#,
             own = files[0],
@@ -548,7 +548,7 @@ attempt('loopback', lambda: socket.create_connection(('127.0.0.1', {port}), 2).c
     };
     let ordinary = run(106, "alice");
     let member = run(107, "people/bob/files");
-    let _ = std::fs::remove_file(format!("/tmp/vis-member-python-{port}"));
+    let _ = std::fs::remove_file(format!("/tmp/vis-member-session-{port}"));
     std::fs::remove_dir_all(&area).unwrap();
     assert!(ordinary.contains("alice_read=yes"), "{ordinary}");
     assert!(ordinary.contains("link_read=yes"), "{ordinary}");

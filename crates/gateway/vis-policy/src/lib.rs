@@ -64,6 +64,10 @@ impl fmt::Display for Refusal<'_> {
 
 /// The host supplies canonical paths. Use a fresh view for each access and spawn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one limit of its own"
+)]
 pub struct Policy {
     pub enabled: bool,
     pub read_write: Vec<PathBuf>,
