@@ -33,6 +33,13 @@ impl SqliteStore {
             };
             let current = one(db, "SELECT r.root FROM session_state s JOIN session_root r ON r.id=s.root_id WHERE s.id=?1", [&state], |r| r.get::<_, String>(0))?;
             if current.as_deref() == Some(root) { return Ok(()); }
+            // A member stays in the folders of the own projects.
+            let is_closed = one(db, "SELECT coalesce(s.owner_id,'local')<>'local' AND NOT EXISTS(SELECT 1 FROM project p
+                WHERE p.owner_id=s.owner_id AND p.root=?2 AND p.archived_at IS NULL) FROM session_soul s WHERE s.id=?1",
+                params![session,root], |r| r.get::<_, bool>(0))?;
+            if is_closed == Some(true) {
+                return Err(crate::Error::Invalid("A member session stays in the folder of its project."));
+            }
             // The old row stays as the root history of the session.
             let id = insert_root(db, root)?;
             db.execute("UPDATE session_state SET root_id=?2 WHERE id=?1", params![state.as_str(),id])?;

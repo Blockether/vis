@@ -149,7 +149,7 @@ struct Worker {
     shells: context::ShellSamples,
     db: Box<dyn db::Store>,
     readers: Option<Readers>,
-    creates: BTreeMap<String, (Instant, SessionFacts)>,
+    creates: BTreeMap<(String, String), (Instant, SessionFacts)>,
     views: ViewStore,
     home: PathBuf,
     council_publications: BTreeMap<(String, u64), Vec<CouncilPublication>>,
@@ -192,10 +192,44 @@ impl Worker {
             .transpose()
     }
 
-    fn replay(&mut self, key: &str) -> Option<SessionFacts> {
+    /// A key belongs to one owner, so it never answers with a foreign session.
+    fn replay(&mut self, owner: Option<&str>, key: &str) -> Option<SessionFacts> {
         const TTL: Duration = Duration::from_secs(600);
         self.creates.retain(|_, (at, _)| at.elapsed() < TTL);
-        self.creates.get(key).map(|(_, facts)| facts.clone())
+        self.creates
+            .get(&replay_key(owner, key))
+            .map(|(_, facts)| facts.clone())
+    }
+
+    /// Check the owner of a new session before a write. A member starts only
+    /// in the folder of an own project.
+    fn check_place(&self, input: &NewSession) -> db::Result<()> {
+        let owner = input.owner.as_deref().unwrap_or(MAIN_OWNER);
+        let project = match input.project_id.as_deref() {
+            Some(id) => self.db.project_get(id)?,
+            None => None,
+        };
+        if project.as_ref().is_some_and(|p| p.owner_id != owner) {
+            return Err(db::Error::Invalid("Session and project owners differ."));
+        }
+        if owner == MAIN_OWNER {
+            return Ok(());
+        }
+        let root = project
+            .filter(|project| project.archived_at.is_none())
+            .and_then(|project| project.root)
+            .ok_or(db::Error::Invalid("A member session needs an own project."))?;
+        if input.root.as_ref().is_some_and(|given| *given != root) {
+            return Err(db::Error::Invalid(
+                "A member session starts in the folder of its project.",
+            ));
+        }
+        for id in &input.space_ids {
+            if self.db.space_get(id)?.is_none_or(|s| s.owner_id != owner) {
+                return Err(db::Error::Invalid("Session and Space owners differ."));
+            }
+        }
+        Ok(())
     }
 
     fn delete_session_tree(&mut self, id: &str) -> db::Result<Vec<String>> {
@@ -213,6 +247,12 @@ impl Worker {
         }
         Ok(deleted)
     }
+}
+
+const MAIN_OWNER: &str = "local";
+
+fn replay_key(owner: Option<&str>, key: &str) -> (String, String) {
+    (owner.unwrap_or(MAIN_OWNER).to_owned(), key.to_owned())
 }
 
 type Opened = oneshot::Receiver<Result<(), String>>;
@@ -1419,18 +1459,30 @@ impl Store for NativeStore {
             Ok(ForkOutcome::Created(Box::new(facts)))
         })
     }
-    fn session_create_replay(&self, key: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.call(move |w| Ok(w.replay(&key)))
+    fn session_create_replay(
+        &self,
+        owner: Option<String>,
+        key: String,
+    ) -> StoreFuture<'_, Option<SessionFacts>> {
+        self.call(move |w| Ok(w.replay(owner.as_deref(), &key)))
     }
     fn session_create(&self, input: NewSession) -> StoreFuture<'_, SessionCreation> {
         self.call(move |w| {
-            let key = input.idempotency_key.filter(|key| !key.trim().is_empty());
-            if let Some(prior) = key.as_deref().and_then(|key| w.replay(key)) {
+            let owner = input.owner.clone();
+            let key = input
+                .idempotency_key
+                .clone()
+                .filter(|key| !key.trim().is_empty());
+            let prior = key
+                .as_deref()
+                .and_then(|key| w.replay(owner.as_deref(), key));
+            if let Some(prior) = prior {
                 return Ok(SessionCreation {
                     facts: prior,
                     is_new: false,
                 });
             }
+            w.check_place(&input)?;
             let root = input.root.or_else(|| {
                 let project = input.project_id.as_deref()?;
                 w.db.project_get(project).ok()??.root
@@ -1445,6 +1497,7 @@ impl Store for NativeStore {
                 external_id: input.external_id,
                 model: input.model.as_ref().map(|p| p.model.clone()),
                 provider: input.model.as_ref().map(|p| p.provider.clone()),
+                owner_id: input.owner,
                 ..Default::default()
             })?;
             if let Some(sources) = input.sources {
@@ -1485,7 +1538,10 @@ impl Store for NativeStore {
                 .session_facts(&id)?
                 .ok_or(db::Error::Invalid("Missing new session."))?;
             if let Some(key) = key {
-                w.creates.insert(key, (Instant::now(), reply.clone()));
+                w.creates.insert(
+                    replay_key(owner.as_deref(), &key),
+                    (Instant::now(), reply.clone()),
+                );
             }
             Ok(SessionCreation {
                 facts: reply,

@@ -163,6 +163,9 @@ pub struct Secrets {
     jailed: std::collections::HashSet<String>,
     /// Sessions of a member. A global secret belongs to the gateway owner.
     own_only: std::collections::HashSet<String>,
+    /// Sessions of a member that read their rows again at the next use. Until then the
+    /// old values stay hidden in text, but nothing can list or use them.
+    stale: std::collections::HashSet<String>,
     globals: Option<BTreeMap<String, SecretRow>>,
     /// Counts the changes that rows read from the store before them do not have.
     revision: u64,
@@ -200,8 +203,10 @@ impl Secrets {
         if self.globals.is_none() {
             self.globals = Some(globals);
         }
-        // Secrets that masking found before the load stay.
-        let found = self.sessions.remove(session).map(|old| old.rows);
+        // Secrets that masking found before the load stay. Rows of an earlier load go.
+        let is_stale = self.stale.remove(session);
+        let old = self.sessions.remove(session).filter(|_| !is_stale);
+        let found = old.map(|old| old.rows);
         for (name, row) in found.into_iter().flatten() {
             let is_closed = own_only && row.session.is_none();
             if !is_closed && !entry.rows.contains_key(&name) {
@@ -323,11 +328,13 @@ impl Secrets {
     /// jail setting again.
     pub fn reset(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        self.sessions.clear();
-        self.loaded.clear();
-        self.jailed.clear();
-        self.own_only.clear();
         self.globals = None;
+        self.loaded.clear();
+        // A member always runs jailed, so its old values stay hidden until the next read.
+        let members = &self.own_only;
+        self.sessions.retain(|session, _| members.contains(session));
+        self.jailed.retain(|session| members.contains(session));
+        self.stale.extend(self.sessions.keys().cloned());
     }
 
     /// Drop a session, for example after it was deleted.
@@ -337,13 +344,25 @@ impl Secrets {
         self.loaded.remove(session);
         self.jailed.remove(session);
         self.own_only.remove(session);
+        self.stale.remove(session);
     }
 
     /// Read the secrets of a jailed session again at the next use. It stays jailed,
-    /// so a failed read masks with less, but never stops the masking.
+    /// and the old values stay hidden when that read fails.
     pub fn refresh_jailed(&mut self, session: &str) {
-        self.unload(session);
+        self.revision = self.revision.wrapping_add(1);
+        self.loaded.remove(session);
+        if self.sessions.contains_key(session) {
+            self.stale.insert(session.to_owned());
+        }
         self.set_jailed(session, true);
+    }
+
+    /// The entry of `session`, unless its rows wait for the next read.
+    fn usable(&self, session: &str) -> Option<&Entry> {
+        self.sessions
+            .get(session)
+            .filter(|_| !self.stale.contains(session))
     }
 
     /// Record whether the processes of `session` run in the jail.
@@ -362,15 +381,14 @@ impl Secrets {
 
     /// The secrets of `session` without their values, sorted by name.
     pub fn list(&self, session: &str) -> Vec<SecretInfo> {
-        self.sessions
-            .get(session)
+        self.usable(session)
             .map(|e| e.rows.values().map(SecretRow::info).collect())
             .unwrap_or_default()
     }
 
     /// The value of `name` in `session`, for a local tool call only.
     pub fn value(&self, session: &str, name: &str) -> Option<&str> {
-        self.sessions.get(session)?.vault.value(name)
+        self.usable(session)?.vault.value(name)
     }
 
     /// Mask raw text of `session`: known values and new findings become markers, and
@@ -430,7 +448,7 @@ impl Secrets {
         let mut names: Vec<String> = marker_names(text).into_iter().map(str::to_owned).collect();
         names.sort_unstable();
         names.dedup();
-        let entry = self.sessions.get(session);
+        let entry = self.usable(session);
         let mut out = text.to_owned();
         let mut restored = Restored::default();
         for name in names {
@@ -784,6 +802,31 @@ mod tests {
             s.mask("b", "shared-value-1234", 1).text,
             "shared-value-1234"
         );
+    }
+
+    #[test]
+    fn a_member_keeps_masking_until_the_next_read() {
+        for refresh in [
+            (|s: &mut Secrets| s.refresh_jailed("m")) as fn(&mut Secrets),
+            |s| s.reset(),
+        ] {
+            let mut s = Secrets::default();
+            let rows = vec![row(Some("m"), "PW", "long-password-1", None)];
+            let revision = s.unloaded("m").unwrap();
+            s.load_read("m", revision, rows, (true, true));
+            refresh(&mut s);
+            assert!(!s.is_loaded("m") && s.is_jailed("m"));
+            // The old value stays hidden, but nothing can use it.
+            assert_eq!(s.mask("m", "long-password-1", 1).text, "[secret:PW]");
+            assert_eq!(s.value("m", "PW"), None);
+            assert!(s.list("m").is_empty());
+            let kept = s.restore("m", "[secret:PW]", ANY, false).unwrap();
+            assert_eq!(kept.text, "[secret:PW]");
+            // An expired secret is gone after the read.
+            let revision = s.unloaded("m").unwrap();
+            s.load_read("m", revision, Vec::new(), (true, true));
+            assert_eq!(s.mask("m", "long-password-1", 1).text, "long-password-1");
+        }
     }
 
     #[test]

@@ -423,8 +423,23 @@ impl Installed {
         &self,
         mut input: NewSession,
     ) -> Result<NewSession, ApiError> {
+        // The files in the project of a member set nothing on this machine, and
+        // no extension runs for a member.
+        let is_member = input.is_member();
+        if is_member {
+            if input.client_extensions.is_some() {
+                return Err(ApiError::new(
+                    403,
+                    "session/owner-only",
+                    "Only the gateway owner can add extensions to a session.",
+                ));
+            }
+            input.extensions = Some(Vec::new());
+        }
         let mut paths = self.configuration.paths.clone();
-        if input.root.is_some() {
+        if is_member {
+            paths.root = None;
+        } else if input.root.is_some() {
             paths.root.clone_from(&input.root);
         }
         let raw_sources = input.sources.as_ref().map(|value| json!(value));
@@ -446,6 +461,7 @@ impl Installed {
         let mut names = super::extensions::builtin_names();
         let root = input.root.as_deref().map(PathBuf::from);
         if let Some(resources) = &self.resources
+            && !is_member
             && package.descriptor().roles.contains(&Role::Extension)
             && (input.client_extensions.is_some()
                 || package.descriptor().discovery.is_some()
@@ -2335,6 +2351,7 @@ impl LazyWorker {
     }
 
     async fn start(&self, config: Config, shell_on: bool) -> io::Result<retained::Worker> {
+        check_member_root(&self.facts)?;
         let sandboxes = config.sandboxes().map_err(io::Error::other)?;
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
@@ -2647,6 +2664,22 @@ pub(super) fn prepare(
         },
         scratch,
     ))
+}
+
+/// The files choose the sandbox of a session, so a member must have a reserved
+/// folder. Any other folder would get the sandbox of the gateway owner.
+pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
+    #[cfg(feature = "identity-bootstrap")]
+    let is_reserved = |root: &String| member::owns(Path::new(root));
+    #[cfg(not(feature = "identity-bootstrap"))]
+    let is_reserved = |_: &String| false;
+    if facts.is_member() && !facts.root.as_ref().is_some_and(is_reserved) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The session of a member has no folder of a member.",
+        ));
+    }
+    Ok(())
 }
 
 /// The real path of a session root.

@@ -409,3 +409,87 @@ async fn settings_and_automations_of_the_owner_leave_a_member_alone() {
     drop((g, store));
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn a_member_session_starts_only_in_an_own_project() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let folder = |name: &str| {
+        let folder = home.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let (hers, his) = (folder("alice"), folder("bob"));
+    let (alices, bobs) = store
+        .call({
+            let (hers, his, bob) = (hers.clone(), his.clone(), bob.clone());
+            move |w| {
+                let add = |owner: &str, root: String| {
+                    w.db.project_create(&db::NewProject {
+                        owner_id: Some(owner.into()),
+                        name: "Project".into(),
+                        root: Some(root),
+                        ..Default::default()
+                    })
+                    .map(|project| project.id)
+                };
+                Ok((add("local", hers)?, add(&bob, his)?))
+            }
+        })
+        .await
+        .unwrap();
+    let new =
+        |owner: Option<&String>, project: Option<&String>, root: Option<&String>| NewSession {
+            owner: owner.cloned(),
+            project_id: project.cloned(),
+            root: root.cloned(),
+            ..Default::default()
+        };
+    // Each refused request has a title, so a session left behind is visible.
+    for (label, input) in [
+        ("no project", new(Some(&bob), None, None)),
+        ("only a root", new(Some(&bob), None, Some(&his))),
+        ("foreign project", new(Some(&bob), Some(&alices), None)),
+        ("foreign root", new(Some(&bob), Some(&bobs), Some(&hers))),
+        ("member project of the owner", new(None, Some(&bobs), None)),
+    ] {
+        assert!(store.session_create(input).await.is_err(), "{label}");
+    }
+    let keyed = |mut input: NewSession| {
+        input.idempotency_key = Some("same".into());
+        input
+    };
+    let first = store
+        .session_create(keyed(new(None, Some(&alices), None)))
+        .await
+        .unwrap();
+    assert!(!first.facts.is_member());
+    let made = store
+        .session_create(keyed(new(Some(&bob), Some(&bobs), None)))
+        .await
+        .unwrap();
+    assert!(made.is_new);
+    assert_eq!(made.facts.session.owner_id.as_ref(), Some(&bob));
+    assert_eq!(made.facts.root.as_deref(), Some(his.as_str()));
+    let again = store
+        .session_create(keyed(new(Some(&bob), Some(&bobs), None)))
+        .await
+        .unwrap();
+    assert!(!again.is_new);
+    assert_eq!(again.facts.session.id, made.facts.session.id);
+    // The session never leaves the folders of its owner.
+    let id = made.facts.session.id;
+    for root in [hers, folder("elsewhere")] {
+        assert!(store.session_change_root(id.clone(), root).await.is_err());
+    }
+    let same = store.session_change_root(id.clone(), his.clone()).await;
+    assert_eq!(same.unwrap().unwrap().root, Some(his.clone()));
+    let facts = store.session_scope(id).await.unwrap().unwrap();
+    assert_eq!(facts.root, Some(his));
+    drop(store);
+    worker.join().unwrap();
+}

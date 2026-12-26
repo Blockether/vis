@@ -315,7 +315,7 @@ pub(super) fn create<'a>(
         let registration = registration(g, req, input.client_extensions.as_ref())?;
         let store = &g.services().store;
         let replay = match &input.key {
-            Some(key) => store.session_create_replay(key.clone()).await?,
+            Some(key) => store.session_create_replay(None, key.clone()).await?,
             None => None,
         };
         let created = if let Some(facts) = replay {

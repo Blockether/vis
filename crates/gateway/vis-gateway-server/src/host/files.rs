@@ -60,6 +60,7 @@ pub(super) async fn grant(
         .session_scope(sid.clone())
         .await?
         .ok_or_else(|| ApiError::new(404, "session-not-found", "No such session."))?;
+    runtime::check_member_root(&facts).map_err(|_| denied())?;
     let root_dir = facts.root.ok_or_else(unavailable)?;
     let mut paths = configuration.paths.clone();
     paths.root = Some(root_dir.clone());

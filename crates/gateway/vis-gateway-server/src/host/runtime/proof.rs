@@ -494,6 +494,42 @@ def token():
         // masking of the gateway alone.
         #[cfg(feature = "identity-bootstrap")]
         {
+            // The owner decides the sandbox: this folder is not reserved for members.
+            let grant =
+                |sid: String| crate::host::files::grant(&host.store, &host.configuration, sid);
+            assert!(grant(facts.session.id.clone()).await.is_ok());
+            assert_eq!(grant(member.clone()).await.err().unwrap().status, 403);
+            let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
+            let block = host
+                .worker(&bobs, "proof", None, None)
+                .await
+                .unwrap()
+                .unwrap();
+            let (_, config, _) = block.block_inputs().await.unwrap();
+            let started = block.start(config, false).await;
+            let error = started
+                .err()
+                .expect("a member worker started outside the area");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            // The project file picks the runtime of the owner, never of a member.
+            fs::write(project.join("vis.yml"), "runtime: missing-runtime\n").unwrap();
+            let bob = store.session_scope(member.clone()).await.unwrap().unwrap();
+            let new = |owner: Option<String>| NewSession {
+                owner,
+                root: Some(project.to_string_lossy().into_owned()),
+                ..Default::default()
+            };
+            assert!(host.prepare_session(new(None)).await.is_err());
+            let owner = bob.session.owner_id;
+            let ready = host.prepare_session(new(owner.clone())).await.unwrap();
+            assert_eq!(ready.owner, owner);
+            assert!(ready.model.is_none());
+            let extended = NewSession {
+                client_extensions: Some(json!({})),
+                ..new(owner)
+            };
+            let error = host.prepare_session(extended).await.unwrap_err();
+            assert_eq!(error.status, 403);
             fs::write(project.join("vis.yml"), "agent_name: From project\n").unwrap();
             let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
             let mut seen = Vec::new();

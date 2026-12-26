@@ -189,6 +189,8 @@ pub struct SessionCreation {
 
 #[derive(Clone, Debug, Default)]
 pub struct NewSession {
+    /// The owner row of a member. `None` is the owner of the gateway.
+    pub owner: Option<String>,
     pub root: Option<String>,
     pub project_id: Option<String>,
     pub space_ids: Vec<String>,
@@ -203,6 +205,13 @@ pub struct NewSession {
     pub sources: Option<Vec<String>>,
     pub extensions: Option<Vec<String>>,
     pub client_extensions: Option<Value>,
+}
+
+impl NewSession {
+    /// True for the session of a member, not of the gateway owner.
+    pub fn is_member(&self) -> bool {
+        self.owner.as_deref().is_some_and(|owner| owner != "local")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -442,7 +451,11 @@ pub trait Store: Send + Sync {
     }
 
     /// Read the original answer for a retry, before any create-only work.
-    fn session_create_replay(&self, _key: String) -> StoreFuture<'_, Option<SessionFacts>> {
+    fn session_create_replay(
+        &self,
+        _owner: Option<String>,
+        _key: String,
+    ) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async { Ok(None) })
     }
 
