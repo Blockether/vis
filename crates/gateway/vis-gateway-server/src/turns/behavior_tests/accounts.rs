@@ -165,7 +165,6 @@ impl Factories for Driven {
                 source_key: "code".into(),
                 language: None,
                 runtime_prompt: None,
-                limits: vis_engine::limits::TurnLimits::default(),
             })
         })
     }

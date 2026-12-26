@@ -5521,12 +5521,6 @@ export interface ConfigTokens {
   output_reserve?: number;
 }
 
-/** Limits of one turn. */
-export interface ConfigTurnLimits {
-  /** The turn ends when the same tool call with the same arguments fails this many times with the same error, and no tool call succeeds in between. */
-  max_repeated_failures?: 0 | number;
-}
-
 export interface ConfigRouter {
   rate_limit?: ConfigRateLimit;
   network?: ConfigRouterNetwork;
@@ -5897,7 +5891,6 @@ export interface ConfigConfig {
   fallback_provider?: string;
   fallback_model?: string;
   router?: ConfigRouter;
-  turn_limits?: ConfigTurnLimits;
   system_prompt?: ConfigPrompt;
   filesystem?: ConfigFilesystem;
   jail?: ConfigJail;

@@ -202,7 +202,6 @@ pub(crate) async fn join(
     ))]
     runtime.count_prompts_with(providers.driver.clone());
     let execution = NativeExecution {
-        configuration: configuration.clone(),
         callbacks: callbacks.clone(),
         provider: Arc::new(providers.driver),
         routes: providers.routes.clone(),
@@ -303,7 +302,6 @@ pub(crate) async fn join(
 }
 
 struct NativeExecution {
-    configuration: Configuration,
     callbacks: Arc<crate::push::NativeCallbacks>,
     provider: Arc<vis_llm::ModelDriver>,
     routes: Arc<dyn ProviderRoutes>,
@@ -352,29 +350,6 @@ fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> Pr
     }
     // Use the cheapest paid catalog rate when the route has no rate.
     fallback.map_or_else(|| Pricing::new(5.0, 15.0), |(_, rate)| rate)
-}
-
-/// The `turn_limits` of the configuration of the session root. A configuration
-/// that cannot be read keeps the default limits.
-async fn turn_limits(
-    configuration: &Configuration,
-    facts: &SessionFacts,
-) -> vis_engine::limits::TurnLimits {
-    let mut paths = configuration.paths.clone();
-    if let Some(root) = &facts.root {
-        paths.root = Some(root.clone());
-    }
-    vis_config::Config::read(
-        configuration.files.clone(),
-        paths,
-        vis_config::ConfigSources::default(),
-    )
-    .await
-    .map(|config| {
-        let block = config.expanded().get("turn_limits").cloned();
-        vis_engine::limits::TurnLimits::from_config(&block.unwrap_or_default())
-    })
-    .unwrap_or_default()
 }
 
 impl Factories for NativeExecution {
@@ -550,7 +525,6 @@ impl Factories for NativeExecution {
                     )
                 },
             );
-            let limits = turn_limits(&self.configuration, facts).await;
             Ok(Execution {
                 extension_command: None,
                 accepts_audio: {
@@ -562,7 +536,6 @@ impl Factories for NativeExecution {
                             .is_some_and(|route| driver.accepts_audio(route, mime))
                     })
                 },
-                limits,
                 provider: Arc::new(provider.warming(warmer, crate::server::spawn)),
                 tools,
                 request: CanonicalRequest {

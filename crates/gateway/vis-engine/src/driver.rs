@@ -422,8 +422,6 @@ pub struct TurnPlan {
     pub no_output_text: Option<String>,
     pub display_language: Option<String>,
     pub attachment_descriptors: Vec<TurnFile>,
-    /// Limits of model calls, tokens and repeated failing tool calls.
-    pub limits: crate::limits::TurnLimits,
     /// Set on restart even when there are no settled steps.
     pub resumed: bool,
     pub was_queued: bool,
@@ -523,7 +521,6 @@ pub async fn run_turn<P: Policy>(
         run_id: plan.run_id.clone(),
     };
     let saved_steps = plan.steps.len() as u64;
-    let repeat = crate::limits::RepeatGuard::new(plan.limits.repeated_failures, &plan.steps);
     let prior = plan.prior_steps.last().map_or(0, |step| step.position);
     let steps: Steps = Arc::new(Lock::new(StepViews::new(
         plan.turn.turn_id.clone(),
@@ -540,8 +537,6 @@ pub async fn run_turn<P: Policy>(
             plan.steps.last().map_or(0, |step| step.position).max(prior),
         ),
         plan,
-        repeat,
-        repeat_stop: None,
         last_tool_request: None,
         sent: None,
         cut_replies: 0,
@@ -594,9 +589,6 @@ struct Driver<'a, P> {
     /// The messages of each step in `plan.steps`. A settled step does not change, so each
     /// request shares them, with what was measured on them.
     replays: Vec<Vec<Message>>,
-    repeat: crate::limits::RepeatGuard,
-    /// Set when a tool call failed too often with the same error.
-    repeat_stop: Option<String>,
 }
 
 async fn store_view(
@@ -1253,9 +1245,10 @@ impl<P: Policy> Driver<'_, P> {
         if !executed {
             return self.stopped_step(step).await;
         }
-        let result = if let Some(reason) = self.repeat_stop.take() {
-            Settled::Stop(self.state.fail(reason))
-        } else if candidate.is_none() && step.forms.is_empty() && self.state.empty_limit_next() {
+        let result = if candidate.is_none()
+            && step.forms.is_empty()
+            && self.state.empty_limit_next()
+        {
             match self.cancel.race(self.ports.policy.goal_halt()).await {
                 None => Settled::Stop(self.state.cancel()),
                 Some(Some(halt)) => {
@@ -1508,22 +1501,6 @@ impl<P: Policy> Driver<'_, P> {
         ))
     }
 
-    /// Compare a settled call with the earlier ones. `true` ends the turn.
-    fn is_repeat_stop(&mut self, form: &mut Form) -> bool {
-        match self.repeat.observe(form) {
-            crate::limits::Verdict::Keep => false,
-            crate::limits::Verdict::Repeat(text) => {
-                form.result.model_text = Some(text);
-                false
-            }
-            crate::limits::Verdict::Stop { result, reason } => {
-                form.result.model_text = Some(result);
-                self.repeat_stop = Some(reason);
-                true
-            }
-        }
-    }
-
     /// Name the scope of a call and the model that made it.
     fn place_block(&self, block: &mut StepBlock, step: &Step) {
         let origin = step.assistant.origin.as_ref();
@@ -1590,17 +1567,16 @@ impl<P: Policy> Driver<'_, P> {
     async fn settle_call(
         &mut self,
         index: u64,
-        mut form: Form,
+        form: Form,
         step: &mut Step,
     ) -> Result<bool, RunError> {
         let is_fatal = form.result.fatal;
-        let is_repeat = self.is_repeat_stop(&mut form);
         let mut block = form_block(self.block(index).id, index, &form);
         self.place_block(&mut block, step);
         let change = self.steps.lock().block(block, true);
         self.step(change).await?;
         step.forms.push(form);
-        Ok(is_fatal || is_repeat)
+        Ok(is_fatal)
     }
 
     /// `cut` gets the start and the output so far of the call that a stop interrupted.

@@ -281,21 +281,12 @@ pub(crate) fn drop_retired(raw: &mut Value) {
 
 /// Remove the keys that no file can have any more. Return those that this one had.
 pub(crate) fn drop_dead_keys(raw: &mut Value) -> Vec<&'static str> {
-    let mut found = Vec::new();
-    if raw
-        .get_mut("turn_limits")
-        .and_then(Value::as_object_mut)
-        .is_some_and(|limits| limits.shift_remove("max_tokens").is_some())
-    {
-        found.push("turn_limits.max_tokens");
-    }
-    if raw
-        .as_object_mut()
-        .is_some_and(|keys| keys.shift_remove("tools").is_some())
-    {
-        found.push("tools");
-    }
-    found
+    let Some(keys) = raw.as_object_mut() else {
+        return Vec::new();
+    };
+    let mut dead = vec!["turn_limits", "tools"];
+    dead.retain(|key| keys.shift_remove(*key).is_some());
+    dead
 }
 pub(crate) fn prune_machine(raw: &mut Value) {
     drop_retired(raw);

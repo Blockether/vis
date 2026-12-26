@@ -405,26 +405,6 @@
       },
       "additionalProperties": false
     },
-    "turnLimits": {
-      "type": "object",
-      "description": "Limits of one turn. The value 0 turns a limit off.",
-      "properties": {
-        "max_repeated_failures": {
-          "anyOf": [
-            {
-              "const": 0
-            },
-            {
-              "type": "integer",
-              "minimum": 2
-            }
-          ],
-          "default": 3,
-          "description": "The turn ends when the same tool call with the same arguments fails this many times with the same error, and no tool call succeeds in between."
-        }
-      },
-      "additionalProperties": false
-    },
     "router": {
       "type": "object",
       "properties": {
@@ -1556,9 +1536,6 @@
         },
         "router": {
           "$ref": "#/$defs/router"
-        },
-        "turn_limits": {
-          "$ref": "#/$defs/turnLimits"
         },
         "system_prompt": {
           "$ref": "#/$defs/prompt"

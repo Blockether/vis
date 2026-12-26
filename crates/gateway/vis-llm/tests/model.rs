@@ -217,7 +217,6 @@ fn plan(prompt: &str) -> TurnPlan {
         no_output_text: None,
         display_language: Some("python".into()),
         attachment_descriptors: Vec::new(),
-        limits: vis_engine::limits::TurnLimits::default(),
         resumed: false,
         was_queued: false,
         steps: Vec::new(),

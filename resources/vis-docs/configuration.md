@@ -497,21 +497,6 @@ Set `timeout_ms` to add one for each attempt.
 Don't use `initial_delay_ms`, `max_delay_ms`, `max_retries` or `multiplier` under
 `router.network` to set the rate-limit retry schedule.
 
-## Turn limits
-
-Omit `turn_limits` to use these defaults per turn.
-
-```yaml
-turn_limits:
-  max_repeated_failures: 3     # identical failures of one tool call
-```
-
-| Limit | Behavior |
-| --- | --- |
-| `max_repeated_failures` | Accepts `0` or at least `2`. Same tool, arguments, and error count together. Vis ignores key order and surrounding string whitespace. Any successful tool call resets every count. Repeats tell the model to change approach or stop. At the limit, terminal and Companion show the turn error. |
-| `0` | Disables that limit. |
-| `router.budget` | Counts all turns in the gateway process. |
-
 ## Jail, filesystem and network
 
 The jail is off by default. Bash and language processes use your permissions. Enable

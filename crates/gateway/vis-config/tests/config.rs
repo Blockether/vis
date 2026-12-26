@@ -475,7 +475,7 @@ fn a_retired_key_is_a_warning_and_blocks_no_edit() {
         .unwrap()
     };
     let expected = files.map(|file| {
-        ["turn_limits.max_tokens", "tools"].map(|key| vis_config::Notice {
+        ["turn_limits", "tools"].map(|key| vis_config::Notice {
             severity: vis_config::Severity::Warning,
             file: file.into(),
             key: key.into(),
@@ -486,10 +486,7 @@ fn a_retired_key_is_a_warning_and_blocks_no_edit() {
     validate(&read().raw()).unwrap();
     for tier in [Tier::State, Tier::Overlay] {
         now(read().update(tier, |value| value["grep"] = json!({}))).unwrap();
-        assert_eq!(
-            read().layer(tier)["turn_limits"],
-            json!({"max_repeated_failures": 4})
-        );
+        assert!(read().layer(tier).get("turn_limits").is_none());
         assert!(read().layer(tier).get("tools").is_none());
     }
 }

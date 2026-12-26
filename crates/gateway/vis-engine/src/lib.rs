@@ -18,7 +18,6 @@ pub mod driver;
 pub mod fold;
 pub mod goal;
 pub mod image_tokens;
-pub mod limits;
 pub mod media;
 pub mod prompt;
 mod prompt_text;

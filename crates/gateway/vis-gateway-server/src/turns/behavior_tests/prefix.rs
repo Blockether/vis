@@ -571,7 +571,6 @@ impl Factories for Real {
                     audit: Arc::default(),
                     folds,
                 }),
-                limits: vis_engine::limits::TurnLimits::default(),
             })
         })
     }

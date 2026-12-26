@@ -179,8 +179,6 @@ pub(crate) struct Execution {
     pub source_key: String,
     pub language: Option<String>,
     pub runtime_prompt: Option<RuntimePrompt>,
-    /// The `turn_limits` of the configuration.
-    pub limits: vis_engine::limits::TurnLimits,
 }
 
 const SESSION_IDLE_MS: i64 = 5 * 60 * 1000;
@@ -933,7 +931,6 @@ impl NativeTurns {
                     standing_context: standing,
                     no_output_text: None,
                     attachment_descriptors,
-                    limits: execution.limits,
                     resumed: is_resumed,
                     was_queued: false,
                     steps,

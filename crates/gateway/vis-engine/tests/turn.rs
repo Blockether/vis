@@ -255,7 +255,6 @@ fn plan_for(body: Value) -> TurnPlan {
         source_key: "src".into(),
         display_language: Some("example".into()),
         attachment_descriptors: Vec::new(),
-        limits: vis_engine::limits::TurnLimits::default(),
         resumed: false,
         was_queued: false,
         steps: Vec::new(),
@@ -2104,80 +2103,21 @@ fn last_tool_text(request: &CallRequest) -> String {
 const UID_MAP: &str = "PermissionError: [Errno 13] Permission denied: '/proc/self/uid_map'";
 
 #[test]
-fn a_call_that_fails_again_with_the_same_error_gets_a_guard_and_then_ends_the_turn() {
-    let src = "open('/proc/self/uid_map').read()";
-    let host = Scripted::new(vec![
-        tool_reply("a", src),
-        tool_reply("b", src),
-        tool_reply("c", src),
-        reply("never asked"),
-    ]);
-    host.results
-        .lock()
-        .extend([failing(UID_MAP), failing(UID_MAP), failing(UID_MAP)]);
-    let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
-    assert_eq!(host.invocations.lock().len(), 3);
-    let requests = host.requests.lock();
-    assert_eq!(requests.len(), 3);
-    // The first failure reaches the model as it is.
-    let first = last_tool_text(&requests[1]);
-    assert!(first.contains(UID_MAP) && first.contains("Traceback"));
-    // The second identical failure is a short guard result.
-    let second = last_tool_text(&requests[2]);
-    assert!(second.contains("This exact do call already failed in this turn"));
-    assert!(second.contains("Change your approach, or stop"));
-    assert!(!second.contains("Traceback"));
-    // The third identical failure ends the turn with a reason that clients show.
-    assert_eq!(result.status, Status::Failed);
-    assert_eq!(json!(result.content)[0]["type"], "error");
-    assert_eq!(json!(result.content)[0]["code"], "turn_failed");
-    let content = json!(result.content);
-    let message = content[0]["message"].as_str().unwrap();
-    assert!(message.contains("same do call 3 times"));
-    assert!(message.contains(UID_MAP));
-    let events = host.events.lock();
-    let last = events.last().unwrap();
-    assert_eq!(last.kind, "turn.failed");
-    assert!(
-        last.payload["error"]
-            .as_str()
-            .unwrap()
-            .contains("same do call 3 times")
-    );
-}
-
-#[test]
-fn changed_arguments_or_a_success_keep_the_turn_going() {
-    let host = Scripted::new(vec![
-        tool_reply("a", "open('/proc/self/uid_map')"),
-        tool_reply("b", "open('/proc/self/gid_map')"),
-        tool_reply("c", "open('/proc/self/uid_map')"),
-        tool_reply("d", "print(1)"),
-        tool_reply("e", "print(1)"),
-        tool_reply("f", "print(1)"),
-        reply("done"),
-    ]);
-    let ok = || ToolResult {
-        stdout: Some("1".into()),
-        ..ToolResult::default()
-    };
-    host.results.lock().extend([
-        failing(UID_MAP),
-        failing("PermissionError: gid_map"),
-        failing("FileNotFoundError: uid_map"),
-        ok(),
-        ok(),
-        ok(),
-    ]);
+fn a_call_that_fails_again_and_again_does_not_end_the_turn() {
+    let calls = ["a", "b", "c", "d", "e"];
+    let source = "open('/proc/self/uid_map').read()";
+    let mut replies: Vec<_> = calls.map(|id| tool_reply(id, source)).into();
+    replies.push(reply("done"));
+    let host = Scripted::new(replies);
+    host.results.lock().extend(calls.map(|_| failing(UID_MAP)));
     let result =
         terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(result.status, Status::Completed);
-    assert_eq!(json!(result.content)[0]["markdown"], "done");
-    let requests = host.requests.lock();
-    assert_eq!(requests.len(), 7);
-    for request in &requests[1..] {
-        assert!(!last_tool_text(request).contains("already failed"));
+    assert_eq!(host.invocations.lock().len(), 5);
+    // The model reads each error as it is.
+    for request in &host.requests.lock()[1..] {
+        let text = last_tool_text(request);
+        assert!(text.contains(UID_MAP) && text.contains("Traceback"));
     }
 }
 

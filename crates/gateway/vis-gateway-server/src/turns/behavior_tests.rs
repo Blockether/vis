@@ -375,7 +375,6 @@ impl Factories for Scripted {
                     audit: Arc::default(),
                     folds: Arc::default(),
                 }),
-                limits: vis_engine::limits::TurnLimits::default(),
             })
         })
     }
