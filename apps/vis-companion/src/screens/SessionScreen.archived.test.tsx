@@ -31,6 +31,18 @@ describe('an archived session', () => {
     expect(submitTurn).not.toHaveBeenCalled();
   });
 
+  // User report: the bar and its button were twice as tall as the header at the top.
+  it('keeps the Unarchive bar as low as the session header', () => {
+    renderSessionScreen({ session: sessionFixture({ archived_at: archivedAt }) });
+
+    const header = document.querySelector('[data-session-header]')!;
+    const bar = document.querySelector('[data-archived-bar]')!;
+    for (const band of [header, bar]) expect(band).toHaveClass('pane-header-height', 'box-content');
+    expect(bar.className).not.toMatch(/(?<![\w-])(?:p|py|pt|pb|h|min-h)-/);
+    const button = screen.getByRole('button', { name: 'Unarchive' });
+    expect(button).toHaveClass('h-6', 'mouse:h-5');
+  });
+
   it('replaces the composer when the archive arrives, and Unarchive gives the draft back', async () => {
     let answer!: (row: ReturnType<typeof sessionFixture>) => void;
     const session = vi.fn(() => new Promise<ReturnType<typeof sessionFixture>>((resolve) => { answer = resolve; }));

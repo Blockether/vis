@@ -1,31 +1,29 @@
 import { useEffect } from 'react';
-import { StepTrace } from '../components/ChatContent';
-import { SessionArchivedBar } from '../components/SessionArchived';
-import { storySteps } from '../dev/story-steps';
+import { storyStep } from '../dev/story-steps';
+import { renderSessionScreen, sessionFixture } from '../screens/session-screen-harness';
+import type { SceneView } from './registry';
 
-const steps = storySteps([
-  {
-    position: 1,
-    user_input: [{ queued_turn_id: 'q1', request: 'Check that the gateway marks the session archived after a sync.' }],
-  },
-]);
-
-const noop = () => {};
 const ERROR = 'Gateway unreachable. Try again.';
 
-export function SessionArchivedScene({ state, ready }: { state: string; ready: () => void }) {
-  useEffect(ready, [ready, state]);
-  return (
-    <div className="flex h-dvh flex-col">
-      <div className="mx-auto w-full max-w-3xl flex-1 overflow-hidden p-(--layout-lg)">
-        <StepTrace whole steps={steps} />
-      </div>
-      <SessionArchivedBar
-        archivedAt={new Date(2026, 11, 18, 14, 36).getTime()}
-        isUnarchiving={state === 'busy'}
-        error={state === 'bar-error' ? ERROR : null}
-        onUnarchive={noop}
-      />
-    </div>
-  );
-}
+// Let SessionScreen own the layout, so the bar stands under the real header.
+export const SessionArchivedScene: SceneView = ({ state, ready }) => {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      const view = renderSessionScreen({
+        session: sessionFixture({
+          title: 'Check the archive after a sync',
+          archived_at: new Date(2026, 11, 18, 14, 36).getTime(),
+        }),
+        attachSteps: [storyStep({ id: 't1:1' })],
+        client: {
+          setSessionArchived: () => (state === 'busy' ? new Promise(() => {}) : Promise.reject(new Error(ERROR))),
+        },
+      });
+      view.container.className = 'fixed inset-0 flex flex-col bg-ink text-white';
+      if (state !== 'bar') view.getByRole('button', { name: 'Unarchive' }).click();
+      frame = requestAnimationFrame(ready);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, state]);
+  return null;
+};
