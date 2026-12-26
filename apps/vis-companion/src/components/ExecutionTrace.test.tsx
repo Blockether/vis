@@ -58,7 +58,7 @@ describe('execution grouping', () => {
   });
 
   it.each([
-    { language: 'python', code: "a = 'ż'\nb = await show(id=1)\nprint(b)\ndone()", failed: 'b = await show(id=1)', rows: ['2'], near: 'print(b)', far: 'done()' },
+    { language: 'python', code: "a = 'ż'\nb = await show(id=1)\nprint(b)\ndone()", failed: 'await show(id=1)', rows: ['2'], near: 'print(b)', far: 'done()' },
     { language: 'clojure', code: '(def a 1)\n(let [b 0]\n  (/ a b))\n(prn a)\n(done)', failed: '(let [b 0]\n  (/ a b))', rows: ['2', '3'], near: '(prn a)', far: '(done)' },
   ])('shows a $language error under the code that failed', ({ language, code, failed, rows, near, far }) => {
     const size = (text: string) => new TextEncoder().encode(text).length;
@@ -72,7 +72,11 @@ describe('execution grouping', () => {
     const marks = () => [...view.getByRole('tabpanel').querySelectorAll('[data-code-mark]')];
     const check = () => {
       expect(marks().map((mark) => mark.getAttribute('data-code-mark'))).toEqual(rows);
-      expect(marks().at(-1)?.nextElementSibling).toHaveTextContent('Error: bad call');
+      // User request: only the failed expression has a background, and the error stands at its right.
+      const painted = marks().map((mark) => [...mark.querySelectorAll('.bg-err-surface')].map((part) => part.textContent).join(''));
+      expect(painted).toEqual(failed.split('\n').map((line) => line.trim()));
+      for (const mark of marks()) expect(mark).not.toHaveClass('bg-err-surface');
+      expect(marks().at(-1)?.querySelector('[data-code-note]')).toHaveTextContent('Error: bad call');
       expect(view.getAllByText('Error: bad call')).toHaveLength(1);
       expect(view.getByRole('tabpanel')).toHaveTextContent(near);
     };

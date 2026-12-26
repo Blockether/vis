@@ -219,15 +219,23 @@ function splitGutter(value: string): { gutters: string[]; code: string } | null 
   return { gutters, code: codeLines.join('\n') };
 }
 
-function codeLines(value: string, language: string, startLine?: number, lineMarks?: number[]) {
+/** The range on each of its lines, without the indent. */
+function rangesByLine(source: string, [from, to]: [number, number]): [number, number][] {
+  return [...source.slice(from, to).matchAll(/\S.*/g)].map((part) => [from + part.index, from + part.index + part[0].length]);
+}
+
+function codeLines(value: string, language: string, startLine?: number, lineMarks?: number[], failed?: [number, number]) {
   const hasLineDetail = startLine !== undefined || Boolean(lineMarks?.length);
   const gutter = hasLineDetail ? null : splitGutter(value);
   const marks = extractMarks(gutter ? gutter.code : value);
   const source = marks.text;
-  const lines = segmentsToLines(applyMarks(highlightSegments(source, language), marks.ranges));
+  const segments = applyMarks(highlightSegments(source, language), marks.ranges);
+  const lines = segmentsToLines(failed ? applyMarks(segments, rangesByLine(source, failed), 'bg-err-surface') : segments);
   const lineWidth = startLine === undefined ? 0 : String(startLine + lines.length - 1).length;
   const marked = lineMarks?.length ? new Set(lineMarks) : undefined;
-  return { hasLineDetail, gutter, source, lines, lineWidth, marked };
+  const lineAt = (offset: number) => (startLine ?? 1) + source.slice(0, offset).split('\n').length - 1;
+  const failedLines = failed && { first: lineAt(failed[0]), last: lineAt(failed[1]) };
+  return { hasLineDetail, gutter, source, lines, lineWidth, marked, failedLines };
 }
 
 // memo: during a live stream the turn re-renders every ~150 ms flush; memoized
@@ -244,7 +252,8 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   padded = true,
   startLine,
   lineMarks,
-  markNote,
+  failed,
+  failure,
 }: {
   value: string;
   language: string;
@@ -258,11 +267,13 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   padded?: boolean;
   startLine?: number;
   lineMarks?: number[];
-  /** Text under the last marked line, such as its error. */
-  markNote?: string;
+  /** The characters of `value` that failed. Only they get a background. */
+  failed?: [from: number, to: number];
+  /** The error of `failed`. It stands at the right of its last line, or below when it does not fit. */
+  failure?: string;
 }) {
-  const { hasLineDetail, gutter, source, lines, lineWidth, marked } =
-    codeLines(value, language, startLine, lineMarks);
+  const { hasLineDetail, gutter, source, lines, lineWidth, marked, failedLines } =
+    codeLines(value, language, startLine, lineMarks, failed);
 
   return (
     <div
@@ -288,12 +299,14 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
         <code className="block [tab-size:2]">
           {lines.map((segments, index) => {
             const number = (startLine ?? 1) + index;
-            const isMarked = marked?.has(number) ?? false;
+            const hasLineMark = marked?.has(number) ?? false;
+            const isMarked = hasLineMark || Boolean(failedLines && number >= failedLines.first && number <= failedLines.last);
+            const note = number === failedLines?.last ? failure : undefined;
             return (
-              <Fragment key={number}>
               <div
+                key={number}
                 data-code-mark={isMarked ? number : undefined}
-                className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-(--layout-md)' : frameless ? 'px-(--layout-md)' : 'px-(--layout-md) first:pr-(--layout-panel)'}${isMarked ? ' bg-err-surface' : ''}`}
+                className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-(--layout-md)' : frameless ? 'px-(--layout-md)' : 'px-(--layout-md) first:pr-(--layout-panel)'}${hasLineMark ? ' bg-err-surface' : ''}`}
               >
                 {startLine !== undefined && (
                   <span
@@ -313,6 +326,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
                     {gutter.gutters[index] ?? ''}
                   </span>
                 )}
+                <span className={note ? 'flex min-w-0 flex-1 flex-wrap gap-x-(--layout-md)' : 'contents'}>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {segments.length === 0
                     ? ' '
@@ -329,13 +343,13 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
                         ),
                       )}
                 </span>
+                {note && (
+                  <span data-code-note className={`min-w-0 text-code-error-result [overflow-wrap:anywhere]${note.includes('\n') ? ' basis-full' : ''}`}>
+                    {note}
+                  </span>
+                )}
+                </span>
               </div>
-              {markNote && number === lineMarks?.at(-1) && (
-                <div data-code-note className="whitespace-pre-wrap border-l border-err-ink px-(--layout-md) py-(--layout-hairline) text-code-error-result [overflow-wrap:anywhere]">
-                  {markNote}
-                </div>
-              )}
-              </Fragment>
             );
           })}
         </code>

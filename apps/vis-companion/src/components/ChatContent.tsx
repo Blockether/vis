@@ -50,7 +50,7 @@ import {
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
 import { ActivityAttachmentContext, activityCostParts, activityStatePart } from './activity-parts';
 import { failedVerdicts, mergeActivity, settleActivity } from '../lib/activity';
-import { failedLines, failureExcerpt, markedLines, type FailedLines } from '../lib/block-failure';
+import { failedCode, failureExcerpt, type FailedCode } from '../lib/block-failure';
 import {
   formCodeLanguage,
   isRuntimeCodeBlock,
@@ -676,13 +676,16 @@ function isFailure(block: HeldBlock) {
 
 /** The failed code with its error under it. Without a position only the error shows. */
 function BlockFailure({ block }: { block: HeldBlock }) {
-  const lines = useMemo(() => failedLines(block), [block]);
+  const excerpt = useMemo(() => {
+    const failed = failedCode(block);
+    return failed && failureExcerpt(failed);
+  }, [block]);
   const message = resultBody(block) || 'Execution failed';
   return (
     <div className="min-w-0 border-l border-err-ink/50" data-block-failure>
-      {lines ? (
+      {excerpt ? (
         <div className="px-(--layout-sm) py-(--layout-xs)">
-          <SyntaxCodeBlock {...failureExcerpt(lines)} markNote={message} language={formCodeLanguage(block)} compact bare frameless padded={false} />
+          <SyntaxCodeBlock value={excerpt.value} startLine={excerpt.startLine} failed={excerpt.range} failure={message} language={formCodeLanguage(block)} compact bare frameless padded={false} />
         </div>
       ) : <FailureMessage>{message}</FailureMessage>}
     </div>
@@ -730,8 +733,8 @@ const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
 
 function BlockCode({ value, language, stop, failed, error }: {
   value: string;
-  /** The lines that failed, and the error to show under them. */
-  failed?: FailedLines | null;
+  /** The code that failed, and the error to show beside it. */
+  failed?: FailedCode | null;
   error?: string;
   language: string;
   /** How the block stopped, when it did. */
@@ -741,11 +744,11 @@ function BlockCode({ value, language, stop, failed, error }: {
     <section className="relative isolate min-w-0 px-(--layout-sm) [&_pre]:rhythm-trace" data-execution-code>
       <div data-code-body className="py-(--layout-sm)">
         <SyntaxCodeBlock
-          value={failed ? failed.code.trimEnd() : value}
+          value={failed?.value ?? value}
           language={language}
-          startLine={failed ? 1 : undefined}
-          lineMarks={failed ? markedLines(failed.first, Math.min(failed.last, failed.code.trimEnd().split('\n').length)) : undefined}
-          markNote={failed ? error : undefined}
+          startLine={failed?.startLine}
+          failed={failed?.range}
+          failure={error}
           compact bare frameless padded={false}
         />
       </div>
@@ -757,7 +760,7 @@ function BlockCode({ value, language, stop, failed, error }: {
 const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBlock }) {
   const code = blockCode(block);
   const error = isFailure(block) ? block.error || 'Execution failed' : undefined;
-  const failed = useMemo(() => failedLines(block), [block]);
+  const failed = useMemo(() => failedCode(block), [block]);
   const stdout = block.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
   const bodyRef = useRef<HTMLSpanElement>(null);

@@ -57,7 +57,8 @@ export function extractMarks(value: string): {
 
 // Re-cut syntax segments so every highlighted range becomes its own segment; the
 // match class replaces the token class outright (reverse video wins, like the TUI).
-export function applyMarks(segments: SyntaxSegment[], ranges: [number, number][]): SyntaxSegment[] {
+// With `background`, the token keeps its class and only gets that background.
+export function applyMarks(segments: SyntaxSegment[], ranges: [number, number][], background?: string): SyntaxSegment[] {
   if (ranges.length === 0) return segments;
   const out: SyntaxSegment[] = [];
   let offset = 0;
@@ -78,7 +79,7 @@ export function applyMarks(segments: SyntaxSegment[], ranges: [number, number][]
       }
       out.push({
         text: segment.text.slice(hitFrom - start, hitTo - start),
-        className: MARK_CLASS,
+        className: background ? `${segment.className} ${background}` : MARK_CLASS,
       });
       cursor = hitTo;
     }
