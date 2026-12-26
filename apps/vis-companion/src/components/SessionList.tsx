@@ -238,7 +238,7 @@ function SessionRowSurface({
       type="button"
       aria-current={isCurrent ? 'page' : isPreviewed ? 'true' : undefined}
       aria-pressed={onSelectionClick ? isSelected : undefined}
-      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none', layout)}
+      className={cn('data-pressed:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge', layout)}
       data-session-id={sessionId}
       data-row-surface=""
       data-pressed={isPressed ? '' : undefined}

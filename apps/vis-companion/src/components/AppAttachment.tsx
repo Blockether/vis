@@ -52,7 +52,7 @@ export type { AppViewState } from './app-view';
 
 // A shortcut has a 44px touch target and a 20px pointer face.
 const SHORTCUT_CLASS =
-  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-(--layout-compact) whitespace-nowrap px-(--layout-compact) face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-(--layout-xs) mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-(--layout-xs)';
+  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-(--layout-compact) whitespace-nowrap px-(--layout-compact) face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge motion-reduce:transition-none mouse:-mx-(--layout-xs) mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-(--layout-xs)';
 
 /**
  * The focus mark of an app row: a 2px bar in the row's own ink at its start edge.

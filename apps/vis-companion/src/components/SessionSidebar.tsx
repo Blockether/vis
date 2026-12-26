@@ -54,7 +54,7 @@ export function SessionSidebar({ under, client, sid, selected, onSelect, onOpen,
         bar={{ className: cn(sessionBarClass(), 'pane-header-height'), tabClassName: 'px-(--layout-tab) first:pl-(--layout-edge) gap-(--layout-xs) rhythm-tab', actions: (
           <div className="flex shrink-0 items-center gap-(--layout-icon-gap) edge-end">
             <div className="contents" ref={setActions} />
-            <CloseButton className="after:size-(--layout-action)" aria-label="Close right sidebar" onClick={onClose} />
+            <CloseButton aria-label="Close right sidebar" onClick={onClose} />
           </div>
         ) }}
         panelClassName="flex min-h-0 flex-1 flex-col">

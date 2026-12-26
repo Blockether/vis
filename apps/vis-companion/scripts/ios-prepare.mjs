@@ -1297,8 +1297,13 @@ const notifyTarget = { name: 'VisNotify', bundleSuffix: 'notify' };
 // carries a shared file to the app. The notification service does not: the host's
 // aps-environment on an app extension is rejected outright, and that extension is
 // entitled by the notification it is handed, not by push.
+// The colours of the app use CSS that WebKit has from iOS 16.4.
+const IOS_FLOOR = '16.4';
+project = project.replace(/IPHONEOS_DEPLOYMENT_TARGET = (\d+(?:\.\d+)?);/g, (line, version) =>
+  Number(version) < Number(IOS_FLOOR) ? `IPHONEOS_DEPLOYMENT_TARGET = ${IOS_FLOOR};` : line);
+
 const extensionSettings = (
-  { name, bundleSuffix, entitlements, deployment = '15.0' },
+  { name, bundleSuffix, entitlements, deployment = IOS_FLOOR },
   configId,
   configName,
   extra,

@@ -54,7 +54,7 @@ function fromChannels(format: Exclude<Format, 'HEX'>, values: number[], lastHue:
 
 const formats = ['HEX', 'RGB', 'HSL'] as const;
 const formatOptions = formats.map(value => ({ value, label: value }));
-const fieldInk = 'h-6 py-0 px-(--layout-xs) text-center figures-table focus:ring-1 focus:ring-accent';
+const fieldInk = 'h-6 py-0 px-(--layout-xs) text-center figures-table focus:ring-1 focus:ring-accent-edge';
 
 function ChannelFields({ format, hsv, onChange }: {
   format: Exclude<Format, 'HEX'>;
@@ -152,7 +152,7 @@ function ColourEditor({ color, onColor, onPick }: {
     <div role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-(--layout-xs) pt-(--layout-md) bg-menu face-app type-control-detail text-white">
       <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round(hsv.saturation * 100)}
         aria-valuetext={preview} aria-description="Left and right adjust saturation. Up and down adjust brightness."
-        className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent"
+        className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent-edge"
         style={{ background: `linear-gradient(transparent,black),linear-gradient(to right,white,hsl(${hsv.hue} 100% 50%))` }}
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
@@ -174,7 +174,7 @@ function ColourEditor({ color, onColor, onPick }: {
       </div>
       <div className="flex items-center gap-(--layout-md)">
         {onPick && <Button nativeClick size="icon" variant="outline" aria-label="Pick colour from image"
-          className="mx-(--layout-xs) after:size-8" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-(--vis-icon-action)" /></Button>}
+          className="mx-(--layout-xs)" title="Pick colour from image" onClick={onPick}><PipetteIcon className="size-(--vis-icon-action)" /></Button>}
         <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
           className="min-h-6 flex-1 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
           onPointerDown={() => { draggingHue.current = true; }}

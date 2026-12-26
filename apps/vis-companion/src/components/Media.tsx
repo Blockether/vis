@@ -296,7 +296,7 @@ export function AudioWaveform({
         aria-valuetext={valueText}
         aria-disabled={isDisabled || undefined}
         tabIndex={isDisabled ? -1 : 0}
-        className="flex h-5 w-full min-w-0 touch-none items-center aria-disabled:cursor-default cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        className="flex h-5 w-full min-w-0 touch-none items-center aria-disabled:cursor-default cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge"
         onPointerDown={(event) => {
           if (isDisabled) return;
           event.currentTarget.setPointerCapture?.(event.pointerId);

@@ -168,7 +168,7 @@
 .settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-message; }
 .settings-view .type-navigation-section { @apply text-ui; }
 @utility type-settings-detail { @apply text-ui; }
-@utility type-swipe-action { @apply text-[7px]; }
+@utility type-swipe-action { @apply text-[9px]; }
 @utility type-team { @apply text-meta sm:text-ui; }
 @utility type-title { @apply text-title; }
 @utility type-trace-badge { @apply text-chip; }
@@ -423,4 +423,16 @@ code.bg-result-path:not(pre code) { font: inherit; }
 [data-mermaid-block] + p > em:only-child {
   font-size: 80%;
   line-height: 1.4;
+}
+
+/* iOS zooms the page into a focused field under 16px, and the page allows pinch zoom.
+   So a finger types at 16px. Unlayered, so it wins over the text class of the field. */
+@media (pointer: coarse) {
+  input:not([type='range'], [type='checkbox'], [type='radio']),
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: 16px;
+    line-height: 24px;
+  }
 }

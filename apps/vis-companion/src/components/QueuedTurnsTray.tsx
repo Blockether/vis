@@ -145,7 +145,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] max-h-[calc(4*2.25rem+2*var(--layout-xs))] mouse:max-h-[calc(4*1.75rem+2*var(--layout-xs))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*2.25rem+2*var(--layout-xs))] mouse:max-h-[calc(4*1.75rem+2*var(--layout-xs))]"
           >
             <ul role="list" className="m-0 list-none py-(--layout-xs)">
               {queued.map((item, index) => {
@@ -167,7 +167,7 @@ export function QueuedTurnsTray({
                     {...row(index)}
                     className={`${reorderRowClass} flex min-h-9 items-center edge-inner hover:bg-hover/60 mouse:min-h-7 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
-                    <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
+                    <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
                       <Button
                         {...(canMove && rowKeys(index))}
                         id={editId}
@@ -231,7 +231,7 @@ export function QueuedTurnsTray({
                         aria-label={`Delete queued message ${index + 1}`}
                         title="Delete queued message"
                         variant="remove"
-                        className="text-dialog-hint after:h-9! mouse:after:h-7!"
+                        className="text-dialog-hint mouse:after:h-7!"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);

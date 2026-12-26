@@ -60,6 +60,21 @@ it('derives every colour from the main colours of a theme', () => {
   expect(loose).toEqual([]);
 });
 
+// A link is body text: 4.5:1 on the page of its theme.
+it('gives links a readable colour in every theme', () => {
+  const light = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const themes = Array.from(palettes.matchAll(/--vis-color-bg: (#\w{6});[\s\S]*?--vis-color-link-fg: (#\w{6});/g));
+  expect(themes).toHaveLength(12);
+  for (const [, page, link] of themes) {
+    const [low, high] = [light(page), light(link)].sort((a, b) => a - b);
+    expect((high + 0.05) / (low + 0.05), `${link} on ${page}`).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 it('gives each size two densities, and a finger never gets the smaller one', () => {
   expect([...mouse.keys()].sort()).toEqual([...touch.keys()].sort());
   for (const [name, value] of touch) expect(value, name).toBeGreaterThanOrEqual(mouse.get(name)!);

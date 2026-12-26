@@ -151,8 +151,9 @@ describe("the phone's back button", () => {
     restore = view.restore;
     const under = await waitFor(() => {
       // A closed fold is inert too, so find the pane by what it holds.
+      // The hidden session list is inert as well.
       const pane = [...document.querySelectorAll<HTMLElement>('[inert]')].find((el) =>
-        el.textContent?.includes('Leader session'),
+        el.textContent?.includes('Leader session') && !el.querySelector('section[aria-label="Sessions"]'),
       );
       expect(pane?.textContent).toContain('Leader session');
       return pane!;

@@ -2357,7 +2357,7 @@ function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps)
           <span className="min-w-0 truncate">{name}</span>
         </span>
       ) : !url ? (
-        <div ref={placeholderRef} className="h-11 w-full animate-pulse bg-thinking-surface" aria-hidden="true" />
+        <div ref={placeholderRef} className="h-11 w-full animate-pulse motion-reduce:animate-none bg-thinking-surface" aria-hidden="true" />
       ) : (
         <RecordingPlayer
           src={url}
@@ -5410,7 +5410,7 @@ function TapTime({ date }: { date: Date }) {
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-7 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, base, onFork, isForking = false }: {
@@ -6041,7 +6041,7 @@ function StoredBytesCue({
     };
   }, [attachment, automatic, isPicture, load, state]);
   if (state === 'loading' || (!state && automatic)) {
-    return <div ref={placeholder} role="status" aria-label={`Loading ${noun}`} className="h-11 w-full animate-pulse bg-thinking-surface" />;
+    return <div ref={placeholder} role="status" aria-label={`Loading ${noun}`} className="h-11 w-full animate-pulse motion-reduce:animate-none bg-thinking-surface" />;
   }
   return (
     <div className="flex min-h-11 w-full items-center px-(--layout-sm)">
@@ -6215,7 +6215,7 @@ function CouncilReply({ turn, client, compact }: { turn: HeldTurn; client?: Gate
         sender={linked && (
           <Button variant="plain" nativeClick
             type="button"
-            className="inline-flex min-w-0 items-center emphasis-regular max-sm:max-w-[16ch] text-accent-ink group-hover/reply:underline focus-visible:outline-accent"
+            className="inline-flex min-w-0 items-center emphasis-regular max-sm:max-w-[16ch] text-accent-ink group-hover/reply:underline focus-visible:outline-accent-edge"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
@@ -6507,7 +6507,7 @@ function useSelectedChip(chipRef: React.RefObject<HTMLElement | null>) {
 
 function chipFace(council: boolean, hasSender: boolean) {
   if (!council) return inlineChip({ className: `mr-(--layout-hairline) hover:underline data-[expanded=true]:underline ${SELECTED_CHIP}` });
-  return `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent ${hasSender ? 'shrink-0 max-sm:inline-flex max-sm:items-center' : 'text-accent-ink'}`;
+  return `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 group-hover/reply:underline focus-visible:outline-accent-edge ${hasSender ? 'shrink-0 max-sm:inline-flex max-sm:items-center' : 'text-accent-ink'}`;
 }
 
 /**

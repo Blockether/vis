@@ -787,7 +787,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
         onClose={onClose}
         actions={
           <div ref={setActions} className={cn(
-            'grid size-9 shrink-0 place-items-center empty:hidden [&>button]:after:size-9',
+            'grid size-9 shrink-0 place-items-center empty:hidden ',
             !showPage && 'max-sm:hidden',
           )} />
         }

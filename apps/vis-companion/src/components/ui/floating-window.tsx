@@ -176,7 +176,7 @@ export function FloatingWindow({
             aria-label="Resize window"
             aria-orientation="horizontal"
             tabIndex={0}
-            className="absolute right-0 bottom-0 size-4 cursor-nwse-resize touch-none text-dialog-hint focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            className="absolute right-0 bottom-0 size-4 cursor-nwse-resize touch-none text-dialog-hint focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-edge"
             onPointerDown={size}
             onKeyDown={sizeByKey}
           >

@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { GatewayStatus } from '../lib/types';
 import { HelpIcon, KeepAwakeIcon } from './icons';
 import { ButtonBase } from './ui/button';
-import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';
 
 const choices = [
@@ -25,8 +24,6 @@ export function KeepAwake({ client, compact }: { client: GatewayClient; compact?
   const [error, setError] = useState('');
   const [about, setAbout] = useState<string>();
   const [isAboutShown, setAboutShown] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
 
   // The phone list defers settings until the menu opens.
   useEffect(() => {
@@ -89,7 +86,7 @@ export function KeepAwake({ client, compact }: { client: GatewayClient; compact?
       <KeepAwakeIcon />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label={label} size="menu"
+      <PopoverContent label={label} size="menu"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] select-none type-detail text-fg outline-none">
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-(--layout-gap) border-b border-edge px-(--layout-gutter) text-muted">
           <span className="emphasis-label text-fg">{label}</span>

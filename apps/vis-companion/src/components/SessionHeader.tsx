@@ -232,9 +232,9 @@ function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
           }}
         />
       ) : (
-        <Button type="button" variant="plain" className="min-w-0 truncate text-left"
+        <Button type="button" variant="plain" className="-my-(--layout-xs) flex min-h-(--vis-touch-target) min-w-0 items-center text-left mouse:my-0 mouse:min-h-0"
           aria-haspopup="dialog" aria-expanded={expanded} onClick={openMenu}>
-          {model.title}
+          <span className="truncate">{model.title}</span>
         </Button>
       )}
     </h1>

@@ -1,10 +1,9 @@
 import { commandName, shareOfCores } from './process-metrics';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GatewayClient, ResourceSnapshot, RunningProcess } from '../lib/gateway';
 import { onAway, onWake } from '../lib/wake';
 import { AppIcon, ChevronIcon, RefreshIcon } from './icons';
 import { ButtonBase } from './ui/button';
-import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';
 
 type Metric = 'cpu_percent' | 'rss_bytes';
@@ -253,8 +252,6 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const panel = useRef<HTMLDivElement>(null);
-  const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   useEffect(() => {
     if (!open) return;
     return pollResources(client, setBusy, (result) => {
@@ -269,7 +266,7 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
       <AppIcon name="activity" className="size-(--vis-icon-action)" />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Memory and CPU utilization" size="browse"
+      <PopoverContent label="Memory and CPU utilization" size="browse"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] select-none type-detail text-fg figures-table outline-none">
         <div className="flex min-h-10 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter)">
           <span className="emphasis-label">Memory and CPU utilization</span>

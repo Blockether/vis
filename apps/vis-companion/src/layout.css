@@ -77,7 +77,7 @@
     --layout-safe-top-lg: max(1rem, env(safe-area-inset-top));
     --layout-safe-top-xl: max(1.25rem, env(safe-area-inset-top));
 
-    --layout-menu-row: --spacing(8);
+    --layout-menu-row: var(--vis-touch-target);
     --layout-menu-gap: --spacing(1.5);
     --layout-menu-inset: var(--layout-gutter);
     --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
@@ -100,10 +100,11 @@
     --layout-edge: --spacing(3);
     --layout-gap: var(--layout-sm);
     --layout-icon: var(--layout-lg);
-    --layout-row: --spacing(9);
+    --layout-row: --spacing(11);
     --layout-project-row: var(--layout-row);
 
     @variant pointer-fine {
+      --layout-row: --spacing(9);
       --layout-project-row: var(--layout-rail);
     }
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
@@ -215,10 +216,10 @@
 }
 
 @utility project-list {
-  --layout-row: var(--layout-action);
   --layout-project-row: var(--layout-row);
 
   @variant pointer-fine {
+    --layout-row: var(--layout-action);
     --layout-project-row: var(--layout-rail);
   }
 }
@@ -235,7 +236,7 @@
 }
 
 @utility settings-view {
-  --layout-project-row: var(--layout-button);
+  --layout-project-row: var(--layout-row);
 
   @variant pointer-fine {
     --layout-project-row: var(--layout-action);

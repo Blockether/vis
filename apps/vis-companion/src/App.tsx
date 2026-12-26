@@ -521,6 +521,7 @@ function SessionRail({
     <div
       className={railTop ? `${listBox.className} flex flex-col rail-header-layout` : listBox.className}
       aria-hidden={!sessionsVisible || undefined}
+      inert={!sessionsVisible}
     >
       {railTop}
       <div className={railTop ? 'relative min-h-0 flex-1' : 'contents'}>
@@ -790,7 +791,7 @@ function AppName({ onSettings, onMachines }: {
         aria-haspopup="dialog"
         aria-expanded={menu !== null}
         onClick={openMenu}
-        className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent-edge"
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-(--vis-icon-row) shrink-0 text-dialog-hint" />
@@ -956,7 +957,7 @@ function Splash() {
   const name = useBrand().name ?? VIS_NAME;
   return (
     <div className="flex h-full items-center justify-center bg-ink" aria-label={`Loading ${name}`}>
-      <BrandLogo alt={name} className="h-16 w-auto animate-pulse object-contain" />
+      <BrandLogo alt={name} className="h-16 w-auto animate-pulse motion-reduce:animate-none object-contain" />
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { Button } from './ui/button';
 import { SearchInput } from '@/components/ui/search-input';
 
 const toggleClass = 'aria-expanded:text-accent-ink aria-expanded:enabled:hover:text-white';
-const rowClass = 'rail-list-row session-row-height w-full text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent';
+const rowClass = 'rail-list-row session-row-height w-full text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge';
 
 const badges = new Map([
   ['untracked', ['U', 'Untracked', 'text-ok']],

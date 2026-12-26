@@ -935,7 +935,7 @@ function LogRows({
           }
         }}
         // The frame shows that the pane scrolls: its paper alone is 1.0-1.15:1 on the page.
-        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge"
       >
         {search ? (
           result && (

@@ -4,7 +4,7 @@ import { BAND_NAME, THINKING_LABEL } from './classes';
 // Disclosure keeps its tone names as variants. Default stays default, compact uses sm,
 // and comfortable uses lg.
 export const collapsibleTriggerVariants = cva(
-  'flex min-w-0 select-none items-center text-left face-app transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none',
+  'flex min-w-0 select-none items-center text-left face-app transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge motion-reduce:transition-none',
   {
     variants: {
       variant: {

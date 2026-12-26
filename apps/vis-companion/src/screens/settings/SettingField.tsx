@@ -23,7 +23,7 @@ import { SettingMachine, SettingState } from './setting-context';
 
 // The access legend spans the editor and aligns with its add controls.
 const ACCESS_DISCLOSURE_CLASS =
-  'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none';
+  'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge motion-reduce:transition-none';
 
 type ObjectValue = { [key: string]: SettingValue | null };
 type FieldProps = {

@@ -41,7 +41,7 @@ import {
 
 // Trigger kinds share the space in the automation header.
 const AUTOMATION_TRIGGER_KIND_CLASS =
-  'min-h-8 min-w-0 flex-1 truncate px-(--layout-xs) transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7';
+  'min-h-8 min-w-0 flex-1 truncate px-(--layout-xs) transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7';
 
 // A wizard step keeps its box when it is unavailable.
 const AUTOMATION_STEP_CLASS =

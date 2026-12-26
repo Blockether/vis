@@ -92,7 +92,7 @@
   --vis-color-ok: #107636;
   --vis-color-err: #bf2020;
   --vis-color-warning: #7a4a00;
-  --vis-color-link-fg: #0891b2;
+  --vis-color-link-fg: #0e7490;
 
   --vis-color-code-bg: oklab(from color-mix(in oklab, var(--vis-color-bg), var(--vis-color-fg) 3.6%) l calc(a - 0.0014) calc(b + 0.0056));
   --vis-color-input-field-bg: oklab(from var(--vis-color-bg) calc(l + 0.0268) calc(a - 0.004) calc(b - 0.0054));
@@ -124,11 +124,11 @@
   --vis-color-code-error-result: color-mix(in oklab, var(--vis-color-err), #343850 8%);
   --vis-color-footer-warning: color-mix(in oklab, var(--vis-color-warning), #fe7c16 34%);
   --vis-color-warning-border: color-mix(in oklab, var(--vis-color-warning), #fe7c16 34%);
-  --vis-color-link-hover-fg: oklab(from var(--vis-color-link-fg) calc(l + 0.0107) calc(a + 0.1185) calc(b + 0.2001));
+  --vis-color-link-hover-fg: oklab(from var(--vis-color-link-fg) calc(l + 0.0999) calc(a + 0.104) calc(b + 0.1902));
   --vis-color-result-path-fg: oklab(from var(--vis-color-fg) calc(l + 0.0734) calc(a - 0.008) calc(b - 0.1449));
   --vis-color-code-syntax-keyword: color-mix(in oklab, var(--vis-color-ok), #4c28f5 30%);
-  --vis-color-code-syntax-number: oklab(from var(--vis-color-link-fg) calc(l - 0.1267) calc(a + 0.0529) calc(b - 0.079));
-  --vis-color-code-syntax-special: oklab(from var(--vis-color-link-fg) calc(l - 0.1083) calc(a + 0.1713) calc(b - 0.0554));
+  --vis-color-code-syntax-number: oklab(from var(--vis-color-link-fg) calc(l - 0.0375) calc(a + 0.0384) calc(b - 0.0889));
+  --vis-color-code-syntax-special: oklab(from var(--vis-color-link-fg) calc(l - 0.0191) calc(a + 0.1568) calc(b - 0.0653));
   --vis-color-code-syntax-string: color-mix(in oklab, var(--vis-color-warning), #ff5c7f 22%);
   /* Project headers stay on paper; Groups carry a faint accent wash, and Sessions carry a
      slightly deeper neutral wash. */

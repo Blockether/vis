@@ -1,5 +1,5 @@
 import { Slot } from '@radix-ui/react-slot';
-import { forwardRef, useContext, useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useContext, useImperativeHandle, useRef, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import type { MenuPosition } from '../../lib/anchored-menu';
@@ -10,6 +10,7 @@ import type { PANEL_SIZES } from './menu-sizes';
 import { PopoverContext } from './popover-context';
 import { popoverPosition } from './popover-position';
 import { popoverVariants } from './popover-variants';
+import { useDialogFocus } from './use-dialog-focus';
 
 export function Popover({ open, onOpenChange, children }: {
   open: boolean;
@@ -31,8 +32,13 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
   asChild?: boolean;
   /** A peek, e.g. on hover: no scrim, so the page under it keeps its pointer. */
   passive?: boolean;
-}>(function PopoverContent({ size, role = 'dialog', label, at, asChild, passive = false, className, style, onClick, ...props }, ref) {
+}>(function PopoverContent({ size, role = 'dialog', label, at, asChild, passive = false, className, style, onClick, onKeyDown, ...props }, ref) {
   const popover = useContext(PopoverContext);
+  const frame = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => frame.current as HTMLDivElement);
+  const isModal = role === 'dialog' && !passive;
+  const dialogKey = useDialogFocus(frame, () => popover?.onOpenChange(false),
+    onKeyDown as ((event: KeyboardEvent<HTMLElement>) => void) | undefined, isModal && !!popover?.open);
   const keyboardInset = useKeyboardInset();
   // Back closes the panel before the screen below it.
   useBackLayer(popover?.open ? () => popover.onOpenChange(false) : null);
@@ -57,12 +63,14 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
     >
       <Content
         data-slot="popover-content"
+        tabIndex={isModal ? -1 : undefined}
         {...props}
-        ref={ref}
+        ref={frame}
+        onKeyDown={isModal ? dialogKey : onKeyDown}
         role={role}
-        aria-modal={role === 'dialog' && !passive ? true : undefined}
+        aria-modal={isModal || undefined}
         aria-label={label}
-        className={cn(popoverVariants({ size: at?.width === undefined ? size : 'anchor' }), passive && 'pointer-events-auto', className)}
+        className={cn(popoverVariants({ size: at?.width === undefined ? size : 'anchor' }), passive && 'pointer-events-auto', isModal && 'outline-none', className)}
         style={{ ...popoverPosition(at, keyboardInset, layoutViewport().height), ...style }}
         onClick={(event) => {
           event.stopPropagation();

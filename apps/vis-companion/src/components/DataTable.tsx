@@ -375,7 +375,7 @@ export const DataTable = memo(function DataTable({
             aria-rowcount={ordered.length + 1}
             aria-colcount={header.length + 1}
             aria-activedescendant={cell === null ? undefined : cellId(cell.row, cell.col)}
-            className={`w-max min-w-full border-collapse face-app type-caption text-code-foreground focus-visible:outline-2 focus-visible:outline-accent ${
+            className={`w-max min-w-full border-collapse face-app type-caption text-code-foreground focus-visible:outline-2 focus-visible:outline-accent-edge ${
               frameless ? '' : '[&>tbody>tr:last-child>td]:border-b-0'
             }`}
           >

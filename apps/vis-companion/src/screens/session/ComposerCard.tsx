@@ -182,7 +182,7 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
       {/* The composer card: the draft and its controls. Its own ground and frame set
         it apart from the transcript; focus lights the frame. The queue and the
         completion lists join its top edge, so its top corners go square under them. */}
-      <div data-composer-card className="relative border border-edge bg-input transition-colors">
+      <div data-composer-card className="relative border border-field-edge bg-input transition-colors">
         <ComposerSuggestions
           kind="files"
           items={fileMatches}

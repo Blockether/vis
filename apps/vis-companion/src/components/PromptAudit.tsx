@@ -401,7 +401,7 @@ function PromptParts({
                 <Button variant="plain" nativeClick
                   type="button"
                   aria-expanded={openKey === part.key}
-                  className="flex min-h-12 w-full items-center gap-(--layout-md) px-(--layout-gutter) py-(--layout-compact) text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent focus-visible:outline-none"
+                  className="flex min-h-12 w-full items-center gap-(--layout-md) px-(--layout-gutter) py-(--layout-compact) text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge focus-visible:outline-none"
                   onClick={() => onOpenKey(openKey === part.key ? null : part.key)}
                 >
                   <span className="min-w-0 flex-1">

@@ -107,7 +107,7 @@ export function OpenInMenu({
         aria-label={`Open in ${chosen.label}`}
         disabled={isOpening}
         className={compact ? undefined :
-          "flex items-center gap-(--layout-compact) px-(--layout-compact) face-app type-badge opacity-75 enabled:hover:opacity-100 transition-[background-color,opacity] duration-150 enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60 motion-reduce:transition-none"}
+          "flex items-center gap-(--layout-compact) px-(--layout-compact) face-app type-badge opacity-75 enabled:hover:opacity-100 transition-[background-color,opacity] duration-150 enabled:hover:bg-current/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge disabled:opacity-60 motion-reduce:transition-none"}
         onClick={() => open(chosen)}
       >
         <AppMark id={chosen.id} />

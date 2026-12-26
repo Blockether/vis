@@ -345,7 +345,7 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-edge) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge"
                     onClick={() => onSelect(file.path)}
                   >
                     <FileTypeIcon path={file.path} className="size-(--vis-icon-mark)" />

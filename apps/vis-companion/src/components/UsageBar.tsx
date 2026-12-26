@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SessionStatistics } from './SessionStatistics';
 import { KeepAwake } from './KeepAwake';
 import { ProviderMark } from './ProviderMark';
@@ -11,7 +11,6 @@ import { AppIcon, ChevronIcon } from './icons';
 import { legacyQuotaValue } from './provider-limits';
 import { useProviderFleet } from './provider-auth';
 import { ButtonBase } from './ui/button';
-import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';
 
 function resetIn(ms: number) {
@@ -44,8 +43,6 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
   useEffect(() => onProviderAuthChange(client.base, () => {
     void reload(undefined, { force: true });
   }), [client.base, reload]);
-  const panel = useRef<HTMLDivElement>(null);
-  const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   const now = useClock(open, 60_000);
   const failed = providers?.filter((p) => p.limits?.status === 'error') ?? [];
   const rows = (providers ?? []).filter((p) => p.limits?.dynamic?.limits?.length)
@@ -106,7 +103,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
       <KeepAwake client={client} compact={compact} />
       <SessionStatistics client={client} sessionId={sessionId} />
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
+        <PopoverContent label="Usage" size="browse"
           at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] type-detail text-fg outline-none">
           <div className="min-h-0 divide-y divide-edge overflow-y-auto overscroll-contain">
             {failed.map((provider) => (

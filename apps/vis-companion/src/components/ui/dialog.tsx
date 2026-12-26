@@ -86,7 +86,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
         position,
         'inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-(--layout-safe-bottom-lg) sm:pl-(--layout-safe-left-lg) sm:pr-(--layout-safe-right-lg) sm:pt-(--layout-safe-top-lg)',
         stopsAtContent ? 'items-end' : 'items-stretch',
-        variant === 'screen' && 'sm:p-0',
+        variant === 'screen' && 'sm:pt-0 sm:pr-(--layout-safe-right) sm:pb-0 sm:pl-(--layout-safe-left)',
         className,
       )}
       onPointerDown={(event) => {
@@ -256,7 +256,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
 }, ref) {
   const height = headerHeight(useContext(IsScreen) || isCloseLeading, band);
   const close = onClose
-    ? <CloseButton className={isCloseLeading ? undefined : 'w-9'} size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
+    ? <CloseButton className={isCloseLeading ? undefined : 'w-9 max-sm:w-11'} size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
   return (
     <header
@@ -319,7 +319,8 @@ type DialogContentProps = Omit<ComponentPropsWithoutRef<'section'>, 'onClose'> &
   onClose?: () => void;
   /** Name the close action when it does more than close, such as cancel a request. */
   closeLabel?: string;
-  /** Keep Tab and Escape in the dialog and return focus to the opener on close. */
+  /** Every dialog keeps Tab inside and returns focus to its opener. `true` closes it on Escape
+   *  too; without it the owner handles Escape. `false` turns all of it off. */
   manageFocus?: boolean;
 };
 
@@ -336,7 +337,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   footer,
   onClose,
   closeLabel,
-  manageFocus = false,
+  manageFocus,
   className,
   onKeyDown,
   ...props
@@ -345,7 +346,8 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   useImperativeHandle(ref, () => frame.current as HTMLElement, []);
   const subtitleId = useId();
   const description = describeWithSubtitle && subtitle ? subtitleId : undefined;
-  const dialogKey = useDialogFocus(frame, onClose, onKeyDown, manageFocus);
+  const keepsFocus = manageFocus !== false;
+  const dialogKey = useDialogFocus(frame, manageFocus ? onClose : undefined, onKeyDown, keepsFocus);
 
   const isContentSheet = useContext(IsContentSheet);
   const isScreen = useContext(IsScreen);
@@ -354,17 +356,17 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
       aria-modal="true"
       aria-label={title}
       aria-describedby={description}
-      tabIndex={manageFocus ? -1 : undefined}
+      tabIndex={keepsFocus ? -1 : undefined}
       {...props}
       ref={frame}
       data-slot="dialog-content"
-      onKeyDown={manageFocus ? dialogKey : onKeyDown}
+      onKeyDown={keepsFocus ? dialogKey : onKeyDown}
       className={cn(
         'flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel',
         !isContentSheet && 'pt-(--layout-safe-top)',
-        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:duration-200 sm:starting:translate-y-2',
-        isScreen ? 'sm:border-0' : 'sm:shadow-float',
-        manageFocus && 'outline-none',
+        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:duration-200 sm:starting:translate-y-2',
+        isScreen ? 'sm:border-0' : 'sm:pt-0 sm:pb-0 sm:shadow-float',
+        keepsFocus && 'outline-none',
         wrapActions && 'app-header-container',
         className,
       )}

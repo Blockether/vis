@@ -219,7 +219,7 @@ export function FileLines({
               data-line={number}
               data-anchor={isAnchor ? "true" : undefined}
               data-marked={isMarked ? "true" : undefined}
-              className={`group/line flex w-full items-start text-left select-text pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
+              className={`group/line flex w-full items-start text-left select-text pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent-edge" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
             >
               <span
                 aria-hidden="true"

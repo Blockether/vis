@@ -24,7 +24,7 @@ export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null
       aria-keyshortcuts="/"
       title={label}
       onClick={() => onPress?.()}
-      className={cn(searchRow, 'min-h-(--layout-field) w-full bg-panel text-left face-app type-field active:bg-hover pointer-fine:hover:bg-hover')}
+      className={cn(searchRow, 'min-h-(--layout-field) pointer-coarse:min-h-(--vis-touch-target) w-full bg-panel text-left face-app type-field active:bg-hover pointer-fine:hover:bg-hover')}
     >
       <SearchMark />
       Search

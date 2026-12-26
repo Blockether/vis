@@ -62,7 +62,7 @@ export function InlineButton({
         }
       }}
       data-expanded={expanded}
-      className={cn(buttonControlClass, 'select-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent', className)}
+      className={cn(buttonControlClass, 'select-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge', className)}
     >
       {children}
       <button

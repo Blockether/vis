@@ -44,7 +44,7 @@ import {
 
 // The crumb has extra touch reach inside the path field.
 const FOLDER_CRUMB_CLASS =
-  'relative max-w-40 shrink-0 truncate px-(--layout-hairline) transition-colors duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none mouse:after:content-none';
+  'relative max-w-40 shrink-0 truncate px-(--layout-hairline) transition-colors duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none mouse:after:content-none';
 
 /** How many crumbs stay on screen. A path too long for 390px elides from the LEFT. */
 const CRUMB_TAIL = 3;

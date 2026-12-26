@@ -126,7 +126,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           autoFocus
-          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-control-detail emphasis-strong text-dialog-hint transition-colors duration-150 enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-control-detail emphasis-strong text-dialog-hint transition-colors duration-150 enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge motion-reduce:transition-none"
           onClick={onKeep}
         >
           {keepLabel}
@@ -264,7 +264,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
       data-slot="item-choice-cell"
       aria-pressed={selected}
       className={cn(
-        'flex min-h-11 min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent active:scale-[0.99] disabled:opacity-45 motion-reduce:transition-none',
+        'flex min-h-11 min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-edge active:scale-[0.99] disabled:opacity-45 motion-reduce:transition-none',
         inset,
         isLeaf ? 'mouse:min-h-8' : 'justify-between py-(--layout-sm) mouse:min-h-9',
         fill,

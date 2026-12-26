@@ -31,7 +31,7 @@ import { SessionRootsContext } from '../lib/session-roots';
 
 // A parent session name fits in the export path.
 const SUBAGENT_PATH_CLASS =
-  'min-w-0 truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
+  'min-w-0 truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-edge';
 
 /** One opened subagent session of an export, and the scroll offset of its parent at the click. */
 type OpenedAgent = Readonly<{ sid: string; parentTop: number }>;

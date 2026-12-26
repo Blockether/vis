@@ -85,7 +85,7 @@ export type { PreviewLine } from './artifact-preview';
 
 // Use the full cell width so long artifact names truncate inside it.
 const ARTIFACT_TILE_CLASS =
-  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-2 focus-visible:outline-accent';
+  'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left group/artifact transition-colors focus-visible:outline-2 focus-visible:outline-accent-edge';
 
 /**
  * `v3 · PNG · 214KB · turn 6` — the line that makes an artifact citable.

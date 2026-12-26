@@ -37,7 +37,7 @@ const PROJECT_DISCLOSURE_CLASS =
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex h-8 shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-caption transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex min-h-(--vis-touch-target) mouse:min-h-8 shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-caption transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
 const HEADER_TYPE = 'type-navigation-title';
 
@@ -847,7 +847,7 @@ export function ProjectsHeader({
           label="Project list options"
           variant="band"
           align="start"
-          className="gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
+          className="min-h-(--vis-touch-target) mouse:min-h-0 gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
           icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-(--vis-icon-mark)!" /></span>}
           items={[
             { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-(--vis-icon-row)" /> },
