@@ -54,14 +54,11 @@ export function useTapPress(
   useEffect(() => {
     if (isDisabled) gesture.current = 'idle';
   }, [isDisabled]);
-  const isOver = (event: PointerEvent<HTMLButtonElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    return (
-      event.clientX >= box.left &&
-      event.clientX <= box.right &&
-      event.clientY >= box.top &&
-      event.clientY <= box.bottom
-    );
+  const isOver = ({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) => {
+    const box = currentTarget.getBoundingClientRect();
+    if (clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom) return true;
+    // A touch target can reach outside the box (a pseudo-element): ask what is under the finger.
+    return currentTarget.contains(currentTarget.ownerDocument.elementFromPoint?.(clientX, clientY) ?? null);
   };
   return {
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {

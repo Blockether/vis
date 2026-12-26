@@ -64,6 +64,16 @@ describe('the send button under a finger', () => {
   });
 });
 
+describe('a press beside the send button', () => {
+  it('keeps the draft focused, so the keyboard stays up', async () => {
+    renderSessionScreen();
+    await screen.findByLabelText('Message Vis');
+    const row = screen.getByRole('button', { name: 'Send message' }).parentElement!;
+
+    expect(fireEvent.mouseDown(row)).toBe(false);
+  });
+});
+
 describe("the composer's own press", () => {
   const button = (props: Partial<Parameters<typeof Button>[0]> = {}) => {
     render(
@@ -90,6 +100,23 @@ describe("the composer's own press", () => {
     tap(button({ onClick: press }), { x: 999, y: 999 });
 
     expect(press).not.toHaveBeenCalled();
+  });
+
+  // Regression, user report: Send sometimes did not send at once. The glyph is the box of
+  // the button, and its 44px touch target reaches outside that box.
+  it('sends a release on the touch target around the glyph', () => {
+    const press = vi.fn();
+    const send = button({ onClick: press });
+    vi.spyOn(send, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 20, 20));
+    // jsdom has no layout: the browser names the button for a point on its pseudo-element.
+    document.elementFromPoint = () => send;
+    try {
+      tap(send, { x: 30, y: 10 });
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+
+    expect(press).toHaveBeenCalledTimes(1);
   });
 
   it('stays silent while it is disabled', () => {

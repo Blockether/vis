@@ -105,8 +105,15 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
 
   return (
     <>
-      {/* No control carries a box of its own: one gap spaces both groups. */}
-      <div className="flex items-center icon-row">
+      {/* No control carries a box of its own: one gap spaces both groups.
+      A press that misses a control keeps the draft focused: a closing keyboard moves the
+      composer and nothing is sent. Presses in portalled menus and sheets stay native. */}
+      <div
+        className="flex items-center icon-row"
+        onMouseDown={(event) => {
+          if (event.currentTarget.contains(event.target as Node)) keepKeyboard(event);
+        }}
+      >
         {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
         <div className="flex items-center icon-row">
           <ComposerAttachmentPicker
