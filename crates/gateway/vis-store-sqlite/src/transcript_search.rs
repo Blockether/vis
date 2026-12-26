@@ -28,13 +28,15 @@ impl SqliteStore {
         };
         self.read(|db| {
             let mut turns = db.prepare_cached(&format!(
-                "{CHAIN} SELECT q.id,ts.id,q.request_kind,q.display_request,q.user_request,ts.content_json
-                 FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
+                "{CHAIN} SELECT q.id,ts.id,q.request_kind,coalesce(m.display_content,m.content) request,ts.content_json
+                 FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN}
+                 LEFT JOIN session_message m ON m.turn_id=q.id AND m.position=1 {ORDER}"
             ))?;
-            let mut steps = db.prepare_cached(
-                "SELECT id,llm_assistant_prose,user_input
-                 FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",
-            )?;
+            let mut steps = db.prepare_cached(concat!(
+                "SELECT i.id,i.llm_assistant_prose,",
+                crate::messages::step_input!(),
+                " user_input FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position",
+            ))?;
             let mut turns = turns.query([id])?;
             let mut position = 0_usize;
             while let Some(row) = turns.next()? {
@@ -60,12 +62,7 @@ fn read_request(
     if row.get::<_, String>(2)? == "council" {
         return read_council_request(db, target, page);
     }
-    let display = blob_text(row, "display_request")?;
-    let request = match display {
-        Some(_) => display,
-        None => blob_text(row, "user_request")?,
-    };
-    if let Some(request) = request {
+    if let Some(request) = blob_text(row, "request")? {
         page.add(target, SearchSide::Request, None, &request);
     }
     Ok(())

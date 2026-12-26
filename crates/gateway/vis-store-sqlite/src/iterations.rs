@@ -46,11 +46,11 @@ fn link_council_source(
     Ok(())
 }
 
-const DISPLAY:&str="i.id,i.session_turn_state_id,i.position,i.status,i.created_at,i.finished_at,i.code,i.tool_calls,i.user_input,
+const DISPLAY: &str = concat!("i.id,i.session_turn_state_id,i.position,i.status,i.created_at,i.finished_at,i.code,i.tool_calls,", crate::messages::step_input!(), " user_input,
     i.llm_thinking,i.llm_assistant_prose,i.eval_duration_ms,i.llm_full_duration_ms,
     i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback,i.is_llm_returned_empty_code,
     i.input_tokens,i.input_regular_tokens,i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
-    i.prompt_cache_reusable_tokens,i.prompt_cache_continuity";
+    i.prompt_cache_reusable_tokens,i.prompt_cache_continuity");
 
 /// The calls of a model call. `code` has the code of the only one.
 fn stored_calls(r: &Row<'_>, code: &str) -> rusqlite::Result<Vec<StoredCall>> {
@@ -319,14 +319,14 @@ impl SqliteStore {
             crate::execute_cached(db, "INSERT INTO session_turn_iteration (id,session_turn_state_id,position,status,code,tool_calls,llm_thinking,llm_assistant_prose,
                 created_at,finished_at,eval_duration_ms,llm_full_duration_ms,input_tokens,input_regular_tokens,input_cache_write_tokens,input_cache_read_tokens,output_tokens,output_reasoning_tokens,cost_usd,
                 llm_selected_provider,llm_selected_model,llm_actual_provider,llm_actual_model,is_llm_fallback,is_llm_returned_empty_code,
-                user_input,council_publications,request_health,prompt_cache_reusable_tokens,prompt_cache_continuity,
+                council_publications,request_health,prompt_cache_reusable_tokens,prompt_cache_continuity,
                 tool_call_count,tool_failure_count,fold_count)
-                VALUES(?1,?2,?32,?3,?4,?5,?6,?7,
-                ?8,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
+                VALUES(?1,?2,?31,?3,?4,?5,?6,?7,
+                ?8,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
                 params![id,state.as_str(),status.as_str(),packed.code,packed.forms.as_ref().map(packed_json::column),thinking,prose,now,input.duration_ms,input.llm_full_duration_ms.unwrap_or_default(),
                     tokens.input,tokens.regular(),tokens.cache_created,tokens.cached,tokens.output,tokens.reasoning,input.cost_usd,
                     selected.and_then(|r|r.provider.as_ref()),selected.and_then(|r|r.model.as_ref()),actual.and_then(|r|r.provider.as_ref()),actual.and_then(|r|r.model.as_ref()),
-                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,input.user_input.as_ref().map(payload::pack).transpose()?,publications,health,
+                    routing.is_some_and(|r|r.fallback),input.returned_empty_code,publications,health,
                     input.prompt_cache_reusable_tokens,input.prompt_cache_continuity,packed.calls,packed.failures,packed.folds,
                     position])?;
             // A running turn sums its steps as they land, so readers see live totals.
@@ -339,6 +339,7 @@ impl SqliteStore {
                 total_cost_usd=coalesce(total_cost_usd,0)+?8 WHERE id=?1 AND status='running'",
                 params![state.as_str(),tokens.input.unwrap_or_default(),tokens.regular(),tokens.cache_created.unwrap_or_default(),tokens.cached.unwrap_or_default(),
                     tokens.output.unwrap_or_default(),tokens.reasoning.unwrap_or_default(),step_cost+warm_cost])?;
+            crate::messages::deliver(db,&input.turn_id,&id,input.user_input.as_deref().unwrap_or_default(),now)?;
             crate::attachments::insert_batch(db,&input.turn_id,Some(&id),&input.attachments,now)?;
             if let Some(position) = input.step_position {
                 crate::steps::link(db, &state, position, Some(&id))?;
@@ -412,7 +413,7 @@ pub(crate) fn turns_iterations_on(
                       AND o.position<=(SELECT position FROM session_turn_iteration
                           WHERE session_turn_state_id=state ORDER BY position DESC LIMIT 1 OFFSET ?2-1)
                       AND (trim(o.llm_assistant_prose,char(9,10,11,12,13,32))<>''
-                           OR o.user_input NOT IN ('','[]','null'))
+                           OR EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=o.id))
                       ORDER BY o.position DESC LIMIT 1),0) END first FROM latest)
                  SELECT {},wanted.turn FROM wanted
                  CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=wanted.state
@@ -443,10 +444,11 @@ pub(crate) fn replay_iterations_on(
     let mut found = crate::steps::unfinished_on(db, ids)?;
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in rows(db, "SELECT wanted.value, i.position, i.code, i.tool_calls, i.llm_assistant_prose, i.user_input
+        for (id, step) in rows(db, concat!("SELECT wanted.value, i.position, i.code, i.tool_calls, i.llm_assistant_prose, ", crate::messages::step_input!(), " user_input
             FROM json_each(?1) wanted JOIN session_turn_iteration i ON i.session_turn_state_id=(
                 SELECT id FROM session_turn_state WHERE session_turn_soul_id=wanted.value ORDER BY version DESC LIMIT 1
-            ) WHERE i.tool_calls IS NOT NULL OR i.user_input IS NOT NULL OR i.llm_assistant_prose<>''", [requested], |r| {
+            ) WHERE i.tool_calls IS NOT NULL OR i.llm_assistant_prose<>''
+                OR EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=i.id)"), [requested], |r| {
                 let code = blob_text(r, "code")?.unwrap_or_default();
                 Ok((r.get::<_, String>(0)?, ReplayIteration {
                     position: r.get("position")?,
@@ -484,10 +486,10 @@ pub(crate) fn delivered_input_on(
     }
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in rows(db, "SELECT wanted.value, i.position, i.user_input
+        for (id, step) in rows(db, concat!("SELECT wanted.value, i.position, ", crate::messages::step_input!(), " user_input
             FROM json_each(?1) wanted JOIN session_turn_iteration i ON i.session_turn_state_id=(
                 SELECT id FROM session_turn_state WHERE session_turn_soul_id=wanted.value ORDER BY version DESC LIMIT 1
-            ) WHERE i.user_input IS NOT NULL", [requested], |r| {
+            ) WHERE EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=i.id)"), [requested], |r| {
                 Ok((r.get::<_, String>(0)?, ReplayIteration {
                     position: r.get("position")?,
                     user_input: user_input(r)?.unwrap_or_default(),

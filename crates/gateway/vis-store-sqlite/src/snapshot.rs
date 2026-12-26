@@ -181,6 +181,10 @@ impl SqliteStore {
             let mut blobs = BTreeMap::new();
             for id in ids {
                 let mut soul = one_row(db,"SELECT * FROM session_turn_soul WHERE id=?1",&id)?;
+                // The file keeps the text of a turn and of a step in these fields. It names no author.
+                let (request, display) = one(db,"SELECT content,display_content FROM session_message WHERE turn_id=?1 AND position=1",[&id],
+                    |r| Ok((r.get::<_,Option<String>>(0)?, r.get::<_,Option<String>>(1)?)))?.unwrap_or_default();
+                set(&mut soul, &[("user_request", json!(request)), ("display_request", json!(display)), ("council_entry_id", S::Null)]);
                 if text(&soul,"request_kind") == Some("council") {
                     // Keep the messages, not live links into the source Council.
                     let first = crate::turns::read_council(db, &id)?.ok_or(INVALID)?;
@@ -190,8 +194,7 @@ impl SqliteStore {
                     );
                     let request = contents.iter().map(|content| format!("[Council] {content}"))
                         .collect::<Vec<_>>().join("\n\n");
-                    set(&mut soul, &[("request_kind", s("user")), ("user_request", S::String(request)),
-                        ("display_request", S::Null), ("council_entry_id", S::Null)]);
+                    set(&mut soul, &[("request_kind", s("user")), ("user_request", S::String(request))]);
                 }
                 let steps = match latest_turn(db,&id)? {
                     Some(state_id) => crate::steps::state_steps(db,&state_id)?
@@ -202,7 +205,7 @@ impl SqliteStore {
                 };
                 let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
                     let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",state_id.as_str())?;
-                    let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",state_id.as_str())?;
+                    let iterations = row_map(db,concat!("SELECT i.*,",crate::messages::step_input!()," user_input FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position"),state_id.as_str())?;
                     (map(state),iterations.into_iter().map(map).collect())
                 } else { (S::Null, Vec::new()) };
                 // Keep the exported fields stable. Private viewer keys stay on this gateway.

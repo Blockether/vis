@@ -339,42 +339,22 @@ CREATE INDEX idx_session_state_summary
   ON session_state(id, session_soul_id);
 
 -- =============================================================================
--- session_turn_soul — immutable identity of a user request, branch-local.
+-- session_turn_soul — immutable identity of a turn, branch-local. session_message
+-- holds the messages that it received.
 -- =============================================================================
+-- BEGIN TURN SOUL
 CREATE TABLE session_turn_soul (
   id                     TEXT PRIMARY KEY NOT NULL,
   session_state_id       TEXT NOT NULL
                          REFERENCES session_state(id) ON DELETE CASCADE,
   position               INTEGER NOT NULL CHECK (position >= 1),
-  user_request           TEXT,
   request_kind           TEXT NOT NULL DEFAULT 'user'
                          CHECK (request_kind IN ('user', 'council')),
-  council_entry_id       INTEGER REFERENCES council_entry(id),
   created_at             INTEGER NOT NULL,
-  -- The request as the person wrote it, with each paste folded. NULL when it is
-  -- the same as user_request. Last, so the upgrade from generation 31 adds it.
-  display_request        TEXT,
 
-  CHECK ((request_kind = 'council' AND council_entry_id IS NOT NULL)
-      OR (request_kind = 'user' AND council_entry_id IS NULL)),
   UNIQUE (session_state_id, position)
 );
-
--- =============================================================================
--- session_turn_council_entry — the later Council entries of one Council turn.
--- Entries that come together start one turn. session_turn_soul.council_entry_id
--- is the first entry; these rows are the others, in arrival order. The rows are
--- written before their turn in the same transaction, so the request index of the
--- turn sees all of them: the foreign key to the turn is deferred.
--- =============================================================================
-CREATE TABLE session_turn_council_entry (
-  session_turn_soul_id   TEXT NOT NULL
-                         REFERENCES session_turn_soul(id) ON DELETE CASCADE
-                         DEFERRABLE INITIALLY DEFERRED,
-  position               INTEGER NOT NULL CHECK (position >= 2),
-  council_entry_id       INTEGER NOT NULL REFERENCES council_entry(id),
-  PRIMARY KEY (session_turn_soul_id, position)
-);
+-- END TURN SOUL
 
 -- The usage rollup chooses the newest completed model for each session.
 CREATE INDEX idx_session_turn_soul_state_created
@@ -555,9 +535,6 @@ CREATE TABLE session_turn_iteration (
   -- Request-aligned context budget and text estimates; never prompt contents.
   request_health                 TEXT,
   council_publications           TEXT,
-  -- Queued user messages delivered into this iteration (send now); text and
-  -- attachment metadata only, never image bytes.
-  user_input                     TEXT,
   llm_thinking                    TEXT,
   -- Human-readable text for transcript search.
   llm_assistant_prose             TEXT,
@@ -1098,7 +1075,7 @@ CREATE TABLE session_attachment (
   -- The queued message this user image came with, when the human sent that
   -- message into the running turn (`→ Send now`). The row stays on the user rail
   -- of the receiving turn, apart from the turn's own request images, and the
-  -- step's `user_input` names it by id. NULL for every other row.
+  -- message in `session_message` names it by id. NULL for every other row.
   queued_turn_id            TEXT,
 
   position                  INTEGER NOT NULL CHECK (position >= 0),
@@ -1200,58 +1177,84 @@ CREATE TABLE session_attachment_meta (
 -- a query containing punctuation only matches nothing.
 -- =============================================================================
 
--- The request index and its snippets use the text that people see.
+-- BEGIN SESSION MESSAGES
+-- =============================================================================
+-- session_message: one row for each message that a turn received. The rows without
+-- an iteration started the turn; the others came into the running turn.
+-- The gateway sets the author. A client never names it.
+-- =============================================================================
+CREATE TABLE session_message (
+  id                TEXT PRIMARY KEY NOT NULL,
+  turn_id           TEXT NOT NULL REFERENCES session_turn_soul(id) ON DELETE CASCADE,
+  position          INTEGER NOT NULL CHECK (position >= 1),
+  iteration_id      TEXT REFERENCES session_turn_iteration(id) ON DELETE CASCADE,
+  author_kind       TEXT NOT NULL
+                    CHECK (author_kind IN ('person', 'agent', 'automation', 'extension', 'unknown')),
+  author_person_id  TEXT,
+  -- No foreign key: the ID stays when that session is deleted.
+  author_session_id TEXT,
+  -- NULL for a Council message: council_entry holds its text.
+  content           TEXT,
+  -- The text with each paste folded, when it differs from content.
+  display_content   TEXT,
+  council_entry_id  INTEGER REFERENCES council_entry(id),
+  -- Names and sizes of the files of a message sent into a running turn.
+  attachments       TEXT,
+  -- The queued message that this row was. NULL for each other row.
+  queued_turn_id    TEXT,
+  -- NULL when the time is not known.
+  created_at        INTEGER,
+  CHECK ((author_kind = 'person') = (author_person_id IS NOT NULL)),
+  CHECK ((author_kind = 'agent') = (author_session_id IS NOT NULL)),
+  CHECK (content IS NULL OR council_entry_id IS NULL),
+  UNIQUE (turn_id, position)
+);
+CREATE INDEX idx_session_message_iteration ON session_message(iteration_id) WHERE iteration_id IS NOT NULL;
+CREATE INDEX idx_session_message_council ON session_message(council_entry_id) WHERE council_entry_id IS NOT NULL;
+-- END SESSION MESSAGES
+
+-- BEGIN REQUEST SEARCH
+-- The request index covers each message, also one sent into a running turn.
 CREATE VIEW transcript_request_text AS
-SELECT ts.rowid AS rowid,
-       CASE ts.request_kind
-         WHEN 'council' THEN
-           ce.content || COALESCE(char(10) || char(10) ||
-             (SELECT group_concat(content, char(10) || char(10))
-              FROM (SELECT later.content AS content
-                    FROM session_turn_council_entry tce
-                    JOIN council_entry later ON later.id = tce.council_entry_id
-                    WHERE tce.session_turn_soul_id = ts.id
-                    ORDER BY tce.position)), '')
-         ELSE ts.user_request
-       END AS user_request
-FROM session_turn_soul ts
-LEFT JOIN council_entry ce ON ce.id = ts.council_entry_id;
+SELECT m.rowid AS rowid, coalesce(e.content, m.content) AS content
+FROM session_message m LEFT JOIN council_entry e ON e.id = m.council_entry_id;
 
 CREATE VIRTUAL TABLE transcript_request_fts USING fts5(
-  user_request,
+  content,
   content='transcript_request_text',
   content_rowid='rowid',
   tokenize='unicode61'
 );
 
 CREATE TRIGGER trg_transcript_request_fts_ai
-AFTER INSERT ON session_turn_soul
+AFTER INSERT ON session_message
 BEGIN
-  INSERT INTO transcript_request_fts(rowid, user_request)
-  SELECT rowid, user_request FROM transcript_request_text WHERE rowid = new.rowid;
+  INSERT INTO transcript_request_fts(rowid, content)
+  SELECT rowid, content FROM transcript_request_text WHERE rowid = new.rowid;
 END;
 
--- The old text is read before the row goes, while its Council entry rows exist.
 CREATE TRIGGER trg_transcript_request_fts_bd
-BEFORE DELETE ON session_turn_soul
+BEFORE DELETE ON session_message
 BEGIN
-  INSERT INTO transcript_request_fts(transcript_request_fts, rowid, user_request)
-  SELECT 'delete', rowid, user_request FROM transcript_request_text WHERE rowid = old.rowid;
+  INSERT INTO transcript_request_fts(transcript_request_fts, rowid, content)
+  SELECT 'delete', rowid, content FROM transcript_request_text WHERE rowid = old.rowid;
 END;
 
 CREATE TRIGGER trg_transcript_request_fts_bu
-BEFORE UPDATE ON session_turn_soul
+BEFORE UPDATE ON session_message
 BEGIN
-  INSERT INTO transcript_request_fts(transcript_request_fts, rowid, user_request)
-  SELECT 'delete', rowid, user_request FROM transcript_request_text WHERE rowid = old.rowid;
+  INSERT INTO transcript_request_fts(transcript_request_fts, rowid, content)
+  SELECT 'delete', rowid, content FROM transcript_request_text WHERE rowid = old.rowid;
 END;
 
 CREATE TRIGGER trg_transcript_request_fts_au
-AFTER UPDATE ON session_turn_soul
+AFTER UPDATE ON session_message
 BEGIN
-  INSERT INTO transcript_request_fts(rowid, user_request)
-  SELECT rowid, user_request FROM transcript_request_text WHERE rowid = new.rowid;
+  INSERT INTO transcript_request_fts(rowid, content)
+  SELECT rowid, content FROM transcript_request_text WHERE rowid = new.rowid;
 END;
+
+-- END REQUEST SEARCH
 
 -- Assistant iterations. Only HUMAN-READABLE reply text is indexed:
 -- `llm_assistant_prose` and `llm_thinking`.

@@ -20,7 +20,8 @@ fn private_pages_do_not_change_when_another_owner_writes() {
                 db.execute("INSERT INTO session_soul(id,owner_id,project_id,created_at,claimed_at,project_position) VALUES(?1,?2,?3,?4,?4,?5)",params![id,owner.row,key,at,i])?;
                 db.execute("INSERT INTO space_member(space_id,session_id,added_at) VALUES(?1,?2,?3)",params![key,id,at])?;
                 db.execute("INSERT INTO session_state(id,session_soul_id,root_id,title,version,created_at) VALUES(?1,?1,?1,?1,0,?2)",params![id,at])?;
-                db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,created_at) VALUES(?1,?1,1,'question '||?1,?2)",params![id,at])?;
+                db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,created_at) VALUES(?1,?1,1,?2)",params![id,at])?;
+                db.execute("INSERT INTO session_message(id,turn_id,position,author_kind,content,created_at) VALUES(?1,?1,1,'unknown','question '||?1,?2)",params![id,at])?;
                 db.execute("INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES(?1,?1,0,'done',?2)",params![id,at])?;
                 db.execute("INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,llm_assistant_prose) VALUES(?1,?1,1,'done','',?2,'answer '||?1)",params![id,at])?;
             }
@@ -117,8 +118,10 @@ fn private_pages_do_not_change_when_another_owner_writes() {
             VALUES('retry',?1,1,'done','',3,'replacement','reasoning')",[retry.as_str()])?;
         db.execute_batch("INSERT INTO council_entry(id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
             VALUES(1,'bob-1','active','test','council',3,'key','pin');
-            INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,council_entry_id,created_at)
-            VALUES('council','alice-1',2,'council',1,3);")?;
+            INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_at)
+            VALUES('council','alice-1',2,'council',3);
+            INSERT INTO session_message(id,turn_id,position,author_kind,author_session_id,council_entry_id,created_at)
+            VALUES('council','council',1,'agent','bob-1',1,3);")?;
         Ok(())
     }).unwrap();
     for (text, expected) in [

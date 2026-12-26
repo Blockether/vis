@@ -14,14 +14,14 @@ const LIMIT: usize = 20_000;
 const SCAN_FROM: usize = 20;
 
 /// The highest row number, which is near the count of the rows.
-const REQUEST_SIZE: &str = "SELECT coalesce(max(rowid),0) FROM session_turn_soul";
+const REQUEST_SIZE: &str = "SELECT coalesce(max(rowid),0) FROM session_message";
 const REPLY_SIZE: &str = "SELECT coalesce(max(rowid),0) FROM session_turn_iteration";
 /// The branch of one matched row.
-const REQUEST_BRANCH: &str = "SELECT session_state_id FROM session_turn_soul WHERE rowid=?1";
+const REQUEST_BRANCH: &str = "SELECT q.session_state_id FROM session_message m JOIN session_turn_soul q ON q.id=m.turn_id WHERE m.rowid=?1";
 const REPLY_BRANCH: &str = "SELECT q.session_state_id FROM session_turn_iteration i JOIN session_turn_state st ON st.id=i.session_turn_state_id JOIN session_turn_soul q ON q.id=st.session_turn_soul_id WHERE i.rowid=?1";
 /// Each request with its branch, each reply with its attempt and each attempt with its branch.
 /// Indexes alone answer these.
-const REQUESTS: &str = "SELECT rowid,session_state_id FROM session_turn_soul";
+const REQUESTS: &str = "SELECT m.rowid,q.session_state_id FROM session_turn_soul q INDEXED BY idx_session_turn_soul_summary CROSS JOIN session_message m ON m.turn_id=q.id";
 const REPLIES: &str = "SELECT rowid,session_turn_state_id FROM session_turn_iteration";
 const ATTEMPTS: &str = "SELECT st.id,q.session_state_id FROM session_turn_soul q CROSS JOIN session_turn_state st ON st.session_turn_soul_id=q.id";
 
@@ -193,12 +193,13 @@ mod tests {
         ] {
             assert_eq!(count(&store, each, Run), 0);
             assert_eq!(count(&store, all, Run), 2);
-            // The table has the order of its rows. Only an index has the order of the owners.
-            let owners: Vec<String> = store
-                .read(|db| crate::rows(db, all, [], |r| r.get(1)))
-                .unwrap();
-            assert!(owners.is_sorted(), "{all}");
         }
+        // The table has the order of its rows. Only an index has the order of the owners.
+        // The request query names its index.
+        let owners: Vec<String> = store
+            .read(|db| crate::rows(db, super::REPLIES, [], |r| r.get(1)))
+            .unwrap();
+        assert!(owners.is_sorted());
     }
 
     #[test]

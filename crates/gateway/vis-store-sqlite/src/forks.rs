@@ -165,10 +165,8 @@ fn copy_turn(
     let id = new_id(db)?;
     let state = TurnStateId::new(new_id(db)?);
     let old_state = latest_turn(db, old)?.ok_or(Error::Invalid("Missing source turn"))?;
-    db.execute("INSERT INTO session_turn_council_entry(session_turn_soul_id,position,council_entry_id)
-        SELECT ?2,position,council_entry_id FROM session_turn_council_entry WHERE session_turn_soul_id=?1",params![old,id])?;
-    db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request,checkpoint_pruned)
-        SELECT ?2,?3,?4,user_request,request_kind,council_entry_id,min(created_at,?5-1),display_request,checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state.as_str(),position,now])?;
+    db.execute("INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_at,checkpoint_pruned)
+        SELECT ?2,?3,?4,request_kind,min(created_at,?5-1),checkpoint_pruned FROM session_turn_soul WHERE id=?1",params![old,id,new_state.as_str(),position,now])?;
     let source = rows(
         db,
         "SELECT id FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY id",
@@ -270,27 +268,15 @@ fn copy_turn(
         let Some(to) = iterations.get(&from) else {
             continue;
         };
-        let mut changes = vec![
+        let changes = [
             ("id", to.clone().into()),
             ("session_turn_state_id", state.as_str().to_owned().into()),
         ];
-        if let Some(bytes) = one(
-            db,
-            "SELECT user_input FROM session_turn_iteration WHERE id=?1",
-            [&from],
-            |r| r.get::<_, Option<String>>(0),
-        )?
-        .flatten()
-        {
-            let mut input = payload::json(&bytes)?;
-            if remap_attachment_ids(&mut input, |id| {
-                attachments.get(id).map(|(new, _)| new.as_str())
-            }) {
-                changes.push(("user_input", payload::pack(&input)?.into()));
-            }
-        }
         copy(db, "session_turn_iteration", &fields, &from, &changes)?;
     }
+    crate::messages::copy(db, old, &id, |from| {
+        iterations.get(from).map(String::as_str)
+    })?;
     for (call, record) in crate::steps::state_steps(db, &old_state)? {
         let call = call.and_then(|from| iterations.get(&from));
         crate::steps::put_copy(db, &state, &id, record, call.map(String::as_str))?;
@@ -367,23 +353,6 @@ impl SqliteStore {
             Ok(Some(id))
         })
     }
-}
-
-/// Replace attachment IDs in the saved user input of a copied turn.
-fn remap_attachment_ids<'a>(input: &mut Value, id_for: impl Fn(&str) -> Option<&'a str>) -> bool {
-    let mut changed = false;
-    for message in input.as_array_mut().into_iter().flatten() {
-        let files = message.get_mut("attachments").and_then(Value::as_array_mut);
-        for file in files.into_iter().flatten() {
-            if let Some(id) = file.get_mut("id")
-                && let Some(new) = id.as_str().and_then(&id_for)
-            {
-                *id = Value::String(new.to_owned());
-                changed = true;
-            }
-        }
-    }
-    changed
 }
 
 #[cfg(test)]

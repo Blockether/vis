@@ -31,6 +31,7 @@ mod fts_rebuild;
 mod history;
 mod iterations;
 mod maintenance;
+mod messages;
 mod navigation;
 #[cfg(feature = "authority")]
 pub mod ownership;

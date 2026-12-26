@@ -83,7 +83,8 @@ impl Binding {
                 "SELECT v.id AS session,q.id,q.created_at FROM visible v
                  JOIN session_turn_soul q ON q.session_state_id=v.state
                  WHERE q.request_kind='user' AND (?5=''
-                    OR instr(lower(coalesce(q.display_request,q.user_request)),lower(?5))>0
+                    OR EXISTS (SELECT 1 FROM session_message m WHERE m.turn_id=q.id AND m.position=1
+                        AND instr(lower(coalesce(m.display_content,m.content)),lower(?5))>0)
                     OR EXISTS (SELECT 1 FROM session_turn_state ts
                         JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
                         WHERE ts.id=(SELECT id FROM session_turn_state

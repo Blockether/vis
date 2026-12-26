@@ -216,7 +216,7 @@ impl Binding {
             )?;
             let mut messages = crate::rows(
                 db,
-                "SELECT q.id, substr(coalesce(q.display_request,q.user_request),1,4096),
+                "SELECT q.id, substr(coalesce(m.display_content,m.content),1,4096),
                         CASE WHEN ts.status='done' AND length(cast(ts.content_json AS blob))<=262144
                              -- A last step without a model is a host command, not an answer.
                              AND (SELECT i.llm_actual_provider FROM session_turn_iteration i
@@ -224,12 +224,13 @@ impl Binding {
                                   ORDER BY i.position DESC LIMIT 1) IS NOT NULL
                              THEN ts.content_json END
                  FROM session_turn_soul q
+                 JOIN session_message m ON m.turn_id=q.id AND m.position=1
                  LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state
                     WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
                  WHERE q.session_state_id=(SELECT id FROM session_state
                     WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
-                   AND q.request_kind='user' AND q.council_entry_id IS NULL
-                   AND coalesce(q.display_request,q.user_request) IS NOT NULL
+                   AND q.request_kind='user' AND m.council_entry_id IS NULL
+                   AND m.content IS NOT NULL
                  ORDER BY q.position DESC LIMIT 20",
                 [id],
                 |row| {

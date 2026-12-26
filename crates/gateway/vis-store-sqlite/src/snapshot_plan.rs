@@ -65,16 +65,44 @@ fn restore_turn<E: From<Invalid>>(
         return Err(Invalid("Council history is not supported in snapshot import.").into());
     }
     let turn_id = id()?;
+    let mut messages = 0;
     set(
         &mut soul,
         &[
             ("id", s(&turn_id)),
             ("session_state_id", s(session_state)),
             ("position", json!(position)),
-            ("council_entry_id", S::Null),
         ],
     );
+    let mut message = |emit: &mut Emit<'_, E>, id: String, iteration: S, fields: [S; 4], at: S| {
+        messages += 1;
+        let [content, display, attachments, queued] = fields;
+        // The file names no author that this gateway can check.
+        let row = Fields::from([
+            ("id".to_owned(), s(&id)),
+            ("turn_id".to_owned(), s(&turn_id)),
+            ("position".to_owned(), json!(messages)),
+            ("iteration_id".to_owned(), iteration),
+            ("author_kind".to_owned(), s("unknown")),
+            ("content".to_owned(), content),
+            ("display_content".to_owned(), display),
+            ("attachments".to_owned(), attachments),
+            ("queued_turn_id".to_owned(), queued),
+            ("created_at".to_owned(), at),
+        ]);
+        emit("session_message", row, None)
+    };
+    let [request, display] =
+        ["user_request", "display_request"].map(|key| soul.remove(key).unwrap_or(S::Null));
+    let created_at = value(&soul, "created_at").clone();
     emit("session_turn_soul", soul, None)?;
+    message(
+        emit,
+        id()?,
+        S::Null,
+        [request, display, S::Null, S::Null],
+        created_at,
+    )?;
     let mut iteration_ids = BTreeMap::new();
     if !value(&turn, "state").is_null() {
         let mut state = fields(value(&turn, "state"))?;
@@ -106,7 +134,25 @@ fn restore_turn<E: From<Invalid>>(
                     ("position", json!(index + 1)),
                 ],
             );
+            let input = match row.remove("user_input") {
+                Some(S::String(text)) => serde_json::from_str(&text).map_err(|_| INVALID)?,
+                _ => S::Null,
+            };
             emit("session_turn_iteration", row, None)?;
+            for sent in input.as_array().into_iter().flatten() {
+                let part = |key: &str| sent.get(key).cloned().unwrap_or(S::Null);
+                let files = match part("attachment_previews") {
+                    S::Null => S::Null,
+                    files => S::String(files.to_string()),
+                };
+                let fields = [
+                    part("request"),
+                    part("display_request"),
+                    files,
+                    part("queued_turn_id"),
+                ];
+                message(emit, id()?, s(&new), fields, S::Null)?;
+            }
         }
         let steps = value(&turn, "steps");
         for source in if steps.is_null() { &[] } else { vector(steps)? } {

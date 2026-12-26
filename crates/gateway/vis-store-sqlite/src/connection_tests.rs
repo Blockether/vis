@@ -738,12 +738,159 @@ fn upgrades_that_only_change_columns() {
     }
 }
 
+/// The homes of the messages in generation 56. The upgrade builds the turn table again, so
+/// its old CHECK is not here.
+const MESSAGES_56: &str = r#"
+ALTER TABLE session_turn_soul ADD COLUMN user_request TEXT;
+ALTER TABLE session_turn_soul ADD COLUMN display_request TEXT;
+ALTER TABLE session_turn_soul ADD COLUMN council_entry_id INTEGER REFERENCES council_entry(id);
+ALTER TABLE session_turn_iteration ADD COLUMN user_input TEXT;
+DROP TRIGGER trg_transcript_request_fts_ai;
+DROP TRIGGER trg_transcript_request_fts_bd;
+DROP TRIGGER trg_transcript_request_fts_bu;
+DROP TRIGGER trg_transcript_request_fts_au;
+DROP TABLE transcript_request_fts;
+DROP VIEW transcript_request_text;
+DROP TABLE session_message;
+CREATE TABLE session_turn_council_entry (
+  session_turn_soul_id   TEXT NOT NULL
+                         REFERENCES session_turn_soul(id) ON DELETE CASCADE
+                         DEFERRABLE INITIALLY DEFERRED,
+  position               INTEGER NOT NULL CHECK (position >= 2),
+  council_entry_id       INTEGER NOT NULL REFERENCES council_entry(id),
+  PRIMARY KEY (session_turn_soul_id, position)
+);
+CREATE VIEW transcript_request_text AS
+SELECT ts.rowid AS rowid,
+       CASE ts.request_kind
+         WHEN 'council' THEN
+           ce.content || COALESCE(char(10) || char(10) ||
+             (SELECT group_concat(content, char(10) || char(10))
+              FROM (SELECT later.content AS content
+                    FROM session_turn_council_entry tce
+                    JOIN council_entry later ON later.id = tce.council_entry_id
+                    WHERE tce.session_turn_soul_id = ts.id
+                    ORDER BY tce.position)), '')
+         ELSE ts.user_request
+       END AS user_request
+FROM session_turn_soul ts
+LEFT JOIN council_entry ce ON ce.id = ts.council_entry_id;
+
+CREATE VIRTUAL TABLE transcript_request_fts USING fts5(
+  user_request,
+  content='transcript_request_text',
+  content_rowid='rowid',
+  tokenize='unicode61'
+);
+
+CREATE TRIGGER trg_transcript_request_fts_ai
+AFTER INSERT ON session_turn_soul
+BEGIN
+  INSERT INTO transcript_request_fts(rowid, user_request)
+  SELECT rowid, user_request FROM transcript_request_text WHERE rowid = new.rowid;
+END;
+
+-- The old text is read before the row goes, while its Council entry rows exist.
+CREATE TRIGGER trg_transcript_request_fts_bd
+BEFORE DELETE ON session_turn_soul
+BEGIN
+  INSERT INTO transcript_request_fts(transcript_request_fts, rowid, user_request)
+  SELECT 'delete', rowid, user_request FROM transcript_request_text WHERE rowid = old.rowid;
+END;
+
+CREATE TRIGGER trg_transcript_request_fts_bu
+BEFORE UPDATE ON session_turn_soul
+BEGIN
+  INSERT INTO transcript_request_fts(transcript_request_fts, rowid, user_request)
+  SELECT 'delete', rowid, user_request FROM transcript_request_text WHERE rowid = old.rowid;
+END;
+
+CREATE TRIGGER trg_transcript_request_fts_au
+AFTER UPDATE ON session_turn_soul
+BEGIN
+  INSERT INTO transcript_request_fts(rowid, user_request)
+  SELECT rowid, user_request FROM transcript_request_text WHERE rowid = new.rowid;
+END;
+INSERT INTO transcript_request_fts(transcript_request_fts) VALUES('rebuild');
+UPDATE vis_schema SET generation=56 WHERE id=1;
+"#;
+
+#[test]
+fn upgrades_generation_56_messages_to_rows_with_authors() {
+    let temp = Temp::new();
+    drop(SqliteStore::open(&temp.0).unwrap());
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(MESSAGES_56).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO session_soul(id,created_at) VALUES('s',0);
+        INSERT INTO session_root(id,root,created_at) VALUES('r','/',0);
+        INSERT INTO session_state(id,session_soul_id,root_id,version,created_at) VALUES('b','s','r',0,0);
+        INSERT INTO council_entry(id,space_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+          VALUES(7,'space','peer','run','Ask','askpeach',5,'k7','f'),(8,'space','gone','run','More','morefig',6,'k8','f');
+        INSERT INTO session_turn_soul(id,session_state_id,position,user_request,display_request,created_at)
+          VALUES('t1','b',1,'fullapple text','[paste]',3);
+        BEGIN;
+        INSERT INTO session_turn_council_entry(session_turn_soul_id,position,council_entry_id) VALUES('t2',2,8);
+        INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at)
+          VALUES('t2','b',2,'askpeach','council',7,9);
+        COMMIT;
+        INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES('a1','t1',0,'done',3);
+        INSERT INTO session_turn_iteration(id,session_turn_state_id,position,status,code,created_at,user_input)
+          VALUES('i1','a1',1,'done','',4,'[{"queued_turn_id":"q1","request":"sentplum"},
+            {"queued_turn_id":"q2","request":"b","display_request":"B","attachment_previews":[{"filename":"f"}]}]');"#,
+    )
+    .unwrap();
+    drop(db);
+    let mut saved = Vec::new();
+    // The second open changes nothing.
+    for _ in 0..2 {
+        let mut store = SqliteStore::open(&temp.0).unwrap();
+        for word in ["fullapple", "askpeach", "morefig", "sentplum"] {
+            assert!(
+                matches_fts(&store, "transcript_request_fts", word),
+                "{word}"
+            );
+        }
+        store
+            .read(|db| {
+                assert_eq!(generation(db), GENERATION);
+                assert!(!db.column_exists(None, "session_turn_soul", "user_request")?);
+                assert!(!db.table_exists(None, "session_turn_council_entry")?);
+                assert!(db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0))?);
+                saved.push(crate::rows(
+                    db,
+                    "SELECT json_array(turn_id,position,iteration_id,author_kind,author_session_id,content,
+                       display_content,council_entry_id,json(attachments),queued_turn_id,created_at)
+                     FROM session_message ORDER BY turn_id,position",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )?);
+                Ok(())
+            })
+            .unwrap();
+        store.close();
+    }
+    assert_eq!(
+        saved[0],
+        [
+            r#"["t1",1,null,"unknown",null,"fullapple text","[paste]",null,null,null,3]"#,
+            r#"["t1",2,"i1","unknown",null,"sentplum",null,null,null,"q1",null]"#,
+            r#"["t1",3,"i1","unknown",null,"b","B",null,[{"filename":"f"}],"q2",null]"#,
+            r#"["t2",1,null,"agent","peer",null,null,7,null,null,5]"#,
+            r#"["t2",2,null,"agent","gone",null,null,8,null,null,6]"#,
+        ]
+    );
+    assert_eq!(saved[0], saved[1]);
+}
+
 #[test]
 fn upgrades_generation_31_with_display_request() {
     let temp = Temp::new();
     let conn = legacy_turn_store(&temp);
+    conn.execute_batch(MESSAGES_56).unwrap();
     conn.execute_batch(
-        "DROP TABLE secret; -- the table of generation 38
+        "UPDATE session_turn_soul SET user_request='Old question' WHERE id='a';
+         DROP TABLE secret; -- the table of generation 38
          DROP TABLE runtime_checkpoint;
          DROP TABLE runtime_checkpoint_writer;
          DROP TRIGGER trg_checkpoint_pruned_insert;
@@ -766,7 +913,12 @@ fn upgrades_generation_31_with_display_request() {
                     .get::<_, i64>(0))?,
                 GENERATION
             );
-            db.prepare("SELECT display_request FROM session_turn_soul")?;
+            let request = db.query_row(
+                "SELECT content FROM session_message WHERE turn_id='a'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?;
+            assert_eq!(request, "Old question");
             Ok(())
         })
         .unwrap();
@@ -1359,7 +1511,7 @@ fn a_crash_during_the_agent_upgrade_keeps_the_old_store() {
     db.execute_batch("PRAGMA cache_size=1; BEGIN IMMEDIATE;")
         .unwrap();
     upgrade(&db, 50).unwrap();
-    assert_eq!(generation(&db), GENERATION);
+    assert_eq!(generation(&db), crate::sql::MESSAGES_FROM);
     // These files are what a killed process leaves. The other process makes its own `-shm`.
     let written = fs::copy(temp.0.join("store.db-wal"), copy.0.join("store.db-wal")).unwrap();
     assert!(written > 0);
@@ -2190,7 +2342,7 @@ fn legacy_fts_stays_searchable_during_resumable_backfill() {
     store
         .write(|db| {
             db.execute(
-                "UPDATE session_turn_soul SET user_request='migrationkiwi' WHERE id=?1",
+                "UPDATE session_message SET content='migrationkiwi' WHERE turn_id=?1",
                 [&turn],
             )?;
             Ok(())

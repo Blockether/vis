@@ -172,6 +172,78 @@ fn usage_counts_current_turn_attempts_and_marks_health_stale() {
     );
 }
 
+/// The messages of a turn, as a reader gets them: the request, its folded form and the text of
+/// each message sent into a step.
+fn messages(db: &SqliteStore, sid: &str) -> Vec<(Option<String>, Option<String>, Vec<String>)> {
+    db.session_transcript(sid)
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            let sent = row
+                .iterations
+                .into_iter()
+                .flat_map(|step| step.user_input.unwrap_or_default());
+            (
+                row.turn.user_request,
+                row.turn.display_request,
+                sent.map(|m| m.request).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn messages_survive_a_fork_and_a_snapshot() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db, "source");
+    let old = db
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            user_request: Some("firstplum pasted text".into()),
+            display_request: Some("firstplum [Pasted #1]".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let sent = ["sentpear", "sentfig"]
+        .map(|text| vis_contract::gateway::StepUserInput::new(text.to_owned().into(), text.into()));
+    db.iteration_append(&NewIteration {
+        turn_id: old.clone(),
+        user_input: Some(sent.into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let source = messages(&db, &sid);
+    assert_eq!(source[0].0.as_deref(), Some("firstplum pasted text"));
+    assert_eq!(source[0].1.as_deref(), Some("firstplum [Pasted #1]"));
+    assert_eq!(source[0].2, ["sentpear", "sentfig"]);
+
+    let fork = db
+        .session_fork_with_state(&sid, &old, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(messages(&db, &fork), source);
+    let tree = db.snapshot_tree(&sid, 1024).unwrap().unwrap();
+    let (restored, _) = db
+        .restore_snapshot(
+            &tree,
+            &RestoreSnapshot {
+                root: "/restored".into(),
+                space_id: None,
+                key: None,
+                sha256: "test".into(),
+                is_atif: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(messages(&db, &restored), source);
+    // Search finds a message that came into a running turn, in each copy.
+    let mut found = db.session_search_ids(None, "sentpear").unwrap();
+    found.sort();
+    let mut all = [sid, fork, restored];
+    all.sort();
+    assert_eq!(found, all);
+}
+
 #[test]
 fn fork_at_turn_copies_a_prefix_with_fresh_ids_and_settings() {
     let db = SqliteStore::memory().unwrap();

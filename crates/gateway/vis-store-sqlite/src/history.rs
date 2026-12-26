@@ -74,7 +74,11 @@ fn install_guards(db: &Connection) -> Result<()> {
     for (table, columns) in [
         (
             "session_turn_soul",
-            "id,session_state_id,position,created_at,user_request",
+            "id,session_state_id,position,created_at",
+        ),
+        (
+            "session_message",
+            "turn_id,position,iteration_id,content,council_entry_id",
         ),
         (
             "session_turn_state",
@@ -82,7 +86,7 @@ fn install_guards(db: &Connection) -> Result<()> {
         ),
         (
             "session_turn_iteration",
-            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose,user_input",
+            "id,session_turn_state_id,position,code,tool_calls,llm_assistant_prose",
         ),
         (
             "session_turn_step",
@@ -101,6 +105,8 @@ fn install_guards(db: &Connection) -> Result<()> {
             for row in changed {
                 let predicate = match table {
                     "session_turn_soul" => format!("state={row}.session_state_id AND before>{row}.position"),
+                    "session_message" => format!("EXISTS(SELECT 1 FROM session_turn_soul q
+                        WHERE q.id={row}.turn_id AND state=q.session_state_id AND before>q.position)"),
                     "session_turn_state" => format!("EXISTS(SELECT 1 FROM session_turn_soul q
                         WHERE q.id={row}.session_turn_soul_id AND state=q.session_state_id AND before>q.position)"),
                     _ => format!("EXISTS(SELECT 1 FROM session_turn_state s
@@ -214,7 +220,7 @@ mod tests {
             .write(|db| {
                 for (at, request) in requests.iter().enumerate() {
                     db.execute(
-                        "UPDATE session_turn_soul SET user_request=?2 WHERE id=?1",
+                        "UPDATE session_message SET content=?2 WHERE turn_id=?1 AND position=1",
                         params![format!("turn-{}", at + 1), request],
                     )?;
                 }

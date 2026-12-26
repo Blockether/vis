@@ -6,9 +6,9 @@ use rusqlite::Connection;
 pub(crate) const TABLES: [Transcript; 2] = [
     Transcript {
         fts: "transcript_request_fts",
-        source: "session_turn_soul",
+        source: "session_message",
         view: "transcript_request_text",
-        columns: "user_request",
+        columns: "content",
         update: "UPDATE",
     },
     Transcript {

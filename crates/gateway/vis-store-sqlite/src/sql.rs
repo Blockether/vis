@@ -1,7 +1,43 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 56;
+pub(crate) const GENERATION: i64 = 57;
+/// The generation before `session_message`.
+pub(crate) const MESSAGES_FROM: i64 = 56;
+/// Remove the request index, which reads the old columns, and a rebuild of it in progress.
+pub(crate) const MESSAGES_OPEN: &str = "DROP TRIGGER trg_transcript_request_fts_ai;
+DROP TRIGGER trg_transcript_request_fts_bd;
+DROP TRIGGER trg_transcript_request_fts_bu;
+DROP TRIGGER trg_transcript_request_fts_au;
+DROP TABLE transcript_request_fts;
+DROP VIEW transcript_request_text;
+DROP TRIGGER IF EXISTS transcript_request_fts_rebuild_bd;
+DROP TRIGGER IF EXISTS transcript_request_fts_rebuild_bu;
+DROP TRIGGER IF EXISTS transcript_request_fts_rebuild_ai;
+DROP TRIGGER IF EXISTS transcript_request_fts_rebuild_au;
+DROP TABLE IF EXISTS transcript_request_fts_rebuild;";
+/// Give each saved message its row. Only a Council message has a known author.
+pub(crate) const MESSAGES_MOVE: &str = r#"INSERT INTO session_message(id,turn_id,position,author_kind,author_session_id,content,display_content,council_entry_id,created_at)
+SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-a'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),q.id,1,CASE WHEN e.id IS NULL THEN 'unknown' ELSE 'agent' END,e.author_sid,
+  CASE WHEN e.id IS NULL THEN q.user_request END,CASE WHEN e.id IS NULL THEN q.display_request END,e.id,coalesce(e.created_at,q.created_at)
+FROM session_turn_soul q LEFT JOIN council_entry e ON e.id=q.council_entry_id;
+INSERT INTO session_message(id,turn_id,position,author_kind,author_session_id,council_entry_id,created_at)
+SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-a'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),c.session_turn_soul_id,c.position,'agent',e.author_sid,e.id,e.created_at
+FROM session_turn_council_entry c JOIN council_entry e ON e.id=c.council_entry_id;
+INSERT INTO session_message(id,turn_id,position,iteration_id,author_kind,content,display_content,attachments,queued_turn_id)
+SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-a'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),turn_id,base+row_number() OVER (PARTITION BY turn_id ORDER BY version,step,n),iteration_id,'unknown',
+  json_extract(m,'$.request'),json_extract(m,'$.display_request'),json_extract(m,'$.attachment_previews'),json_extract(m,'$.queued_turn_id')
+FROM (SELECT s.session_turn_soul_id turn_id,s.version,i.position step,j.key n,i.id iteration_id,j.value m,
+  (SELECT max(position) FROM session_message x WHERE x.turn_id=s.session_turn_soul_id) base
+  FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id, json_each(CASE WHEN json_valid(i.user_input) THEN i.user_input ELSE '[]' END) j
+  WHERE i.user_input IS NOT NULL);"#;
+/// Fill the new turn table and drop the old homes of the messages.
+pub(crate) const MESSAGES_CLOSE: &str = "ALTER TABLE session_turn_soul ADD COLUMN checkpoint_pruned INTEGER NOT NULL DEFAULT 0;
+INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_at,checkpoint_pruned)
+SELECT id,session_state_id,position,request_kind,created_at,checkpoint_pruned FROM old_turn_soul ORDER BY rowid;
+DROP TABLE session_turn_council_entry;
+DROP TABLE old_turn_soul;
+ALTER TABLE session_turn_iteration DROP COLUMN user_input;";
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[

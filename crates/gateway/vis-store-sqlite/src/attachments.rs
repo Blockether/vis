@@ -573,8 +573,12 @@ const NUMBERED: &str = "numbered AS (
     FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id)";
 const THROUGH_CURRENT: &str = "JOIN chain c ON c.id=q.session_state_id
     JOIN session_turn_soul cur ON cur.id=?2 JOIN chain head ON head.id=cur.session_state_id";
-const ELIGIBLE: &str = "(c.depth>head.depth OR (c.depth=head.depth AND q.position<=cur.position))
-    AND (q.id=?2 OR ts.status!='running') AND coalesce(substr(q.user_request,1,1),'')!='/'";
+const ELIGIBLE: &str = concat!(
+    "(c.depth>head.depth OR (c.depth=head.depth AND q.position<=cur.position))
+    AND (q.id=?2 OR ts.status!='running') AND coalesce(substr(",
+    crate::messages::request!(),
+    ",1,1),'')!='/'"
+);
 
 const SESSION_ATTACHMENT: &str = "SELECT a.id FROM session_attachment a
     JOIN session_turn_soul q ON q.id=a.session_turn_soul_id

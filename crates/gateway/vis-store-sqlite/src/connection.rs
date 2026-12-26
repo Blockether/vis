@@ -31,7 +31,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 56;
+pub const GENERATION: i64 = 57;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -654,12 +654,97 @@ fn install(conn: &mut Connection) -> Result<()> {
         };
         upgrade(tx, stored)?;
         crate::request_data::install(tx)
-    })
+    })?;
+    migrate_messages(conn)
+}
+
+/// Generation 57: each message of a turn is a row with its author. The turn table is built
+/// again, because its CHECK names a removed column. SQLite changes these two settings only
+/// outside a transaction, so this step has its own. A stop before it leaves generation 56.
+fn migrate_messages(conn: &mut Connection) -> Result<()> {
+    if !conn.column_exists(None, "session_turn_soul", "user_request")? {
+        // The messages have their rows: only the number can be old.
+        return conn
+            .execute(
+                "UPDATE vis_schema SET generation=?1 WHERE id=1 AND generation=?2",
+                (GENERATION, crate::sql::MESSAGES_FROM),
+            )
+            .map(|_| ())
+            .map_err(Error::from);
+    }
+    conn.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
+    let moved = transaction(conn, move_messages);
+    conn.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
+    moved
+}
+
+fn move_messages(db: &Connection) -> Result<()> {
+    let schema = schema()?;
+    let section = |name: &str| {
+        schema
+            .split_once(&format!("-- BEGIN {name}"))
+            .and_then(|(_, tail)| tail.split_once(&format!("-- END {name}")))
+            .map(|(ddl, _)| ddl)
+            .ok_or(Error::Invalid("Missing session message schema."))
+    };
+    db.execute_batch(crate::sql::MESSAGES_OPEN)?;
+    if db.table_exists(None, "transcript_fts_rebuild_progress")? {
+        db.execute(
+            "DELETE FROM transcript_fts_rebuild_progress WHERE name='transcript_request_fts'",
+            [],
+        )?;
+    }
+    let kept = rows(
+        db,
+        "SELECT type,name,sql FROM sqlite_schema
+         WHERE tbl_name='session_turn_soul' AND type IN ('index','trigger') AND sql IS NOT NULL",
+        [],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        },
+    )?;
+    db.execute_batch(section("SESSION MESSAGES")?)?;
+    db.execute_batch(crate::sql::MESSAGES_MOVE)?;
+    for (kind, name, _) in &kept {
+        db.execute_batch(&format!("DROP {kind} \"{name}\""))?;
+    }
+    db.execute_batch("ALTER TABLE session_turn_soul RENAME TO old_turn_soul")?;
+    db.execute_batch(section("TURN SOUL")?)?;
+    db.execute_batch(crate::sql::MESSAGES_CLOSE)?;
+    for (_, _, ddl) in &kept {
+        db.execute_batch(ddl)?;
+    }
+    db.execute_batch(section("REQUEST SEARCH")?)?;
+    db.execute_batch(
+        "INSERT INTO transcript_request_fts(transcript_request_fts) VALUES('rebuild')",
+    )?;
+    let is_broken: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check
+         WHERE parent='session_turn_soul' OR \"table\"='session_message')",
+        [],
+        |r| r.get(0),
+    )?;
+    if is_broken {
+        return Err(Error::Invalid("A message lost its turn in the upgrade."));
+    }
+    set_generation(db, GENERATION)
+}
+
+fn set_generation(db: &Connection, generation: i64) -> Result<()> {
+    db.execute(
+        "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
+        (generation, now_ms()),
+    )?;
+    Ok(())
 }
 
 fn upgrade(db: &Connection, stored: i64) -> Result<()> {
     match stored {
-        GENERATION => return Ok(()),
+        GENERATION | crate::sql::MESSAGES_FROM => return Ok(()),
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
@@ -691,11 +776,8 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
     clear_cancelled_goals(db)?;
     rebuild_agents(db)?;
     migrate_spaces(db)?;
-    db.execute(
-        "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
-        (GENERATION, now_ms()),
-    )?;
-    Ok(())
+    // `migrate_messages` makes the last step.
+    set_generation(db, crate::sql::MESSAGES_FROM)
 }
 
 /// Add an empty table only. Older turns keep their rows: a read makes their steps

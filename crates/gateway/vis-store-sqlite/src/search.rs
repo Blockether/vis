@@ -100,9 +100,9 @@ fn hits(
     } else {
         (
             REQUEST,
-            "CROSS JOIN session_turn_soul q ON q.rowid=f.value",
-            "q.created_at",
-            "NULL",
+            "CROSS JOIN session_message m ON m.rowid=f.value JOIN session_turn_soul q ON q.id=m.turn_id",
+            "coalesce(m.created_at,q.created_at)",
+            "m.iteration_id",
         )
     };
     // Choose the rows first: snippet() reads and scans the text of a row and cost 95% of a
@@ -250,13 +250,13 @@ impl SqliteStore {
         let limit = options.limit.unwrap_or(50).max(1);
         self.read(|db| {
             let mut result=Vec::new();
-            for (fts,owner,field,column,index) in [
-                (REQUEST,"session_turn_soul","user_request","user_request",0),
-                (REPLY,"session_turn_iteration","answer_text","llm_assistant_prose",0),
-                (REPLY,"session_turn_iteration","thinking_text","llm_thinking",1),
+            for (fts,owner,source,field,column,index) in [
+                (REQUEST,"session_turn_soul","(SELECT rowid,turn_id id FROM session_message)","user_request","content",0),
+                (REPLY,"session_turn_iteration","session_turn_iteration","answer_text","llm_assistant_prose",0),
+                (REPLY,"session_turn_iteration","session_turn_iteration","thinking_text","llm_thinking",1),
             ] {
                 if options.owner_table.as_deref().is_some_and(|v|v!=owner)||options.field.as_deref().is_some_and(|v|v!=field){continue;}
-                result.extend(rows(db,&format!("SELECT o.id,snippet({fts},{index},'[',']','…',32),bm25({fts}) score FROM {fts} JOIN {owner} o ON o.rowid={fts}.rowid WHERE {fts} MATCH ?1 ORDER BY score LIMIT ?2"),params![format!("{column} : ({query})"),limit],|r|Ok(FieldHit {owner_table:owner.into(),owner_id:r.get(0)?,field:field.into(),snippet:r.get(1)?,rank:r.get(2)?}))?);
+                result.extend(rows(db,&format!("SELECT o.id,snippet({fts},{index},'[',']','…',32),bm25({fts}) score FROM {fts} JOIN {source} o ON o.rowid={fts}.rowid WHERE {fts} MATCH ?1 ORDER BY score LIMIT ?2"),params![format!("{column} : ({query})"),limit],|r|Ok(FieldHit {owner_table:owner.into(),owner_id:r.get(0)?,field:field.into(),snippet:r.get(1)?,rank:r.get(2)?}))?);
             }
             result.sort_by(|a,b|a.rank.total_cmp(&b.rank));
             result.truncate(limit as usize);

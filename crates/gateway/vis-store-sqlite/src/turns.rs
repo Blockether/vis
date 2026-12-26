@@ -39,9 +39,10 @@ pub(crate) fn fold_diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<Value>
 pub(crate) const LATEST_TURN: &str =
     "SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1";
 
-const FULL:&str="q.*,ts.status,ts.iteration_count,ts.duration_ms,ts.input_tokens,ts.input_regular_tokens,ts.input_cache_write_tokens,
+const FULL: &str = concat!("q.*,", crate::messages::request!(), " user_request,
+    (SELECT display_content FROM session_message WHERE turn_id=q.id AND position=1) display_request,ts.status,ts.iteration_count,ts.duration_ms,ts.input_tokens,ts.input_regular_tokens,ts.input_cache_write_tokens,
     ts.input_cache_read_tokens,ts.output_tokens,ts.output_reasoning_tokens,ts.total_cost_usd,ts.content_json,ts.error,ts.llm_root_provider,
-    ts.llm_root_model,ts.prior_outcome";
+    ts.llm_root_model,ts.prior_outcome");
 
 pub(crate) fn latest_turn(db: &Connection, id: &str) -> Result<Option<TurnStateId>> {
     one(db, LATEST_TURN, [id], |r| {
@@ -216,8 +217,7 @@ fn council(db: &Connection, turn: &mut Turn) -> Result<()> {
 pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<TurnCouncil>> {
     let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.content,e.title,e.author_sid,e.source,e.reply_required,
         (SELECT st.title FROM session_state st WHERE st.session_soul_id=e.author_sid ORDER BY st.version DESC LIMIT 1) FROM
-        (SELECT council_entry_id,1 AS position FROM session_turn_soul WHERE id=?1 UNION ALL SELECT council_entry_id,position FROM session_turn_council_entry WHERE session_turn_soul_id=?1) q
-        JOIN council_entry e ON e.id=q.council_entry_id ORDER BY q.position",[id],council_entry)?;
+        session_message q JOIN council_entry e ON e.id=q.council_entry_id WHERE q.turn_id=?1 ORDER BY q.position",[id],council_entry)?;
     let Some(first) = entries.first().cloned() else {
         return Ok(None);
     };
@@ -283,24 +283,13 @@ fn create_with_owner<'a>(
     input: &'a NewTurn,
     now: i64,
 ) -> Result<(String, Option<&'a str>)> {
-    let user_request = input.user_request.clone().unwrap_or_default();
-    let display_request = input
-        .display_request
-        .as_ref()
-        .filter(|shown| !shown.trim().is_empty() && **shown != user_request);
     let id = input.id.clone().map_or_else(|| new_id(db), Ok)?;
     let parent = latest_state(db, &input.session_id)?.ok_or(Error::Invalid("session-not-found"))?;
     let state = new_id(db)?;
-    for (position, entry) in input.council_later_entry_ids.iter().enumerate() {
-        crate::execute_cached(
-            db,
-            "INSERT INTO session_turn_council_entry(session_turn_soul_id,position,council_entry_id) VALUES (?1,?2,?3)",
-            params![id, position + 2, entry],
-        )?;
-    }
-    crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,user_request,request_kind,council_entry_id,created_at,display_request)
-        VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4,?5,?6,?7)",
-        params![id,parent.as_str(),user_request,match input.request_kind{ RequestKind::User=>"user",RequestKind::Council=>"council" },input.council_entry_id,now,display_request])?;
+    crate::execute_cached(db, "INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_at)
+        VALUES (?1,?2,(SELECT coalesce(max(position)+1,1) FROM session_turn_soul WHERE session_state_id=?2),?3,?4)",
+        params![id,parent.as_str(),input.request_kind.wire(),now])?;
+    crate::messages::start(db, &id, input, now)?;
     crate::execute_cached(
         db,
         "INSERT INTO session_turn_state(id,session_turn_soul_id,version,status,created_at) VALUES(?1,?2,0,?3,?4)",
@@ -426,11 +415,12 @@ impl SqliteStore {
     }
 }
 
-pub(crate) const HISTORY_FIELDS: &str = "q.id,q.created_at,ts.status,q.user_request,q.request_kind,ts.content_json,
-    q.council_entry_id,(SELECT author_sid FROM council_entry WHERE id=q.council_entry_id) council_author,
-    q.user_request LIKE '/%' AND EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=ts.id
+pub(crate) const HISTORY_FIELDS: &str = concat!("q.id,q.created_at,ts.status,", crate::messages::request!(), " user_request,q.request_kind,ts.content_json,
+    (SELECT council_entry_id FROM session_message WHERE turn_id=q.id AND position=1) council_entry_id,
+    (SELECT author_session_id FROM session_message WHERE turn_id=q.id AND position=1) council_author,
+    ", crate::messages::request!(), " LIKE '/%' AND EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=ts.id
         AND i.llm_actual_provider IS NULL AND i.code LIKE '/%') is_local_command,
-    (SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id) iteration_count";
+    (SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id) iteration_count");
 
 pub(crate) fn history_sql() -> String {
     format!(
