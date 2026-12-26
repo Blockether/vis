@@ -31,6 +31,13 @@ it('types the draft at the size of the messages on a phone', () => {
   expect(read('src/components/ComposerResponseControls.tsx')).toMatch(/data-composer-controls[\s\S]*?type-composer-copy/);
 });
 
+// User report: on a phone the comment field of a preview was much larger than the page.
+it('types a comment at the size of the messages on a phone', () => {
+  const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');
+  expect(coarse).toContain('textarea:not(.diff-draft > textarea)');
+  expect(coarse).toMatch(/\.diff-draft > textarea \{\s*font-size: var\(--text-body\);/);
+});
+
 // User request: the model button in the composer has no fill of its own.
 it('keeps the live background on the active goal, not on the model button', () => {
   expect(read('src/colors.css')).toMatch(/--color-live-surface:/);

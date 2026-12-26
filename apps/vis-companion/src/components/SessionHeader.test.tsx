@@ -194,16 +194,16 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
-    // A phone shows the icon only.
+    // A phone shows the line only.
     expect(within(goalText).getByText(goal.objective.trim())).toHaveClass('truncate', 'max-sm:hidden');
     expect(goalText).not.toHaveTextContent('32s');
-    expect(goalText).toHaveClass('bg-err-ink/15');
+    expect(goalText.className).not.toMatch(/(^| )bg-/);
     expect(goalText).not.toHaveTextContent('Goal blocked');
     // The status is the icon of the same state in Team.
     expect(goalText.querySelector('.lucide-lock')).toBeInTheDocument();
     fireEvent.click(goalText);
     expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(goal.objective.trim());
-    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('Goal blocked12/30');
+    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('Goal blocked, 12/30 iterations, 32s');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(goalText).toHaveFocus();
@@ -226,110 +226,75 @@ describe('SessionHeader', () => {
       expect(mark?.closest(`.${ink}`)).toBeInTheDocument();
     }
   });
-  it('spins only the present interval of the goal history', () => {
-    const start = { status: 'active' as const, changed_at: 1000, actor: 'user' as const, reason: 'goal_set' as const };
-    const end = { status: 'complete' as const, changed_at: 5000, actor: 'model' as const, reason: 'model_complete' as const };
-    const show = (goal: SessionGoal) => <SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn() }} />;
-    const { rerender } = render(show({ ...STORY_GOAL, history: [start] }));
-    fireEvent.click(screen.getByTitle(/^Goal:/));
-    const mark = () => within(screen.getByRole('dialog')).getByLabelText('active').querySelector('svg');
-    expect(mark()).toHaveClass('motion-safe:animate-spin');
-    rerender(show({ ...STORY_GOAL, status: 'complete', history: [start, end] }));
-    expect(mark()).not.toHaveClass('motion-safe:animate-spin');
-  });
   it('counts the iterations of a goal without a limit', () => {
     render(<SessionHeader model={{ ...model, goal: { ...STORY_GOAL, iteration_budget: null, iterations_used: 1 } }}
       commands={{ toggleArtifacts: vi.fn() }} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(screen.getByText('1 iteration')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Goal active, 1 iteration, ');
   });
-  it('shows only model explanations below goal events', () => {
-    const goal: SessionGoal = { ...STORY_GOAL, status: 'blocked', history: [
-      { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
-      { status: 'paused', changed_at: 2000, actor: 'gateway', reason: 'turn_failed', turn_id: 't2' },
-      { status: 'active', changed_at: 3000, actor: 'user', reason: 'resume_command', turn_id: 't3' },
-      { status: 'blocked', changed_at: 4000, actor: 'model', reason: 'model_blocked', turn_id: 't3' },
-    ] };
-    const goalExcerpt = vi.fn(() => 'Missing test data.');
-    render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), goalExcerpt }} />);
+  it('explains a stopped goal with the words of the model, or else with the reason', () => {
+    const stop = (actor: 'model' | 'gateway', reason: 'model_blocked' | 'turn_failed', status: 'blocked' | 'paused'): SessionGoal => ({
+      ...STORY_GOAL, status, history: [
+        { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
+        { status, changed_at: 4000, actor, reason, turn_id: 't3' },
+      ] });
+    const commands = { toggleArtifacts: vi.fn(), goalExcerpt: vi.fn(() => 'Missing test data.') };
+    const { rerender } = render(<SessionHeader model={{ ...model, goal: stop('model', 'model_blocked', 'blocked') }} commands={commands} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    const list = within(screen.getByRole('dialog')).getByRole('list');
-    expect(list.querySelectorAll('p')).toHaveLength(1);
-    expect(list).toHaveClass('face-app', 'type-team');
-    const note = within(list).getByText('Missing test data.');
-    expect(note).toHaveClass('type-trace-detail', 'text-dialog-hint');
-    const toggle = within(list).getByRole('button', { expanded: true });
-    expect(toggle).toHaveClass('py-(--layout-compact)', 'gap-x-(--layout-gap)', 'flex');
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(goalExcerpt).toHaveBeenCalledWith('t3');
-    expect(goalExcerpt).not.toHaveBeenCalledWith('t2');
+    // One goal is one point, not a row for each state.
+    expect(within(screen.getByRole('dialog')).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('Missing test data.')).toBeInTheDocument();
+    expect(commands.goalExcerpt).toHaveBeenCalledWith('t3');
+    rerender(<SessionHeader model={{ ...model, goal: stop('gateway', 'turn_failed', 'paused') }} commands={commands} />);
+    expect(screen.getByText('Turn failed')).toBeInTheDocument();
   });
-
-  it('links goal intervals to their turns and leaves the total in the header', () => {
+  const past = (id: string, status: SessionGoal['status'] = 'complete'): SessionGoal => ({
+    ...STORY_GOAL, id, objective: `Objective ${id}`, status,
+    history: [{ status, changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: `turn-${id}` }],
+  });
+  const showGoals = (list: SessionGoal[], goal: SessionGoal = STORY_GOAL) => {
     const jumpToGoalTurn = vi.fn();
-    const goal: SessionGoal = { ...STORY_GOAL, status: 'paused', history: [
-      { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
-      { status: 'paused', changed_at: 13000, actor: 'gateway', reason: 'turn_failed', turn_id: 't2' },
-    ] };
-    render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), jumpToGoalTurn }} />);
+    render(<SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn(), jumpToGoalTurn, goals: () => Promise.resolve([...list, goal]) }} />);
+    return jumpToGoalTurn;
+  };
+  const chain = () => document.querySelectorAll('[data-goal-chain] svg');
+  const titles = () => within(screen.getByRole('dialog')).getAllByRole('listitem').map((row) => row.querySelector('button')?.textContent);
+
+  it('draws the goals as one line, in the header and in the panel', async () => {
+    const jump = showGoals([past('one'), past('two', 'cleared')]);
+    await waitFor(() => expect(chain()).toHaveLength(3));
+    expect(screen.queryByRole('button', { name: /^Show all/ })).toBeNull();
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    const panel = within(screen.getByRole('dialog', { name: 'Goal' }));
-    expect(panel.queryByText('32s')).toBeNull();
-    expect(panel.queryByText('12s')).toBeNull();
-    expect(panel.queryByText('Now')).toBeNull();
-    expect(within(panel.getByRole('list')).getAllByRole('button', { name: /Go to message/ })).toHaveLength(2);
-    expect(panel.queryByText('Turn failed')).toBeNull();
-    expect(panel.queryByText('Goal set')).toBeNull();
-    expect(panel.queryByText('Gateway')).toBeNull();
-    expect(panel.getByText(goal.objective)).toHaveClass('line-clamp-2', 'type-transcript');
-    const chart = within(panel.getByRole('group', { name: 'Goal intervals' }));
-    expect(chart.getAllByRole('button')).toHaveLength(2);
-    fireEvent.click(chart.getByRole('button', { name: /Turn failed/ }));
-    expect(jumpToGoalTurn).toHaveBeenCalledWith('t2');
+    expect(titles()).toEqual([STORY_GOAL.objective.trim(), 'Objective two', 'Objective one']);
+    expect(screen.getByRole('dialog').querySelectorAll('[data-goal-link]')).toHaveLength(2);
+    const row = screen.getByRole('button', { name: 'Objective one' });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(row);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Goal achieved, ');
+    fireEvent.click(screen.getByRole('button', { name: 'Go to message · Objective one' }));
+    expect(jump).toHaveBeenCalledWith('turn-one');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-
-  it('gives the header and the panel one colour and leaves only an icon for a cleared goal', () => {
-    const show = (status: SessionGoal['status']) => (
-      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status } }} commands={{ toggleArtifacts: vi.fn() }} />
-    );
-    const { rerender } = render(show('complete'));
-    expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent(STORY_GOAL.objective);
-    expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('bg-ok-ink/15');
-    fireEvent.click(screen.getByTitle(/^Goal: Complete/));
-    expect(screen.getByText('Goal achieved').parentElement).toHaveClass('bg-ok-ink/15');
+  it('shows the last three goals, and the older ones behind an ellipsis', async () => {
+    showGoals([past('one'), past('two'), past('three'), past('four')]);
+    const older = await screen.findByRole('button', { name: 'Show all 5 goals' });
+    expect(older).toHaveTextContent('…');
+    expect(chain()).toHaveLength(3);
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    expect(titles()).toEqual([STORY_GOAL.objective.trim(), 'Objective four', 'Objective three', '…2 earlier goals']);
+    fireEvent.click(screen.getByRole('button', { name: '2 earlier goals' }));
+    expect(titles()).toHaveLength(5);
     fireEvent.keyDown(window, { key: 'Escape' });
-    rerender(show('cleared'));
-    expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
-    const icon = screen.getByRole('button', { name: 'Goals of this session' });
-    expect(icon).toHaveTextContent('');
-    expect(icon.closest('[data-session-header]')).not.toBeNull();
-    fireEvent.click(icon);
-    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent(STORY_GOAL.objective);
+    fireEvent.click(older);
+    expect(titles()).toHaveLength(5);
   });
-  it('lists the earlier goals below the present one, newest first', async () => {
-    const past = (id: string, status: SessionGoal['status'], turn_id: string): SessionGoal => ({
-      ...STORY_GOAL, id, objective: `Objective ${id}`, status,
-      history: [{ status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id }],
-    });
-    const goals = vi.fn(() => Promise.resolve([past('one', 'complete', 't1'), past('two', 'cleared', 't2'), STORY_GOAL]));
-    const jumpToGoalTurn = vi.fn();
-    render(<SessionHeader model={{ ...model, goal: STORY_GOAL }} commands={{ toggleArtifacts: vi.fn(), goals, jumpToGoalTurn }} />);
-    expect(goals).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTitle(/^Goal:/));
-    const list = within(await screen.findByRole('region', { name: 'Earlier goals' }));
-    const rows = list.getAllByRole('button', { expanded: false });
-    expect(rows.map((row) => row.textContent)).toEqual(['Objective two', 'Objective one']);
-    expect(list.getByLabelText('Goal cleared')).toBeInTheDocument();
-    fireEvent.click(rows[1]);
-    expect(rows[1]).toHaveTextContent('Goal achieved');
-    expect(list.getByRole('button', { name: /^Go to message/ })).toBeInTheDocument();
-    fireEvent.click(list.getByRole('button', { name: 'Go to goal · Objective one' }));
-    expect(jumpToGoalTurn).toHaveBeenCalledWith('t1');
-    expect(screen.queryByRole('dialog')).toBeNull();
+  it('leaves only the line for a cleared goal', () => {
+    showGoals([], { ...STORY_GOAL, status: 'cleared' });
+    expect(screen.queryByTitle(/^Goal:/)).toBeNull();
+    const line = screen.getByRole('button', { name: 'Goals of this session' });
+    expect(line).toHaveTextContent('');
+    fireEvent.click(line);
+    expect(screen.getByRole('dialog', { name: 'Goal' })).toHaveTextContent('Goal cleared');
   });
   it('says when it cannot read the earlier goals', async () => {
     const goals = () => Promise.reject(new Error('offline'));
