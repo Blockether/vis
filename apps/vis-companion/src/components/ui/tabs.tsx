@@ -25,7 +25,9 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   const list = (
     <div role="tablist" aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
-      bar ? 'flex-1' : 'gap-(--layout-xs) border-b border-edge-strong',
+      bar ? 'flex-1' : 'gap-(--layout-xs)',
+      // The tabs of a step have no line below: the mark of the chosen tab is enough.
+      !bar && !digest && 'border-b border-edge-strong',
       // Right under the sticky row of its step.
       digest && 'sticky top-(--step-row-height) z-9 bg-ink gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
