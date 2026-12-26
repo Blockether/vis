@@ -205,6 +205,71 @@ describe('focusing a field in iOS Safari without a reveal pan', () => {
     return event;
   };
 
+  const press = (target: Element) => {
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  // Regression, user report: the box jumped on a tap in a new session. Safari can send the
+  // press of a tap without its `touchend`, and its own focus then scrolled the page.
+  it('focuses a tapped field itself when the touchend is missing', () => {
+    const composer = iosSafari();
+    const focus = vi.spyOn(composer, 'focus');
+    touch(composer, 'touchstart', 700);
+    expect(press(composer).defaultPrevented).toBe(true);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(document.activeElement).toBe(composer);
+    // A press on the focused field places the caret.
+    expect(press(composer).defaultPrevented).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it('ignores the late touchend of an earlier tap', () => {
+    const composer = iosSafari();
+    touch(composer, 'touchstart', 700);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(touch(composer, 'touchend', 700).defaultPrevented).toBe(false);
+    expect(document.activeElement).not.toBe(composer);
+    vi.useRealTimers();
+  });
+
+  // The field moves up under the finger, so the press of the same tap lands beside it.
+  it('keeps the focus when the press of the same tap lands outside the moved field', () => {
+    const composer = iosSafari();
+    touch(composer, 'touchstart', 700);
+    touch(composer, 'touchend', 700);
+    expect(press(document.body).defaultPrevented).toBe(true);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(press(document.body).defaultPrevented).toBe(false);
+    vi.useRealTimers();
+  });
+
+  // Regression, user report: after a tap on a message, the next tap on the box made it jump.
+  it('moves the caret of a tap on plain text into the editor, without focus', () => {
+    iosSafari();
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    editor.textContent = 'draft';
+    const text = document.createElement('p');
+    text.textContent = 'a message';
+    document.body.append(text, editor);
+    const selection = document.getSelection()!;
+    const select = (from: number, to: number) => {
+      selection.setBaseAndExtent(text.firstChild!, from, text.firstChild!, to);
+      document.dispatchEvent(new Event('selectionchange'));
+    };
+    select(0, 4);
+    expect(selection.toString()).toBe('a me');
+    select(2, 2);
+    expect(editor.contains(selection.anchorNode)).toBe(true);
+    expect(selection.isCollapsed).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    text.remove();
+    editor.remove();
+    vi.useRealTimers();
+  });
+
   it('focuses a tapped field itself, without a browser scroll', () => {
     const composer = iosSafari();
     const focus = vi.spyOn(composer, 'focus');

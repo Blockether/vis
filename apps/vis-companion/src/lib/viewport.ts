@@ -53,8 +53,23 @@ function editorAt(target: Element): HTMLElement | null {
   return null;
 }
 
+/** Run `task`, which focuses a field for a moment. No listener sees that as a real focus. */
+function withoutFocusEvents(task: () => void) {
+  const hush = (event: Event) => event.stopImmediatePropagation();
+  const kinds = ['focus', 'focusin', 'blur', 'focusout'];
+  for (const kind of kinds) window.addEventListener(kind, hush, true);
+  try {
+    task();
+  } finally {
+    for (const kind of kinds) window.removeEventListener(kind, hush, true);
+  }
+}
+
 /** How long iOS Safari can hide the keyboard under a focused field. Traces show up to 950 ms. */
 const KEYBOARD_GAP_MS = 1500;
+
+/** The longest time from the start of a tap to its end, and from its end to its press. */
+const TAP_MS = 600;
 
 // iPadOS Safari reports a Mac platform; only its touch points tell it apart.
 function isIosBrowser(): boolean {
@@ -1205,20 +1220,60 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     // end, so the header slid down and back (device and simulator traces). A tap
     // that focuses the field itself with `preventScroll` gets no pan. A drag stays
     // a scroll, and a tap on a focused field keeps its native caret placement.
-    let tapStart: { x: number; y: number } | null = null;
+    let tapStart: { x: number; y: number; at: number } | null = null;
+    let tapFocusedAt = -Infinity;
+    const focusTapped = (event: Event, el: HTMLElement) => {
+      event.preventDefault();
+      el.focus({ preventScroll: true });
+      tapFocusedAt = Date.now();
+    };
     const onTouchStart = (event: TouchEvent) => {
       const touch = event.touches[0];
-      tapStart = event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : null;
+      tapStart = event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY, at: Date.now() } : null;
     };
     const onTouchEnd = (event: TouchEvent) => {
       const start = tapStart;
       tapStart = null;
       const touch = event.changedTouches[0];
-      if (!start || !touch || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) return;
+      // Safari can hold a `touchend` back and send it with the next tap.
+      if (!start || !touch || Date.now() - start.at > TAP_MS) return;
+      if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) return;
       const el = event.target instanceof Element ? editorAt(event.target) : null;
       if (!el || el === document.activeElement || hasHardwarePointer()) return;
-      event.preventDefault();
-      el.focus({ preventScroll: true });
+      focusTapped(event, el);
+    };
+    // Safari can send the press of a tap without its `touchend`. The field also moves up as
+    // it gets focus, so a late press lands beside it and would close the keyboard again.
+    const onMouseDown = (event: MouseEvent) => {
+      if (hasHardwarePointer()) return;
+      const el = event.target instanceof Element ? editorAt(event.target) : null;
+      if (el) {
+        if (el !== document.activeElement) focusTapped(event, el);
+      } else if (Date.now() - tapFocusedAt < TAP_MS && isKeyboardInputElement(document.activeElement)) {
+        event.preventDefault();
+      }
+    };
+
+    // A tap on plain text leaves an invisible caret there. A focus that then moves the caret
+    // into a field makes Safari pan the page, also with `preventScroll` (simulator traces).
+    // Move the caret into the editor at once; the later tap finds it there and does not pan.
+    let isParkingCaret = false;
+    const parkCaret = () => {
+      if (isParkingCaret || hasHardwarePointer()) return;
+      const selection = document.getSelection();
+      const node = selection?.anchorNode;
+      if (!selection?.isCollapsed || !node || document.activeElement !== document.body) return;
+      if (editorAt(node instanceof Element ? node : (node.parentElement ?? document.body))) return;
+      const editor = [...document.querySelectorAll<HTMLElement>('[contenteditable="true"]')]
+        .find((el) => !el.closest('[inert]'));
+      if (!editor) return;
+      isParkingCaret = true;
+      withoutFocusEvents(() => {
+        selection.selectAllChildren(editor);
+        selection.collapseToEnd();
+        if (document.activeElement === editor) editor.blur();
+      });
+      isParkingCaret = false;
     };
 
     // iOS Safari: when the last editor loses focus, the keyboard slides down over the
@@ -1248,6 +1303,8 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     if (webKeyboard) {
       document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
       document.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+      document.addEventListener('mousedown', onMouseDown, true);
+      document.addEventListener('selectionchange', parkCaret);
     }
     // A layout-viewport scroll moves the document-rooted shell but fires no
     // visual-viewport event. Native WebKit can pan the document after rotation
@@ -1541,6 +1598,8 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       webPrepinRelease.cancel();
       document.removeEventListener('touchstart', onTouchStart, true);
       document.removeEventListener('touchend', onTouchEnd, true);
+      document.removeEventListener('mousedown', onMouseDown, true);
+      document.removeEventListener('selectionchange', parkCaret);
       window.removeEventListener('scroll', resetLayoutScroll);
       window.removeEventListener('scroll', onPageScroll, true);
       stopRotation();
