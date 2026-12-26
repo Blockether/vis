@@ -292,6 +292,21 @@ describe('SessionHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go to goal · Objective one' }));
     expect(jump).toHaveBeenCalledWith('set');
   });
+  it('says where the present is on a line that points up to it', async () => {
+    showGoals([past('one')]);
+    await waitFor(() => expect(chain()).toHaveLength(2));
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    expect(screen.getAllByText('Now')).toHaveLength(1);
+    expect(screen.getByText('Now').closest('li')).toHaveTextContent('Goal active');
+    expect(screen.queryByText('No active goal')).toBeNull();
+    expect(screen.getByRole('dialog').querySelectorAll('[data-goal-arrow]').length).toBeGreaterThan(0);
+  });
+  it('puts the present above the last goal when that one ended', () => {
+    showGoals([], past('one'));
+    fireEvent.click(screen.getByTitle(/^Goal:/));
+    expect(rows()[0]).toBe('NowNo active goal');
+    expect(screen.getAllByText('Now')).toHaveLength(1);
+  });
   it('leaves only the line for a cleared goal', () => {
     showGoals([], { ...STORY_GOAL, status: 'cleared' });
     expect(screen.queryByTitle(/^Goal:/)).toBeNull();
