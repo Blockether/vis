@@ -11,8 +11,12 @@
     --vis-icon-action: --spacing(5);
     /* An icon that leads or ends a row or a menu item. */
     --vis-icon-row: --spacing(4);
-    /* A small mark in a line of text: a chevron, a state, a chip. */
+    /* A small mark in a line of text: a chevron, a state. */
     --vis-icon-mark: --spacing(3.5);
+    /* The icon that leads a chip. The chip text is small, so its icon is too. */
+    --vis-icon-chip: --spacing(3);
+    /* The icon of a link in running text: as tall as the font, at each size of the text. */
+    --vis-icon-text: 1em;
 
     /* === Controls === */
     /* The invisible reach of an icon control. */
@@ -27,6 +31,7 @@
       --vis-icon-action: --spacing(4);
       --vis-icon-row: --spacing(3.5);
       --vis-icon-mark: --spacing(3);
+      --vis-icon-chip: --spacing(2.75);
       --vis-touch-target: --spacing(8);
       --vis-action-gap: --spacing(3);
       --vis-header-height: --spacing(8);

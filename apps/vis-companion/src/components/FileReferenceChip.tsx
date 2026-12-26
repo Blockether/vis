@@ -14,7 +14,7 @@ export function FileReferenceChip({ path, token, editing = false }: { path: stri
   };
   const content = (
     <>
-      <FileTypeIcon path={path} className="size-(--vis-icon-mark)" />
+      <FileTypeIcon path={path} className="size-(--vis-icon-chip)" />
       <span className="max-w-[30ch] truncate">{label}</span>
     </>
   );

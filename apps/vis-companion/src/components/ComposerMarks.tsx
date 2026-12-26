@@ -47,7 +47,7 @@ export function MarkChip({
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
         className="inline-flex h-4 items-center gap-(--layout-xs) pl-(--layout-compact) pr-(--layout-sm) hover:text-dialog-foreground"
       >
-        <Icon className="size-(--vis-icon-mark)" />
+        <Icon className={iconSize.chip} />
         {design ? <span className="max-w-[46vw] truncate">{label}</span> : label}
       </Button>
       <span aria-hidden="true" data-chip-divider className="h-3 w-px shrink-0 bg-code-duration/40" />

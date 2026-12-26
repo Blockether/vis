@@ -5537,7 +5537,7 @@ const HOVER_OPEN_MS = 250;
 /** Time to cross from the chip into its panel. */
 const HOVER_CLOSE_MS = 150;
 
-const CHIP_ICON = 'size-(--vis-icon-mark)';
+const CHIP_ICON = iconSize.chip;
 
 // A selected chip paints one band with the words: the selection colour on its box and
 // on its right margin, with no gap or second band on its own label. iOS paints its
