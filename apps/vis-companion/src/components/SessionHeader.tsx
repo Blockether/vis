@@ -52,9 +52,9 @@ function goalDuration({ time_used_ms, status, updated_at }: SessionGoal, now: nu
   return `${hours ? `${hours}h ` : ''}${hours || minutes ? `${mm}m ` : ''}${ss}s`;
 }
 
-/** The last goal of a session, dimmed once it is past. A cleared goal keeps only an icon that opens the history. */
-function GoalMark({ goal, isPast, commands }: {
-  goal: SessionGoal; isPast?: boolean; commands: SessionHeaderCommands;
+/** The last goal of a session. The header and the panel give it the same colour. A cleared goal keeps only an icon that opens the history. */
+function GoalMark({ goal, commands }: {
+  goal: SessionGoal; commands: SessionHeaderCommands;
 }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const [goals, setGoals] = useState<SessionGoal[] | 'failed'>([]);
@@ -86,7 +86,7 @@ function GoalMark({ goal, isPast, commands }: {
   });
   return (
     <div className="flex min-w-0">
-      <GoalTrigger ref={trigger} goal={goal} isPast={isPast} duration={goalDuration(goal, now)} isOpen={!!at} onClick={open} />
+      <GoalTrigger ref={trigger} goal={goal} duration={goalDuration(goal, now)} isOpen={!!at} onClick={open} />
       <Popover open={!!at} onOpenChange={() => setAt(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="browse" at={at}
           className="overflow-x-hidden overflow-y-auto face-app type-control-detail outline-none">
@@ -97,8 +97,8 @@ function GoalMark({ goal, isPast, commands }: {
   );
 }
 
-function GoalTrigger({ ref, goal, isPast, duration, isOpen, onClick }: {
-  ref: Ref<HTMLButtonElement>; goal: SessionGoal; isPast?: boolean; duration: string; isOpen: boolean;
+function GoalTrigger({ ref, goal, duration, isOpen, onClick }: {
+  ref: Ref<HTMLButtonElement>; goal: SessionGoal; duration: string; isOpen: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const { state, ink, tint } = GOAL_MARKS[goal.status];
@@ -114,8 +114,8 @@ function GoalTrigger({ ref, goal, isPast, duration, isOpen, onClick }: {
   return (
     <Button ref={ref} variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-w-0 max-w-64 items-center gap-(--layout-sm) px-(--layout-sm) py-(--layout-xs) text-left type-control-detail ${isPast ? 'bg-dialog-hint/10 text-dialog-hint' : `${tint} text-white`}`} onClick={onClick}>
-      <span className={`shrink-0 ${isPast ? '' : ink}`}><StateIcon state={state} /></span>
+      className={`group flex min-w-0 max-w-64 items-center gap-(--layout-sm) px-(--layout-sm) py-(--layout-xs) text-left type-control-detail text-white ${tint}`} onClick={onClick}>
+      <span className={`shrink-0 ${ink}`}><StateIcon state={state} /></span>
       {/* A phone has room for the icon only. The title has the time. */}
       <span className="min-w-0 truncate group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>
     </Button>
@@ -181,8 +181,6 @@ export type SessionHeaderModel = Readonly<{
   /** `provider@label/model`, when the session runs on one of several accounts of a provider. */
   route?: string | null;
   goal?: SessionGoal | null;
-  /** The goal ended before the last message, or the user cleared it. The header dims it. */
-  isGoalPast?: boolean;
   artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
 }>;
 
@@ -409,7 +407,7 @@ export function SessionHeader({
         )}
       </div>
       <div className="edge-end flex min-w-0 max-w-1/2 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs)">
-        {model.goal && <GoalMark key={model.goal.id} goal={model.goal} isPast={model.isGoalPast} commands={commands} />}
+        {model.goal && <GoalMark key={model.goal.id} goal={model.goal} commands={commands} />}
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>

@@ -11,20 +11,11 @@ import { isFavorite } from '../../lib/favorites';
 import { goalNote } from '../../lib/goal-note';
 import { sessionSpaces } from '../../lib/fleet';
 import type { TranscriptSearchTarget } from '../../lib/gateway';
-import type { HeldTurn } from '../../lib/types';
-import type { Session } from '../../lib/wire.generated';
 import type { SessionParts } from './model';
-
-/** An achieved goal is past from the next message on. A cleared one is past at once. */
-function isPastGoal(goal: Session['goal'] | undefined, turns: readonly HeldTurn[]) {
-  if (goal?.status !== 'complete') return goal?.status === 'cleared';
-  const last = turns.filter((turn) => turn.status !== 'queued').at(-1)?.turn_id;
-  return !last || goal.history?.at(-1)?.turn_id !== last;
-}
 
 export function buildHeaderModel({
   route: { sid },
-  conversation: { session, turns },
+  conversation: { session },
   turnState: { sessionGoal },
   historyOffset: { earlierRemaining },
   artifacts: { artifactsOpen, artifacts },
@@ -49,7 +40,6 @@ export function buildHeaderModel({
       isOpen: artifactsOpen,
     },
     goal: sessionGoal,
-    isGoalPast: isPastGoal(sessionGoal, turns),
     // Only a route on one of several accounts names one (`provider@label/model`).
     route: modelLabel?.includes('@') ? modelLabel : null,
   };

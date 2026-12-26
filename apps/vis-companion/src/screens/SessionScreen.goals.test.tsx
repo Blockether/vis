@@ -27,27 +27,6 @@ it('updates the header from a goal event without another HTTP request', async ()
   expect(read).toHaveBeenCalledTimes(before);
 });
 
-it('dims an achieved goal in the header from the next message on', async () => {
-  const goal = { ...STORY_GOAL, status: 'complete' as const, history: [
-    { status: 'active' as const, changed_at: 1000, actor: 'user' as const, reason: 'goal_set' as const, turn_id: 't1' },
-    { status: 'complete' as const, changed_at: 2000, actor: 'model' as const, reason: 'model_complete' as const, turn_id: 't1' },
-  ] };
-  const row = (turn_id: string) => ({ turn_id, status: 'completed', request: turn_id, steps: [], revisions: [] });
-  const open = (ids: string[]) => {
-    const turns = ids.map(row);
-    return renderSessionScreen({ session: sessionFixture({ goal, turn_count: ids.length }), client: {
-      cachedTranscript: () => turns, transcript: () => Promise.resolve(turns),
-      transcriptWindow: () => Promise.resolve(turns),
-    } });
-  };
-  const { unmount } = open(['t1']);
-  expect(await screen.findByTitle(/^Goal: Complete/)).toHaveClass('text-white');
-  unmount();
-  open(['t1', 't2']);
-  await screen.findByText('t2');
-  expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('text-dialog-hint');
-});
-
 it.each(['pause', 'clear'])('sends /goal %s at once and not as a message', async (action) => {
   const submitTurn = vi.fn();
   const controlGoal = vi.fn(() => Promise.resolve());

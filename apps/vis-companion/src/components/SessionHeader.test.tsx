@@ -292,17 +292,17 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('dims a past goal and leaves only an icon for a cleared one', () => {
-    const show = (isGoalPast: boolean, status: SessionGoal['status'] = 'complete') => (
-      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status }, isGoalPast }} commands={{ toggleArtifacts: vi.fn() }} />
+  it('gives the header and the panel one colour and leaves only an icon for a cleared goal', () => {
+    const show = (status: SessionGoal['status']) => (
+      <SessionHeader model={{ ...model, goal: { ...STORY_GOAL, status } }} commands={{ toggleArtifacts: vi.fn() }} />
     );
-    const { rerender } = render(show(false));
+    const { rerender } = render(show('complete'));
     expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent(STORY_GOAL.objective);
-    expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('text-white');
-    rerender(show(true));
-    expect(screen.getByTitle(/^Goal: Complete/)).toHaveTextContent(STORY_GOAL.objective);
-    expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('text-dialog-hint');
-    rerender(show(true, 'cleared'));
+    expect(screen.getByTitle(/^Goal: Complete/)).toHaveClass('bg-ok-ink/15');
+    fireEvent.click(screen.getByTitle(/^Goal: Complete/));
+    expect(screen.getByText('Goal achieved').parentElement).toHaveClass('bg-ok-ink/15');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    rerender(show('cleared'));
     expect(screen.queryByTitle(/^Goal:/)).not.toBeInTheDocument();
     const icon = screen.getByRole('button', { name: 'Goals of this session' });
     expect(icon).toHaveTextContent('');
