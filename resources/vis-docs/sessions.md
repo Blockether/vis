@@ -184,6 +184,8 @@ A Task is one operation, such as Bash or a tool call. **Background** lists Tasks
 
 Press **Enter** to start a turn or add the message to the bottom of the queue under progress. The oldest runs next. Resume the queue after a failed turn. Edits keep their place, and the order is shared across clients and saved across gateway restarts.
 
+While a turn runs, the hourglass and the count in the running line open the queue.
+
 | Action | Desktop or phone |
 |---|---|
 | Select a row | Use the row controls. |

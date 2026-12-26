@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionViewModel } from './model';
+import { QueueToggle } from '../../components/QueuedTurnsTray';
 import { PhaseStatus } from './SessionFooter';
 
 const model = (queued: unknown[]) => ({
@@ -25,5 +26,21 @@ describe('PhaseStatus above the queue', () => {
 
   it('joins the composer with the same frame when nothing is queued', () => {
     expect(band([])).toHaveClass('border', 'border-b-0', 'border-field-edge', 'py-(--layout-sm)', 'edge-inner');
+  });
+});
+
+// User decision: the running line carries the queue, so a folded queue adds no row.
+describe('the queue in the running line', () => {
+  it.each([false, true])('shows the count beside the clock and opens the queue (team: %s)', (joined) => {
+    const onOpenChange = vi.fn();
+    const { container } = render(<PhaseStatus model={model([{}, {}])} joined={joined}
+      queue={<QueueToggle count={2} open={false} onOpenChange={onOpenChange} listId="queue" />} />);
+    // By role: a control inside an aria-hidden line would not be found.
+    const toggle = screen.getByRole('button', { name: 'Queued, 2', expanded: false });
+    expect(container.querySelector('[data-live-phase]')).toContainElement(toggle);
+    expect(toggle).toHaveTextContent(/^2$/);
+    expect(toggle.querySelector('svg')).toHaveClass('lucide-hourglass');
+    fireEvent.click(toggle);
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(true);
   });
 });

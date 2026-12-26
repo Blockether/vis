@@ -13,20 +13,22 @@ import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 
-export function TeamPhase({ phase, iteration, startedAt, wait, busy }: {
+export function TeamPhase({ phase, iteration, startedAt, wait, busy, queue }: {
   phase: string;
   iteration?: number;
   startedAt?: number;
   wait?: ProviderWait;
   busy?: BlockBusy;
+  /** The control that opens the queue, before the iteration. */
+  queue?: ReactNode;
 }) {
   const now = useClock(startedAt !== undefined || !!wait || !!busy);
   const detail = wait ? providerWaitDetail(wait, now) : busy ? blockBusyDetail(busy, now) : null;
   return (
     <div data-live-phase className={`min-w-0 select-none border border-b-0 border-field-edge edge-inner ${FOOTER_TITLE} text-code-duration`}>
-      <div className="flex footer-row-height items-center gap-(--layout-gap)" aria-hidden="true">
-        <span className="shimmer-text truncate text-white">{phase}...</span>
-        <PhaseMeta iteration={iteration} time={startedAt === undefined ? null : formatAgentTime(Math.max(0, now - startedAt))} />
+      <div className="flex footer-row-height items-center gap-(--layout-gap)">
+        <span aria-hidden="true" className="shimmer-text truncate text-white">{phase}...</span>
+        <PhaseMeta queue={queue} iteration={iteration} time={startedAt === undefined ? null : formatAgentTime(Math.max(0, now - startedAt))} />
       </div>
       {detail && <div aria-hidden="true" className="truncate pb-(--layout-xs) type-trace-detail text-footer-muted">{detail}</div>}
       <span className="sr-only" role="status">{phase}</span>

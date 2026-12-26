@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
 
-const folded = { name: 'Queued', expanded: false } as const;
+const folded = { name: /^Queued(, \d+)?$/, expanded: false } as const;
 
 /** Unfolds the queued tray if it is folded. A person does this to see its rows. */
 export function openQueue(): void {

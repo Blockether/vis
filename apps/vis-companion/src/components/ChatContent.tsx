@@ -3473,6 +3473,7 @@ export function TurnPhaseLine({
   busy,
   still = false,
   terminal = false,
+  queue,
 }: {
   docked?: boolean;
   phase: string;
@@ -3487,6 +3488,8 @@ export function TurnPhaseLine({
   still?: boolean;
   /** A final phase keeps the same slot but has no in-progress punctuation. */
   terminal?: boolean;
+  /** The control that opens the queue, before the iteration. */
+  queue?: ReactNode;
 }) {
   const ticking = !still && !terminal;
   // The shared clock renders this line once a second, together with the other clocks.
@@ -3501,13 +3504,12 @@ export function TurnPhaseLine({
     <>
       <div
         className={`${docked ? '' : terminal ? 'mt-(--layout-xs)' : 'mt-(--layout-xl)'} flex select-none items-center gap-(--layout-gap) ${FOOTER_TITLE} text-vis-message`}
-        aria-hidden="true"
       >
-        <span className={cn('min-w-0 truncate', ticking && 'shimmer-text')}>
+        <span aria-hidden="true" className={cn('min-w-0 select-none truncate', ticking && 'shimmer-text')}>
           {phase}
           {terminal ? null : '...'}
         </span>
-        <PhaseMeta iteration={terminal ? undefined : iteration} time={ticking ? elapsed : null} />
+        <PhaseMeta queue={queue} iteration={terminal ? undefined : iteration} time={ticking ? elapsed : null} />
       </div>
       {ticking && (wait || busy) ? (
         <div

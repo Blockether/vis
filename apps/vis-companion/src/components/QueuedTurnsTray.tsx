@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
 import { GatewayError, isCommandRequest } from '../lib/gateway';
@@ -31,12 +31,35 @@ type QueuedTurnsTrayProps = {
   /** Edit this row without changing its position. */
   onEdit: (item: QueuedTurn) => Promise<void>;
   onError: (message: string) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  listId: string;
+  /** The running line holds the toggle, so a folded queue draws nothing here. */
+  inPhaseLine?: boolean;
 };
 
-// Quiet words with an icon, so the messages read first. The invisible reach stays inside the row.
+// Steer all: quiet words with an icon. The invisible reach stays inside the row.
 const STEER_CLASS = 'relative inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap face-app type-trace-copy '
   + 'text-accent-ink enabled:hover:underline focus-visible:underline focus-visible:outline-none disabled:opacity-50 '
   + 'after:absolute after:inset-x-0 after:-inset-y-2 after:content-[""] mouse:after:-inset-y-1';
+
+/** The queue in the running line: an hourglass and the count. It opens the list above the composer. */
+export function QueueToggle({ count, open, onOpenChange, listId }: {
+  count: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  listId: string;
+}) {
+  return (
+    // The control keeps the height of the line and reaches past it for a finger.
+    <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={onOpenChange}
+      aria-label={`Queued, ${count}`} aria-controls={listId} title="Queued messages"
+      className="relative w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] mouse:after:-inset-y-1.5">
+      <Hourglass aria-hidden="true" className="size-(--vis-icon-row)" />
+      <span className={`${FOOTER_TITLE} figures-table`}>{count}</span>
+    </CollapsibleTrigger>
+  );
+}
 
 /** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
 function canSendNow(item: QueuedTurn): boolean {
@@ -57,14 +80,16 @@ export function QueuedTurnsTray({
   onMove,
   onEdit,
   onError,
+  open,
+  onOpenChange: setOpen,
+  listId,
+  inPhaseLine = false,
 }: QueuedTurnsTrayProps) {
   // The screen previews moves. Other actions wait for the gateway.
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [resuming, setResuming] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
   const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
-  const [open, setOpen] = useState(false);
-  const listId = useId();
   const canMove = queued.length > 1;
   const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
@@ -98,16 +123,19 @@ export function QueuedTurnsTray({
 
   const report = (cause: unknown) => onError((cause as Error).message);
 
+  const failedEdit = editError && queued.some((row) => row.turnId === editError.turnId) ? editError.message : null;
+  const canSteerAll = markable.length > 1;
+
   return (
     <>
       {queued.length > 0 && (
-        <div data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
-          <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
-            <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
+        <div hidden={inPhaseLine && !open && !failedEdit} data-chip-frame className="@container overflow-clip border border-b-0 border-field-edge bg-panel">
+          {(!inPhaseLine || (open && canSteerAll)) && <div data-digest-row className={`relative flex footer-row-height items-center gap-(--layout-gap) edge-inner face-app type-team ${open ? 'border-b border-edge' : ''}`}>
+            {!inPhaseLine && <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={setOpen}
               aria-label="Queued" aria-controls={listId} data-step-digest className="w-auto min-h-6 rhythm-trace after:absolute after:inset-0">
               <Hourglass className="size-(--vis-icon-row) text-white" />
               <span className={`${FOOTER_TITLE} text-code-duration`}>Queued</span>
-            </CollapsibleTrigger>
+            </CollapsibleTrigger>}
             {paused && (
               <Button
                 variant="ghost" size="icon"
@@ -124,7 +152,7 @@ export function QueuedTurnsTray({
               </Button>
             )}
             {/* User decision: one markable row has its own button, so this one starts at two. */}
-            {markable.length > 1 && (
+            {canSteerAll && (
               <Button
                 variant="plain"
                 title="Add all eligible messages to the running turn at its next step"
@@ -136,7 +164,7 @@ export function QueuedTurnsTray({
                 Steer all
               </Button>
             )}
-          </div>
+          </div>}
           {/* Limit the tray to four rows and keep it from scrolling sideways. */}
           <div
             ref={list}
@@ -145,19 +173,14 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*2.25rem+2*var(--layout-xs))] mouse:max-h-[calc(4*1.75rem+2*var(--layout-xs))]"
+            className="select-none touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent-edge focus-visible:outline-offset-[-2px] max-h-[calc(4*2.75rem)] mouse:max-h-[calc(4*2.25rem)]"
           >
-            <ul role="list" className="m-0 list-none py-(--layout-xs)">
+            <ul role="list" className="m-0 list-none divide-y divide-edge">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
                 const isMarked = item.deliver === 'next_iteration';
                 const sendNow = running && canSendNow(item);
-                const nextStep = isMarked && (
-                  <span className="inline-flex items-center gap-(--layout-compact) whitespace-nowrap face-app type-trace-copy text-ok-ink">
-                    <CheckIcon className="size-(--vis-icon-row)" />Next step
-                  </span>
-                );
                 const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
                 const editId = `${listId}-edit-${index}`;
                 return (
@@ -165,8 +188,9 @@ export function QueuedTurnsTray({
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
                     {...row(index)}
-                    className={`${reorderRowClass} flex min-h-9 items-center edge-inner hover:bg-hover/60 mouse:min-h-7 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
+                    className={`${reorderRowClass} flex min-h-11 items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 mouse:min-h-9 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
+                    <Hourglass aria-hidden="true" className={`size-(--vis-icon-row) shrink-0 ${isMarked ? 'text-ok-ink' : 'text-accent-ink'}`} />
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
                       <Button
                         {...(canMove && rowKeys(index))}
@@ -198,18 +222,20 @@ export function QueuedTurnsTray({
                           <QueuedPreview item={item} client={client} sid={sid} />
                         </label>
                       )}
+                      {isMarked && <span className="block type-trace-caption text-ok-ink">Next step</span>}
                     </div>
-                    <div data-reorder-ignore className="ml-(--layout-md) flex shrink-0 items-center gap-(--layout-sm)">
+                    {/* The composer's own icon face and gap: Steer stands over Stop, and the bin over Send. */}
+                    <div data-reorder-ignore className="flex shrink-0 items-center icon-row">
                       {sendNow ? (
                         <Button
-                          variant="plain"
+                          variant="composer"
                           aria-label={
                             isMarked
                               ? `Undo steering, queued message ${index + 1}`
                               : `Steer, queued message ${index + 1}`
                           }
-                          title={isMarked ? 'Keep for the turn end' : 'Add this message to the running turn at its next step'}
-                          className={STEER_CLASS}
+                          title={isMarked ? 'Keep for the turn end' : 'Steer: add this message to the running turn at its next step'}
+                          className={isMarked ? 'text-ok-ink' : 'text-accent-ink'}
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -220,18 +246,14 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          {nextStep || <><CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />Steer</>}
+                          {isMarked ? <CheckIcon /> : <CornerDownRight aria-hidden="true" />}
                         </Button>
-                      ) : nextStep}
-                      {(sendNow || isMarked) && (
-                        <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
-                      )}
+                      ) : null}
                       <Button
-                        size="icon"
                         aria-label={`Delete queued message ${index + 1}`}
                         title="Delete queued message"
-                        variant="remove"
-                        className="text-dialog-hint mouse:after:h-7!"
+                        variant="composer"
+                        className="enabled:hover:text-err-ink"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -241,7 +263,7 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        <TrashIcon className="size-(--vis-icon-row)" />
+                        <TrashIcon />
                       </Button>
                     </div>
                   </li>
@@ -249,9 +271,7 @@ export function QueuedTurnsTray({
               })}
             </ul>
           </div>
-          {editError && queued.some((row) => row.turnId === editError.turnId) && (
-            <Alert variant="destructive">{editError.message}</Alert>
-          )}
+          {failedEdit && <Alert variant="destructive">{failedEdit}</Alert>}
         </div>
       )}
     </>
