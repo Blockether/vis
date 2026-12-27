@@ -16,7 +16,7 @@ import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import type { PushNotificationSchema } from '@capacitor/push-notifications';
 import { APP_NAME, APP_VERSION } from './compat';
-import type { PushDeviceInput } from './types';
+import type { DeviceRegistration } from './wire.generated';
 
 /** OS permission for alerts, plus the platform verdict browsers get. */
 export type PushPermission = 'granted' | 'denied' | 'prompt' | 'unsupported';
@@ -186,7 +186,7 @@ export async function acquirePushToken(timeoutMs = 15000): Promise<string> {
 }
 
 /** Everything the gateway stores about this device, for `POST /v1/devices`. */
-export function deviceRegistration(token: string): PushDeviceInput {
+export function deviceRegistration(token: string): DeviceRegistration {
   return {
     token,
     platform: Capacitor.getPlatform(),

@@ -5,7 +5,7 @@ import { STORY_GOAL } from '../dev/story-data';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import viewCases from '../../../../contract/fixtures/view.json';
-import type { Session } from './wire.generated';
+import type { Session, SessionCreateRequest } from './wire.generated';
 import { gatewayCall, inOrder, mockGateway, reply, type GatewayCall } from '../test-gateway';
 import { sessionRow } from '../test-wire';
 
@@ -100,7 +100,8 @@ it('sends the group and launch options from the session create contract', async 
   const gateway = mockGateway({ createSession: { id: 's1', model_settings: { model: null, default: null } } });
   const { GatewayClient } = await import('./gateway');
   const spaceId = 'c602dd17-dc05-4d40-bd4c-9e333338b683';
-  const sources = [...fields.sources.items.enum];
+  const sources: SessionCreateRequest['sources'] = ['global', 'project'];
+  expect(sources).toEqual(fields.sources.items.enum);
   await new GatewayClient(conn).createSession({
     spaceId,
     sources,

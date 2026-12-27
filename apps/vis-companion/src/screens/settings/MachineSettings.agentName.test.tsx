@@ -18,7 +18,7 @@ const agentName = { ...setting, id: 'agent_name', label: 'Agent name' };
 beforeEach(() => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'display-name-1',
+    revision: 'display-name-1', scope: 'global', target_id: null,
     groups: [{ id: 'general', title: 'General', toggles: [setting, agentName] }],
   });
   vi.stubGlobal(
@@ -129,7 +129,7 @@ it('cancels a draft, rejects a blank name locally and retries a failed write', a
 it('shows a locked name read-only, with the reason of the gateway', async () => {
   const reason = 'The operator of this gateway locked the display name. You cannot change it here.';
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'display-name-2',
+    revision: 'display-name-2', scope: 'global', target_id: null,
     groups: [{ id: 'agent', title: 'Agent', toggles: [{ ...setting, value: 'Acme', lock_reason: reason }] }],
   });
   const field = await open();

@@ -13,10 +13,10 @@ type CycleControl = {
   cycle: () => void | Promise<void>;
 };
 
-type ChoiceControl = {
+export type ChoiceControl = {
   label: string;
   value: string;
-  /** Every level the next turn can use, lightest first. */
+  /** Every value the next turn can use, lightest first. */
   choices: readonly string[];
   busy: boolean;
   choose: (value: string) => void | Promise<void>;

@@ -5,7 +5,7 @@
  * anchor, so it stays on its line when the client reloads.
  */
 
-import type { ViewAnchor } from './view';
+import type { ViewAnchor } from './wire.generated';
 
 export type AppDiffLineKind = 'add' | 'remove' | 'context';
 

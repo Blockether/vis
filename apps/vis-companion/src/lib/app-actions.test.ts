@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { failAppAction, runAppAction, SendKeys, settleAppAction } from './app-actions';
 import { GatewayError } from './gateway';
-import type { ViewActionOutcome } from './view';
+import type { ViewOutcome } from './wire.generated';
 
-const accepted = (extra: Partial<ViewActionOutcome> = {}): ViewActionOutcome => ({
+const accepted = (extra: Partial<ViewOutcome> = {}): ViewOutcome => ({
   action: 'draft',
   view_id: 'v1',
   is_accepted: true,
@@ -25,7 +25,7 @@ describe('settleAppAction', () => {
     const result = settleAppAction(
       accepted({
         action: 'submit',
-        submission: { id: 's1', idempotency_key: 'k1', status: 'accepted', created_at: 1 },
+        submission: { id: 's1', idempotency_key: 'k1', status: 'accepted', created_at: 1, updated_at: 1 },
       }),
     );
     expect(result.submission).toMatchObject({ id: 's1', status: 'accepted' });
@@ -63,7 +63,7 @@ describe('SendKeys', () => {
     let made = 0;
     const keys = new SendKeys(() => `key-${++made}`);
     const sent: string[] = [];
-    const attempt = (outcome: () => Promise<ViewActionOutcome>) => {
+    const attempt = (outcome: () => Promise<ViewOutcome>) => {
       sent.push(keys.next());
       return runAppAction(outcome).then((result) => {
         keys.settle(result);

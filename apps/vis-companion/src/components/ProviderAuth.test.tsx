@@ -16,8 +16,10 @@ import {
 import { useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuthFlow, ProviderLimits, ProviderPreset, RouterProvider } from '../lib/types';
+import type { AuthFlow, ProviderPreset, RouterProvider } from '../lib/types';
+import type { ProviderReport } from '../lib/wire.generated';
 import { GatewayClient } from '../lib/gateway';
+import { limitRow, providerReport } from '../test-wire';
 import {
   AddProviderButton,
   AddProviderPicker,
@@ -97,6 +99,7 @@ const apiKeyFlow = (providerId: string): AuthFlow => ({
   flow_id: 'f1',
   provider_id: providerId,
   kind: 'api-key',
+  expires_at: Date.now() + 3_600_000,
   instructions: ['Z.ai (Coding Plan) requires a static API key.'],
 });
 
@@ -219,7 +222,7 @@ describe('provider authentication verdict', () => {
   it('paints only a live-confirmed credential green', () => {
     const verified = provider('openrouter');
     verified.status = { is_authenticated: true, auth_state: 'verified', source: 'config' };
-    verified.limits = { status: 'ok', dynamic: { limits: [] } };
+    verified.limits = providerReport();
 
     expect(isProviderAuthed(verified)).toBe(true);
     expect(providerStatusMark(verified)).toEqual({
@@ -237,10 +240,10 @@ describe('provider authentication verdict', () => {
       source: 'config',
       error: 'Z.ai (Coding Plan) rejected the current API key.',
     };
-    rejected.limits = {
-      status: 'unauthenticated',
-      dynamic: { limits: [], note: 'Z.ai (Coding Plan) rejected the current API key.' },
-    };
+    rejected.limits = providerReport(
+      { note: 'Z.ai (Coding Plan) rejected the current API key.' },
+      { status: 'unauthenticated' },
+    );
 
     expect(isProviderAuthed(rejected)).toBe(false);
     expect(providerStatusMark(rejected)).toEqual({
@@ -257,10 +260,7 @@ describe('provider authentication verdict', () => {
       auth_state: 'degraded',
       warning: 'Limits are temporarily unavailable.',
     };
-    degraded.limits = {
-      status: 'error',
-      dynamic: { limits: [], note: 'Limits are temporarily unavailable.' },
-    };
+    degraded.limits = providerReport({ note: 'Limits are temporarily unavailable.' }, { status: 'error' });
 
     expect(isProviderAuthed(degraded)).toBe(true);
     expect(providerStatusMark(degraded)).toEqual({
@@ -289,7 +289,7 @@ describe('live provider authentication', () => {
       ...provider('anthropic-coding-plan'),
       status: { is_authenticated: true, auth_state: 'verified' },
     };
-    let receive: ((id: string, limits: ProviderLimits) => void) | undefined;
+    let receive: ((id: string, limits: ProviderReport) => void) | undefined;
     const client = {
       cachedRouter: () => null,
       router: async () => [connected],
@@ -303,17 +303,17 @@ describe('live provider authentication', () => {
     const { result } = renderHook(() => useProviderFleet(client));
     await waitFor(() => expect(result.current.providers).toEqual([connected]));
     act(() => {
-      receive?.(connected.id, {
-        status: 'unauthenticated',
-        dynamic: { limits: [], note: 'Select Connect to sign in again.' },
-      });
+      receive?.(connected.id, providerReport(
+        { note: 'Select Connect to sign in again.' },
+        { status: 'unauthenticated' },
+      ));
     });
     expect(result.current.providers?.[0].status).toMatchObject({
       is_authenticated: false,
       auth_state: 'rejected',
       error: 'Select Connect to sign in again.',
     });
-    act(() => receive?.(connected.id, { status: 'ok', dynamic: { limits: [] } }));
+    act(() => receive?.(connected.id, providerReport()));
     expect(result.current.providers?.[0].status).toMatchObject({
       is_authenticated: true,
       auth_state: 'verified',
@@ -376,7 +376,7 @@ describe('live provider authentication', () => {
 describe('ProviderRows', () => {
   const signedIn = (fields: Partial<RouterProvider> = {}): RouterProvider => ({
     ...provider('github-copilot'),
-    status: { is_authenticated: true, auth_state: 'verified', label: 'signed-in session' },
+    status: { is_authenticated: true, auth_state: 'verified' },
     ...fields,
   });
 
@@ -448,7 +448,7 @@ describe('ProviderRows', () => {
   it('does not offer a limits panel for unlimited credits alone', () => {
     const account = signedIn({ limits: {
       status: 'ok', dynamic: { limits: [{ id: 'credits', label: 'Credits', is_unlimited: true }] },
-    } as ProviderLimits });
+    } as ProviderReport });
     render(<ProviderRows auth={state({ providers: [account] })} />);
     const row = screen.getByText(account.label).closest('[data-row-surface]');
     expect(row).not.toHaveAttribute('aria-expanded');
@@ -588,20 +588,15 @@ describe('ProviderRows', () => {
 
 describe('providerLimitsLine', () => {
   // The gateway puts the metered quota before the unlimited quotas.
-  const row = { scope: 'account', kind: 'requests', precision: 'exact', source: 'provider-api' };
   const copilot = (): RouterProvider => ({
     ...provider('github-copilot'),
-    status: { is_authenticated: true, auth_state: 'verified', label: 'signed-in session' },
-    limits: {
-      status: 'ok',
-      dynamic: {
+    status: { is_authenticated: true, auth_state: 'verified' },
+    limits: providerReport({
         quota_mark: '20%',
         limits: [
-          {
-            ...row,
+          limitRow({
             id: 'premium_interactions',
             label: 'Premium interactions',
-            is_unlimited: false,
             used: 150,
             limit: 1500,
             remaining: 1350,
@@ -609,22 +604,21 @@ describe('providerLimitsLine', () => {
               rank: 0, label: 'Premium interactions', value: '20% left',
               summary_text: 'Premium interactions 80% used', percent_left: 20, is_exhausted: false,
             },
-          },
-          { ...row, id: 'chat', label: 'Chat', is_unlimited: true,
+          }),
+          limitRow({ id: 'chat', label: 'Chat', is_unlimited: true,
             presentation: { rank: 1, label: 'Chat', value: 'unlimited',
-              summary_text: 'Chat unlimited', is_exhausted: false } },
-          { ...row, id: 'completions', label: 'Completions', is_unlimited: true },
+              summary_text: 'Chat unlimited', is_exhausted: false } }),
+          limitRow({ id: 'completions', label: 'Completions', is_unlimited: true }),
         ],
-      },
-    } as ProviderLimits,
+    }),
   });
 
   it('shows the reported quota number even without gateway presentation', () => {
     const legacy = {
       ...copilot(),
-      limits: { dynamic: { limits: [
-        { id: 'codex-5h', label: 'Codex 5h quota (%)', kind: 'rate', limit: 100, remaining: 45 },
-      ] } },
+      limits: providerReport({ limits: [
+        limitRow({ id: 'codex-5h', label: 'Codex 5h quota (%)', kind: 'rate', limit: 100, remaining: 45 }),
+      ] }),
     };
     expect(providerLimitsLine(legacy)).toBe('Codex 5h quota (%) 45% left');
     const meters = render(<ProviderLimitMeters provider={legacy} now={0} />);
@@ -638,11 +632,11 @@ describe('providerLimitsLine', () => {
   it('shows short legacy notes, including on rows that also report a number', () => {
     const legacy = {
       ...copilot(),
-      limits: { dynamic: { limits: [
-        { label: 'Weekly', remaining: 3, limit: 10, note: ' Ready after reset ' },
-        { label: 'Daily', note: 'No cap' },
-        { label: 'Other', note: 'The provider could not read this quota window.' },
-      ] } },
+      limits: providerReport({ limits: [
+        limitRow({ label: 'Weekly', remaining: 3, limit: 10, note: ' Ready after reset ' }),
+        limitRow({ label: 'Daily', note: 'No cap' }),
+        limitRow({ label: 'Other', note: 'The provider could not read this quota window.' }),
+      ] }),
     };
     expect(providerLimitsLine(legacy)).toBe('Weekly 3/10 left · Ready after reset · Daily No cap');
     render(<ProviderLimitMeters provider={legacy} now={0} />);

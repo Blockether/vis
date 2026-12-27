@@ -1,13 +1,28 @@
 import type { GatewayStreamReason } from './diagnostics';
 import {
-  applyAgentChanges, ATTACH_RETRY_MS, GatewayError, isAttachAccessError, mergeAgents, nextAttachRetryDelay, queuedTurnFromWire, REQUEST_TIMEOUT_MS,
-  taskFromWire, teamChangesFromWire, teamClocksFromWire, teamRowsFromWire, TURN_STREAM_EVENT_TYPES, TURN_TERMINAL_EVENT_TYPES,
-  type AgentChange, type AttachControl, type AttachFloor, type BackgroundTask, type GatewayClient, type StreamReady,
+  applyAgentChanges,
+  ATTACH_RETRY_MS,
+  GatewayError,
+  isAttachAccessError,
+  mergeAgents,
+  nextAttachRetryDelay,
+  queuedTurnFromWire,
+  REQUEST_TIMEOUT_MS,
+  taskFromWire,
+  teamChangesFromWire,
+  teamClocksFromWire,
+  teamRowsFromWire,
+  TURN_STREAM_EVENT_TYPES,
+  TURN_TERMINAL_EVENT_TYPES,
+  type AgentChange,
+  type AttachStreamReady,
+  type BackgroundTask,
+  type GatewayClient,
 } from './gateway';
 import { attachAction } from './transcript-store';
 import { registerMemoryOwner, type MemoryCell } from './perf';
 import { TURN_TERMINAL_EVENTS } from './gateway-vocabulary.generated';
-import type { AgentsAgent, AgentsTeamClock } from './wire.generated';
+import type { AgentsAgent, AgentsTeamClock, AttachRequest, SessionAttachCursor } from './wire.generated';
 import type { SessionAttached, SseEvent } from './types';
 import { onAway, onWake } from './wake';
 
@@ -25,7 +40,7 @@ type Elision = {
 };
 type Receipt = { kind: 'receipt'; tid: string; due?: number };
 type Unresolved = Elision | Receipt;
-type ColdWindow = { floor?: AttachFloor };
+type ColdWindow = { floor?: SessionAttachCursor };
 type ColdReads = {
   seq: number; epoch: string; openTid?: string; window?: ColdWindow;
   accepting: boolean; hasScreen: boolean; pending: number; failed: boolean;
@@ -58,7 +73,7 @@ type Session = {
   nameChanged: boolean;
 };
 type Stream = {
-  ready: StreamReady;
+  ready: AttachStreamReady;
   signal: AbortSignal;
   lastId: number;
   members: Set<string>;
@@ -910,7 +925,7 @@ export class SessionSubscriptionHub {
       this.replaceStream('http_error');
       return;
     }
-    const body: AttachControl = { attach: [], detach: [] };
+    const body: Required<AttachRequest> = { attach: [], detach: [] };
     const added = new Set<string>();
     const sent = new Map<string, PendingGeneration>();
     const controller = new AbortController();

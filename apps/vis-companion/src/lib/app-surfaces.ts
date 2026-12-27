@@ -7,20 +7,20 @@
 import viewSchema from '../../../../contract/schema/view.json';
 import { canOpenApp } from './app-view';
 import { nestedLiveNodes, type LiveNode, type LiveView } from './live-view';
+import type { ViewAppSurfaces } from './wire.generated';
 
 const SURFACES_SCHEMA = viewSchema.$defs.app_surfaces.properties;
 
-export type AppSessionSurface = 'sidebar' | 'chat' | 'off';
+/** The surfaces of an app after the defaults. */
+export type AppSurfaces = Readonly<Required<ViewAppSurfaces>>;
 
 /** Where the session menu opens an app (`app_surfaces.session`). CLOSED. */
-export const APP_SESSION_SURFACES = SURFACES_SCHEMA.session.enum as readonly AppSessionSurface[];
-
-export type AppSurfaces = Readonly<{ inline: boolean; session: AppSessionSurface }>;
+export const APP_SESSION_SURFACES = SURFACES_SCHEMA.session.enum as readonly AppSurfaces['session'][];
 
 /** The surfaces of an app that sends none (the schema defaults). */
 export const APP_SURFACE_DEFAULTS: AppSurfaces = {
   inline: SURFACES_SCHEMA.inline.default,
-  session: SURFACES_SCHEMA.session.default as AppSessionSurface,
+  session: SURFACES_SCHEMA.session.default as AppSurfaces['session'],
 };
 
 /** Read `surfaces` from the wire. An absent or unknown field takes its default. */
@@ -30,7 +30,7 @@ export function appSurfacesFromWire(raw: unknown): AppSurfaces | undefined {
   return {
     inline: typeof given.inline === 'boolean' ? given.inline : APP_SURFACE_DEFAULTS.inline,
     session: (APP_SESSION_SURFACES as readonly unknown[]).includes(given.session)
-      ? (given.session as AppSessionSurface)
+      ? (given.session as AppSurfaces['session'])
       : APP_SURFACE_DEFAULTS.session,
   };
 }

@@ -8,9 +8,8 @@ import {
   MCP_APP_PROXY_HTML,
   parseMcpAppEnvelope,
   type McpAppDisplayMode,
-  type McpAppEnvelope,
 } from '../lib/mcp-app';
-import type { IterationAttachment } from '../lib/wire.generated';
+import type { IterationAttachment, McpAppEnvelope } from '../lib/wire.generated';
 import { OverlayScreen } from './DocArtifact';
 import { FullScreenIcon } from './icons';
 import { Item } from '@/components/ui/item';
@@ -23,7 +22,7 @@ const INLINE_START_HEIGHT = 320;
 
 /** The name of the tool, as its view shows it. */
 function appTitle(envelope: McpAppEnvelope): string {
-  const title = envelope.tool.title;
+  const title = 'title' in envelope.tool ? envelope.tool.title : undefined;
   return typeof title === 'string' && title.trim() ? title : envelope.tool.name;
 }
 

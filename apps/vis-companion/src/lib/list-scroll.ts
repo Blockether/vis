@@ -13,13 +13,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 import { readParked, writeParked } from './parked';
-
-/** Minimal view of a scroll container; a real element satisfies it. */
-export interface ScrollBox {
-  scrollTop: number;
-  readonly scrollHeight: number;
-  readonly clientHeight: number;
-}
+import type { ScrollBox } from './reading-position';
 
 /** A row, and how far its top sat below the top edge of the scroller (px). */
 export interface ListAnchor {

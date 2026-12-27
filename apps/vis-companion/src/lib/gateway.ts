@@ -9,19 +9,13 @@ import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
 import { identityLogin, isMemberAt, readerAt, scopeAt, signedFetch, within } from './identity-transport';
-import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
+import { privateLinkRoute, type PrivateLinkRoute } from './private-links';
 import { activityProjectionFromWire } from './activity';
 import taskSchema from '../../../../contract/schema/task.json';
-import type gatewaySchema from '../../../../contract/schema/gateway.json';
 import {
   GOAL_HISTORY_LIMIT, GOAL_ACTORS, GOAL_REASONS, GOAL_OBJECTIVE_LIMIT, GOAL_STATUSES, SPEECH_JOB_EVENT, TURN_EXECUTION_TERMINAL,
   TURN_SETTLED, TURN_STREAM_EVENTS, TURN_TERMINAL_EVENTS,
 } from './gateway-vocabulary.generated';
-import type {
-  LiveVoiceCapabilities,
-  LiveVoiceSnapshot,
-  LiveVoiceStart,
-} from './live-voice-protocol';
 import { unreadTurnCount } from './unread';
 import type { PushGateway } from './relay';
 import {
@@ -31,11 +25,6 @@ import {
   writeCachedAttachment,
 } from './attachment-cache';
 import { hasWaveHeader } from './waveform';
-import type {
-  PromptAuditDecision,
-  PromptAuditState,
-  PromptAuditVerdict,
-} from './prompt-audit';
 import {
   clearDraftMessage,
   dirtySessionIds,
@@ -52,112 +41,158 @@ import type {
   ActivityProjection,
   AgentsAgent,
   AgentsTeamClock,
+  AppList,
+  AttachRequest,
+  AttachResponse,
   AttachmentLink,
+  AutomationsAutomation,
+  AutomationsInput,
+  AutomationsList,
+  AutomationsPatch,
+  AutomationsRun,
+  AutomationsRunList,
+  AutomationsSecretCreated,
+  AutomationsSecretKind,
+  Capabilities,
+  CapabilitySpeechVoice,
+  ConfigMcpServer,
+  DecisionAnswer,
+  DecisionModel,
+  DeviceRegistered,
+  DeviceRegistration,
+  Devices,
+  DictationStart,
+  ExtensionReload,
   FileOpeners,
   FilePreview,
   FsEntry,
   FsListing,
+  GatewayStatus,
   GenerationModels,
   GoalControl,
   Health,
+  MachineOrder,
+  McpAppRpcAnswer,
+  McpAuthFlow,
+  McpServer,
+  McpServerWrite,
+  McpServers,
+  McpTest,
+  McpTokenStatus,
   Project,
+  ProjectDeleteResult,
+  ProjectList,
   ProjectOverview,
+  PromptAudit,
+  PromptAuditAccept,
+  PromptAuditAuditor,
+  PromptAuditDecision,
+  PromptAuditDecisionRequest,
+  PromptAuditSend,
+  PromptAuditSendRequest,
+  ProviderAccount,
+  ProviderAuthPurpose,
+  ProviderLimits,
+  ProviderReport,
+  ProviderResetOutcome,
+  Proxy,
   QueuePausedMarker,
+  Removed,
   RequestKind,
+  ReviewRequest,
+  ReviewSnapshot,
+  RunningProcesses,
   Session,
   SessionAlert,
+  SessionAppLaunched,
+  SessionAppLaunchers,
+  SessionArchive,
   SessionArtifactRow,
+  SessionArtifacts,
+  SessionAttachCursor,
+  SessionCreateRequest,
   SessionCreated,
   SessionForkTurns,
+  SessionFsOpen,
   SessionGoal,
   SessionGoals,
-  Space,
-  SpacePage,
   SessionModel,
   SessionModelPair,
   SessionModelUpdatedPayload,
+  SessionRead,
+  SessionSearch as WireSessionSearch,
+  SessionShelfRest,
+  SessionSlashes,
   SessionTeam,
+  SessionWrapped,
+  Setting,
+  SettingPreviewResult,
+  SettingValue,
+  Settings,
+  SettingsItems,
+  SettingsTarget,
+  Space,
+  SpaceDeleted,
+  SpacePage,
+  SpeechVoice,
+  SpeechVoices,
+  StreamReady,
+  Task,
+  TaskCancel,
+  TaskLog,
+  Transcript,
+  TranscriptSearch,
   Turn,
+  TurnAttachments,
+  TurnCancel,
   TurnComment,
   TurnCouncil,
+  TurnList,
   TurnQueuedPayload,
   TurnSteps,
+  Upload,
+  ViewLog,
+  ViewOperatorAction,
+  ViewOutcome,
+  VisualizationState,
+  VoiceJob,
+  VoiceLiveCapabilities,
+  VoiceLiveSnapshot,
+  VoiceLiveStart,
+  VoiceModel,
 } from './wire.generated';
 import type {
   ArchiveView,
-  DecisionAnswer,
-  DecisionModel,
   AuthFlow,
-  AuthPurpose,
   AuthVerdict,
   BandWindow,
   QueuedAttachment,
   QueuedTurn,
-  ProviderAccount,
-  ProviderLimits,
-  ProviderResetOutcome,
   ProviderPreset,
-  ProviderStatus,
   RouterModelDetails,
   RouterProvider,
   GatewayAttachment,
-  GatewayCapabilities,
   GatewayConn,
   FileSuggestion,
-  GatewayStatus,
-  SessionUsage,
-  SettingsResponse,
-  SettingsTarget,
-  SlashCommand,
+  SessionUsageTotals,
   SseEvent,
-  Toggle,
   HeldAttachment,
   HeldStep,
   HeldTurn,
-  PushDevice,
-  PushDeviceInput,
-  PushStatus,
-  SpeechJob,
-  SpeechVoice,
-  SpeechVoices,
-  VoiceJob,
-  VoiceModelState,
   VoiceProgress,
   VoiceTranscript,
-  McpAuthFlow,
-  McpAuthStatus,
-  McpServer,
-  McpKeep,
-  McpServerInput,
-  McpServersResponse,
-  McpTestResult,
-  ExtensionReload,
-  SettingPreviewResult,
-  SettingValue,
 } from './types';
 import { PROTOCOL_HEADERS } from './compat';
 import { SessionTranscript } from './session-transcript';
 import { inputViewsFromWire, type HumanInputRequest } from './human-input';
-import type { ViewAction, ViewActionOutcome } from './view';
-import type { McpAppRpcAnswer } from './mcp-app';
+import type { TranscriptHit } from './transcript-hit';
 import {
   appSummary,
   applyLivePatch,
   liveViewFromWire,
   liveViewsFromWire,
-  type LiveLogPage,
   type LiveView,
 } from './live-view';
-import type {
-  Automation,
-  AutomationInput,
-  AutomationList,
-  AutomationPatch,
-  AutomationRun,
-  AutomationRunList,
-  AutomationSecret,
-  AutomationSecretKind,
-} from './automations';
 import {
   flushSnapshots,
   hydrateSnapshots,
@@ -174,14 +209,6 @@ import {
 } from './diagnostics';
 import { checkForegroundClock } from './wake';
 import { attachmentUploadKey } from './attachment-identity';
-
-export type TaskCancelOutcome =
-  | { requested: true }
-  | { requested: false; reason: (typeof taskSchema.$defs.cancel.properties.reason.enum)[number] };
-
-export type TurnCancelOutcome =
-  | { accepted?: true; status: 'cancelling'; turn_id?: string; also_cancelled?: string[] }
-  | { accepted: false; reason: 'no_running_turn' | 'not_running'; turn_id?: string; turn_status?: string };
 
 export class GatewayError extends Error {
   status: number;
@@ -274,16 +301,9 @@ export function onTurnSubmitted(listener: (sid: string, gateway: string) => void
 }
 
 /** An uploaded attachment as a turn names it. */
-interface UploadedAttachment {
-  native_input?: boolean;
-  upload_id: string;
-  filename: string;
-  media_type: string;
-  size: number;
-  reference?: string | null;
-}
+type UploadedAttachment = Upload &
+  Pick<GatewayAttachment, 'filename' | 'media_type' | 'native_input' | 'reference' | 'origin'>;
 
-type AttachmentUploadResult = Pick<UploadedAttachment, 'upload_id' | 'size'>;
 type AttachmentUploadProgress = (sent: number, total: number) => void;
 // The lifetime of a stored upload on the gateway.
 const ATTACHMENT_UPLOAD_TTL_MS = 10 * 60 * 1000;
@@ -291,7 +311,7 @@ const ATTACHMENT_UPLOAD_TTL_MS = 10 * 60 * 1000;
 /** A draft upload that the same client and session can use at Send. */
 interface StagedTurnAttachment {
   readonly sid: string;
-  readonly result: Promise<AttachmentUploadResult>;
+  readonly result: Promise<Upload>;
   isUsable: () => boolean;
   discard: (pendingOnly?: boolean) => void;
   observeProgress: (listener: AttachmentUploadProgress) => () => void;
@@ -326,7 +346,7 @@ export interface SessionMatchHit {
   turnId?: string;
   turnPosition?: number;
   part?: string;
-  side: 'request' | 'reply' | 'thinking';
+  side: TranscriptHit['side'];
   requestKind?: RequestKind;
   council?: TurnCouncil;
   snippet: string;
@@ -353,26 +373,6 @@ export interface SessionMatch {
   hits: SessionMatchHit[];
 }
 
-interface RawSessionMatch {
-  rank?: number;
-  is_in_title?: boolean;
-  is_in_request?: boolean;
-  is_in_reply?: boolean;
-  is_in_thinking?: boolean;
-  request_snippet?: string | null;
-  reply_snippet?: string | null;
-  hits?: {
-    turn_id?: string;
-    turn_position?: number;
-    part?: string;
-    side?: string;
-    snippet?: string | null;
-    at?: number | null;
-    request_kind?: RequestKind;
-    council?: TurnCouncil;
-  }[];
-}
-
 /**
  * One answer of THE session search (`GET /v1/sessions/actions/search`), the one
  * every client asks. A blank query answers the RECENTS, a query the sessions whose
@@ -388,33 +388,6 @@ export interface SessionSearch {
   hasMore: boolean;
 }
 
-export interface TranscriptSearchHit {
-  turn_id: string;
-  turn_position: number;
-  side: SessionMatchHit['side'];
-  part?: string;
-  /** Which match of its part this hit is, from 0. */
-  occurrence: number;
-  snippet: string;
-  offsets: { start: number; end: number }[];
-}
-
-export interface TranscriptSearchPage {
-  hits: TranscriptSearchHit[];
-  total: number;
-  next_offset: number | null;
-}
-
-export interface TranscriptSearchTarget {
-  turnId: string;
-  turnPosition?: number;
-  side: SessionMatchHit['side'];
-  part?: string;
-  occurrence?: number;
-  terms: readonly string[];
-  mode?: FindMode;
-}
-
 /** How transcript find reads its query: case, and text or a regular expression. */
 export interface FindMode {
   matchCase: boolean;
@@ -422,7 +395,7 @@ export interface FindMode {
 }
 
 /** A search row's `match`, in the shape the app paints. */
-function sessionMatch(sessionId: string, m: RawSessionMatch): SessionMatch {
+function sessionMatch(sessionId: string, m: NonNullable<Session['match']>): SessionMatch {
   return {
     sessionId,
     rank: Number(m.rank ?? 0),
@@ -643,29 +616,12 @@ const MAX_SILENT_TRIES = 4;
  * `patch_event` `is_elided`). Only an opened app needs it, and that app reads its
  * view again. An older gateway ignores the option and sends every patch.
  */
-export interface StreamReady extends SseEvent {
-  type: 'stream.ready';
-  stream_id: string;
-  epoch: string;
-  max_sessions: number;
-}
+/** The first frame of the event stream. The hub follows the limit that the gateway names. */
+export type AttachStreamReady = Pick<StreamReady, 'type' | 'stream_id' | 'epoch'> & { max_sessions: number };
 
-export interface AttachRequest {
-  session_id: string;
-  attach_id: number;
-  after?: number;
-  epoch?: string;
-}
-
-export interface AttachControl {
-  attach: AttachRequest[];
-  detach: string[];
-}
-
-export interface AttachControlResult {
-  attached: Pick<AttachRequest, 'session_id' | 'attach_id'>[];
-  detached: string[];
-  missing: string[];
+function isAttachStreamReady(event: SseEvent): event is SseEvent & AttachStreamReady {
+  return event?.type === 'stream.ready' && typeof event.stream_id === 'string' &&
+    typeof event.epoch === 'string' && typeof event.max_sessions === 'number';
 }
 
 /** What a session holds in the sections that stay closed for a member. */
@@ -1065,17 +1021,17 @@ export function onProviderAuthChange(base: string, receive: () => void): () => v
 
 const providerLimitsListeners = new Map<
   string,
-  Set<(providerId: string, limits: ProviderLimits) => void>
+  Set<(providerId: string, limits: ProviderReport) => void>
 >();
 /** Setting writes per gateway base URL, so other mounted screens read the new value. */
-const settingListeners = new Map<string, Set<(updated: Toggle) => void>>();
+const settingListeners = new Map<string, Set<(updated: Setting) => void>>();
 
 /**
  * Hear every setting write on the gateway at `base`. A row in one screen can change
  * what another screen shows: Settings turns off simplified thinking modes, and the
  * open session's reasoning chip must list the exact levels at once.
  */
-export function onSettingChange(base: string, receive: (updated: Toggle) => void): () => void {
+export function onSettingChange(base: string, receive: (updated: Setting) => void): () => void {
   let listeners = settingListeners.get(base);
   if (!listeners) {
     listeners = new Set();
@@ -1157,7 +1113,7 @@ export function onRouterRefresh(base: string, receive: (rows: RouterProvider[], 
   };
 }
 // A retry on another screen/client still represents the same account operation.
-const providerResetInflight = new Map<string, Promise<ProviderResetOutcome>>();
+const providerResetInflight = new Map<string, Promise<ProviderResetOutcome['outcome']>>();
 /** In-flight router reads per base URL, so concurrent opens cost one request. */
 const routerInflight = new Map<string, Promise<RouterProvider[]>>();
 
@@ -1167,7 +1123,7 @@ const capabilityReads = new Map<string, number>();
 /** One shared capabilities read per gateway, regardless of how many screens mount. */
 type CapabilityFlight = {
   controller: AbortController;
-  promise: Promise<GatewayCapabilities>;
+  promise: Promise<Capabilities>;
 };
 const capabilityFlights = new Map<string, CapabilityFlight>();
 
@@ -1179,14 +1135,6 @@ const capabilityFlights = new Map<string, CapabilityFlight>();
  * facts such as capabilities and devices have an explicit freshness window.
  */
 const snapshots = new Map<string, unknown>();
-
-/**
- * One machine's push facts: who it will wake, and whether it can wake anyone.
- */
-export interface DevicesState {
-  devices: PushDevice[];
-  push: PushStatus;
-}
 
 /**
  * How long ONE read of a machine's device list answers for every caller.
@@ -1205,26 +1153,24 @@ const DEVICES_FRESH_MS = 60_000;
 const deviceReads = new Map<string, number>();
 
 /** A device-list read already in the air, so overlapping callers share it. */
-const deviceFlights = new Map<string, Promise<DevicesState>>();
+const deviceFlights = new Map<string, Promise<Devices>>();
 /** Background transcript reads already in flight, shared by every client instance. */
 const transcriptPrefetches = new Map<string, Promise<boolean>>();
 /** Shared reads finish into the cache even when one reader leaves. */
 const transcriptReads = new Map<string, Promise<HeldTurn[]>>();
 const healthReads = new Map<string, { work: Promise<Health>; controller: AbortController; readers: number }>();
 const healthAnswers = new Map<string, { at: number; answer: Health }>();
-const asrReads = new Map<string, Promise<VoiceModelState>>();
-const asrAnswers = new Map<string, { at: number; state?: VoiceModelState }>();
+const asrReads = new Map<string, Promise<VoiceModel>>();
+const asrAnswers = new Map<string, { at: number; state?: VoiceModel }>();
 const ASR_SHARE_MS = 2_000;
 interface CreationControls {
-  settings: Partial<Record<string, Toggle>>;
+  settings: Partial<Record<string, Setting>>;
   detail: RouterModelDetails | null;
   provider?: string;
 }
 
 // A short handoff across clients, not a second persistent settings cache.
 const creationControls = new Map<string, CreationControls>();
-
-export type AttachFloor = { epoch: string; cursor: number };
 
 interface SessionViewsAnswer {
   live_views: { views: unknown[] };
@@ -1233,7 +1179,7 @@ interface SessionViewsAnswer {
 
 interface SessionOpenSnapshot {
   session: Session;
-  attach: AttachFloor;
+  attach: SessionAttachCursor;
   transcript: HeldTurn[];
   liveViews: LiveView[];
   inputViews: HumanInputRequest[];
@@ -1315,9 +1261,6 @@ const listedSessions = new Set<string>();
  * against the tiny `/v1/sessions/:id` payload we already fetch.
  */
 const transcriptStamps = new Map<string, string>();
-
-type SessionCreateFields = typeof gatewaySchema.$defs.session_create_request.properties;
-type SessionSource = SessionCreateFields['sources']['items']['enum'][number];
 
 /** Only fetch what the screen mounts before its first paint. */
 export const FIRST_PAINT_TURNS = 2;
@@ -1760,20 +1703,11 @@ export interface ProjectPage {
    * held rows and adds these counts to its status and to its `hidden` count. Empty
    * on a read without a shelf limit, and absent from pins written by older clients.
    */
-  spaceSessionsRest?: ShelfRest[];
+  spaceSessionsRest?: SessionShelfRest[];
   /** The matching wall on a head read; absent from pins written by older clients. */
   spacePage?: SpacePage | null;
 }
 
-/** The facts of the shelf rows one band did not receive (`space_sessions_rest`). */
-export interface ShelfRest {
-  space_id: string;
-  sessions: number;
-  live: number;
-  awaiting: number;
-  unread: number;
-  stopped: number;
-}
 /**
  * The project windows ONE reader is holding, and the validator each was issued
  * under (`listProjectPage`).
@@ -1832,55 +1766,21 @@ export function sessionTeamFromWire(raw: unknown): SessionTeam | null {
   return count(active) && count(total) ? { active: active as number, total: total as number } : null;
 }
 
-interface ResourceUsage {
-  cpu_percent: number | null;
-  rss_bytes: number | null;
-}
+/** A Task as the app holds it. */
+export type BackgroundTask = Pick<Task, 'id' | 'session_id' | 'name' | 'kind' | 'state' | 'cancel_reason' | 'label'> &
+  Partial<Pick<Task, 'origin' | 'started_at' | 'detached'>> & { view_ids: readonly string[] };
 
-export interface ResourceSnapshot {
-  processes: RunningProcess[];
-  partial: boolean;
-  host_memory_bytes: number | null;
-  host_used_bytes: number | null;
-  host_cpu_count: number | null;
-  host_cpu_percent: number | null;
-  host_swap_bytes: number | null;
-  host_swap_used_bytes: number | null;
-  gateway: ResourceUsage & { pid: number | null };
-  other: ResourceUsage;
-}
-
-export interface RunningProcess extends ResourceUsage {
-  id: string;
-  session_id: string;
-  label: string;
-  pid: number;
-  is_tty: boolean;
-}
-
-export interface BackgroundTask {
-  origin?: { turn?: number | null; iteration?: number | null; block?: string; extension?: string };
-  id: string;
-  session_id: string;
-  name: string;
-  kind: string;
-  state: string;
-  cancel_reason?: string;
-  view_ids: readonly string[];
-  started_at?: number;
-  /** The block does not wait for this Task. */
-  detached?: boolean;
-  /** The command summary or the full tool name. */
-  label?: string;
+function isWord<T extends string>(words: readonly string[], value: unknown): value is T {
+  return typeof value === 'string' && words.includes(value);
 }
 
 export function taskFromWire(raw: unknown): BackgroundTask | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const { id, session_id, name, kind, state, cancel_reason, view_ids, started_at, label, detached, origin } = raw as Record<string, unknown>;
   if (typeof id !== 'string' || !id || typeof session_id !== 'string' || !session_id || typeof name !== 'string'
-    || typeof kind !== 'string' || !taskSchema.$defs.kind.enum.includes(kind)
-    || typeof state !== 'string' || !taskSchema.$defs.state.enum.includes(state)
-    || (cancel_reason !== undefined && (typeof cancel_reason !== 'string' || !taskSchema.properties.cancel_reason.enum.includes(cancel_reason)))
+    || !isWord<Task['kind']>(taskSchema.$defs.kind.enum, kind) || !isWord<Task['state']>(taskSchema.$defs.state.enum, state)
+    || (cancel_reason !== undefined
+      && !isWord<NonNullable<Task['cancel_reason']>>(taskSchema.properties.cancel_reason.enum, cancel_reason))
     || !Array.isArray(view_ids) || !view_ids.every((id): id is string => typeof id === 'string')) return null;
   const extension = origin && typeof origin === 'object' && 'extension' in origin ? origin.extension : undefined;
   const maxLabel = taskSchema.properties.label.maxLength;
@@ -2311,55 +2211,6 @@ async function playableSource(blob: Blob): Promise<ObjectUrl> {
   return new ObjectUrl(blob);
 }
 
-export type SessionAppLauncher = {
-  extension: string;
-  key: string;
-  title: string;
-  icon: LiveView['icon'] | null;
-  view_id: string | null;
-};
-
-export type ReviewScope = 'session' | 'all' | 'latest' | 'head' | 'base' | 'checkpoint';
-
-export type ReviewAction = 'read' | 'refresh' | 'undo_file' | 'undo_checkpoint' | 'restore'
-  | 'commit' | 'commit_push' | 'push' | 'push_branch' | 'pull' | 'checks' | 'tests' | 'ai' | 'send';
-
-export type ReviewThread = { path: string; line: number; body: string };
-
-export type ReviewRequest = {
-  action: ReviewAction;
-  scope?: ReviewScope;
-  checkpoint?: string;
-  path?: string;
-  full?: boolean;
-  merged?: boolean;
-  revision?: string;
-  message?: string;
-  branch?: string;
-  threads?: ReviewThread[];
-};
-
-export type ReviewFile = {
-  path: string;
-  added: number;
-  removed: number;
-  diff: string;
-  before_url?: string;
-  after_url?: string;
-  preview_note?: string;
-};
-
-export type ReviewResponse = {
-  revision: string;
-  files: ReviewFile[];
-  checkpoints: { id: string; label: string }[];
-  git?: { branch: string; ahead: number; behind: number };
-  findings?: ReviewThread[];
-  summary?: string;
-  log?: string[];
-  message?: string;
-};
-
 export class GatewayClient {
   readonly base: string;
   private readonly token?: string;
@@ -2661,11 +2512,11 @@ export class GatewayClient {
     });
   }
 
-  liveVoiceCapabilities(signal?: AbortSignal): Promise<LiveVoiceCapabilities> {
+  liveVoiceCapabilities(signal?: AbortSignal): Promise<VoiceLiveCapabilities> {
     return this.request('GET', '/v1/voice/live/capabilities', undefined, signal);
   }
 
-  async startLiveVoice(sid: string, clientId: string, muted: boolean): Promise<LiveVoiceStart> {
+  async startLiveVoice(sid: string, clientId: string, muted: boolean): Promise<VoiceLiveStart> {
     const { asrEngine, ttsEngine } = await getSpeechPrefs();
     const providers = await this.liveVoiceProviders(asrEngine, ttsEngine);
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/voice/live`, {
@@ -2693,7 +2544,7 @@ export class GatewayClient {
     return { ...(asr ? { asr_engine: asr } : {}), ...(tts ? { tts_engine: tts } : {}) };
   }
 
-  liveVoiceSnapshot(sid: string, vid: string): Promise<LiveVoiceSnapshot> {
+  liveVoiceSnapshot(sid: string, vid: string): Promise<VoiceLiveSnapshot> {
     return this.request(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/voice/live/${encodeURIComponent(vid)}`,
@@ -2799,8 +2650,8 @@ export class GatewayClient {
    * Last capabilities payload seen for THIS gateway — the first frame for every
    * session and settings panel. The payload is also durable across an app kill.
    */
-  cachedCapabilities(): GatewayCapabilities | null {
-    return readSnapshot<GatewayCapabilities>(this.snapshotKey('capabilities'));
+  cachedCapabilities(): Capabilities | null {
+    return readSnapshot<Capabilities>(this.snapshotKey('capabilities'));
   }
 
   /**
@@ -2814,9 +2665,9 @@ export class GatewayClient {
   async capabilities(
     signal?: AbortSignal,
     opts?: { force?: boolean },
-  ): Promise<GatewayCapabilities> {
+  ): Promise<Capabilities> {
     const key = this.snapshotKey('capabilities');
-    const held = readSnapshot<GatewayCapabilities>(key);
+    const held = readSnapshot<Capabilities>(key);
     if (!opts?.force && held && Date.now() - (capabilityReads.get(key) ?? 0) < PANEL_TTL_MS)
       return held;
 
@@ -2829,13 +2680,13 @@ export class GatewayClient {
     }
     if (!flight) {
       const controller = new AbortController();
-      const promise = this.request<GatewayCapabilities>(
+      const promise = this.request<Capabilities>(
         'GET',
         '/v1/capabilities',
         undefined,
         controller.signal,
       ).then((response) => {
-        const answer = reconcileRow(readSnapshot<GatewayCapabilities>(key), response);
+        const answer = reconcileRow(readSnapshot<Capabilities>(key), response);
         writeSnapshot(key, answer);
         capabilityReads.set(key, Date.now());
         return answer;
@@ -2894,7 +2745,7 @@ export class GatewayClient {
    * and over on an answer that rarely changes, so it paints this and revalidates
    * instead of asking `Checking…` every time (see `lib/notify-verdict.ts`).
    */
-  cachedDevices(): DevicesState | null {
+  cachedDevices(): Devices | null {
     return readSnapshot(this.snapshotKey('devices'));
   }
 
@@ -2906,15 +2757,15 @@ export class GatewayClient {
    * sweep, push registration and the panel that opens on top of them cost the
    * machine a single request between them.
    */
-  async devices(signal?: AbortSignal): Promise<DevicesState> {
+  async devices(signal?: AbortSignal): Promise<Devices> {
     const key = this.snapshotKey('devices');
-    const held = readSnapshot<DevicesState>(key);
+    const held = readSnapshot<Devices>(key);
     if (held && Date.now() - (deviceReads.get(key) ?? 0) < DEVICES_FRESH_MS) {
       return held;
     }
     const flight = deviceFlights.get(key);
     if (flight) return flight;
-    const reading = this.request<DevicesState>('GET', '/v1/devices', undefined, signal)
+    const reading = this.request<Devices>('GET', '/v1/devices', undefined, signal)
       .then((response) => {
         writeSnapshot(key, response);
         writeSnapshot(this.snapshotKey('devices-unsupported'), false);
@@ -2949,14 +2800,14 @@ export class GatewayClient {
    * held list instead of being re-read: the panel reloading after a press asks
    * this machine nothing.
    */
-  async registerDevice(input: PushDeviceInput): Promise<{ device: PushDevice; push: PushStatus }> {
-    const response = await this.request<{ device: PushDevice; push: PushStatus }>(
+  async registerDevice(input: DeviceRegistration): Promise<DeviceRegistered> {
+    const response = await this.request<DeviceRegistered>(
       'POST',
       '/v1/devices',
       input,
     );
     const key = this.snapshotKey('devices');
-    const held = readSnapshot<DevicesState>(key);
+    const held = readSnapshot<Devices>(key);
     if (held) {
       writeSnapshot(key, {
         devices: [
@@ -2972,8 +2823,8 @@ export class GatewayClient {
   }
 
   /** What the list says has changed, so the next read of it asks again. */
-  async unregisterDevice(token: string): Promise<{ is_removed: boolean }> {
-    const response = await this.request<{ is_removed: boolean }>(
+  async unregisterDevice(token: string): Promise<Removed> {
+    const response = await this.request<Removed>(
       'DELETE',
       `/v1/devices/${encodeURIComponent(token)}`,
     );
@@ -3011,7 +2862,7 @@ export class GatewayClient {
     start?: boolean;
     signal?: AbortSignal;
     engine?: string | null;
-  } = {}): Promise<VoiceModelState> {
+  } = {}): Promise<VoiceModel> {
     const path = withEngine('/v1/voice/model', engine);
     const key = `${this.base}\u0000${path}\u0000${this.token ?? ''}`;
     const held = asrAnswers.get(key);
@@ -3019,9 +2870,9 @@ export class GatewayClient {
       return Promise.resolve(held.state);
     }
     const read = () => {
-      const answer: { at: number; state?: VoiceModelState } = { at: 0 };
+      const answer: { at: number; state?: VoiceModel } = { at: 0 };
       asrAnswers.set(key, answer);
-      return this.request<VoiceModelState>(start ? 'POST' : 'GET', path, undefined, start ? signal : undefined)
+      return this.request<VoiceModel>(start ? 'POST' : 'GET', path, undefined, start ? signal : undefined)
         .then((state) => {
           answer.at = Date.now();
           answer.state = state;
@@ -3048,12 +2899,12 @@ export class GatewayClient {
     engine?: string | null;
     voice?: string;
     isLicenseAccepted?: boolean;
-  } = {}): Promise<VoiceModelState> {
+  } = {}): Promise<VoiceModel> {
     const query = new URLSearchParams();
     if (voice) query.set('voice_id', voice);
     if (isLicenseAccepted) query.set('is_license_accepted', 'true');
     const path = `/v1/speech/model${query.size ? `?${query.toString()}` : ''}`;
-    return this.request<VoiceModelState>(
+    return this.request<VoiceModel>(
       start ? 'POST' : 'GET',
       withEngine(path, engine),
       undefined,
@@ -3090,11 +2941,11 @@ export class GatewayClient {
     clip: Blob,
     about: { name: string; lang?: string; text?: string },
     { signal, engine }: { signal?: AbortSignal; engine?: string | null } = {},
-  ): Promise<SpeechVoice> {
+  ): Promise<CapabilitySpeechVoice> {
     const query = new URLSearchParams({ name: about.name });
     if (about.lang) query.set('lang', about.lang);
     if (about.text) query.set('text', about.text);
-    const answer = await this.request<{ voice: SpeechVoice }>(
+    const answer = await this.request<SpeechVoice>(
       'POST',
       withEngine(`/v1/speech/voices?${query.toString()}`, engine),
       clip,
@@ -3171,7 +3022,7 @@ export class GatewayClient {
       },
       async (response) =>
         response.status === 202
-          ? { kind: 'job' as const, job: (await response.json()) as SpeechJob }
+          ? { kind: 'job' as const, job: (await response.json()) as VoiceJob }
           : { kind: 'audio' as const, blob: await response.blob() },
     );
     if (answer.kind === 'audio') return answer.blob;
@@ -3261,13 +3112,13 @@ export class GatewayClient {
    * job's own event stream pushes the terminal frame; a failed stream falls back to
    * reading the job resource, so an odd proxy cannot strand the audio.
    */
-  private async awaitSpeechJob(job: SpeechJob, signal?: AbortSignal): Promise<SpeechJob> {
+  private async awaitSpeechJob(job: VoiceJob, signal?: AbortSignal): Promise<VoiceJob> {
     const path = `/v1/speech/jobs/${encodeURIComponent(job.id)}`;
     const deadline = Date.now() + SPEECH_JOB_TIMEOUT_MS;
     let latest = job;
     if (!latest.is_done) {
       try {
-        latest = await this.followJobStream<SpeechJob>(
+        latest = await this.followJobStream<VoiceJob>(
           path,
           job.id,
           { event: SPEECH_JOB_EVENT, stream: 'speech_job', label: 'speech', end: 'the audio' },
@@ -3283,7 +3134,7 @@ export class GatewayClient {
         throw new GatewayError(0, 'the machine did not finish speaking in time');
       }
       await new Promise((resolve) => setTimeout(resolve, SPEECH_JOB_POLL_MS));
-      latest = await this.request<SpeechJob>('GET', path, undefined, signal);
+      latest = await this.request<VoiceJob>('GET', path, undefined, signal);
     }
     if (latest.error) throw new GatewayError(0, latest.error);
     return latest;
@@ -3518,7 +3369,7 @@ export class GatewayClient {
   }
 
   async openDictation(sid: string): Promise<WebSocket> {
-    const { media_path, ticket } = await this.request<{ media_path: string; ticket: string }>(
+    const { media_path, ticket } = await this.request<DictationStart>(
       'POST', `/v1/sessions/${encodeURIComponent(sid)}/voice/dictation`,
     );
     const socket = new WebSocket(this.liveVoiceMediaUrl(media_path), ['vis-voice.v1', `vis-ticket.${ticket}`]);
@@ -3587,7 +3438,7 @@ export class GatewayClient {
           accepted.id,
           (tick) =>
             report({
-              phase: tick.phase,
+              phase: tick.phase ?? 'queued',
               progress: tick.progress ?? 0,
               engine: tick.engine,
             }),
@@ -3614,15 +3465,15 @@ export class GatewayClient {
     return this.snapshotKey(kind, `${this.settingsQuery(target)}/${id}`);
   }
 
-  cachedSettings(target?: SettingsTarget): SettingsResponse | null {
-    const cached = readSnapshot<SettingsResponse>(this.settingsKey('settings', target));
+  cachedSettings(target?: SettingsTarget): Settings | null {
+    const cached = readSnapshot<Settings>(this.settingsKey('settings', target));
     return this.hasSettingsCatalogRevision(cached) ? cached : null;
   }
 
   /** Register paired identities with the primary; its durable order is authoritative. */
   async machineOrder(ids: string[], signal?: AbortSignal): Promise<string[]> {
     if (this.isMember) return ids;
-    const response = await this.request<{ machine_ids: string[] }>(
+    const response = await this.request<MachineOrder>(
       'POST',
       '/v1/machines/order',
       { machine_ids: ids },
@@ -3640,12 +3491,12 @@ export class GatewayClient {
     signal?: AbortSignal,
     target?: SettingsTarget,
     contextSessionId?: string,
-  ): Promise<SettingsResponse> {
+  ): Promise<Settings> {
     // Naming the open session marks the rows its own scopes decide (`overridden_by`).
     const context = contextSessionId
       ? `&context_session_id=${encodeURIComponent(contextSessionId)}`
       : '';
-    const response = await this.request<SettingsResponse>(
+    const response = await this.request<Settings>(
       'GET',
       `/v1/settings?channel=all&${this.settingsQuery(target)}${context}`,
       undefined,
@@ -3661,28 +3512,29 @@ export class GatewayClient {
    * until a round trip lands, on every session open, for a value that changes
    * once in a blue moon.
    */
-  cachedSetting(id: string, target?: SettingsTarget): Toggle | null {
-    return readSnapshot<Toggle>(this.settingsKey('setting', target, id));
+  cachedSetting(id: string, target?: SettingsTarget): Setting | null {
+    return readSnapshot<Setting>(this.settingsKey('setting', target, id));
   }
 
   /** Read and cache one setting without asking for the full catalog. */
-  async setting(id: string, signal?: AbortSignal, target?: SettingsTarget): Promise<Toggle> {
+  async setting(id: string, signal?: AbortSignal, target?: SettingsTarget): Promise<Setting> {
     const item = (await this.readSettingsItems([id], [], target, signal))?.[id];
-    if (item?.setting?.id !== id) {
-      const status = item?.status ?? 502;
+    const setting = item && 'setting' in item ? item.setting : undefined;
+    if (setting?.id !== id) {
+      const status = item && 'status' in item ? item.status : 502;
       throw new GatewayError(status, errorText(item, status), item);
     }
-    if (!signal?.aborted) writeSnapshot(this.settingsKey('setting', target, id), item.setting);
-    return item.setting;
+    if (!signal?.aborted) writeSnapshot(this.settingsKey('setting', target, id), setting);
+    return setting;
   }
 
   private async readSettingsItems(
     ids: readonly string[], globalIds: readonly string[], target?: SettingsTarget, signal?: AbortSignal,
-  ): Promise<Record<string, { setting?: Toggle; status?: number; error?: unknown }>> {
+  ): Promise<SettingsItems['items']> {
     const query = new URLSearchParams(this.settingsQuery(target));
     if (ids.length) query.set('ids', ids.join(','));
     if (globalIds.length) query.set('global_ids', globalIds.join(','));
-    const { items } = await this.request<{ items: Record<string, { setting?: Toggle; status?: number; error?: unknown }> }>(
+    const { items } = await this.request<SettingsItems>(
       'GET', `/v1/settings?${query}`, undefined, signal,
     );
     return items;
@@ -3690,13 +3542,14 @@ export class GatewayClient {
 
   async settingsItems(
     ids: readonly string[], globalIds: readonly string[], target: SettingsTarget, signal?: AbortSignal,
-  ): Promise<Partial<Record<string, Toggle>>> {
+  ): Promise<Partial<Record<string, Setting>>> {
     const items = await this.readSettingsItems(ids, globalIds, target, signal);
-    const rows: Partial<Record<string, Toggle>> = {};
+    const rows: Partial<Record<string, Setting>> = {};
     const globals = new Set(globalIds);
     for (const id of [...ids, ...globalIds]) {
-      const row = items?.[id]?.setting;
-      if (!row || row.id !== id) continue;
+      const item = items?.[id];
+      const row = item && 'setting' in item ? item.setting : undefined;
+      if (row?.id !== id) continue;
       rows[id] = row;
       if (!signal?.aborted) writeSnapshot(this.settingsKey('setting', globals.has(id) ? undefined : target, id), row);
     }
@@ -3708,8 +3561,8 @@ export class GatewayClient {
     action: 'toggle' | 'cycle' | 'value' | 'inherit',
     value?: SettingValue,
     target?: SettingsTarget,
-  ): Promise<Toggle> {
-    const updated = await this.request<Toggle>('POST', '/v1/settings', {
+  ): Promise<Setting> {
+    const updated = await this.request<Setting>('POST', '/v1/settings', {
       id,
       action,
       value,
@@ -3771,7 +3624,7 @@ export class GatewayClient {
     }
   }
 
-  private hasSettingsCatalogRevision(data: SettingsResponse | null): data is SettingsResponse {
+  private hasSettingsCatalogRevision(data: Settings | null): data is Settings {
     return (
       !!data &&
       Array.isArray(data.groups) &&
@@ -3780,7 +3633,7 @@ export class GatewayClient {
     );
   }
 
-  private cacheSettingsCatalog(saved: SettingsResponse, target?: SettingsTarget): void {
+  private cacheSettingsCatalog(saved: Settings, target?: SettingsTarget): void {
     if (!this.hasSettingsCatalogRevision(saved))
       throw new GatewayError(
         INCOMPATIBLE_STATUS,
@@ -3805,10 +3658,10 @@ export class GatewayClient {
     return readSnapshot<boolean>(this.snapshotKey('automations-available'));
   }
 
-  async automations(signal?: AbortSignal): Promise<AutomationList> {
+  async automations(signal?: AbortSignal): Promise<AutomationsList> {
     const key = this.snapshotKey('automations-available');
     try {
-      const list = await this.request<AutomationList>('GET', '/v1/automations', undefined, signal);
+      const list = await this.request<AutomationsList>('GET', '/v1/automations', undefined, signal);
       writeSnapshot(key, Array.isArray(list?.automations));
       return list;
     } catch (error) {
@@ -3819,28 +3672,28 @@ export class GatewayClient {
     }
   }
 
-  createAutomation(input: AutomationInput): Promise<Automation> {
+  createAutomation(input: AutomationsInput): Promise<AutomationsAutomation> {
     return this.request('POST', '/v1/automations', input);
   }
 
-  automationRuns(automationId: string, signal?: AbortSignal): Promise<AutomationRunList> {
+  automationRuns(automationId: string, signal?: AbortSignal): Promise<AutomationsRunList> {
     const query = new URLSearchParams({ automation_id: automationId, limit: '20' });
     return this.request('GET', `/v1/automations/runs?${query}`, undefined, signal);
   }
 
-  updateAutomation(automationId: string, changes: AutomationPatch): Promise<Automation> {
+  updateAutomation(automationId: string, changes: AutomationsPatch): Promise<AutomationsAutomation> {
     return this.request('PATCH', `/v1/automations/${encodeURIComponent(automationId)}`, changes);
   }
 
-  runAutomation(automationId: string): Promise<AutomationRun> {
+  runAutomation(automationId: string): Promise<AutomationsRun> {
     return this.request('POST', `/v1/automations/${encodeURIComponent(automationId)}/run`, {});
   }
 
   /** The only answer that carries a secret value. No other route reads it back. */
   createAutomationSecret(
     automationId: string,
-    kind: AutomationSecretKind,
-  ): Promise<AutomationSecret> {
+    kind: AutomationsSecretKind,
+  ): Promise<AutomationsSecretCreated> {
     return this.request('POST', `/v1/automations/${encodeURIComponent(automationId)}/secrets`, {
       kind,
     });
@@ -3867,7 +3720,7 @@ export class GatewayClient {
 
   async mcpServers(signal?: AbortSignal, target?: SettingsTarget): Promise<McpServer[]> {
     const servers =
-      (await this.request<McpServersResponse>('GET', `/v1/mcp/servers?${this.settingsQuery(target)}`, undefined, signal))
+      (await this.request<McpServers>('GET', `/v1/mcp/servers?${this.settingsQuery(target)}`, undefined, signal))
         .servers ?? [];
     writeSnapshot(this.settingsKey('mcp-servers', target), servers);
     return servers;
@@ -3891,9 +3744,9 @@ export class GatewayClient {
 
   async saveMcpServer(
     name: string,
-    server: McpServerInput,
+    server: ConfigMcpServer,
     target?: SettingsTarget,
-    keep?: McpKeep,
+    keep?: Pick<McpServerWrite, 'keep_env' | 'keep_headers'>,
   ): Promise<McpServer> {
     return this.rememberMcpServer(
       await this.request<McpServer>('POST', '/v1/mcp/servers', { name, server, ...keep, ...target }), target,
@@ -3975,8 +3828,8 @@ export class GatewayClient {
     });
   }
 
-  async mcpAuthLogout(name: string, target?: SettingsTarget): Promise<McpAuthStatus> {
-    return this.request<McpAuthStatus>(
+  async mcpAuthLogout(name: string, target?: SettingsTarget): Promise<McpTokenStatus> {
+    return this.request<McpTokenStatus>(
       'POST',
       `/v1/mcp/servers/${encodeURIComponent(name)}/auth/logout`,
       { ...target },
@@ -3986,11 +3839,11 @@ export class GatewayClient {
   // The target lets an edit that leaves the credentials blank probe with the stored ones.
   async testMcpServer(
     name: string,
-    server: McpServerInput,
+    server: ConfigMcpServer,
     target?: SettingsTarget,
-    keep?: McpKeep,
-  ): Promise<McpTestResult> {
-    return this.request<McpTestResult>('POST', '/v1/mcp/servers/actions/test', {
+    keep?: Pick<McpServerWrite, 'keep_env' | 'keep_headers'>,
+  ): Promise<McpTest> {
+    return this.request<McpTest>('POST', '/v1/mcp/servers/actions/test', {
       name,
       server,
       ...keep,
@@ -4001,7 +3854,7 @@ export class GatewayClient {
   /** The proxy of this gateway for private links, or null when the app opens links as before. */
   async privateLinkRoute(signal?: AbortSignal): Promise<PrivateLinkRoute | null> {
     if (this.isMember) return null;
-    const answer = await this.request<ProxyAnswer>('GET', '/v1/proxy', undefined, signal);
+    const answer = await this.request<Proxy>('GET', '/v1/proxy', undefined, signal);
     return privateLinkRoute(answer, this.base, this.token);
   }
 
@@ -4370,7 +4223,7 @@ export class GatewayClient {
   startProviderAuth(
     providerId: string,
     contextSessionId?: string,
-    purpose?: AuthPurpose,
+    purpose?: ProviderAuthPurpose['purpose'],
     account?: string,
   ): Promise<AuthFlow> {
     return this.request<AuthFlow>(
@@ -4414,14 +4267,14 @@ export class GatewayClient {
     providerId: string,
     account: string,
     signal?: AbortSignal,
-  ): Promise<ProviderLimits> {
-    const response = await this.request<{ report?: ProviderLimits }>(
+  ): Promise<ProviderReport> {
+    const { report } = await this.request<ProviderLimits>(
       'GET',
       providerPath(providerId, account, 'limits'),
       undefined,
       signal,
     );
-    return response.report ?? {};
+    return report;
   }
 
   /** End the Alibaba Cloud sign-in that reads this plan's quota. The API key stays. */
@@ -4508,14 +4361,13 @@ export class GatewayClient {
     providerId: string,
     signal?: AbortSignal,
     contextSessionId?: string,
-  ): Promise<ProviderStatus> {
-    const response = await this.request<{ status?: ProviderStatus }>(
+  ): Promise<NonNullable<RouterProvider['status']>> {
+    const { status } = await this.request<Pick<RouterProvider, 'status'>>(
       'GET',
       withContextSession(`/v1/providers/${encodeURIComponent(providerId)}/status`, contextSessionId),
       undefined,
       signal,
     );
-    const status = response.status;
     if (!status) throw new Error(`Provider status response is missing status for ${providerId}`);
     this.mergeCachedProvider(providerId, { status }, contextSessionId);
     return status;
@@ -4526,21 +4378,20 @@ export class GatewayClient {
     providerId: string,
     signal?: AbortSignal,
     contextSessionId?: string,
-  ): Promise<ProviderLimits> {
-    const response = await this.request<{ report?: ProviderLimits }>(
+  ): Promise<ProviderReport> {
+    const { report: limits } = await this.request<ProviderLimits>(
       'GET',
       withContextSession(`/v1/providers/${encodeURIComponent(providerId)}/limits`, contextSessionId),
       undefined,
       signal,
     );
-    const limits = response.report ?? {};
     this.mergeCachedProvider(providerId, { limits }, contextSessionId);
     for (const receive of providerLimitsListeners.get(routerKey(this.base, contextSessionId)) ?? []) receive(providerId, limits);
     return limits;
   }
 
   /** Share live quota reads with mounted provider views on this gateway. */
-  onProviderLimits(receive: (providerId: string, limits: ProviderLimits) => void, contextSessionId?: string): () => void {
+  onProviderLimits(receive: (providerId: string, limits: ProviderReport) => void, contextSessionId?: string): () => void {
     const key = routerKey(this.base, contextSessionId);
     let listeners = providerLimitsListeners.get(key);
     if (!listeners) {
@@ -4570,7 +4421,7 @@ export class GatewayClient {
   async consumeProviderResetCredit(
     providerId: string,
     accountId: string,
-  ): Promise<ProviderResetOutcome> {
+  ): Promise<ProviderResetOutcome['outcome']> {
     if (!providerId.trim() || !accountId.trim())
       throw new Error('Select an authenticated account first.');
     const key = this.providerResetKey(providerId, accountId);
@@ -4585,7 +4436,7 @@ export class GatewayClient {
     }
     const attempt = (async () => {
       try {
-        const result = await this.request<{ outcome?: ProviderResetOutcome }>(
+        const result = await this.request<Partial<ProviderResetOutcome>>(
           'POST',
           `/v1/providers/${encodeURIComponent(providerId)}/reset-credits/consume`,
           { account_id: accountId, idempotency_key: idempotencyKey },
@@ -4624,8 +4475,8 @@ export class GatewayClient {
     });
   }
 
-  async slashes(sid: string, signal?: AbortSignal): Promise<SlashCommand[]> {
-    const response = await this.request<{ slashes: { commands: SlashCommand[] } }>(
+  async slashes(sid: string, signal?: AbortSignal): Promise<SessionSlashes['commands']> {
+    const response = await this.request<{ slashes: SessionSlashes }>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}?include=slashes&channel=web`,
       undefined,
@@ -4639,7 +4490,7 @@ export class GatewayClient {
    * baseline that a person accepted, and the decisions about those parts. The route also
    * names the auditor session once route 5 made one.
    */
-  promptAudit(sid: string, signal?: AbortSignal): Promise<PromptAuditState> {
+  promptAudit(sid: string, signal?: AbortSignal): Promise<PromptAudit> {
     return this.request(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit`,
@@ -4651,7 +4502,7 @@ export class GatewayClient {
   /** One verdict about one part. The gateway marks it as the agent's or the person's. */
   promptAuditDecision(
     sid: string,
-    input: { variant: string; key: string; verdict: PromptAuditVerdict; note?: string },
+    input: PromptAuditDecisionRequest,
   ): Promise<PromptAuditDecision> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/decisions`, input);
   }
@@ -4666,20 +4517,20 @@ export class GatewayClient {
   }
 
   /** Write the current parts of every variant as the baseline that a person audited. */
-  promptAuditAccept(sid: string, note?: string): Promise<{ variants: string[] }> {
+  promptAuditAccept(sid: string, note?: string): Promise<PromptAuditAccept> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/accept`, note ? { note } : {});
   }
 
   /** The auditor session of this audit: made once, the same one after that. */
-  promptAuditAuditor(sid: string): Promise<{ session_id: string }> {
+  promptAuditAuditor(sid: string): Promise<PromptAuditAuditor> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/auditor`, {});
   }
 
   /** Queue a user turn in the session that asks the agent to apply the open changes. */
   promptAuditSend(
     sid: string,
-    input: { ids?: string[]; note?: string } = {},
-  ): Promise<{ turn_id: string }> {
+    input: PromptAuditSendRequest = {},
+  ): Promise<PromptAuditSend> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/prompt-audit/send`, input);
   }
 
@@ -4708,8 +4559,8 @@ export class GatewayClient {
     path: string,
     at: { editor?: string; line?: number } = {},
     signal?: AbortSignal,
-  ): Promise<{ path: string; is_open: boolean }> {
-    return await this.request<{ path: string; is_open: boolean }>(
+  ): Promise<SessionFsOpen> {
+    return await this.request<SessionFsOpen>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sid)}/fs/actions/open`,
       { path, ...at },
@@ -4720,10 +4571,10 @@ export class GatewayClient {
   // GET /v1/sessions/:sid/fs/openers — the file manager, editors and terminals
   // installed on the gateway host. They do not change while the app runs, so one
   // answer serves each gateway.
-  async fileOpeners(sid: string, signal?: AbortSignal): Promise<FileOpeners['openers'][number][]> {
+  async fileOpeners(sid: string, signal?: AbortSignal): Promise<FileOpeners['openers']> {
     const held = openersCache.get(this.base);
     if (held) return held;
-    const answer = await this.request<{ openers: FileOpeners['openers'][number][] }>(
+    const answer = await this.request<FileOpeners>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/fs/openers`,
       undefined,
@@ -5011,7 +4862,7 @@ export class GatewayClient {
     const pending = (async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
       const read = async (url: string) =>
-        (await this.request<{ attachments?: HeldAttachment[] }>('GET', url, undefined, signal)).attachments ?? [];
+        (await this.request<Partial<TurnAttachments>>('GET', url, undefined, signal)).attachments ?? [];
       const received = await read(metadataOnly ? `${path}?transcription_only=true` : path);
       const latest = this.cachedSentAttachments(sid, tid) ?? [];
       const sameSlot = (row: HeldAttachment, at: HeldAttachment | undefined) =>
@@ -5459,7 +5310,7 @@ export class GatewayClient {
       awaiting?: Session[];
       space_sessions?: Session[] | null;
       space_page?: SpacePage;
-      space_sessions_rest?: ShelfRest[];
+      space_sessions_rest?: SessionShelfRest[];
       total?: number;
       next_cursor?: string | null;
     }>(
@@ -5640,12 +5491,7 @@ export class GatewayClient {
     if (scope.spaceIds !== undefined) filters.set('space_ids', scope.spaceIds.join(','));
     if (scope.limit !== undefined) filters.set('limit', String(scope.limit));
     if (scope.after) filters.set('after', scope.after);
-    const res = await this.request<{
-      sessions?: (Session & { match?: RawSessionMatch | null })[];
-      total?: number;
-      next_cursor?: string | null;
-      has_more?: boolean;
-    }>(
+    const res = await this.request<Partial<WireSessionSearch>>(
       'GET',
       `/v1/sessions/actions/search?q=${encodeURIComponent(query.trim())}${
         overlay ? `&dirty=${encodeURIComponent(overlay)}` : ''
@@ -5665,7 +5511,7 @@ export class GatewayClient {
     };
   }
 
-  transcriptSearch(sid: string, query: string, mode: FindMode, offset: number, signal?: AbortSignal): Promise<TranscriptSearchPage> {
+  transcriptSearch(sid: string, query: string, mode: FindMode, offset: number, signal?: AbortSignal): Promise<TranscriptSearch> {
     const params = new URLSearchParams({ q: query, offset: String(offset) });
     if (mode.matchCase) params.set('case', 'true');
     if (mode.regex) params.set('regex', 'true');
@@ -5677,7 +5523,7 @@ export class GatewayClient {
     projects: Project[];
     spaces: Space[] | null;
   }> {
-    const answer = await this.request<{ projects?: Project[]; spaces?: Space[] }>(
+    const answer = await this.request<Partial<ProjectList>>(
       'GET', '/v1/projects?archived=include&include=spaces', undefined, signal,
     );
     return { projects: answer.projects ?? [], spaces: answer.spaces ?? null };
@@ -5696,7 +5542,7 @@ export class GatewayClient {
     channel?: string;
     root?: string;
     spaceId?: string;
-    sources?: readonly SessionSource[];
+    sources?: SessionCreateRequest['sources'];
     extensions?: readonly string[];
     runtimeId?: string;
     idempotencyKey?: string;
@@ -5707,7 +5553,7 @@ export class GatewayClient {
         title: opts.title,
         channel: 'web',
         idempotency_key: opts.idempotencyKey,
-      } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);
+      } satisfies Partial<Record<keyof SessionCreateRequest, unknown>>);
     }
     const session = await this.request<SessionCreated & {
       model_settings: SessionModel;
@@ -5721,7 +5567,7 @@ export class GatewayClient {
       extensions: opts.extensions,
       runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
-    } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);
+    } satisfies Partial<Record<keyof SessionCreateRequest, unknown>>);
     if (session.response_controls) {
       const key = this.sessionModelReadKey(session.id);
       const controls = {
@@ -5769,7 +5615,7 @@ export class GatewayClient {
    * is untouched, and the answer is the fork's own row, ready to open.
    */
   async forkSession(sid: string, throughTurnId?: string): Promise<Session> {
-    const res = await this.request<{ session: Session }>(
+    const res = await this.request<SessionWrapped>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sid)}/forks`,
       throughTurnId ? { through_turn_id: throughTurnId } : {},
@@ -5782,8 +5628,8 @@ export class GatewayClient {
    * carry no answers, so a long session's turns can be listed without paging the
    * whole transcript.
    */
-  async forkPoints(sid: string, signal?: AbortSignal): Promise<SessionForkTurns['turns'][number][]> {
-    const res = await this.request<{ turns?: SessionForkTurns['turns'][number][] }>(
+  async forkPoints(sid: string, signal?: AbortSignal): Promise<SessionForkTurns['turns']> {
+    const res = await this.request<Partial<SessionForkTurns>>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/forks`,
       undefined,
@@ -5951,7 +5797,7 @@ export class GatewayClient {
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
     const { data } = await this.requestFull<Session & SessionViewsAnswer & {
-      attach: AttachFloor; queued_turns: Turn[]; queue_paused: QueuePausedMarker | null;
+      attach: SessionAttachCursor; queued_turns: Turn[]; queue_paused: QueuePausedMarker | null;
       transcript: { turns: HeldTurn[]; total: number; offset: number; has_more: boolean };
       model_settings: SessionModel;
     }>('GET', path, undefined, signal, undefined, true, 0, undefined, undefined, OPEN_BODY_GAP_MS);
@@ -5982,8 +5828,8 @@ export class GatewayClient {
    * `listSessions` and snapshots, fetched when a row expands, and is `null` for
    * a session that has no turns yet. The gateway memoizes each decoded iteration.
    */
-  async sessionUsage(sid: string, signal?: AbortSignal): Promise<SessionUsage | null> {
-    const res = await this.request<{ usage: SessionUsage | null }>(
+  async sessionUsage(sid: string, signal?: AbortSignal): Promise<SessionUsageTotals | null> {
+    const res = await this.request<{ usage: SessionUsageTotals | null }>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/usage`,
       undefined,
@@ -5992,11 +5838,11 @@ export class GatewayClient {
     return res.usage ?? null;
   }
 
-  async sessionReview(sid: string, input: ReviewRequest, signal?: AbortSignal): Promise<ReviewResponse> {
+  async sessionReview(sid: string, input: ReviewRequest, signal?: AbortSignal): Promise<ReviewSnapshot> {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/review`;
     // Language checks and model calls may take longer than an ordinary API request.
     const runsTools = input.action === 'checks' || input.action === 'tests' || input.action === 'ai';
-    const { data } = await this.requestFull<ReviewResponse>(
+    const { data } = await this.requestFull<ReviewSnapshot>(
       'POST', path, input, signal, undefined, true, 0, undefined, runsTools ? 600_000 : undefined,
     );
     if (!data || typeof data.revision !== 'string' || !Array.isArray(data.files) || !Array.isArray(data.checkpoints)) {
@@ -6080,7 +5926,7 @@ export class GatewayClient {
    * can be pruned here instead of racing a re-read.
    */
   async deleteProject(pid: string): Promise<string[]> {
-    const res = await this.request<{ deleted_session_ids?: string[] }>(
+    const res = await this.request<Partial<ProjectDeleteResult>>(
       'DELETE',
       `/v1/projects/${encodeURIComponent(pid)}?is_recursive=true`,
     );
@@ -6216,7 +6062,7 @@ export class GatewayClient {
     scope: { root?: string; ids?: readonly string[]; loose?: boolean },
     dryRun = false,
   ): Promise<{ archived: string[]; working: string[] }> {
-    const answer = await this.request<{ archived?: string[]; working?: string[] }>(
+    const answer = await this.request<Partial<SessionArchive>>(
       'POST',
       '/v1/sessions/actions/archive',
       { ...scope, dry_run: dryRun },
@@ -6359,10 +6205,7 @@ export class GatewayClient {
     gid: string,
     sessions: 'detach' | 'with-sessions' = 'detach',
   ): Promise<{ detached: string[]; deleted: string[] }> {
-    const res = await this.request<{
-      scattered_session_ids?: string[];
-      deleted_session_ids?: string[];
-    }>(
+    const res = await this.request<Partial<SpaceDeleted>>(
       'DELETE',
       `/v1/spaces/${encodeURIComponent(gid)}${
         sessions === 'with-sessions' ? '?sessions=delete' : ''
@@ -6403,7 +6246,7 @@ export class GatewayClient {
    */
   async markSessionRead(sid: string, seenAnswers?: number): Promise<void> {
     try {
-      const mark = await this.request<{ is_unread?: boolean; seen_answers?: number }>(
+      const mark = await this.request<Partial<SessionRead>>(
         'PUT',
         `/v1/sessions/${encodeURIComponent(sid)}/read`,
         seenAnswers === undefined ? {} : { seen_answers: seenAnswers },
@@ -6483,12 +6326,7 @@ export class GatewayClient {
     search.set('iteration_limit', String(TURN_STEP_LIMIT));
     search.set('attachments', 'descriptors');
     const suffix = search.toString();
-    const response = await this.request<{
-      turns?: HeldTurn[];
-      total?: number;
-      offset?: number;
-      has_more?: boolean;
-    }>(
+    const response = await this.request<Partial<Transcript>>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/transcript${suffix ? `?${suffix}` : ''}`,
       undefined,
@@ -6812,7 +6650,7 @@ export class GatewayClient {
 
   async sessionArtifacts(sid: string, signal?: AbortSignal): Promise<SessionArtifactRow[]> {
     if (this.isMember) return [];
-    const response = await this.request<{ artifacts?: SessionArtifactRow[] }>(
+    const response = await this.request<Partial<SessionArtifacts>>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/artifacts`,
       undefined,
@@ -7087,7 +6925,7 @@ export class GatewayClient {
 
   visualizationState(sid: string, iterationId: string, index: number, edits?: readonly unknown[]) {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/iterations/${encodeURIComponent(iterationId)}/attachments/${index}/visualization`;
-    return this.request<{ edits?: unknown[] }>(edits ? 'PUT' : 'GET', path, edits ? { edits } : undefined);
+    return this.request<VisualizationState>(edits ? 'PUT' : 'GET', path, edits ? { edits } : undefined);
   }
 
   /**
@@ -7375,7 +7213,7 @@ export class GatewayClient {
         };
         const early = this.draftUploads.get(attachmentUploadKey(attachment));
         let upload = this.draftUpload(sid, attachment, Boolean(progress));
-        let uploaded: AttachmentUploadResult;
+        let uploaded: Upload;
         try {
           uploaded = await wait(upload);
         } catch (cause) {
@@ -7405,7 +7243,7 @@ export class GatewayClient {
     attachment: GatewayAttachment,
     onProgress?: AttachmentUploadProgress,
     signal?: AbortSignal,
-  ): Promise<AttachmentUploadResult> {
+  ): Promise<Upload> {
     const query = new URLSearchParams({
       filename: attachment.filename,
       media_type: attachment.media_type,
@@ -7418,11 +7256,11 @@ export class GatewayClient {
     const headers = packed ? { 'Content-Encoding': 'gzip' } : undefined;
     onProgress?.(0, body.size);
     const uploaded = onProgress
-      ? await this.uploadWithProgress<AttachmentUploadResult>(
+      ? await this.uploadWithProgress<Upload>(
           path, body, headers, (bytes) => onProgress(bytes, body.size), signal,
         )
-      : ((await this.requestFull<AttachmentUploadResult>('POST', path, body, signal, headers))
-          .data as AttachmentUploadResult);
+      : ((await this.requestFull<Upload>('POST', path, body, signal, headers))
+          .data as Upload);
     onProgress?.(body.size, body.size);
     return uploaded;
   }
@@ -7526,7 +7364,7 @@ export class GatewayClient {
   }
 
   /** Stop a turn we know the id of — the addressed route, open to every channel. */
-  cancelTurn(sid: string, tid: string): Promise<TurnCancelOutcome> {
+  cancelTurn(sid: string, tid: string): Promise<TurnCancel> {
     return this.request(
       'POST',
       `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/cancel`,
@@ -7538,17 +7376,17 @@ export class GatewayClient {
    * `turn.started` landed). It names itself with the submission's correlation id;
    * without one the gateway would have to guess, and refuses.
    */
-  cancelCurrentTurn(sid: string): Promise<TurnCancelOutcome> {
+  cancelCurrentTurn(sid: string): Promise<TurnCancel> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/cancel-current`, {
       idempotency_key: this.submissionKeys.get(sid),
     });
   }
 
-  runningProcesses(signal: AbortSignal): Promise<ResourceSnapshot> {
+  runningProcesses(signal: AbortSignal): Promise<RunningProcesses> {
     return this.request('GET', '/v1/resources', undefined, signal);
   }
 
-  cancelTask(sid: string, id: string): Promise<TaskCancelOutcome> {
+  cancelTask(sid: string, id: string): Promise<TaskCancel> {
     return this.request(
       'POST', `/v1/sessions/${encodeURIComponent(sid)}/tasks/${encodeURIComponent(id)}/cancel`,
     );
@@ -7570,7 +7408,7 @@ export class GatewayClient {
 
   /** The tail of a Task's output, oldest first; null when the Task keeps no output. */
   async taskLog(sid: string, id: string, signal?: AbortSignal): Promise<readonly string[] | null> {
-    const { lines } = await this.request<{ lines: unknown }>(
+    const { lines } = await this.request<TaskLog>(
       'GET', `/v1/sessions/${encodeURIComponent(sid)}/tasks/${encodeURIComponent(id)}/log`,
       undefined, signal,
     );
@@ -7669,10 +7507,7 @@ export class GatewayClient {
     sid: string,
     signal?: AbortSignal,
   ): Promise<{ turns: QueuedTurn[]; paused: QueuePausedMarker | null }> {
-    const response = await this.request<{
-      turns: Turn[];
-      queue_paused?: QueuePausedMarker | null;
-    }>('GET', `/v1/sessions/${encodeURIComponent(sid)}/turns?status=queued`, undefined, signal);
+    const response = await this.request<TurnList>('GET', `/v1/sessions/${encodeURIComponent(sid)}/turns?status=queued`, undefined, signal);
     const paused = response.queue_paused ?? null;
     this.queuePaused.set(sid, paused);
     return { turns: this.storeQueuedTurns(sid, response.turns), paused };
@@ -7721,24 +7556,24 @@ export class GatewayClient {
   }
 
   /** Apply one closed operator action to either View kind. */
-  viewAction(sid: string, viewId: string, action: ViewAction): Promise<ViewActionOutcome> {
-    return this.request<ViewActionOutcome>(
+  viewAction(sid: string, viewId: string, action: ViewOperatorAction): Promise<ViewOutcome> {
+    return this.request<ViewOutcome>(
       'POST',
       `/v1/sessions/${encodeURIComponent(sid)}/views/${encodeURIComponent(viewId)}/actions`,
       action,
     );
   }
 
-  async sessionAppLaunchers(sid: string, signal?: AbortSignal): Promise<SessionAppLauncher[]> {
+  async sessionAppLaunchers(sid: string, signal?: AbortSignal): Promise<SessionAppLaunchers['apps']> {
     // The gateway starts no app for a guest.
     if (this.isMember) return [];
-    const response = await this.request<{ apps: SessionAppLauncher[] }>(
+    const response = await this.request<SessionAppLaunchers>(
       'GET', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, undefined, signal,
     );
     return Array.isArray(response.apps) ? response.apps : [];
   }
 
-  launchSessionApp(sid: string, extension: string, key: string): Promise<{ view_id: string }> {
+  launchSessionApp(sid: string, extension: string, key: string): Promise<SessionAppLaunched> {
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, { extension, key });
   }
 
@@ -7781,7 +7616,7 @@ export class GatewayClient {
    * The list is empty while the person turns global apps off.
    */
   async globalApps(signal?: AbortSignal): Promise<LiveView[]> {
-    const response = await this.request<{ views: unknown[] }>('GET', '/v1/apps?summary=true', undefined, signal);
+    const response = await this.request<AppList>('GET', '/v1/apps?summary=true', undefined, signal);
     return liveViewsFromWire(response.views).map(appSummary);
   }
 
@@ -7794,8 +7629,8 @@ export class GatewayClient {
   }
 
   /** Apply one operator action to a global app. */
-  globalAppAction(viewId: string, action: ViewAction): Promise<ViewActionOutcome> {
-    return this.request<ViewActionOutcome>('POST', `/v1/apps/${encodeURIComponent(viewId)}/actions`, action);
+  globalAppAction(viewId: string, action: ViewOperatorAction): Promise<ViewOutcome> {
+    return this.request<ViewOutcome>('POST', `/v1/apps/${encodeURIComponent(viewId)}/actions`, action);
   }
 
   /**
@@ -7813,11 +7648,11 @@ export class GatewayClient {
     limit: number,
     search = '',
     signal?: AbortSignal,
-  ): Promise<LiveLogPage> {
+  ): Promise<ViewLog> {
     // The node rides the query string: node ids are free text a surface chose and may
     // hold `/`, which the gateway refuses inside a path segment.
     const query = `?node=${encodeURIComponent(nodeId)}&from=${encodeURIComponent(from)}&limit=${encodeURIComponent(limit)}&query=${encodeURIComponent(search)}`;
-    return this.request<LiveLogPage>(
+    return this.request<ViewLog>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/views/live/${encodeURIComponent(viewId)}/log${query}`,
       undefined,
@@ -7973,12 +7808,12 @@ export class GatewayClient {
 
   async updateAttach(
     streamId: string,
-    control: AttachControl | (() => AttachControl | null),
+    control: Required<AttachRequest> | (() => Required<AttachRequest> | null),
     signal?: AbortSignal,
-  ): Promise<AttachControlResult | undefined> {
+  ): Promise<AttachResponse | undefined> {
     const path = `${ATTACH_PATH}/${encodeURIComponent(streamId)}`;
     const prepareBody = typeof control === 'function' ? control : undefined;
-    return (await this.requestFull<AttachControlResult>('POST', path, prepareBody ? undefined : control,
+    return (await this.requestFull<AttachResponse>('POST', path, prepareBody ? undefined : control,
       signal, undefined, true, 0, prepareBody)).data;
   }
 
@@ -7987,7 +7822,7 @@ export class GatewayClient {
     opts: {
       signal?: AbortSignal;
       reason?: GatewayStreamReason;
-      onReady?: (ready: StreamReady, signal: AbortSignal) => void;
+      onReady?: (ready: AttachStreamReady, signal: AbortSignal) => void;
       onError?: (error: unknown) => void;
       takeRetryDelay?: () => number;
       /** Fired once the retry loop has ENDED — the stream is no longer running. */
@@ -8068,12 +7903,11 @@ export class GatewayClient {
                   return;
                 }
                 if (!ready) {
-                  if (event?.type !== 'stream.ready' || typeof event.stream_id !== 'string' ||
-                    typeof event.epoch !== 'string' || typeof event.max_sessions !== 'number') return;
+                  if (!isAttachStreamReady(event)) return;
                   ready = true;
                   retryMs = ATTACH_RETRY_MS;
                   armStall(SSE_STALL_TIMEOUT_MS);
-                  opts.onReady?.(event as StreamReady, attemptSignal);
+                  opts.onReady?.(event, attemptSignal);
                 } else if (event && typeof event.type === 'string') {
                   onEvent(event);
                 }

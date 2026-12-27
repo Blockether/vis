@@ -6,13 +6,13 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
-import type { SettingsResponse, SettingsTarget } from '../../lib/types';
+import type { SettingLevel, Settings } from '../../lib/wire.generated';
 import { OpenScopedSettings } from '../../lib/open-settings';
 import { MachineSettings } from './MachineSettings';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 
-const catalog = (origin: 'global' | 'project', path: string): SettingsResponse => ({
-  revision: 'extensions-1',
+const catalog = (origin: 'global' | 'project', path: string): Settings => ({
+  revision: 'extensions-1', scope: 'global', target_id: null,
   groups: [
     {
       id: 'agent',
@@ -66,7 +66,7 @@ afterEach(() => {
 
 it('keeps a failed project extension visible and runs its code only on request', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'project', target_id: 'p1', label: 'Notes' };
+  const target: SettingLevel = { scope: 'project', target_id: 'p1', label: 'Notes' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   const read = vi.spyOn(client, 'settings').mockResolvedValue({

@@ -6,9 +6,9 @@
  */
 
 import { GatewayError } from './gateway';
-import { submissionFromWire, type LiveSubmission } from './live-view';
+import { submissionFromWire } from './live-view';
 import { randomUuid } from './uuid';
-import type { ViewActionOutcome } from './view';
+import type { ViewOutcome, ViewSubmission } from './wire.generated';
 
 /** Every state that a Save or a Send can show. CLOSED. */
 export const APP_ACTION_STATUSES = [
@@ -36,7 +36,7 @@ export interface AppActionResult {
   /** The thread that a `draft` saved into. */
   threadId?: string;
   /** The receipt of an accepted Send. */
-  submission?: LiveSubmission;
+  submission?: ViewSubmission;
   errors?: Record<string, string>;
   message?: string;
 }
@@ -99,7 +99,7 @@ function refusal(raw: Record<string, unknown>): AppActionResult {
 }
 
 /** The state that one host answer puts a Save or a Send in. */
-export function settleAppAction(outcome: ViewActionOutcome): AppActionResult {
+export function settleAppAction(outcome: ViewOutcome): AppActionResult {
   const raw = outcome as unknown as Record<string, unknown>;
   if (!outcome.is_accepted) return refusal(raw);
   const wire = record(outcome.submission);
@@ -125,7 +125,7 @@ export function failAppAction(error: unknown): AppActionResult {
 
 /** Send one action and read its answer or its failure as a state. */
 export async function runAppAction(
-  send: () => Promise<ViewActionOutcome>,
+  send: () => Promise<ViewOutcome>,
 ): Promise<AppActionResult> {
   try {
     return settleAppAction(await send());

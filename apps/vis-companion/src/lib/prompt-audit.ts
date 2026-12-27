@@ -1,87 +1,26 @@
 /**
  * The prompt audit: every part of the system prompt of each variant, with its owner and
  * its tokens, the baseline that a person accepted, and the decisions about it. The gateway
- * answers the whole state (`GET /v1/sessions/:sid/prompt-audit`); this module holds its
- * types and the pure reads that the popup needs, so those can be tested without a screen.
+ * answers the whole state (`GET /v1/sessions/:sid/prompt-audit`); this module holds the
+ * pure reads that the popup needs, so those can be tested without a screen.
  */
 
-export const PROMPT_AUDIT_VERDICTS = ['keep', 'rewrite', 'move', 'question'] as const;
-export type PromptAuditVerdict = (typeof PROMPT_AUDIT_VERDICTS)[number];
+import type {
+  PromptAuditDecision,
+  PromptAuditPart,
+  PromptAuditVariant,
+  PromptAuditVerdict,
+  SessionRole,
+} from './wire.generated';
+
+export const PROMPT_AUDIT_VERDICTS = [
+  'keep', 'rewrite', 'move', 'question',
+] as const satisfies readonly PromptAuditVerdict[];
 
 /** The roles of a variant, as `prompt_audit_variant` names them. */
-export const PROMPT_AUDIT_AUDIENCES = ['leader', 'subagent'] as const;
-export type PromptAuditAudience = (typeof PROMPT_AUDIT_AUDIENCES)[number];
+export const PROMPT_AUDIT_AUDIENCES = ['leader', 'subagent'] as const satisfies readonly SessionRole[];
 
-/** How a part stands to the audited baseline: `new` and `changed` are what a person reads. */
-export type PromptAuditStatus = 'new' | 'changed' | 'same';
-
-/** One part of one system message. `key` is `owner | label`, so a part keeps it when another moves. */
-export interface PromptAuditPart {
-  key: string;
-  message: string;
-  owner: string;
-  label: string;
-  tokens: number;
-  chars: number;
-  digest: string;
-  content: string;
-  path?: string;
-  audience?: PromptAuditAudience;
-  status: PromptAuditStatus;
-}
-
-/** The tokens of one owner in one variant. The gateway sends these largest first. */
-export interface PromptAuditOwner {
-  owner: string;
-  tokens: number;
-}
-
-/** One system prompt: a runtime, a role and the interactive flag. */
-export interface PromptAuditVariant {
-  variant: string;
-  runtime: string;
-  audience: PromptAuditAudience;
-  interactive: boolean;
-  tokens: number;
-  chars: number;
-  digest: string;
-  /** How the gateway counted: the provider's count, or its own estimate. */
-  token_source: 'provider' | 'estimate';
-  /** When a person last accepted this variant as audited; null before the first accept. */
-  baseline_at: number | null;
-  by_owner: PromptAuditOwner[];
-  parts: PromptAuditPart[];
-  /** Keys that the baseline holds and the prompt no longer has. */
-  removed: string[];
-}
-
-/** One decision about one part. `stale` says that the part changed after it was made. */
-export interface PromptAuditDecision {
-  id: string;
-  at: number;
-  by: 'human' | 'agent';
-  key: string;
-  variant: string;
-  digest: string;
-  verdict: PromptAuditVerdict;
-  note: string;
-  /** The note or the commit that closed it; null while it is open. */
-  resolved: string | null;
-  stale: boolean;
-}
-
-export interface PromptAuditState {
-  root: string;
-  verdicts: PromptAuditVerdict[];
-  variants: PromptAuditVariant[];
-  decisions: PromptAuditDecision[];
-  /** Unresolved decisions. */
-  open: number;
-  /** The session that talks about this audit, once route 5 made it. */
-  auditor: { session_id: string } | null;
-}
-
-export type PromptAuditFilter = { status: PromptAuditStatus | 'all'; text: string };
+export type PromptAuditFilter = { status: PromptAuditPart['status'] | 'all'; text: string };
 
 export const OWNER_KINDS = ['vis', 'runtime', 'extension', 'project', 'session', 'other'] as const;
 export type OwnerKind = (typeof OWNER_KINDS)[number];
@@ -155,8 +94,8 @@ export function groupParts(parts: readonly PromptAuditPart[]): PromptAuditGroup[
 }
 
 /** How many parts of the variant are new, changed and same. */
-export function statusTally(parts: readonly PromptAuditPart[]): Record<PromptAuditStatus, number> {
-  const tally: Record<PromptAuditStatus, number> = { new: 0, changed: 0, same: 0 };
+export function statusTally(parts: readonly PromptAuditPart[]): Record<PromptAuditPart['status'], number> {
+  const tally: Record<PromptAuditPart['status'], number> = { new: 0, changed: 0, same: 0 };
   for (const part of parts) tally[part.status] += 1;
   return tally;
 }
@@ -181,7 +120,7 @@ export function runtimesOf(variants: readonly PromptAuditVariant[]): string[] {
 }
 
 /** The roles of the audit: `leader` then `subagent`. */
-export function audiencesOf(variants: readonly PromptAuditVariant[]): PromptAuditAudience[] {
+export function audiencesOf(variants: readonly PromptAuditVariant[]): SessionRole[] {
   return [...new Set(variants.map((variant) => variant.audience))];
 }
 

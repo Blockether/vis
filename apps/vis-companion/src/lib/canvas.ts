@@ -1,9 +1,14 @@
 /** The board layout and camera of a live `canvas`. */
 
 import viewSchema from '../../../../contract/schema/view.json';
-import type { CanvasFlowSetting, CanvasMark, CanvasShape, CanvasSize } from './canvas-vocabulary';
 import type { LiveCanvasCard, LiveCanvasEdge } from './live-view';
 import { clamp, type Point, type Size } from './zoom-pan';
+import type {
+  ViewCanvasFlow,
+  ViewCanvasMark,
+  ViewCanvasShape,
+  ViewCanvasSize,
+} from './wire.generated';
 
 interface CanvasDefs {
   component: { oneOf: { properties: Record<string, { const?: unknown; minimum?: number; maximum?: number }> }[] };
@@ -72,7 +77,7 @@ const MAX_DEPTH = viewSchema.$defs.canvas_card.properties.parent['x-vis-max-dept
 
 export type CanvasFlow = 'right' | 'down';
 
-export function canvasFlow(width: number, setting: CanvasFlowSetting = 'auto'): CanvasFlow {
+export function canvasFlow(width: number, setting: ViewCanvasFlow = 'auto'): CanvasFlow {
   return setting === 'auto' ? (width > 0 && width < CANVAS_NARROW ? 'down' : 'right') : setting;
 }
 
@@ -128,7 +133,7 @@ const heights = {
   text: [28, 32, 40], shape: [72, 96, 120], pill: [56, 64, 76],
   frame: [96, 112, 136],
 };
-const sizeIndex: Record<CanvasSize, number> = { small: 0, medium: 1, large: 2 };
+const sizeIndex: Record<ViewCanvasSize, number> = { small: 0, medium: 1, large: 2 };
 const sizeKind = (card: LiveCanvasCard) => card.kind === 'shape' && card.shape === 'pill' ? 'pill' : card.kind;
 
 export function canvasItemWidth(card: LiveCanvasCard): number {
@@ -163,7 +168,7 @@ const xy = (x: number, y: number): Point => ({ x, y });
 const numberText = (n: number) => String(Math.round(n * 1000) / 1000);
 const pt = (p: Point) => `${numberText(p.x)},${numberText(p.y)}`;
 
-function outline(width: number, height: number, shape: CanvasShape, rounded = 12) {
+function outline(width: number, height: number, shape: ViewCanvasShape, rounded = 12) {
   const w = width;
   const h = height;
   const segments: Segment[] = [];
@@ -216,7 +221,7 @@ function outline(width: number, height: number, shape: CanvasShape, rounded = 12
 }
 
 /** The point of the outline of a shape nearest the top right corner of its box. */
-export function canvasShapeCorner(shape: CanvasShape, width: number, height: number): Point {
+export function canvasShapeCorner(shape: ViewCanvasShape, width: number, height: number): Point {
   let best = xy(width, 0);
   let nearest = Infinity;
   for (const seg of outline(width, height, shape)) {
@@ -238,7 +243,7 @@ export function canvasShapeCorner(shape: CanvasShape, width: number, height: num
   return best;
 }
 
-export function canvasShapePath(shape: CanvasShape, width: number, height: number): string {
+export function canvasShapePath(shape: ViewCanvasShape, width: number, height: number): string {
   const segments = outline(width, height, shape);
   const commands = segments.map((seg) => {
     if (seg.kind === 'arc') return `A${numberText(seg.rx)},${numberText(seg.ry)} 0 0 1 ${pt(seg.b)}`;
@@ -250,14 +255,14 @@ export function canvasShapePath(shape: CanvasShape, width: number, height: numbe
 
 const cylinderRim = (height: number) => height * 0.16;
 
-export function canvasShapeDetail(shape: CanvasShape, width: number, height: number): string {
+export function canvasShapeDetail(shape: ViewCanvasShape, width: number, height: number): string {
   if (shape !== 'cylinder') return '';
   const rim = numberText(cylinderRim(height));
   return `M0,${rim} A${numberText(width / 2)},${rim} 0 0 0 ${numberText(width)},${rim}`;
 }
 
 // Each mark ends at zero. The line runs to the back of a filled mark.
-const marks: Record<CanvasMark, { path: string; trim: number; vertices?: Point[]; radius?: number }> = {
+const marks: Record<ViewCanvasMark, { path: string; trim: number; vertices?: Point[]; radius?: number }> = {
   none: { path: '', trim: 0 },
   arrow: { path: 'M-8,-4 L0,0 L-8,4', trim: 0, vertices: [xy(-8, -4), xy(-8, 4)] },
   triangle: { path: 'M0,0 L-10,-5 L-10,5 Z', trim: 10, vertices: [xy(-10, -5), xy(-10, 5)] },
@@ -266,7 +271,7 @@ const marks: Record<CanvasMark, { path: string; trim: number; vertices?: Point[]
   bar: { path: 'M0,-5 L0,5', trim: 0, vertices: [xy(0, -5), xy(0, 5)] },
 };
 
-export function canvasMarkPath(mark: CanvasMark): string { return marks[mark].path; }
+export function canvasMarkPath(mark: ViewCanvasMark): string { return marks[mark].path; }
 
 type Axis = 'x' | 'y';
 type Side = 'left' | 'right' | 'top' | 'bottom';
@@ -1341,7 +1346,7 @@ export function canvasLayout(
     maxX = Math.max(maxX, x + margin);
     maxY = Math.max(maxY, y + margin);
   }
-  function extendMark(place: CanvasMarkPlace, mark: CanvasMark) {
+  function extendMark(place: CanvasMarkPlace, mark: ViewCanvasMark) {
     if (mark === 'none') return;
     const angle = place.angle * Math.PI / 180;
     const cos = Math.cos(angle);

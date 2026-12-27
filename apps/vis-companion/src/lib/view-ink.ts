@@ -1,4 +1,4 @@
-import type { ViewTone } from './view-detail';
+import type { ViewTone } from './wire.generated';
 
 /**
  * The ink of a tone MARK. Words beside a mark keep the body ink, because text never

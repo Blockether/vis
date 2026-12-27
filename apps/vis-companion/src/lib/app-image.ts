@@ -3,7 +3,7 @@
  * a picture, the box that keeps its place, and how a comparison shows.
  */
 
-import type { LivePicture } from './live-view';
+import type { ViewPicture } from './wire.generated';
 
 /** How a comparison shows the old and the new picture. */
 export type ImageCompareMode = 'side' | 'swipe';
@@ -18,12 +18,12 @@ export const IMAGE_COMPARE_WORDS: Record<ImageCompareMode, string> = {
 };
 
 /** The picture as a data URL that an `img` can show, or nothing without data. */
-export function pictureSource(picture: LivePicture): string | undefined {
+export function pictureSource(picture: ViewPicture): string | undefined {
   return picture.data ? `data:${picture.media_type};base64,${picture.data}` : undefined;
 }
 
 /** What a picture without data still tells: format, size in pixels and bytes. */
-export function pictureFacts(picture: LivePicture): string {
+export function pictureFacts(picture: ViewPicture): string {
   const format = picture.media_type.replace('image/', '').toUpperCase();
   const size = picture.width && picture.height ? `${picture.width} × ${picture.height}` : null;
   const bytes =
@@ -38,7 +38,7 @@ export function pictureFacts(picture: LivePicture): string {
 }
 
 /** The CSS aspect ratio of a picture of known size, so the box keeps its place. */
-export function pictureRatio(picture: Pick<LivePicture, 'width' | 'height'>): string | undefined {
+export function pictureRatio(picture: Pick<ViewPicture, 'width' | 'height'>): string | undefined {
   return picture.width && picture.height ? `${picture.width} / ${picture.height}` : undefined;
 }
 
@@ -47,7 +47,7 @@ export function pictureRatio(picture: Pick<LivePicture, 'width' | 'height'>): st
  * other: the new picture's ratio, else the old one's. The other picture fits
  * inside it. Without a known size the box takes the height of the new picture.
  */
-export function swipeRatio(after: LivePicture, before: LivePicture): string | undefined {
+export function swipeRatio(after: ViewPicture, before: ViewPicture): string | undefined {
   return pictureRatio(after) ?? pictureRatio(before);
 }
 

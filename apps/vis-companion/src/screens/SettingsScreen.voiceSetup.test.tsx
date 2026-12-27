@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VoicesPanel } from './settings/SpeechSettings';
 import type { GatewayClient } from '../lib/gateway';
-import type { SpeechPrefs, SpeechVoices } from '../lib/types';
+import type { SpeechPrefs } from '../lib/types';
+import type { SpeechVoices } from '../lib/wire.generated';
 import { startWavRecording, type WavRecording } from '../lib/voice';
 
 vi.mock('../lib/voice', () => ({ startWavRecording: vi.fn() }));

@@ -20,7 +20,6 @@
  */
 
 import { attachmentCapabilities } from '../lib/attachment-fixtures';
-import type { Automation, AutomationRun } from '../lib/automations';
 import type { AutomationsClient } from '../screens/AutomationsScreen';
 import { activityProjectionFromWire } from '../lib/activity';
 import activityWire from '../../../../contract/fixtures/activity.json';
@@ -37,8 +36,8 @@ import STORY_DOC_HTML from './story-coverage.html?raw';
 import liveViewWire from '../lib/live-view.fixture.json';
 import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import { createComposerPaste, type ComposerPaste } from '../lib/paste';
-import type { ActivityProjection, ContentBlock, FilePreview, QueuePausedMarker, Session, Space, Step } from '../lib/wire.generated';
-import type { FileSuggestion, GatewayConn, QueuedTurn, RouterProvider, SessionUsage, SlashCommand, HeldTurn, SessionHealthData } from '../lib/types';
+import type { ActivityProjection, AutomationsAutomation, AutomationsDelivery, AutomationsDeliveryInput, AutomationsRun, ContentBlock, FilePreview, ProviderLimitRow, QueuePausedMarker, Session, Space, Step } from '../lib/wire.generated';
+import type { FileSuggestion, GatewayConn, QueuedTurn, RouterProvider, SlashCommand, HeldTurn, SessionHealthData, SessionUsageTotals } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
 import type { ProviderAuth } from '../components/provider-auth';
 import { spaceRow, sessionRow } from '../test-wire';
@@ -702,22 +701,29 @@ export const STORY_SESSION_SEARCH_MATCH: SessionMatch = {
   ],
 };
 
-export const STORY_SESSION_USAGE: SessionUsage = {
+export const STORY_SESSION_USAGE: SessionUsageTotals = {
   turn_count: 2,
   iteration_count: 5,
   tool_call_count: 59,
   tool_failure_count: 3,
   fold_count: 0,
   input_tokens: 85_000,
+  input_regular_tokens: 7_550,
+  input_cache_write_tokens: 12_000,
+  input_cache_read_tokens: 65_450,
   output_tokens: 2_300,
+  output_reasoning_tokens: 900,
   cache_read_share_percent: 77,
   reusable_prefix_coverage_percent: 98,
   prompt_cache_reusable_tokens: 81_000,
   prompt_cache_reused_tokens: 79_400,
   prompt_cache_sample_count: 4,
   prompt_cache_estimated_sample_count: 1,
+  prompt_cache_rebuild_count: 0,
+  prompt_cache_expired_count: 0,
   reusable_prefix_estimated: true,
   cost_usd: 0.21,
+  total_cost_usd: 0.21,
   duration_ms: 47_000,
   provider: 'anthropic-coding-plan',
   model: 'claude-opus-5',
@@ -757,15 +763,28 @@ export const STORY_SESSION_HEALTH: SessionHealthData = {
   ],
 };
 
-export const STORY_HEALTH_USAGE: SessionUsage = {
+export const STORY_HEALTH_USAGE: SessionUsageTotals = {
   turn_count: 1,
   iteration_count: 23,
   tool_call_count: 41,
+  tool_failure_count: 0,
   fold_count: 0,
   input_tokens: 2_089_615,
+  input_regular_tokens: 26_273,
+  input_cache_write_tokens: 120_000,
+  input_cache_read_tokens: 1_943_342,
   output_tokens: 18_420,
+  output_reasoning_tokens: 7_200,
   cache_read_share_percent: 93,
+  prompt_cache_reusable_tokens: 0,
+  prompt_cache_reused_tokens: 0,
+  prompt_cache_sample_count: 0,
+  prompt_cache_estimated_sample_count: 0,
+  prompt_cache_rebuild_count: 0,
+  prompt_cache_expired_count: 0,
+  reusable_prefix_estimated: false,
   cost_usd: 21.86,
+  total_cost_usd: 21.86,
   duration_ms: 840_000,
   model: 'gpt-6-astra',
   provider: 'openai-codex',
@@ -1161,9 +1180,14 @@ const pct = (
   resetsInMs: number,
   rank: number,
   meterLabel = label,
-) => ({
+): ProviderLimitRow => ({
   id,
   label,
+  scope: 'account',
+  kind: 'rate',
+  precision: 'exact',
+  source: 'provider-api',
+  is_unlimited: false,
   used: 100 - remaining,
   limit: 100,
   remaining,
@@ -1196,7 +1220,10 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified', account_type: 'Max', source: 'auth-file' },
     limits: {
+      provider_id: 'anthropic',
       status: 'ok',
+      fetched_at: Date.now(),
+      static: {},
       dynamic: {
         quota_mark: '48%',
         limits: [
@@ -1218,7 +1245,10 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     fallback_model: 'gpt-6.2-sol',
     status: { is_authenticated: true, auth_state: 'verified', account_type: 'Pro', source: 'auth-file' },
     limits: {
+      provider_id: 'openai-codex',
       status: 'ok',
+      fetched_at: Date.now(),
+      static: {},
       dynamic: {
         quota_mark: '14%',
         limits: [
@@ -1266,10 +1296,14 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified', source: 'env-var' },
     limits: {
+      provider_id: 'openrouter',
       status: 'ok',
+      fetched_at: Date.now(),
+      static: {},
       dynamic: {
         limits: [{
           id: 'credits', label: 'Credits', is_unlimited: true,
+          scope: 'account', kind: 'credits', precision: 'exact', source: 'provider-api',
           presentation: {
             rank: 0,
             label: 'Credits',
@@ -1389,6 +1423,7 @@ export const STORY_DEVICE_AUTH: ProviderAuth = {
     flow_id: 'story-device-return',
     provider_id: 'openai-codex',
     kind: 'device',
+    expires_at: Date.now() + HOUR,
     url: 'https://auth.openai.com/codex/device',
     user_code: 'ABCD-EFGH',
     interval_ms: 5000,
@@ -2568,7 +2603,7 @@ export function storySettingsFetch(populated = false): typeof fetch {
   }) as typeof fetch;
 }
 
-export const STORY_AUTOMATION_RUN: AutomationRun = {
+export const STORY_AUTOMATION_RUN: AutomationsRun = {
   id: 'run-standup-1',
   automation_id: 'auto-standup',
   automation_name: 'Morning summary',
@@ -2586,7 +2621,7 @@ export const STORY_AUTOMATION_RUN: AutomationRun = {
   is_silent: false,
 };
 
-export const STORY_AUTOMATIONS: Automation[] = [
+export const STORY_AUTOMATIONS: AutomationsAutomation[] = [
   {
     id: 'auto-standup',
     name: 'Morning summary',
@@ -2654,6 +2689,12 @@ export const STORY_AUTOMATIONS: Automation[] = [
   },
 ];
 
+/** The delivery that the gateway stores: it fills the fields that the input leaves out. */
+const storedDelivery = (input?: AutomationsDeliveryInput): AutomationsDelivery => ({
+  push: input?.push ?? true,
+  callback: input?.callback ?? null,
+});
+
 /** Deterministic Automations boundary, never a network or model call. */
 export function storyAutomationsClient({
   empty = false,
@@ -2676,17 +2717,14 @@ export function storyAutomationsClient({
     }),
     createAutomation: async (input) => {
       const id = `auto-new-${automations.length + 1}`;
-      const automation: Automation = {
+      const automation: AutomationsAutomation = {
         id,
         name: input.name,
         enabled: input.enabled ?? true,
         triggers: input.triggers,
         prompt: input.prompt,
         target: input.target,
-        delivery: {
-          push: input.delivery?.push ?? true,
-          callback: input.delivery?.callback ?? null,
-        },
+        delivery: storedDelivery(input.delivery),
         model: input.model ?? null,
         deliver_only: input.deliver_only ?? false,
         created_at: STORY_AUTOMATION_RUN.created_at,
@@ -2704,7 +2742,12 @@ export function storyAutomationsClient({
     },
     updateAutomation: async (id, changes) => {
       const current = find(id);
-      const merged = { ...current, ...changes, updated_at: current.updated_at + 1 };
+      const merged = {
+        ...current,
+        ...changes,
+        delivery: changes.delivery ? storedDelivery(changes.delivery) : current.delivery,
+        updated_at: current.updated_at + 1,
+      };
       const updated = {
         ...merged,
         webhook: merged.triggers.some((trigger) => trigger.kind === 'webhook')
@@ -2716,7 +2759,7 @@ export function storyAutomationsClient({
     },
     runAutomation: async (id) => {
       const automation = find(id);
-      const run: AutomationRun = {
+      const run: AutomationsRun = {
         ...STORY_AUTOMATION_RUN,
         id: `run-manual-${runs.length + 1}`,
         automation_id: id,

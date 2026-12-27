@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveViewPanel } from './LiveView';
-import type { LiveLogPage, LiveView } from '../lib/live-view';
+import type { LiveView } from '../lib/live-view';
+import type { ViewLog } from '../lib/wire.generated';
 
 afterEach(cleanup);
 const view = (lines = ['ok', 'ERROR [disk]', 'error again'], total = lines.length): LiveView => ({
@@ -21,7 +22,7 @@ const view = (lines = ['ok', 'ERROR [disk]', 'error again'], total = lines.lengt
     },
   ],
 });
-const page = (lines = ['ERROR [disk]'], from = 0, matched = 1, total = 500): LiveLogPage => ({
+const page = (lines = ['ERROR [disk]'], from = 0, matched = 1, total = 500): ViewLog => ({
   node_id: 'log',
   from,
   lines,
@@ -108,12 +109,12 @@ describe('log search', () => {
   });
 
   it('ignores an older response after a new query and after clearing', async () => {
-    let resolveOld!: (value: LiveLogPage) => void;
+    let resolveOld!: (value: ViewLog) => void;
     const load = vi
       .fn()
       .mockImplementationOnce(
         () =>
-          new Promise<LiveLogPage>((resolve) => {
+          new Promise<ViewLog>((resolve) => {
             resolveOld = resolve;
           }),
       )

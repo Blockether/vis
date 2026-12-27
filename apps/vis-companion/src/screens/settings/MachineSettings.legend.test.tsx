@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import type { Toggle } from '../../lib/types';
+import type { Setting } from '../../lib/wire.generated';
 import { ValueSetting } from './MachineSettings';
 
 // Regression: the row and the list editor both showed the label and the description.
 it.each(['list', 'paths'] as const)('shows the label and description of a %s setting once', (editor) => {
-  const toggle: Toggle = {
+  const toggle: Setting = {
     id: 'jail_deny_exec',
     label: 'Denied executables',
     description: 'These programs are off.',
@@ -27,7 +27,7 @@ it.each([
   ['filesystem', 'Filesystem access', 'Allowed paths'],
   ['network', 'Network access', 'Allowed domains'],
 ] as const)('names the %s editor as the folded group of its lists', (editor, label, list) => {
-  const toggle: Toggle = { id: `jail_${editor}`, label, type: 'object', editor, value: {} };
+  const toggle: Setting = { id: `jail_${editor}`, label, type: 'object', editor, value: {} };
   render(<ValueSetting toggle={toggle} busy={false} onSave={vi.fn()} />);
   const group = screen.getByRole('group', { name: label });
   expect(within(group).queryByRole('group', { name: new RegExp(`^${list}`) })).toBeNull();

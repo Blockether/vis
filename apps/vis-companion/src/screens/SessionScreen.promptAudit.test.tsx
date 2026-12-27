@@ -2,11 +2,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { PromptAuditState } from '../lib/prompt-audit';
+import type { PromptAudit } from '../lib/wire.generated';
 import { pointing } from '../test-pointer';
 import { renderSessionScreen } from './session-screen-harness';
 
-function audit(overrides: Partial<PromptAuditState> = {}): PromptAuditState {
+function audit(overrides: Partial<PromptAudit> = {}): PromptAudit {
   return {
     root: '/project',
     verdicts: ['keep', 'rewrite', 'move', 'question'],

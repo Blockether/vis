@@ -1,8 +1,10 @@
 import { type Dictation } from '../lib/dictation';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import type { GatewayConn, SettingsTarget } from '../lib/types';
+import type { GatewayConn } from '../lib/types';
+import type { SettingLevel } from '../lib/wire.generated';
 import { nextOpenTarget, type OpenTarget } from '../lib/open-session';
-import { GatewayClient, type TranscriptSearchTarget, normalizeBase } from '../lib/gateway';
+import { GatewayClient, normalizeBase } from '../lib/gateway';
+import type { TranscriptHit } from '../lib/transcript-hit';
 import {
   forgetOpenSession,
   getPrimaryConnection,
@@ -84,7 +86,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
   // Settings of one project, group or session that another settings dialog opened (#373).
   const [scopedSettings, setScopedSettings] = useState<{
     client: GatewayClient;
-    target: SettingsTarget;
+    target: SettingLevel;
   } | null>(null);
   // The app cog opens the fleet. The model picker already knows which machine owns
   // its providers, so its cog opens that machine instead of asking the question again.
@@ -100,7 +102,7 @@ function useAppSettings(openTarget: OpenTarget | null) {
     setScopedSettings(null);
     setSettingsDestination({ machineUrl: base });
   }, []);
-  const openScopedSettings = useCallback((scopedClient: GatewayClient, target: SettingsTarget) => {
+  const openScopedSettings = useCallback((scopedClient: GatewayClient, target: SettingLevel) => {
     setSettingsDestination(null);
     setScopedSettings({ client: scopedClient, target });
   }, []);
@@ -343,7 +345,7 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
     setSearching(false);
     setQuery('');
   }, []);
-  const [searchLanding, setSearchLanding] = useState<{ pane: string; hit: TranscriptSearchTarget }>();
+  const [searchLanding, setSearchLanding] = useState<{ pane: string; hit: TranscriptHit }>();
   const [isSidebarShown, toggleSidebar, revealChooser] = useSidebar(
     openTarget ? paneKey(openTarget.conn, openTarget.sid) : undefined,
   );
@@ -371,7 +373,7 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
   // the payload, and what stops the session that merely happened to be open from
   // taking it before the human chose.
   const openSharedTarget = useCallback(
-    (conn: GatewayConn, sid: string, fresh = false, hit?: TranscriptSearchTarget) => {
+    (conn: GatewayConn, sid: string, fresh = false, hit?: TranscriptHit) => {
       setSearchLanding(hit ? { pane: paneKey(conn, sid), hit } : undefined);
       claimPendingShare({ gateway: normalizeBase(conn.url), sid });
       closeSearch();

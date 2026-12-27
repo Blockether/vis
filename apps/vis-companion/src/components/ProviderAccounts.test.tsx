@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/provider-accounts.json';
 import { GatewayError } from '../lib/gateway';
-import type { ProviderAccount, RouterProvider } from '../lib/types';
+import type { RouterProvider } from '../lib/types';
+import type { ProviderAccount } from '../lib/wire.generated';
+import { limitRow, providerReport } from '../test-wire';
 import { ProviderAccounts } from './ProviderAccounts';
 
 afterEach(cleanup);
@@ -18,7 +20,7 @@ function view(props: Partial<Parameters<typeof ProviderAccounts>[0]> = {}) {
     onAdd: vi.fn(async (_label: string) => {}),
     onSignIn: vi.fn(async (_account: ProviderAccount) => {}),
     onSignOut: vi.fn(async (_account: ProviderAccount) => {}),
-    onLimits: vi.fn(async (_account: ProviderAccount) => ({})),
+    onLimits: vi.fn(async (_account: ProviderAccount) => providerReport()),
     ...props,
   };
   render(<ProviderAccounts provider={row} now={0} {...handlers} />);
@@ -50,8 +52,8 @@ it('signs in and out of the account the person chose, never another', async () =
 
 it('reads and shows the limits of one account', async () => {
   const handlers = view({
-    onLimits: vi.fn(async () => ({
-      dynamic: { limits: [{ id: 'w', presentation: { rank: 1, label: 'Weekly', value: '40% left', summary_text: '', is_exhausted: false, percent_left: 40 } }] },
+    onLimits: vi.fn(async () => providerReport({
+      limits: [limitRow({ id: 'w', presentation: { rank: 1, label: 'Weekly', value: '40% left', summary_text: '', is_exhausted: false, percent_left: 40 } })],
     })),
   });
   fireEvent.click(screen.getByRole('button', { name: 'Limits of work' }));

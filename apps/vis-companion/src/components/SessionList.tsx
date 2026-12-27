@@ -35,7 +35,7 @@ import {
 } from './icons';
 import { normalizeBase } from '../lib/gateway';
 import type { Session, Space } from '@/lib/wire.generated';
-import type { GatewayConn, SessionUsage } from '../lib/types';
+import type { GatewayConn, SessionUsageTotals } from '../lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
 import { isFavorite } from '../lib/favorites';
@@ -679,7 +679,7 @@ export function SessionStatsPanel({
   wide = false,
 }: {
   session: Pick<Session, 'model' | 'model_pref'>;
-  usage: SessionUsage | null;
+  usage: SessionUsageTotals | null;
   phase: 'loading' | 'ready' | 'error';
   /** Fill the column it stands in, as the transcript export does, not the list's 2xl width. */
   wide?: boolean;
@@ -746,7 +746,7 @@ export function SessionStatsPanel({
   );
 }
 
-function PromptCache({ usage }: { usage: SessionUsage }) {
+function PromptCache({ usage }: { usage: SessionUsageTotals }) {
   const cacheReadShare = usage.cache_read_share_percent;
   const reuseCoverage = usage.reusable_prefix_coverage_percent;
   // The coverage number is only as good as the calls it was measured on, so the
@@ -1104,7 +1104,7 @@ function filingActions({ commands, space, isPutAway, toggleArchive, session, con
 }
 
 function UsageSources({ usage }: {
-  usage: SessionUsage;
+  usage: SessionUsageTotals;
 }) {
   return (
     <>

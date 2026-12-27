@@ -4,16 +4,17 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { LiveImageNode, LivePicture } from '../lib/live-view';
 import { ImageNodeView } from './AppImage';
+import type { LiveNodeOf } from '../lib/live-view';
+import type { ViewPicture } from '../lib/wire.generated';
 
 afterEach(cleanup);
 
 // A PNG header without image data: the host reads its size, the browser cannot decode it.
-const BROKEN: LivePicture = { media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAGQAAAAy', width: 100, height: 50 };
+const BROKEN: ViewPicture = { media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAGQAAAAy', width: 100, height: 50 };
 
-const node = (over: Partial<LiveImageNode> = {}): LiveImageNode =>
-  ({ id: 'shot', type: 'image', alt: 'Corrupt screenshot', ...BROKEN, ...over }) as LiveImageNode;
+const node = (over: Partial<LiveNodeOf<'image'>> = {}): LiveNodeOf<'image'> =>
+  ({ id: 'shot', type: 'image', alt: 'Corrupt screenshot', ...BROKEN, ...over }) as LiveNodeOf<'image'>;
 
 describe('ImageNodeView', () => {
   it('shows the facts and the broken state when the picture cannot be decoded', () => {

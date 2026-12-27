@@ -1,7 +1,11 @@
 import {
-  liveFraction, livePercent, nestedLiveNodes, type LiveNode, type LiveProgressNode,
-  type LiveStatusNode, type LiveTone,
+  liveFraction,
+  livePercent,
+  nestedLiveNodes,
+  type LiveNode,
+  type LiveNodeOf,
 } from '../lib/live-view';
+import type { ViewTone } from '../lib/wire.generated';
 
 /**
  * The one line a run is worth while its picture is folded away: the newest status
@@ -12,17 +16,17 @@ import {
 export function runSummary(nodes: LiveNode[]): string {
   const status = findNode(
     nodes,
-    (node): node is LiveStatusNode => node.type === 'status' && node.text.trim() !== '',
+    (node): node is LiveNodeOf<'status'> => node.type === 'status' && node.text.trim() !== '',
   );
   if (status) return status.text;
-  const progress = findNode(nodes, (node): node is LiveProgressNode => node.type === 'progress');
+  const progress = findNode(nodes, (node): node is LiveNodeOf<'progress'> => node.type === 'progress');
   const fraction = progress ? liveFraction(progress) : null;
   return fraction === null ? '' : `${livePercent(fraction)}%`;
 }
 
 /** The tone of the newest status, the state a pin or a folded row shows. */
-export function runTone(nodes: LiveNode[]): LiveTone {
-  return findNode(nodes, (node): node is LiveStatusNode => node.type === 'status')?.tone ?? 'idle';
+export function runTone(nodes: LiveNode[]): ViewTone {
+  return findNode(nodes, (node): node is LiveNodeOf<'status'> => node.type === 'status')?.tone ?? 'idle';
 }
 
 /** Depth first, because a status inside a group still says what the run is doing. */

@@ -4,7 +4,7 @@ import { TextEncoder } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mockGateway } from '../test-gateway';
 
-import type { AttachControl } from './gateway';
+import type { AttachRequest } from './wire.generated';
 import { attached, attachTransport } from './attach-test-fixture';
 import type { SseEvent } from './types';
 
@@ -52,11 +52,11 @@ it('retires the stream before suspension and opens one stream after resume', asy
 it('takes a missed completion after a silent foreground freeze', async () => {
   const { GatewayClient } = await import('./gateway');
   const { SessionSubscriptionHub } = await import('./subscriptions');
-  const controls: AttachControl[] = [];
+  const controls: Required<AttachRequest>[] = [];
   const attempts: { signal: AbortSignal; send: (event: SseEvent) => void }[] = [];
   mockGateway({
     updateAttach: ({ body }) => {
-      const control = body as AttachControl;
+      const control = body as Required<AttachRequest>;
       controls.push(control);
       return { attached: control.attach, detached: control.detach, missing: [] };
     },

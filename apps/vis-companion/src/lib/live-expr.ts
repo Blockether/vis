@@ -1,10 +1,12 @@
+import type { ViewSortDirection } from './wire.generated';
+
 type State = Record<string, unknown>;
 export type StatePath = readonly string[];
 export type ExprEnv = { state: State; item?: unknown; index?: number };
 type Eval = (env: ExprEnv) => unknown;
 export type Expr = { eval: Eval; reads: readonly StatePath[]; usesItem: boolean };
 export type LocalAction = { path: StatePath; value?: Expr; sortKey?: string };
-export type SortSlot = { by: string; dir: 'asc' | 'desc' };
+export type SortSlot = { by: string; dir: ViewSortDirection };
 
 export function flipSort(slot: unknown, key: string): SortSlot {
   const current = jsonObject(slot);

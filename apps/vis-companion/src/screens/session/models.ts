@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onSettingChange } from '../../lib/gateway';
-import type { SessionModelPair } from '../../lib/wire.generated';
-import type { RouterModelDetails, RouterProvider, Toggle } from '../../lib/types';
+import type { SessionModelPair, Setting } from '../../lib/wire.generated';
+import type { RouterModelDetails, RouterProvider } from '../../lib/types';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
@@ -46,11 +46,11 @@ function nearestRung(
  */
 function reasoningChoices(
   model: RouterModelDetails | undefined,
-  level: Toggle | null,
-  effort: Toggle | null,
-  simplified: Toggle | null,
+  level: Setting | null,
+  effort: Setting | null,
+  simplified: Setting | null,
 ): {
-  setting: Toggle;
+  setting: Setting;
   choices: readonly string[];
   current: string | null;
 } | null {
@@ -153,7 +153,7 @@ export function useResponseSettings({
   const speedCycle = pendingCycles.codex_fast_mode?.target === settingsTarget ? pendingCycles.codex_fast_mode : undefined;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const creation = useMemo(() => fresh ? client.cachedCreationControls(sid) : null, [client, fresh, sid]);
-  const [reasoning, setReasoning] = useState<Toggle | null>(() =>
+  const [reasoning, setReasoning] = useState<Setting | null>(() =>
     creation?.settings.reasoning_level ?? client.cachedSetting('reasoning_level', settingsTarget),
   );
   const [pendingReasoning, setPendingReasoning] = useState<{ target: typeof settingsTarget; level: string | null }>();
@@ -161,20 +161,20 @@ export function useResponseSettings({
   const pendingLevel = reasoningBusy ? pendingReasoning.level : null;
   // With simplified thinking modes off, the chip lists the model's exact levels and
   // saves the pick in `reasoning_effort`.
-  const [reasoningEffort, setReasoningEffort] = useState<Toggle | null>(() =>
+  const [reasoningEffort, setReasoningEffort] = useState<Setting | null>(() =>
     creation?.settings.reasoning_effort ?? client.cachedSetting('reasoning_effort', settingsTarget),
   );
   // Only the gateway sets simplified thinking modes, so a session reads the global row.
-  const [simplifiedThinking, setSimplifiedThinking] = useState<Toggle | null>(() =>
+  const [simplifiedThinking, setSimplifiedThinking] = useState<Setting | null>(() =>
     creation?.settings.simplified_thinking_modes ?? client.cachedSetting('simplified_thinking_modes'),
   );
-  const [verbosity, setVerbosity] = useState<Toggle | null>(() =>
+  const [verbosity, setVerbosity] = useState<Setting | null>(() =>
     creation?.settings.verbosity ?? client.cachedSetting('verbosity', settingsTarget),
   );
-  const [codexSpeed, setCodexSpeed] = useState<Toggle | null>(() =>
+  const [codexSpeed, setCodexSpeed] = useState<Setting | null>(() =>
     creation?.settings.codex_fast_mode ?? client.cachedSetting('codex_fast_mode', settingsTarget),
   );
-  const [thinkingSummary, setThinkingSummary] = useState<Toggle | null>(() =>
+  const [thinkingSummary, setThinkingSummary] = useState<Setting | null>(() =>
     creation?.settings.thinking_summary ?? client.cachedSetting('thinking_summary', settingsTarget),
   );
   // Switch writes in flight, by setting id. The screen applies their answers itself, so
@@ -278,9 +278,9 @@ export function useResponseSettings({
   // Optimistic: the switch shows the new state at once. The write names the exact value,
   // so a repeated tap ends in the state that the switch shows.
   async function flipSwitch(
-    setting: Toggle,
+    setting: Setting,
     shown: boolean,
-    receive: (toggle: Toggle) => void,
+    receive: (toggle: Setting) => void,
   ) {
     const { id } = setting;
     const tap = (switchTaps.current.get(id) ?? 0) + 1;
@@ -309,7 +309,7 @@ export function useResponseSettings({
   // With simplified thinking modes off, one tap opens the list and one row picks the
   // level. A list beats a cycle once a model offers its exact levels: the chip lists
   // the model's own rungs through `reasoning_effort`, not quick, balanced and deep.
-  async function chooseReasoning(setting: Toggle, value: string) {
+  async function chooseReasoning(setting: Setting, value: string) {
     if (reasoningBusy) return;
     // Optimistic: the chip shows the pick at once, and the gateway's answer below
     // replaces it — a disagreement re-keys the word and plays the swap again.
@@ -329,7 +329,7 @@ export function useResponseSettings({
   }
 
   // Simplified thinking modes have three levels, so a tap steps to the next one.
-  async function cycleReasoning(setting: Toggle, choices: readonly string[], current: string) {
+  async function cycleReasoning(setting: Setting, choices: readonly string[], current: string) {
     if (reasoningBusy) return;
     // Optimistic like `chooseReasoning`: the gateway's answer replaces the guess.
     const at = choices.indexOf(current);
@@ -349,8 +349,8 @@ export function useResponseSettings({
 
   async function cycleResponseControl(
     id: CycleControl,
-    setting: Toggle,
-    receive: (toggle: Toggle) => void,
+    setting: Setting,
+    receive: (toggle: Setting) => void,
   ) {
     if (pendingCycles[id]?.target === settingsTarget) return;
     const choices = setting.choices ?? [];
@@ -375,7 +375,7 @@ export function useResponseSettings({
   }
 
   // The picker's foot names the exact value, so a tap ends in the value it shows.
-  async function chooseResponseValue(setting: Toggle, value: string, receive: (toggle: Toggle) => void) {
+  async function chooseResponseValue(setting: Setting, value: string, receive: (toggle: Setting) => void) {
     try {
       const saved = await client.setSetting(setting.id, 'value', value, settingsTarget);
       if (activeSettingsTarget.current === settingsTarget) {

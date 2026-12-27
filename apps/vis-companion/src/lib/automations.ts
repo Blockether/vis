@@ -1,113 +1,18 @@
 import schema from '../../../../contract/schema/automations.json';
 import { timeLabel } from './fleet';
 import { homeifyPath } from './path';
-
-/** One test on the JSON payload of a webhook: `automations.json#/$defs/webhook_filter`. */
-export interface AutomationWebhookFilter {
-  field: string;
-  equals?: string | number | boolean | null;
-  contains?: string;
-  in?: (string | number | boolean)[];
-}
-
-/** One trigger of `automations.json#/$defs/trigger`; `kind` selects the other fields. */
-export interface AutomationTrigger {
-  kind: string;
-  expression?: string;
-  timezone?: string;
-  seconds?: number;
-  at?: number;
-  signature?: string;
-  events?: string[];
-  filters?: AutomationWebhookFilter[];
-}
-
-/** Where each run sends its prompt: `automations.json#/$defs/target`. */
-export interface AutomationTarget {
-  mode: string;
-  session_id?: string;
-  root?: string;
-  space_id?: string;
-}
-
-/** The extension that declares an automation: `automations.json#/$defs/automation_owner`. */
-export interface AutomationOwner {
-  extension: string;
-  key: string;
-  /** The project root of a project extension. Empty for a global extension. */
-  root: string;
-}
-
-/** One run as the gateway reports it: `automations.json#/$defs/run`. Times are epoch ms. */
-export interface AutomationRun {
-  id: string;
-  automation_id: string;
-  automation_name: string;
-  trigger: string;
-  status: string;
-  reason: string | null;
-  scheduled_at: number | null;
-  created_at: number;
-  started_at: number | null;
-  finished_at: number | null;
-  session_id: string | null;
-  turn_id: string | null;
-  answer: string | null;
-  error: string | null;
-  is_silent: boolean;
-}
-
-/** `automations.json#/$defs/automation`. `secrets` tells only if a secret exists. */
-export interface Automation {
-  id: string;
-  name: string;
-  enabled: boolean;
-  triggers: AutomationTrigger[];
-  prompt: string;
-  target: AutomationTarget;
-  delivery: {
-    push?: boolean;
-    callback?: { url: string; events?: string[] } | null;
-  };
-  model: { provider?: string; model: string } | null;
-  deliver_only: boolean;
-  created_at: number;
-  updated_at: number;
-  next_run_at: number | null;
-  webhook: { path: string } | null;
-  secrets: { webhook: boolean; callback: boolean };
-  /** Null for an automation that a person made. The extension owns the definition of the others. */
-  owner: AutomationOwner | null;
-  last_run: AutomationRun | null;
-}
-
-export interface AutomationList {
-  automations: Automation[];
-}
-
-export interface AutomationRunList {
-  runs: AutomationRun[];
-}
-
-/** `automations.json#/$defs/automation_patch`. Triggers, target and delivery replace the saved value. */
-export type AutomationPatch = Partial<
-  Pick<
-    Automation,
-    'name' | 'enabled' | 'triggers' | 'prompt' | 'target' | 'delivery' | 'model' | 'deliver_only'
-  >
->;
-
-/** A new automation: `automations.json#/$defs/automation_input`. */
-export type AutomationInput = Pick<Automation, 'name' | 'triggers' | 'prompt' | 'target'> &
-  AutomationPatch;
-
-export type AutomationSecretKind = 'webhook' | 'callback';
-
-/** The only answer that carries a secret value. Show it once and never store it. */
-export interface AutomationSecret {
-  kind: AutomationSecretKind;
-  secret: string;
-}
+import type {
+  AutomationsAutomation,
+  AutomationsDeliveryInput,
+  AutomationsInput,
+  AutomationsPatch,
+  AutomationsRun,
+  AutomationsRunEventType,
+  AutomationsTarget,
+  AutomationsTrigger,
+  AutomationsWebhookFilter,
+  AutomationsWebhookTrigger,
+} from './wire.generated';
 
 /** A gateway word as a label: "completed" becomes "Completed". A new word still shows. */
 export function wordLabel(word: string): string {
@@ -138,7 +43,7 @@ function durationLabel(seconds: number): string {
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
-const SIGNATURES: Record<string, string> = {
+const SIGNATURES: Record<AutomationsWebhookTrigger['signature'], string> = {
   github: 'GitHub',
   standard: 'Standard Webhooks',
   generic: 'Signed',
@@ -146,29 +51,30 @@ const SIGNATURES: Record<string, string> = {
 };
 
 /** One trigger on one line: "Every hour", "Cron 0 9 * * 1-5 · Europe/Warsaw", "Webhook · GitHub". */
-export function triggerLabel(trigger: AutomationTrigger, now: number = Date.now()): string {
+export function triggerLabel(trigger: AutomationsTrigger, now: number = Date.now()): string {
+  // A newer gateway can send another kind.
+  const kind: string = trigger.kind;
   switch (trigger.kind) {
     case 'cron':
-      return [`Cron ${trigger.expression ?? ''}`.trim(), trigger.timezone].filter(Boolean).join(' · ');
+      return [`Cron ${trigger.expression}`.trim(), trigger.timezone].filter(Boolean).join(' · ');
     case 'every':
-      return everyLabel(trigger.seconds ?? 0);
+      return everyLabel(trigger.seconds);
     case 'once':
       return `Once · ${timeLabel(trigger.at, now)}`;
     case 'webhook':
-      return trigger.signature
-        ? `Webhook · ${SIGNATURES[trigger.signature] ?? trigger.signature}`
-        : 'Webhook';
+      return `Webhook · ${SIGNATURES[trigger.signature] ?? trigger.signature}`;
     default:
-      return wordLabel(trigger.kind);
+      return wordLabel(kind);
   }
 }
 
 /** Where each run sends its prompt, in the words of `automations.json` target modes. */
-export function targetLabel(target: AutomationTarget): string {
+export function targetLabel(target: AutomationsTarget): string {
+  if (target.mode === 'session') return 'Continues one existing session';
+  // A newer gateway can send another mode.
+  const mode: string = target.mode;
   const root = target.root ? ` in ${homeifyPath(target.root)}` : '';
   switch (target.mode) {
-    case 'session':
-      return 'Continues one existing session';
     case 'new':
       return `New session for each run${root}`;
     case 'temporary':
@@ -176,12 +82,12 @@ export function targetLabel(target: AutomationTarget): string {
     case 'persistent':
       return `One session for all runs${root}, kept after each run`;
     default:
-      return wordLabel(target.mode);
+      return wordLabel(mode);
   }
 }
 
 /** How a run tells you that it ended. */
-export function deliveryLabel(delivery: Automation['delivery']): string {
+export function deliveryLabel(delivery: AutomationsDeliveryInput): string {
   const ways = [
     delivery.push === false ? null : 'Phone alert',
     delivery.callback ? `Callback to ${delivery.callback.url}` : null,
@@ -195,18 +101,18 @@ const REASONS: Record<string, string> = {
 };
 
 /** Why a run was skipped or ended, as a sentence. An unknown reason shows as it is. */
-export function runReason(run: AutomationRun): string | null {
+export function runReason(run: AutomationsRun): string | null {
   const reason = run.error ?? run.reason;
   return reason ? (REASONS[reason] ?? reason) : null;
 }
 
 /** When a run last moved: finished, else started, else queued. */
-export function runMillis(run: AutomationRun): number {
+export function runMillis(run: AutomationsRun): number {
   return run.finished_at ?? run.started_at ?? run.created_at;
 }
 
 /** One list row under the name: state, triggers, next run and last result. */
-export function automationSummary(automation: Automation, now: number = Date.now()): string {
+export function automationSummary(automation: AutomationsAutomation, now: number = Date.now()): string {
   return [
     automation.enabled ? null : 'Paused',
     automation.owner ? `Extension ${automation.owner.extension}` : null,
@@ -223,8 +129,6 @@ export function automationSummary(automation: Automation, now: number = Date.now
 const DEFS = schema.$defs;
 const HOUR_MS = 3_600_000;
 const NAMED_UNITS = [...UNITS].reverse();
-const SIGNATURE_KINDS = DEFS.webhook_trigger.properties.signature.enum;
-const RUN_EVENTS = DEFS.run_event_type.enum;
 const EVERY = DEFS.every_trigger.properties.seconds;
 const PROMPT_BYTES = schema['x-vis-limits'].prompt_bytes;
 
@@ -232,7 +136,11 @@ const PROMPT_BYTES = schema['x-vis-limits'].prompt_bytes;
 export const NAME_MAX = DEFS.name.maxLength;
 export const TRIGGERS_MAX = DEFS.automation_input.properties.triggers.maxItems;
 
-const KIND_LABELS: Record<string, string> = {
+/** The contract words that `table` has a row for. The generated type of its keys asks for each word. */
+const wordsOf = <Word extends string>(table: Record<Word, unknown>, words: readonly string[]): Word[] =>
+  words.filter((word): word is Word => Object.hasOwn(table, word));
+
+const KIND_LABELS: Record<AutomationsTrigger['kind'], string> = {
   cron: 'Schedule',
   every: 'Interval',
   once: 'One time',
@@ -240,77 +148,64 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 /** Trigger kinds in contract order. */
-export const TRIGGER_KIND_OPTIONS = [
-  DEFS.cron_trigger,
-  DEFS.every_trigger,
-  DEFS.once_trigger,
-  DEFS.webhook_trigger,
-].map(({ properties }) => ({
-  value: properties.kind.const,
-  label: KIND_LABELS[properties.kind.const] ?? wordLabel(properties.kind.const),
-}));
+export const TRIGGER_KIND_OPTIONS = wordsOf(
+  KIND_LABELS,
+  [DEFS.cron_trigger, DEFS.every_trigger, DEFS.once_trigger, DEFS.webhook_trigger].map(
+    ({ properties }) => properties.kind.const,
+  ),
+).map((value) => ({ value, label: KIND_LABELS[value] }));
 
-const KIND_CHOICES: Record<string, { label: string; hint: string }> = {
+/** In the order of the wizard. */
+const KIND_CHOICES: Record<AutomationsTrigger['kind'], { label: string; hint: string }> = {
   every: { label: 'Repeat at an interval', hint: 'For example, every hour or every day.' },
   cron: { label: 'Run at set times', hint: 'For example, at 9:00 on weekdays.' },
   once: { label: 'Run once', hint: 'At one date and time.' },
   webhook: { label: 'Run when a service sends an event', hint: 'GitHub, GitLab or a script calls Vis.' },
 };
 
-/** The place of a kind among the wizard choices. Unknown kinds come last. */
-function kindRank(kind: string): number {
-  const at = Object.keys(KIND_CHOICES).indexOf(kind);
-  return at < 0 ? Object.keys(KIND_CHOICES).length : at;
-}
-
 /** The first question of the wizard: what starts the automation. */
-export const TRIGGER_CHOICES = [...TRIGGER_KIND_OPTIONS]
-  .sort((left, right) => kindRank(left.value) - kindRank(right.value))
-  .map(({ value, label }) => ({
-    value,
-    label: KIND_CHOICES[value]?.label ?? label,
-    hint: KIND_CHOICES[value]?.hint ?? '',
-  }));
+export const TRIGGER_CHOICES = wordsOf(KIND_CHOICES, Object.keys(KIND_CHOICES)).map((value) => ({
+  value,
+  ...KIND_CHOICES[value],
+}));
 
 export const UNIT_OPTIONS = NAMED_UNITS.map(([, unit]) => ({ value: unit, label: `${unit}s` }));
 
-const SIGNATURE_HINTS: Record<string, string> = {
+const SIGNATURE_HINTS: Record<AutomationsWebhookTrigger['signature'], string> = {
   github: 'GitHub repositories and organizations.',
   standard: 'Services that follow Standard Webhooks.',
   generic: 'Your own scripts, signed with HMAC.',
   token: 'GitLab, and senders without a signature.',
 };
 
+const SIGNATURE_KINDS = wordsOf(SIGNATURES, DEFS.webhook_trigger.properties.signature.enum);
+
 export const SIGNATURE_OPTIONS = SIGNATURE_KINDS.map((kind) => ({
   value: kind,
-  label: SIGNATURES[kind] ?? kind,
-  hint: SIGNATURE_HINTS[kind] ?? '',
+  label: SIGNATURES[kind],
+  hint: SIGNATURE_HINTS[kind],
 }));
 
-const TARGET_LABELS: Record<string, string> = {
+const TARGET_LABELS: Record<AutomationsTarget['mode'], string> = {
   new: 'New session for each run',
   temporary: 'Temporary session for each run',
   session: 'One existing session',
   persistent: 'One session for all runs',
 };
 
-const TARGET_HINTS: Record<string, string> = {
+const TARGET_HINTS: Record<AutomationsTarget['mode'], string> = {
   new: 'The session stays in your list.',
   temporary: 'Vis deletes it and keeps the answer.',
   session: 'Each run adds a turn to it.',
   persistent: 'Vis starts it at the first run and keeps it.',
 };
 
-export const TARGET_OPTIONS = [
-  DEFS.new_target,
-  DEFS.temporary_target,
-  DEFS.persistent_target,
-  DEFS.session_target,
-].map(({ properties }) => ({
-  value: properties.mode.const,
-  label: TARGET_LABELS[properties.mode.const] ?? wordLabel(properties.mode.const),
-  hint: TARGET_HINTS[properties.mode.const] ?? '',
-}));
+export const TARGET_OPTIONS = wordsOf(
+  TARGET_LABELS,
+  [DEFS.new_target, DEFS.temporary_target, DEFS.persistent_target, DEFS.session_target].map(
+    ({ properties }) => properties.mode.const,
+  ),
+).map((value) => ({ value, label: TARGET_LABELS[value], hint: TARGET_HINTS[value] }));
 
 /** `prompt` sends the prompt as the answer without a model: `deliver_only`. */
 export const ANSWER_OPTIONS = [
@@ -323,10 +218,19 @@ export const ANSWER_OPTIONS = [
   },
 ];
 
-/** "run.completed" becomes "Completed". */
+const RUN_EVENT_LABELS: Record<AutomationsRunEventType, string> = {
+  'run.completed': 'Completed',
+  'run.failed': 'Failed',
+  'run.cancelled': 'Cancelled',
+  'run.skipped': 'Skipped',
+  'run.unknown': 'Unknown',
+};
+
+const RUN_EVENTS = wordsOf(RUN_EVENT_LABELS, DEFS.run_event_type.enum);
+
 export const RUN_EVENT_OPTIONS = RUN_EVENTS.map((event) => ({
   value: event,
-  label: wordLabel(event.replace(/^run\./, '')),
+  label: RUN_EVENT_LABELS[event],
 }));
 
 const FILTER = DEFS.webhook_filter.properties;
@@ -350,7 +254,7 @@ export interface FilterDraft {
 
 /** One trigger as the form edits it. The text fields keep what you typed. */
 export interface TriggerDraft {
-  kind: string;
+  kind: AutomationsTrigger['kind'];
   /** Interval: the number of `unit`s. */
   count: string;
   unit: string;
@@ -358,13 +262,13 @@ export interface TriggerDraft {
   timezone: string;
   /** Once: the local moment of the date and time field, `YYYY-MM-DDTHH:mm`. */
   at: string;
-  signature: string;
+  signature: AutomationsWebhookTrigger['signature'];
   /** Webhook event names, separated by commas or spaces. */
   events: string;
   /** Webhook payload filters. */
   filters: FilterDraft[];
   /** The saved trigger. The form keeps its exact values, such as the seconds of a one-time trigger. */
-  saved: AutomationTrigger | null;
+  saved: AutomationsTrigger | null;
 }
 
 /** The values of the create and edit form. */
@@ -372,7 +276,7 @@ export interface AutomationDraft {
   name: string;
   prompt: string;
   triggers: TriggerDraft[];
-  target: string;
+  target: AutomationsTarget['mode'];
   root: string;
   sessionId: string;
   /** The group of a saved new-session target. The form keeps it but does not show it. */
@@ -409,7 +313,7 @@ function localMillis(text: string): number {
     : NaN;
 }
 
-type FilterScalar = string | number | boolean | null;
+type FilterScalar = Exclude<AutomationsWebhookFilter['equals'], undefined>;
 
 /** A JSON scalar that you typed, such as 12, true or "12", else the text itself. */
 function scalarValue(text: string): FilterScalar {
@@ -440,7 +344,7 @@ function listItems(text: string): string[] {
 }
 
 /** A saved payload filter in the form. */
-export function filterDraft(filter: AutomationWebhookFilter): FilterDraft {
+export function filterDraft(filter: AutomationsWebhookFilter): FilterDraft {
   if (filter.in !== undefined)
     return {
       field: filter.field,
@@ -455,7 +359,7 @@ export function filterDraft(filter: AutomationWebhookFilter): FilterDraft {
 /** A new payload filter: a field that equals a value. */
 export const NEW_FILTER: FilterDraft = { field: '', test: 'equals', value: '' };
 
-function filterInput(draft: FilterDraft): AutomationWebhookFilter {
+function filterInput(draft: FilterDraft): AutomationsWebhookFilter {
   const field = draft.field.trim();
   switch (draft.test) {
     case 'contains':
@@ -493,21 +397,21 @@ function filterProblem(draft: FilterDraft): string | null {
 
 /** A saved trigger in the form, or a new interval of one day. */
 export function triggerDraft(
-  trigger: AutomationTrigger | null,
+  trigger: AutomationsTrigger | null,
   now: number,
   timezone: string,
 ): TriggerDraft {
-  const seconds = trigger?.kind === 'every' ? (trigger.seconds ?? 0) : 86_400;
+  const seconds = trigger?.kind === 'every' ? trigger.seconds : 86_400;
   const [size, unit] = largestUnit(seconds);
   const at = trigger?.kind === 'once' ? trigger.at : undefined;
   return {
     kind: trigger?.kind ?? 'every',
     count: String(seconds / size),
     unit,
-    expression: trigger?.kind === 'cron' ? (trigger.expression ?? '') : '0 9 * * *',
+    expression: trigger?.kind === 'cron' ? trigger.expression : '0 9 * * *',
     timezone: trigger?.kind === 'cron' ? (trigger.timezone ?? '') : timezone,
     at: localInput(at ?? (Math.floor(now / HOUR_MS) + 1) * HOUR_MS),
-    signature: (trigger?.kind === 'webhook' ? trigger.signature : undefined) ?? SIGNATURE_KINDS[0],
+    signature: trigger?.kind === 'webhook' ? trigger.signature : SIGNATURE_KINDS[0],
     events: trigger?.kind === 'webhook' ? (trigger.events ?? []).join(', ') : '',
     filters: trigger?.kind === 'webhook' ? (trigger.filters ?? []).map(filterDraft) : [],
     saved: trigger,
@@ -516,7 +420,7 @@ export function triggerDraft(
 
 /** The form values of a saved automation, or of a new automation when it is null. */
 export function automationDraft(
-  automation: Automation | null,
+  automation: AutomationsAutomation | null,
   now: number,
   timezone: string,
 ): AutomationDraft {
@@ -530,9 +434,9 @@ export function automationDraft(
       ? automation.triggers.map((trigger) => triggerDraft(trigger, now, timezone))
       : [triggerDraft(null, now, timezone)],
     target: target?.mode ?? 'new',
-    root: target?.root ?? '',
-    sessionId: target?.session_id ?? '',
-    spaceId: target?.space_id ?? '',
+    root: (target?.mode === 'session' ? undefined : target?.root) ?? '',
+    sessionId: target?.mode === 'session' ? target.session_id : '',
+    spaceId: (target?.mode === 'new' ? target.space_id : undefined) ?? '',
     push: automation?.delivery.push !== false,
     callbackUrl: callback?.url ?? '',
     callbackEvents: callback?.events ?? [],
@@ -552,8 +456,8 @@ function onceMillis(draft: TriggerDraft): number {
   return saved !== undefined && localInput(saved) === draft.at ? saved : localMillis(draft.at);
 }
 
-function triggerInput(draft: TriggerDraft): AutomationTrigger {
-  const saved = draft.saved?.kind === draft.kind ? draft.saved : null;
+function triggerInput(draft: TriggerDraft): AutomationsTrigger {
+  const { saved } = draft;
   switch (draft.kind) {
     case 'every':
       return { kind: 'every', seconds: Number(draft.count) * unitSeconds(draft.unit) };
@@ -570,15 +474,17 @@ function triggerInput(draft: TriggerDraft): AutomationTrigger {
         kind: 'webhook',
         signature: draft.signature,
         ...(events.length > 0 ? { events } : {}),
-        ...(filters.length > 0 || saved?.filters ? { filters } : {}),
+        ...(filters.length > 0 || (saved?.kind === 'webhook' && saved.filters) ? { filters } : {}),
       };
     }
     default:
-      return saved ?? { kind: draft.kind };
+      // A newer gateway can send another kind. The form keeps that trigger as it is.
+      if (!saved) throw new Error('Choose what starts the automation.');
+      return saved;
   }
 }
 
-function targetInput(draft: AutomationDraft): AutomationTarget {
+function targetInput(draft: AutomationDraft): AutomationsTarget {
   const root = draft.root.trim();
   if (draft.target === 'session') return { mode: 'session', session_id: draft.sessionId.trim() };
   return {
@@ -589,7 +495,7 @@ function targetInput(draft: AutomationDraft): AutomationTarget {
 }
 
 /** The `automation_input` body of the form. */
-export function automationInput(draft: AutomationDraft): AutomationInput {
+export function automationInput(draft: AutomationDraft): AutomationsInput {
   const url = draft.callbackUrl.trim();
   const provider = draft.provider.trim();
   const model = draft.model.trim();
@@ -634,14 +540,17 @@ const PATCH_FIELDS = [
 ] as const;
 
 /** Only the fields that differ from the saved automation. Empty when nothing changed. */
-export function automationPatch(draft: AutomationDraft, automation: Automation): AutomationPatch {
+export function automationPatch(
+  draft: AutomationDraft,
+  automation: AutomationsAutomation,
+): AutomationsPatch {
   const next = automationInput(draft);
   return Object.fromEntries(
     PATCH_FIELDS.filter((field) => !sameValue(next[field], automation[field])).map((field) => [
       field,
       next[field],
     ]),
-  ) as AutomationPatch;
+  ) as AutomationsPatch;
 }
 
 function triggerProblem(draft: TriggerDraft, now: number): string | null {

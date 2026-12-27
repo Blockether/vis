@@ -13,10 +13,9 @@ import {
   parsePriority,
   resolvePriority,
   sameChoice,
-  type ModelPriority,
   type ModelPresets,
 } from '../../lib/model-priority';
-import type { SettingValue, Toggle } from '../../lib/types';
+import type { ModelsValue, Setting, SettingValue } from '../../lib/wire.generated';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '../RouterScreen';
 import { profiles } from './priority-profiles';
@@ -42,7 +41,7 @@ export function ModelsField({
   onSave,
 }: {
   status?: SaveStatus;
-  toggle: Toggle;
+  toggle: Setting;
   asPanel: boolean;
   busy: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
@@ -113,7 +112,7 @@ function PriorityEditor({
 }: {
   label: string;
   client: GatewayClient;
-  value: ModelPriority;
+  value: ModelsValue;
   isLocked: boolean;
   onSave: (value: SettingValue) => Promise<boolean>;
 }) {
@@ -126,8 +125,8 @@ function PriorityEditor({
   const available = availableChoices(authed.length > 0 ? authed : fleet, {});
   const labels = Object.fromEntries(fleet.map((provider) => [provider.id, provider.label]));
   const models = resolvePriority(value, PRESETS, available);
-  const save = (next: ModelPriority) =>
-    isLocked ? Promise.resolve(false) : onSave(next as unknown as SettingValue);
+  const save = (next: ModelsValue) =>
+    isLocked ? Promise.resolve(false) : onSave({ ...next });
   return (
     <div className="min-w-0">
       <ModelPriorityEditor

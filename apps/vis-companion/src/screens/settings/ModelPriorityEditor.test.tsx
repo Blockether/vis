@@ -3,13 +3,13 @@ import { useState } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it } from 'vitest';
-import type { ModelPriority } from '@/lib/model-priority';
+import type { ModelsValue } from '@/lib/wire.generated';
 import { ModelPriorityEditor } from './ModelPriorityEditor';
 
 afterEach(cleanup);
 
 function Editor() {
-  const [value, setValue] = useState<ModelPriority>({ mode: 'recommended', preset: 'balanced', custom: null });
+  const [value, setValue] = useState<ModelsValue>({ mode: 'recommended', preset: 'balanced', custom: null });
   const a = { provider: 'one', model: 'alpha' };
   const b = { provider: 'two', model: 'beta' };
   return <ModelPriorityEditor label="Model routing" value={value} available={[a, b]} labels={{}}

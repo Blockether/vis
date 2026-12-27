@@ -7,7 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gatewayCall, mockGateway, reply, type GatewayCall } from '../test-gateway';
 import { GatewayClient, GatewayError, onTurnSending } from './gateway';
-import type { GatewayConn, VoiceJob, VoiceProgress } from './types';
+import type { GatewayConn, VoiceProgress } from './types';
+import type { VoiceJob } from './wire.generated';
 
 // `gateway.ts` arms its request timeouts on `window`, which the node environment lacks.
 vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= globalThis; });

@@ -5,8 +5,7 @@
 
 import { useEffect, useState, type RefObject } from 'react';
 import { DIALOG_SELECTOR } from '@/components/ui/layers';
-
-import type { LiveLogEntry } from '../lib/live-view';
+import type { ViewLogEntry } from '../lib/wire.generated';
 
 /**
  * The log of `view` is open when the reader asked for it and it has entries. The
@@ -15,7 +14,7 @@ import type { LiveLogEntry } from '../lib/live-view';
  * control, because the focused control goes away with the log.
  */
 export function useAppLog(
-  log: readonly LiveLogEntry[] | undefined,
+  log: readonly ViewLogEntry[] | undefined,
   surface: RefObject<HTMLElement | null>,
   isFramed: boolean,
 ): { isOpen: boolean; toggle: () => void } {

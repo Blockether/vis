@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
-import type { RouterProvider, SettingValue, SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
+import type { RouterProvider } from '../../lib/types';
+import type { Setting, SettingValue, Settings, SettingsTarget } from '../../lib/wire.generated';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import { MachineSettings } from './MachineSettings';
 import { searchMachine } from './machine-settings-model';
@@ -42,7 +43,7 @@ const fleet: RouterProvider[] = [
 ];
 
 it('shows subagent models separately even when the parent switches are off', () => {
-  const models = fixture.row as unknown as Toggle;
+  const models = fixture.row as unknown as Setting;
   const groups = [{ id: 'general', title: 'General', toggles: [{
     id: 'council', label: 'Council', type: 'boolean' as const, enabled: false,
     children: [{ id: 'subagents', label: 'Subagents', type: 'boolean' as const, enabled: false, children: [models] }],
@@ -59,10 +60,10 @@ it('shows subagent models separately even when the parent switches are off', () 
 
 it('separates provider accounts, routing and behavior in Models', async () => {
   const user = userEvent.setup();
-  const routing = { ...fixture.row, id: 'model_routing', label: 'Model routing' } as unknown as Toggle;
+  const routing = { ...fixture.row, id: 'model_routing', label: 'Model routing' } as unknown as Setting;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'models-1', groups: [{ id: 'providers', title: 'Providers', toggles: [routing, fixture.row as unknown as Toggle,
+    revision: 'models-1', scope: 'global', target_id: null, groups: [{ id: 'providers', title: 'Providers', toggles: [routing, fixture.row as unknown as Setting,
       { id: 'provider_fallback', type: 'boolean', label: 'Automatic provider fallback', enabled: true }] }],
   });
   vi.spyOn(GatewayClient.prototype, 'router').mockResolvedValue(fleet);
@@ -96,8 +97,8 @@ it('separates provider accounts, routing and behavior in Models', async () => {
 
 function open(withRouting = false) {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
-  let row = fixture.row as unknown as Toggle;
-  const response = (): SettingsResponse => ({
+  let row = fixture.row as unknown as Setting;
+  const response = (): Settings => ({
     revision: 'models-1', scope: 'project', target_id: 'p',
     groups: [{ id: 'providers', title: 'Providers', toggles: withRouting ? [
       { ...row, id: 'model_routing', label: 'Model routing', value: { mode: 'recommended', preset: 'balanced', custom: null } },

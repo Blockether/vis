@@ -13,8 +13,8 @@ import {
   dropTargetAt,
   releaseLift,
 } from '../../lib/session-drag';
-import type { Session, Space } from '../../lib/wire.generated';
-import type { ArchiveView, BandWindow, SettingsTarget } from '../../lib/types';
+import type { Session, SettingLevel, Space } from '../../lib/wire.generated';
+import type { ArchiveView, BandWindow } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import { MachineSpaces, ProjectGroup, type ProjectActions, type ProjectCreation } from './SessionProjectGroups';
 import { spaceRow } from '../../test-wire';
@@ -492,7 +492,7 @@ describe('ProjectGroup groups', () => {
   });
 
   it('opens project settings from the project menu, and offers none on a Space', async () => {
-    const read = vi.fn(async (_signal: AbortSignal | undefined, owner: SettingsTarget) => ({
+    const read = vi.fn(async (_signal: AbortSignal | undefined, owner: SettingLevel) => ({
       revision: 'project-settings-fixture',
       scope: owner.scope,
       target_id: owner.target_id,

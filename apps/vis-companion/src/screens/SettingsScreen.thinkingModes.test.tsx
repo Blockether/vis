@@ -6,7 +6,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient } from '../lib/gateway';
-import type { GatewayConn, Toggle } from '../lib/types';
+import type { GatewayConn } from '../lib/types';
+import type { Setting } from '../lib/wire.generated';
 import { SettingsDialog } from './SettingsScreen';
 
 const MACHINE: GatewayConn = {
@@ -15,7 +16,7 @@ const MACHINE: GatewayConn = {
   label: 'tower',
 };
 
-const thinkingModes = (enabled: boolean): Toggle => ({
+const thinkingModes = (enabled: boolean): Setting => ({
   id: 'simplified_thinking_modes',
   label: 'Simplified thinking modes',
   type: 'boolean',

@@ -1,9 +1,9 @@
 import { createContext } from 'react';
 import type { GatewayClient } from '../../lib/gateway';
-import type { Toggle } from '../../lib/types';
+import type { Setting } from '../../lib/wire.generated';
 
 /** The editors whose own legend shows the setting's label and description, so the row adds none. */
-export const ownsLegend = (setting: Toggle) =>
+export const ownsLegend = (setting: Setting) =>
   setting.editor === 'list' || setting.editor === 'paths'
   || setting.editor === 'filesystem' || setting.editor === 'network';
 

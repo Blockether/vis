@@ -1,6 +1,6 @@
 import { inflateSync, strFromU8 } from 'fflate';
 import type { AgentsAgent, Session } from './wire.generated';
-import type { SessionUsage, HeldAttachment, HeldStep, HeldTurn } from './types';
+import type { HeldAttachment, HeldStep, HeldTurn, SessionUsageTotals } from './types';
 
 /**
  * WHAT AN HTML EXPORT CARRIES FOR ONE SESSION.
@@ -16,7 +16,7 @@ import type { SessionUsage, HeldAttachment, HeldStep, HeldTurn } from './types';
  */
 export interface SessionExport {
   session: Pick<Session, 'id' | 'title' | 'agent_name' | 'root' | 'model' | 'model_pref'>;
-  usage: SessionUsage | null;
+  usage: SessionUsageTotals | null;
   turns: ExportTurn[];
   child_session_ids: string[];
   agents: AgentsAgent[];

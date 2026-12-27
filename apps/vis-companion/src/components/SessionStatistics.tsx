@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { sessionTitle } from '../lib/draft-messages';
 import type { GatewayClient } from '../lib/gateway';
 import type { Session } from '../lib/wire.generated';
-import type { SessionUsage } from '../lib/types';
+import type { SessionUsageTotals } from '../lib/types';
 import { AppIcon } from './icons';
 import { SessionStatsPanel } from './SessionList';
 import { Button, ButtonBase } from './ui/button';
@@ -97,7 +97,7 @@ function Statistics({ client, sessionId }: Props) {
 }
 
 function SessionDetail({ client, session, back }: { client: GatewayClient; session: Session; back: () => void }) {
-  const [usage, setUsage] = useState<SessionUsage | null>();
+  const [usage, setUsage] = useState<SessionUsageTotals | null>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();

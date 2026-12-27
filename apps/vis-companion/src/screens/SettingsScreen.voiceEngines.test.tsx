@@ -8,7 +8,8 @@ import { SpeechEnginesPanel } from './settings/SpeechSettings';
 import { GatewayError } from '../lib/gateway';
 import type { GatewayClient } from '../lib/gateway';
 import { getSpeechPrefs } from '../lib/storage';
-import type { SpeechPrefs, VoiceModelState } from '../lib/types';
+import type { SpeechPrefs } from '../lib/types';
+import type { VoiceModel } from '../lib/wire.generated';
 
 class DevicePreviewUtterance {
   onend: (() => void) | null = null;
@@ -31,20 +32,20 @@ const initialPrefs: SpeechPrefs = {
   rate: 1,
 };
 
-const ready = (engine: string): VoiceModelState => ({ status: 'ready', engine });
+const ready = (engine: string): VoiceModel => ({ status: 'ready', engine });
 const absent = (message: string, reasons?: string[]) =>
   new GatewayError(501, message, {
     error: { type: 'engine-unavailable', message, ...(reasons ? { reasons } : {}) },
   });
 
 function machine(
-  listen: VoiceModelState | Error = ready('gigaam-local'),
-  speak: VoiceModelState | Error = ready('zonos3-local'),
+  listen: VoiceModel | Error = ready('gigaam-local'),
+  speak: VoiceModel | Error = ready('zonos3-local'),
   options: { hasAsr?: boolean; hasTts?: boolean } = {},
 ) {
   const asked: string[] = [];
   const reply =
-    (which: 'asr' | 'tts', answer: VoiceModelState | Error) =>
+    (which: 'asr' | 'tts', answer: VoiceModel | Error) =>
     ({ start = false, engine }: { start?: boolean; engine?: string | null } = {}) => {
       asked.push(`${which}:${engine ?? 'default'}:${start ? 'start' : 'read'}`);
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);

@@ -1,8 +1,8 @@
 import type { VariantProps } from 'class-variance-authority';
 import { forwardRef, type HTMLAttributes } from 'react';
 
-import type { LiveSpinnerVariant } from '@/lib/live-view';
 import { cn } from '@/lib/utils';
+import type { ViewSpinnerVariant } from '@/lib/wire.generated';
 import viewSchema from '../../../../../contract/schema/view.json';
 import { LoadingIcon } from '../icons';
 import { spinnerVariants } from './spinner-variants';
@@ -28,7 +28,7 @@ const SPINNER_DELAYS = [
 ];
 
 type SpinnerProps = HTMLAttributes<HTMLSpanElement> & VariantProps<typeof spinnerVariants> & {
-  pattern?: LiveSpinnerVariant;
+  pattern?: ViewSpinnerVariant;
 };
 
 // Only Live views request a specific frame pattern.

@@ -1,9 +1,9 @@
-import type { ToggleGroup } from '../../lib/types';
+import type { SettingGroup } from '../../lib/types';
 import { searchMachine } from './machine-settings-model';
 import { type MachineSection } from './MachineSettings';
 
 /** The pages of one machine, in order, from its catalog. Unknown catalogs list the fixed ones. */
-export function machineSections(groups: readonly ToggleGroup[] | null): { id: MachineSection; title: string }[] {
+export function machineSections(groups: readonly SettingGroup[] | null): { id: MachineSection; title: string }[] {
   const found = groups ? searchMachine(groups, '') : null;
   return [
     { id: 'general', title: found?.general?.title ?? 'General' },

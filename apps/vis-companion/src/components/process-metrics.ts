@@ -1,4 +1,4 @@
-import type { ResourceSnapshot } from '../lib/gateway';
+import type { RunningProcesses } from '../lib/wire.generated';
 
 // Drop a leading `cd dir &&` and `VAR=value` words so the row names the program that runs.
 export function commandName(label: string) {
@@ -11,7 +11,7 @@ export function commandName(label: string) {
 }
 
 // ps counts 100% per busy core. Show every CPU value as a share of all cores, so rows and meters agree.
-export function shareOfCores(snapshot: ResourceSnapshot): ResourceSnapshot {
+export function shareOfCores(snapshot: RunningProcesses): RunningProcesses {
   const cores = snapshot.host_cpu_count;
   if (!cores) return snapshot;
   const share = (value: number | null) => (value === null ? null : value / cores);

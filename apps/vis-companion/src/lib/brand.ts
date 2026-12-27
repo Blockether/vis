@@ -9,8 +9,6 @@ import { useSyncExternalStore } from 'react';
 import { brandOf, type Brand } from './brand-record';
 import { PROTOCOL_HEADERS } from './compat';
 
-export type { Brand, BrandLink, BrandTheme } from './brand-record';
-
 const BRAND_KEY = 'vis.webBrand';
 export const VIS_NAME = 'Vis';
 export const VIS_LOGO = '/vis-logo.png';

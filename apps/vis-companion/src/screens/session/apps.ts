@@ -10,6 +10,7 @@ import type { GatewayClient } from '../../lib/gateway';
 import { livePlacement, type LiveView } from '../../lib/live-view';
 import { useVisitState } from '../../lib/review-memory';
 import { useSessionViews } from '../../lib/session-views';
+import { appIconName } from '../../lib/view';
 import type { HeldStep } from '../../lib/types';
 import { transcriptShowsRecord } from './filed-views';
 import type { SessionParts } from './model';
@@ -135,7 +136,7 @@ export function useAppPicker({
     return () => controller.abort();
   }, [refreshAppLaunchers]);
   const launcherItems = launchers.map((app) => ({
-    ...app, id: app.view_id ?? JSON.stringify([app.extension, app.key]), icon: app.icon ?? undefined,
+    ...app, id: app.view_id ?? JSON.stringify([app.extension, app.key]), icon: app.icon == null ? undefined : appIconName(app.icon),
   }));
   const menuApps = [
     ...listedApps.filter((view) => !launcherItems.some((app) => app.id === view.id)),

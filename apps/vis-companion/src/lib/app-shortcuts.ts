@@ -6,7 +6,8 @@
  * with a modifier, a held key and a key typed into a field never reach the app.
  */
 
-import { isLiveShortcutKey, nestedLiveNodes, type LiveNode, type LiveShortcut } from './live-view';
+import { isLiveShortcutKey, nestedLiveNodes, type LiveNode } from './live-view';
+import type { ViewShortcut } from './wire.generated';
 
 /** The shortcut name of one key press, or null when no app can bind it. */
 export function shortcutKey(event: Pick<KeyboardEvent, 'key'>): string | null {
@@ -52,9 +53,9 @@ export function isAppKeyTarget(target: EventTarget | null, dialog: Element | nul
  * Shift stays allowed, because `A` and `?` are typed with it.
  */
 export function matchShortcut(
-  shortcuts: readonly LiveShortcut[],
+  shortcuts: readonly ViewShortcut[],
   event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'repeat' | 'target' | 'isComposing'>,
-): LiveShortcut | null {
+): ViewShortcut | null {
   if (shortcuts.length === 0) return null;
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.isComposing) return null;
   if (isEditableTarget(event.target)) return null;
@@ -117,18 +118,18 @@ export function shortcutSpoken(key: string): string {
  * The accessible name of a legend entry: its label and its key, as `Next, key n`.
  * The key keeps two entries with one label apart, such as two keys named `Up`.
  */
-export function shortcutName(shortcut: LiveShortcut, nodeLabel?: string): string {
+export function shortcutName(shortcut: ViewShortcut, nodeLabel?: string): string {
   return `${shortcutLabel(shortcut, nodeLabel)}, key ${shortcutSpoken(shortcut.key)}`;
 }
 
 /** The legend text of a shortcut: its own label, or the name of the node it presses. */
-export function shortcutLabel(shortcut: LiveShortcut, nodeLabel?: string): string {
+export function shortcutLabel(shortcut: ViewShortcut, nodeLabel?: string): string {
   return shortcut.label ?? nodeLabel ?? shortcut.action ?? shortcut.node_id ?? shortcut.key;
 }
 
 /** The binding of each node that a shortcut presses, by node id. */
-export function nodeShortcuts(shortcuts: readonly LiveShortcut[]): Map<string, LiveShortcut> {
-  const byNode = new Map<string, LiveShortcut>();
+export function nodeShortcuts(shortcuts: readonly ViewShortcut[]): Map<string, ViewShortcut> {
+  const byNode = new Map<string, ViewShortcut>();
   for (const one of shortcuts) {
     if (one.node_id && !byNode.has(one.node_id)) byNode.set(one.node_id, one);
   }
@@ -148,7 +149,7 @@ function capNodeIds(nodes: readonly LiveNode[], into: Set<string> = new Set()): 
  * The shortcuts that the key legend lists. A key whose cap shows on its own
  * button or card stays out, so the app shows each key once.
  */
-export function legendShortcuts(shortcuts: readonly LiveShortcut[], nodes: readonly LiveNode[]): LiveShortcut[] {
+export function legendShortcuts(shortcuts: readonly ViewShortcut[], nodes: readonly LiveNode[]): ViewShortcut[] {
   const capped = capNodeIds(nodes);
   const byNode = nodeShortcuts(shortcuts);
   return shortcuts.filter((one) => !(one.node_id && capped.has(one.node_id) && byNode.get(one.node_id) === one));

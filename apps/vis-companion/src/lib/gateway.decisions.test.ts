@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { mockGateway } from '../test-gateway';
 import { GatewayClient, REQUEST_TIMEOUT_MS } from './gateway';
-import type { DecisionModel } from './types';
+import type { DecisionModel } from './wire.generated';
 
 const model: DecisionModel = {
   model_ref: 'models/sample', revision: 'abc', installed: true, residency: 'ready',

@@ -4,7 +4,8 @@ import { clearRevocation, getGatewayNotify, pendingRevocations } from './storage
 import type { PushGateway } from './relay';
 import { GatewayClient } from './gateway';
 import { type PushPermission } from './push';
-import type { GatewayConn, PushDeviceInput, PushStatus } from './types';
+import type { GatewayConn } from './types';
+import type { CapabilityPush, DeviceRegistration } from './wire.generated';
 
 export interface WebPushSubscriptionJSON {
   endpoint: string;
@@ -90,7 +91,7 @@ export function webPushToken(subscription: PushSubscription): string {
   return JSON.stringify(webPushSubscriptionJSON(subscription));
 }
 
-export function webPushDeviceRegistration(subscription: PushSubscription): PushDeviceInput {
+export function webPushDeviceRegistration(subscription: PushSubscription): DeviceRegistration {
   return {
     token: webPushToken(subscription),
     platform: 'web',
@@ -109,7 +110,7 @@ function base64urlBytes(value: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-export function webPushApplicationServerKey(status: PushStatus): string {
+export function webPushApplicationServerKey(status: CapabilityPush): string {
   const key = status.web_push?.application_server_key;
   if (status.web_push?.is_available !== true || typeof key !== 'string' || !key)
     throw new Error('Web Push is not configured on this gateway.');

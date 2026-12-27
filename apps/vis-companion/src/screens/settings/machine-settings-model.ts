@@ -1,11 +1,12 @@
 import { createElement, Fragment, type ReactNode } from 'react';
 import { filterSettings, settingsSections } from '../../lib/setting-tree';
-import type { SettingsScope, Toggle, ToggleGroup } from '../../lib/types';
+import type { SettingGroup } from '../../lib/types';
+import type { Setting, ToggleScope } from '../../lib/wire.generated';
 import { matchesEngineModel } from './engine-model-search';
 import { isExtensionGroup, isSkillGroup, splitExtensionSkills } from './extension-groups';
 
 /** The settings dialog name of a scope: global settings are Machine settings. */
-export function scopeTitle(scope: SettingsScope): string {
+export function scopeTitle(scope: ToggleScope): string {
   return scope === 'global' ? 'Machine' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`;
 }
 
@@ -14,7 +15,7 @@ export function scopeTitle(scope: SettingsScope): string {
  * setting (#373). A more specific scope can also decide the row for the open session:
  * changing it here would not change what that session uses.
  */
-export function lockNote(toggle: Toggle): string | null {
+export function lockNote(toggle: Setting): string | null {
   if (toggle.lock_reason) return toggle.lock_reason;
   if (toggle.decided_in) {
     return `Set in ${scopeTitle(toggle.decided_in.scope)} settings. You cannot change it per ${toggle.scope ?? 'scope'}.`;
@@ -41,7 +42,7 @@ export function lockNote(toggle: Toggle): string | null {
  * One setting row and the rows under it, at any depth. Each level stands one step in.
  * A boolean parent that is off shows no rows under it: they cannot act until it is on.
  */
-export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNode): ReactNode {
+export function settingTree(toggle: Setting, render: (toggle: Setting) => ReactNode): ReactNode {
   const children = toggle.type === 'boolean' && toggle.enabled === false ? [] : toggle.children ?? [];
   return createElement(
     Fragment,
@@ -63,7 +64,7 @@ export const behaviorLabels: Record<string, string> = {
   refusal_fallback: 'Refusal fallback',
 };
 
-export function routingLabel(row: Toggle) {
+export function routingLabel(row: Setting) {
   if (row.id === 'model_routing') return 'Agents';
   if (row.id === 'subagent_models') return 'Subagents';
   return row.label;
@@ -73,7 +74,7 @@ export function routingLabel(row: Toggle) {
  * What a search keeps of one machine's catalog. The machine's panel draws from it, and the
  * settings dialog hides a machine whose search keeps nothing.
  */
-export function searchMachine(groups: readonly ToggleGroup[], search: string) {
+export function searchMachine(groups: readonly SettingGroup[], search: string) {
   const needle = search.toLowerCase().trim();
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   // A search keeps the rows that match by name or description, and a whole group that matches by title.
@@ -96,7 +97,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
     filterSettings(speechRows, (row) => hit(row.label, voiceLabel(row), row.description ?? ''));
   // The timeout ID carries the model ref, so search can keep a machine before reading residency.
   const idlePrefix = 'engine_idle_';
-  const engineModelMatches = (row: Toggle) => row.id.startsWith(idlePrefix) &&
+  const engineModelMatches = (row: Setting) => row.id.startsWith(idlePrefix) &&
     matchesEngineModel(row.id.slice(idlePrefix.length), needle);
   const engineGroup = catalog.find((group) => group.id === 'engines');
   const speechSet = new Set(speechRows);
@@ -151,6 +152,6 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   };
 }
 
-export function voiceLabel(row: Toggle) {
+export function voiceLabel(row: Setting) {
   return row.id === 'speech_model_memory' ? 'Voice memory limit' : 'Preload voice model';
 }

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { GatewayClient, type ResourceSnapshot } from '../lib/gateway';
+import { GatewayClient } from '../lib/gateway';
+import type { RunningProcesses } from '../lib/wire.generated';
 import { commandName } from './process-metrics';
 import { ResourcePanel } from './ResourcePanel';
 
 const mb = 1024 ** 2;
 const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: mb };
-const snapshot: ResourceSnapshot = {
+const snapshot: RunningProcesses = {
   host_memory_bytes: 16 * mb, host_used_bytes: 12 * mb, partial: false,
   host_cpu_count: 4, host_cpu_percent: 50, host_swap_bytes: 8 * mb, host_swap_used_bytes: 2 * mb,
   gateway: { pid: 1, cpu_percent: 2, rss_bytes: 4 * mb },
@@ -119,7 +120,7 @@ it('says swap is off when the host has none', async () => {
 
 it('shows a dash, never NaN, when the gateway omits used host memory', async () => {
   const { host_used_bytes: _, ...old } = snapshot;
-  setup().mockResolvedValue(old as ResourceSnapshot);
+  setup().mockResolvedValue(old as RunningProcesses);
   const panel = openPanel();
   expect(await panel.findByText('Vis 8 MB / 16 MB')).toBeTruthy();
   expect(panel.getByText('Other —')).toBeTruthy();
@@ -146,8 +147,8 @@ it('distinguishes a failed read from an empty gateway and allows a retry', async
 });
 
 function pendingRead() {
-  let resolve!: (value: ResourceSnapshot) => void;
-  const promise = new Promise<ResourceSnapshot>((done) => { resolve = done; });
+  let resolve!: (value: RunningProcesses) => void;
+  const promise = new Promise<RunningProcesses>((done) => { resolve = done; });
   return { promise, resolve };
 }
 

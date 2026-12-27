@@ -17,7 +17,7 @@
 // `snapshot-store.ts`). It is a cache — a browser that has none simply goes back
 // to `Checking…`.
 
-import type { PushDevice } from './types';
+import type { Device } from './wire.generated';
 
 const STORAGE_KEY = 'vis.notify-verdicts.v1';
 
@@ -74,7 +74,7 @@ export function forgetNotifyVerdict(url: string): void {
  * Whether one machine's list holds this device — under either name it may be
  * filed under: its OS push token, or the relay grant it was registered with.
  */
-export function isHeldBy(devices: readonly PushDevice[], ids: readonly string[]): boolean {
+export function isHeldBy(devices: readonly Device[], ids: readonly string[]): boolean {
   const held = new Set(ids);
   return devices.some((device) => held.has(device.token_preview));
 }

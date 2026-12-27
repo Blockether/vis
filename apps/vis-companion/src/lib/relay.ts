@@ -23,7 +23,7 @@ import { inOrder } from './ordered';
 
 import { GatewayError } from './gateway';
 import { getRelayGrant, relayGrants, setRelayGrant, type RelayGrant } from './storage';
-import type { PushDeviceInput, PushStatus } from './types';
+import type { CapabilityPush, DeviceRegistration } from './wire.generated';
 
 /** How this device named itself to one gateway. */
 export interface PushIdentity {
@@ -32,7 +32,7 @@ export interface PushIdentity {
 }
 
 /** How a grant is obtained; injected so tests never reach the network. */
-export type MintGrant = (relayUrl: string, device: PushDeviceInput) => Promise<RelayGrant>;
+export type MintGrant = (relayUrl: string, device: DeviceRegistration) => Promise<RelayGrant>;
 
 /**
  * Re-mint this long before expiry.
@@ -69,12 +69,12 @@ export const PUBLISHER_RELAY_URL = 'https://vis.relay.blockether.com';
  * gateway holding Firebase credentials and no APNs key can sign for a Pixel and
  * not for an iPhone, so the verdict is per platform, never the summary flag.
  */
-function signsItself(push: PushStatus, platform: string): boolean {
+function signsItself(push: CapabilityPush, platform: string): boolean {
   if (platform === 'web') return false;
   return Boolean(platform === 'android' ? push.fcm?.is_available : push.apns?.is_available);
 }
 
-export function relayUrlFor(push: PushStatus | undefined, platform: string): string | null {
+export function relayUrlFor(push: CapabilityPush | undefined, platform: string): string | null {
   if (!push) return null;
   // Browser subscriptions are delivered by the gateway that owns their VAPID key;
   // they never enter the native relay path.
@@ -101,7 +101,7 @@ export function relayUrlFor(push: PushStatus | undefined, platform: string): str
  * for a signing key they do not need. Name the address instead: only they can
  * change it.
  */
-export function refusedRelayUrl(push: PushStatus | undefined, platform: string): string | null {
+export function refusedRelayUrl(push: CapabilityPush | undefined, platform: string): string | null {
   if (!push || signsItself(push, platform)) return null;
   const url = push.relay?.url;
   if (!url) return null;
@@ -143,7 +143,7 @@ function isUsable(cached: RelayGrant | null, token: string, now: number): boolea
 /** The grant this device presents to one relay, minting only when it must. */
 export async function grantFor(
   relayUrl: string,
-  device: PushDeviceInput,
+  device: DeviceRegistration,
   mint: MintGrant = mintGrant,
   now: number = Date.now(),
 ): Promise<string> {
@@ -175,8 +175,8 @@ export async function isGrantFresh(
 
 /** One gateway, reduced to what push registration needs of it. */
 export interface PushGateway {
-  status: () => Promise<PushStatus>;
-  register: (input: PushDeviceInput) => Promise<unknown>;
+  status: () => Promise<CapabilityPush>;
+  register: (input: DeviceRegistration) => Promise<unknown>;
   unregister: (id: string) => Promise<unknown>;
 }
 
@@ -190,7 +190,7 @@ export interface PushGateway {
  * on the next launch or wake.
  */
 export async function registerForPush(
-  device: PushDeviceInput,
+  device: DeviceRegistration,
   gateway: PushGateway,
   mint: MintGrant = mintGrant,
   now: number = Date.now(),

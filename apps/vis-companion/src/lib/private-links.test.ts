@@ -7,8 +7,8 @@ import {
   proxyCovers,
   setPrivateLinkRoute,
   type PrivateLinkRoute,
-  type ProxyAnswer,
 } from './private-links';
+import type { Proxy } from './wire.generated';
 
 const phone = vi.hoisted(() => ({
   native: true,
@@ -24,7 +24,7 @@ vi.mock('@capacitor/core', () => ({
   registerPlugin: () => phone,
 }));
 
-const answer: ProxyAnswer = {
+const answer: Proxy = {
   is_enabled: true,
   port: 7891,
   allowed_domains: ['corp.internal', '*.acme.io'],

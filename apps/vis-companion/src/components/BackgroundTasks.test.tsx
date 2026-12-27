@@ -16,8 +16,8 @@ import { BackgroundTasks } from './BackgroundTasks';
 import { CommandSurface } from './CommandSurface';
 
 const sid = fixture.session_id;
-const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}) => ({
-  ...fixture, id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
+const row = (id: string, label: string, fields: Partial<BackgroundTask> = {}): BackgroundTask => ({
+  ...fixture, kind: 'tool', id, label, name: `${id} tool`, state: 'running', started_at: Date.now(), ...fields,
 });
 const openPanel = () => fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
 const chooseProcess = () => fireEvent.click(within(panel()).getByRole('button', { expanded: true }));
@@ -378,7 +378,7 @@ it('does not stop work when Enter activates the No button', async () => {
 it.each(['already_ended', 'already_requested', 'request failure'] as const)(
   'refreshes a benign Task refusal and reports only a failed request (%s)', async (reason) => {
     const task = row('t1', 'Watch files');
-    const readTask = vi.fn(async () => reason === 'already_ended'
+    const readTask = vi.fn(async (): Promise<BackgroundTask> => reason === 'already_ended'
       ? { ...task, state: 'done' }
       : { ...task, cancel_reason: 'person' });
     const cancelTask = vi.fn(async () => {

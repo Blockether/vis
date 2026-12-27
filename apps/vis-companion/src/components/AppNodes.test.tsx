@@ -6,14 +6,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppActionResult } from '../lib/app-actions';
-import type { LiveDiffNode } from '../lib/live-view';
+import type { LiveNodeOf } from '../lib/live-view';
 import { DiffNodeView, type AppNodeActions } from './AppNodes';
 import { DraftEditor } from './ReviewDraft';
 import { BandSlotContext } from '@/components/ui/band-slot';
 
 afterEach(cleanup);
 
-const DIFF: LiveDiffNode = {
+const DIFF: LiveNodeOf<'diff'> = {
   id: 'review',
   type: 'diff',
   label: 'Review',
@@ -80,7 +80,7 @@ describe('DiffNodeView', () => {
       id: 'chime', type: 'media', kind: 'audio', alt: 'Chime',
       url: 'https://example.com/after.wav', before: { url: 'https://example.com/before.wav' },
     } as const;
-    const node: LiveDiffNode = {
+    const node: LiveNodeOf<'diff'> = {
       ...DIFF,
       id: 'review-binary',
       patch: `diff --git a/a.txt b/a.txt\n${DIFF.patch}\ndiff --git a/chime.wav b/chime.wav\nBinary files a/chime.wav and b/chime.wav differ`,
@@ -180,7 +180,7 @@ describe('DiffNodeView', () => {
 
   // Split mode must not repeat old-side context threads below the diff.
   it('shows an old-side context thread once in either layout', () => {
-    const node: LiveDiffNode = {
+    const node: LiveNodeOf<'diff'> = {
       ...DIFF,
       threads: [
         {
@@ -268,7 +268,7 @@ describe('DiffNodeView', () => {
       is_disabled: false,
       clicks: 0,
     });
-    const node: LiveDiffNode = {
+    const node: LiveNodeOf<'diff'> = {
       ...DIFF,
       children: [
         {
@@ -294,7 +294,7 @@ describe('DiffNodeView', () => {
   it('puts the text menus in the app band and keeps the counts in the toolbar', () => {
     const band = document.createElement('div');
     document.body.append(band);
-    const node: LiveDiffNode = {
+    const node: LiveNodeOf<'diff'> = {
       ...DIFF,
       children: [{ id: 'scope', type: 'menu', label: 'This session', children: [] }],
     };
@@ -329,7 +329,7 @@ describe('DiffNodeView', () => {
       clicks: 0,
       ...more,
     });
-    const node: LiveDiffNode = {
+    const node: LiveNodeOf<'diff'> = {
       ...DIFF,
       children: [
         {
@@ -436,7 +436,7 @@ describe('selected line comments', () => {
     expect(controls()).toHaveLength(0);
   });
 
-  const LINES: LiveDiffNode = {
+  const LINES: LiveNodeOf<'diff'> = {
     ...DIFF,
     patch: '--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,4 @@\n keep\n+one\n+two\n+three',
     threads: [],
@@ -581,7 +581,7 @@ it('opens search results in folded files and returns focus when search closes', 
 });
 
 /** A diff whose first file fills the eager lines, so `far.txt` waits for the viewport. */
-function longDiff(length = 600): LiveDiffNode {
+function longDiff(length = 600): LiveNodeOf<'diff'> {
   const lines = Array.from({ length }, (_, at) => `+line ${at}`).join('\n');
   return {
     ...DIFF,

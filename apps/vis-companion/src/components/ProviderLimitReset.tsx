@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ProviderResetCredits, ProviderResetOutcome } from '../lib/types';
+import type { ProviderResetCredits, ProviderResetOutcome } from '../lib/wire.generated';
 import { Button } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 
@@ -7,10 +7,10 @@ export interface ProviderLimitResetProps {
   credits?: ProviderResetCredits;
   isChecking?: boolean;
   hasPending?: boolean;
-  onConsume: (accountId: string) => Promise<ProviderResetOutcome>;
+  onConsume: (accountId: string) => Promise<ProviderResetOutcome['outcome']>;
 }
 
-const outcomeText: Record<ProviderResetOutcome, string> = {
+const outcomeText: Record<ProviderResetOutcome['outcome'], string> = {
   reset: 'Limits reset. Your task has not been resent.',
   nothing_to_reset: 'Nothing to reset. No reset was used.',
   no_credit: 'No resets available. No reset was used.',
@@ -32,7 +32,7 @@ export function ProviderLimitReset({
   const group = useRef<HTMLDivElement>(null);
   const dismissButton = useRef<HTMLButtonElement>(null);
   const accountId = credits?.account_id;
-  const available = credits?.status === 'ok' ? credits.available_count : null;
+  const available = credits?.status === 'ok' ? (credits.available_count ?? null) : null;
   const canReset = !!accountId && (hasPending || (available !== null && available > 0));
   const accountChanged = confirmAccount !== null && accountId !== confirmAccount;
   const summary = resetSummary(credits, available, isChecking);

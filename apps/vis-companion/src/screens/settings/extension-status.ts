@@ -1,13 +1,14 @@
-import type { ExtensionReload, SettingsProjectExtensions, Toggle, ToggleGroup } from '../../lib/types';
+import type { SettingsProjectExtensions, SettingGroup } from '../../lib/types';
+import type { ExtensionReload, Setting } from '../../lib/wire.generated';
 
 /** Where an extension is installed. Built-in extensions ship with Vis and need no scope. */
-export function extensionScope(group: ToggleGroup): 'project' | 'global' | undefined {
+export function extensionScope(group: SettingGroup): 'project' | 'global' | undefined {
   const origin = group.extension?.origin;
   return origin === 'project' || origin === 'global' ? origin : undefined;
 }
 
 /** A failed load keeps its section visible, even when it has no settings. */
-export function hasExtensionNotice(group: ToggleGroup): boolean {
+export function hasExtensionNotice(group: SettingGroup): boolean {
   return Boolean(group.extension && group.extension.status !== 'loaded');
 }
 
@@ -51,6 +52,6 @@ export function extensionReloadStatus(
 }
 
 /** The Auto/On/Off choice of an optional tool extension. The gateway names it after the extension. */
-export function isEngineToggle(toggle: Toggle): boolean {
+export function isEngineToggle(toggle: Setting): boolean {
   return toggle.id.startsWith('engines_');
 }

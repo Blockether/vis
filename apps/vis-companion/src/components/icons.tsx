@@ -177,7 +177,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { appIconName, type AppIconName } from '../lib/view';
+import { appIconName } from '../lib/view';
+import type { ViewAppIcon } from '../lib/wire.generated';
 
 /** One class list from parts, so an absent one leaves no hole behind. */
 const classes = (...parts: (string | false | undefined)[]) =>
@@ -1053,7 +1054,7 @@ export function RenameArrowIcon({ className }: { className?: string }) {
 }
 
 /** Pictures for app declarations; names and defaults come from the contract. */
-const APP_MARKS: Record<AppIconName, LucideIcon> = {
+const APP_MARKS: Record<ViewAppIcon, LucideIcon> = {
   app: LayoutGrid,
   review: FileDiff,
   code: CodeXml,
@@ -1089,7 +1090,7 @@ const APP_MARKS: Record<AppIconName, LucideIcon> = {
   board: SquareKanban,
 };
 
-export function AppIcon({ name, className }: { name?: AppIconName; className?: string }) {
+export function AppIcon({ name, className }: { name?: ViewAppIcon; className?: string }) {
   return <Mark icon={APP_MARKS[appIconName(name)]} className={className} />;
 }
 

@@ -26,6 +26,7 @@ describe('session health in metrics', () => {
       <SessionStatsPanel
         session={STORY_SESSION_ROW}
         usage={{
+          ...STORY_HEALTH_USAGE,
           ...healthCases.usage,
           health: (health ?? undefined) as SessionHealthData | undefined,
         }}

@@ -8,7 +8,7 @@ import {
   setPerfEnabled,
   type HeatMetric,
   type HeatRow,
-  type ListenerGroupReport,
+  type ListenerGroup,
   type PerfReport,
 } from '../lib/perf';
 import { DotIcon, MinusIcon } from './icons';
@@ -33,7 +33,7 @@ interface Baseline {
   groups: Map<string, number>;
 }
 
-function groupKey(group: ListenerGroupReport): string {
+function groupKey(group: ListenerGroup): string {
   return `${group.target}\u0000${group.type}\u0000${group.site}`;
 }
 
@@ -439,7 +439,7 @@ function MemoryTable({ metric, heatmap, current }: {
 
 function MemoryChanges({ baseline, deltas, report }: {
   baseline: Baseline | null;
-  deltas: { group: ListenerGroupReport; delta: number; }[];
+  deltas: { group: ListenerGroup; delta: number; }[];
   report: PerfReport;
 }) {
   return (

@@ -5,7 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import { renderOpenBands } from '../../test-settings';
-import type { DecisionModel, Toggle, ToggleGroup } from '../../lib/types';
+import type { SettingGroup } from '../../lib/types';
+import type { DecisionModel, Setting } from '../../lib/wire.generated';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { MachineSettings } from './MachineSettings';
 import { searchMachine } from './machine-settings-model';
@@ -145,13 +146,13 @@ it('retries a catalog error, finds a model by ref and refreshes its idle residen
 });
 
 it('moves speech options and independent model timeouts out of General without moving Sounds', () => {
-  const row = (id: string, label: string): Toggle => ({ id, label, type: 'boolean', enabled: false });
+  const row = (id: string, label: string): Setting => ({ id, label, type: 'boolean', enabled: false });
   const sounds = row('sounds', 'Sounds');
   const memory = row('speech_model_memory', 'Voice model memory limit');
   const preload = row('speech_preload_model', 'Preload the voice model');
   const decision = row('engine_idle_d3_edge', 'D3 Edge idle timeout');
   const speech = row('engine_idle_gigaam_multilingual_v2_q8', 'GigaAM idle timeout');
-  const groups: ToggleGroup[] = [
+  const groups: SettingGroup[] = [
     { id: 'general', title: 'General', toggles: [sounds, memory] },
     { id: 'engines', title: 'Engines', toggles: [preload, decision, speech] },
   ];
@@ -170,7 +171,7 @@ it('moves speech options and independent model timeouts out of General without m
 it('keeps engine summaries visible when expanding models and timeouts', async () => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'tabs', groups: [{ id: 'engines', title: 'Engines', toggles: [
+    revision: 'tabs', scope: 'global', target_id: null, groups: [{ id: 'engines', title: 'Engines', toggles: [
       { id: 'engine_idle_d3_edge', label: 'D3 Edge idle timeout', type: 'enum', value: '1 hour', choices: ['1 hour'] },
     ] }],
   });
@@ -194,14 +195,14 @@ it('keeps engine summaries visible when expanding models and timeouts', async ()
 });
 
 it('saves the decision and speech idle choices by their own gateway setting IDs', async () => {
-  const idle = (id: string, label: string): Toggle => ({
+  const idle = (id: string, label: string): Setting => ({
     id, label, type: 'enum', value: '1 hour', choices: ['1 minute', '5 minutes', '1 hour'],
   });
   const decision = idle('engine_idle_d3_edge', 'D3 Edge idle timeout');
   const speech = idle('engine_idle_gigaam_multilingual_v2_q8', 'GigaAM idle timeout');
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'engine-test', groups: [{ id: 'engines', title: 'Engines', toggles: [decision, speech] }],
+    revision: 'engine-test', scope: 'global', target_id: null, groups: [{ id: 'engines', title: 'Engines', toggles: [decision, speech] }],
   });
   const write = vi.spyOn(GatewayClient.prototype, 'setSetting').mockImplementation(async (id, _action, value) => ({
     ...(id === decision.id ? decision : speech), value,

@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockGateway, reply } from '../../test-gateway';
 import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
-import type { Toggle } from '../../lib/types';
+import type { Setting, Settings } from '../../lib/wire.generated';
 import { MachineSettings } from './MachineSettings';
 
-const backend: Toggle = {
+const backend: Setting = {
   id: 'sample_mode',
   label: 'Sample mode',
   type: 'enum',
@@ -22,7 +22,7 @@ const gateway = { id: 'enum-dropdown-test', url: 'http://127.0.0.1:7890', token:
 beforeEach(() => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'toggles-1',
+    revision: 'toggles-1', scope: 'global', target_id: null,
     groups: [
       {
         id: 'sandbox',
@@ -60,7 +60,7 @@ async function openSettings() {
 
 it('shows skill tabs by installation and extension, not by name prefix', async () => {
   vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
-    revision: 'skills',
+    revision: 'skills', scope: 'global', target_id: null,
     groups: [
       { id: 'sandbox', title: 'Sandbox', toggles: [backend] },
       { id: 'extension:demo', title: 'demo', extension: { name: 'demo', origin: 'global', status: 'loaded' }, toggles: [
@@ -92,9 +92,9 @@ it('shows skill tabs by installation and extension, not by name prefix', async (
 it.each([
   ['session_snapshot_limit', 'Session snapshot limit', ['256_mib', '512_mib', '1_gib'], ['256 MiB', '512 MiB', '1 GiB']],
 ] as const)('shows readable %s choices but saves the original ID', async (id, label, choices, labels) => {
-  const setting: Toggle = { id, label, type: 'enum', choices: [...choices], value: choices[2] };
+  const setting: Setting = { id, label, type: 'enum', choices: [...choices], value: choices[2] };
   vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
-    revision: 'display', groups: [{ id: 'general', title: 'General', toggles: [backend, setting] }],
+    revision: 'display', scope: 'global', target_id: null, groups: [{ id: 'general', title: 'General', toggles: [backend, setting] }],
   });
   const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue({ ...setting, value: choices[0] });
   await openSettings();
@@ -127,7 +127,7 @@ describe('settings the open session decides elsewhere', () => {
   // global row stays locked while such a session is open: flipping it changes nothing.
   it('locks those rows and says where to change them', async () => {
     const settings = vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-      revision: 'toggles-1',
+      revision: 'toggles-1', scope: 'global', target_id: null,
       groups: [{
         id: 'sandbox', title: 'Sandbox', toggles: [
           { ...backend, overridden_by: { scope: 'session', value: 'off' } },
@@ -166,10 +166,10 @@ describe('settings the open session decides elsewhere', () => {
 describe('rows under a boolean parent', () => {
   // A row under a boolean parent that is off cannot act, so it shows only while the parent is on.
   it('hides the rows under a parent that is off until the parent is on', async () => {
-    const badges: Toggle = { id: 'badges', label: 'Badges', type: 'boolean', enabled: true };
-    const alerts: Toggle = { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: false, children: [badges] };
+    const badges: Setting = { id: 'badges', label: 'Badges', type: 'boolean', enabled: true };
+    const alerts: Setting = { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: false, children: [badges] };
     vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-      revision: 'toggles-1',
+      revision: 'toggles-1', scope: 'global', target_id: null,
       groups: [{ id: 'general', title: 'General', toggles: [alerts] }],
     });
     const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue({ ...alerts, enabled: true });
@@ -190,9 +190,9 @@ describe('rows under a boolean parent', () => {
 });
 
 it('keeps each machine row independent, and ignores a catalog older than a saved choice', async () => {
-  const alerts: Toggle = { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true };
-  const catalog = {
-    revision: 'toggles-1',
+  const alerts: Setting = { id: 'alerts', label: 'Alerts', type: 'boolean', enabled: true };
+  const catalog: Settings = {
+    revision: 'toggles-1', scope: 'global', target_id: null,
     groups: [{ id: 'sandbox', title: 'Sandbox', toggles: [backend, alerts] }],
   };
   vi.mocked(GatewayClient.prototype.cachedSettings).mockReturnValue(catalog);
@@ -227,7 +227,7 @@ describe('enum setting dropdown', () => {
   // #242 and #243: opening Settings must not save a value that the user did not choose.
   it('shows off without saving and lets the user turn the setting on and off', async () => {
     vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-      revision: 'toggles-1',
+      revision: 'toggles-1', scope: 'global', target_id: null,
       groups: [{ id: 'sandbox', title: 'Sandbox', toggles: [{ ...backend, value: 'off' }] }],
     });
     const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockImplementation(
@@ -246,7 +246,7 @@ describe('enum setting dropdown', () => {
   });
 
   it("blocks another choice while saving, then adopts the gateway's response", async () => {
-    let finish!: (toggle: Toggle) => void;
+    let finish!: (toggle: Setting) => void;
     const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockReturnValue(
       new Promise((resolve) => {
         finish = resolve;
@@ -289,14 +289,14 @@ describe('enum setting dropdown', () => {
 
 describe('experimental feature flags', () => {
   it('renders badges from metadata and refreshes dependent rows after a flip', async () => {
-    const feature: Toggle = {
+    const feature: Setting = {
       id: 'badges',
       label: 'Badges',
       type: 'boolean',
       enabled: false,
       is_experimental: true,
     };
-    const mode: Toggle = {
+    const mode: Setting = {
       id: 'badges_mode',
       label: 'Badges mode',
       type: 'enum',
@@ -306,7 +306,7 @@ describe('experimental feature flags', () => {
     };
     let enabled = false;
     const settings = vi.mocked(GatewayClient.prototype.settings).mockImplementation(async () => ({
-      revision: 'toggles-1',
+      revision: 'toggles-1', scope: 'global', target_id: null,
       groups: [{
         id: 'experimental',
         title: 'Experimental',
@@ -339,8 +339,8 @@ describe('experimental feature flags', () => {
 });
 
 describe('typed settings', () => {
-  const turns: Toggle = { id: 'max_turns', label: 'Maximum turns', type: 'number', value: 30 };
-  const filesystem: Toggle = {
+  const turns: Setting = { id: 'max_turns', label: 'Maximum turns', type: 'number', value: 30 };
+  const filesystem: Setting = {
     id: 'jail_filesystem',
     label: 'Filesystem access',
     type: 'object',
@@ -349,7 +349,7 @@ describe('typed settings', () => {
   };
   const renderTyped = async (name: string, role: 'spinbutton' | 'textbox') => {
     vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
-      revision: 'typed-1',
+      revision: 'typed-1', scope: 'global', target_id: null,
       groups: [{ id: 'limits', title: 'Limits', toggles: [turns, filesystem] }],
     });
     renderOpenBands(

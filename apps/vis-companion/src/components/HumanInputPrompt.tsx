@@ -28,7 +28,7 @@ import { hasSystemPasteMenu, hideSystemPasteMenu, moveSystemPasteMenu, showSyste
 import { GatewayError, type GatewayClient } from '../lib/gateway';
 import { watchViewSnapshot } from '../lib/view-snapshot';
 import type { SseEvent } from '../lib/types';
-import { isViewContainerType, type ViewAction } from '../lib/view';
+import { isViewContainerType } from '../lib/view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import {
   applyInputViewEvent,
@@ -48,12 +48,12 @@ import {
   HUMAN_INPUT_CHOICE_MARKS,
   HUMAN_INPUT_DATETIME_FORMS,
   HUMAN_INPUT_SELECT_FOLD_AT,
-  type HumanInputDatetimeMode,
   type HumanInputField,
   type HumanInputForm,
   type HumanInputRequest,
   type HumanInputValues,
 } from '../lib/human-input';
+import type { ViewDatetimeMode, ViewOperatorAction } from '../lib/wire.generated';
 
 /** Keep non-secret answers in memory when the operator leaves an open request. */
 const humanInputDrafts = new Map<string, Map<string, HumanInputValues>>();
@@ -174,7 +174,7 @@ function ActiveHumanInput({
     setForm((current) => humanInputFormChange(current, id, value));
   }, []);
 
-  const send = useCallback((action: ViewAction) => {
+  const send = useCallback((action: ViewOperatorAction) => {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
@@ -401,7 +401,7 @@ function RequiredMark({ field }: { field: HumanInputField }) {
 }
 
 /** The native control that asks for each mode of a `datetime` field. */
-const DATETIME_CONTROLS: Record<HumanInputDatetimeMode, 'date' | 'time' | 'datetime-local'> = {
+const DATETIME_CONTROLS: Record<ViewDatetimeMode, 'date' | 'time' | 'datetime-local'> = {
   date: 'date',
   time: 'time',
   datetime: 'datetime-local',

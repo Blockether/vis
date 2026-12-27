@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { filterSettings, flattenSettings, replaceSetting } from './setting-tree';
-import type { Toggle } from './types';
+import type { Setting } from './wire.generated';
 
-const tree: Toggle[] = [
+const tree: Setting[] = [
   {
     id: 'feature',
     label: 'Feature',

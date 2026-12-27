@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
-import type { AttachControl, AttachControlResult, GatewayClient, StreamReady } from './gateway';
+import type { AttachStreamReady, GatewayClient } from './gateway';
+import type { AttachRequest, AttachResponse } from './wire.generated';
 import type { SseEvent } from './types';
 import { attached } from './session-attached-fixture';
 
@@ -8,12 +9,12 @@ export { attached };
 /** A controllable gateway for tests of the real hub. */
 export function attachTransport(extra: Partial<GatewayClient> = {}, options: { autoAttach?: boolean; maxSessions?: number } = {}) {
   const streams: {
-    ready: StreamReady; stop: ReturnType<typeof vi.fn>;
+    ready: AttachStreamReady; stop: ReturnType<typeof vi.fn>;
     emit: (event: SseEvent) => void; lose: () => void; open: (epoch?: string) => void;
   }[] = [];
   const streamAttach: GatewayClient['streamAttach'] = (emit, callbacks) => {
     let controller = new AbortController();
-    const ready: StreamReady = { type: 'stream.ready', stream_id: `stream-${streams.length + 1}`,
+    const ready: AttachStreamReady = { type: 'stream.ready', stream_id: `stream-${streams.length + 1}`,
       epoch: 'epoch-1', max_sessions: options.maxSessions ?? 32 };
     const stop = vi.fn(() => controller.abort());
     const open = (epoch = ready.epoch) => {
@@ -29,7 +30,7 @@ export function attachTransport(extra: Partial<GatewayClient> = {}, options: { a
     open();
     return stop;
   };
-  const updateAttach = vi.fn(async (id: string, body: AttachControl, _signal?: AbortSignal): Promise<AttachControlResult> => {
+  const updateAttach = vi.fn(async (id: string, body: Required<AttachRequest>, _signal?: AbortSignal): Promise<AttachResponse> => {
     const stream = streams.find((one) => one.ready.stream_id === id);
     if (options.autoAttach && stream) {
       for (const { session_id, attach_id } of body.attach) stream.emit(attached(session_id, { attach_id, epoch: stream.ready.epoch }));

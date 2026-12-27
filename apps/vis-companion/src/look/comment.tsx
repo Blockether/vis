@@ -8,8 +8,8 @@ import { Input } from '../components/ui/input';
 import { SearchInput } from '../components/ui/search-input';
 import { DraftVoiceContext } from '../lib/draft-voice';
 import type { FileComment } from '../lib/file-comments';
-import type { LiveDiffNode } from '../lib/live-view';
 import { VisualizationPrompt } from '../lib/visualization-prompt';
+import type { LiveNodeOf } from '../lib/live-view';
 
 const path = 'watering.ts';
 const lines = [
@@ -44,7 +44,7 @@ function sampleDictation(event: MouseEvent) {
 }
 
 function Review() {
-  const [threads, setThreads] = useState<LiveDiffNode['threads']>([]);
+  const [threads, setThreads] = useState<LiveNodeOf<'diff'>['threads']>([]);
   return <DiffNodeView node={{ id: 'irrigation', type: 'diff', label: 'Review', patch, threads }}
     actions={{ isReadOnly: false, draft: async (_, target) => {
       const id = target.threadId ?? String(threads.length);

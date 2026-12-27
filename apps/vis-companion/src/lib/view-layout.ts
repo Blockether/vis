@@ -1,5 +1,6 @@
 import viewSchema from '../../../../contract/schema/view.json';
-import type { ViewFlexLayout, ViewGap, ViewSize } from './view';
+import type { ViewFlexLayout } from './view';
+import type { ViewGap, ViewSize } from './wire.generated';
 
 export const LAYOUT_GAP: Record<ViewGap, string> = {
   none: '0px', xs: 'var(--layout-xs)', sm: 'var(--layout-sm)', md: 'var(--layout-lg)', lg: 'var(--layout-xxl)',

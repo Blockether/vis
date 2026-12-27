@@ -1,32 +1,16 @@
 import viewSchema from '../../../../contract/schema/view.json';
 
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
+import type { ViewComponentOf } from './view';
+import type { ViewCompareRow, ViewTallySegment, ViewTone } from './wire.generated';
 
 const schema = viewSchema.$defs;
-export type ViewTone = (typeof LIVE_VOCABULARY.tone)[number];
 
-export interface TallySegment {
-  label: string;
-  count: number;
-  tone: ViewTone;
-}
+/** The counts of a tally, in a view and in an activity. */
+export type TallyDetail = Pick<ViewComponentOf<'tally'>, 'segments' | 'total'>;
 
-export interface TallyDetail {
-  segments: TallySegment[];
-  total?: number;
-}
-
-export interface CompareRow {
-  label: string;
-  text: string;
-  tone?: ViewTone;
-  language?: string;
-}
-
-export interface CodeLines {
-  start_line?: number;
-  marks?: number[];
-}
+/** The line numbers of a code block, in a view and in an activity. */
+export type CodeLines = Pick<ViewComponentOf<'code'>, 'start_line' | 'marks'>;
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -53,7 +37,7 @@ function integerAtLeast(value: unknown, minimum: number): value is number {
 }
 
 /** The sum keeps the unfilled part of a bounded tally non-negative. */
-export function validTally(value: Record<string, unknown>): value is Record<string, unknown> & TallyDetail {
+export function validTally<T extends Record<string, unknown>>(value: T): value is T & TallyDetail {
   const { segments, total } = value;
   const bounds = schema.tally_segments;
   const shape = schema.tally_segment.properties;
@@ -66,7 +50,7 @@ export function validTally(value: Record<string, unknown>): value is Record<stri
     (integerAtLeast(total, schema.tally_total.minimum) && sum <= total));
 }
 
-export function validCompareRows(value: unknown): value is CompareRow[] {
+export function validCompareRows(value: unknown): value is ViewCompareRow[] {
   const bounds = schema.compare_rows;
   const shape = schema.compare_row.properties;
   return Array.isArray(value) && value.length >= bounds.minItems && value.length <= bounds.maxItems &&
@@ -76,7 +60,7 @@ export function validCompareRows(value: unknown): value is CompareRow[] {
       (item.language === undefined || label(item.language, shape.language.maxLength)));
 }
 
-export function validCodeLines(value: Record<string, unknown>): value is Record<string, unknown> & CodeLines {
+export function validCodeLines<T extends Record<string, unknown>>(value: T): value is T & CodeLines {
   const { start_line, marks, text } = value;
   const bounds = schema.code_marks;
   // Each mark is a line of the code: from start_line to start_line + the count of newlines.
@@ -88,11 +72,11 @@ export function validCodeLines(value: Record<string, unknown>): value is Record<
       marks.every((mark) => integerAtLeast(mark, bounds.items.minimum) && mark >= first && mark < end)));
 }
 
-export function tallySum(segments: readonly TallySegment[]): number {
+export function tallySum(segments: readonly ViewTallySegment[]): number {
   return segments.reduce((sum, segment) => sum + segment.count, 0);
 }
 
-export function visibleTallySegments(segments: readonly TallySegment[]): readonly TallySegment[] {
+export function visibleTallySegments(segments: readonly ViewTallySegment[]): readonly ViewTallySegment[] {
   const counted = segments.filter((segment) => segment.count > 0);
   return counted.length ? counted : segments.slice(0, 1);
 }

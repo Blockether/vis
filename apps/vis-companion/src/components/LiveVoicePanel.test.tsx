@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LiveVoicePanel, LiveVoicePanelContent } from './LiveVoicePanel';
 import type { LiveVoiceGateway } from '../lib/live-voice';
 import { currentLiveVoice } from '../lib/live-voice-owner';
+import { LIVE_VOICE_LIMITS } from '../lib/live-voice-protocol';
+import type { VoiceLiveCapabilities, VoiceState } from '../lib/wire.generated';
+import { voiceCapabilities } from '../test-live-voice';
 
 const media = vi.hoisted(() => ({
   reason: null as string | null,
@@ -29,7 +32,7 @@ vi.mock('../lib/live-voice-audio', () => ({
     };
   },
 }));
-const state = {
+const state: VoiceState = {
   voice_session_id: 'v',
   capture_generation: 1,
   output_epoch: 1,
@@ -58,15 +61,15 @@ let gateways = 0;
 function gateway(enabled = true): LiveVoiceGateway & { base: string } {
   return {
     base: `https://gateway-${++gateways}.example.com`,
-    liveVoiceCapabilities: vi.fn(async () => ({ enabled, available: enabled })),
+    liveVoiceCapabilities: vi.fn(async () => voiceCapabilities({ enabled, available: enabled })),
     startLiveVoice: vi.fn(async () => ({
       voice_session_id: 'v',
       client_id: 'c',
       media_path: '/media',
       ticket: 'ticket',
       state,
-      limits: {},
-      capabilities: { enabled: true, available: true },
+      limits: LIVE_VOICE_LIMITS,
+      capabilities: voiceCapabilities(),
     })),
     liveVoiceSnapshot: vi.fn(async () => ({ state, receipts: [] })),
     endLiveVoice: vi.fn(async () => undefined),
@@ -302,7 +305,7 @@ describe('hands-free panel', () => {
   });
   it('ends a pending connection and ignores its late capabilities', async () => {
     const client = gateway();
-    let resolve!: (value: { enabled: boolean; available: boolean }) => void;
+    let resolve!: (value: VoiceLiveCapabilities) => void;
     vi.mocked(client.liveVoiceCapabilities).mockImplementation(() => new Promise((done) => {
       resolve = done;
     }));
@@ -313,7 +316,7 @@ describe('hands-free panel', () => {
     );
     await waitFor(() => expect(client.liveVoiceCapabilities).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: 'End voice mode' }));
-    await act(async () => resolve({ enabled: true, available: true }));
+    await act(async () => resolve(voiceCapabilities()));
     expect(client.startLiveVoice).not.toHaveBeenCalled();
     expect(onActive).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();

@@ -9,12 +9,12 @@ import {
   parseLiveVoiceEvent,
 } from './live-voice-protocol';
 import type {
-  LiveVoiceCapabilities,
-  LiveVoiceSnapshot,
-  LiveVoiceStart,
-  LiveVoiceState,
-  VoiceAdmissionReceipt,
-} from './live-voice-protocol';
+  VoiceLiveCapabilities,
+  VoiceLiveReceipt,
+  VoiceLiveSnapshot,
+  VoiceLiveStart,
+  VoiceState,
+} from './wire.generated';
 
 /** Input quieter than this RMS is not echo worth checking. */
 const ECHO_FLOOR = 0.015;
@@ -22,9 +22,9 @@ const ECHO_FLOOR = 0.015;
 const PREPARING_MESSAGE = 'Preparing the local speech model. The first start can take a few seconds.';
 
 export interface LiveVoiceGateway {
-  liveVoiceCapabilities(signal?: AbortSignal): Promise<LiveVoiceCapabilities>;
-  startLiveVoice(sid: string, clientId: string, muted: boolean): Promise<LiveVoiceStart>;
-  liveVoiceSnapshot(sid: string, vid: string): Promise<LiveVoiceSnapshot>;
+  liveVoiceCapabilities(signal?: AbortSignal): Promise<VoiceLiveCapabilities>;
+  startLiveVoice(sid: string, clientId: string, muted: boolean): Promise<VoiceLiveStart>;
+  liveVoiceSnapshot(sid: string, vid: string): Promise<VoiceLiveSnapshot>;
   endLiveVoice(sid: string, vid: string): Promise<unknown>;
   liveVoiceMediaUrl(path: string): string;
 }
@@ -34,12 +34,12 @@ export type LiveVoiceView = {
   outputMuted: boolean;
   transcript: string;
   final: boolean;
-  state: LiveVoiceState | null;
+  state: VoiceState | null;
   /** Last admission for desktop notices, not necessarily the running task. */
   turnId: string | null;
   message: string | null;
   reconciled: boolean;
-  receipts: VoiceAdmissionReceipt[];
+  receipts: VoiceLiveReceipt[];
 };
 export function cancellableVoiceTurn(view: LiveVoiceView | null): string | null {
   const state = view?.state;
@@ -99,7 +99,7 @@ export class LiveVoiceSession {
   private readonly changed: (view: LiveVoiceView) => void;
   private view: LiveVoiceView;
   private socket: VoiceSocket | null = null;
-  private opened: LiveVoiceStart | null = null;
+  private opened: VoiceLiveStart | null = null;
   private stopped = false;
   private stopping = false;
   private minimumCaptureGeneration = 0;
@@ -390,7 +390,7 @@ export class LiveVoiceSession {
         break;
     }
   }
-  private applyState(state: LiveVoiceState): void {
+  private applyState(state: VoiceState): void {
     if (!this.opened || state.voice_session_id !== this.opened.voice_session_id)
       throw new Error('Voice session identity does not match.');
     const previous = this.view.state;

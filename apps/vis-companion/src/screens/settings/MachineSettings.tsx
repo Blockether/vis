@@ -19,7 +19,8 @@ import {
   onSettingsChanged,
 } from '../../lib/gateway';
 import { replaceSetting, settingWriteMessage } from '../../lib/setting-tree';
-import type { GatewayConn, McpAuthFlow, McpServer, McpKeep, McpServerInput, McpTransport, SettingDecidedIn, SettingValue, SettingsProjectExtensions, SpeechPrefs, Toggle, ToggleGroup, SettingsTarget } from '../../lib/types';
+import type { GatewayConn, SettingsProjectExtensions, SettingGroup, SpeechPrefs } from '../../lib/types';
+import type { ConfigMcpServer, McpAuthFlow, McpServer, McpServerWrite, Setting, SettingLevel, SettingValue, SettingsTarget } from '../../lib/wire.generated';
 import {
   AccountKeyIcon,
   AlertIcon,
@@ -76,7 +77,7 @@ export function EnumSetting({
   disabled = false,
   onPick,
 }: {
-  toggle: Toggle;
+  toggle: Setting;
   busy?: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
   disabled?: boolean;
@@ -115,7 +116,7 @@ export function StringSetting({
   disabled = false,
   onSave,
 }: {
-  toggle: Toggle;
+  toggle: Setting;
   feedback?: FieldFeedback;
   busy: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
@@ -173,7 +174,7 @@ export function StringSetting({
   );
 }
 
-function secretRemovalCost({ inherited_source: source }: Toggle) {
+function secretRemovalCost({ inherited_source: source }: Setting) {
   return source && source !== 'default' ? `The ${source} value applies again.` : undefined;
 }
 
@@ -189,7 +190,7 @@ export function SecretSetting({
   onSave,
   onRemove,
 }: {
-  toggle: Toggle;
+  toggle: Setting;
   feedback?: FieldFeedback;
   busy: boolean;
   /** Locked by a more specific or a wider scope: the status shows, but cannot change. */
@@ -387,7 +388,7 @@ export function ValueSetting({
   disabled = false,
   onSave,
 }: {
-  toggle: Toggle;
+  toggle: Setting;
   feedback?: FieldFeedback;
   busy: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
@@ -484,7 +485,7 @@ export function ValueSetting({
 
 /** The machine and scoped dialogs share the value row; only scopes can inherit. */
 type SettingRowProps = {
-  toggle: Toggle;
+  toggle: Setting;
   /** The gateway's refusal of this row's last write, for an editor that shows it in place. */
   error?: string | null;
   busy: boolean;
@@ -497,7 +498,7 @@ type SettingRowProps = {
   /** Removes a secret's saved value at this row's own target; scoped rows use `onInherit`. */
   onRemove?: () => Promise<boolean>;
   /** Opens the settings that decide a read-only inherited row. */
-  onOpenSettings?: (where: SettingDecidedIn) => void;
+  onOpenSettings?: (where: SettingLevel) => void;
 };
 
 function useSettingEditor({ toggle, busy, preview, head, error, onToggle, onPick, onInherit, onRemove, onOpenSettings }: SettingRowProps) {
@@ -661,7 +662,7 @@ type MachineSettingsProps = {
   /** Draw only this section (`MachineSection`), as one page of the settings screen. */
   only?: MachineSection;
   /** Hears each catalog this machine answers with, so the screen can list its sections. */
-  onGroups?: (groups: ToggleGroup[]) => void;
+  onGroups?: (groups: SettingGroup[]) => void;
 };
 
 function useMachineSections({
@@ -689,7 +690,7 @@ function useMachineSections({
   const { groups, pending, rowErr, save, failure, err, load, projectExtensions } =
     useMachineCatalog(client, contextSessionId, onGroups);
   // A Vis band and an extension under Extensions draw and save their rows the same way.
-  const settingRow = (toggle: Toggle, head?: SettingHead) =>
+  const settingRow = (toggle: Setting, head?: SettingHead) =>
     settingTree(
       toggle,
       (row) => (
@@ -698,13 +699,13 @@ function useMachineSections({
           onToggle={() => save(row, 'toggle')} onPick={(value) => save(row, 'value', value)} onRemove={() => save(row, 'inherit')} />
       ),
     );
-  const rowList = (toggles: Toggle[]) =>
+  const rowList = (toggles: Setting[]) =>
     toggles.length > 0 && (
       <div>
         {toggles.map((toggle) => settingRow(toggle))}
       </div>
     );
-  const settingRows = (group: ToggleGroup) => rowList(group.toggles);
+  const settingRows = (group: SettingGroup) => rowList(group.toggles);
   const isReady = failure === null && groups !== null;
   const {
     needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
@@ -942,10 +943,10 @@ function writeSetting(client: GatewayClient, id: string, action: SettingAction, 
   return action === 'value' ? client.setSetting(id, action, value) : client.setSetting(id, action);
 }
 
-function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onGroups?: (groups: ToggleGroup[]) => void) {
+function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onGroups?: (groups: SettingGroup[]) => void) {
   // Reopening the dialog paints the gateway's last known toggles immediately;
   // `load` below refreshes them (and `setSetting` patches the cache in place).
-  const [groups, setGroups] = useState<ToggleGroup[] | null>(
+  const [groups, setGroups] = useState<SettingGroup[] | null>(
     () => client.cachedSettings()?.groups ?? null,
   );
   const onGroupsRef = useRef(onGroups);
@@ -953,7 +954,7 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
     onGroupsRef.current = onGroups;
   });
   const latestGroups = useRef(groups);
-  const publishGroups = useCallback((next: ToggleGroup[] | null) => {
+  const publishGroups = useCallback((next: SettingGroup[] | null) => {
     latestGroups.current = next;
     setGroups(next);
     if (next) onGroupsRef.current?.(next);
@@ -1025,7 +1026,7 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
 
   // Escape belongs to the dialog that frames these panels.
 
-  function patch(updated: Toggle) {
+  function patch(updated: Setting) {
     publishGroups(latestGroups.current?.map((group) => ({
       ...group,
       toggles: replaceSetting(group.toggles, updated),
@@ -1034,7 +1035,7 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
     if (updated.change_error) setErr(updated.change_error);
   }
 
-  async function save(toggle: Toggle, action: SettingAction, value?: SettingValue) {
+  async function save(toggle: Setting, action: SettingAction, value?: SettingValue) {
     if (writes.current.has(toggle.id)) return false;
     writes.current.set(toggle.id, settingPreview(toggle, action, value));
     setPending(new Map(writes.current));
@@ -1050,7 +1051,7 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
     });
   }
 
-  async function persist(toggle: Toggle, action: SettingAction, value?: SettingValue) {
+  async function persist(toggle: Setting, action: SettingAction, value?: SettingValue) {
     try {
       const updated = await writeSetting(client, toggle.id, action, value);
       catalogEpoch.current += 1;
@@ -1081,7 +1082,8 @@ const MCP_SETTLE_WINDOW_MS = 30_000;
 /** The mask of a stored env or header value. The gateway never sends the value. */
 const SAVED = '•••';
 
-type McpServerWrite = { server: McpServerInput; keep: McpKeep };
+type McpKeep = Pick<McpServerWrite, 'keep_env' | 'keep_headers'>;
+type McpSpec = { server: ConfigMcpServer; keep: McpKeep };
 
 /**
  * Read env or header rows. A header line is `Name: value` or `Name=value`; a name holds
@@ -1138,7 +1140,7 @@ function useMcpServers({
   // then moved every panel under it down (see `cachedMcpServers`).
   const [servers, setServers] = useState<McpServer[] | null>(() => client.cachedMcpServers(target));
   const [showForm, setShowForm] = useState(false);
-  const [transport, setTransport] = useState<McpTransport>('stdio');
+  const [transport, setTransport] = useState<McpServer['transport']>('stdio');
   const [name, setName] = useState('');
   const [command, setCommand] = useState('');
   const [args, setArgs] = useState('');
@@ -1371,7 +1373,7 @@ function useMcpServers({
     setBearer('');
   }
 
-  const spec = (): McpServerWrite | string => {
+  const spec = (): McpSpec | string => {
     const token = bearer.trim().replace(/^Bearer\s+/i, '');
     const headerSplit = storedRows(headers, /[:=]/, editing?.header_names, token ? 'authorization' : null);
     const headerMap: Record<string, string> = {
@@ -1391,7 +1393,7 @@ function useMcpServers({
       ...(editing ? { enabled: servers?.find((row) => row.name === editing.name)?.enabled ?? editing.enabled } : {}),
       ...(editing?.timeout_ms ? { timeout_ms: editing.timeout_ms } : {}),
     };
-    const server: McpServerInput = transport === 'stdio'
+    const server: ConfigMcpServer = transport === 'stdio'
       ? {
           ...kept,
           transport,
@@ -1450,7 +1452,7 @@ function useMcpServers({
     if (typeof write === 'string') return failed(write);
     const { server: candidate, keep } = write;
     // Only an edit that keeps stored values sends the keep lists.
-    const kept: [string, McpServerInput, typeof target, McpKeep?] =
+    const kept: [string, ConfigMcpServer, typeof target, McpKeep?] =
       keep.keep_env?.length || keep.keep_headers?.length
         ? [serverName, candidate, target, keep]
         : [serverName, candidate, target];
@@ -1822,7 +1824,7 @@ function serverActions(server: McpServer, model: McpServersModel, idle: boolean,
       <StopIcon className="size-(--vis-icon-row)" />
     ),
     onSelect: () => {
-      if (idle) void rowActions.setRunning(server, server.is_killed);
+      if (idle) void rowActions.setRunning(server, server.is_killed === true);
     },
   });
   if (server.is_managed && (!isScoped || server.is_override)) {
@@ -2098,7 +2100,7 @@ function mcpServerState(
   };
 }
 
-function TransportIcon({ transport, favicon }: { transport: McpTransport; favicon?: string }) {
+function TransportIcon({ transport, favicon }: { transport: McpServer['transport']; favicon?: string }) {
   if (transport !== 'stdio' && favicon?.startsWith('data:image/png;base64,')) {
     return <img alt="" className="size-(--vis-icon-row) shrink-0" src={favicon} />;
   }

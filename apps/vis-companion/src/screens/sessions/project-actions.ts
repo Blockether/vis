@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { COMPACT_MENU, MENU_WIDTH } from '@/components/ui/menu-sizes';
-import type { SettingsTarget } from '../../lib/types';
+import type { SettingLevel } from '../../lib/wire.generated';
 import { EDGE_MARGIN, menuPosition, pointerAnchor, type AnchorBox } from '../../lib/anchored-menu';
 import { GatewayError } from '../../lib/gateway';
 import { isIosAppOnMac } from '../../lib/host';
@@ -55,7 +55,7 @@ export function useSpaceActionsMenu(
 ) {
   // Space names edit in their bands; the sheet holds only actions that need a choice.
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
-  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<SettingLevel | null>(null);
   const [menu, setMenu] = useState<ReturnType<typeof placeMenu>>(null);
   const bulkMenu = menu?.step.kind === 'bulk' || menu?.step.kind === 'bulk-move' ? menu.step : null;
   const isBulkMenu = bulkMenu !== null;

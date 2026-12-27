@@ -1,7 +1,12 @@
 import type {
   AttachmentPreview,
+  CapabilityPush,
+  Device,
+  GatewayStatus,
   IterationAttachment,
   ProjectOverview,
+  ProviderLimitRow,
+  ProviderReport,
   Session,
   SessionAgent,
   Space,
@@ -99,4 +104,79 @@ export function iterationAttachment(fields: Partial<IterationAttachment> = {}): 
 
 export function attachmentPreview(fields: Partial<AttachmentPreview> = {}): AttachmentPreview {
   return { filename: 'image.png', media_type: 'image/png', size: 1024, size_label: '1.0KB', ...fields };
+}
+
+/** One quota of a limits report. Without an id, the label names it. */
+export function limitRow(fields: Partial<ProviderLimitRow> = {}): ProviderLimitRow {
+  const { label = 'Limit' } = fields;
+  return {
+    id: label,
+    label,
+    scope: 'account',
+    kind: 'requests',
+    precision: 'exact',
+    source: 'provider-api',
+    is_unlimited: false,
+    ...fields,
+  };
+}
+
+/** The limits report of a provider with the quotas and the note of `dynamic`. */
+export function providerReport(
+  dynamic: Partial<ProviderReport['dynamic']> = {},
+  fields: Partial<Omit<ProviderReport, 'dynamic'>> = {},
+): ProviderReport {
+  return { provider_id: 'p1', status: 'ok', fetched_at: 0, static: {}, ...fields, dynamic: { limits: [], ...dynamic } };
+}
+
+/** What a machine can wake. Without fields, it has no credentials and no relay. */
+export function pushStatus({ apns, fcm, relay, web_push, ...rest }: {
+  apns?: Partial<CapabilityPush['apns']>;
+  fcm?: Partial<CapabilityPush['fcm']>;
+  relay?: Partial<CapabilityPush['relay']>;
+  web_push?: Partial<CapabilityPush['web_push']>;
+} & Partial<Omit<CapabilityPush, 'apns' | 'fcm' | 'relay' | 'web_push'>> = {}): CapabilityPush {
+  return {
+    is_available: false,
+    provider: 'relay',
+    environment: 'production',
+    topic: null,
+    missing: [],
+    devices: 1,
+    ...rest,
+    apns: { is_available: false, environment: 'production', topic: null, missing: [], key_source: 'none', ...apns },
+    fcm: { is_available: false, project_id: null, source: null, missing: [], ...fcm },
+    web_push: {
+      is_available: false, application_server_key: null, subject: 'mailto:vis@example.com', source: null, missing: [],
+      ...web_push,
+    },
+    relay: { is_available: false, url: null, source: 'none', is_insecure: false, ...relay },
+  };
+}
+
+/** A device that a machine can wake. */
+export function deviceRow(fields: Partial<Device> = {}): Device {
+  return {
+    token_preview: 'aaaa…aaaa',
+    is_relayed: false,
+    relay_url: null,
+    platform: 'ios',
+    environment: 'production',
+    client: 'vis-companion',
+    client_version: null,
+    label: null,
+    bundle_id: null,
+    registered_at: 0,
+    last_seen: 0,
+    ...fields,
+  };
+}
+
+/** The state of a gateway that runs. */
+export function gatewayStatus(fields: Partial<GatewayStatus> = {}): GatewayStatus {
+  return {
+    status: 'running',
+    protocol: { build: null, min_client: 26, min_gateway: 26, protocol: 26, version: 'dev', dev: true },
+    ...fields,
+  };
 }

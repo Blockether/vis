@@ -3,14 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
-import type { SettingValue, Toggle } from '../../lib/types';
+import type { Setting, SettingValue } from '../../lib/wire.generated';
 import { SettingField } from './SettingField';
 import { SettingMachine } from './setting-context';
 import runtimeConfig from '../../../../../contract/fixtures/runtime-config.json';
 
 afterEach(cleanup);
 
-function renderField(setting: Toggle, value: SettingValue) {
+function renderField(setting: Setting, value: SettingValue) {
   const onChange = vi.fn();
   const onRawChange = vi.fn();
   const { container } = render(
@@ -30,7 +30,7 @@ function renderField(setting: Toggle, value: SettingValue) {
 
 // Regression: every stored card stood open, so a few roots or rules filled the screen.
 it('folds stored cards to one row each and opens a card that the person adds', () => {
-  const setting: Toggle = { id: 'network', label: 'Network', type: 'object', editor: 'network' };
+  const setting: Setting = { id: 'network', label: 'Network', type: 'object', editor: 'network' };
   const rules = [{ host: 'api.example.com', access: 'read-only' }, { host: '10.0.0.5', access: 'none' }];
   const { rerender } = render(
     <SettingField setting={setting} value={{ rules }} disabled={false} onChange={vi.fn()} onRawChange={vi.fn()} />,
@@ -286,7 +286,7 @@ it('offers each access level once and saves the canonical one', async () => {
 });
 
 it('keeps the surviving list input when a preceding duplicate is removed', () => {
-  const setting: Toggle = { id: 'jail_deny_exec', label: 'Denied executables', type: 'array', editor: 'list' };
+  const setting: Setting = { id: 'jail_deny_exec', label: 'Denied executables', type: 'array', editor: 'list' };
   const field = (value: string[]) => (
     <SettingField setting={setting} value={value} disabled={false} onChange={vi.fn()} onRawChange={vi.fn()} />
   );

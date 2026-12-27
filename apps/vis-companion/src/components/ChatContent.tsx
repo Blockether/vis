@@ -46,7 +46,6 @@ import {
   liveOwnerMatches,
   livePlacement,
   type LiveView as LiveViewModel,
-  type LiveViewOwner,
 } from '../lib/live-view';
 import { ActivityPanel, ActivityTally } from './ActivityPanel';
 import { ActivityAttachmentContext, activityCostParts, activityStatePart } from './activity-parts';
@@ -161,6 +160,7 @@ import {
   type MediaLayout,
 } from '../lib/media-frame';
 import { mediaStreamSrc } from '../lib/media-stream';
+import type { ViewLiveOwner } from '../lib/wire.generated';
 import {
   AudioWaveform,
   ClipVideo,
@@ -892,7 +892,7 @@ function blockRuns(
   liveViews: LiveViewModel[],
   attachments: IterationAttachment[],
 ): { views: LiveViewModel[]; runs: IterationAttachment[] } {
-  const owns = (owner?: LiveViewOwner) =>
+  const owns = (owner?: ViewLiveOwner) =>
     blocks.some((source) => liveOwnerMatches(owner, source.activity));
   return {
     views: liveViews.filter((view) => owns(view.owner)),

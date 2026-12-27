@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import type { ProviderAccount, ProviderLimits, RouterProvider } from '../lib/types';
+import type { RouterProvider } from '../lib/types';
+import type { ProviderAccount, ProviderReport } from '../lib/wire.generated';
 import { accountErrorText, providerAccounts } from '../lib/provider-accounts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,7 +35,7 @@ export function ProviderAccounts({
   onAdd: (label: string) => Promise<void>;
   onSignIn: (account: ProviderAccount) => Promise<void>;
   onSignOut: (account: ProviderAccount) => Promise<void>;
-  onLimits: (account: ProviderAccount) => Promise<ProviderLimits>;
+  onLimits: (account: ProviderAccount) => Promise<ProviderReport>;
 }) {
   const accounts = providerAccounts(provider);
   const [isAdding, setIsAdding] = useState(false);
@@ -42,7 +43,7 @@ export function ProviderAccounts({
   const [busy, setBusy] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [limits, setLimits] = useState<Record<string, ProviderLimits>>({});
+  const [limits, setLimits] = useState<Record<string, ProviderReport>>({});
   const trimmed = label.trim();
 
   /** Run one verb of one account; a failure stays on that account's row. */

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { onRouterRefresh, type GatewayClient } from '../lib/gateway';
 import type {
-  AuthFlow, AuthPurpose, ProviderAuthState, ProviderAccount, ProviderLimits, ProviderPreset,
-  ProviderResetOutcome, RouterProvider,
+  AuthFlow,
+  ProviderPreset,
+  RouterProvider,
 } from '../lib/types';
+import type { ProviderAccount, ProviderAuthPurpose, ProviderReport, ProviderResetOutcome } from '../lib/wire.generated';
 import { accountErrorText } from '../lib/provider-accounts';
 import { humanMs, legacyQuotaValue } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
@@ -15,7 +17,7 @@ function accountArgs(account: string | undefined): [] | [string] {
 }
 
 /** The daemon classifies live evidence once; every surface only paints it. */
-export function providerAuthState(provider: RouterProvider): ProviderAuthState {
+export function providerAuthState(provider: RouterProvider): ProviderAccount['status']['auth_state'] {
   return provider.status?.auth_state ?? 'unverified';
 }
 
@@ -65,6 +67,7 @@ export function providerStatusMark(provider: RouterProvider) {
       return { Mark: CircleXIcon, tone: 'text-err', label: 'Authentication rejected' };
     case 'degraded':
       return { Mark: CircleAlertIcon, tone: 'text-warn', label: 'Live check unavailable' };
+    case 'signed_out':
     case 'unverified':
       return {
         Mark: CircleDashedIcon,
@@ -196,17 +199,17 @@ export interface ProviderAuth extends ProviderFleet {
    * `purpose` `console` starts the Alibaba Cloud sign-in that reads a plan quota.
    * `account` signs in that account the person chose; without it, the primary.
    */
-  signIn: (provider: RouterProvider, purpose?: AuthPurpose, account?: ProviderAccount) => Promise<void>;
+  signIn: (provider: RouterProvider, purpose?: ProviderAuthPurpose['purpose'], account?: ProviderAccount) => Promise<void>;
   /** Add an account with a label; it starts signed out. Throws what the gateway refused. */
   addAccount: (provider: RouterProvider, label: string) => Promise<void>;
   /** Sign one account out. Throws what the gateway refused. */
   signOutAccount: (provider: RouterProvider, account: ProviderAccount) => Promise<void>;
   /** The live limits of one account. */
-  accountLimits: (provider: RouterProvider, account: ProviderAccount) => Promise<ProviderLimits>;
+  accountLimits: (provider: RouterProvider, account: ProviderAccount) => Promise<ProviderReport>;
   /** End the Alibaba Cloud sign-in of an Alibaba plan. Its API key stays. */
   disconnectConsole: (provider: RouterProvider) => Promise<void>;
   recheck: (providerId: string) => Promise<void>;
-  resetLimits: (providerId: string, accountId: string) => Promise<ProviderResetOutcome>;
+  resetLimits: (providerId: string, accountId: string) => Promise<ProviderResetOutcome['outcome']>;
   hasPendingReset: (providerId: string, accountId: string) => boolean;
   finishPkce: () => Promise<void>;
   finishApiKey: () => Promise<void>;
@@ -545,7 +548,7 @@ export function useProviderAuth(
   );
 
   const signIn = useCallback(
-    async (provider: RouterProvider, purpose?: AuthPurpose, account?: ProviderAccount) => {
+    async (provider: RouterProvider, purpose?: ProviderAuthPurpose['purpose'], account?: ProviderAccount) => {
       const generation = ++startGeneration.current;
       stopPolling();
       setFlow(null);
@@ -642,13 +645,13 @@ export function useProviderAuth(
         setProviders(
           (rows) =>
             rows?.map((row) =>
-              row.id === providerId
+              row.id === providerId && row.limits
                 ? {
                     ...row,
                     limits: {
                       ...row.limits,
                       dynamic: {
-                        ...row.limits?.dynamic,
+                        ...row.limits.dynamic,
                         reset_credits: {
                           status: 'error' as const,
                           account_id: accountId,

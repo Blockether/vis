@@ -7,8 +7,9 @@ import { foldGlobalAppView } from '../lib/global-apps';
 import { type LiveView as LiveViewModel } from '../lib/live-view';
 import { retryColdRead, type SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
-import { VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
+import { VIEW_PATCH_EVENT } from '../lib/view';
 import { useVisitState } from '../lib/review-memory';
+import type { ViewOperatorAction } from '../lib/wire.generated';
 
 /** The open apps of the session, with their surfaces, for the rows of the transcript. */
 export const SessionAppViewsContext = createContext<readonly LiveViewModel[]>([]);
@@ -32,7 +33,7 @@ export interface AppViewState {
   /** Read the app again from the gateway. */
   reread: () => void;
   /** Send one action and fold its answer in. */
-  act: (action: ViewAction) => Promise<AppActionResult>;
+  act: (action: ViewOperatorAction) => Promise<AppActionResult>;
   /** The owner of the app is away and the open brings it back. */
   isAway: boolean;
   /** The host refused to bring the owner back. */
@@ -170,7 +171,7 @@ export function useAppView(
   }, [hub, sid, viewId, commit, read, rereadAfterEvent]);
 
   const act = useCallback(
-    async (action: ViewAction) => {
+    async (action: ViewOperatorAction) => {
       const run = (sending.current ?? Promise.resolve()).then(() =>
         runAppAction(() =>
           sid === null ? client.globalAppAction(viewId, action) : client.viewAction(sid, viewId, action),

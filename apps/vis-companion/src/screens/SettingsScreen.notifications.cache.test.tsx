@@ -27,31 +27,17 @@ import { syncFleetPush } from '../lib/notify';
 import { setGatewayNotify } from '../lib/storage';
 import { cachedNotifyVerdict, rememberNotifyVerdict } from '../lib/notify-verdict';
 import type { GatewayClient } from '../lib/gateway';
-import type { PushStatus } from '../lib/types';
+import type { Devices } from '../lib/wire.generated';
+import { deviceRow, pushStatus } from '../test-wire';
 
 const MACHINE = 'http://10.0.0.5:7890';
 
-const signing: PushStatus = {
-  is_available: true,
-  provider: 'apns',
-  devices: 1,
-  apns: { is_available: true },
-  fcm: { is_available: false },
-};
+const signing = pushStatus({ is_available: true, provider: 'apns', apns: { is_available: true } });
 
-const held = {
-  devices: [
-    {
-      token_preview: maskToken('device-token'),
-      platform: 'ios',
-      is_relayed: false,
-    },
-  ],
-  push: signing,
-};
+const held: Devices = { devices: [deviceRow({ token_preview: maskToken('device-token') })], push: signing };
 
 /** A machine that answers, but never within the frame under test. */
-const slowMachine = (cached: typeof held | null, hasDevices = true) =>
+const slowMachine = (cached: Devices | null, hasDevices = true) =>
   ({
     cachedDevices: () => cached,
     isDevicesUnsupported: () => !hasDevices,
@@ -83,7 +69,7 @@ const makeLocalStorage = () => {
   } as unknown as Storage;
 };
 
-const open = (cached: typeof held | null, hasDevices = true) =>
+const open = (cached: Devices | null, hasDevices = true) =>
   render(
     <NativeNotificationsPanel
       client={slowMachine(cached, hasDevices)}
@@ -108,8 +94,8 @@ describe('reopening the notifications panel', () => {
     async (wanted) => {
       rememberNotifyVerdict(MACHINE, true);
       await setGatewayNotify(MACHINE, wanted);
-      let resolveDevices!: (value: typeof held) => void;
-      const response = new Promise<typeof held>((resolve) => {
+      let resolveDevices!: (value: Devices) => void;
+      const response = new Promise<Devices>((resolve) => {
         resolveDevices = resolve;
       });
       const client = slowMachine(held);

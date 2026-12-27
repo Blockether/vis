@@ -21,9 +21,9 @@ import {
   type CanvasLayout,
   type CanvasMeasure,
 } from '../lib/canvas';
-import type { CanvasPattern } from '../lib/canvas-vocabulary';
-import type { LiveCanvasNode, LiveThread } from '../lib/live-view';
 import { distance, midpoint, wheelFactor, type Point, type Size } from '../lib/zoom-pan';
+import type { LiveNodeOf } from '../lib/live-view';
+import type { ViewCanvasPattern, ViewThread } from '../lib/wire.generated';
 import { CanvasArrowLabels, CanvasArrows } from './CanvasArrows';
 import type { AppNodeActions } from './AppNodes';
 import { CanvasItem, type CanvasTalkState, type CanvasToneMark } from './CanvasItem';
@@ -44,7 +44,7 @@ const ZOOM_STEP = 1.25;
 const ZOOM_SETTLE_MS = 120;
 
 /** The paper of the board for each pattern. `plain` has none. */
-const PAPER: Record<CanvasPattern, string | undefined> = {
+const PAPER: Record<ViewCanvasPattern, string | undefined> = {
   dots: 'radial-gradient(var(--vis-color-line2) 1px, transparent 1px)',
   grid: 'linear-gradient(var(--vis-color-line) 1px, transparent 1px), linear-gradient(90deg, var(--vis-color-line) 1px, transparent 1px)',
   lines: 'linear-gradient(var(--vis-color-line) 1px, transparent 1px)',
@@ -67,7 +67,7 @@ interface Talk {
 }
 
 /** The mark of each item that has a thread: a saved draft shows before open messages. */
-function talksOf(threads: readonly LiveThread[]): ReadonlyMap<string, Talk> {
+function talksOf(threads: readonly ViewThread[]): ReadonlyMap<string, Talk> {
   const talks = new Map<string, Talk>();
   for (const thread of threads) {
     if (!thread.item_id) continue;
@@ -126,7 +126,7 @@ const Board = memo(function Board({
   onSelect,
   onTalk,
 }: {
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   layout: CanvasLayout;
   mark: CanvasToneMark;
   talks: ReadonlyMap<string, Talk>;
@@ -261,7 +261,7 @@ export function LiveCanvas({
   onSelect,
   app,
 }: {
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   /** The mark of a tone, with its word for a screen reader. */
   mark: CanvasToneMark;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
@@ -554,7 +554,7 @@ export function LiveCanvas({
 function useCardMeasurements({ readWorld, setMeasures, node, flow }: {
   readWorld: () => HTMLDivElement | null;
   setMeasures: React.Dispatch<React.SetStateAction<ReadonlyMap<string, CanvasMeasure>>>;
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   flow: ReturnType<typeof canvasFlow>;
 }) {
   const sizes = useRef<((bodies: Set<HTMLElement>) => void) | null>(null);
@@ -780,7 +780,7 @@ function CanvasToolbar({
 }: {
   toolbar: React.RefObject<HTMLDivElement | null>;
   hasTalk: boolean;
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   boardComments: React.RefObject<HTMLButtonElement | null>;
   isTalkOpen: boolean;
   toggleBoardTalk: (button: HTMLElement) => void;
@@ -881,7 +881,7 @@ function useBoardDiscussion({ boardComments, frame, app, node, onSelect }: {
   boardComments: React.RefObject<HTMLButtonElement | null>;
   frame: React.RefObject<HTMLDivElement | null>;
   app: AppNodeActions | undefined;
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   onSelect: ((nodeId: string, itemIds: string[]) => void) | undefined;
 }) {
   const talkOpener = useRef<HTMLElement | null>(null);

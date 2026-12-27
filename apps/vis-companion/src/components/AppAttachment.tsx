@@ -22,7 +22,7 @@ import { type GatewayClient } from '../lib/gateway';
 import { appFrameStep, appSurfaces, pressReveal, shownAppFrame, type AppFrame } from '../lib/app-surfaces';
 import { globalAppStateWord } from '../lib/global-apps';
 import type { HumanInputValue } from '../lib/human-input';
-import { nestedLiveNodes, type LiveShortcut, type LiveView as LiveViewModel, type LiveNode } from '../lib/live-view';
+import { nestedLiveNodes, type LiveView as LiveViewModel, type LiveNode } from '../lib/live-view';
 import {
   ariaShortcut,
   isAppKeyTarget,
@@ -32,8 +32,8 @@ import {
   shortcutName,
 } from '../lib/app-shortcuts';
 import { SessionEventsContext } from '../lib/session-events';
-import type { IterationAttachment } from '../lib/wire.generated';
-import { type ViewCopy, type ViewReorderAction } from '../lib/view';
+import type { IterationAttachment, ViewEachCopy, ViewShortcut } from '../lib/wire.generated';
+import { type ViewReorderAction } from '../lib/view';
 import type { AppNodeActions } from './AppNodes';
 import { ActionStatus } from './ReviewDraft';
 import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
@@ -106,10 +106,10 @@ function KeyLegend({
   lit,
   onPress,
 }: {
-  shortcuts: readonly LiveShortcut[];
+  shortcuts: readonly ViewShortcut[];
   nodes: readonly LiveNode[];
   lit: string | null;
-  onPress: (shortcut: LiveShortcut) => void;
+  onPress: (shortcut: ViewShortcut) => void;
 }) {
   return (
     // A phone scrolls the row sideways. Each entry is a whole 44px box there,
@@ -229,7 +229,7 @@ function useAppActions(view: AppViewState['view'], act: AppViewState['act']) {
   // A button or a selectable card reports to the owner. Only a refusal shows a
   // word: a press that the owner took changes the app, and that is its answer.
   const onActivate = useCallback(
-    async (nodeId: string, copy?: ViewCopy) => {
+    async (nodeId: string, copy?: ViewEachCopy) => {
       const result = await act({ action: 'activate', node_id: nodeId, ...(copy ? { copy } : {}) });
       // An owner can refuse a press for the values typed so far, as Add refuses an empty task.
       if (result.status === 'invalid') setFieldErrors(result.errors ?? {});
@@ -320,7 +320,7 @@ export function AppSurface({
   // as it ignores a click. Owner actions wait in order: a game reads its moves in
   // the order they were pressed, and parallel requests can arrive out of order.
   const press = useCallback(
-    (shortcut: LiveShortcut) => {
+    (shortcut: ViewShortcut) => {
       setLit(shortcut.key);
       if (shortcut.node_id) {
         const target = surface.current?.querySelector<HTMLButtonElement>(
@@ -701,7 +701,7 @@ function AppBody({
   actions: AppNodeActions | undefined;
   fieldErrors: Readonly<Record<string, string>>;
   isReadOnly: boolean;
-  onActivate: (nodeId: string, copy?: ViewCopy) => Promise<void>;
+  onActivate: (nodeId: string, copy?: ViewEachCopy) => Promise<void>;
   onSelect: (nodeId: string, itemIds: string[]) => void;
   onReorder: (action: ViewReorderAction) => void;
   onChange: (nodeId: string, value: HumanInputValue) => Promise<number | undefined>;

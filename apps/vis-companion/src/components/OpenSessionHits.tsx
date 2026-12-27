@@ -1,4 +1,4 @@
-import type { TranscriptSearchTarget } from '../lib/gateway';
+import type { TranscriptHit } from '../lib/transcript-hit';
 import type { useOpenSessionHits } from './use-open-session-hits';
 import { Marked, SearchHeading, SearchResultRow } from './SearchResultRows';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ export function OpenSessionHits({
   hits: ReturnType<typeof useOpenSessionHits>;
   needle: string;
   activeKey: string | null;
-  onOpen: (target: TranscriptSearchTarget) => void;
+  onOpen: (target: TranscriptHit) => void;
 }) {
   const { shown, note, total, remaining, showAll, targetAt } = hits;
   if (!needle) return null;

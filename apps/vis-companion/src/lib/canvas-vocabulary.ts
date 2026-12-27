@@ -1,43 +1,25 @@
 /**
- * The closed vocabulary of a live `canvas`, read from `view.json`. The types name the
- * words for the compiler. The lists and the defaults come from the schema.
+ * The closed vocabulary of a live `canvas`, read from `view.json`: the list of each
+ * word, its default and its reader.
  */
 
 import viewSchema from '../../../../contract/schema/view.json';
-
-export type CanvasKind = 'card' | 'shape' | 'note' | 'frame' | 'text';
-export type CanvasShape =
-  | 'rectangle'
-  | 'rounded'
-  | 'pill'
-  | 'ellipse'
-  | 'diamond'
-  | 'hexagon'
-  | 'parallelogram'
-  | 'cylinder'
-  | 'document';
-export type CanvasColor =
-  | 'gray'
-  | 'red'
-  | 'orange'
-  | 'yellow'
-  | 'green'
-  | 'teal'
-  | 'blue'
-  | 'purple'
-  | 'pink';
-export type CanvasFill = 'none' | 'soft' | 'solid';
-export type CanvasLine = 'solid' | 'dashed' | 'dotted' | 'double' | 'thick' | 'none';
-export type CanvasSize = 'small' | 'medium' | 'large';
-export type CanvasAnimation = 'pulse' | 'glow' | 'bounce' | 'shake';
-export type CanvasRoute = 'curve' | 'straight' | 'elbow';
-export type CanvasMark = 'none' | 'arrow' | 'triangle' | 'circle' | 'diamond' | 'bar';
-export type CanvasEdgeAnimation = 'flow' | 'dash' | 'dot' | 'pulse';
-/** `auto` lets the surface choose from its width. */
-export type CanvasFlowSetting = 'auto' | 'right' | 'down';
-export type CanvasPattern = 'dots' | 'grid' | 'lines' | 'plain';
-export type CanvasPictureFit = 'cover' | 'contain';
-export type CanvasMediaKind = 'video' | 'audio';
+import type {
+  ViewCanvasAnimation,
+  ViewCanvasColor,
+  ViewCanvasEdgeAnimation,
+  ViewCanvasFill,
+  ViewCanvasFlow,
+  ViewCanvasKind,
+  ViewCanvasLine,
+  ViewCanvasMark,
+  ViewCanvasMedia,
+  ViewCanvasPattern,
+  ViewCanvasPicture,
+  ViewCanvasRoute,
+  ViewCanvasShape,
+  ViewCanvasSize,
+} from './wire.generated';
 
 const DEFS = viewSchema.$defs;
 
@@ -45,20 +27,20 @@ function words<T extends string>(def: { enum: string[] }): readonly T[] {
   return def.enum as unknown as readonly T[];
 }
 
-export const CANVAS_KINDS = words<CanvasKind>(DEFS.canvas_kind);
-export const CANVAS_SHAPES = words<CanvasShape>(DEFS.canvas_shape);
-export const CANVAS_COLORS = words<CanvasColor>(DEFS.canvas_color);
-export const CANVAS_FILLS = words<CanvasFill>(DEFS.canvas_fill);
-export const CANVAS_LINES = words<CanvasLine>(DEFS.canvas_line);
-export const CANVAS_SIZES = words<CanvasSize>(DEFS.canvas_size);
-export const CANVAS_ANIMATIONS = words<CanvasAnimation>(DEFS.canvas_animation);
-export const CANVAS_ROUTES = words<CanvasRoute>(DEFS.canvas_route);
-export const CANVAS_MARKS = words<CanvasMark>(DEFS.canvas_mark);
-export const CANVAS_EDGE_ANIMATIONS = words<CanvasEdgeAnimation>(DEFS.canvas_edge_animation);
-export const CANVAS_FLOWS = words<CanvasFlowSetting>(DEFS.canvas_flow);
-export const CANVAS_PATTERNS = words<CanvasPattern>(DEFS.canvas_pattern);
-export const CANVAS_PICTURE_FITS = words<CanvasPictureFit>(DEFS.canvas_picture.properties.fit);
-export const CANVAS_MEDIA_KINDS = words<CanvasMediaKind>(DEFS.canvas_media.properties.kind);
+export const CANVAS_KINDS = words<ViewCanvasKind>(DEFS.canvas_kind);
+export const CANVAS_SHAPES = words<ViewCanvasShape>(DEFS.canvas_shape);
+export const CANVAS_COLORS = words<ViewCanvasColor>(DEFS.canvas_color);
+export const CANVAS_FILLS = words<ViewCanvasFill>(DEFS.canvas_fill);
+export const CANVAS_LINES = words<ViewCanvasLine>(DEFS.canvas_line);
+export const CANVAS_SIZES = words<ViewCanvasSize>(DEFS.canvas_size);
+export const CANVAS_ANIMATIONS = words<ViewCanvasAnimation>(DEFS.canvas_animation);
+export const CANVAS_ROUTES = words<ViewCanvasRoute>(DEFS.canvas_route);
+export const CANVAS_MARKS = words<ViewCanvasMark>(DEFS.canvas_mark);
+export const CANVAS_EDGE_ANIMATIONS = words<ViewCanvasEdgeAnimation>(DEFS.canvas_edge_animation);
+export const CANVAS_FLOWS = words<ViewCanvasFlow>(DEFS.canvas_flow);
+export const CANVAS_PATTERNS = words<ViewCanvasPattern>(DEFS.canvas_pattern);
+export const CANVAS_PICTURE_FITS = words<NonNullable<ViewCanvasPicture['fit']>>(DEFS.canvas_picture.properties.fit);
+export const CANVAS_MEDIA_KINDS = words<ViewCanvasMedia['kind']>(DEFS.canvas_media.properties.kind);
 
 /** A reader of one word: an absent or unknown word is the schema default. */
 function word<T extends string>(all: readonly T[], fallback: string): (raw: unknown) => T {
@@ -96,5 +78,5 @@ export const canvasPictureFit = word(
 export const canvasMediaKind = optionalWord(CANVAS_MEDIA_KINDS);
 
 /** The flow and the pattern of a board that states none. */
-export const CANVAS_DEFAULT_FLOW = DEFS.canvas_flow.default as CanvasFlowSetting;
-export const CANVAS_DEFAULT_PATTERN = DEFS.canvas_pattern.default as CanvasPattern;
+export const CANVAS_DEFAULT_FLOW = DEFS.canvas_flow.default as ViewCanvasFlow;
+export const CANVAS_DEFAULT_PATTERN = DEFS.canvas_pattern.default as ViewCanvasPattern;

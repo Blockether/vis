@@ -10,7 +10,8 @@ import { ReviewMemoryContext } from '../lib/review-memory';
 
 import type { AppActionStatus } from '../lib/app-actions';
 import viewSchema from '../../../../contract/schema/view.json';
-import type { LiveCanvasCard, LiveCanvasNode, LiveMessage, LiveThread } from '../lib/live-view';
+import type { LiveCanvasCard, LiveNodeOf } from '../lib/live-view';
+import type { ViewMessage, ViewThread } from '../lib/wire.generated';
 import type { AppNodeActions } from './AppNodes';
 import { ActionStatus, DraftEditor } from './ReviewDraft';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
@@ -32,14 +33,14 @@ function initials(name: string): string {
     .join('');
 }
 
-const KIND_WORD: Record<LiveMessage['author']['kind'], string> = {
+const KIND_WORD: Record<ViewMessage['author']['kind'], string> = {
   human: 'Human',
   agent: 'Agent',
   extension: 'Extension',
 };
 
 /** The mark of each kind of author. The kind also stands in words next to the name. */
-const KIND_FACE: Record<LiveMessage['author']['kind'], string> = {
+const KIND_FACE: Record<ViewMessage['author']['kind'], string> = {
   human: 'bg-accent text-accent-foreground',
   agent: 'bg-dialog-title text-dialog-title-foreground',
   extension: 'border border-edge-strong text-dialog-foreground',
@@ -78,7 +79,7 @@ function Row({
   );
 }
 
-function Message({ message, isLast }: { message: LiveMessage; isLast: boolean }) {
+function Message({ message, isLast }: { message: ViewMessage; isLast: boolean }) {
   const kind = KIND_WORD[message.author.kind];
   const name = message.author.name ?? kind;
   return (
@@ -100,7 +101,7 @@ function Message({ message, isLast }: { message: LiveMessage; isLast: boolean })
 }
 
 /** One thread: its messages, the saved draft of the person, and the reply control. */
-function useThreadDraft(thread: LiveThread, nodeId: string, actions?: AppNodeActions) {
+function useThreadDraft(thread: ViewThread, nodeId: string, actions?: AppNodeActions) {
   const [edit, setEdit] = useState<{ seq?: number; draft?: string } | null>(null);
   const [conflictSeq, setConflictSeq] = useState<number | null>(null);
   const [status, setStatus] = useState<AppActionStatus>('idle');
@@ -133,7 +134,7 @@ function useThreadDraft(thread: LiveThread, nodeId: string, actions?: AppNodeAct
   return { edit, setEdit, status, canEdit, draft, hasDraft, count, draftChanged, canRetry, setConflictSeq, saveEdit, remove };
 }
 
-function ThreadMessages({ thread, isEditing }: { thread: LiveThread; isEditing: boolean }) {
+function ThreadMessages({ thread, isEditing }: { thread: ViewThread; isEditing: boolean }) {
   const count = thread.messages.length;
   const draft = thread.draft;
   const hasDraft = draft !== undefined;
@@ -183,7 +184,7 @@ function Thread({
   nodeId,
   actions,
 }: {
-  thread: LiveThread;
+  thread: ViewThread;
   nodeId: string;
   actions?: AppNodeActions;
 }) {
@@ -236,9 +237,9 @@ function ItemThreads({
   isComposing,
   onCompose,
 }: {
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   item: LiveCanvasCard;
-  threads: LiveThread[];
+  threads: ViewThread[];
   actions?: AppNodeActions;
   isComposing: boolean;
   onCompose: (isOpen: boolean) => void;
@@ -279,9 +280,9 @@ function ItemThreads({
   );
 }
 
-function threadItems(node: LiveCanvasNode, itemId: string | null) {
+function threadItems(node: LiveNodeOf<'canvas'>, itemId: string | null) {
   const item = itemId === null ? undefined : node.cards.find((card) => card.id === itemId);
-  const byItem = new Map<string, LiveThread[]>();
+  const byItem = new Map<string, ViewThread[]>();
   for (const thread of node.threads) {
     const held = byItem.get(thread.item_id ?? '');
     if (held) held.push(thread);
@@ -307,7 +308,7 @@ export function CanvasThreads({
   onOpen,
   onClose,
 }: {
-  node: LiveCanvasNode;
+  node: LiveNodeOf<'canvas'>;
   itemId: string | null;
   /** A narrow board shows the panel as a sheet over its lower part. */
   isSheet: boolean;

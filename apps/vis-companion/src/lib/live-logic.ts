@@ -5,12 +5,12 @@ import {
 import {
   bindingAllowed, isLiveInputNode, liveLogicPath, nestedLiveNodes, type LiveNode,
 } from './live-view';
-import type { ViewCopy } from './view';
 import { isViewTone } from './view-detail';
+import type { ViewEachCopy } from './wire.generated';
 
 type State = ExprEnv['state'];
 type IndexedItem = { item: unknown; index: number };
-type Item = IndexedItem & { prefix: string; copy: ViewCopy };
+type Item = IndexedItem & { prefix: string; copy: ViewEachCopy };
 type Eval = ((env: ExprEnv, prefix: string) => unknown) & Pick<Expr, 'reads'>;
 type Tabs = { selected?: string; choices: { id: string; label: string; hint?: string }[]; path?: StatePath };
 type Entry = {

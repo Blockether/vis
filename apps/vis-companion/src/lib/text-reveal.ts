@@ -80,9 +80,9 @@ function seenElsewhere(text: string): number | undefined {
   return seen;
 }
 
-type RevealOptions = {
-  /** The text is new to the reader: write it from its first letter. */
-  enters: boolean;
+export type RevealOptions = {
+  /** The text is new to the reader: write it from its first letter. A restored text shows at once. */
+  enters?: boolean;
   /** More text can come. */
   live: boolean;
   /** A label that changes in place: write it again from the first letter that differs. */

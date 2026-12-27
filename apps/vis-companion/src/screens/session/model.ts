@@ -1,5 +1,5 @@
 import type { ReactNode, Ref } from 'react';
-import type { GatewayClient, TranscriptSearchTarget } from '../../lib/gateway';
+import type { GatewayClient } from '../../lib/gateway';
 import type { SessionSubscriptionHub } from '../../lib/subscriptions';
 import type { TranscriptHit } from '../../lib/transcript-hit';
 import type { buildPickerKnobs, buildResponseControls } from './ResponseControls';
@@ -43,7 +43,7 @@ export interface SessionScreenProps {
   client: GatewayClient;
   subscriptions: SessionSubscriptionHub;
   sid: string;
-  searchTarget?: TranscriptSearchTarget;
+  searchTarget?: TranscriptHit;
   onBack: () => void;
   navigation?: ReactNode;
   onOpenSession: (sid: string, fresh?: boolean) => void;

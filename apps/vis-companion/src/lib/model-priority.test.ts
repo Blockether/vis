@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
-import { availableChoices, resolvePriority, type ModelPriority } from './model-priority';
+import { availableChoices, resolvePriority } from './model-priority';
+import type { ModelsValue } from './wire.generated';
 
 const fleet = [{ id: 'a', models: ['x', 'y'] }, { id: 'b', models: ['x'] }];
 const [x, y, other] = availableChoices(fleet, {});
 const presets = { quality: [x, y], balanced: [other, y, x, y], cost: [y] };
-const value: ModelPriority = { mode: 'recommended', preset: 'balanced', custom: [x, other] };
+const value: ModelsValue = { mode: 'recommended', preset: 'balanced', custom: [x, other] };
 
 it('filters by provider and keeps the first rank for each pair', () => {
   const choices = availableChoices(fleet, { a: ['y'] });

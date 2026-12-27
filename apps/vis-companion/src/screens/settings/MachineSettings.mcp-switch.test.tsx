@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { renderOpenBands } from '../../test-settings';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
-import type { McpServer } from '../../lib/types';
+import type { McpServer } from '../../lib/wire.generated';
 import { McpServersPanel } from './MachineSettings';
 
 const SERVER: McpServer = {
@@ -11,6 +11,7 @@ const SERVER: McpServer = {
   transport: 'streamable_http',
   enabled: true,
   is_connected: true,
+  status: 'connected',
   is_managed: true,
   is_killed: false,
   is_authorized: true,

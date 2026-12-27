@@ -4,8 +4,8 @@ import {
   applyListScroll,
   forgetListScroll,
   markListScroll,
-  type ScrollBox,
 } from './list-scroll';
+import type { ScrollBox } from './reading-position';
 
 // Regression: when opening a session unmounted the list, a reader forty rows
 // down returned to `scrollTop = 0`. The mark also restores the same row when a

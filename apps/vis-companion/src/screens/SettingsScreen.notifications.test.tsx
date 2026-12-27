@@ -28,21 +28,14 @@ import { NativeNotificationsPanel } from './settings/NotificationSettings';
 import { maskToken } from '../lib/push';
 import { getGatewayNotify, setGatewayNotify, setRelayGrant } from '../lib/storage';
 import type { GatewayClient } from '../lib/gateway';
-import type { PushStatus } from '../lib/types';
+import { deviceRow, pushStatus } from '../test-wire';
 
 const MACHINE = 'http://10.0.0.5:7890';
 const RELAY = 'https://relay.example.com';
 const GRANT = 'vg1.this-devices-own-grant';
 
 /** A machine with no signing key: it wakes this device through the relay. */
-const relayed: PushStatus = {
-  is_available: false,
-  provider: 'relay',
-  devices: 1,
-  apns: { is_available: false },
-  fcm: { is_available: false },
-  relay: { is_available: true, url: RELAY, source: 'env' },
-};
+const relayed = pushStatus({ relay: { is_available: true, url: RELAY, source: 'env' } });
 
 /** That machine, reduced to the two calls this panel makes of it. */
 const machine = () => {
@@ -51,7 +44,7 @@ const machine = () => {
     cachedDevices: () => null,
     isDevicesUnsupported: () => false,
     devices: async () => ({
-      devices: [{ token_preview: maskToken(GRANT), platform: 'ios', is_relayed: true }],
+      devices: [deviceRow({ token_preview: maskToken(GRANT), is_relayed: true, relay_url: RELAY })],
       push: relayed,
     }),
     pushTarget: () => ({

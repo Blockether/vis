@@ -1,5 +1,5 @@
 import { attachmentBytes } from '../lib/artifacts';
-import type { LiveMediaNode, LiveMediaSource } from '../lib/live-view';
+import type { LiveMediaSource, LiveNodeOf } from '../lib/live-view';
 import { ClipVideo, RecordingPlayer } from './Media';
 
 function MediaVersion({
@@ -9,7 +9,7 @@ function MediaVersion({
   version,
 }: {
   source: LiveMediaSource;
-  kind: LiveMediaNode['kind'];
+  kind: LiveNodeOf<'media'>['kind'];
   alt: string;
   version?: 'Before' | 'After';
 }) {
@@ -35,7 +35,7 @@ function MediaVersion({
   );
 }
 
-export function MediaNodeView({ node }: { node: LiveMediaNode }) {
+export function MediaNodeView({ node }: { node: LiveNodeOf<'media'> }) {
   return node.before ? (
     <div className="grid min-w-0 gap-(--layout-gap) sm:grid-cols-2">
       <MediaVersion source={node.before} kind={node.kind} alt={node.alt} version="Before" />

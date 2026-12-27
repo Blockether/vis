@@ -21,6 +21,7 @@ const flow: AuthFlow = {
   flow_id: 'test-flow',
   provider_id: provider.id,
   kind: 'pkce',
+  expires_at: Date.now() + 3_600_000,
   url: 'https://gateway.example.com/authorize',
 };
 function clientFor(started = flow) {
@@ -108,7 +109,9 @@ describe('browser-flow lifecycle in the shared Companion UI', () => {
   it('shows the lines a provider\'s own sign-in prints while it polls', async () => {
     vi.useFakeTimers();
     vi.spyOn(window, 'open').mockReturnValue(null);
-    const managed: AuthFlow = { flow_id: 'managed-flow', provider_id: 'corp', kind: 'device' };
+    const managed: AuthFlow = {
+      flow_id: 'managed-flow', provider_id: 'corp', kind: 'device', expires_at: Date.now() + 3_600_000,
+    };
     const client = clientFor(managed);
     const printed = ['If it does not open, visit: https://auth.example/x'];
     client.pollProviderAuth.mockResolvedValueOnce({ status: 'pending', instructions: printed });
@@ -268,6 +271,7 @@ describe('browser-flow lifecycle in the shared Companion UI', () => {
         flow_id: 'device-flow',
         provider_id: provider.id,
         kind: 'device',
+        expires_at: Date.now() + 3_600_000,
         user_code: 'ABCD-EFGH',
         interval_ms: 1000,
         [urlField]: url,

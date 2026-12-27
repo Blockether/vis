@@ -31,7 +31,8 @@ import {
 } from './relay';
 import { GatewayError } from './gateway';
 import { getRelayGrant } from './storage';
-import type { PushDeviceInput, PushStatus } from './types';
+import type { CapabilityPush, DeviceRegistration } from './wire.generated';
+import { pushStatus } from '../test-wire';
 
 const makeLocalStorage = () => {
   const map = new Map<string, string>();
@@ -56,17 +57,10 @@ const makeLocalStorage = () => {
 const RELAY = 'https://relay.example.com';
 const TOKEN = 'a'.repeat(64);
 
-const status = (over: Partial<PushStatus> = {}): PushStatus => ({
-  is_available: false,
-  provider: 'relay',
-  devices: 1,
-  apns: { is_available: false },
-  fcm: { is_available: false },
-  relay: { is_available: true, url: RELAY, source: 'env' },
-  ...over,
-});
+const status = ({ relay, ...over }: Parameters<typeof pushStatus>[0] = {}) =>
+  pushStatus({ relay: { is_available: true, url: RELAY, source: 'env', ...relay }, ...over });
 
-const device = (token = TOKEN): PushDeviceInput => ({
+const device = (token = TOKEN): DeviceRegistration => ({
   token,
   platform: 'ios',
   environment: 'production',
@@ -75,10 +69,10 @@ const device = (token = TOKEN): PushDeviceInput => ({
 
 /** A relay that hands out numbered grants and counts how often it was asked. */
 const minter = (expiresAt?: number) => {
-  const calls: PushDeviceInput[] = [];
+  const calls: DeviceRegistration[] = [];
   return {
     calls,
-    mint: async (_url: string, input: PushDeviceInput) => {
+    mint: async (_url: string, input: DeviceRegistration) => {
       calls.push(input);
       return {
         token: String(input.token ?? ''),
@@ -90,8 +84,8 @@ const minter = (expiresAt?: number) => {
 };
 
 /** One gateway, recording exactly what it was asked to file and to drop. */
-const gatewayOf = (push: PushStatus) => {
-  const registered: PushDeviceInput[] = [];
+const gatewayOf = (push: CapabilityPush) => {
+  const registered: DeviceRegistration[] = [];
   const unregistered: string[] = [];
   const gateway: PushGateway = {
     status: async () => push,
@@ -164,7 +158,7 @@ describe('which machines need a relay', () => {
     expect(refusedRelayUrl(plaintext, 'ios')).toBe('http://10.0.0.5:8787');
     // A machine that can sign for this platform itself is not misconfigured,
     // whatever its relay says, and a relay we accept is not a complaint.
-    expect(refusedRelayUrl({ ...plaintext, apns: { is_available: true } }, 'ios')).toBeNull();
+    expect(refusedRelayUrl({ ...plaintext, apns: { ...plaintext.apns, is_available: true } }, 'ios')).toBeNull();
     expect(refusedRelayUrl(status(), 'ios')).toBeNull();
     expect(refusedRelayUrl(undefined, 'ios')).toBeNull();
   });

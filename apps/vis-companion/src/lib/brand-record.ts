@@ -11,31 +11,12 @@ import {
 } from './gateway-vocabulary.generated.ts';
 import viewSchema from '../../../../contract/schema/view.json' with { type: 'json' };
 import { THEMES } from './themes.generated.ts';
+import type { WebBrand } from './wire.generated.ts';
 
 const ICONS: readonly string[] = viewSchema.$defs.app_icon.enum;
 
-/** One icon link of the header. `icon` is an app icon name. */
-export interface BrandLink {
-  readonly icon: string;
-  readonly label: string;
-  readonly href: string;
-}
-
-/** The only theme of a white label: a shipped theme, with some of its CSS variables replaced. */
-export interface BrandTheme {
-  readonly label?: string;
-  readonly base: string;
-  readonly colors?: Readonly<Record<string, string>>;
-}
-
-/** An absent key keeps the Vis default. */
-export interface Brand {
-  readonly name?: string;
-  readonly logo?: string;
-  readonly href?: string;
-  readonly links?: readonly BrandLink[];
-  readonly theme?: BrandTheme;
-}
+/** A brand that obeys the rules of the contract. An absent key keeps the Vis default. */
+export type Brand = Readonly<WebBrand>;
 
 interface TextRule {
   minLength?: number;

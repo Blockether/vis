@@ -2,7 +2,8 @@ import { FilePicker, type PickedFile } from '@capawesome/capacitor-file-picker';
 import { EXTENSION_MEDIA_TYPES } from './file-types';
 import { Capacitor } from '@capacitor/core';
 import { blobAsDataUrl } from './image-file';
-import type { GatewayAttachment, GatewayCapabilities, HeldAttachment } from './types';
+import type { GatewayAttachment, HeldAttachment } from './types';
+import type { Capabilities } from './wire.generated';
 import { randomUuid } from './uuid';
 
 export interface PendingAttachment extends GatewayAttachment {
@@ -49,7 +50,7 @@ export interface AttachmentLimits {
 
 export const ATTACHMENTS_UNAVAILABLE = 'Attachment capabilities are unavailable from the gateway.';
 
-type AttachmentCapability = GatewayCapabilities['features']['attachments'];
+type AttachmentCapability = Capabilities['features']['attachments'];
 type LegacyLimits = 'max_video_bytes' | 'max_audio_bytes';
 type AttachmentFeature = Omit<AttachmentCapability, 'transport' | LegacyLimits> &
   Partial<Pick<AttachmentCapability, LegacyLimits>>;

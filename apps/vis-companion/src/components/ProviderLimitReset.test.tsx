@@ -2,8 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mockGateway, reply } from '../test-gateway';
+import { providerReport } from '../test-wire';
 import { GatewayClient } from '../lib/gateway';
-import type { GatewayConn, ProviderResetOutcome, RouterProvider } from '../lib/types';
+import type { GatewayConn, RouterProvider } from '../lib/types';
+import type { ProviderResetOutcome } from '../lib/wire.generated';
 import { ProviderRows } from './ProviderAuth';
 import { useProviderAuth, useProviderFleet } from './provider-auth';
 import { ProviderLimitReset } from './ProviderLimitReset';
@@ -56,13 +58,13 @@ it('distinguishes zero, missing, unsupported and loading without offering a new 
   expect(screen.getByRole('button', { name: 'Reset limits…' })).toBeDisabled();
 });
 
-it.each<ProviderResetOutcome>(['reset', 'nothing_to_reset', 'no_credit', 'already_redeemed'])(
+it.each<ProviderResetOutcome['outcome']>(['reset', 'nothing_to_reset', 'no_credit', 'already_redeemed'])(
   'reports %s and prevents double submission while pending',
   async (outcome) => {
-    let finish!: (result: ProviderResetOutcome) => void;
+    let finish!: (result: ProviderResetOutcome['outcome']) => void;
     const consume = vi.fn(
       () =>
-        new Promise<ProviderResetOutcome>((resolve) => {
+        new Promise<ProviderResetOutcome['outcome']>((resolve) => {
           finish = resolve;
         }),
     );
@@ -143,7 +145,7 @@ it('refreshes missing reset data from the row action without consuming a reset',
     is_fallback: false,
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
-    limits: { status: 'ok', dynamic: { limits: [] } },
+    limits: providerReport(),
   };
   vi.spyOn(client, 'router').mockResolvedValue([provider]);
   vi.spyOn(client, 'providerStatus').mockResolvedValue(provider.status!);
@@ -155,10 +157,7 @@ it('refreshes missing reset data from the row action without consuming a reset',
     'The gateway did not report reset availability. Check that it is up to date.',
   );
   expect(screen.queryByRole('button', { name: 'Refresh limits' })).toBeNull();
-  read.mockResolvedValue({
-    status: 'ok',
-    dynamic: { reset_credits: { ...credits, available_count: 3 } },
-  });
+  read.mockResolvedValue(providerReport({ reset_credits: { ...credits, available_count: 3 } }));
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   await screen.findByText('3 resets available');
   expect(read).toHaveBeenCalledTimes(2);

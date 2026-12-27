@@ -6,7 +6,8 @@ import { Text } from '@/components/ui/text';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
-import type { GatewayConn, PushDevice, PushStatus } from '../../lib/types';
+import type { GatewayConn } from '../../lib/types';
+import type { CapabilityPush, Device } from '../../lib/wire.generated';
 import {
   acquirePushToken,
   cachedPushToken,
@@ -324,7 +325,7 @@ type NativeNotificationsPanelProps = {
   gateway: GatewayConn;
 };
 
-function pushAvailability(push: PushStatus | null) {
+function pushAvailability(push: CapabilityPush | null) {
   // Push has two independent halves; this device only cares about its own. An
   // iOS-only gateway can sign for an iPhone and not for a Pixel, so the verdict
   // is per platform, never the summary flag.
@@ -351,8 +352,8 @@ function useNativeNotifications({
   // answer to: the last device list this machine gave is painted first and the
   // fetch below revalidates it underneath.
   const seed = useMemo(() => client.cachedDevices(), [client]);
-  const [push, setPush] = useState<PushStatus | null>(seed?.push ?? null);
-  const [devices, setDevices] = useState<PushDevice[] | null>(seed?.devices ?? null);
+  const [push, setPush] = useState<CapabilityPush | null>(seed?.push ?? null);
+  const [devices, setDevices] = useState<Device[] | null>(seed?.devices ?? null);
   const [perm, setPerm] = useState<PushPermission>('unsupported');
   const [err, setErr] = useState<string | null>(null);
   const { status, setStatus } = useSaveStatus();

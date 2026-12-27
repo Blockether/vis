@@ -29,7 +29,9 @@ import {
 } from './storage';
 import { cachedNotifyVerdict, rememberNotifyVerdict } from './notify-verdict';
 import { forgetUnreachableAddresses } from './reachability';
-import type { GatewayConn, PushDevice } from './types';
+import type { GatewayConn } from './types';
+import type { Device } from './wire.generated';
+import { pushStatus } from '../test-wire';
 
 const makeLocalStorage = () => {
   const map = new Map<string, string>();
@@ -83,7 +85,7 @@ const fleetOf = (
     read: async (conn) => {
       guard(conn);
       calls.read.push(conn.url);
-      return { devices: (holding[conn.url] ?? []).map(device) };
+      return { devices: (holding[conn.url] ?? []).map(device), push: pushStatus() };
     },
     register: async (conn) => {
       guard(conn);
@@ -99,8 +101,8 @@ const fleetOf = (
   return { calls, fleet };
 };
 
-const device = (preview: string): PushDevice =>
-  ({ token_preview: preview, platform: 'ios', is_relayed: false }) as PushDevice;
+const device = (preview: string): Device =>
+  ({ token_preview: preview, platform: 'ios', is_relayed: false }) as Device;
 
 /** Everything the sweep asked of the fleet, counted. */
 const requests = (calls: { read: string[]; registered: string[]; unregistered: string[] }) =>
@@ -229,7 +231,7 @@ describe('syncFleetPush', () => {
     const { fleet } = fleetOf();
     const read = vi.fn(async (conn: GatewayConn) => {
       if (conn.url === BUILDBOX) throw new Error('machine unreachable');
-      return { devices: [] };
+      return { devices: [], push: pushStatus() };
     });
     fleet.read = read;
     await syncFleetPush(paired, fleet, ['mine'], false);

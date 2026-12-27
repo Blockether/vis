@@ -10,9 +10,9 @@ import type { GatewayClient } from '../lib/gateway';
 import { appSummary, liveViewFromWire, type LiveView } from '../lib/live-view';
 import { SessionEventsContext } from '../lib/session-events';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { IterationAttachment } from '../lib/wire.generated';
+import type { IterationAttachment, ViewOperatorAction } from '../lib/wire.generated';
 import type { SseEvent } from '../lib/types';
-import { VIEW_PATCH_EVENT, type ViewAction } from '../lib/view';
+import { VIEW_PATCH_EVENT } from '../lib/view';
 import { AppAttachmentRow, AppSurface, AppsListDialog } from './AppAttachment';
 import { AppRevealContext, SessionAppViewsContext } from './app-view';
 import { useLiveViews, useSessionAppList, useSessionViews } from '../lib/session-views';
@@ -77,9 +77,9 @@ function fakeHub() {
   };
 }
 
-function fakeClient(reads: LiveView[], act: (action: ViewAction) => Promise<unknown>) {
+function fakeClient(reads: LiveView[], act: (action: ViewOperatorAction) => Promise<unknown>) {
   const liveView = vi.fn(async () => reads.shift() ?? null);
-  const viewAction = vi.fn(async (_sid: string, _vid: string, action: ViewAction) => act(action));
+  const viewAction = vi.fn(async (_sid: string, _vid: string, action: ViewOperatorAction) => act(action));
   return {
     client: { liveView, viewAction, liveViewLog: vi.fn() } as unknown as GatewayClient,
     liveView,
@@ -279,7 +279,7 @@ function nodeButton(id: string): HTMLButtonElement {
   return found;
 }
 
-function accepted(action: ViewAction) {
+function accepted(action: ViewOperatorAction) {
   return Promise.resolve({ action: action.action, view_id: 'app-1', is_accepted: true, seq: 9 });
 }
 
@@ -868,7 +868,7 @@ describe('a global app', () => {
       },
     } as unknown as SessionSubscriptionHub;
     const globalApp = vi.fn(async () => game(3, { scope: 'global', key: 'counter' }));
-    const globalAppAction = vi.fn(async (_vid: string, action: ViewAction) => accepted(action));
+    const globalAppAction = vi.fn(async (_vid: string, action: ViewOperatorAction) => accepted(action));
     const client = { globalApp, globalAppAction } as unknown as GatewayClient;
     render(
       <SessionEventsContext.Provider value={hub}>

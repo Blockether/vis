@@ -8,7 +8,8 @@ import gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 import gatewaySchema from '../../../../contract/schema/gateway.json';
 
 import { attached, attachTransport } from '../lib/attach-test-fixture';
-import { GatewayClient, GatewayError, type AttachControl } from '../lib/gateway';
+import { GatewayClient, GatewayError } from '../lib/gateway';
+import type { AttachRequest } from '../lib/wire.generated';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { HeldTurn } from '../lib/types';
 import { stepRevisions } from '../dev/story-steps';
@@ -152,8 +153,8 @@ it.each([1, 2])('refreshes one session once for %i accepted sends with no frames
   const open = vi.fn(() => new Response(new ReadableStream<Uint8Array>({
     start(controller) { body = controller; },
   }) as unknown as BodyInit));
-  const control = vi.fn((data: AttachControl) => ({ attached: data.attach, detached: [], missing: [] }));
-  mockGateway({ streamAttach: open, updateAttach: ({ body: data }) => control(data as AttachControl) });
+  const control = vi.fn((data: Required<AttachRequest>) => ({ attached: data.attach, detached: [], missing: [] }));
+  mockGateway({ streamAttach: open, updateAttach: ({ body: data }) => control(data as Required<AttachRequest>) });
   const transport = new GatewayClient({ url: 'https://silent-submit.example.com' });
   hub = new SessionSubscriptionHub(transport);
   const submitTurn = vi.fn()
@@ -781,7 +782,7 @@ it.each([true, false])('reads an elided step by its id and never holds the curso
 it.each([false, true])('checks proof at the HTTP slot and keeps unrelated attaches: %s', async (other) => {
   const client = new GatewayClient({ url: 'https://control-slot.example.com' });
   const t = attachTransport({ updateAttach: client.updateAttach.bind(client) });
-  const posts: AttachControl[] = [];
+  const posts: Required<AttachRequest>[] = [];
   const slots: (() => void)[] = [];
   mockGateway({
     updateAttach: async ({ params, body }) => {
@@ -789,7 +790,7 @@ it.each([false, true])('checks proof at the HTTP slot and keeps unrelated attach
         await new Promise<void>((resolve) => slots.push(resolve));
         return { attached: [], detached: [], missing: [] };
       }
-      const control = body as AttachControl;
+      const control = body as Required<AttachRequest>;
       posts.push(control);
       return { attached: control.attach, detached: control.detach, missing: [] };
     },

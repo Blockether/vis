@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VoicesPanel } from './settings/SpeechSettings';
 import { speechOutput } from '../lib/speech';
 import type { GatewayClient } from '../lib/gateway';
-import type { SpeechPrefs, SpeechVoices } from '../lib/types';
+import type { SpeechPrefs } from '../lib/types';
+import type { SpeechVoices } from '../lib/wire.generated';
 
 const prefs: SpeechPrefs = {
   asrEngine: null,
@@ -36,7 +37,7 @@ describe('licence-gated gateway voices', () => {
           license: 'CC-BY-NC-SA-4.0',
           notice: 'Non-commercial use only, with attribution.',
           source_url: 'https://example.com/test-voice',
-          model: { status: 'absent', engine: 'optional-local' },
+          model: { status: 'absent' },
         },
       ],
     };
@@ -86,20 +87,20 @@ describe('hearing a voice before choosing it', () => {
         label: 'Male 1',
         language: 'en-US',
         is_sample_ready: true,
-        model: { status: 'ready', engine: 'optional-local' },
+        model: { status: 'ready' },
       },
       {
         id: 'F1',
         label: 'Female 1',
         language: 'en-GB',
         is_sample_preparable: true,
-        model: { status: 'ready', engine: 'optional-local' },
+        model: { status: 'ready' },
       },
       {
         id: 'mystery',
         label: 'Mystery (en-US)',
         language: 'en-US',
-        model: { status: 'ready', engine: 'optional-local' },
+        model: { status: 'ready' },
       },
     ],
   };

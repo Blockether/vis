@@ -15,8 +15,8 @@ import {
   shownLog,
   type AppLogFilter,
 } from '../lib/app-log';
-import type { LiveLogEntry, LiveLogLevel } from '../lib/live-view';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import type { ViewLogEntry, ViewLogLevel } from '../lib/wire.generated';
 import { ChevronIcon, FullScreenIcon, LogIcon, MoreIcon } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */
-const LEVEL_INK: Record<LiveLogLevel, string> = {
+const LEVEL_INK: Record<ViewLogLevel, string> = {
   debug: 'text-dialog-hint',
   info: 'text-white',
   warn: 'text-warn',
@@ -56,7 +56,7 @@ export function AppBandMenu({
 }: {
   /** A pane header spaces bare icons; a title band gives each action a cell. */
   variant: 'outline' | 'band';
-  log: readonly LiveLogEntry[] | undefined;
+  log: readonly ViewLogEntry[] | undefined;
   title: string;
   isLogOpen: boolean;
   onToggleLog: () => void;
@@ -127,7 +127,7 @@ const ROW =
   'flex min-h-11 w-full min-w-0 items-start gap-(--layout-gap) py-(--layout-md) text-left face-app type-detail casing-original spacing-default mouse:min-h-6 mouse:py-(--layout-xs)';
 
 /** One entry: chevron slot, time, level, source and message; a detail opens under it in mono. */
-function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
+function LogEntryRow({ entry }: { entry: ViewLogEntry }) {
   const [isOpen, setOpen] = useState(false);
   const detailId = useId();
   const columns = (
@@ -191,7 +191,7 @@ export function AppLogPanel({
   title,
   isPane = false,
 }: {
-  log: readonly LiveLogEntry[];
+  log: readonly ViewLogEntry[];
   title: string;
   /** The log is in a dialog that fills its place, so it takes at most half of it, not a fixed height. */
   isPane?: boolean;

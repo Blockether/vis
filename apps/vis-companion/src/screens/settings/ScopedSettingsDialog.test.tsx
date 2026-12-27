@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { gatewayCall } from '../../test-gateway';
 import { GatewayClient } from '../../lib/gateway';
-import type { SettingsResponse, SettingsTarget, Toggle } from '../../lib/types';
+import type { Setting, SettingLevel, Settings } from '../../lib/wire.generated';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { ScopedSettingsDialog } from './ScopedSettingsDialog';
 
@@ -21,12 +21,12 @@ function wake(): void {
 
 it('writes and inherits only the selected owner, without carrying form state to another session', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   let own = false;
-  const response = (owner?: SettingsTarget): SettingsResponse => ({
+  const response = (owner?: SettingLevel): Settings => ({
     revision: 'scoped-1',
-    scope: 'session', target_id: owner?.target_id,
+    scope: 'session', target_id: owner?.target_id ?? null,
     groups: [{ id: 'agent', title: 'Agent', toggles: [{
       id: 'subagents', label: `Subagents ${owner?.target_id}`, type: 'boolean',
       enabled: false, scopes: ['global', 'session'], source: own ? 'session' : 'global',
@@ -58,14 +58,14 @@ it('writes and inherits only the selected owner, without carrying form state to 
 });
 it('shows a scoped switch immediately, rolls back a refusal, and unblocks on acknowledgment', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
-  const flag: Toggle = {
+  const flag: Setting = {
     id: 'subagents', label: 'Subagents', type: 'boolean', enabled: false,
     scopes: ['global', 'session'], source: 'global', is_override: false,
   };
-  const catalog: SettingsResponse = {
-    revision: 'scoped-1', ...target,
+  const catalog: Settings = {
+    revision: 'scoped-1', scope: 'session', target_id: 'a',
     groups: [{ id: 'agent', title: 'Agent', toggles: [flag] }],
   };
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
@@ -94,7 +94,7 @@ it('shows a scoped switch immediately, rolls back a refusal, and unblocks on ack
 
 it('shows a rejected number in its session setting form', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   const message = 'Invalid setting action or value';
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
@@ -121,10 +121,10 @@ it('shows a rejected number in its session setting form', async () => {
 
 it('removes a session secret with a confirmation, and an inherited secret offers no Remove', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   let own = true;
-  const response = (): SettingsResponse => ({
+  const response = (): Settings => ({
     revision: 'scoped-secret',
     scope: 'session', target_id: 'a',
     groups: [{ id: 'extension:graphify', title: 'graphify', toggles: [{
@@ -157,7 +157,7 @@ it('removes a session secret with a confirmation, and an inherited secret offers
 // search opens every band again, so a folded band cannot hide a match.
 it('opens with every band folded and opens them all for a search', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(client, 'settings').mockResolvedValue({
@@ -185,8 +185,8 @@ it('keeps gateway caches and writes separate for equal setting ids in different 
       enabled: query.target_id === 'a', ...(body as object | undefined) };
     return Response.json(query.ids === row.id ? { items: { [row.id]: { setting: row } } } : row);
   });
-  const a: SettingsTarget = { scope: 'session', target_id: 'a' };
-  const b: SettingsTarget = { scope: 'project', target_id: 'a' };
+  const a: SettingLevel = { scope: 'session', target_id: 'a' };
+  const b: SettingLevel = { scope: 'project', target_id: 'a' };
   await client.setting('subagents', undefined, a);
   expect(client.cachedSetting('subagents', a)?.enabled).toBe(true);
   expect(client.cachedSetting('subagents', b)).toBeNull();
@@ -197,8 +197,8 @@ it('keeps gateway caches and writes separate for equal setting ids in different 
 
 it('does not claim a failed search before one exists when the catalog has no toggles', async () => {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
-  const target: SettingsTarget = { scope: 'project', target_id: 'wallet' };
-  const data: SettingsResponse = { revision: 'scoped-1', scope: 'project', target_id: 'wallet', groups: [] };
+  const target: SettingLevel = { scope: 'project', target_id: 'wallet' };
+  const data: Settings = { revision: 'scoped-1', scope: 'project', target_id: 'wallet', groups: [] };
   vi.spyOn(client, 'cachedSettings').mockReturnValue(data);
   vi.spyOn(client, 'settings').mockResolvedValue(data);
   vi.spyOn(client, 'cachedMcpServers').mockReturnValue([]);
@@ -212,9 +212,9 @@ it('does not claim a failed search before one exists when the catalog has no tog
 // each answer arrived, and the sheet showed a half-built Tools section under the
 // loading text.
 it('keeps one phone-height sheet and shows only a loading panel until the catalog arrives', async () => {
-  const target: SettingsTarget = { scope: 'project', target_id: 'wallet', label: 'Wallet work' };
+  const target: SettingLevel = { scope: 'project', target_id: 'wallet', label: 'Wallet work' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
-  let answer: (response: SettingsResponse) => void = () => {};
+  let answer: (response: Settings) => void = () => {};
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(client, 'settings').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
   vi.spyOn(client, 'cachedMcpServers').mockReturnValue(null);
@@ -238,7 +238,7 @@ it('keeps one phone-height sheet and shows only a loading panel until the catalo
 });
 
 it('offers a retry after a failed first read and drops the failure when the gateway answers', async () => {
-  const target: SettingsTarget = { scope: 'project', target_id: '/work/wallet' };
+  const target: SettingLevel = { scope: 'project', target_id: '/work/wallet' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(client, 'settings')
@@ -268,7 +268,7 @@ it('offers a retry after a failed first read and drops the failure when the gate
 // client changes them, so it reads on open and on wake only.
 it('reads the settings on open and on wake, not on a timer', async () => {
   vi.useFakeTimers();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   const read = vi.spyOn(client, 'settings').mockResolvedValue({
@@ -288,7 +288,7 @@ it('reads the settings on open and on wake, not on a timer', async () => {
 // decides. They show read-only, name that scope and open its settings in place of this dialog.
 it('locks inherited extension rows and opens the settings that decide them', async () => {
   const user = userEvent.setup();
-  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const target: SettingLevel = { scope: 'session', target_id: 'a' };
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
   vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(client, 'settings').mockResolvedValue({

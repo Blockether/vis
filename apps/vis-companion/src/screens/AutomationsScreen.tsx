@@ -11,13 +11,15 @@ import {
   targetLabel,
   triggerLabel,
   wordLabel,
-  type Automation,
   type AutomationDraft,
-  type AutomationList,
-  type AutomationRun,
-  type AutomationSecret,
-  type AutomationSecretKind,
 } from '../lib/automations';
+import type {
+  AutomationsAutomation,
+  AutomationsList,
+  AutomationsRun,
+  AutomationsSecretCreated,
+  AutomationsSecretKind,
+} from '../lib/wire.generated';
 import { Alert } from '@/components/ui/alert';
 import { CopyButton } from '@/components/ui/copy-button';
 import { ItemConfirm, Item } from '@/components/ui/item';
@@ -57,7 +59,7 @@ const message = (error: unknown) =>
 /** The open form: a null id creates an automation. The settings band owns it. */
 export type AutomationsForm = { id: string | null } | null;
 
-function findAutomation(list: AutomationList | null, id?: string | null) {
+function findAutomation(list: AutomationsList | null, id?: string | null) {
   return list?.automations.find((item) => item.id === id) ?? null;
 }
 
@@ -74,7 +76,7 @@ export function AutomationsBoard({
   form: AutomationsForm;
   onForm: (form: AutomationsForm) => void;
 }) {
-  const [list, setList] = useState<AutomationList | null>(null);
+  const [list, setList] = useState<AutomationsList | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
@@ -122,7 +124,7 @@ export function AutomationsBoard({
     setError(null);
     setNotice(null);
   };
-  const keep = (automation: Automation) =>
+  const keep = (automation: AutomationsAutomation) =>
     setList(
       (current) =>
         current && {
@@ -132,7 +134,7 @@ export function AutomationsBoard({
             : [...current.automations, automation],
         },
     );
-  const toggleEnabled = (automation: Automation) =>
+  const toggleEnabled = (automation: AutomationsAutomation) =>
     void run(async () => {
       const enabled = !automation.enabled;
       setPendingEnabled(enabled);
@@ -164,7 +166,7 @@ export function AutomationsBoard({
       }
       refresh();
     });
-  const remove = (automation: Automation) =>
+  const remove = (automation: AutomationsAutomation) =>
     void run(async () => {
       await client.deleteAutomation(automation.id);
       onForm(null);
@@ -295,7 +297,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function modelLabel(automation: Automation): string {
+function modelLabel(automation: AutomationsAutomation): string {
   if (automation.owner) return 'None. The run calls the extension.';
   if (automation.deliver_only) return 'None. The run sends the prompt as the answer.';
   if (!automation.model) return 'Machine default';
@@ -303,7 +305,7 @@ function modelLabel(automation: Automation): string {
 }
 
 type DetailProps = {
-  automation: Automation;
+  automation: AutomationsAutomation;
   client: AutomationsClient;
   gatewayUrl?: string;
   busy: boolean;
@@ -419,7 +421,7 @@ function AutomationFacts({ automation, gatewayUrl, pendingEnabled }: DetailProps
 }
 
 function RecentRuns({ client, automation, refreshKey }: DetailProps) {
-  const [runs, setRuns] = useState<AutomationRun[] | null>(null);
+  const [runs, setRuns] = useState<AutomationsRun[] | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -479,14 +481,14 @@ function AutomationDetail(props: DetailProps) {
   const { automation, client, busy, run, onDelete, onChanged } = props;
   const owner = automation.owner;
   const [isDeleteAsked, setIsDeleteAsked] = useState(false);
-  const [replacing, setReplacing] = useState<AutomationSecretKind | null>(null);
-  const [secret, setSecret] = useState<AutomationSecret | null>(null);
+  const [replacing, setReplacing] = useState<AutomationsSecretKind | null>(null);
+  const [secret, setSecret] = useState<AutomationsSecretCreated | null>(null);
 
-  const secretKinds: AutomationSecretKind[] = [
+  const secretKinds: AutomationsSecretKind[] = [
     ...(automation.webhook ? (['webhook'] as const) : []),
     ...(automation.delivery.callback ? (['callback'] as const) : []),
   ];
-  const createSecret = (kind: AutomationSecretKind) =>
+  const createSecret = (kind: AutomationsSecretKind) =>
     void run(async () => {
       setSecret(await client.createAutomationSecret(automation.id, kind));
       setReplacing(null);

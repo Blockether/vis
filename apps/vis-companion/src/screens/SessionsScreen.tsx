@@ -77,7 +77,7 @@ import {
   useSessionCommands,
 } from './sessions/session-actions';
 import { SearchSessions } from './sessions/SearchSessions';
-import type { TranscriptSearchTarget } from '../lib/gateway';
+import type { TranscriptHit } from '../lib/transcript-hit';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { Session } from '../lib/wire.generated';
 import type { GatewayConn } from '../lib/types';
@@ -120,7 +120,7 @@ export type Props = {
   subscriptions: SessionSubscriptionHub | null;
   /** No machine is answering at all — the shell decides what to show instead. */
   onUnreachable?: (message: string | null) => void;
-  onOpen: (conn: GatewayConn, sid: string, fresh?: boolean, target?: TranscriptSearchTarget) => void | Promise<void>;
+  onOpen: (conn: GatewayConn, sid: string, fresh?: boolean, target?: TranscriptHit) => void | Promise<void>;
   /**
    * The session standing open in the pane beside this list, so the row it belongs to
    * can say so. `fresh` identifies a session this device just created, including a

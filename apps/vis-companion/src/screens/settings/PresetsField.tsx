@@ -12,10 +12,10 @@ import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
 import { PencilIcon, PlayIcon, PlusIcon, TrashIcon } from '../../components/icons';
 import { homeifyPath } from '../../lib/path';
-import type { CustomPreset, PresetsOptions, PresetsValue, SettingValue, Toggle } from '../../lib/types';
+import type { PresetsOptions, PresetsValue, Setting, SettingValue } from '../../lib/wire.generated';
 import { SettingMachine } from './setting-context';
 import { SettingTag } from './SettingField';
-import { presetsValue, presetSlots } from './preset-values';
+import { presetsOptions, presetsValue, presetSlots } from './preset-values';
 
 /** A name that no other preset has, without regard to case. */
 function freeName(value: PresetsValue, options: PresetsOptions): string {
@@ -49,7 +49,7 @@ type Draft = { initial: PresetsValue; editing?: string; name: string; slots: Rec
  * presets come from `editor_options`, so the editor knows no setting of its own.
  */
 type PresetsFieldProps = {
-  toggle: Toggle;
+  toggle: Setting;
   busy: boolean;
   /** Locked: the presets show, but cannot change. */
   disabled?: boolean;
@@ -67,7 +67,7 @@ function usePresetEditor({
   status,
   onSave,
 }: PresetsFieldProps) {
-  const options: PresetsOptions = toggle.editor_options ?? { slots: [], builtin: [] };
+  const options = presetsOptions(toggle);
   const [optimistic, setOptimistic] = useState<PresetsValue | null>(null);
   const value = optimistic ?? presetsValue(toggle.value, options);
   const machine = useContext(SettingMachine);
@@ -83,7 +83,7 @@ function usePresetEditor({
 
   async function save(next: PresetsValue) {
     setOptimistic(next);
-    return onSave(next as unknown as SettingValue).finally(() => setOptimistic(null));
+    return onSave({ ...next }).finally(() => setOptimistic(null));
   }
 
   /** What one slot value plays, in words. */
@@ -139,7 +139,7 @@ function usePresetEditor({
     if (!draft || problem) return;
     const { initial, editing } = draft;
     const name = draft.name.trim();
-    const preset: CustomPreset = { name, slots: draft.slots };
+    const preset: PresetsValue['custom'][number] = { name, slots: draft.slots };
     const customs = editing === undefined
       ? [...initial.custom, preset]
       : initial.custom.map((one) => (one.name === editing ? preset : one));

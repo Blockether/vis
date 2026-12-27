@@ -5,10 +5,10 @@ import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockGateway } from '../test-gateway';
-import { GatewayClient, type AttachControl } from '../lib/gateway';
+import { GatewayClient } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import { attached } from '../lib/attach-test-fixture';
-import type { AttachTranscript, TurnSteps } from '../lib/wire.generated';
+import type { AttachRequest, AttachTranscript, TurnSteps } from '../lib/wire.generated';
 import fixture from '../../../../contract/fixtures/attach-stream.json';
 import { SessionScreen } from './SessionScreen';
 import { stepRevisions } from '../dev/story-steps';
@@ -40,7 +40,7 @@ it('paints the open step 3 on the first attach commit while the other reads wait
       init.signal?.addEventListener('abort', abort);
       return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }) as unknown as BodyInit);
     },
-    updateAttach: ({ body: control }) => ({ attached: (control as AttachControl).attach, detached: [], missing: [] }),
+    updateAttach: ({ body: control }) => ({ attached: (control as Required<AttachRequest>).attach, detached: [], missing: [] }),
   });
   const controls = () => gateway.to('updateAttach').map((call) => call.body);
   const client = new GatewayClient({ url: 'https://paint-on-attach.example.com' });

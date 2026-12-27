@@ -1,4 +1,4 @@
-import type { AttachFloor } from './gateway';
+import type { SessionAttachCursor } from './wire.generated';
 import { retryColdRead, type SessionSubscriptionHub } from './subscriptions';
 import type { SseEvent } from './types';
 
@@ -7,7 +7,7 @@ export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive
   hub: SessionSubscriptionHub;
   sid: string;
   read: (signal: AbortSignal) => Promise<Row[]>;
-  readReset?: (event: SseEvent, signal: AbortSignal) => Promise<{ rows: Row[]; floor: AttachFloor }>;
+  readReset?: (event: SseEvent, signal: AbortSignal) => Promise<{ rows: Row[]; floor: SessionAttachCursor }>;
   apply: (rows: Row[], event: SseEvent) => Row[];
   observe?: (event: SseEvent) => void;
   receive: (event: SseEvent) => void;

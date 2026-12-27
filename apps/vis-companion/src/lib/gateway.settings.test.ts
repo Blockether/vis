@@ -3,10 +3,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockGateway, reply } from '../test-gateway';
-import type { SettingsResponse, SettingsTarget } from './types';
+import type { SettingLevel, Settings, SettingsTarget } from './wire.generated';
 
 const conn = { url: 'http://gateway.example.com:7890' };
 const target: SettingsTarget = { scope: 'session', target_id: 'a/b' };
+const NOTES: SettingLevel = { scope: 'project', target_id: 'p', label: 'Notes' };
 
 const catalog = (revision: string | undefined, enabled: boolean) =>
   ({
@@ -22,7 +23,7 @@ const catalog = (revision: string | undefined, enabled: boolean) =>
         ],
       },
     ],
-  }) as SettingsResponse;
+  }) as Settings;
 
 async function relaunch() {
   vi.resetModules();
@@ -78,7 +79,7 @@ describe('extension reload', () => {
     const client = new GatewayClient(conn);
 
     await expect(
-      client.reloadExtensions({ scope: 'project', target_id: 'p', label: 'Notes' }),
+      client.reloadExtensions(NOTES),
     ).resolves.toEqual({ loaded: 2, failed: 1 });
     await client.reloadExtensions();
 
@@ -106,7 +107,7 @@ describe('extension reload', () => {
 
     expect((await client.router()).map((row) => row.id)).toEqual(['anthropic']);
     fleet = ['anthropic', 'token-provider'];
-    await client.reloadExtensions({ scope: 'project', target_id: 'p', label: 'Notes' });
+    await client.reloadExtensions(NOTES);
     // The old rows still paint while the read runs, but they are not fresh.
     expect(client.cachedRouter()?.map((row) => row.id)).toEqual(['anthropic']);
     expect(client.isRouterFresh()).toBe(false);

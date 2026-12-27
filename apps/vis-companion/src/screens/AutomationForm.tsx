@@ -32,12 +32,12 @@ import {
   targetLabel,
   triggerDraft,
   triggerLabel,
-  type Automation,
   type AutomationDraft,
   type AutomationStep,
   type FilterDraft,
   type TriggerDraft,
 } from '../lib/automations';
+import type { AutomationsAutomation } from '../lib/wire.generated';
 
 // Trigger kinds share the space in the automation header.
 const AUTOMATION_TRIGGER_KIND_CLASS =
@@ -360,7 +360,7 @@ const answerLabel = (draft: AutomationDraft) =>
 
 type FormProps = {
   /** Null for a new automation. */
-  automation: Automation | null;
+  automation: AutomationsAutomation | null;
   busy: boolean;
   onCancel: () => void;
   onSave: (draft: AutomationDraft) => void;

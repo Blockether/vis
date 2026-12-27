@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { logErrorCount, logText, shownLog } from './app-log';
-import type { LiveLogEntry } from './live-view';
+import type { ViewLogEntry } from './wire.generated';
 
-const entry = (seq: number, level: LiveLogEntry['level'], detail?: string): LiveLogEntry => ({
+const entry = (seq: number, level: ViewLogEntry['level'], detail?: string): ViewLogEntry => ({
   seq,
   at: seq,
   level,

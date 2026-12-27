@@ -3,11 +3,12 @@ import { LiveVoiceSession, cancellableVoiceTurn } from './live-voice';
 import type { LiveVoiceGateway, LiveVoiceView } from './live-voice';
 import type { LiveVoiceAudio, LiveVoiceControl } from './live-voice-audio';
 import { decodeVoiceFrame, encodeVoiceFrame, LIVE_VOICE_LIMITS as L } from './live-voice-protocol';
-import type { LiveVoiceState } from './live-voice-protocol';
+import type { VoiceState } from './wire.generated';
+import { voiceCapabilities } from '../test-live-voice';
 
 const vid = '00000000-0000-4000-8000-000000000001';
 const tid = '00000000-0000-4000-8000-000000000002';
-const state: LiveVoiceState = {
+const state: VoiceState = {
   voice_session_id: vid,
   capture_generation: 1,
   output_epoch: 1,
@@ -50,18 +51,15 @@ function harness(muted = false) {
     close: vi.fn(),
   };
   const gateway: LiveVoiceGateway = {
-    liveVoiceCapabilities: vi.fn(async () => ({
-      enabled: true,
-      available: true,
-    })),
-    startLiveVoice: vi.fn(async (_sid, clientId, isMuted) => ({
+    liveVoiceCapabilities: vi.fn(async () => voiceCapabilities()),
+    startLiveVoice: vi.fn<LiveVoiceGateway['startLiveVoice']>(async (_sid, clientId, isMuted) => ({
       voice_session_id: vid,
       client_id: clientId,
       media_path: '/v1/sessions/s/voice/live/v/media',
       ticket: 'one-use',
       state: { ...state, capture: isMuted ? 'muted' : 'live' },
-      limits: {},
-      capabilities: { enabled: true, available: true },
+      limits: L,
+      capabilities: voiceCapabilities(),
     })),
     liveVoiceSnapshot: vi.fn(async () => ({
       state,
@@ -932,11 +930,9 @@ describe('hands-free live session', () => {
   });
   it('does not substitute device speech when local engines are unavailable', async () => {
     const h = harness();
-    vi.mocked(h.gateway.liveVoiceCapabilities).mockResolvedValue({
-      enabled: true,
-      available: false,
-      reason: 'Local engines missing.',
-    });
+    vi.mocked(h.gateway.liveVoiceCapabilities).mockResolvedValue(
+      voiceCapabilities({ available: false, reason: 'Local engines missing.' }),
+    );
     await h.session.start();
     expect(h.gateway.startLiveVoice).not.toHaveBeenCalled();
     expect(h.audio.capture).not.toHaveBeenCalled();

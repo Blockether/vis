@@ -1,6 +1,6 @@
-import type { LiveTone } from '../lib/live-view';
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleXIcon } from './icons';
 import { MARK_INK } from '../lib/view-ink';
+import type { ViewTone } from '../lib/wire.generated';
 
 /**
  * The tone, as a SHAPE. One ring with five interiors says WHICH state, and the
@@ -10,7 +10,7 @@ import { MARK_INK } from '../lib/view-ink';
  * Each row that holds the mark centres it on the line. Do not add `MARK_NUDGE`: it
  * moves a centred mark 2px under the caps.
  */
-const TONE_MARK: Record<LiveTone, typeof CircleDotIcon> = {
+const TONE_MARK: Record<ViewTone, typeof CircleDotIcon> = {
   idle: CircleDashedIcon,
   running: CircleDotIcon,
   ok: CircleCheckIcon,
@@ -18,7 +18,7 @@ const TONE_MARK: Record<LiveTone, typeof CircleDotIcon> = {
   error: CircleXIcon,
 };
 
-export function ToneMark({ tone, className = 'size-(--vis-icon-mark)' }: { tone: LiveTone; className?: string }) {
+export function ToneMark({ tone, className = 'size-(--vis-icon-mark)' }: { tone: ViewTone; className?: string }) {
   const Drawn = TONE_MARK[tone];
   return <Drawn className={`${className} shrink-0 ${MARK_INK[tone]}`} />;
 }
@@ -34,7 +34,7 @@ export function LineMark({
   className = 'size-(--vis-icon-mark)',
   boxClassName = '',
 }: {
-  tone: LiveTone;
+  tone: ViewTone;
   className?: string;
   boxClassName?: string;
 }) {

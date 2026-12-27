@@ -6,17 +6,17 @@ import { mockGateway, reply } from '../../test-gateway';
 import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
-import type { Toggle } from '../../lib/types';
+import type { Setting, Settings } from '../../lib/wire.generated';
 import { MachineSettings } from './MachineSettings';
 import fixture from '../../../../../contract/fixtures/setting-presets.json';
 
-const row = fixture.row as unknown as Toggle;
+const row = fixture.row as unknown as Setting;
 const gateway = { id: 'presets-test', url: 'http://127.0.0.1:7890', token: 'test' };
 let machine: ReturnType<typeof mockGateway>;
 
-function settingsWith(enabled: boolean, toggle: Toggle = row) {
+function settingsWith(enabled: boolean, toggle: Setting = row): Settings {
   return {
-    revision: 'presets-1',
+    revision: 'presets-1', scope: 'global', target_id: null,
     groups: [{
       id: 'general',
       title: 'General',
@@ -178,9 +178,9 @@ it('leaves untouched presets unchanged and cancels edits on Escape', async () =>
 });
 
 it('shows the edited preset before the gateway confirms it', async () => {
-  let confirm!: (value: Toggle) => void;
+  let confirm!: (value: Setting) => void;
   vi.spyOn(GatewayClient.prototype, 'setSetting').mockImplementationOnce(
-    () => new Promise<Toggle>((resolve) => { confirm = resolve; }),
+    () => new Promise<Setting>((resolve) => { confirm = resolve; }),
   );
   const actor = user();
   const picker = await open();

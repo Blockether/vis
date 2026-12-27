@@ -9,7 +9,7 @@ import type { AnchorBox } from '../../lib/anchored-menu';
 import { useCommands } from '../../lib/command-registry';
 import { isFavorite } from '../../lib/favorites';
 import { sessionSpaces } from '../../lib/fleet';
-import type { TranscriptSearchTarget } from '../../lib/gateway';
+import type { TranscriptHit } from '../../lib/transcript-hit';
 import type { SessionParts } from './model';
 
 export function buildHeaderModel({
@@ -103,8 +103,8 @@ export function useHeaderActions({
   };
   // A session without turns has nothing to export.
   const canExport = turns.length > 0 && !client.isMember;
-  const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealTranscriptHit(hit));
-  const shownSearchTarget = useRef<TranscriptSearchTarget | undefined>(undefined);
+  const revealSearchTarget = useEffectEvent((hit: TranscriptHit) => void revealTranscriptHit(hit));
+  const shownSearchTarget = useRef<TranscriptHit | undefined>(undefined);
   useEffect(() => {
     if (!isActive || loading || !searchTarget || shownSearchTarget.current === searchTarget) return;
     shownSearchTarget.current = searchTarget;

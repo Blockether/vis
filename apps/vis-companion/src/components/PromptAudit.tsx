@@ -23,16 +23,17 @@ import {
   sendIds,
   sentNotice,
   statusTally,
-  type PromptAuditDecision,
   type PromptAuditFilter,
   type PromptAuditGroup,
-  type PromptAuditPart,
-  type PromptAuditState,
-  type PromptAuditStatus,
-  type PromptAuditVariant,
-  type PromptAuditVerdict,
 } from '../lib/prompt-audit';
 import { cn } from '../lib/utils';
+import type {
+  PromptAudit as WirePromptAudit,
+  PromptAuditDecision,
+  PromptAuditPart,
+  PromptAuditVariant,
+  PromptAuditVerdict,
+} from '../lib/wire.generated';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { FloatingWindow } from './ui/floating-window';
@@ -49,7 +50,7 @@ const VERDICT_WORD: Record<PromptAuditVerdict, string> = {
   question: 'Question',
 };
 
-const STATUS_INK: Record<PromptAuditStatus, string> = {
+const STATUS_INK: Record<PromptAuditPart['status'], string> = {
   new: 'text-warn',
   changed: 'text-err-ink',
   same: 'text-dialog-hint',
@@ -80,7 +81,7 @@ export function PromptAudit({
 }
 
 function PromptAuditBody({ client, sid }: { client: GatewayClient; sid: string }) {
-  const [state, setState] = useState<PromptAuditState | null>(null);
+  const [state, setState] = useState<WirePromptAudit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('prompt');
@@ -228,7 +229,7 @@ function PromptAuditBody({ client, sid }: { client: GatewayClient; sid: string }
 async function readAudit(
   client: GatewayClient,
   sid: string,
-  setState: (state: PromptAuditState) => void,
+  setState: (state: WirePromptAudit) => void,
   setError: (error: string | null) => void,
 ): Promise<void> {
   const answer = await attemptStep(async () => setState(await client.promptAudit(sid)));
@@ -336,7 +337,7 @@ function PromptParts({
   variant?: PromptAuditVariant;
   filter: PromptAuditFilter;
   onFilter: (filter: PromptAuditFilter) => void;
-  tally: Record<PromptAuditStatus, number>;
+  tally: Record<PromptAuditPart['status'], number>;
   groups: PromptAuditGroup[];
   openKey: string | null;
   onOpenKey: (key: string | null) => void;

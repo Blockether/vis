@@ -5,11 +5,11 @@
 
 import { useEffect, useRef } from 'react';
 import { canvasMarkPath, type CanvasArrow, type CanvasLayout } from '../lib/canvas';
-import type { CanvasLine, CanvasMark } from '../lib/canvas-vocabulary';
-import type { LiveCanvasEdge, LiveTone } from '../lib/live-view';
+import type { LiveCanvasEdge } from '../lib/live-view';
+import type { ViewCanvasLine, ViewCanvasMark, ViewTone } from '../lib/wire.generated';
 
 /** The ink of an arrow with a tone. A plain arrow takes the ink of a field edge. */
-const TONE_INK: Record<LiveTone, string> = {
+const TONE_INK: Record<ViewTone, string> = {
   idle: 'text-dialog-hint',
   running: 'text-accent-ink',
   ok: 'text-ok',
@@ -17,7 +17,7 @@ const TONE_INK: Record<LiveTone, string> = {
   error: 'text-err',
 };
 
-const LINE: Record<CanvasLine, { width: number; dash?: string; isRound?: boolean }> = {
+const LINE: Record<ViewCanvasLine, { width: number; dash?: string; isRound?: boolean }> = {
   solid: { width: 1.25 },
   dashed: { width: 1.25, dash: '6 4' },
   dotted: { width: 1.75, dash: '0.01 5', isRound: true },
@@ -30,7 +30,7 @@ const LINE: Record<CanvasLine, { width: number; dash?: string; isRound?: boolean
 const weight = (width: number) => ({ strokeWidth: `calc(${width}px * var(--cv-weight, 1))` });
 
 /** The marks that are a filled figure. An arrow and a bar are lines only. */
-const FILLED: ReadonlySet<CanvasMark> = new Set(['triangle', 'circle', 'diamond']);
+const FILLED: ReadonlySet<ViewCanvasMark> = new Set(['triangle', 'circle', 'diamond']);
 
 /** The dashes of an arrow with work on it. One period is 9, as `canvas-flow` moves. */
 const WORK_DASH = '4 5';
@@ -40,7 +40,7 @@ function ink(edge: LiveCanvasEdge): string {
   return edge.tone ? TONE_INK[edge.tone] : 'text-field-edge';
 }
 
-function Mark({ mark, x, y, angle }: { mark: CanvasMark; x: number; y: number; angle: number }) {
+function Mark({ mark, x, y, angle }: { mark: ViewCanvasMark; x: number; y: number; angle: number }) {
   const path = canvasMarkPath(mark);
   if (!path) return null;
   return (

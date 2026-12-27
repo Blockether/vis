@@ -11,8 +11,8 @@ import {
   type LiveView,
 } from './live-view';
 import type { SseEvent } from './types';
-import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, type ViewAction, type ViewAnchor } from './view';
-import type { LiveSubmission } from './live-view';
+import { VIEW_CLOSE_EVENT, VIEW_OPEN_EVENT, VIEW_PATCH_EVENT } from './view';
+import type { ViewAnchor, ViewInputValue, ViewOperatorAction, ViewSubmission } from './wire.generated';
 
 /** What one session event does to an app: fold it in, or read the app again. */
 export interface AppFold {
@@ -54,7 +54,7 @@ export function newerAppView(held: LiveView | null, read: LiveView): LiveView {
 }
 
 /** Add one Send receipt to the app. */
-export function withSubmission(view: LiveView, submission: LiveSubmission): LiveView {
+export function withSubmission(view: LiveView, submission: ViewSubmission): LiveView {
   return { ...view, submissions: upsertSubmission(view.submissions ?? [], submission) };
 }
 
@@ -69,7 +69,7 @@ export function draftAction(
   view: LiveView,
   nodeId: string,
   target: { threadId?: string; anchor?: ViewAnchor; itemId?: string; body: string | null },
-): ViewAction {
+): ViewOperatorAction {
   const revision = reviewedRevision(view, nodeId);
   return {
     action: 'draft',
@@ -88,8 +88,8 @@ export function sendAction(
   view: LiveView,
   nodeId: string | undefined,
   idempotencyKey: string,
-  values: Record<string, unknown> = {},
-): ViewAction {
+  values: Record<string, ViewInputValue> = {},
+): ViewOperatorAction {
   const revision = nodeId ? reviewedRevision(view, nodeId) : undefined;
   return {
     action: 'submit',

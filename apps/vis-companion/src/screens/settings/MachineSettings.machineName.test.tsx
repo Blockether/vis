@@ -18,7 +18,7 @@ const setting = {
 beforeEach(() => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
-    revision: 'machine-name-1',
+    revision: 'machine-name-1', scope: 'global', target_id: null,
     groups: [{ id: 'agent', title: 'Agent', toggles: [setting] }],
   });
   vi.stubGlobal(

@@ -17,10 +17,10 @@ import {
   localInput,
   stepProblem,
   targetLabel,
-  type Automation,
   type AutomationDraft,
   type FilterDraft,
 } from './automations';
+import type { AutomationsAutomation } from './wire.generated';
 import { STORY_AUTOMATIONS } from '../dev/story-data';
 
 const NOW = Date.UTC(2026, 5, 1, 12, 0, 0);
@@ -135,7 +135,7 @@ describe('automation form', () => {
   it('changes only what you edit and keeps the fields that the form does not show', () => {
     const [standup, review] = STORY_AUTOMATIONS;
     const filters = [{ field: 'action', equals: 'opened' }];
-    const filtered: Automation = {
+    const filtered: AutomationsAutomation = {
       ...review,
       triggers: [{ kind: 'webhook', signature: 'github', events: ['pull_request'], filters }],
       target: { mode: 'new', space_id: 'group-1' },
@@ -182,7 +182,7 @@ describe('automation form', () => {
       { field: 'title', contains: 'fix' },
       { field: 'base', in: ['main', 'a, b', 3, 'true'] },
     ];
-    const filtered: Automation = {
+    const filtered: AutomationsAutomation = {
       ...review,
       triggers: [{ kind: 'webhook', signature: 'github', filters }],
     };
@@ -234,7 +234,7 @@ describe('automation form', () => {
 
   it('keeps the exact time of a saved one-time trigger and asks for a future time', () => {
     const at = NOW - DAY + 30_500;
-    const automation: Automation = { ...STORY_AUTOMATIONS[0], triggers: [{ kind: 'once', at }] };
+    const automation: AutomationsAutomation = { ...STORY_AUTOMATIONS[0], triggers: [{ kind: 'once', at }] };
     const draft = automationDraft(automation, NOW, 'UTC');
     expect(draft.triggers[0].at).toBe(localInput(at));
     expect(draftProblem(draft, NOW)).toBeNull();

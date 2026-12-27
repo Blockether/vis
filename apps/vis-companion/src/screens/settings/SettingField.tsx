@@ -16,7 +16,7 @@ import { ChevronIcon, PlusIcon, ProjectsIcon, TrashIcon } from '../../components
 import { ProjectFolderSheet } from '../../components/ProjectFolderSheet';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { FRAMED_ROOM, framedPosition, roomBelow, type MenuPosition } from '../../lib/anchored-menu';
-import type { SettingValue, Toggle } from '../../lib/types';
+import type { JsonValue, Setting, SettingValue } from '../../lib/wire.generated';
 import configSchema from '../../../../../contract/schema/config.json';
 import runtimePackageSchema from '../../../../../contract/schema/runtime-package.json';
 import { SettingMachine, SettingState } from './setting-context';
@@ -25,17 +25,17 @@ import { SettingMachine, SettingState } from './setting-context';
 const ACCESS_DISCLOSURE_CLASS =
   'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-edge motion-reduce:transition-none';
 
-type ObjectValue = { [key: string]: SettingValue | null };
+type ObjectValue = { [key: string]: JsonValue };
 type FieldProps = {
-  setting: Toggle;
+  setting: Setting;
   value: SettingValue;
   disabled: boolean;
   onChange: (value: SettingValue, keepRaw?: boolean) => void;
   raw?: string;
   onRawChange: (text: string, error?: string) => void;
 };
-const objectValue = (value: SettingValue): ObjectValue =>
-  !Array.isArray(value) && typeof value === 'object' ? value : {};
+const objectValue = (value: JsonValue): ObjectValue =>
+  value !== null && !Array.isArray(value) && typeof value === 'object' ? value : {};
 const rootProperties = configSchema.$defs.filesystemRoot.properties;
 const networkRuleProperties = configSchema.$defs.networkRule.properties;
 type EnumSchema = { enum: string[]; 'x-vis-enum-aliases'?: Record<string, string> };
@@ -165,7 +165,7 @@ function ListHeader({
  * belongs to subsection bands only. The lists start folded under the legend (user), and a
  * search opens them, so a folded editor cannot hide a match.
  */
-function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNode }) {
+function AccessGroup({ setting, children }: { setting: Setting; children: ReactNode }) {
   const [isOpen, setOpen] = useState(useContext(SettingsBandsOpen));
   const bodyId = useId();
   return (
@@ -262,8 +262,8 @@ function StringList({
   hint?: string;
   /** The accessible prefix; it keeps nested control names unique. */
   name?: string;
-  value: SettingValue | null | undefined;
-  onChange: (value: SettingValue[]) => void;
+  value: JsonValue | undefined;
+  onChange: (value: JsonValue[]) => void;
   disabled: boolean;
   numbers?: boolean;
 }) {
@@ -421,7 +421,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
   const rows = Array.isArray(value) ? value : [];
   const entries = useEditableRows(rows);
   const first = useFirstCount(rows.length);
-  const update = (index: number, key: string, next: SettingValue) =>
+  const update = (index: number, key: string, next: JsonValue) =>
     onChange(rows.map((row, i) => {
       if (i !== index) return row;
       const updated = { ...objectValue(row), [key]: next };
@@ -566,8 +566,8 @@ function RequestRules({
 }: {
   /** One-based host rule number; it keeps each request control name unique. */
   rule: number;
-  value: SettingValue | null | undefined;
-  onChange: (value: SettingValue[]) => void;
+  value: JsonValue | undefined;
+  onChange: (value: JsonValue[]) => void;
   disabled: boolean;
 }) {
   const rows = Array.isArray(value) ? value : [];
@@ -628,14 +628,14 @@ function NetworkRules({
   onChange,
   disabled,
 }: {
-  value: SettingValue | null | undefined;
-  onChange: (value: SettingValue[]) => void;
+  value: JsonValue | undefined;
+  onChange: (value: JsonValue[]) => void;
   disabled: boolean;
 }) {
   const rows = Array.isArray(value) ? value : [];
   const entries = useEditableRows(rows);
   const first = useFirstCount(rows.length);
-  const update = (index: number, key: string, next: SettingValue) =>
+  const update = (index: number, key: string, next: JsonValue) =>
     onChange(
       rows.map((entry, i) => (i === index ? { ...objectValue(entry), [key]: next } : entry)),
     );

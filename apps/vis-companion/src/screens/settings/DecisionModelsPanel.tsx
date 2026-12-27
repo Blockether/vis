@@ -6,7 +6,7 @@ import { SettingInfo } from '@/components/ui/setting-info';
 import { ItemConfirm } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import type { GatewayClient } from '../../lib/gateway';
-import type { DecisionModel } from '../../lib/types';
+import type { DecisionModel } from '../../lib/wire.generated';
 import { LicenceNotice } from './LicenceNotice';
 import { matchesEngineModel } from './engine-model-search';
 import { DecisionIcon, DownloadIcon, LoadingIcon, PlayIcon, TestModelIcon } from '../../components/icons';

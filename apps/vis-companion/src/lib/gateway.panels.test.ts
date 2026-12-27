@@ -7,7 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockGateway } from '../test-gateway';
 
-import type { McpServer, RouterProvider } from './types';
+import type { RouterProvider } from './types';
+import type { McpServer } from './wire.generated';
 
 const conn = { url: 'http://gateway.example.com:7890' };
 
@@ -23,6 +24,7 @@ const servers: McpServer[] = [
     transport: 'stdio',
     enabled: true,
     is_connected: true,
+    status: 'connected',
     is_managed: true,
     tools: 3,
     is_killed: false,

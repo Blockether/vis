@@ -5,12 +5,50 @@
  */
 
 import type { SseEvent } from './types';
-import { isViewTone, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail, type ViewTone } from './view-detail';
+import { isViewTone, validCodeLines, validCompareRows, validTally } from './view-detail';
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 import viewSchema from '../../../../contract/schema/view.json';
 import { compareSortKeys, ExprError, parsePath, type StatePath } from './live-expr';
 
-import type { ActivityProjection, ActivityRow } from './wire.generated';
+import type {
+  ActivityProjection,
+  ActivityRow,
+  JsonValue,
+  ViewAlignment,
+  ViewAnchor,
+  ViewAuthor,
+  ViewBadgeItem,
+  ViewCanvasCard,
+  ViewCanvasEdge,
+  ViewCanvasMedia,
+  ViewCanvasPicture,
+  ViewChartKind,
+  ViewChartSeries,
+  ViewComponent,
+  ViewDiffPreview,
+  ViewDraftEntry,
+  ViewLane,
+  ViewLink,
+  ViewLinkTarget,
+  ViewListItem,
+  ViewLiveOwner,
+  ViewLiveView,
+  ViewLiveViewSummary,
+  ViewLogEntry,
+  ViewMedia,
+  ViewMessage,
+  ViewPicture,
+  ViewPlacement,
+  ViewRow,
+  ViewShortcut,
+  ViewSpinnerVariant,
+  ViewStep,
+  ViewSubmission,
+  ViewTableColumn,
+  ViewTableGroup,
+  ViewThread,
+  ViewTone,
+} from './wire.generated';
 import {
   VIEW_CLOSE_EVENT,
   VIEW_OPEN_EVENT,
@@ -18,8 +56,8 @@ import {
   VIEW_SHORTCUT_LABEL_MAX,
   VIEW_SHORTCUT_NAMED_KEYS,
   VIEW_SHORTCUTS_MAX,
-  APP_ICONS,
   appIconName,
+  isAppIcon,
   viewButtonVariant,
   viewCommandIcon,
   isViewContainerType,
@@ -27,7 +65,7 @@ import {
   viewGridLayout,
   viewKind,
 } from './view';
-import type { AppIconName, ViewAnchor, ViewButtonVariant, ViewCommandIcon, ViewFlexLayout, ViewGridLayout } from './view';
+import type { ViewComponentOf } from './view';
 import { axisLabel, axisMarks } from './time-axis';
 import { appSurfacesFromWire, type AppSurfaces } from './app-surfaces';
 import {
@@ -35,8 +73,6 @@ import {
   sceneColor,
   sceneMeshFromWire,
   SCENE_DEFAULTS,
-  type LiveSceneMesh,
-  type LiveSceneObject,
 } from './scene';
 import { CANVAS_MAX_ZOOM } from './canvas';
 import {
@@ -57,20 +93,6 @@ import {
   canvasShape,
   canvasSize,
   canvasStartMark,
-  type CanvasAnimation,
-  type CanvasColor,
-  type CanvasEdgeAnimation,
-  type CanvasFill,
-  type CanvasFlowSetting,
-  type CanvasKind,
-  type CanvasLine,
-  type CanvasMark,
-  type CanvasMediaKind,
-  type CanvasPattern,
-  type CanvasPictureFit,
-  type CanvasRoute,
-  type CanvasShape,
-  type CanvasSize,
 } from './canvas-vocabulary';
 import {
   HUMAN_INPUT_FIELD_TYPES,
@@ -97,14 +119,6 @@ export const LIVE_ALIGNS = LIVE_VOCABULARY.alignment;
 export const LIVE_ORDERS = LIVE_VOCABULARY.table_order;
 export const LIVE_SORT_DIRS = LIVE_VOCABULARY.sort_direction;
 
-export type LiveImageMedia = (typeof LIVE_IMAGE_MEDIA)[number];
-export type LiveLogLevel = (typeof LIVE_LOG_LEVELS)[number];
-export type LivePlacement = (typeof LIVE_PLACEMENTS)[number];
-export type LiveSubmissionStatus = (typeof LIVE_SUBMISSION_STATUSES)[number];
-export type LiveLinkTarget = (typeof LIVE_LINK_TARGETS)[number];
-export type LiveAlign = (typeof LIVE_ALIGNS)[number];
-export type LiveSortDir = (typeof LIVE_SORT_DIRS)[number];
-
 const MEDIA_FIELDS = DEFS.media.properties;
 const MEDIA_URL = DEFS.canvas_media.properties.url;
 const MEDIA_URL_PATTERN = new RegExp(MEDIA_URL.pattern);
@@ -124,524 +138,125 @@ export const LIVE_TABLE_MAX_ROWS = TABLE_FIELDS.max_rows.maximum;
 export const LIVE_NOTE_CHARS = DEFS.live_result.properties.note.maxLength;
 
 export type LiveInputType = (typeof LIVE_INPUT_TYPES)[number];
-export type LiveTone = ViewTone;
-/** `insertion`, `newest-first`, or one DECLARED column, ties kept in insertion order. */
-export type LiveOrder = (typeof LIVE_ORDERS)[number] | { by: string; dir?: LiveSortDir };
 
-interface LiveNodeBase {
-  id: string;
-  when?: unknown;
-  bind?: Record<string, unknown>;
-  hint?: string;
-  is_growing?: boolean;
-  /** Absent on a bare status line: the sentence is its own label. */
-  label?: string;
-}
+/** `T` after its parser: the keys `K` are always there, with the default of the contract. */
+type Filled<T, K extends keyof T> = Flat<Omit<T, K> & Required<Pick<T, K>>>;
 
-/** One line that REPLACES itself — what the run is doing right now. */
-export interface LiveStatusNode extends LiveNodeBase {
-  type: 'status';
-  text: string;
-  detail?: string;
-  tone: LiveTone;
-}
+/** One object type with the keys of the intersection `T`, so the compiler can tell the nodes apart by type. */
+type Flat<T> = { [K in keyof T]: T[K] };
 
-/** A fraction, or a count with no known end (`value`, else `done` of `total`). */
-export interface LiveProgressNode extends LiveNodeBase {
-  type: 'progress';
-  value?: number;
-  done?: number;
-  total?: number;
-}
+/** A component of the contract. The parser reads a label on each type, also where the contract has none. */
+type WireNode<T extends ViewComponent['type']> = Flat<ViewComponentOf<T> & { label?: string }>;
 
-export interface LiveStep {
-  id: string;
-  label: string;
-  tone: LiveTone;
-  detail?: string;
-  value?: string | number | null;
-}
+/** The component `T` that holds other nodes, after the parser read them. */
+type LiveBranch<T> = Omit<T, 'children'> & { children: LiveNode[] };
 
-/** A known list of phases, each carrying its own tone. */
-export interface LiveStepsNode extends LiveNodeBase {
-  type: 'steps';
-  steps: LiveStep[];
-}
+export type LiveRow = Filled<ViewRow, 'tone'>;
 
-/** One bar of a timeline. Times are epoch ms; a lane without `end` still runs. */
-export interface LiveLane {
-  id: string;
-  label: string;
-  tone: LiveTone;
-  start: number;
-  detail?: string;
-  end?: number;
-}
+/** An arrow of a canvas. Without a tone it is a plain arrow; `idle` is an arrow that waits. */
+export type LiveCanvasEdge = Filled<
+  ViewCanvasEdge,
+  'is_active' | 'route' | 'line' | 'start_mark' | 'end_mark' | 'animation'
+>;
 
-/** Parallel work on ONE shared time scale: each lane starts where it started. */
-export interface LiveTimelineNode extends LiveNodeBase {
-  type: 'timeline';
-  lanes: LiveLane[];
-}
+export type LiveCanvasPicture = Filled<ViewCanvasPicture, 'fit'>;
 
-export interface LiveBadge {
-  id: string;
-  label: string;
-  tone: LiveTone;
-}
+/** One item of a canvas. Without a tone it is a plain item; `idle` is an item that waits. */
+export type LiveCanvasCard = Filled<
+  Omit<ViewCanvasCard, 'edges' | 'picture'>,
+  'badges' | 'kind' | 'shape' | 'fill' | 'border' | 'size'
+> & { edges: LiveCanvasEdge[]; picture?: LiveCanvasPicture };
 
-/** Short labels side by side, each with its own tone. */
-export interface LiveBadgeNode extends LiveNodeBase {
-  type: 'badge';
-  badges: LiveBadge[];
-}
+type MediaType = NonNullable<ViewMedia['media_type']>;
 
-export interface LiveListItem {
-  id: string;
-  text: string;
-  tone: LiveTone;
-  detail?: string;
-}
+/** One version of a sound or a video, with the rule of `media` in view.json: a web address, data, or facts. */
+export type LiveMediaSource =
+  | { url: string; media_type?: MediaType }
+  | { data: string; media_type: MediaType }
+  | { bytes: number; media_type: MediaType };
 
-/** Items one below the other: bullets, or numbers when `is_ordered`. */
-export interface LiveListNode extends LiveNodeBase {
-  type: 'list';
-  is_ordered: boolean;
-  items: LiveListItem[];
-}
+type LiveMediaNode = Omit<WireNode<'media'>, keyof ViewMedia | 'before'> &
+  LiveMediaSource & { before?: LiveMediaSource };
 
-/** How a chart draws its series (`view.json` `chart_kind`). CLOSED. */
-export const LIVE_CHART_KINDS = ['bar', 'line'] as const;
-export type LiveChartKind = (typeof LIVE_CHART_KINDS)[number];
-
-export interface LiveChartSeries {
-  id: string;
-  label: string;
-  tone: LiveTone;
-  values: number[];
-}
-
-/** Numbers as bars or lines: each series holds one value for each category. */
-export interface LiveChartNode extends LiveNodeBase {
-  type: 'chart';
-  kind: LiveChartKind;
-  categories?: string[];
-  series: LiveChartSeries[];
-}
-
-/** Output as it arrives. `lines` is what this panel holds of the `total_lines` recorded. */
-export interface LiveLogNode extends LiveNodeBase {
-  type: 'log';
-  lines: string[];
-  window_lines: number;
-  total_lines: number;
-  /** Semantic tones aligned with `lines`; null/absent entries are plain. */
-  line_tones?: (LiveTone | null)[];
-  default_expanded?: boolean;
-}
-
-export interface LiveColumn {
-  id: string;
-  label: string;
-  align: LiveAlign;
-  readonly is_numeric?: boolean;
-}
-
-export interface LiveRow {
-  id: string;
-  cells: string[];
-  readonly numbers?: readonly (number | null)[];
-  tone: LiveTone;
-  /** The id of the GROUP this row hangs under; an id nobody declared is a group of its own. */
-  parent?: string;
-}
-
-/**
- * A group the table DECLARED: the fold its rows hang under, the order it paints
- * in, the label its head wears and the tone that says a leg failed before anybody
- * opens it. `is_open` is an initial hint — the reader's own hand wins after that.
- */
-export interface LiveGroup {
-  id: string;
-  label?: string;
-  tone?: LiveTone;
-  order?: number;
-  is_open?: boolean;
-}
-
-/** Rows keyed by id: an update lands in the slot the eye left it in. */
-export interface LiveTableNode extends LiveNodeBase {
-  type: 'table';
-  columns: LiveColumn[];
-  rows: LiveRow[];
-  max_rows: number;
-  order: LiveOrder;
-  is_sortable?: boolean;
-  is_reorderable?: boolean;
-  is_selectable: boolean;
-  selected_ids: string[];
-  groups: LiveGroup[];
-}
-
-export interface LiveLink {
-  id: string;
-  label: string;
-  target: string;
-  target_kind: LiveLinkTarget;
-  tone?: LiveTone;
-}
-
-/** Where the work ALSO lives: a run page, a report, an attachment. */
-export interface LiveLinkNode extends LiveNodeBase {
-  type: 'link';
-  links: LiveLink[];
-}
-
-export interface LiveParagraphNode extends LiveNodeBase {
-  type: 'paragraph';
-  text: string;
-}
-export interface LiveHeadingNode extends LiveNodeBase {
-  type: 'heading';
-  text: string;
-  level: 1 | 2 | 3 | 4 | 5 | 6;
-}
-export interface LiveTallyNode extends LiveNodeBase, TallyDetail {
-  type: 'tally';
-}
-
-export interface LiveCompareNode extends LiveNodeBase {
-  type: 'compare';
-  rows: CompareRow[];
-}
-
-export interface LiveCodeNode extends LiveNodeBase, CodeLines {
-  type: 'code';
-  text: string;
-  language?: string;
-}
-export type LiveSpinnerVariant = 'braille' | 'dots' | 'line' | 'pulse';
-export interface LiveSpinnerNode extends LiveNodeBase {
-  type: 'spinner';
-  text: string;
-  variant: LiveSpinnerVariant;
-  is_active: boolean;
-}
-export interface LiveButtonNode extends LiveNodeBase {
-  type: 'button';
-  label: string;
-  on?: unknown;
-  is_local?: boolean;
-  /** `activate` sends one click; `submit` sends the inputs of the nearest container. */
-  action: 'activate' | 'submit';
-  /** The rank of the action. Only one primary action stands in a container. */
-  variant: ViewButtonVariant;
-  is_disabled: boolean;
-  /** The key of an app of the same owner that a press shows. */
-  reveals?: string;
-  /** A picture for the label. The label stays the accessible name. */
-  icon?: ViewCommandIcon;
-  /** The current choice in a menu, or the pressed state outside a menu. */
-  is_selected?: boolean;
-  clicks: number;
-}
-
-/** A choice tile: a title, optional text and meta line, and a click count. */
-export interface LiveCardNode extends LiveNodeBase {
-  type: 'card';
-  title: string;
-  text?: string;
-  meta?: string;
-  tone?: LiveTone;
-  is_selectable: boolean;
-  /** The key of an app of the same owner that an activation shows. */
-  reveals?: string;
-  clicks: number;
-}
+export type LiveDiffPreview = Omit<ViewDiffPreview, 'node'> & { node: WireNode<'image'> | LiveMediaNode };
 
 /**
  * A form input inside a live view. `field` is the form's own field; `value` is
  * the current value, absent for a secret, which only says `is_set`.
  */
-export interface LiveInputNode extends LiveNodeBase {
-  type: LiveInputType;
-  field: HumanInputField;
-  display?: 'menu' | 'radio';
-  value?: unknown;
-  is_set?: boolean;
-}
+export type LiveInputNode = Pick<WireNode<LiveInputType>, 'id' | 'when' | 'bind' | 'hint' | 'is_growing' | 'label'> &
+  Pick<ViewComponentOf<'select'>, 'display'> & {
+    type: LiveInputType;
+    field: HumanInputField;
+    value?: JsonValue;
+    is_set?: boolean;
+  };
 
-interface LiveBranch extends LiveNodeBase {
-  children: LiveNode[];
-}
-
-export type LiveContainerNode = LiveBranch & (
-  | ({ type: 'flex' } & ViewFlexLayout)
-  | ({ type: 'grid' } & ViewGridLayout)
-  | { type: 'section'; description?: string; icon?: ViewCommandIcon }
-  | { type: 'collapsible'; label: string; description?: string; icon?: ViewCommandIcon; default_expanded?: boolean }
-  | { type: 'dialog'; label: string; description?: string; is_open: boolean; side?: 'center' | 'left' | 'right' | 'bottom' }
-  | { type: 'each'; items: unknown; key: string; empty?: string; sort?: unknown; is_reorderable?: boolean }
-  | { type: 'tabs'; state?: string; default?: string }
-);
-
-export interface LiveMenuNode extends LiveBranch {
-  type: 'menu';
-  label: string;
-  icon?: ViewCommandIcon;
-}
+export type LiveContainerNode =
+  | LiveBranch<WireNode<'flex'>>
+  | LiveBranch<WireNode<'grid'>>
+  | LiveBranch<WireNode<'section'>>
+  | LiveBranch<WireNode<'collapsible'>>
+  | LiveBranch<WireNode<'dialog'>>
+  // `live-logic` checks the items and the sort when it compiles the node.
+  | (LiveBranch<Omit<WireNode<'each'>, 'items' | 'sort'>> & { items?: JsonValue; sort?: JsonValue })
+  | LiveBranch<WireNode<'tabs'>>;
 
 export function isLiveContainer(node: LiveNode): node is LiveContainerNode {
   return isViewContainerType(node.type) || node.type === 'each' || node.type === 'tabs';
 }
 
-/** Who wrote a message. The host sets it; a client never sends it. */
-export interface LiveAuthor {
-  kind: 'human' | 'agent' | 'extension';
-  name?: string;
-}
-
-/** One posted message of a thread, with a stable id from the host. */
-export interface LiveMessage {
-  id: string;
-  author: LiveAuthor;
-  body: string;
-  created_at: number;
-  submission_id?: string;
-}
-
-/** A discussion. `draft` is the saved, unsent text of the human. */
-export interface LiveThread {
-  id: string;
-  anchor?: ViewAnchor;
-  /** The canvas item that the thread belongs to. Only a thread of a canvas has it. */
-  item_id?: string;
-  messages: LiveMessage[];
-  draft?: string;
-  is_resolved?: boolean;
-}
-
-export interface LiveDiffPreview {
-  path: string;
-  node: LiveImageNode | LiveMediaNode;
-}
-
-/** A unified diff with its revisions and the threads anchored to its lines. */
-export interface LiveDiffNode extends LiveNodeBase {
-  type: 'diff';
-  patch: string;
-  old_revision?: string;
-  new_revision?: string;
-  threads: LiveThread[];
-  previews?: LiveDiffPreview[];
-  /** The toolbar: buttons, menus and toggles. */
-  children?: LiveNode[];
-}
-
-/** A 3D world that the owner describes as data (`view.json` `scene`). */
-export interface LiveSceneNode extends LiveNodeBase {
-  type: 'scene';
-  width: number;
-  height: number;
-  background: string;
-  fov: number;
-  is_wrapping: boolean;
-  tick_ms: number;
-  meshes: LiveSceneMesh[];
-  objects: LiveSceneObject[];
-}
-
-/** An arrow that ends at the card which holds it (`view.json` `canvas_edge`). */
-export interface LiveCanvasEdge {
-  from: string;
-  label?: string;
-  /** Absent on a plain arrow. `idle` is an arrow that waits. */
-  tone?: LiveTone;
-  is_active: boolean;
-  route: CanvasRoute;
-  /** `none` draws nothing: the arrow only orders the items. */
-  line: CanvasLine;
-  color?: CanvasColor;
-  start_mark: CanvasMark;
-  end_mark: CanvasMark;
-  /** How the arrow moves while `is_active` is true. */
-  animation: CanvasEdgeAnimation;
-}
-
-/** The picture of a canvas item (`view.json` `canvas_picture`). */
-export interface LiveCanvasPicture extends LivePicture {
-  alt: string;
-  fit: CanvasPictureFit;
-}
-
-/** A video or a sound of a canvas item. Nothing loads before the person starts it. */
-export interface LiveCanvasMedia {
-  kind: CanvasMediaKind;
-  url: string;
-  alt: string;
-}
-
-/** One item of a canvas (`view.json` `canvas_card`). `kind` says what it is. */
-export interface LiveCanvasCard {
-  id: string;
-  title: string;
-  text?: string;
-  meta?: string;
-  /** Absent on a plain card. `idle` is a card that waits. */
-  tone?: LiveTone;
-  badges: string[];
-  column?: number;
-  row?: number;
-  edges: LiveCanvasEdge[];
-  kind: CanvasKind;
-  /** The outline of an item of kind `shape`. */
-  shape: CanvasShape;
-  color?: CanvasColor;
-  fill: CanvasFill;
-  border: CanvasLine;
-  size: CanvasSize;
-  icon?: AppIconName;
-  picture?: LiveCanvasPicture;
-  media?: LiveCanvasMedia;
-  /** A line under the item, outside its border. */
-  caption?: string;
-  /** From 0 to 1. Absent shows no bar. */
-  progress?: number;
-  animation?: CanvasAnimation;
-  /** The id of the frame that holds the item. */
-  parent?: string;
-}
-
-/** A board of cards and arrows. The owner moves its camera with `zoom` and `focus`. */
-export interface LiveCanvasNode extends LiveNodeBase {
-  type: 'canvas';
-  /** 0 fits the focus in the surface. */
-  zoom: number;
-  /** The id of the card in the centre. An empty string is the whole board. */
-  focus: string;
-  is_locked: boolean;
-  is_selectable: boolean;
-  selected_ids: string[];
-  /** The direction of the steps. `auto` follows the width of the surface. */
-  flow: CanvasFlowSetting;
-  /** The texture of the board behind the items. */
-  pattern: CanvasPattern;
-  cards: LiveCanvasCard[];
-  /** The discussions on the items. Each names its item with `item_id`. */
-  threads: LiveThread[];
-}
-
-/** One picture as base64 data (`view.json` `picture`). */
-export interface LivePicture {
-  media_type: LiveImageMedia;
-  /** The picture as base64. Absent in a picture that only states its facts. */
-  data?: string;
-  /** The size of the picture in bytes, when the host states it instead of the data. */
-  bytes?: number;
-  width?: number;
-  height?: number;
-}
-
-/** A single version of a sound or video (`view.json` `media`). */
-export type LiveMediaSource =
-  | { url: string; media_type?: string }
-  | { data: string; media_type: string }
-  | { bytes: number; media_type: string };
-
-/** With `before`, the surface shows the old and new versions. */
-export type LiveMediaNode = LiveNodeBase & LiveMediaSource & {
-  type: 'media';
-  kind: CanvasMediaKind;
-  alt: string;
-  before?: LiveMediaSource;
-};
-
-/** A picture. With `before`, the surface compares the old picture with the new one. */
-export interface LiveImageNode extends LiveNodeBase, LivePicture {
-  type: 'image';
-  alt: string;
-  before?: LivePicture;
-}
-
-/** One entry of the debug log of an app (`log_entry`). */
-export interface LiveLogEntry {
-  seq: number;
-  at: number;
-  level: LiveLogLevel;
-  source: 'app' | 'host';
-  message: string;
-  detail?: string;
-}
-
-/** One thread as a node of its own. The node id is the thread id. */
-export interface LiveThreadNode extends LiveNodeBase {
-  type: 'thread';
-  anchor?: ViewAnchor;
-  messages: LiveMessage[];
-  draft?: string;
-  is_resolved?: boolean;
-}
-
-/** The host receipt of one Send. */
-export interface LiveSubmission {
-  id: string;
-  idempotency_key: string;
-  node_id?: string;
-  status: LiveSubmissionStatus;
-  created_at: number;
-  updated_at: number;
-  revision?: string;
-  note?: string;
-  comments?: { node_id: string; thread_id: string; message_id: string; item_id?: string; body: string }[];
-}
-
-/** A static thematic break spanning its allocated content width. */
-export interface LiveDividerNode extends LiveNodeBase {
-  type: 'divider';
-  label?: never;
-}
-
 /** Every node that PAINTS — what an op may name and what a surface draws. */
-export type LiveLeafNode =
-  | LiveStatusNode
-  | LiveProgressNode
-  | LiveStepsNode
-  | LiveTimelineNode
-  | LiveBadgeNode
-  | LiveListNode
-  | LiveChartNode
-  | LiveLogNode
-  | LiveTableNode
-  | LiveLinkNode
-  | LiveParagraphNode
-  | LiveHeadingNode
-  | LiveTallyNode
-  | LiveCompareNode
-  | LiveCodeNode
-  | LiveSpinnerNode
-  | LiveButtonNode
-  | LiveCardNode
+type LiveLeafNode =
+  | WireNode<'status'>
+  | (Omit<WireNode<'progress'>, 'value'> & { value?: number })
+  | WireNode<'steps'>
+  | WireNode<'timeline'>
+  | (Omit<WireNode<'badge'>, 'badges'> & { badges: Filled<ViewBadgeItem, 'tone'>[] })
+  | (Omit<WireNode<'list'>, 'items'> & { items: Filled<ViewListItem, 'tone'>[] })
+  | (Omit<WireNode<'chart'>, 'series'> & { series: Filled<ViewChartSeries, 'tone'>[] })
+  // `lines` is what this panel holds of the `total_lines` recorded.
+  | Filled<WireNode<'log'>, 'total_lines'>
+  | (Filled<Omit<WireNode<'table'>, 'rows'>, 'groups' | 'is_selectable' | 'selected_ids'> & { rows: LiveRow[] })
+  | WireNode<'link'>
+  | WireNode<'paragraph'>
+  | (Omit<WireNode<'heading'>, 'level'> & { level: 1 | 2 | 3 | 4 | 5 | 6 })
+  | WireNode<'tally'>
+  | WireNode<'compare'>
+  | WireNode<'code'>
+  | WireNode<'spinner'>
+  // `live-logic` checks the actions when it compiles the node.
+  | (Filled<Omit<WireNode<'button'>, 'on'>, 'variant' | 'clicks'> & { on?: JsonValue })
+  | Filled<WireNode<'card'>, 'is_selectable' | 'clicks'>
   | LiveInputNode
-  | LiveDividerNode
-  | LiveDiffNode
-  | LiveThreadNode
-  | LiveSceneNode
-  | LiveCanvasNode
-  | LiveImageNode
+  | WireNode<'divider'>
+  | (Omit<WireNode<'diff'>, 'threads' | 'previews' | 'children'> & {
+      threads: ViewThread[];
+      previews?: LiveDiffPreview[];
+      children?: LiveNode[];
+    })
+  | WireNode<'thread'>
+  | WireNode<'scene'>
+  | (Filled<
+      Omit<WireNode<'canvas'>, 'cards' | 'threads'>,
+      'zoom' | 'focus' | 'is_locked' | 'flow' | 'pattern' | 'is_selectable' | 'selected_ids'
+    > & { cards: LiveCanvasCard[]; threads: ViewThread[] })
+  | WireNode<'image'>
   | LiveMediaNode
-  | (LiveNodeBase & { type: 'avatar'; text: string; tone?: LiveTone; size: 'small' | 'medium' | 'large' })
-  | (LiveNodeBase & { type: 'skeleton'; lines: number; variant: 'text' | 'block' });
+  | Filled<WireNode<'avatar'>, 'size'>
+  | Filled<WireNode<'skeleton'>, 'lines' | 'variant'>;
 
-/** A node either paints something, or arranges the nodes it holds. */
-export type LiveNode = LiveLeafNode | LiveContainerNode | LiveMenuNode;
+/**
+ * One node of a live view: a component of the contract after the parser. It paints
+ * something, or it arranges the nodes that it holds.
+ */
+export type LiveNode = LiveLeafNode | LiveContainerNode | LiveBranch<WireNode<'menu'>>;
+
+/** The node of a live view with the type `T`. */
+export type LiveNodeOf<T extends LiveNode['type']> = Extract<LiveNode, { type: T }>;
 
 /** Trusted engine identity of the operation that opened a live view. */
-export interface LiveViewOwner {
-  invocation_id: string;
-  activity_id?: string;
-}
-
-export function liveOwnerFromWire(value: unknown): LiveViewOwner | undefined {
+export function liveOwnerFromWire(value: unknown): ViewLiveOwner | undefined {
   const owner = record(value);
   const invocation = owner && optionalText(owner.invocation_id);
   if (!invocation) return undefined;
@@ -650,7 +265,7 @@ export function liveOwnerFromWire(value: unknown): LiveViewOwner | undefined {
 
 /** Match the original source, never merged row ids or the most recent operation. */
 export function liveOwnerMatches(
-  owner: LiveViewOwner | undefined,
+  owner: ViewLiveOwner | undefined,
   activity: ActivityProjection | undefined,
 ): boolean {
   if (!owner || !activity) return false;
@@ -660,75 +275,49 @@ export function liveOwnerMatches(
   return contains(activity.rows);
 }
 
-export interface LiveView {
-  id: string;
-  title: string;
-  description?: string;
+/**
+ * One live view as the Companion holds it: the keys of `live_view` that it reads,
+ * the keys of a list entry (`live_view_summary`), and its own marks.
+ */
+export interface LiveView
+  extends Pick<
+      ViewLiveView,
+      | 'id'
+      | 'title'
+      | 'description'
+      | 'state'
+      | 'seq'
+      | 'source'
+      | 'owner'
+      | 'placement'
+      | 'submissions'
+      | 'is_archived'
+      | 'is_closed'
+      | 'is_reconnectable'
+      | 'session_id'
+      | 'extension'
+      | 'key'
+      | 'scope'
+      | 'is_persistent'
+      | 'shortcuts'
+      | 'header'
+      | 'settings_key'
+      | 'icon'
+    >,
+    Partial<Pick<ViewLiveView, 'created_at'>>,
+    Partial<Pick<ViewLiveViewSummary, 'is_summary' | 'drafts'>> {
   nodes: LiveNode[];
-  state?: Record<string, unknown>;
-  /** The last patch this picture has folded in. */
-  seq: number;
-  created_at?: number;
-  source?: string;
-  owner?: LiveViewOwner;
-  /** `inline` in the transcript, `panel` beside it, or `attachment` for an app. */
-  placement?: LivePlacement;
-  /** The newest Send receipts of an app, oldest first. */
-  submissions?: LiveSubmission[];
-  /** The owner archived this app. It keeps its state. */
-  is_archived?: boolean;
-  /** The owner closed this app. It keeps its last state and takes no actions. */
-  is_closed?: boolean;
   /**
    * The host's `is_stale`: the saved picture of an owned view whose extension is
    * not loaded. It is kept apart from `is_stale`, which asks for a re-read.
    */
   is_disconnected?: boolean;
-  /** A `connect` action brings the owner of this disconnected app back. */
-  is_reconnectable?: boolean;
-  /** The session that shows the view. */
-  session_id?: string;
-  /** The extension that owns a panel view. */
-  extension?: string;
-  /** The owner's own stable name for the view. */
-  key?: string;
-  /** `global` for an app that belongs to no session. Absent: a session app. */
-  scope?: 'global';
-  /** A global app that does not come back after a gateway restart. Absent: it comes back. */
-  is_persistent?: false;
   /** Local reconnect marker, never sent on the wire. */
   is_stale?: boolean;
-  /** The keys an app binds, in the order the owner declared them. */
-  shortcuts?: LiveShortcut[];
-  /** The ids of the top nodes that the app header shows, in order. The body does not show them. */
-  header?: string[];
   /** Where an app shows, after the person's settings. Absent: the schema defaults. */
   surfaces?: AppSurfaces;
-  /** The id prefix of this app's own settings. */
-  settings_key?: string;
-  /** The app icon from the shared catalog. */
-  icon?: AppIconName;
   /** The newest debug log entries of an app, oldest first. */
-  log?: readonly LiveLogEntry[];
-  /**
-   * The entry of an app in a list (view.json `live_view_summary`): the app without
-   * its nodes, log and Send receipts. The opened app reads its own body.
-   */
-  is_summary?: true;
-  /** The saved drafts of a list entry: the comments that the next message of the session adds. */
-  drafts?: LiveDraft[];
-}
-
-/** One saved draft of an app (view.json `draft_entry`). */
-export interface LiveDraft {
-  node_id: string;
-  thread_id: string;
-  body: string;
-  anchor?: ViewAnchor;
-  /** The canvas item of the thread. */
-  item_id?: string;
-  /** The messages of the thread, when the draft adds a finding. */
-  quote?: string;
+  log?: readonly ViewLogEntry[];
 }
 
 /**
@@ -740,17 +329,6 @@ export const LIVE_SHORTCUT_NAMED_KEYS = VIEW_SHORTCUT_NAMED_KEYS;
 
 /** The most keys one app binds. */
 export const LIVE_SHORTCUTS_MAX = VIEW_SHORTCUTS_MAX;
-
-/**
- * One key that an app binds. A key with `node_id` presses that node. A key with
- * `action` goes to the owner as `{action: "shortcut", key}`.
- */
-export interface LiveShortcut {
-  key: string;
-  label?: string;
-  action?: string;
-  node_id?: string;
-}
 
 /** True when `key` is a key that an app can bind. */
 export function isLiveShortcutKey(key: string): boolean {
@@ -765,26 +343,22 @@ function nonBlank(value: unknown): string | undefined {
   return one && one.trim() !== '' ? one : undefined;
 }
 
-function shortcutFromWire(raw: Record<string, unknown>): LiveShortcut | null {
+function shortcutFromWire(raw: WireObject): ViewShortcut | null {
   const key = text(raw.key);
   if (!isLiveShortcutKey(key)) return null;
   const label = optionalText(raw.label)?.trim().slice(0, VIEW_SHORTCUT_LABEL_MAX);
   const action = nonBlank(raw.action);
   const nodeId = nonBlank(raw.node_id);
+  const shown = { key, ...(label ? { label } : {}) };
   // A shortcut has exactly one target: an owner action or a node to press.
-  if (Boolean(action) === Boolean(nodeId)) return null;
-  return {
-    key,
-    ...(label ? { label } : {}),
-    ...(action ? { action } : {}),
-    ...(nodeId ? { node_id: nodeId } : {}),
-  };
+  if (action) return nodeId ? null : { ...shown, action };
+  return nodeId ? { ...shown, node_id: nodeId } : null;
 }
 
 /** The bindings read from the wire: valid keys only, the first of a repeated key, at most the bound. */
-export function liveShortcutsFromWire(raw: unknown): LiveShortcut[] {
+export function liveShortcutsFromWire(raw: unknown): ViewShortcut[] {
   const seen = new Set<string>();
-  const kept: LiveShortcut[] = [];
+  const kept: ViewShortcut[] = [];
   for (const one of keyed(raw, shortcutFromWire)) {
     if (seen.has(one.key) || kept.length >= LIVE_SHORTCUTS_MAX) continue;
     seen.add(one.key);
@@ -793,27 +367,12 @@ export function liveShortcutsFromWire(raw: unknown): LiveShortcut[] {
   return kept;
 }
 
-/**
- * One page of a log node's RECORD, as `GET …/views/live/:view/log?node=…` answers
- * it. A panel reads the pages that came before the lines it was sent, so what it
- * shows is the whole log; search answers from the same route.
- */
-export interface LiveLogPage {
-  node_id: string;
-  from: number;
-  lines: string[];
-  total: number;
-  /** Total matching lines; `from` is the zero-based offset within those matches. */
-  matched: number;
-  /** Original, one-based line numbers corresponding to `lines`. */
-  line_numbers: number[];
-  page_offsets?: [number | null, number | null];
-  line_tones?: (LiveTone | null)[];
-}
+/** An object of a frame. It comes from `JSON.parse`, and nothing checked its keys. */
+type WireObject = Record<string, JsonValue>;
 
-function record(value: unknown): Record<string, unknown> | null {
+function record(value: unknown): WireObject | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? (value as WireObject)
     : null;
 }
 
@@ -839,9 +398,9 @@ function count(value: unknown, fallback: number): number {
   return given === undefined ? fallback : Math.max(0, Math.trunc(given));
 }
 
-function rows(value: unknown): Record<string, unknown>[] {
+function rows(value: unknown): WireObject[] {
   if (!Array.isArray(value)) return [];
-  return value.map(record).filter((row): row is Record<string, unknown> => row !== null);
+  return value.map(record).filter((row): row is WireObject => row !== null);
 }
 
 function lines(value: unknown): string[] {
@@ -862,21 +421,21 @@ function inVocabulary<T extends string>(choices: readonly T[], value: unknown): 
 }
 
 /** An unknown tone paints as `idle` rather than as nothing: the LINE still matters. */
-function tone(value: unknown): LiveTone {
+function tone(value: unknown): ViewTone {
   const name = text(value);
   return isViewTone(name) ? name : 'idle';
 }
 
-function align(value: unknown): LiveAlign {
+function align(value: unknown): ViewAlignment {
   return text(value) === 'right' ? 'right' : 'left';
 }
 
-function linkTarget(value: unknown): LiveLinkTarget {
+function linkTarget(value: unknown): ViewLinkTarget {
   const name = text(value);
   return inVocabulary(LIVE_LINK_TARGETS, name) ? name : 'path';
 }
 
-function order(value: unknown): LiveOrder {
+function order(value: unknown): LiveNodeOf<'table'>['order'] {
   const name = text(value);
   if (inVocabulary(LIVE_ORDERS, name)) return name;
   const sorted = record(value);
@@ -886,7 +445,7 @@ function order(value: unknown): LiveOrder {
   return { by, dir };
 }
 
-function stepFromWire(raw: Record<string, unknown>): LiveStep | null {
+function stepFromWire(raw: WireObject): ViewStep | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -894,7 +453,7 @@ function stepFromWire(raw: Record<string, unknown>): LiveStep | null {
     label: text(raw.label) || id,
     tone: tone(raw.tone),
     detail: optionalText(raw.detail),
-    value: typeof raw.value === 'number' ? raw.value : optionalText(raw.value),
+    value: optionalNumber(raw.value),
   };
 }
 
@@ -904,7 +463,7 @@ function epochMs(value: unknown): number | undefined {
 }
 
 /** A lane without a start, or one that ends before it starts, has no place on the scale. */
-function laneFromWire(raw: Record<string, unknown>): LiveLane | null {
+function laneFromWire(raw: WireObject): ViewLane | null {
   const id = text(raw.id);
   const start = epochMs(raw.start);
   const end = epochMs(raw.end);
@@ -919,19 +478,19 @@ function laneFromWire(raw: Record<string, unknown>): LiveLane | null {
   };
 }
 
-function badgeFromWire(raw: Record<string, unknown>): LiveBadge | null {
+function badgeFromWire(raw: WireObject): Filled<ViewBadgeItem, 'tone'> | null {
   const id = text(raw.id);
   if (id === '') return null;
   return { id, label: text(raw.label) || id, tone: tone(raw.tone) };
 }
 
-function listItemFromWire(raw: Record<string, unknown>): LiveListItem | null {
+function listItemFromWire(raw: WireObject): Filled<ViewListItem, 'tone'> | null {
   const id = text(raw.id);
   if (id === '') return null;
   return { id, text: text(raw.text), tone: tone(raw.tone), detail: optionalText(raw.detail) };
 }
 
-function canvasEdgeFromWire(raw: Record<string, unknown>): LiveCanvasEdge | null {
+function canvasEdgeFromWire(raw: WireObject): LiveCanvasEdge | null {
   const from = text(raw.from);
   if (from === '') return null;
   const label = optionalText(raw.label);
@@ -963,7 +522,7 @@ function canvasPictureFromWire(raw: unknown): LiveCanvasPicture | undefined {
 }
 
 /** The media of a canvas item, or nothing without a kind, a web address and an alt text. */
-function canvasMediaFromWire(raw: unknown): LiveCanvasMedia | undefined {
+function canvasMediaFromWire(raw: unknown): ViewCanvasMedia | undefined {
   const media = record(raw);
   const kind = canvasMediaKind(media?.kind);
   const url = text(media?.url).trim();
@@ -972,7 +531,7 @@ function canvasMediaFromWire(raw: unknown): LiveCanvasMedia | undefined {
   return { kind, url, alt };
 }
 
-function canvasCardFromWire(raw: Record<string, unknown>): LiveCanvasCard | null {
+function canvasCardFromWire(raw: WireObject): LiveCanvasCard | null {
   const id = text(raw.id);
   if (id === '') return null;
   const column = optionalNumber(raw.column);
@@ -995,9 +554,7 @@ function canvasCardFromWire(raw: Record<string, unknown>): LiveCanvasCard | null
     fill: canvasFill(raw.fill),
     border: canvasLine(raw.border),
     size: canvasSize(raw.size),
-    ...((APP_ICONS as readonly unknown[]).includes(raw.icon)
-      ? { icon: raw.icon as AppIconName }
-      : {}),
+    ...(isAppIcon(raw.icon) ? { icon: raw.icon } : {}),
     ...optional('picture', canvasPictureFromWire(raw.picture)),
     ...optional('media', canvasMediaFromWire(raw.media)),
     ...optional('caption', optionalText(raw.caption)),
@@ -1008,12 +565,12 @@ function canvasCardFromWire(raw: Record<string, unknown>): LiveCanvasCard | null
   };
 }
 
-function chartKind(value: unknown): LiveChartKind {
+function chartKind(value: unknown): ViewChartKind {
   return text(value) === 'line' ? 'line' : 'bar';
 }
 
 /** A value that is not a finite number has no place on the scale. */
-function chartSeriesFromWire(raw: Record<string, unknown>): LiveChartSeries | null {
+function chartSeriesFromWire(raw: WireObject): Filled<ViewChartSeries, 'tone'> | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -1030,7 +587,7 @@ function chartCategories(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.map((category) => text(category)) : undefined;
 }
 
-function columnFromWire(raw: Record<string, unknown>): LiveColumn | null {
+function columnFromWire(raw: WireObject): ViewTableColumn | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -1039,7 +596,7 @@ function columnFromWire(raw: Record<string, unknown>): LiveColumn | null {
   };
 }
 
-function rowFromWire(raw: Record<string, unknown>): LiveRow | null {
+function rowFromWire(raw: WireObject): LiveRow | null {
   const id = text(raw.id);
   if (id === '') return null;
   return {
@@ -1051,7 +608,7 @@ function rowFromWire(raw: Record<string, unknown>): LiveRow | null {
   };
 }
 
-function groupFromWire(raw: Record<string, unknown>): LiveGroup | null {
+function groupFromWire(raw: WireObject): ViewTableGroup | null {
   const id = text(raw.id);
   if (id === '') return null;
   const label = optionalText(raw.label);
@@ -1067,7 +624,7 @@ function groupFromWire(raw: Record<string, unknown>): LiveGroup | null {
   };
 }
 
-function linkFromWire(raw: Record<string, unknown>): LiveLink | null {
+function linkFromWire(raw: WireObject): ViewLink | null {
   const id = text(raw.id);
   const target = text(raw.target);
   if (id === '' || target === '') return null;
@@ -1098,14 +655,14 @@ function anchorFromWire(value: unknown): ViewAnchor | undefined {
   };
 }
 
-function authorFromWire(value: unknown): LiveAuthor {
+function authorFromWire(value: unknown): ViewAuthor {
   const raw = record(value);
   const kind = raw?.kind === 'agent' || raw?.kind === 'extension' ? raw.kind : 'human';
   const name = optionalText(raw?.name);
   return name ? { kind, name } : { kind };
 }
 
-function messageFromWire(raw: Record<string, unknown>): LiveMessage | null {
+function messageFromWire(raw: WireObject): ViewMessage | null {
   const id = text(raw.id);
   const body = text(raw.body);
   if (id === '' || body === '') return null;
@@ -1140,7 +697,7 @@ function draftFromWire(value: unknown, hasMessages: boolean): string | undefined
 }
 
 /** The thread fields that a thread node and a diff thread share. */
-function threadPartsFromWire(raw: Record<string, unknown>): Omit<LiveThread, 'id'> {
+function threadPartsFromWire(raw: WireObject): Omit<ViewThread, 'id'> {
   const anchor = anchorFromWire(raw.anchor);
   const itemId = text(raw.item_id);
   const messages = keyed(raw.messages, messageFromWire);
@@ -1154,14 +711,14 @@ function threadPartsFromWire(raw: Record<string, unknown>): Omit<LiveThread, 'id
   };
 }
 
-function threadFromWire(raw: Record<string, unknown>): LiveThread | null {
+function threadFromWire(raw: WireObject): ViewThread | null {
   const id = text(raw.id);
   if (id === '') return null;
   return { id, ...threadPartsFromWire(raw) };
 }
 
 /** One Send receipt read from the wire, or null when it has no id or no known stage. */
-export function submissionFromWire(raw: Record<string, unknown>): LiveSubmission | null {
+export function submissionFromWire(raw: Record<string, unknown>): ViewSubmission | null {
   const id = text(raw.id);
   const status = text(raw.status);
   if (id === '' || !inVocabulary(LIVE_SUBMISSION_STATUSES, status)) return null;
@@ -1196,9 +753,9 @@ export function submissionFromWire(raw: Record<string, unknown>): LiveSubmission
  * bound the oldest settled receipt goes first, then the oldest receipt.
  */
 export function upsertSubmission(
-  receipts: readonly LiveSubmission[],
-  submission: LiveSubmission,
-): LiveSubmission[] {
+  receipts: readonly ViewSubmission[],
+  submission: ViewSubmission,
+): ViewSubmission[] {
   const at = receipts.findIndex((one) => one.id === submission.id);
   const all = receipts.slice();
   if (at >= 0) all[at] = submission;
@@ -1211,7 +768,7 @@ export function upsertSubmission(
 }
 
 /** One picture read from the wire, or null without a known format. */
-function pictureFromWire(raw: unknown): LivePicture | null {
+function pictureFromWire(raw: unknown): ViewPicture | null {
   const picture = record(raw);
   if (!picture) return null;
   const media = text(picture.media_type);
@@ -1229,19 +786,22 @@ function pictureFromWire(raw: unknown): LivePicture | null {
   };
 }
 
+function isMediaType(value: string): value is MediaType {
+  return MEDIA_FIELDS.media_type.enum.includes(value);
+}
+
 /** One version, playable or reduced to facts by the host. */
-function mediaFromWire(raw: unknown, kind: CanvasMediaKind): LiveMediaSource | undefined {
+function mediaFromWire(raw: unknown, kind: ViewCanvasMedia['kind']): LiveMediaSource | undefined {
   const source = record(raw);
   if (!source) return undefined;
-  const mediaType = text(source.media_type);
+  const given = text(source.media_type);
+  const mediaType = isMediaType(given) && given.startsWith(`${kind}/`) ? given : undefined;
   const url = text(source.url);
   const data = text(source.data);
-  if (mediaType && (!MEDIA_FIELDS.media_type.enum.includes(mediaType) || !mediaType.startsWith(`${kind}/`))) {
-    return undefined;
-  }
+  if (given && !mediaType) return undefined;
   if (url) {
     if (data || url.length > MEDIA_URL.maxLength || !MEDIA_URL_PATTERN.test(url)) return undefined;
-    return { url, ...optional('media_type', mediaType || undefined) };
+    return { url, ...optional('media_type', mediaType) };
   }
   if (!mediaType) return undefined;
   if (data && data.length <= MEDIA_FIELDS.data.maxLength) return { data, media_type: mediaType };
@@ -1253,7 +813,7 @@ function mediaFromWire(raw: unknown, kind: CanvasMediaKind): LiveMediaSource | u
 }
 
 /** One log entry read from the wire, or null when a required key is wrong. */
-export function logEntryFromWire(raw: Record<string, unknown>): LiveLogEntry | null {
+export function logEntryFromWire(raw: Record<string, unknown>): ViewLogEntry | null {
   const level = text(raw.level);
   const message = text(raw.message);
   const seq = count(raw.seq, 0);
@@ -1278,10 +838,10 @@ export function logEntryFromWire(raw: Record<string, unknown>): LiveLogEntry | n
  * a known level or a message leaves the log as it was.
  */
 export function appendLog(
-  log: readonly LiveLogEntry[],
-  op: Record<string, unknown>,
+  log: readonly ViewLogEntry[],
+  op: WireObject,
   now: number,
-): readonly LiveLogEntry[] {
+): readonly ViewLogEntry[] {
   const last = log.length > 0 ? log[log.length - 1].seq : 0;
   const entry = logEntryFromWire({ ...cutLogTexts(op), seq: last + 1, at: op.at ?? now });
   if (!entry) return log;
@@ -1311,7 +871,7 @@ function clipDetail(text: string, limit: number): string {
  * A log op with its texts inside the schema bounds (`app/cut-log-texts`). The
  * message is trimmed and cut at its end. A long detail loses its middle.
  */
-function cutLogTexts(op: Record<string, unknown>): Record<string, unknown> {
+function cutLogTexts(op: WireObject): WireObject {
   const { message, detail } = op;
   return {
     ...op,
@@ -1323,7 +883,7 @@ function cutLogTexts(op: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** The threads a node holds: every thread of a diff or a canvas, or the thread node itself. */
-export function liveThreads(node: LiveNode): LiveThread[] {
+export function liveThreads(node: LiveNode): ViewThread[] {
   if (node.type === 'diff' || node.type === 'canvas') return node.threads;
   if (node.type === 'thread') {
     return [
@@ -1340,7 +900,7 @@ export function liveThreads(node: LiveNode): LiveThread[] {
 }
 
 /** `thread` upserted into a diff or a canvas by id, or put in place of a thread node's thread. */
-function upsertThread(node: LiveLeafNode, thread: LiveThread): LiveNode {
+function upsertThread(node: LiveLeafNode, thread: ViewThread): LiveNode {
   if (node.type === 'diff') {
     return { ...node, threads: upsert(node.threads, [thread]) };
   }
@@ -1361,7 +921,7 @@ function upsertThread(node: LiveLeafNode, thread: LiveThread): LiveNode {
   return node;
 }
 
-function keyed<T>(value: unknown, parse: (raw: Record<string, unknown>) => T | null): T[] {
+function keyed<T>(value: unknown, parse: (raw: WireObject) => T | null): T[] {
   return rows(value)
     .map(parse)
     .filter((item): item is T => item !== null);
@@ -1458,7 +1018,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         ...base,
         type: 'heading',
         text: text(node.text),
-        level: Math.min(6, Math.max(1, count(node.level, 2))) as LiveHeadingNode['level'],
+        level: Math.min(6, Math.max(1, count(node.level, 2))) as LiveNodeOf<'heading'>['level'],
       };
     case 'tally':
       return validTally(node) ? { ...base, type: 'tally', segments: node.segments,
@@ -1482,7 +1042,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         text: text(node.text) || 'Working',
         variant: (['braille', 'dots', 'line', 'pulse'].includes(text(node.variant))
           ? node.variant
-          : 'braille') as LiveSpinnerVariant,
+          : 'braille') as ViewSpinnerVariant,
         is_active: node.is_active !== false,
       };
     case 'button':
@@ -1659,10 +1219,10 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
   }
 }
 
-type CanvasSettings = Pick<LiveCanvasNode, 'zoom' | 'focus' | 'is_locked' | 'flow' | 'pattern'>;
+type CanvasSettings = Pick<LiveNodeOf<'canvas'>, 'zoom' | 'focus' | 'is_locked' | 'flow' | 'pattern'>;
 
 /** The camera and board keys of a canvas that `raw` carries, the others from `held`. */
-function canvasSettings(raw: Record<string, unknown>, held: CanvasSettings): CanvasSettings {
+function canvasSettings(raw: WireObject, held: CanvasSettings): CanvasSettings {
   const zoom = optionalNumber(raw.zoom);
   return {
     zoom: zoom !== undefined && zoom >= 0 ? Math.min(CANVAS_MAX_ZOOM, zoom) : held.zoom,
@@ -1673,10 +1233,10 @@ function canvasSettings(raw: Record<string, unknown>, held: CanvasSettings): Can
   };
 }
 
-type SceneSettings = Pick<LiveSceneNode, 'background' | 'fov' | 'is_wrapping' | 'tick_ms'>;
+type SceneSettings = Pick<LiveNodeOf<'scene'>, 'background' | 'fov' | 'is_wrapping' | 'tick_ms'>;
 
 /** The settable keys of a scene that `raw` carries, the others from `held`. */
-function sceneSettings(raw: Record<string, unknown>, held: SceneSettings): SceneSettings {
+function sceneSettings(raw: WireObject, held: SceneSettings): SceneSettings {
   const fov = optionalNumber(raw.fov);
   const tick = optionalNumber(raw.tick_ms);
   return {
@@ -1783,7 +1343,7 @@ export function liveViewFromWire(raw: unknown): LiveView | null {
   };
 }
 
-function draftsFromWire(raw: unknown[]): LiveDraft[] {
+function draftsFromWire(raw: unknown[]): ViewDraftEntry[] {
   return rows(raw).flatMap((entry) => {
     const nodeId = text(entry.node_id);
     const threadId = text(entry.thread_id);
@@ -1805,15 +1365,15 @@ function draftsFromWire(raw: unknown[]): LiveDraft[] {
 }
 
 /** The saved drafts of the thread nodes in `nodes`, in reading order (`app/drafts`). */
-export function liveDrafts(nodes: readonly LiveNode[]): LiveDraft[] {
-  return nodes.flatMap((node): LiveDraft[] => [
+export function liveDrafts(nodes: readonly LiveNode[]): ViewDraftEntry[] {
+  return nodes.flatMap((node): ViewDraftEntry[] => [
     ...(node.type === 'diff' || node.type === 'canvas' ? threadDrafts(node.id, node.threads) : []),
     ...(node.type === 'thread' ? threadDrafts(node.id, [node]) : []),
     ...liveDrafts(nestedLiveNodes(node)),
   ]);
 }
 
-function threadDrafts(nodeId: string, threads: readonly (LiveThread | LiveThreadNode)[]): LiveDraft[] {
+function threadDrafts(nodeId: string, threads: readonly (ViewThread | LiveNodeOf<'thread'>)[]): ViewDraftEntry[] {
   return threads.flatMap((thread) =>
     thread.draft === undefined
       ? []
@@ -1833,7 +1393,7 @@ function threadDrafts(nodeId: string, threads: readonly (LiveThread | LiveThread
 }
 
 /** The drafts of `view`: those of its list entry, or those of its nodes. */
-export function viewDrafts(view: LiveView): LiveDraft[] {
+export function viewDrafts(view: LiveView): ViewDraftEntry[] {
   return view.is_summary ? (view.drafts ?? []) : liveDrafts(view.nodes);
 }
 
@@ -1896,7 +1456,7 @@ export interface LiveChartScale {
  * One scale for every series of a chart. A bar chart always holds zero, so the
  * length of a bar is its value. A line chart runs from its least to its greatest value.
  */
-export function chartScale(kind: LiveChartKind, series: readonly LiveChartSeries[]): LiveChartScale {
+export function chartScale(kind: ViewChartKind, series: readonly Filled<ViewChartSeries, 'tone'>[]): LiveChartScale {
   const values = series.flatMap((one) => one.values);
   const slots = series.reduce((most, one) => Math.max(most, one.values.length), 0);
   if (values.length === 0) return { low: 0, high: 0, slots };
@@ -1926,7 +1486,7 @@ export interface LiveTimelineGeometry {
  * The clock of a timeline that no longer moves: the latest time it holds. A settled
  * view draws a lane that never ended up to here, so a receipt never ticks.
  */
-export function timelineStill(lanes: readonly LiveLane[]): number {
+export function timelineStill(lanes: readonly ViewLane[]): number {
   return lanes.reduce((latest, lane) => Math.max(latest, lane.end ?? lane.start), 0);
 }
 
@@ -1935,10 +1495,10 @@ export function timelineStill(lanes: readonly LiveLane[]): number {
  * latest end, and to `now` while a lane runs. A running lane ends at `now`, never
  * before its own start, so a clock behind the producer draws no negative bar.
  */
-export function timelineGeometry(lanes: readonly LiveLane[], now: number): LiveTimelineGeometry {
+export function timelineGeometry(lanes: readonly ViewLane[], now: number): LiveTimelineGeometry {
   if (lanes.length === 0) return { total: 0, isRunning: false, bars: [], marks: [] };
   const isRunning = lanes.some((lane) => lane.end === undefined);
-  const endOf = (lane: LiveLane) => lane.end ?? Math.max(lane.start, now);
+  const endOf = (lane: ViewLane) => lane.end ?? Math.max(lane.start, now);
   const from = Math.min(...lanes.map((lane) => lane.start));
   const to = Math.max(...lanes.map(endOf));
   const total = to - from;
@@ -1965,7 +1525,7 @@ export function timelineGeometry(lanes: readonly LiveLane[], now: number): LiveT
  * group mid-run must not drop the label it was declared with. Rows replace in
  * place (`upsert`); declarations accumulate.
  */
-function mergedGroups(existing: LiveGroup[], incoming: LiveGroup[]): LiveGroup[] {
+function mergedGroups(existing: ViewTableGroup[], incoming: ViewTableGroup[]): ViewTableGroup[] {
   if (incoming.length === 0) return existing;
   const merged = existing.slice();
   const at = new Map(existing.map((group, index) => [group.id, index]));
@@ -2028,7 +1588,7 @@ function appendKey(
   }
 }
 
-function setBranch(node: LiveContainerNode | LiveMenuNode, op: Record<string, unknown>): LiveNode {
+function setBranch(node: LiveContainerNode | LiveNodeOf<'menu'>, op: WireObject): LiveNode {
   if (node.type === 'flex' || node.type === 'grid') return node;
   const label = 'label' in op ? optionalText(op.label) : node.label;
   if (node.type === 'menu') return { ...node, label: label ?? node.label };
@@ -2048,7 +1608,7 @@ function setBranch(node: LiveContainerNode | LiveMenuNode, op: Record<string, un
 }
 
 /** `set` MERGES the keys it carries onto the node (`live/apply-set`). */
-function applySet(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
+function applySet(node: LiveLeafNode, op: WireObject): LiveNode {
   switch (node.type) {
     case 'divider':
       return node;
@@ -2184,7 +1744,7 @@ function applySet(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
  * reads of it. `total_lines` still counts the record, so a panel that joined late
  * knows how much came before the lines it was sent. Every other node upserts by id.
  */
-function applyAppend(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
+function applyAppend(node: LiveLeafNode, op: WireObject): LiveNode {
   const key = appendKey(node);
   if (!key) return node;
   if (node.type === 'log') {
@@ -2249,7 +1809,7 @@ function applyAppend(node: LiveLeafNode, op: Record<string, unknown>): LiveNode 
   }
 }
 
-function applyRemove(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
+function applyRemove(node: LiveLeafNode, op: WireObject): LiveNode {
   switch (node.type) {
     case 'table': {
       const tableRows = withoutIds(node.rows, op.item_ids);
@@ -2325,14 +1885,14 @@ function applyClear(node: LiveLeafNode): LiveNode {
  * `replace` makes the op's rows the whole table (`live/apply-replace`). A selected
  * row that comes back stays selected, and a row that is gone loses its selection.
  */
-function applyReplace(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
+function applyReplace(node: LiveLeafNode, op: WireObject): LiveNode {
   if (node.type !== 'table') return node;
   const tableRows = upsert([], keyed(op.rows, rowFromWire));
   return { ...node, rows: tableRows, selected_ids: selectedIds(node.selected_ids, tableRows) };
 }
 
 /** `thread` puts one whole thread in place (`app/upsert-thread`). */
-function applyThread(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
+function applyThread(node: LiveLeafNode, op: WireObject): LiveNode {
   const raw = record(op.thread);
   const thread = raw ? threadFromWire(raw) : null;
   return thread ? upsertThread(node, thread) : node;
@@ -2430,7 +1990,7 @@ function inLiveInputDomain(node: LiveInputNode, value: unknown): boolean {
  * one when the value is `null`. A secret input, a node that is no input and a
  * value outside the input's domain leave the node as it was.
  */
-function applySetValue(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
+function applySetValue(node: LiveLeafNode, op: WireObject): LiveNode {
   if (!isLiveInputNode(node) || isLiveSecretInput(node) || !('value' in op)) return node;
   if (op.value === null) {
     if (!('value' in node)) return node;
@@ -2494,7 +2054,7 @@ function applyOp(view: LiveView, raw: unknown): LiveView {
   return nodes === view.nodes ? view : { ...view, nodes };
 }
 
-function applyAddition(view: LiveView, op: Record<string, unknown>, isReplay = false): LiveView {
+function applyAddition(view: LiveView, op: WireObject, isReplay = false): LiveView {
   const node = liveNodeFromWire(op.node_spec);
   if (!node || (isReplay && !hasUniqueAddedIds(view.nodes, node))) return view;
   const after = optionalText(op.after);
@@ -2551,17 +2111,17 @@ function editedString(base: string, edits: unknown): string | null {
 }
 
 /** The node specs of `spec` and of its `children`, as wire records. */
-function specNodes(spec: Record<string, unknown> | null): Record<string, unknown>[] {
+function specNodes(spec: WireObject | null): WireObject[] {
   return spec ? [spec, ...rows(spec.children).flatMap((child) => specNodes(child))] : [];
 }
 
 /** Node spec `spec` with `value` at `key` in its node `id`. */
 function specWithKey(
-  spec: Record<string, unknown>,
+  spec: WireObject,
   id: string,
   key: string,
   value: string,
-): Record<string, unknown> {
+): WireObject {
   if (spec.id === id) return { ...spec, [key]: value };
   if (!Array.isArray(spec.children)) return spec;
   return {
@@ -2594,7 +2154,7 @@ function splicedOps(view: LiveView, ops: readonly unknown[], splices: readonly u
       const id = text(splice.node_id ?? op.node_id);
       const held = fresh.has(id)
         ? undefined
-        : (findLiveNode(view.nodes, id) as unknown as Record<string, unknown> | undefined)?.[key];
+        : (findLiveNode(view.nodes, id) as unknown as WireObject | undefined)?.[key];
       const base = known.has(slot(id, key)) ? known.get(slot(id, key)) : held;
       if (key === '' || typeof base !== 'string' || stringHash(base) !== splice.base_hash) return null;
       const value = editedString(base, splice.edits);
@@ -2672,7 +2232,7 @@ function foldLivePatch(view: LiveView, frame: unknown, apply: typeof applyOp): L
 const DRAFT_OPS = new Set(['thread', 'remove', 'remove-node', 'replace', 'clear', 'add-node']);
 
 /** True when a patch can change the drafts that the list entry `view` holds. */
-function touchesDrafts(view: LiveView, envelope: Record<string, unknown> | null): boolean {
+function touchesDrafts(view: LiveView, envelope: WireObject | null): boolean {
   if (envelope?.is_elided === true) return (view.drafts?.length ?? 0) > 0;
   const ops = Array.isArray(record(envelope?.patch)?.ops) ? (record(envelope?.patch)?.ops as unknown[]) : [];
   const held = new Set((view.drafts ?? []).map((draft) => draft.node_id));
@@ -2684,7 +2244,7 @@ function touchesDrafts(view: LiveView, envelope: Record<string, unknown> | null)
 }
 
 /** Where `view` stands. A view without a placement is inline. */
-export function livePlacement(view: Pick<LiveView, 'placement'>): LivePlacement {
+export function livePlacement(view: Pick<LiveView, 'placement'>): ViewPlacement {
   return view.placement ?? 'inline';
 }
 
@@ -2893,7 +2453,7 @@ export function liveRecordFromText(source: string): LiveRecord | null {
       const selectionSnapshots = Array.isArray(result.selection_snapshots)
         ? result.selection_snapshots
             .map(record)
-            .filter((snapshot): snapshot is Record<string, unknown> => snapshot !== null)
+            .filter((snapshot): snapshot is WireObject => snapshot !== null)
             .map((snapshot) => {
               const snapshotView = liveViewFromWire(snapshot.view);
               const nodeId = text(snapshot.node_id);
@@ -2923,7 +2483,7 @@ export function liveRecordFromText(source: string): LiveRecord | null {
  * INDETERMINATE — started, size unknown — which is the honest picture while a
  * job queues, and it is why a bar is not always the answer.
  */
-export function liveFraction(node: LiveProgressNode): number | null {
+export function liveFraction(node: LiveNodeOf<'progress'>): number | null {
   if (node.value !== undefined) return node.value;
   if (node.done !== undefined && node.total !== undefined && node.total > 0) {
     return node.done / node.total;
@@ -2937,7 +2497,7 @@ export function livePercent(value: number): number {
 }
 
 /** Sort at paint time without moving rows in the owner record. */
-export function orderedRows(node: Pick<LiveTableNode, 'rows' | 'columns' | 'order'>): LiveRow[] {
+export function orderedRows(node: Pick<LiveNodeOf<'table'>, 'rows' | 'columns' | 'order'>): LiveRow[] {
   if (node.order === 'newest-first') return node.rows.slice().reverse();
   if (typeof node.order === 'string') return node.rows;
   const { by, dir } = node.order;

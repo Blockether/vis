@@ -5,7 +5,7 @@ import { renderOpenBands } from '../../test-settings';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { McpServersPanel } from './MachineSettings';
 import { GatewayClient, GatewayError, GatewayOAuthError } from '../../lib/gateway';
-import type { McpServer } from '../../lib/types';
+import type { McpServer } from '../../lib/wire.generated';
 // The native loopback receiver: it binds the gateway-issued port on this device and
 // opens the system browser itself, so nothing here depends on a browser gesture.
 const host = vi.hoisted(() => ({ authorize: vi.fn(), cancel: vi.fn(), reopen: vi.fn() }));

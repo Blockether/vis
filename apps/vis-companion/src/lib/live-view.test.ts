@@ -27,6 +27,7 @@ import {
   LIVE_OPS,
   type LiveInputNode,
   type LiveNode,
+  type LiveNodeOf,
   type LiveView,
 } from './live-view';
 import { LIVE_VOCABULARY } from './live-vocabulary.generated';
@@ -138,10 +139,10 @@ function nodeOfType<K extends LiveNode['type']>(
   view: LiveView,
   id: string,
   type: K,
-): Extract<LiveNode, { type: K }> {
+): LiveNodeOf<K> {
   const found = [...view.nodes, ...leaves(view.nodes)].find((node) => node.id === id);
   if (!found || found.type !== type) throw new Error(`the view has no ${type} node ${id}`);
-  return found as Extract<LiveNode, { type: K }>;
+  return found as LiveNodeOf<K>;
 }
 
 const ids = (view: LiveView) => view.nodes.map((node) => node.id);

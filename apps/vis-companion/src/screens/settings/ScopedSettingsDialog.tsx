@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
-import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
+import type { SettingGroup } from '../../lib/types';
+import type { Setting, SettingLevel, SettingValue, Settings } from '../../lib/wire.generated';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { filterSettings, flattenSettings, replaceSetting, settingsSections, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
@@ -22,7 +23,7 @@ import { SettingsLoading, SettingsPanel } from './SettingsLayout';
 
 type ScopedSettingsProps = {
   client: GatewayClient;
-  target: SettingsTarget;
+  target: SettingLevel;
   onClose: () => void;
 };
 
@@ -32,7 +33,7 @@ export function ScopedSettingsDialog(props: ScopedSettingsProps) {
 }
 
 function ScopedSettingsStatus({ data, error, retry, search, empty, clearSearch }: {
-  data: SettingsResponse | null;
+  data: Settings | null;
   error: string | null;
   retry: () => Promise<void>;
   search: string;
@@ -66,7 +67,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   const owner = useMemo(() => ({ scope, target_id }), [scope, target_id]);
   const machineHost = hostOf(client.base);
   const settingMachine = useMemo(() => ({ client, label: machineHost }), [client, machineHost]);
-  const [data, setData] = useState<SettingsResponse | null>(() => client.cachedSettings(owner));
+  const [data, setData] = useState<Settings | null>(() => client.cachedSettings(owner));
   const [pending, setPending] = useState<{ id: string; preview?: boolean | string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -103,7 +104,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     const offChanged = onSettingsChanged(client.base, () => void refresh());
     return () => { controller.abort(); offWake(); offChanged(); };
   }, [client, owner]);
-  const save = async (toggle: Toggle, action: 'toggle' | 'value' | 'inherit', value?: SettingValue) => {
+  const save = async (toggle: Setting, action: 'toggle' | 'value' | 'inherit', value?: SettingValue) => {
     if (saving.current) return false;
     saving.current = true;
     epoch.current += 1;
@@ -165,21 +166,21 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   const extensions = groups.filter(isExtensionGroup);
   const skills = groups.filter(isSkillGroup);
   // A locked inherited row opens the settings that decide it, in place of this dialog (#373).
-  const canOpen = (where: SettingDecidedIn) =>
+  const canOpen = (where: SettingLevel) =>
     where.scope === 'global' ? Boolean(openMachine) : Boolean(openScoped && where.target_id);
-  const openSettings = (where: SettingDecidedIn) => {
+  const openSettings = (where: SettingLevel) => {
     onClose();
     if (where.scope === 'global') openMachine?.(client.base);
     else openScoped?.(client, { scope: where.scope, target_id: where.target_id, label: where.label });
   };
-  const row = (toggle: Toggle, head?: SettingHead) => settingTree(toggle, (setting) => (
+  const row = (toggle: Setting, head?: SettingHead) => settingTree(toggle, (setting) => (
     <SettingRow key={setting.id} toggle={setting} head={setting === toggle ? head : undefined} busy={pending !== null}
       preview={pending?.id === setting.id ? pending.preview : undefined}
       onToggle={() => save(setting, 'toggle')} onPick={(value) => save(setting, 'value', value)} onInherit={() => save(setting, 'inherit')}
       onRemove={() => save(setting, 'inherit')}
       onOpenSettings={setting.decided_in && canOpen(setting.decided_in) ? openSettings : undefined} />
   ));
-  const rows = (group: ToggleGroup) => group.toggles.length > 0 && (
+  const rows = (group: SettingGroup) => group.toggles.length > 0 && (
     <div>{group.toggles.map((toggle) => row(toggle))}</div>
   );
   const clearSearch = () => {

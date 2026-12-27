@@ -14,11 +14,8 @@ import {
   pickVariant,
   sendIds,
   statusTally,
-  type PromptAuditDecision,
-  type PromptAuditPart,
-  type PromptAuditState,
-  type PromptAuditVariant,
 } from './prompt-audit';
+import type { PromptAudit, PromptAuditDecision, PromptAuditPart, PromptAuditVariant } from './wire.generated';
 
 const def = (name: string) => gatewaySchema.$defs[name as keyof typeof gatewaySchema.$defs] as {
   required?: string[];
@@ -181,7 +178,7 @@ describe('the gateway schema', () => {
   });
 
   it('sends the state, its variants, parts and decisions as this module types them', () => {
-    const state: PromptAuditState = {
+    const state: PromptAudit = {
       root: '/project',
       verdicts: [...PROMPT_AUDIT_VERDICTS],
       variants: [variant()],

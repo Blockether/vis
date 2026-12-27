@@ -33,17 +33,11 @@ import {
 } from '../lib/app-diff';
 import { useMediaMatch } from '../lib/fit-rows';
 import {
-  type LiveDiffNode,
   type LiveDiffPreview,
-  type LiveMessage,
-  type LiveMenuNode,
   type LiveInputNode,
   type LiveNode,
-  type LiveShortcut,
-  type LiveThread,
-  type LiveThreadNode,
+  type LiveNodeOf,
 } from '../lib/live-view';
-import type { ViewAnchor } from '../lib/view';
 import {
   ChevronIcon,
   DiffChangeIcon,
@@ -75,6 +69,7 @@ import { ActionStatus, DraftEditor } from './ReviewDraft';
 import { cn } from '@/lib/utils';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
+import type { ViewAnchor, ViewMessage, ViewShortcut, ViewThread } from '../lib/wire.generated';
 
 /** What an app gives its review nodes. Absent, the nodes are read only. */
 export interface AppNodeActions {
@@ -94,13 +89,13 @@ export interface AppNodeActions {
   isReadOnly: boolean;
 }
 
-function authorWord(message: LiveMessage): string {
+function authorWord(message: ViewMessage): string {
   if (message.author.name) return message.author.name;
   return { human: 'Human', agent: 'Agent', extension: 'Extension' }[message.author.kind];
 }
 
 interface MessagesProps {
-  messages: readonly LiveMessage[];
+  messages: readonly ViewMessage[];
 }
 
 function Messages({ messages }: MessagesProps) {
@@ -137,7 +132,7 @@ function ThreadDraft({ draft, isFinding }: { draft: string; isFinding: boolean }
 }
 
 interface ThreadBlockProps {
-  thread: LiveThread;
+  thread: ViewThread;
   nodeId: string;
   actions?: AppNodeActions;
   title?: string;
@@ -215,13 +210,13 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
 }
 
 interface ThreadNodeViewProps {
-  node: LiveThreadNode;
+  node: LiveNodeOf<'thread'>;
   actions?: AppNodeActions;
 }
 
 /** A thread node: one discussion. */
 export function ThreadNodeView({ node, actions }: ThreadNodeViewProps) {
-  const thread: LiveThread = {
+  const thread: ViewThread = {
     id: node.id,
     messages: node.messages,
     ...(node.draft === undefined ? {} : { draft: node.draft }),
@@ -457,7 +452,7 @@ interface HunkProps {
   words: ReadonlyMap<string, DiffSpan[]>;
   split: boolean;
   nodeId: string;
-  byAnchor: ReadonlyMap<string, LiveThread[]>;
+  byAnchor: ReadonlyMap<string, ViewThread[]>;
   opened: ViewAnchor | null;
   selected: ViewAnchor | null;
   searchAnchor: string | undefined;
@@ -801,7 +796,7 @@ const DIFF_THREAD_HEIGHT = 56;
 const DIFF_THREAD_COLUMNS = 80;
 
 /** The height that a thread stands in for: its frame and the lines of its messages and draft. */
-function threadHeight(thread: LiveThread, columns: number | null): number {
+function threadHeight(thread: ViewThread, columns: number | null): number {
   const texts = [...thread.messages.map((message) => message.body), thread.draft ?? ''];
   const lines = texts
     .filter((text) => text !== '')
@@ -1184,7 +1179,7 @@ function NearChunk({ store, chunk, isPinned, estimate, children }: NearChunkProp
 }
 
 interface DiffNodeViewProps {
-  node: LiveDiffNode;
+  node: LiveNodeOf<'diff'>;
   /** The name of the diff. It is the first word of the toolbar, so it stays in view with it. */
   heading?: ReactNode;
   actions?: AppNodeActions;
@@ -1299,7 +1294,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
   const { searchAnchor, currentResult } = search;
 
   const byAnchor = useMemo(() => {
-    const map = new Map<string, LiveThread[]>();
+    const map = new Map<string, ViewThread[]>();
     for (const thread of node.threads) {
       if (!thread.anchor) continue;
       const key = anchorKey(thread.anchor);
@@ -1556,12 +1551,12 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
 /** What the toolbar of a diff needs from its view: the click and the key of each button. */
 export interface DiffCommandActions {
   onActivate?: (id: string) => Promise<void> | void;
-  keys?: ReadonlyMap<string, LiveShortcut>;
+  keys?: ReadonlyMap<string, ViewShortcut>;
   isSettled: boolean;
   renderToggle?: (node: LiveInputNode) => ReactNode;
 }
 
-function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, LiveShortcut>): DropdownMenuEntry[] {
+function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, ViewShortcut>): DropdownMenuEntry[] {
   return nodes.flatMap<DropdownMenuEntry>((node) => {
     if (node.type === 'divider') return [{ id: node.id, label: '', hint: node.hint, isSeparator: true }];
     if (node.type !== 'menu' && node.type !== 'button') return [];
@@ -1573,7 +1568,7 @@ function menuItems(nodes: readonly LiveNode[], keys?: ReadonlyMap<string, LiveSh
   });
 }
 
-export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffCommandActions & { node: LiveMenuNode }) {
+export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffCommandActions & { node: LiveNodeOf<'menu'> }) {
   const [pending, setPending] = useState(false);
   const Icon = node.icon && COMMAND_ICONS[node.icon];
   return (
@@ -1597,7 +1592,7 @@ export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffComman
   );
 }
 
-function commandTooltip(node: Extract<LiveNode, { type: 'button' }>, shortcut?: LiveShortcut) {
+function commandTooltip(node: LiveNodeOf<'button'>, shortcut?: ViewShortcut) {
   return node.hint ?? (shortcut ? `${node.label} (${shortcut.key})` : node.label);
 }
 

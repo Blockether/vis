@@ -16,7 +16,8 @@ import {
   swipeRatio,
   type ImageCompareMode,
 } from '../lib/app-image';
-import type { LiveImageNode, LivePicture } from '../lib/live-view';
+import type { LiveNodeOf } from '../lib/live-view';
+import type { ViewPicture } from '../lib/wire.generated';
 import { ExpandableImage } from './ImageViewer';
 import { ImageIcon, SideBySideIcon, SwipeHandleIcon, SwipeIcon } from './icons';
 import { Toggle } from '@/components/ui/toggle';
@@ -25,7 +26,7 @@ import { Toggle } from '@/components/ui/toggle';
 const MAX_HEIGHT = '70vh';
 
 /** The box of a picture of known size: as wide as the space, the picture or the height allows. */
-function pictureBox(picture: LivePicture): CSSProperties | undefined {
+function pictureBox(picture: ViewPicture): CSSProperties | undefined {
   const ratio = pictureRatio(picture);
   if (!ratio || !picture.width || !picture.height) return undefined;
   return {
@@ -42,7 +43,7 @@ const CAPTION = 'face-app type-media-caption emphasis-strong casing-heading spac
  * One picture that opens full screen on press. Data that the browser cannot
  * decode shows the facts of the picture, not an empty plate.
  */
-function Picture({ picture, alt }: { picture: LivePicture; alt: string }) {
+function Picture({ picture, alt }: { picture: ViewPicture; alt: string }) {
   const src = useMemo(() => pictureSource(picture), [picture]);
   const [failed, setFailed] = useState<string | null>(null);
   const box = pictureBox(picture);
@@ -62,7 +63,7 @@ function Picture({ picture, alt }: { picture: LivePicture; alt: string }) {
 }
 
 /** A picture without a preview, left out by the host or broken: its facts in the box it would take. */
-function PictureFacts({ picture, alt, isBroken = false }: { picture: LivePicture; alt: string; isBroken?: boolean }) {
+function PictureFacts({ picture, alt, isBroken = false }: { picture: ViewPicture; alt: string; isBroken?: boolean }) {
   const box = pictureBox(picture);
   const state = isBroken ? 'the preview could not be decoded' : 'no preview';
   return (
@@ -83,7 +84,7 @@ function PictureFacts({ picture, alt, isBroken = false }: { picture: LivePicture
 }
 
 /** The old and the new picture next to each other, each under its label. */
-function SideBySide({ node, before }: { node: LiveImageNode; before: LivePicture }) {
+function SideBySide({ node, before }: { node: LiveNodeOf<'image'>; before: ViewPicture }) {
   return (
     <div className="grid grid-cols-2 items-start gap-(--layout-gap)">
       <figure className="flex min-w-0 flex-col gap-(--layout-xs)">
@@ -103,7 +104,7 @@ function SideBySide({ node, before }: { node: LiveImageNode; before: LivePicture
  * slider covers the whole box, so a drag anywhere moves the line, and the arrow
  * keys move it too.
  */
-function Swipe({ node, before }: { node: LiveImageNode; before: LivePicture }) {
+function Swipe({ node, before }: { node: LiveNodeOf<'image'>; before: ViewPicture }) {
   const [position, setPosition] = useState(50);
   const afterSrc = useMemo(() => pictureSource(node), [node]);
   const beforeSrc = useMemo(() => pictureSource(before), [before]);
@@ -184,7 +185,7 @@ function CompareModes({
 }
 
 /** The old picture against the new one. */
-function PictureCompare({ node, before }: { node: LiveImageNode; before: LivePicture }) {
+function PictureCompare({ node, before }: { node: LiveNodeOf<'image'>; before: ViewPicture }) {
   const [mode, setMode] = useState<ImageCompareMode>('side');
   // The cell prints the label above; the modes stand at the start of the line under it.
   return (
@@ -196,7 +197,7 @@ function PictureCompare({ node, before }: { node: LiveImageNode; before: LivePic
 }
 
 /** One picture, or the comparison of the old and the new picture. */
-export function ImageNodeView({ node }: { node: LiveImageNode }) {
+export function ImageNodeView({ node }: { node: LiveNodeOf<'image'> }) {
   if (node.before) return <PictureCompare node={node} before={node.before} />;
   return <Picture picture={node} alt={node.alt} />;
 }

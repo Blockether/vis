@@ -1,7 +1,8 @@
 import { useSaveStatus } from '@/components/ui/use-save-status';
 import { type ReactNode, type RefObject, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
+import type { GatewayConn, SpeechPrefs, ThemePref, SettingGroup } from '../lib/types';
+import type { Setting } from '../lib/wire.generated';
 import { GatewayClient } from '../lib/gateway';
 import { useBrand } from '../lib/brand';
 import { paintAppearance, paintThemePref } from '../lib/theme';
@@ -117,7 +118,7 @@ function useMachineCatalogs(
   needle: string,
 ) {
   // Each machine's catalog names its sections; a cached one draws the list at once.
-  const [machineGroups, setMachineGroups] = useState<Record<string, readonly ToggleGroup[]>>({});
+  const [machineGroups, setMachineGroups] = useState<Record<string, readonly SettingGroup[]>>({});
   const selectedClient = useMemo(() => selected && new GatewayClient(selected), [selected]);
   // No catalog yet, no machine sections: a list that may not exist would mislead.
   const knownGroups = (selected && machineGroups[selected.url]) ?? selectedClient?.cachedSettings()?.groups;
@@ -132,7 +133,7 @@ function useMachineCatalogs(
   // A search hides a machine whose catalog keeps nothing. The dialog reads each online
   // machine's catalog once when a search starts. A machine that has not answered,
   // refused or is offline stays, because nobody knows that it has no match.
-  const [catalogs, setCatalogs] = useState<Record<string, readonly ToggleGroup[]>>({});
+  const [catalogs, setCatalogs] = useState<Record<string, readonly SettingGroup[]>>({});
   const isSearching = needle !== '';
   const onlineConns = gateways.filter((conn) => health[conn.url]?.state === 'online');
   // The parent gives a fresh array on each refresh, so the effect keys on the addresses.
@@ -200,7 +201,7 @@ function useThinkingPreferences(
   const thinkingHealth = thinkingConn && health[thinkingConn.url]?.state;
   const thinkingClient = useMemo(() => thinkingConn && new GatewayClient(thinkingConn), [thinkingConn]);
   const cachedModes = useMemo(() => thinkingClient?.cachedSetting('simplified_thinking_modes'), [thinkingClient]);
-  const [confirmed, setConfirmed] = useState<{ client: GatewayClient; row: Toggle | null }>();
+  const [confirmed, setConfirmed] = useState<{ client: GatewayClient; row: Setting | null }>();
   const thinkingSave = useSaveStatus();
   const thinkingBusy = thinkingSave.status === 'saving';
   const current = confirmed?.client === thinkingClient ? confirmed : undefined;
@@ -209,7 +210,7 @@ function useThinkingPreferences(
     if (!thinkingClient || thinkingHealth !== 'online') return;
     const ctrl = new AbortController();
     thinkingRead.current = ctrl;
-    const finish = (row: Toggle | null) => {
+    const finish = (row: Setting | null) => {
       if (!ctrl.signal.aborted) setConfirmed({ client: thinkingClient, row });
     };
     thinkingClient.setting('simplified_thinking_modes', ctrl.signal)

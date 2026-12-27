@@ -12,13 +12,8 @@ import {
 } from './storage';
 import { isHeldBy, notifyVerdict, rememberNotifyVerdict } from './notify-verdict';
 import { isProbeDue, noteReachable, noteUnreachable } from './reachability';
-import type { GatewayConn, PushDevice, PushStatus } from './types';
-
-/** One machine's answer: who it will wake, and whether it can wake anyone. */
-export interface MachinePush {
-  devices: PushDevice[];
-  push?: PushStatus;
-}
+import type { GatewayConn } from './types';
+import type { CapabilityPush, Devices } from './wire.generated';
 
 /** How this device is handed to — or taken from — ONE gateway. */
 export interface FleetPush {
@@ -26,7 +21,7 @@ export interface FleetPush {
    * That machine's device list: the ONE request the sweep makes on it, shared
    * with every other reader of the same question (`gateway.ts`).
    */
-  read: (conn: GatewayConn) => Promise<MachinePush>;
+  read: (conn: GatewayConn) => Promise<Devices>;
   register: (conn: GatewayConn) => Promise<unknown>;
   unregister: (conn: GatewayConn) => Promise<unknown>;
   /**
@@ -35,7 +30,7 @@ export interface FleetPush {
    * quiet on a device that never changed its mind. Answered from this device's
    * own storage (`lib/relay.ts`), so it costs no request.
    */
-  isRenewalDue?: (conn: GatewayConn, push: PushStatus | undefined) => Promise<boolean>;
+  isRenewalDue?: (conn: GatewayConn, push: CapabilityPush) => Promise<boolean>;
 }
 
 /** What the sweep found, and the little it had to change, per gateway URL. */
@@ -105,7 +100,7 @@ export async function syncFleetPush(
       result.failed.push(conn.url);
       continue;
     }
-    let state: MachinePush;
+    let state: Devices;
     try {
       state = await fleet.read(conn);
       // A machine too old for the route, or one whose answer carries no list at

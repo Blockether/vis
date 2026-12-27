@@ -1,14 +1,15 @@
 // Settings rows nest at any depth: a row can hold its own rows in `children`.
 
-import type { SettingValue, Toggle, ToggleGroup } from './types';
+import type { SettingGroup } from './types';
+import type { Setting, SettingValue } from './wire.generated';
 
 /** Every row and the rows under it, in display order. */
-export function flattenSettings(rows: readonly Toggle[]): Toggle[] {
+export function flattenSettings(rows: readonly Setting[]): Setting[] {
   return rows.flatMap((row) => [row, ...flattenSettings(row.children ?? [])]);
 }
 
 /** Keep model selection independent of the switches in a machine or project catalog. */
-export function settingsSections(groups: readonly ToggleGroup[]): ToggleGroup[] {
+export function settingsSections(groups: readonly SettingGroup[]): SettingGroup[] {
   const general = groups.find((group) => group.id === 'general');
   if (!general) return [...groups];
   const rows = general.toggles.filter((row) =>
@@ -24,7 +25,7 @@ export function settingsSections(groups: readonly ToggleGroup[]): ToggleGroup[] 
 }
 
 /** Put `updated` in place of the row with its id, at any depth. The rows under it stay. */
-export function replaceSetting(rows: readonly Toggle[], updated: Toggle): Toggle[] {
+export function replaceSetting(rows: readonly Setting[], updated: Setting): Setting[] {
   return rows.map((row) => {
     const children = row.children && replaceSetting(row.children, updated);
     if (row.id === updated.id) return { ...updated, ...(children ? { children } : {}) };
@@ -33,7 +34,7 @@ export function replaceSetting(rows: readonly Toggle[], updated: Toggle): Toggle
 }
 
 /** Keep the rows that match and the rows above a match. A matching row keeps all its rows. */
-export function filterSettings(rows: readonly Toggle[], matches: (row: Toggle) => boolean): Toggle[] {
+export function filterSettings(rows: readonly Setting[], matches: (row: Setting) => boolean): Setting[] {
   return rows.flatMap((row) => {
     if (matches(row)) return [row];
     const children = filterSettings(row.children ?? [], matches);
@@ -42,7 +43,7 @@ export function filterSettings(rows: readonly Toggle[], matches: (row: Toggle) =
 }
 
 /** Send a rejected number back to its form. Remove secret values from other errors. */
-export function settingWriteMessage(message: string, toggle: Toggle, value?: SettingValue): string {
+export function settingWriteMessage(message: string, toggle: Setting, value?: SettingValue): string {
   if (toggle.type === 'number' && typeof value === 'number') throw new Error(message);
   return toggle.editor === 'secret' && typeof value === 'string' && value.trim()
     ? message.split(value).join('•••').split(value.trim()).join('•••')

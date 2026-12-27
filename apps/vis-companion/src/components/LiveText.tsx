@@ -1,7 +1,8 @@
 import { useRef, type HTMLAttributes, type Ref } from 'react';
-import { useLiveText, type LiveTextOptions } from '../lib/use-live-text';
+import type { RevealOptions } from '../lib/text-reveal';
+import { useLiveText } from '../lib/use-live-text';
 
-type LiveTextProps = HTMLAttributes<HTMLElement> & LiveTextOptions & {
+type LiveTextProps = HTMLAttributes<HTMLElement> & RevealOptions & {
   as?: 'div' | 'section' | 'span';
 };
 

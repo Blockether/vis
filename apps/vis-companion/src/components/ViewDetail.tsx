@@ -1,11 +1,16 @@
 import { keyed } from '../lib/keyed';
 import { Fragment } from 'react';
-import type { LiveBadge, LiveStep, LiveTone } from '../lib/live-view';
 import { CODE_DEFAULT_CLASS, highlightSegments } from '../lib/syntax';
-import { tallySum, visibleTallySegments, type CodeLines, type CompareRow, type TallyDetail } from '../lib/view-detail';
+import {
+  tallySum,
+  visibleTallySegments,
+  type CodeLines,
+  type TallyDetail,
+} from '../lib/view-detail';
 import { SyntaxCodeBlock } from './CodeBlock';
 import { InlineMarkdown } from './Markdown';
 import { BAR_INK, MARK_INK, TONE_WORD } from '../lib/view-ink';
+import type { ViewBadgeItem, ViewCompareRow, ViewStep, ViewTone } from '../lib/wire.generated';
 import { LineMark } from './ViewTone';
 
 function EmptyDetail({ children }: { children: string }) {
@@ -19,7 +24,7 @@ function EmptyDetail({ children }: { children: string }) {
  * not. The step in flight, or the one that failed, is the loud one; a step not
  * reached yet steps back.
  */
-export function StepsRows({ steps }: { steps: LiveStep[] }) {
+export function StepsRows({ steps }: { steps: ViewStep[] }) {
   if (steps.length === 0) return <EmptyDetail>no steps yet</EmptyDetail>;
   return (
     <ol data-view-steps className="min-w-0 face-app type-copy">
@@ -62,7 +67,7 @@ export function StepsRows({ steps }: { steps: LiveStep[] }) {
 }
 
 /** Short labels side by side (`badge`). The mark says the tone; only a failure colours its word. */
-export function BadgeRow({ badges }: { badges: Array<Omit<LiveBadge, 'tone'> & { tone?: LiveTone }> }) {
+export function BadgeRow({ badges }: { badges: ViewBadgeItem[] }) {
   if (badges.length === 0) return <EmptyDetail>no badges yet</EmptyDetail>;
   return (
     <ul data-view-badges className="flex min-w-0 flex-wrap gap-(--layout-compact) face-app type-caption">
@@ -120,13 +125,13 @@ export function TallyBar({ segments, total }: TallyDetail) {
   );
 }
 
-const COMPARE_TINT: Partial<Record<LiveTone, string>> = {
+const COMPARE_TINT: Partial<Record<ViewTone, string>> = {
   ok: 'bg-ok/10',
   warn: 'bg-warn-surface',
   error: 'bg-err-surface',
 };
 
-export function CompareGrid({ rows }: { rows: CompareRow[] }) {
+export function CompareGrid({ rows }: { rows: ViewCompareRow[] }) {
   return (
     <dl data-view-compare className="grid min-w-0 grid-cols-[fit-content(min(30%,6rem))_minmax(0,1fr)] overflow-hidden border border-edge bg-code face-app sm:grid-cols-[fit-content(30%)_minmax(0,1fr)]">
       {keyed(rows, (row) => row.label).map(({ item: { label, text, tone = 'idle', language }, key }) => (

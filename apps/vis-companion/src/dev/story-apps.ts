@@ -7,10 +7,12 @@
  */
 
 import type { GatewayClient } from '../lib/gateway';
-import { liveViewFromWire, type LiveLogPage } from '../lib/live-view';
+import { liveViewFromWire } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
-import { VIEW_OPEN_EVENT, VIEW_PATCH_EVENT, type ViewAction, type ViewActionOutcome } from '../lib/view';
+import { VIEW_OPEN_EVENT, VIEW_PATCH_EVENT } from '../lib/view';
+import type { AppSurfaces } from '../lib/app-surfaces';
+import type { ViewAppIcon, ViewLog, ViewOperatorAction, ViewOutcome } from '../lib/wire.generated';
 
 /** One app picture on the wire. */
 export type WireApp = {
@@ -23,9 +25,9 @@ export type WireApp = {
   is_closed?: boolean;
   description?: string;
   /** Where the app shows, as the engine sends it after the settings. */
-  surfaces?: { inline: boolean; session: 'sidebar' | 'chat' | 'off' };
+  surfaces?: AppSurfaces;
   key?: string;
-  icon?: import('../lib/view').AppIconName;
+  icon?: ViewAppIcon;
   scope?: 'global';
   /** The saved picture of an app whose owner is not connected. */
   is_stale?: boolean;
@@ -33,11 +35,13 @@ export type WireApp = {
   log?: Record<string, unknown>[];
 };
 
+type Refusal = NonNullable<ViewOutcome['reason']>;
+
 /** What an app does with one action. */
 type AppAnswer =
   | { nodes: Record<string, unknown>[]; shortcuts?: Record<string, unknown>[] }
   | { ops: Record<string, unknown>[] }
-  | { refuse: string; errors?: Record<string, string> };
+  | { refuse: Refusal; errors?: ViewOutcome['errors'] };
 
 /** The logic of one app. `state` is the app's own memory. */
 export interface StoryApp<S> {
@@ -45,7 +49,7 @@ export interface StoryApp<S> {
   title: string;
   initial: () => S;
   render: (state: S) => { nodes: Record<string, unknown>[]; shortcuts?: Record<string, unknown>[] };
-  act: (state: S, action: ViewAction, values: Record<string, unknown>) => { state: S; answer?: AppAnswer };
+  act: (state: S, action: ViewOperatorAction, values: Record<string, unknown>) => { state: S; answer?: AppAnswer };
 }
 
 const STORY_INPUT_TYPES = ['plaintext', 'multiline', 'select', 'toggle', 'checkbox', 'range', 'datetime'];
@@ -76,7 +80,7 @@ function withValue(nodes: Record<string, unknown>[], id: string, value: unknown)
 /** A gateway, a session hub and a host for one app, all in memory. */
 export class StoryAppHost<S> {
   readonly sid = 'story-session';
-  readonly actions: ViewAction[] = [];
+  readonly actions: ViewOperatorAction[] = [];
   private state: S;
   private picture: WireApp;
   private readonly values: Record<string, unknown> = {};
@@ -84,11 +88,11 @@ export class StoryAppHost<S> {
   private readonly logs = new Map<string, string[]>();
   private readonly app: StoryApp<S>;
 
-  private readonly refuse?: (action: ViewAction) => string | undefined;
+  private readonly refuse?: (action: ViewOperatorAction) => Refusal | undefined;
   private isOwnerGone = false;
 
   /** `refuse` answers a refusal reason for an action that the host turns down. */
-  constructor(app: StoryApp<S>, over: Partial<WireApp> = {}, refuse?: (action: ViewAction) => string | undefined) {
+  constructor(app: StoryApp<S>, over: Partial<WireApp> = {}, refuse?: (action: ViewOperatorAction) => Refusal | undefined) {
     this.app = app;
     this.refuse = refuse;
     this.state = app.initial();
@@ -126,10 +130,10 @@ export class StoryAppHost<S> {
   readonly client = {
     liveView: async (_sid: string, viewId: string) =>
       viewId === this.picture.id ? liveViewFromWire({ ...this.wire(), ...(this.isOwnerGone ? { is_stale: true } : {}) }) : null,
-    viewAction: async (_sid: string, _viewId: string, action: ViewAction) => this.handle(action),
+    viewAction: async (_sid: string, _viewId: string, action: ViewOperatorAction) => this.handle(action),
     globalApp: async (viewId: string) =>
       viewId === this.picture.id ? liveViewFromWire({ ...this.wire(), ...(this.isOwnerGone ? { is_stale: true } : {}) }) : null,
-    globalAppAction: async (_viewId: string, action: ViewAction) => this.handle(action),
+    globalAppAction: async (_viewId: string, action: ViewOperatorAction) => this.handle(action),
     liveViewLog: async (_sid: string, _viewId: string, nodeId: string, from: number, limit: number) =>
       this.page(nodeId, from, limit),
   } as unknown as GatewayClient;
@@ -180,7 +184,7 @@ export class StoryAppHost<S> {
     }
   }
 
-  private page(nodeId: string, from: number, limit: number): LiveLogPage {
+  private page(nodeId: string, from: number, limit: number): ViewLog {
     const lines = this.logs.get(nodeId) ?? [];
     const slice = lines.slice(from, from + limit);
     return {
@@ -221,7 +225,7 @@ export class StoryAppHost<S> {
     } as SseEvent);
   }
 
-  private handle(action: ViewAction): ViewActionOutcome {
+  private handle(action: ViewOperatorAction): ViewOutcome {
     this.actions.push(action);
     const base = { action: action.action, view_id: this.picture.id };
     if (this.picture.is_closed) return { ...base, is_accepted: false, reason: 'closed' };

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderOpenBands } from '../../test-settings';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GatewayClient } from '../../lib/gateway';
-import type { McpServer, McpServerInput, SettingsTarget } from '../../lib/types';
+import type { ConfigMcpServer, McpServer, SettingsTarget } from '../../lib/wire.generated';
 import { McpServersPanel } from './MachineSettings';
 
 const PROJECT: SettingsTarget = { scope: 'project', target_id: 'p1' };
@@ -30,7 +30,7 @@ function gateway(server: McpServer) {
     mcpServers: vi.fn(async () => [server]),
     mcpAuthStart: vi.fn(() => new Promise(() => {})),
     testMcpServer: vi.fn(async (name: string) => ({ name, is_connected: true, needs_auth: false, tools: [] })),
-    saveMcpServer: vi.fn(async (_name: string, _server: McpServerInput) => server),
+    saveMcpServer: vi.fn(async (_name: string, _server: ConfigMcpServer) => server),
   };
 }
 

@@ -64,8 +64,6 @@ import { BAR_INK, MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { LineMark, ToneMark } from './ViewTone';
 import type { GatewayClient } from '../lib/gateway';
 import {
-  type ViewAction,
-  type ViewCopy,
   type ViewReorderAction,
   type ViewButtonVariant,
 } from '../lib/view';
@@ -84,28 +82,24 @@ import {
   orderedRows,
   timelineGeometry,
   timelineStill,
-  type LiveCardNode,
-  type LiveChartNode,
   type LiveChartScale,
-  type LiveChartSeries,
   isLiveContainer,
   type LiveContainerNode,
   type LiveInputNode,
-  type LiveLinkNode,
-  type LiveListNode,
-  type LiveLogNode,
-  type LiveLogPage,
   type LiveNode,
-  type LiveProgressNode,
-  type LiveStatusNode,
-  type LiveGroup,
   type LiveRow,
-  type LiveShortcut,
-  type LiveTableNode,
-  type LiveTimelineNode,
-  type LiveTone,
   type LiveView as LiveViewModel,
+  type LiveNodeOf,
 } from '../lib/live-view';
+import type {
+  ViewEachCopy,
+  ViewLog,
+  ViewOperatorAction,
+  ViewOutcome,
+  ViewShortcut,
+  ViewTableGroup,
+  ViewTone,
+} from '../lib/wire.generated';
 import { runSummary } from './run-summary';
 
 
@@ -132,7 +126,7 @@ import { runSummary } from './run-summary';
  */
 
 /** One ink per tone. `idle` is the screen's ordinary ink: nothing is wrong with it. */
-const TONE_INK: Record<LiveTone, string> = {
+const TONE_INK: Record<ViewTone, string> = {
   idle: 'text-white',
   running: 'text-accent-ink',
   ok: 'text-ok',
@@ -200,7 +194,7 @@ function Empty({ children }: { children: string }) {
 }
 
 /** The mark of a canvas card or arrow, with the word of its state for a screen reader. */
-function canvasMark(tone: LiveTone, className?: string) {
+function canvasMark(tone: ViewTone, className?: string) {
   return (
     <>
       <ToneMark tone={tone} className={className} />
@@ -214,7 +208,7 @@ function canvasMark(tone: LiveTone, className?: string) {
  * The WORD gives the baseline: an inline-flex takes its first item's, and the mark's
  * is the bottom of its icon, which lifted the word 3px above a table row's text.
  */
-function ToneWord({ tone, word = TONE_WORD[tone] }: { tone: LiveTone; word?: string }) {
+function ToneWord({ tone, word = TONE_WORD[tone] }: { tone: ViewTone; word?: string }) {
   return (
     <span className="inline-flex items-start gap-(--layout-compact) face-app type-media-caption text-dialog-hint">
       <LineMark tone={tone} />
@@ -227,7 +221,7 @@ function ToneWord({ tone, word = TONE_WORD[tone] }: { tone: LiveTone; word?: str
  * The MARK says the state; the sentence beside it keeps the panel's ordinary ink.
  * Only a FAILURE speaks in colour, because it is why the reader opened the view.
  */
-function rowInk(tone: LiveTone): string {
+function rowInk(tone: ViewTone): string {
   return tone === 'error' ? TONE_INK.error : '';
 }
 
@@ -237,7 +231,7 @@ function rowInk(tone: LiveTone): string {
  * whole column on a phone. An `action` stands under the sentence and its detail, so it
  * never takes width from the sentence (user report: Interrupt beside a wrapped headline).
  */
-function StatusRow({ node, action }: { node: LiveStatusNode; action?: ReactNode }) {
+function StatusRow({ node, action }: { node: LiveNodeOf<'status'>; action?: ReactNode }) {
   return (
     <div className="min-w-0 space-y-(--layout-xs) face-app">
       <p
@@ -312,7 +306,7 @@ function SelectableTableRow({
  * total` is in words because a scan of 3 hosts and a scan of 3000 draw the same
  * third of a bar.
  */
-function ProgressRow({ node }: { node: LiveProgressNode }) {
+function ProgressRow({ node }: { node: LiveNodeOf<'progress'> }) {
   const fraction = liveFraction(node);
   const counted =
     node.done !== undefined && node.total !== undefined ? `${node.done} of ${node.total}` : null;
@@ -353,7 +347,7 @@ const LANE_TIME = 7;
  * gives round marks from the earliest start. A running lane reaches to now, and the
  * clock ticks only while a lane runs; a receipt draws to its last end and stays still.
  */
-function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: boolean }) {
+function TimelineRows({ node, isSettled }: { node: LiveNodeOf<'timeline'>; isSettled: boolean }) {
   const isRunning = node.lanes.some((lane) => lane.end === undefined);
   const clock = useClock(isRunning && !isSettled);
   if (node.lanes.length === 0) return <Empty>{EMPTY_LINE.timeline}</Empty>;
@@ -426,7 +420,7 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
  * Items one below the other (`list`): bullets, or numbers when the list is ordered.
  * The tone mark stands at the end of the row, so every text starts in one column.
  */
-function ListRows({ node }: { node: LiveListNode }) {
+function ListRows({ node }: { node: LiveNodeOf<'list'> }) {
   if (node.items.length === 0) return <Empty>{EMPTY_LINE.list}</Empty>;
   const Tag = node.is_ordered ? 'ol' : 'ul';
   return (
@@ -477,7 +471,7 @@ const SERIES_STROKE = ['text-white', 'text-accent-ink', 'text-dialog-hint'] as c
 /** The dash of each line, so a reader tells the lines apart without colour. */
 const SERIES_DASH = [undefined, '6 3', '2 3', '8 3 2 3'] as const;
 
-function seriesFill(series: LiveChartSeries, index: number): string {
+function seriesFill(series: LiveNodeOf<'chart'>['series'][number], index: number): string {
   return series.tone === 'idle' ? SERIES_FILL[index % SERIES_FILL.length] : BAR_INK[series.tone];
 }
 
@@ -489,7 +483,7 @@ function seriesPattern(index: number): string {
   return `chart-series-${index % SERIES_FILL.length}`;
 }
 
-function seriesStroke(series: LiveChartSeries, index: number): string {
+function seriesStroke(series: LiveNodeOf<'chart'>['series'][number], index: number): string {
   return series.tone === 'idle' ? SERIES_STROKE[index % SERIES_STROKE.length] : MARK_INK[series.tone];
 }
 
@@ -506,7 +500,7 @@ function BarChart({
   scale,
   names,
 }: {
-  node: LiveChartNode;
+  node: LiveNodeOf<'chart'>;
   scale: LiveChartScale;
   names: string[];
 }) {
@@ -572,7 +566,7 @@ function LineChart({
   scale,
   names,
 }: {
-  node: LiveChartNode;
+  node: LiveNodeOf<'chart'>;
   scale: LiveChartScale;
   names: string[];
 }) {
@@ -634,7 +628,7 @@ function LineChart({
  * Numbers as bars or lines (`chart`). A chart of more than one series names each
  * series beside its ink, and a line also beside its dash.
  */
-function ChartView({ node }: { node: LiveChartNode }) {
+function ChartView({ node }: { node: LiveNodeOf<'chart'> }) {
   const scale = chartScale(node.kind, node.series);
   if (scale.slots === 0) return <Empty>{EMPTY_LINE.chart}</Empty>;
   const names = Array.from({ length: scale.slots }, (_, at) => node.categories?.[at] || String(at + 1));
@@ -685,7 +679,7 @@ function LogLines({
 }: {
   firstLine?: number;
   lines: string[];
-  tones?: (LiveTone | null)[];
+  tones?: (ViewTone | null)[];
   numbers?: number[];
 }) {
   return lines.map((line, index) => {
@@ -704,7 +698,7 @@ function LogLines({
   });
 }
 
-function searchLogWindow(node: LiveLogNode, windowStart: number, from: number, query: string): LiveLogPage {
+function searchLogWindow(node: LiveNodeOf<'log'>, windowStart: number, from: number, query: string): ViewLog {
   const needle = query.toLowerCase();
   const matches = node.lines.flatMap((line, index) =>
     line.toLowerCase().includes(needle)
@@ -723,7 +717,7 @@ function searchLogWindow(node: LiveLogNode, windowStart: number, from: number, q
   };
 }
 
-function logPageOffsets(page?: LiveLogPage): [number | null, number | null] {
+function logPageOffsets(page?: ViewLog): NonNullable<ViewLog['page_offsets']> {
   // Earlier gateways and local search do not supply continuations.
   return page?.page_offsets ?? (page ? [
     page.from > 0 ? Math.max(0, page.from - LOG_PAGE) : null,
@@ -740,8 +734,8 @@ function logPageOffsets(page?: LiveLogPage): [number | null, number | null] {
  * afterwards. Nothing here asks the operator to press for output the view already
  * holds — search is for jumping straight to a match in a long run.
  */
-type LogReader = (from: number, limit: number, query?: string) => Promise<LiveLogPage>;
-type LogHistory = { lines: string[]; tones: (LiveTone | null)[] };
+type LogReader = (from: number, limit: number, query?: string) => Promise<ViewLog>;
+type LogHistory = { lines: string[]; tones: (ViewTone | null)[] };
 
 async function* earlierPages(reader: LogReader, end: number) {
   let head: LogHistory = { lines: [], tones: [] };
@@ -798,8 +792,8 @@ function LogRows({
   node,
   load,
 }: {
-  node: LiveLogNode;
-  load?: (from: number, limit: number, query?: string) => Promise<LiveLogPage>;
+  node: LiveNodeOf<'log'>;
+  load?: (from: number, limit: number, query?: string) => Promise<ViewLog>;
 }) {
   const windowStart = Math.max(0, node.total_lines - node.lines.length);
   const [readAttempt, setReadAttempt] = useState(0);
@@ -807,7 +801,7 @@ function LogRows({
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState<string | null>(null);
   const [result, setResult] = useState<{
-    page: LiveLogPage;
+    page: ViewLog;
     window: string[];
   } | null>(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -846,7 +840,7 @@ function LogRows({
     setSearchError(false);
     setIsSearching(true);
     try {
-      let page: LiveLogPage;
+      let page: ViewLog;
       if (load) page = await load(from, LOG_PAGE, query);
       else page = searchLogWindow(node, windowStart, from, query);
       if (request === searchRequest.current) setResult({ page, window: node.lines });
@@ -961,7 +955,7 @@ function LogRows({
  * A folded log still SAYS its failures: its last error lines stand under its name,
  * so folding the output never hides why a run failed (#417).
  */
-function LogErrors({ node, label }: { node: LiveLogNode; label: string }) {
+function LogErrors({ node, label }: { node: LiveNodeOf<'log'>; label: string }) {
   const first = Math.max(0, node.total_lines - node.lines.length) + 1;
   const errors = node.lines
     .flatMap((line, index) =>
@@ -1000,7 +994,7 @@ function LogErrors({ node, label }: { node: LiveLogNode; label: string }) {
  * phone scrolls the table sideways inside its frame (user report: the stacked
  * phone rows did not read as a table).
  */
-function tableShape(columns: LiveTableNode['columns']) {
+function tableShape(columns: LiveNodeOf<'table'>['columns']) {
   const last = columns.length - 1;
   const valueAt = last > 0 && columns[last]?.align === 'right' ? last : -1;
   const detailAt = columns
@@ -1045,7 +1039,7 @@ function widthStep(chars: number): number {
  * legs too. The browser sized the columns from the rows on screen, so folding a group
  * moved every column.
  */
-function columnSteps(columns: LiveTableNode['columns'], rows: LiveRow[], hasState: boolean) {
+function columnSteps(columns: LiveNodeOf<'table'>['columns'], rows: LiveRow[], hasState: boolean) {
   const chars = columns
     .slice(1)
     .map((column, at) =>
@@ -1060,7 +1054,7 @@ function columnSteps(columns: LiveTableNode['columns'], rows: LiveRow[], hasStat
  * column the width of its header and broke `qualification` in three (user report).
  * The header holds this width, and the table scrolls sideways instead.
  */
-function columnWords(columns: LiveTableNode['columns'], rows: LiveRow[], steps: number[]): number[] {
+function columnWords(columns: LiveNodeOf<'table'>['columns'], rows: LiveRow[], steps: number[]): number[] {
   const longest = (text: string) =>
     text.split(/\s+/).reduce((most, word) => Math.max(most, word.length), 0);
   return columns
@@ -1158,7 +1152,7 @@ const LiveTableRow = memo(function LiveTableRow({
   reorder,
 }: {
   nodeId: string;
-  columns: LiveTableNode['columns'];
+  columns: LiveNodeOf<'table'>['columns'];
   row: LiveRow;
   isSelected: boolean;
   isSelectable: boolean;
@@ -1242,7 +1236,7 @@ const LiveTableRow = memo(function LiveTableRow({
 });
 
 type LiveTableItem =
-  | { kind: 'group'; id: string; label: string; tone?: LiveTone; count: number; isOpen: boolean }
+  | { kind: 'group'; id: string; label: string; tone?: ViewTone; count: number; isOpen: boolean }
   | { kind: 'row'; row: LiveRow };
 
 /**
@@ -1276,7 +1270,7 @@ function sameItem(a: LiveTableItem, b: LiveTableItem): boolean {
 type LiveTableChunkProps = {
   items: LiveTableItem[];
   nodeId: string;
-  columns: LiveTableNode['columns'];
+  columns: LiveNodeOf<'table'>['columns'];
   selected: Set<string>;
   isSelectable: boolean;
   hasState: boolean;
@@ -1370,7 +1364,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
   );
 }, sameChunk);
 
-function tableItems(rows: LiveRow[], groups: LiveGroup[], toggledGroups: ReadonlySet<string>): LiveTableItem[] {
+function tableItems(rows: LiveRow[], groups: ViewTableGroup[], toggledGroups: ReadonlySet<string>): LiveTableItem[] {
   // A parent OWNS its legs wherever the producer listed them. GitHub returns a matrix
   // interleaved with the rest of the run, so walking the rows in order put the head
   // above the first leg it met and left the other four stranded as parentless rows
@@ -1387,7 +1381,7 @@ function tableItems(rows: LiveRow[], groups: LiveGroup[], toggledGroups: Readonl
   // order they were declared — and a group nobody declared comes after them, keeping
   // the place its first row gave it. Order is declared rather than discovered.
   const declared = new Map(groups.map((group) => [group.id, group]));
-  const ordered: LiveGroup[] = [
+  const ordered: ViewTableGroup[] = [
     ...groups
       .map((group, index) => ({ group, index }))
       .sort((a, b) => {
@@ -1431,8 +1425,8 @@ function tableItems(rows: LiveRow[], groups: LiveGroup[], toggledGroups: Readonl
 }
 
 function TableHeading({ column, index, minWidth, order, sort }: {
-  column: LiveTableNode['columns'][number]; index: number; minWidth: number;
-  order: LiveTableNode['order']; sort?: (slot: SortSlot) => void;
+  column: LiveNodeOf<'table'>['columns'][number]; index: number; minWidth: number;
+  order: LiveNodeOf<'table'>['order']; sort?: (slot: SortSlot) => void;
 }) {
   const direction = typeof order !== 'string' && order.by === column.id ? order.dir ?? 'asc' : undefined;
   const label = <InlineMarkdown>{column.label}</InlineMarkdown>;
@@ -1459,7 +1453,7 @@ function TableRows({
   onReorder,
   seq,
 }: {
-  node: LiveTableNode;
+  node: LiveNodeOf<'table'>;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
   onReorder?: Reorder;
   seq: number;
@@ -1588,7 +1582,7 @@ function TableRows({
  * place under its name, rather than dressed as a link that does nothing. A web link
  * ends with an arrow and no word.
  */
-function LinkRows({ node }: { node: LiveLinkNode }) {
+function LinkRows({ node }: { node: LiveNodeOf<'link'> }) {
   if (node.links.length === 0) return <Empty>{EMPTY_LINE.link}</Empty>;
   return (
     <ul className="min-w-0 divide-y divide-edge face-app type-media-detail">
@@ -1652,11 +1646,11 @@ type NodePresentation = {
   /** The Save and Send actions of an app. Absent, review nodes are read only. */
   app?: AppNodeActions;
   /** The app key that presses each node, by node id. */
-  keys?: ReadonlyMap<string, LiveShortcut>;
+  keys?: ReadonlyMap<string, ViewShortcut>;
 };
 
 /** The key cap of a bound node. A touch screen has no keys, so it shows only with a mouse. */
-function NodeKey({ shortcut }: { shortcut?: LiveShortcut }) {
+function NodeKey({ shortcut }: { shortcut?: ViewShortcut }) {
   if (!shortcut) return null;
   return <Kbd keyName={shortcut.key} pointerOnly className="ml-(--layout-sm) align-middle" />;
 }
@@ -1735,10 +1729,10 @@ function CardTile({
   isSettled,
   shortcut,
 }: {
-  node: LiveCardNode;
+  node: LiveNodeOf<'card'>;
   onActivate?: NodePresentation['onActivate'];
   isSettled: boolean;
-  shortcut?: LiveShortcut;
+  shortcut?: ViewShortcut;
 }) {
   const [pending, setPending] = useState(false);
   const tone = node.tone ?? 'idle';
@@ -1798,7 +1792,7 @@ const BUTTON_RANK = {
   destructive: 'destructive',
 } as const satisfies Record<ViewButtonVariant, ComponentProps<typeof Button>['variant']>;
 
-function buttonLabel(node: Extract<LiveNode, { type: 'button' }>, shortcut: LiveShortcut | undefined, isBare: boolean) {
+function buttonLabel(node: LiveNodeOf<'button'>, shortcut: ViewShortcut | undefined, isBare: boolean) {
   return {
     // The key cap is decorative: the name stays the label, never `Nextn`.
     'aria-label': shortcut || isBare ? node.label : undefined,
@@ -1814,10 +1808,10 @@ function ActionButton({
   shortcut,
   isIconOnly = false,
 }: {
-  node: Extract<LiveNode, { type: 'button' }>;
+  node: LiveNodeOf<'button'>;
   onActivate?: NodePresentation['onActivate'];
   isSettled: boolean;
-  shortcut?: LiveShortcut;
+  shortcut?: ViewShortcut;
   /** In a compact slot the icon replaces the words. */
   isIconOnly?: boolean;
 }) {
@@ -1866,7 +1860,7 @@ function ViewDialog({
   presentation,
 }: {
   node: Extract<LiveContainerNode, { type: 'dialog' }>;
-  load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>;
+  load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<ViewLog>;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
   presentation: NodePresentation;
 }) {
@@ -1890,7 +1884,7 @@ function ViewDialog({
 
 type NodeCellProps = {
   node: LiveNode;
-  load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>;
+  load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<ViewLog>;
   onSelect?: (nodeId: string, itemIds: string[]) => void;
   presentation: NodePresentation;
   /** A control that stands under the headline and its detail, or under a leading bar. */
@@ -1944,7 +1938,7 @@ const NodeCell = memo(function NodeCell(props: NodeCellProps) {
   return <div title={node.hint} className="min-w-0">{body}</div>;
 });
 
-function buttonPress(node: Extract<LiveNode, { type: 'button' }>, presentation: NodePresentation) {
+function buttonPress(node: LiveNodeOf<'button'>, presentation: NodePresentation) {
   if (node.is_local) return presentation.onLocalPress;
   const entry = presentation.entryFor(node);
   return (node.action === 'submit' && !entry?.item ? presentation.onSubmit : presentation.onActivate)
@@ -2080,7 +2074,7 @@ function MediaNodes({ node, onSelect, presentation }: Pick<NodeCellProps, 'node'
   );
 }
 
-function LogDisclosure({ node, load, presentation }: Pick<NodeCellProps, 'load' | 'presentation'> & { node: LiveLogNode }) {
+function LogDisclosure({ node, load, presentation }: Pick<NodeCellProps, 'load' | 'presentation'> & { node: LiveNodeOf<'log'> }) {
   const contentId = useId();
   const isOpen = Object.hasOwn(presentation.expanded, node.id)
     ? presentation.expanded[node.id]
@@ -2196,7 +2190,7 @@ export function LiveViewPanel({
   onInterrupt?: (note: string | null) => void;
   /** Live selection, or local snapshot browsing in a receipt; omit when unavailable. */
   onSelect?: (nodeId: string, itemIds: string[]) => void;
-  onActivate?: (nodeId: string, copy?: ViewCopy) => Promise<void> | void;
+  onActivate?: (nodeId: string, copy?: ViewEachCopy) => Promise<void> | void;
   onReorder?: Reorder;
   /**
    * Send one input's new value. The panel waits for a pause in the typing. An app
@@ -2207,7 +2201,7 @@ export function LiveViewPanel({
   onSubmit?: (nodeId: string, values: Record<string, HumanInputValue>) => Promise<void> | void;
   isInterrupting?: boolean;
   error?: string | null;
-  load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>;
+  load?: (nodeId: string, from: number, limit: number, query?: string) => Promise<ViewLog>;
   /**
    * The run is OVER and this is its record. Nothing spins, and the section stops
    * being a live region: a picture that cannot change again must not announce
@@ -2400,7 +2394,7 @@ export function RunDialog({
 }
 
 /** Open views as one-line runs, or in the session's dialog when `onClose` is given. */
-function submitFailure(outcome: { errors?: Record<string, string>; reason?: string }) {
+function submitFailure(outcome: Pick<ViewOutcome, 'errors' | 'reason'>) {
   return Object.values(outcome.errors ?? {})[0] ?? outcome.reason ?? 'The view did not accept these values.';
 }
 
@@ -2425,7 +2419,7 @@ export function LiveView({
 
   if (views.length === 0) return null;
 
-  const send = (viewId: string, action: ViewAction) => client.viewAction(sid, viewId, action);
+  const send = (viewId: string, action: ViewOperatorAction) => client.viewAction(sid, viewId, action);
 
   // The note the human typed rides WITH the stop: one call, so the run never
   // resumes on an interrupt whose reason is still in flight behind it.
@@ -2450,9 +2444,9 @@ export function LiveView({
       .catch(() => setError('That job could not be selected. It may have just finished.'));
   };
 
-  const activate = async (viewId: string, nodeId: string, copy?: ViewCopy) => {
+  const activate = async (viewId: string, nodeId: string, copy?: ViewEachCopy) => {
     setError(null);
-    const action: ViewAction = { action: 'activate', node_id: nodeId, ...(copy ? { copy } : {}) };
+    const action: ViewOperatorAction = { action: 'activate', node_id: nodeId, ...(copy ? { copy } : {}) };
     try {
       const outcome = await send(viewId, action);
       if (!outcome.is_accepted)
@@ -2507,7 +2501,7 @@ export function LiveView({
           ? undefined
           : (note: string | null) => interrupt(view.id, note),
       onSelect: (nodeId: string, itemIds: string[]) => select(view.id, nodeId, itemIds),
-      onActivate: (nodeId: string, copy?: ViewCopy) => activate(view.id, nodeId, copy),
+      onActivate: (nodeId: string, copy?: ViewEachCopy) => activate(view.id, nodeId, copy),
       onReorder: (action: ViewReorderAction) => { void reorder(view.id, action); },
       onChange: (nodeId: string, value: HumanInputValue) => change(view.id, nodeId, value),
       onSubmit: (nodeId: string, values: Record<string, HumanInputValue>) =>
@@ -2527,9 +2521,9 @@ export function LiveView({
 function LogSearchResults({ search, isSearching, result, load, node, searchError, find, clearSearch, previous, next }: {
   search: string | null;
   isSearching: boolean;
-  result: { page: LiveLogPage; window: string[]; } | null;
-  load: ((from: number, limit: number, query?: string) => Promise<LiveLogPage>) | undefined;
-  node: LiveLogNode;
+  result: { page: ViewLog; window: string[]; } | null;
+  load: ((from: number, limit: number, query?: string) => Promise<ViewLog>) | undefined;
+  node: LiveNodeOf<'log'>;
   searchError: boolean;
   find: (query: string, from?: number) => Promise<void>;
   clearSearch: () => void;
@@ -2587,7 +2581,7 @@ function LogReadStatus({ search, isReading, readError, setReadAttempt, node, hea
   isReading: boolean;
   readError: boolean;
   setReadAttempt: React.Dispatch<React.SetStateAction<number>>;
-  node: LiveLogNode;
+  node: LiveNodeOf<'log'>;
   head: LogHistory | null;
 }) {
   return (
@@ -2735,7 +2729,7 @@ function RunNodes({ inDialog, nodes, inBand, load, onSelect, presentation, stopI
   inDialog: boolean;
   nodes: LiveNode[];
   inBand: Set<string>;
-  load: ((nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>) | undefined;
+  load: ((nodeId: string, from: number, limit: number, query?: string) => Promise<ViewLog>) | undefined;
   onSelect: ((nodeId: string, itemIds: string[]) => void) | undefined;
   presentation: NodePresentation;
   stopInHeadline: React.JSX.Element | undefined;
@@ -2780,7 +2774,7 @@ function useNodePresentation({
   getProjection: ReturnType<typeof useLiveLogic>['getProjection'];
   onReorder: Reorder | undefined;
   app: AppNodeActions | undefined;
-  onActivate: ((nodeId: string, copy?: ViewCopy) => Promise<void> | void) | undefined;
+  onActivate: ((nodeId: string, copy?: ViewEachCopy) => Promise<void> | void) | undefined;
   errors: Readonly<Record<string, string>> | undefined;
   onSubmit: ((nodeId: string, values: Record<string, HumanInputValue>) => Promise<void> | void) | undefined;
 }) {
@@ -2985,7 +2979,7 @@ function useRunInterrupt({ isSettled, onInterrupt, embedded, inDialog, nodes, is
 function RunBand({ band, headerNodes, load, onSelect, presentation }: {
   band: Element | null;
   headerNodes: LiveNode[];
-  load: ((nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>) | undefined;
+  load: ((nodeId: string, from: number, limit: number, query?: string) => Promise<ViewLog>) | undefined;
   onSelect: ((nodeId: string, itemIds: string[]) => void) | undefined;
   presentation: NodePresentation;
 }) {

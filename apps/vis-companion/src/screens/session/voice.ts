@@ -3,7 +3,8 @@ import { useDictation, useReportDictation } from '../../lib/dictation';
 import { DictationSocket } from '../../lib/dictation-socket';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../../lib/live-voice-owner';
 import { speechOutput } from '../../lib/speech';
-import type { GatewayCapabilities, VoiceModelState, VoiceProgress } from '../../lib/types';
+import type { VoiceProgress } from '../../lib/types';
+import type { Capabilities, CapabilitySpeechModel, VoiceModel } from '../../lib/wire.generated';
 import type { WavRecording } from '../../lib/voice';
 import type { SessionParts } from './model';
 import { shelveDictation, trackDictationAudio } from './voice-mailbox';
@@ -89,6 +90,9 @@ export function useVoiceState({
   };
 }
 
+/** The listening model of a machine. Its capabilities do not name the engine. */
+type ListeningModel = CapabilitySpeechModel & Partial<Pick<VoiceModel, 'engine'>>;
+
 export function useVoiceCapabilities({
   route: { client, sid },
   turnState: { connected },
@@ -102,19 +106,19 @@ export function useVoiceCapabilities({
   // appeared once the round-trip landed — the icons visibly popping in on a
   // screen that otherwise restored instantly. Seed from the last payload this
   // gateway answered: same paint-then-revalidate rule as session/transcript.
-  const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(() =>
     client.cachedCapabilities(),
   );
   const [voiceEnabled, setVoiceEnabled] = useState(
     () => client.cachedCapabilities()?.features.voice.enabled ?? false,
   );
   const voiceSupported = securePage && voiceEnabled;
-  const [voiceModel, setVoiceModel] = useState<VoiceModelState | null>(
+  const [voiceModel, setVoiceModel] = useState<ListeningModel | null>(
     () => client.cachedCapabilities()?.features.voice.model ?? null,
   );
 
   const chosenAsrEngine = useCallback(
-    async (snapshot?: GatewayCapabilities | null): Promise<string | null> => {
+    async (snapshot?: Capabilities | null): Promise<string | null> => {
       const requested = (await speechOutput.settings()).asrEngine;
       if (!requested) return null;
       const engines = snapshot?.features.voice.engines;

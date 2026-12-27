@@ -4,34 +4,12 @@
  */
 
 import viewSchema from '../../../../contract/schema/view.json';
+import type { ViewSceneMesh, ViewSceneObject } from './wire.generated';
 
 export type Vec3 = [number, number, number];
-export type Face = [number, number, number];
-
-/** One object of a scene, every key filled (`view.json#/$defs/scene_object`). */
-export interface LiveSceneObject {
-  id: string;
-  mesh: string;
-  x: number;
-  y: number;
-  z: number;
-  rx: number;
-  ry: number;
-  rz: number;
-  scale: number;
-  color: string;
-  is_emissive: boolean;
-}
-
-/** A custom mesh: vertices and counterclockwise triangles. */
-export interface LiveSceneMesh {
-  id: string;
-  vertices: Vec3[];
-  faces: Face[];
-}
 
 /** The place, turn and size of one object: what eases between ticks. */
-export type ScenePose = Pick<LiveSceneObject, 'x' | 'y' | 'z' | 'rx' | 'ry' | 'rz' | 'scale'>;
+export type ScenePose = Pick<ViewSceneObject, 'x' | 'y' | 'z' | 'rx' | 'ry' | 'rz' | 'scale'>;
 
 export interface SceneLight {
   ambient: number;
@@ -41,7 +19,7 @@ export interface SceneLight {
 
 interface SceneDefs {
   scene_object: { properties: Record<string, { default?: unknown }> };
-  scene_builtin_mesh: { oneOf: { const: string; 'x-vis-vertices': Vec3[]; 'x-vis-faces': Face[] }[] };
+  scene_builtin_mesh: { oneOf: { const: string; 'x-vis-vertices': Vec3[]; 'x-vis-faces': Vec3[] }[] };
   component: {
     oneOf: {
       properties: Record<string, { const?: unknown; default?: unknown }>;
@@ -58,7 +36,7 @@ if (!SCENE_BRANCH?.['x-vis-light']) throw new Error('view.json has no scene comp
 export const SCENE_LIGHT: SceneLight = SCENE_BRANCH['x-vis-light'];
 
 /** The builtin meshes, by name, exactly as the schema ships them. */
-export const SCENE_MESHES: Record<string, Omit<LiveSceneMesh, 'id'>> = Object.fromEntries(
+export const SCENE_MESHES: Record<string, Omit<ViewSceneMesh, 'id'>> = Object.fromEntries(
   DEFS.scene_builtin_mesh.oneOf.map((mesh) => [
     mesh.const,
     { vertices: mesh['x-vis-vertices'], faces: mesh['x-vis-faces'] },
@@ -94,8 +72,8 @@ export function sceneColor(value: unknown, fallback: string): string {
  */
 export function sceneObjectFromWire(
   raw: Record<string, unknown>,
-  base?: LiveSceneObject,
-): LiveSceneObject | null {
+  base?: ViewSceneObject,
+): ViewSceneObject | null {
   const id = typeof raw.id === 'string' ? raw.id : '';
   const mesh = typeof raw.mesh === 'string' && raw.mesh !== '' ? raw.mesh : base?.mesh;
   if (id === '' || !mesh) return null;
@@ -116,7 +94,7 @@ export function sceneObjectFromWire(
 }
 
 /** `held` with each change merged in by id; a new id joins the end. */
-export function mergeSceneObjects(held: LiveSceneObject[], changes: unknown): LiveSceneObject[] {
+export function mergeSceneObjects(held: ViewSceneObject[], changes: unknown): ViewSceneObject[] {
   if (!Array.isArray(changes) || changes.length === 0) return held;
   const merged = held.slice();
   const at = new Map(held.map((one, index) => [one.id, index]));
@@ -148,10 +126,10 @@ function triples(value: unknown, isIndex: boolean): Vec3[] | null {
 }
 
 /** A custom mesh, or `null` when a face names a missing vertex. */
-export function sceneMeshFromWire(raw: Record<string, unknown>): LiveSceneMesh | null {
+export function sceneMeshFromWire(raw: Record<string, unknown>): ViewSceneMesh | null {
   const id = typeof raw.id === 'string' ? raw.id : '';
   const vertices = triples(raw.vertices, false);
-  const faces = triples(raw.faces, true) as Face[] | null;
+  const faces = triples(raw.faces, true);
   if (id === '' || !vertices || !faces) return null;
   if (faces.some((face) => face.some((index) => index < 0 || index >= vertices.length))) return null;
   return { id, vertices, faces };
@@ -160,8 +138,8 @@ export function sceneMeshFromWire(raw: Record<string, unknown>): LiveSceneMesh |
 /** The vertices and faces of a mesh name: a custom mesh, else a builtin one. */
 export function sceneGeometry(
   name: string,
-  meshes: LiveSceneMesh[],
-): Omit<LiveSceneMesh, 'id'> | undefined {
+  meshes: ViewSceneMesh[],
+): Omit<ViewSceneMesh, 'id'> | undefined {
   return meshes.find((mesh) => mesh.id === name) ?? SCENE_MESHES[name];
 }
 

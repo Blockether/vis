@@ -8,6 +8,7 @@
 
 import { MCP_APP_PROTOCOL, MCP_APP_SERVER_METHODS } from './gateway-vocabulary.generated';
 import { VIEW_AGENT_NOTE_MAX } from './view';
+import type { McpAppEnvelope, McpAppRpcAnswer } from './wire.generated';
 
 export const MCP_APP_MEDIA = 'application/vnd.vis.mcp-app+json';
 export { MCP_APP_PROTOCOL };
@@ -16,27 +17,6 @@ export { MCP_APP_PROTOCOL };
 /** The display modes that this host can give a view. */
 export const MCP_APP_DISPLAY_MODES = ['inline', 'fullscreen'] as const;
 export type McpAppDisplayMode = (typeof MCP_APP_DISPLAY_MODES)[number];
-
-/** The bytes of an MCP App attachment (gateway.json `mcp_app_envelope`). */
-export interface McpAppEnvelope {
-  protocol_version: string;
-  call_id: string;
-  server: string;
-  tool: { name: string; [key: string]: unknown };
-  resource_uri: string;
-  arguments: Record<string, unknown>;
-  result: Record<string, unknown>;
-  html: string;
-  csp: Record<string, string[]>;
-  content_security_policy: string;
-  permissions: Record<string, Record<string, never>>;
-  allow: string;
-  prefers_border: boolean;
-  domain?: string;
-}
-
-/** The gateway answer to one view request (gateway.json `mcp_app_rpc_answer`). */
-export type McpAppRpcAnswer = { result: unknown } | { error: { code: number; message: string } };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

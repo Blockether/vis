@@ -1,14 +1,10 @@
-export type ModelChoice = { provider: string; model: string };
-export type ModelPresets = Record<'quality' | 'balanced' | 'cost', ModelChoice[]>;
-export type ModelPriority = {
-  mode: 'recommended' | 'custom';
-  preset: keyof ModelPresets;
-  // null seeds Custom from the current preset. An empty list is intentional.
-  custom: ModelChoice[] | null;
-};
+import type { ModelsValue } from './wire.generated';
+
+export type ModelChoice = NonNullable<ModelsValue['custom']>[number];
+export type ModelPresets = Record<ModelsValue['preset'], ModelChoice[]>;
 
 /** The priority a models setting starts with: the balanced preset, untouched. */
-export const DEFAULT_PRIORITY: ModelPriority = { mode: 'recommended', preset: 'balanced', custom: null };
+export const DEFAULT_PRIORITY: ModelsValue = { mode: 'recommended', preset: 'balanced', custom: null };
 
 /** One entry of a priority list, or null for an entry that names no model. */
 function choiceOf(value: unknown): ModelChoice | null {
@@ -20,7 +16,7 @@ function choiceOf(value: unknown): ModelChoice | null {
 }
 
 /** A models setting value as a priority; a value of another shape reads as the default. */
-export function parsePriority(value: unknown): ModelPriority {
+export function parsePriority(value: unknown): ModelsValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_PRIORITY;
   const { mode, preset, custom } = value as Record<string, unknown>;
   if (mode !== 'recommended' && mode !== 'custom') return DEFAULT_PRIORITY;
@@ -49,8 +45,11 @@ export function availableChoices(
   });
 }
 
-/** Preserve rank, not fleet order. Never silently substitute a model outside the list. */
-export function resolvePriority(value: ModelPriority, presets: ModelPresets, available: ModelChoice[]) {
+/**
+ * Preserve rank, not fleet order. Never silently substitute a model outside the list.
+ * A null custom list starts from the current preset. An empty list is intentional.
+ */
+export function resolvePriority(value: ModelsValue, presets: ModelPresets, available: ModelChoice[]) {
   const preset = presets[value.preset];
   const order = value.mode === 'custom' ? value.custom ?? preset : preset;
   return order.filter((entry, index) => available.some((item) => sameChoice(entry, item))

@@ -9,14 +9,15 @@ import { Text } from '@/components/ui/text';
 import { CompactText } from '@/components/ui/text-context';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
 import { OpenScopedSettings } from '../../lib/open-settings';
-import type { SettingsProjectExtensions, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
+import type { SettingsProjectExtensions, SettingGroup } from '../../lib/types';
+import type { Setting, SettingsTarget } from '../../lib/wire.generated';
 import { SettingsNested } from './settings-layout-context';
 import { SettingsPanel, SettingsSection } from './SettingsLayout';
 import { extensionScope, hasExtensionNotice, type ExtensionReloadReport, extensionReloadStatus, isEngineToggle } from './extension-status';
 
 export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
-  groups: ToggleGroup[];
-  rows: (group: ToggleGroup) => ReactNode;
+  groups: SettingGroup[];
+  rows: (group: SettingGroup) => ReactNode;
   searching: boolean;
   headingLevel?: 3 | 4;
 }) {
@@ -35,7 +36,7 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
 }
 
 /** The load error of one extension section, or nothing while it loads normally. */
-export function ExtensionNotice({ group }: { group: ToggleGroup }) {
+export function ExtensionNotice({ group }: { group: SettingGroup }) {
   const extension = group.extension;
   if (!extension || !hasExtensionNotice(group)) return null;
   const stale = extension.status === 'stale';
@@ -66,15 +67,15 @@ function ExtensionGroup({
   headingLevel,
   renderSetting,
 }: {
-  group: ToggleGroup;
+  group: SettingGroup;
   headingLevel: 4 | 5 | 6;
-  renderSetting: (toggle: Toggle, head?: SettingHead) => ReactNode;
+  renderSetting: (toggle: Setting, head?: SettingHead) => ReactNode;
 }) {
   const headingId = useId();
   const scope = extensionScope(group);
   const engine = group.toggles.find(isEngineToggle);
   const members = group.toggles.filter((toggle) => toggle !== engine);
-  const memberRow = (toggle: Toggle) => renderSetting({ ...toggle, label: memberLabel(group, toggle.label) });
+  const memberRow = (toggle: Setting) => renderSetting({ ...toggle, label: memberLabel(group, toggle.label) });
   return (
     <section aria-labelledby={headingId} className="min-w-0">
       {engine ? (
@@ -153,14 +154,14 @@ export function ExtensionsPanel({
   client: GatewayClient;
   target?: SettingsTarget;
   /** Extension sections in catalog order. */
-  groups: ToggleGroup[];
+  groups: SettingGroup[];
   /** A search shows only the matching sections, without the reload button. */
   hasActions?: boolean;
   /** Machine settings only: the project extensions of the open session. */
   projectExtensions?: SettingsProjectExtensions;
   onRefresh: () => Promise<unknown>;
   /** One setting row; the dialog that saves it draws it. `head` marks the row that names its extension. */
-  renderSetting: (toggle: Toggle, head?: SettingHead) => ReactNode;
+  renderSetting: (toggle: Setting, head?: SettingHead) => ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ExtensionReloadReport | null>(null);

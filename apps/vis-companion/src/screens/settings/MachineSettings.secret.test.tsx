@@ -4,12 +4,12 @@ import { renderOpenBands } from '../../test-settings';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
-import type { Toggle } from '../../lib/types';
+import type { Setting } from '../../lib/wire.generated';
 import { MachineSettings } from './MachineSettings';
 
 const gateway = { id: 'secret-settings', url: 'http://127.0.0.1:7890', token: 'test' };
 // The gateway row of a secret: it says only whether a value is saved.
-const unset: Toggle = {
+const unset: Setting = {
   id: 'graphify_kb_token',
   label: 'Knowledge base token',
   type: 'string',
@@ -21,14 +21,14 @@ const unset: Toggle = {
   scopes: ['global'],
   is_override: false,
 };
-const saved: Toggle = { ...unset, is_set: true, source: 'global', is_override: true };
-let row: Toggle = unset;
+const saved: Setting = { ...unset, is_set: true, source: 'global', is_override: true };
+let row: Setting = unset;
 beforeEach(() => {
   row = unset;
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'decisionModels').mockResolvedValue({ models: [] });
   vi.spyOn(GatewayClient.prototype, 'settings').mockImplementation(async () => ({
-    revision: 'secret-1',
+    revision: 'secret-1', scope: 'global', target_id: null,
     groups: [{ id: 'extension:graphify', title: 'graphify', toggles: [row] }],
   }));
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } })));

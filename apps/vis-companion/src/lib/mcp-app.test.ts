@@ -6,10 +6,10 @@ import {
   MCP_APP_VIEW_SANDBOX,
   parseMcpAppEnvelope,
   withContentSecurityPolicy,
-  type McpAppEnvelope,
   type McpAppHost,
 } from './mcp-app';
 import { VIEW_AGENT_NOTE_MAX } from './view';
+import type { McpAppEnvelope } from './wire.generated';
 
 const envelope = parseMcpAppEnvelope(JSON.stringify(fixture.envelope)) as McpAppEnvelope;
 

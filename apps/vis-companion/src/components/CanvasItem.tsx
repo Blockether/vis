@@ -18,13 +18,17 @@ import {
   canvasShapePath,
   type CanvasBox,
 } from '../lib/canvas';
-import type { CanvasLine, CanvasShape, CanvasSize } from '../lib/canvas-vocabulary';
 import type {
   LiveCanvasCard,
-  LiveCanvasMedia,
   LiveCanvasPicture,
-  LiveTone,
 } from '../lib/live-view';
+import type {
+  ViewCanvasLine,
+  ViewCanvasMedia,
+  ViewCanvasShape,
+  ViewCanvasSize,
+  ViewTone,
+} from '../lib/wire.generated';
 import { Markdown } from './Markdown';
 import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerIcon } from './icons';
 
@@ -45,7 +49,7 @@ const CANVAS_SELECT_CLASS =
   'absolute inset-0 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-edge transition-colors duration-150 motion-reduce:transition-none';
 
 /** The mark of a tone, with its word for a screen reader. */
-export type CanvasToneMark = (tone: LiveTone, className?: string) => ReactNode;
+export type CanvasToneMark = (tone: ViewTone, className?: string) => ReactNode;
 
 const TITLE = 'text-[color:var(--cv-title)]';
 const TEXT = 'text-[color:var(--cv-text)]';
@@ -73,25 +77,25 @@ const MOVES =
   'group-data-[motion=bounce]/item:animate-canvas-bounce group-data-[motion=shake]/item:animate-canvas-shake motion-reduce:animate-none';
 
 /** The words of a card or a note by its size. */
-const TITLE_SIZE: Record<CanvasSize, string> = {
+const TITLE_SIZE: Record<ViewCanvasSize, string> = {
   small: 'type-media-detail',
   medium: 'type-media-copy',
   large: 'type-media-title',
 };
-const PAD: Record<CanvasSize, string> = {
+const PAD: Record<ViewCanvasSize, string> = {
   small: 'px-(--layout-control) py-(--layout-sm)',
   medium: 'px-(--layout-md) py-(--layout-control)',
   large: 'px-(--layout-lg) py-(--layout-wide)',
 };
 /** A `text` item is a heading: its size is the size of its words. */
-const HEADING_SIZE: Record<CanvasSize, string> = {
+const HEADING_SIZE: Record<ViewCanvasSize, string> = {
   small: 'type-media-copy emphasis-heading',
   medium: 'type-media-title emphasis-heading',
   large: 'type-display emphasis-strong',
 };
 
 /** The stroke of a shape outline for each line of a border. */
-const OUTLINE: Record<CanvasLine, { width: number; dash?: string; isRound?: boolean }> = {
+const OUTLINE: Record<ViewCanvasLine, { width: number; dash?: string; isRound?: boolean }> = {
   solid: { width: 1 },
   dashed: { width: 1, dash: '6 4' },
   dotted: { width: 1.5, dash: '0.01 4', isRound: true },
@@ -104,7 +108,7 @@ const OUTLINE: Record<CanvasLine, { width: number; dash?: string; isRound?: bool
  * The side inset is a part of the width. The top and bottom rows grow with the
  * content row so that its corners stay inside the outline as the content wraps.
  */
-const SHAPE_ROOM: Record<CanvasShape, { x: number; top: number; bottom: number }> = {
+const SHAPE_ROOM: Record<ViewCanvasShape, { x: number; top: number; bottom: number }> = {
   rectangle: { x: 0.08, top: 0, bottom: 0 },
   rounded: { x: 0.08, top: 0, bottom: 0 },
   pill: { x: 0.16, top: 0.22, bottom: 0.22 },
@@ -157,7 +161,7 @@ function ItemPicture({ picture, isLoose = false }: { picture: LiveCanvasPicture;
  * A video or a sound. Before the person presses Play, the item holds only a plate
  * with the words of the media: no request leaves the app.
  */
-function ItemMedia({ media }: { media: LiveCanvasMedia }) {
+function ItemMedia({ media }: { media: ViewCanvasMedia }) {
   return <MediaPlayer key={JSON.stringify([media.kind, media.url])} media={media} />;
 }
 
@@ -166,7 +170,7 @@ function startPlayback(player: HTMLMediaElement | null) {
   if (player?.paused) void player.play()?.catch(() => undefined);
 }
 
-function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
+function MediaPlayer({ media }: { media: ViewCanvasMedia }) {
   const [isStarted, setIsStarted] = useState(false);
   const isVideo = media.kind === 'video';
   const frame = cn('pointer-events-auto mt-(--layout-sm) w-full border border-field-edge', isVideo ? 'aspect-video bg-black' : 'h-8');

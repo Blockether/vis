@@ -10,9 +10,8 @@ import {
   sessionSpaces,
   sessionWasStopped,
 } from '../../lib/fleet';
-import type { ShelfRest } from '../../lib/gateway';
 import { useListMotion } from '../../lib/list-motion';
-import type { Session, Space, SpacePage } from '../../lib/wire.generated';
+import type { Session, SessionShelfRest, Space, SpacePage } from '../../lib/wire.generated';
 import { unreadAfterVisit } from '../../lib/unread';
 import {
   NO_ROWS,
@@ -34,13 +33,8 @@ export type SpaceBandView = {
   archived: boolean;
 };
 
-export type SpaceStatusCounts = {
-  awaiting: number;
-  live: number;
-  /** Unread rows whose newest turn stopped. They do not also count as NEW. */
-  stopped: number;
-  unread: number;
-};
+/** The status counts of one Space: the rows on screen and the rows that a shelf limit kept on the gateway. */
+export type SpaceStatusCounts = Pick<SessionShelfRest, 'awaiting' | 'live' | 'stopped' | 'unread'>;
 
 /**
  * A name this band just gave a row: the title the stale copy wears, and the new one
@@ -457,7 +451,7 @@ export function useFiledRows(
       }
     }
     // The rows a shelf limit kept on the gateway count with the rows this band holds.
-    const rest = new Map<string, ShelfRest>();
+    const rest = new Map<string, SessionShelfRest>();
     if (!searching && presentedSpaces?.view === spacesArchived) {
       for (const part of presentedSpaces.rest) {
         if (!banded.has(part.space_id)) continue;

@@ -5,16 +5,17 @@ import { Item } from '@/components/ui/item';
 import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
 import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icons';
-import { resolvePriority, type ModelChoice, type ModelPresets, type ModelPriority } from '@/lib/model-priority';
+import { resolvePriority, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
+import type { ModelsValue } from '@/lib/wire.generated';
 
 const modes = [{ id: 'recommended', label: 'Recommended' }, { id: 'custom', label: 'Custom' }];
 export function ModelPriorityEditor({ label, value, presets, available, labels, onChange, onAdd }: {
   label: string;
-  value: ModelPriority;
+  value: ModelsValue;
   presets: ModelPresets;
   available: ModelChoice[];
   labels: Record<string, string>;
-  onChange: (value: ModelPriority) => void;
+  onChange: (value: ModelsValue) => void;
   onAdd: () => void;
 }) {
   const models = resolvePriority(value, presets, available);

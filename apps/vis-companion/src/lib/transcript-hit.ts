@@ -1,10 +1,11 @@
 import { flushSync } from 'react-dom';
 import type { FindMode } from './gateway';
+import type { TranscriptSearch } from './wire.generated';
 
 export type TranscriptHit = {
   turnId: string;
   turnPosition?: number;
-  side: 'request' | 'reply' | 'thinking';
+  side: TranscriptSearch['hits'][number]['side'];
   part?: string;
   /** Which match of its part the hit names, from 0. */
   occurrence?: number;

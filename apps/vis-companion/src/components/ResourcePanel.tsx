@@ -1,6 +1,7 @@
 import { commandName, shareOfCores } from './process-metrics';
 import { useEffect, useState } from 'react';
-import type { GatewayClient, ResourceSnapshot, RunningProcess } from '../lib/gateway';
+import type { GatewayClient } from '../lib/gateway';
+import type { RunningProcesses } from '../lib/wire.generated';
 import { onAway, onWake } from '../lib/wake';
 import { AppIcon, ChevronIcon, RefreshIcon } from './icons';
 import { ButtonBase } from './ui/button';
@@ -9,7 +10,7 @@ import { Popover, PopoverContent } from './ui/popover';
 type Metric = 'cpu_percent' | 'rss_bytes';
 const columns = 'grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-center gap-(--layout-xs) px-(--layout-gutter) text-right';
 
-function total(rows: ResourceSnapshot['other'][], key: Metric) {
+function total(rows: RunningProcesses['other'][], key: Metric) {
   let sum = 0;
   for (const row of rows) {
     const value = row[key];
@@ -66,7 +67,7 @@ const left = (capacity: number | null | undefined, used: number | null | undefin
 
 // Vis is the gateway, its workers and every session's processes. Other is the rest of the system.
 // Older gateways omit the host_* keys, so every check accepts undefined too.
-function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
+function HostMeters({ snapshot }: { snapshot: RunningProcesses }) {
   const { gateway, other, processes, host_memory_bytes: host, host_used_bytes: used } = snapshot;
   const all = [gateway, other, ...processes];
   const ownMem = total(all, 'rss_bytes');
@@ -117,8 +118,8 @@ function ProcessRow({ name, title, pid, tty, depth = 1, cpu_percent, rss_bytes }
   );
 }
 
-function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metric) {
-  const bySession = new Map<string, RunningProcess[]>();
+function groupSessions(client: GatewayClient, rows: RunningProcesses['processes'][number][], sort: Metric) {
+  const bySession = new Map<string, RunningProcesses['processes'][number][]>();
   for (const row of rows) {
     const group = bySession.get(row.session_id) ?? [];
     group.push(row);
@@ -134,7 +135,7 @@ function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metr
   })).sort(compare);
 }
 
-function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: ResourceSnapshot }) {
+function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: RunningProcesses }) {
   const { gateway, other, processes: rows, partial } = snapshot;
   const [sort, setSort] = useState<Metric>('rss_bytes');
   const [isOpen, setOpen] = useState(true);
@@ -207,7 +208,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
 function pollResources(
   client: GatewayClient,
   setBusy: (busy: boolean) => void,
-  report: (snapshot: ResourceSnapshot | null) => void,
+  report: (snapshot: RunningProcesses | null) => void,
 ) {
   let active: AbortController | undefined;
   let timer: number;
@@ -248,7 +249,7 @@ function pollResources(
 
 export function ResourcePanel({ client }: { client: GatewayClient }) {
   const [open, setOpen] = useState(false);
-  const [snapshot, setSnapshot] = useState<ResourceSnapshot>();
+  const [snapshot, setSnapshot] = useState<RunningProcesses>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);

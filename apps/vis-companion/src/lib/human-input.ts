@@ -19,8 +19,15 @@ import {
   viewGridLayout,
   viewKind,
   viewCommandIcon,
-  type ViewCommandIcon,
+  type ViewComponentOf,
 } from './view';
+import type {
+  ViewComponent,
+  ViewDatetimeMode,
+  ViewInputOrigin,
+  ViewInputValue,
+  ViewInputView,
+} from './wire.generated';
 
 /** The closed set of fields that can carry an ANSWER (`view.spec/field-types`). */
 export const HUMAN_INPUT_FIELD_TYPES = [
@@ -33,14 +40,14 @@ export const HUMAN_INPUT_FIELD_TYPES = [
   'range',
   'datetime',
   'otp',
-] as const;
+] as const satisfies readonly ViewComponent['type'][];
 
 /**
  * Ink rather than a question (`view.spec/decor-types`). A `heading` opens
  * a section of a long form and a `paragraph` explains one; neither is named,
  * answered, or focusable.
  */
-export const HUMAN_INPUT_DECOR_TYPES = ['heading', 'paragraph'] as const;
+export const HUMAN_INPUT_DECOR_TYPES = ['heading', 'paragraph'] as const satisfies readonly ViewComponent['type'][];
 
 /**
  * Every node a request's tree can hold: the answerable fields, the containers that arrange them, and the decorations that are only read.
@@ -52,7 +59,7 @@ export const HUMAN_INPUT_NODE_TYPES = [
   'section',
   'collapsible',
   ...HUMAN_INPUT_DECOR_TYPES,
-] as const;
+] as const satisfies readonly ViewComponent['type'][];
 
 /**
  * The engine's own fallbacks, copied here because TypeScript needs them at
@@ -63,27 +70,26 @@ export const HUMAN_INPUT_NODE_TYPES = [
 export const HUMAN_INPUT_RANGE_DEFAULTS = { min: 0, max: 100, step: 1 } as const;
 export const HUMAN_INPUT_OTP_DEFAULTS = { length: 6, ceiling: 12 } as const;
 
-export type HumanInputDatetimeMode = 'date' | 'time' | 'datetime';
 type DatetimeModeSchema = {
-  const: HumanInputDatetimeMode;
+  const: ViewDatetimeMode;
   'x-vis-form': string;
   'x-vis-pattern': string;
 };
 type DatetimeFieldSchema = {
-  properties: { type?: { const?: string }; mode?: { default: HumanInputDatetimeMode } };
+  properties: { type?: { const?: string }; mode?: { default: ViewDatetimeMode } };
 };
 const DATETIME_MODES = viewSchema.$defs.datetime_mode.oneOf as unknown as DatetimeModeSchema[];
 /** What a `datetime` field asks for (`datetime_mode` in view.json). CLOSED. */
-export const HUMAN_INPUT_DATETIME_MODES: readonly HumanInputDatetimeMode[] = DATETIME_MODES.map(
+export const HUMAN_INPUT_DATETIME_MODES: readonly ViewDatetimeMode[] = DATETIME_MODES.map(
   (mode) => mode.const,
 );
 /** The form of the text of each mode, as a person reads it: `YYYY-MM-DD`. */
 export const HUMAN_INPUT_DATETIME_FORMS = Object.fromEntries(
   DATETIME_MODES.map((mode) => [mode.const, mode['x-vis-form']]),
-) as Record<HumanInputDatetimeMode, string>;
+) as Record<ViewDatetimeMode, string>;
 const DATETIME_PATTERNS = Object.fromEntries(
   DATETIME_MODES.map((mode) => [mode.const, new RegExp(mode['x-vis-pattern'])]),
-) as Record<HumanInputDatetimeMode, RegExp>;
+) as Record<ViewDatetimeMode, RegExp>;
 const DATETIME_DEFAULT_MODE =
   (viewSchema.$defs.component.oneOf as unknown as DatetimeFieldSchema[]).find(
     (branch) => branch.properties.type?.const === 'datetime',
@@ -96,14 +102,14 @@ if (selectFoldAt === undefined) throw new Error('The select schema needs x-vis-f
 export const HUMAN_INPUT_SELECT_FOLD_AT = selectFoldAt;
 
 /** Read the mode of a `datetime` field; an absent or unknown one is the schema default. */
-export function humanInputDatetimeMode(raw: unknown): HumanInputDatetimeMode {
+export function humanInputDatetimeMode(raw: unknown): ViewDatetimeMode {
   return (HUMAN_INPUT_DATETIME_MODES as readonly unknown[]).includes(raw)
-    ? (raw as HumanInputDatetimeMode)
+    ? (raw as ViewDatetimeMode)
     : DATETIME_DEFAULT_MODE;
 }
 
 /** True when `value` has the form of `mode`. */
-export function isHumanInputDatetimeText(mode: HumanInputDatetimeMode, value: unknown): boolean {
+export function isHumanInputDatetimeText(mode: ViewDatetimeMode, value: unknown): boolean {
   return typeof value === 'string' && DATETIME_PATTERNS[mode].test(value);
 }
 
@@ -127,65 +133,49 @@ export function humanInputIsDecoration(node: { type: HumanInputFieldType }): boo
   return (HUMAN_INPUT_DECOR_TYPES as readonly string[]).includes(node.type);
 }
 
-export interface HumanInputOption {
-  value: string;
-  label: string;
-  icon?: ViewCommandIcon;
-}
+/** A choice of a `select` or a `toggle`. Only a `toggle` choice has an icon. */
+export type HumanInputOption = ViewComponentOf<'toggle'>['options'][number];
 
-export interface HumanInputField extends Partial<ViewFlexLayout>, ViewGridLayout {
-  /** How the answer is keyed. `name` is the contract; `id` is its alias. */
-  id: string;
-  name: string;
+/**
+ * One node of a form as the sheet reads it: ONE shape for each component that a form
+ * can hold, so a control needs no branch to reach a key. A key that belongs to one
+ * component is optional here. `id` repeats `name`, which keys the answer.
+ */
+export interface HumanInputField
+  extends Partial<ViewFlexLayout>,
+    ViewGridLayout,
+    Pick<ViewComponentOf<'select'>, 'is_multiple'>,
+    Pick<ViewComponentOf<'collapsible'>, 'default_expanded'>,
+    Partial<Pick<ViewComponentOf<'range'>, 'min' | 'max' | 'step'>>,
+    Partial<Pick<ViewComponentOf<'datetime'>, 'mode'>>,
+    Pick<
+      ViewComponentOf<'plaintext'>,
+      | 'id'
+      | 'name'
+      | 'label'
+      | 'is_required'
+      | 'description'
+      | 'placeholder'
+      | 'icon'
+      | 'min_length'
+      | 'max_length'
+      | 'is_growing'
+    > {
   type: HumanInputFieldType;
-  label: string;
-  is_required: boolean;
-  /** Prose under the label. Always rendered in italic. */
-  description?: string;
-  placeholder?: string;
-  /** `plaintext` only — a picture in the box. The label stays the accessible name. */
-  icon?: ViewCommandIcon;
   options?: HumanInputOption[];
-  /** Text length bounds; on an `otp` field, how many boxes there are. */
-  min_length?: number;
-  max_length?: number;
-  /** `range` only — the engine defaults these to 0, 100 and 1. */
-  min?: number;
-  max?: number;
-  step?: number;
-  /** `datetime` only — what it asks for, and the wire `min` and `max` in the form of the mode. */
-  mode?: HumanInputDatetimeMode;
+  /** `datetime` only — the wire `min` and `max` in the form of the mode. */
   earliest?: string;
   latest?: string;
+  /** Unchecked: `humanInputDefaultValue` reads it. */
   default?: unknown;
-  is_growing?: boolean;
-  is_multiple?: boolean;
-  default_expanded?: boolean;
   children?: HumanInputField[];
   /** A DECORATION only — the words it paints. It has no name and no label. */
   text?: string;
 }
 
-/** The session that asks. A subagent's form also names its parent session. */
-export interface HumanInputOrigin {
-  session_id: string;
-  title?: string;
-  parent_session_id?: string;
-  parent_title?: string;
-}
-
-export interface HumanInputRequest {
-  id: string;
-  title: string;
-  description?: string;
-  source?: string;
-  session_id?: string;
-  /** Present on forms from the gateway. See {@link originLabel}. */
-  origin?: HumanInputOrigin;
+export interface HumanInputRequest
+  extends Omit<ViewInputView, 'nodes' | 'timeout_ms' | 'created_at'> {
   nodes: HumanInputField[];
-  submit_label: string;
-  cancel_label: string;
-  is_cancellable: boolean;
   /**
    * The engine's deadline for this ask, in milliseconds. ABSENT means there is
    * none: the engine sends `0` for a request that waits indefinitely, so the app
@@ -201,7 +191,7 @@ export function isHumanInputSecret(field: HumanInputField): boolean {
 }
 
 /** What one field submits. The engine coerces and validates it again. */
-export type HumanInputValue = string | string[] | boolean | number;
+export type HumanInputValue = NonNullable<ViewInputValue>;
 
 export type HumanInputValues = Record<string, HumanInputValue>;
 
@@ -370,7 +360,7 @@ export function humanInputRequestFromWire(raw: unknown): HumanInputRequest | nul
 
 /** One form input from the wire, the same parser a live view uses for its inputs. */
 export const humanInputFieldFromWire = fieldFromWire;
-function originFromWire(raw: unknown): HumanInputOrigin | undefined {
+function originFromWire(raw: unknown): ViewInputOrigin | undefined {
   const row = record(raw);
   const sessionId = row ? optionalText(row.session_id) : undefined;
   if (!row || !sessionId) return undefined;
@@ -391,7 +381,7 @@ function originFromWire(raw: unknown): HumanInputOrigin | undefined {
  * so the header must say which session asks.
  */
 export function originLabel(
-  origin: HumanInputOrigin | undefined,
+  origin: ViewInputOrigin | undefined,
 ): { agent: string; parent: string } | null {
   if (!origin?.parent_session_id) return null;
   return {

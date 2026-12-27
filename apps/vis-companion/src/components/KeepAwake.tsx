@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { GatewayStatus } from '../lib/types';
+import type { GatewayStatus } from '../lib/wire.generated';
 import { HelpIcon, KeepAwakeIcon } from './icons';
 import { ButtonBase } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';

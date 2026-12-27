@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { GatewayClient, TranscriptSearchHit, TranscriptSearchPage, TranscriptSearchTarget } from '../lib/gateway';
+import type { GatewayClient } from '../lib/gateway';
+import type { TranscriptHit } from '../lib/transcript-hit';
+import type { TranscriptSearch } from '../lib/wire.generated';
 
 /** How many hits show before "Show more". */
 const FIRST_HITS = 5;
@@ -11,7 +13,7 @@ export function useOpenSessionHits(
   needle: string,
 ) {
   const key = `${sid}\u0000${needle}`;
-  const [answer, setAnswer] = useState<{ client: typeof client; key: string; page: TranscriptSearchPage | 'failed' } | null>(null);
+  const [answer, setAnswer] = useState<{ client: typeof client; key: string; page: TranscriptSearch | 'failed' } | null>(null);
   const [isAll, setAll] = useState<string | null>(null);
   useEffect(() => {
     if (!needle || !client) return;
@@ -35,7 +37,7 @@ export function useOpenSessionHits(
   };
 }
 
-function target(hit: TranscriptSearchHit, needle: string): TranscriptSearchTarget {
+function target(hit: TranscriptSearch['hits'][number], needle: string): TranscriptHit {
   return {
     turnId: hit.turn_id,
     turnPosition: hit.turn_position,
@@ -49,7 +51,7 @@ function target(hit: TranscriptSearchHit, needle: string): TranscriptSearchTarge
 
 /** Keep the same key when a late transcript response inserts rows above it. */
 export function searchSelection<T extends { key: string }>(
-  hits: readonly TranscriptSearchHit[], sessions: readonly T[], openRow: string | null, pick: string | null,
+  hits: readonly TranscriptSearch['hits'][number][], sessions: readonly T[], openRow: string | null, pick: string | null,
 ) {
   const rows = [...hits.map((_, hit) => ({ key: `hit-${hit}`, hit })), ...sessions];
   const manual = rows.findIndex(row => row.key === pick);

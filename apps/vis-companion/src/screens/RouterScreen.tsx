@@ -13,6 +13,7 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
+import type { ChoiceControl } from '../components/ComposerResponseControls';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { layoutViewport } from '../lib/viewport-metrics';
@@ -44,30 +45,15 @@ interface Props {
   /** The model button. With it the picker opens as a panel standing on that button. */
   anchor?: HTMLElement | null;
   /** The levels of the current model, first in the panel's foot. */
-  reasoning?: ReasoningLevels;
+  reasoning?: ChoiceControl;
   /** The other knobs of the next turn; each shows only when the model has it. */
   knobs?: PickerKnob[];
 }
 
 /** One next-turn setting in the panel's foot: every value side by side. */
-export type PickerKnob = {
-  id: 'speed' | 'verbosity' | 'thinking';
-  label: string;
-  value: string;
-  choices: readonly string[];
-  busy: boolean;
-  choose: (value: string) => void | Promise<void>;
-};
+export type PickerKnob = ChoiceControl & { id: 'speed' | 'verbosity' | 'thinking' };
 
 const KNOB_ICONS = { speed: FastIcon, verbosity: VerbosityIcon, thinking: ThinkingIcon };
-
-export type ReasoningLevels = {
-  label: string;
-  value: string;
-  choices: readonly string[];
-  busy: boolean;
-  choose: (value: string) => void | Promise<void>;
-};
 
 /** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */
 const ANCHORED_WIDTH = 680;

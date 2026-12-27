@@ -207,7 +207,7 @@ export function SessionHeader({
     items: readonly {
       id: string;
       title: string;
-      icon?: import('../lib/view').AppIconName;
+      icon?: import('../lib/wire.generated').ViewAppIcon;
       is_closed?: boolean;
       is_archived?: boolean;
       /** A disconnected app shows its state and its row cannot open it. */

@@ -5,13 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import type {
-  GatewayCapabilities,
   SpeechPrefs,
-  SpeechVoice,
-  SpeechVoices,
   VoiceEngineAbsence,
-  VoiceModelState,
 } from '../../lib/types';
+import type { Capabilities, CapabilitySpeechVoice, CapabilityVoiceEngine, SpeechVoices, VoiceModel } from '../../lib/wire.generated';
 import {
   SPEECH_RATES,
   setSpeechAsrEngine,
@@ -40,7 +37,7 @@ import { Text } from '@/components/ui/text';
 import { SwipeActions } from '../../components/SwipeActions';
 import { LicenceNotice } from './LicenceNotice';
 
-function speechVoiceLabel(voice: SpeechVoice): string {
+function speechVoiceLabel(voice: CapabilitySpeechVoice): string {
   return voice.label ?? voice.id;
 }
 
@@ -164,7 +161,7 @@ function useVoiceLibrary({
   }
 
   /** Samples and custom text share one cancellable preview; neither saves a preference. */
-  async function playSample(voice?: SpeechVoice) {
+  async function playSample(voice?: CapabilitySpeechVoice) {
     if (!voice && !canTest) return;
     cancelAudition();
     const controller = new AbortController();
@@ -289,7 +286,7 @@ function useVoiceLibrary({
     setPending(null);
   }
 
-  async function forget(voice: SpeechVoice) {
+  async function forget(voice: CapabilitySpeechVoice) {
     cancelAudition();
     setPending(voice.id);
     try {
@@ -303,7 +300,7 @@ function useVoiceLibrary({
     setPending(null);
   }
 
-  async function prepareVoice(voice: SpeechVoice, isLicenseAccepted: boolean) {
+  async function prepareVoice(voice: CapabilitySpeechVoice, isLicenseAccepted: boolean) {
     const label = speechVoiceLabel(voice);
     setPending(`install:${voice.id}`);
     setErr(null);
@@ -736,7 +733,7 @@ const SPEECH_RATE_WORDS: Record<string, string> = {
 const DEVICE_VOICE_SAMPLE = 'This is what this voice sounds like.';
 
 type EngineReading = {
-  state: VoiceModelState | null;
+  state: VoiceModel | null;
   /** Set when the direction has NO engine at all — 501, with whatever failed to load. */
   absence: VoiceEngineAbsence | null;
   error: string | null;
@@ -750,7 +747,7 @@ function downloadingIds(readings: EngineReadings): string {
   return ids.length ? JSON.stringify(ids) : '';
 }
 
-type EngineChoice = { id: string; label?: string };
+type EngineChoice = Pick<CapabilityVoiceEngine, 'id' | 'label'>;
 
 function selectedEngine(
   requested: string | null,
@@ -895,7 +892,7 @@ function useSpeechEngines({
   prefs,
   onChange,
 }: SpeechEnginesPanelProps) {
-  const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(() =>
     client.cachedCapabilities(),
   );
   const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
@@ -968,7 +965,7 @@ function useSpeechEngines({
   useEffect(() => () => cancelDeviceAudition(false), [cancelDeviceAudition]);
 
   const readOne = useCallback(
-    async (ask: () => Promise<VoiceModelState>): Promise<EngineReading> => {
+    async (ask: () => Promise<VoiceModel>): Promise<EngineReading> => {
       try {
         return { state: await ask(), absence: null, error: null };
       } catch (cause) {
@@ -992,7 +989,7 @@ function useSpeechEngines({
   const readDirection = useCallback(
     async (
       engines: EngineChoice[],
-      ask: (engine: string | null) => Promise<VoiceModelState>,
+      ask: (engine: string | null) => Promise<VoiceModel>,
     ): Promise<EngineReadings> => {
       const ids: Array<string | null> = engines.length > 0 ? engines.map(({ id }) => id) : [null];
       const answers = await Promise.all(
@@ -1029,7 +1026,7 @@ function useSpeechEngines({
     const tts = pending(movingTts);
     let timer: number | undefined;
     const poll = async () => {
-      const read = async (engines: Set<string>, ask: (engine: string | null) => Promise<VoiceModelState>,
+      const read = async (engines: Set<string>, ask: (engine: string | null) => Promise<VoiceModel>,
         apply: (update: (held: EngineReadings) => EngineReadings) => void) => {
         if (!engines.size) return;
         const rows = await Promise.all([...engines].map(async (id) =>
@@ -1106,7 +1103,7 @@ function useSpeechEngines({
     const busyKey = `${direction}:${engine}`;
     setBusy(busyKey);
     try {
-      let state: VoiceModelState;
+      let state: VoiceModel;
       if (direction === 'asr') state = await client.voiceModel({ start: true, engine });
       else state = await client.speechModel({ start: true, engine, isLicenseAccepted });
       const reading: EngineReading = { state, absence: null, error: null };

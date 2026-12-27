@@ -103,7 +103,8 @@ export function siteOf(stack: string | undefined): string {
 
 type Listener = EventListenerOrEventListenerObject;
 
-interface ListenerGroup {
+/** The listeners of one type that one place in the code added to one kind of target. */
+export interface ListenerGroup {
   target: string;
   type: string;
   site: string;
@@ -140,15 +141,6 @@ export type WatchCollection = (collected: (held: object) => void) => CollectionW
 
 const watchCollection: WatchCollection = (collected) =>
   typeof FinalizationRegistry === 'undefined' ? null : new FinalizationRegistry<object>(collected);
-
-/** One listener group as the report shows it. */
-export interface ListenerGroupReport {
-  target: string;
-  type: string;
-  site: string;
-  live: number;
-  added: number;
-}
 
 /** A counter keyed by where the resource was created. */
 export interface SiteCount {
@@ -190,7 +182,7 @@ export interface PerfReport {
     /** Listeners on elements that are alive but no longer in the document. */
     detached: number;
     detachedByTarget: SiteCount[];
-    groups: ListenerGroupReport[];
+    groups: ListenerGroup[];
   };
   intervals: { live: number; sites: SiteCount[] };
   timeouts: { pending: number; sites: SiteCount[] };
@@ -651,7 +643,7 @@ export function perfReport(): PerfReport {
   }
   let detached = 0;
   const detachedTargets: string[] = [];
-  const groups: ListenerGroupReport[] = [];
+  const groups: ListenerGroup[] = [];
   const observers: ObserverReport[] = [];
   if (state) {
     for (const ref of [...state.elements]) {

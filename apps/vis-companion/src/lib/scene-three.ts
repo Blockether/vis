@@ -16,7 +16,6 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import type { LiveSceneNode } from './live-view';
 import {
   easeAt,
   easeDuration,
@@ -25,10 +24,11 @@ import {
   sceneGap,
   sceneGeometry,
   SCENE_LIGHT,
-  type LiveSceneObject,
   type SceneEase,
   type ScenePose,
 } from './scene';
+import type { LiveNodeOf } from './live-view';
+import type { ViewSceneObject } from './wire.generated';
 
 // The same shading as the terminal rasterizer: flat faces, a camera-space
 // light, and plain sRGB arithmetic, so both surfaces show the same colours.
@@ -85,7 +85,7 @@ interface Drawn {
 }
 
 export interface SceneEngine {
-  update(node: LiveSceneNode): void;
+  update(node: LiveNodeOf<'scene'>): void;
   dispose(): void;
 }
 
@@ -103,7 +103,7 @@ export function createSceneEngine(host: HTMLElement): SceneEngine {
   const geometries = new Map<string, BufferGeometry>();
   const drawn = new Map<string, Drawn>();
   let camera: PerspectiveCamera | OrthographicCamera = new PerspectiveCamera();
-  let current: LiveSceneNode | null = null;
+  let current: LiveNodeOf<'scene'> | null = null;
   let frame = 0;
   // Patches never come exactly one tick apart. Each move lasts as long as the
   // measured gap, so the objects keep moving until the next patch.
@@ -112,7 +112,7 @@ export function createSceneEngine(host: HTMLElement): SceneEngine {
 
   const light = new Vector3(...SCENE_LIGHT.direction).normalize();
 
-  function geometryFor(node: LiveSceneNode, name: string): BufferGeometry | undefined {
+  function geometryFor(node: LiveNodeOf<'scene'>, name: string): BufferGeometry | undefined {
     const shape = sceneGeometry(name, node.meshes);
     if (!shape) return undefined;
     // A custom mesh can be replaced under the same name: key by its content.
@@ -131,7 +131,7 @@ export function createSceneEngine(host: HTMLElement): SceneEngine {
     item.mesh.scale.setScalar(pose.scale);
   }
 
-  function wrapOf(): LiveSceneNode | undefined {
+  function wrapOf(): LiveNodeOf<'scene'> | undefined {
     return current?.is_wrapping ? current : undefined;
   }
 
@@ -168,7 +168,7 @@ export function createSceneEngine(host: HTMLElement): SceneEngine {
   observer.observe(host);
   resize();
 
-  function material(object: LiveSceneObject): ShaderMaterial {
+  function material(object: ViewSceneObject): ShaderMaterial {
     return new ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,

@@ -12,18 +12,10 @@
  * `vis-contract/fixtures/proxy-routes.json`.
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
-
-/** The answer of `GET /v1/proxy` (`proxy` in `vis-contract/schema/gateway.json`). */
-export type ProxyAnswer = {
-  is_enabled: boolean;
-  port: number | null;
-  allowed_domains: string[];
-  denied_domains: string[];
-  ports: number[];
-};
+import type { Proxy } from './wire.generated';
 
 /** The domain and port rules of one proxy. */
-export type ProxyRules = Pick<ProxyAnswer, 'allowed_domains' | 'denied_domains' | 'ports'>;
+export type ProxyRules = Pick<Proxy, 'allowed_domains' | 'denied_domains' | 'ports'>;
 
 /** The proxy of the active gateway. `token` is secret: keep it out of logs. */
 export type PrivateLinkRoute = ProxyRules & { host: string; port: number; token: string };
@@ -84,7 +76,7 @@ const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|::1)$/;
  * this computer reaches no host that this computer cannot reach.
  */
 export function privateLinkRoute(
-  answer: ProxyAnswer | null,
+  answer: Proxy | null,
   base: string,
   token: string | undefined,
 ): PrivateLinkRoute | null {

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { machineKey } from '../../lib/fleet';
-import { ALL_SPACES, onHeadSpaces, type ProjectWindows, type ShelfRest } from '../../lib/gateway';
+import { ALL_SPACES, onHeadSpaces, type ProjectWindows } from '../../lib/gateway';
 import { projectFoldKey, projectRevealKey, readProjectFold, writeProjectFold } from '../../lib/project-fold';
-import type { Session, Space, SpacePage } from '../../lib/wire.generated';
+import type { Session, SessionShelfRest, Space, SpacePage } from '../../lib/wire.generated';
 import type { BandWindow, ArchiveView } from '../../lib/types';
 import { SHELF_ROWS } from './agent-nesting';
 import type { ProjectGroupProps } from './SessionProjectGroups';
@@ -26,7 +26,7 @@ function keepUnchanged<T extends { id: string }>(current: T[], incoming: T[]): T
 // A page whose read has not answered yet paints nothing rather than rows from
 // another place in the project (`ProjectGroup`).
 export const NO_ROWS: Session[] = [];
-export const NO_REST: ShelfRest[] = [];
+export const NO_REST: SessionShelfRest[] = [];
 
 /**
  * How many ARCHIVED Spaces stand on one page of them.
@@ -140,7 +140,7 @@ export function usePageWindow(
     total: number;
     awaiting: Session[];
     spaceSessions: Session[];
-    spaceSessionsRest: ShelfRest[];
+    spaceSessionsRest: SessionShelfRest[];
     bandOffset: number;
     view: ArchiveView;
     read: number;
@@ -264,7 +264,7 @@ export function useSpacePages(
     offset: number;
     spaces: Space[];
     rows: Session[];
-    rest: ShelfRest[];
+    rest: SessionShelfRest[];
   } | null>(() =>
     heldWall
       ? {

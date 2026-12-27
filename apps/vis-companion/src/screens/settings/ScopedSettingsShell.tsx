@@ -2,10 +2,10 @@ import type { ReactNode } from 'react';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Text } from '@/components/ui/text';
 import { scopeTitle } from './machine-settings-model';
-import type { SettingsTarget } from '../../lib/types';
+import type { SettingLevel } from '../../lib/wire.generated';
 
 export function ScopedSettingsShell({ target, catalogLabel, onClose, children }: {
-  target: SettingsTarget;
+  target: SettingLevel;
   catalogLabel?: string;
   onClose: () => void;
   children: ReactNode;
@@ -24,7 +24,7 @@ export function ScopedSettingsShell({ target, catalogLabel, onClose, children }:
 }
 
 export function ScopedSettingsLoading({ target, onClose }: {
-  target: SettingsTarget;
+  target: SettingLevel;
   onClose: () => void;
 }) {
   return (

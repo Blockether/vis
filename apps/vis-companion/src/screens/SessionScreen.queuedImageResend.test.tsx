@@ -2,9 +2,9 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { gatewayCall } from "../test-gateway";
-import { GatewayClient, type TurnCancelOutcome } from "../lib/gateway";
+import { GatewayClient } from "../lib/gateway";
 import { attached } from "../lib/attach-test-fixture";
-import type { Session } from '../lib/wire.generated';
+import type { Session, TurnCancel } from '../lib/wire.generated';
 import { clearDraftMessage, draftMessageKey } from "../lib/draft-messages";
 import { showQueue } from '../test-queue';
 import { attachedTurn, renderSessionScreen, sessionFixture, subscriptionHub, turnRow } from "./session-screen-harness";
@@ -73,8 +73,8 @@ function recordingGateway() {
 it("re-sends the original image bytes after Esc when the screen was opened again", async () => {
   const events = subscriptionHub();
   const gateway = recordingGateway();
-  let acceptStop!: (outcome: TurnCancelOutcome) => void;
-  const cancelTurn = vi.fn(() => new Promise<TurnCancelOutcome>((resolve) => { acceptStop = resolve; }));
+  let acceptStop!: (outcome: TurnCancel) => void;
+  const cancelTurn = vi.fn(() => new Promise<TurnCancel>((resolve) => { acceptStop = resolve; }));
   const client = { cachedRunningTurn: runningTurn, cancelTurn, ...gateway };
   const first = renderSessionScreen({ client, subscriptions: events });
   const editor = () => screen.getByLabelText("Message Vis") as HTMLTextAreaElement;

@@ -23,8 +23,7 @@ import { answerTo, gatewayCall, type Answers, type GatewayCall } from './test-ga
 import { attached } from './lib/attach-test-fixture';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL } from './lib/compat';
 import { searchAnswer, sessionsWindow } from './screens/sessions-screen-harness';
-import type { AttachControl } from './lib/gateway';
-import type { Session } from './lib/wire.generated';
+import type { AttachRequest, Session } from './lib/wire.generated';
 import type { GatewayConn } from './lib/types';
 
 export interface AppMachine {
@@ -158,7 +157,7 @@ export function renderApp({
     if (route === 'updateAttach') {
       const send = streams.get(call.params.stream_id!);
       if (!send) return new Response(null, { status: 404 });
-      const control = call.body as Partial<AttachControl> | null;
+      const control = call.body as Partial<Required<AttachRequest>> | null;
       if (!Array.isArray(control?.attach) || !Array.isArray(control.detach)) return new Response(null, { status: 400 });
       const { attach, detach } = control;
       for (const { session_id, attach_id } of attach) send(attached(session_id, { attach_id }));
