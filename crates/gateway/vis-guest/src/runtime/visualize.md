@@ -6,6 +6,26 @@ Use this when a reader benefits from changing an input or comparing designs.
 Use a sentence for one number and a table for an exact lookup. For a requested
 project change, edit the project. A preview alone does not change the app.
 
+## Show the UI of a project
+
+A preview of a project UI is an exact picture of it, not a sketch. This holds
+for any frontend stack. Draw from scratch only when the project has no UI for
+it, such as a chart or a simulation.
+
+1. Use the real code. Find the component, theme, fonts and icons. Bundle them
+   with the project's own build tool into one inline script and style. Embed
+   fonts and images as data URLs. Build in a temporary folder and remove it.
+2. Change only the proposed part. Replace that component in the preview build
+   and leave the rest of the screen and the project files as they are.
+3. Use real states. Take data from the project's types, fixtures or stories.
+   Include long text, an empty state and an error where they can occur.
+4. Compare with the app. Take screenshots in each theme, on desktop and at
+   390px, and look at them before you show the preview.
+5. Use it as the reader will. Try each control and setting, and close and reopen
+   what opens. Leave no empty area, cut text or animation at the start.
+6. Be honest. If the project cannot be built, use its real tokens and CSS and
+   say what is approximate. Name the checks that you could not run.
+
 ## Design feedback
 
 A design annotation starting with `visualize "name"` identifies a preview. By default,
@@ -35,14 +55,15 @@ Explain the takeaway or what to try in one short sentence.
 
 ## Build the view
 
-- Send a fragment. Keep CSS, JS and data inline. No imports, remote fonts,
+- Send a fragment. Keep CSS, JS and data inline. No runtime imports, remote fonts,
   fetch, external images, storage or calls to the parent. Use native HTML,
   inline SVG or canvas. Escape text from data with textContent.
 - Render useful initial values before any input. Bind events after the markup.
   Use unique IDs, scoped CSS and local state. Test the main action mentally
   against the initial state, limits and empty data.
-- Fit 320px and wider. Use fluid widths, flat surfaces, square corners and
-  light and dark colors via Canvas and CanvasText. Leave the top right free
+- Fit 320px and wider with fluid widths. A project UI keeps its own look. Give
+  other views flat surfaces, square corners and light and dark colors via
+  Canvas and CanvasText. Leave the top right free
   for expand. Avoid viewport heights and nested scrolling.
 - Give controls labels and keyboard focus. Keep units beside values. Announce
   changes with output or aria-live. Respect reduced motion and provide pause
