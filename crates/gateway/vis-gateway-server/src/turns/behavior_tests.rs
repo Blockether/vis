@@ -2142,6 +2142,76 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
     });
 }
 
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_queued_turn_of_a_member_tells_nothing_about_files_of_the_host() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        script.reply("Second.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
+        let file = home.0.join("drop.png");
+        std::fs::write(&file, png).unwrap();
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("own.png"), png).unwrap();
+        let root = folder.to_string_lossy().into_owned();
+        let db = home.db();
+        let bob = vis_store_sqlite::ownership::session::provision(&db, "bob").unwrap();
+        let sid = {
+            use vis_store::{NavigationStore as _, SessionStore as _};
+            let project = db
+                .project_create(&vis_store::NewProject {
+                    owner_id: Some(bob.clone()),
+                    name: "Personal".into(),
+                    root: Some(root.clone()),
+                    ..Default::default()
+                })
+                .unwrap();
+            let sid = db
+                .session_create(&vis_store::NewSession {
+                    root,
+                    owner_id: Some(bob),
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+                .unwrap();
+            db.session_set_project(&sid, Some(&project.id)).unwrap();
+            sid
+        };
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        let request = format!(
+            "{} ../drop.png own.png file://{}",
+            file.display(),
+            file.display()
+        );
+        let queued = h.submit(&sid, json!({"request":request})).await;
+        let queued = queued["turn_id"].as_str().unwrap().to_owned();
+        let list = format!("/v1/sessions/{sid}/turns?status=queued");
+        let (_, rows) = h.call("GET", &list, Value::Null).await;
+        assert_eq!(rows["turns"][0]["turn_id"], json!(queued), "{rows}");
+        assert!(!rows.to_string().contains("image/png"), "{rows}");
+        // An edit of the row is the same.
+        let edit = json!({"request": format!("edited {request}")});
+        let path = format!("/v1/sessions/{sid}/turns/{queued}");
+        let (code, edited) = h.call("PATCH", &path, edit).await;
+        assert_eq!(code, 200, "{edited}");
+        assert!(!edited.to_string().contains("image/png"), "{edited}");
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &queued).await == "completed")
+            .await;
+        drop(db);
+        h.stop().await;
+    });
+}
+
 #[test]
 fn a_restart_keeps_the_queued_times_and_the_pause_marker() {
     run(async {

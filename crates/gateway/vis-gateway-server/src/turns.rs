@@ -1415,8 +1415,24 @@ pub(super) fn with_queue_facts(stored: gateway::Turn, queued: gateway::Turn) -> 
     }
 }
 
+/// Previews of the files that the text names. The host reads no file for a member.
+fn named_files(
+    request: &str,
+    session: &SessionFacts,
+) -> Vec<vis_contract::gateway::AttachmentPreview> {
+    if session.is_member() {
+        return Vec::new();
+    }
+    media::path_previews(request, session.root.as_deref())
+}
+
 /// Previews for a queued edit: what it carries, else the row's own text and files.
-fn edit_previews(rows: &SessionQueue, tid: &str, edit: &mut queue::QueueEdit, root: Option<&str>) {
+fn edit_previews(
+    rows: &SessionQueue,
+    tid: &str,
+    edit: &mut queue::QueueEdit,
+    session: &SessionFacts,
+) {
     if edit.request.is_none() && edit.attachments.is_none() {
         return;
     }
@@ -1432,7 +1448,7 @@ fn edit_previews(rows: &SessionQueue, tid: &str, edit: &mut queue::QueueEdit, ro
         .or_else(|| current.map(|turn| turn.input.attachments.as_slice()));
     previews.attachments = queue::attachment_previews(
         attachments.unwrap_or_default(),
-        media::path_previews(request, root),
+        named_files(request, session),
     );
     edit.previews = previews;
 }
@@ -1935,7 +1951,6 @@ impl NativeTurns {
             query,
         } = call;
         let sid = session.session.id.clone();
-        let root = session.root.clone();
         let state = self.session(&sid);
         let mut slot = Session::lock_for(&state, op).await;
         self.load(&mut slot, &sid).await?;
@@ -1997,7 +2012,7 @@ impl NativeTurns {
                 let mut previews = queue::request_previews(&input.request);
                 previews.attachments = queue::attachment_previews(
                     &input.attachments,
-                    media::path_previews(&input.request, root.as_deref()),
+                    named_files(&input.request, &session),
                 );
                 let accepted = queue
                     .submit(Admission {
@@ -2077,7 +2092,7 @@ impl NativeTurns {
                 if let Some(request) = &edit.request {
                     goals::refuse_control(request)?;
                 }
-                edit_previews(&queue, &tid, &mut edit, root.as_deref());
+                edit_previews(&queue, &tid, &mut edit, &session);
                 let action = edit.action;
                 effects.events = self
                     .queue_result(&sid, &tid, queue.edit(&tid, edit, now))
