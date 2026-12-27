@@ -1,0 +1,157 @@
+[
+  {
+    "message": {
+      "messageId": "00000000000000000000000000000001",
+      "role": "ROLE_USER",
+      "parts": [
+        {
+          "text": "Check the sample."
+        },
+        {
+          "text": "Line 2: λ"
+        }
+      ],
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000001",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "agentId": "cccccccccccccccccccccccccccccccc"
+        }
+      }
+    }
+  },
+  {
+    "statusUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "status": {
+        "state": "TASK_STATE_SUBMITTED"
+      },
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000002",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "statusUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "status": {
+        "state": "TASK_STATE_WORKING"
+      },
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000003",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "statusUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "status": {
+        "state": "TASK_STATE_COMPLETED"
+      },
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000004",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "statusUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "status": {
+        "state": "TASK_STATE_FAILED"
+      },
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000005",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "statusUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "status": {
+        "state": "TASK_STATE_CANCELED"
+      },
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000006",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "statusUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "status": {
+        "state": "TASK_STATE_REJECTED"
+      },
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000007",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "path": "/tasks/remote-task-7:cancel",
+    "body": {
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000008",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  },
+  {
+    "artifactUpdate": {
+      "taskId": "remote-task-7",
+      "contextId": "remote-context-3",
+      "artifact": {
+        "artifactId": "remote-artifact-5",
+        "parts": [
+          {
+            "text": "Sample passed.\n"
+          },
+          {
+            "text": "Count: 2"
+          }
+        ]
+      },
+      "lastChunk": true,
+      "metadata": {
+        "vis": {
+          "messageId": "00000000000000000000000000000009",
+          "conversationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "taskId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  }
+]
