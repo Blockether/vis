@@ -25,7 +25,7 @@ macro_rules! step_input {
 pub(crate) use step_input;
 
 /// Save the messages that start a turn, after the turn row. The author of a Council message
-/// is the session of its entry. No other author is known here.
+/// is the session of its entry. A verified login supplies a person.
 pub(crate) fn start(db: &Connection, turn: &str, input: &NewTurn, now: i64) -> Result<()> {
     let Some(first) = input.council_entry_id else {
         let request = input.user_request.as_deref().unwrap_or_default();
@@ -35,9 +35,9 @@ pub(crate) fn start(db: &Connection, turn: &str, input: &NewTurn, now: i64) -> R
             .filter(|shown| !shown.trim().is_empty() && *shown != request);
         crate::execute_cached(
             db,
-            "INSERT INTO session_message(id,turn_id,position,author_kind,content,display_content,created_at)
-             VALUES(?1,?2,1,'unknown',?3,?4,?5)",
-            params![new_id(db)?, turn, request, shown, now],
+            "INSERT INTO session_message(id,turn_id,position,author_kind,content,display_content,created_at,author_person_id)
+             VALUES(?1,?2,1,CASE WHEN ?6 IS NULL THEN 'unknown' ELSE 'person' END,?3,?4,?5,?6)",
+            params![new_id(db)?, turn, request, shown, now,input.author_person_id],
         )?;
         return Ok(());
     };
@@ -55,6 +55,23 @@ pub(crate) fn start(db: &Connection, turn: &str, input: &NewTurn, now: i64) -> R
     Ok(())
 }
 
+#[cfg(test)]
+mod tests;
+
+/// The queue receipt can commit before the step. Keep authorship across that gap.
+pub(crate) fn stage(db: &Connection, sent: &vis_store::SentMessage, now: i64) -> Result<()> {
+    let changed = crate::execute_cached(db,
+        "INSERT INTO session_message(id,turn_id,position,author_kind,author_person_id,queued_turn_id,created_at)
+         SELECT ?1,?2,(SELECT max(position)+1 FROM session_message WHERE turn_id=?2),
+                CASE WHEN ?3 IS NULL THEN 'unknown' ELSE 'person' END,?3,?4,?5
+         WHERE NOT EXISTS(SELECT 1 FROM session_message WHERE turn_id=?2 AND queued_turn_id=?4)",
+        params![new_id(db)?,sent.into_turn_id,sent.author_person_id,sent.queued_turn_id,now])?;
+    if changed != 1 {
+        return Err(crate::Error::Invalid("Duplicate queued message"));
+    }
+    Ok(())
+}
+
 /// Save the messages that the running turn received before this step.
 pub(crate) fn deliver(
     db: &Connection,
@@ -64,6 +81,11 @@ pub(crate) fn deliver(
     now: i64,
 ) -> Result<()> {
     for message in input {
+        if crate::execute_cached(db,
+            "UPDATE session_message SET iteration_id=?3,content=?4,display_content=?5,attachments=?6
+             WHERE turn_id=?1 AND queued_turn_id=?2 AND iteration_id IS NULL AND content IS NULL",
+            params![turn,message.queued_turn_id.as_str(),iteration,message.request,message.display_request,message.attachment_previews.as_ref().map(payload::pack).transpose()?])?==1 { continue; }
+        // A legacy delivery without a receipt has no verified author.
         crate::execute_cached(
             db,
             "INSERT INTO session_message(id,turn_id,position,iteration_id,author_kind,content,display_content,attachments,queued_turn_id,created_at)
@@ -93,7 +115,8 @@ pub(crate) fn copy<'a>(
 ) -> Result<()> {
     let found = crate::rows(
         db,
-        "SELECT id,iteration_id FROM session_message WHERE turn_id=?1 ORDER BY position",
+        "SELECT id,iteration_id FROM session_message WHERE turn_id=?1
+         AND (queued_turn_id IS NULL OR iteration_id IS NOT NULL) ORDER BY position",
         [old],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
     )?;

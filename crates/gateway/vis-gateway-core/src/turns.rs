@@ -30,10 +30,52 @@ pub enum Operation {
 
 #[derive(Clone, Debug, Default)]
 pub struct Query {
+    /// Gateway-local person row from a verified interactive login, never a body field.
+    pub author_person_id: Option<String>,
     pub automation: bool,
     pub queued_only: bool,
     pub owner_wait_ms: Option<u64>,
     pub wait_ms: Option<u64>,
+}
+
+impl Query {
+    pub(crate) fn for_request(request: &crate::Request) -> Self {
+        let author_person_id = if request.agent_session().is_some() {
+            None
+        } else if request.is_owner_login() {
+            Some("local".into())
+        } else {
+            request.member().map(str::to_owned)
+        };
+        Self {
+            author_person_id,
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn author_requires_an_interactive_login() {
+    let request = || crate::Request::new("POST", "/");
+    assert_eq!(Query::for_request(&request()).author_person_id, None);
+    assert_eq!(
+        Query::for_request(&request().with_member("member"))
+            .author_person_id
+            .as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        Query::for_request(&request().with_owner_login())
+            .author_person_id
+            .as_deref(),
+        Some("local")
+    );
+    assert_eq!(
+        Query::for_request(&request().with_owner_login().with_agent_session("agent"))
+            .author_person_id,
+        None
+    );
 }
 
 #[derive(Clone, Debug)]

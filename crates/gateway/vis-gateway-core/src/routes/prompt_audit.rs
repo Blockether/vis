@@ -313,7 +313,7 @@ fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
                     "request": request,
                     "display_request": format!("Prompt audit: apply {count} change request(s)"),
                 }),
-                query: Query::default(),
+                query: Query::for_request(req),
             })
             .await?;
         let Body::Bytes(bytes) = reply.body else {

@@ -54,6 +54,12 @@ fn put(
     Ok(())
 }
 fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
+    for sent in &queue.sent_messages {
+        if !is_current_turn(db, sid, &sent.into_turn_id)? {
+            return Err(crate::Error::Invalid("Wrong delivery turn."));
+        }
+        crate::messages::stage(db, sent, at)?;
+    }
     for sent in &queue.sent_attachments {
         if !is_current_turn(db, sid, &sent.into_turn_id)? {
             return Err(crate::Error::Invalid("Wrong delivery turn."));

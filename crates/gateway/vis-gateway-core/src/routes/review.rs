@@ -64,7 +64,7 @@ fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
                     session: facts,
                     turn_id: String::new(),
                     body: json!({"request":request}),
-                    query: Query::default(),
+                    query: Query::for_request(req),
                 })
                 .await?;
             if let Some(view) = view.as_object_mut() {

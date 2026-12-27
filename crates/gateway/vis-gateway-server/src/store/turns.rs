@@ -787,6 +787,19 @@ impl NativeStore {
                     })
                 })
                 .collect::<db::Result<_>>()?;
+            let sent_messages = sent
+                .iter()
+                .map(|turn| {
+                    Ok(db::SentMessage {
+                        into_turn_id: turn
+                            .into_turn_id
+                            .clone()
+                            .ok_or(db::Error::Invalid("Missing delivery turn."))?,
+                        author_person_id: turn.input.author_person_id.clone(),
+                        queued_turn_id: turn.turn_id.clone(),
+                    })
+                })
+                .collect::<db::Result<_>>()?;
             let sent_receipts = sent
                 .iter()
                 .map(|turn| receipt(turn, SENT))
@@ -811,6 +824,7 @@ impl NativeStore {
                 .collect::<db::Result<_>>()?;
             let update = db::QueueUpdate {
                 turns,
+                sent_messages,
                 sent_receipts,
                 sent_attachments,
                 owner,
@@ -826,6 +840,7 @@ impl NativeStore {
                     &db::NewTurn {
                         id: Some(turn.turn_id),
                         session_id: sid,
+                        author_person_id: turn.input.author_person_id,
                         user_request: Some(turn.presentation.request),
                         display_request: turn.presentation.display_request,
                         request_kind: if turn.council_entry_id.is_some() {
@@ -1420,6 +1435,38 @@ mod tests {
     fn status<'a>(store: &'a NativeStore, tid: &str) -> StoreFuture<'a, db::TurnStatus> {
         let tid = tid.to_owned();
         store.call(move |w| Ok(w.db.turn_states(&tid)?.pop().unwrap().status))
+    }
+
+    #[test]
+    fn queued_author_survives_private_storage_only() {
+        use vis_engine::queue::{Admission, SessionQueue, Submission};
+        let mut queue = SessionQueue::new("session".into());
+        for id in ["run", "queued"] {
+            queue
+                .submit(Admission {
+                    turn_id: id.into(),
+                    now: 1,
+                    pick: Default::default(),
+                    previews: Default::default(),
+                    input: Submission {
+                        author_person_id: Some("verified-member".into()),
+                        request: id.into(),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        let turn = queue.get("queued").unwrap();
+        let restored = queued_turn(json!({"turn":turn,"input":turn.input})).unwrap();
+        assert_eq!(
+            restored.input.author_person_id.as_deref(),
+            Some("verified-member")
+        );
+        assert!(
+            !serde_json::to_string(&restored.wire())
+                .unwrap()
+                .contains("verified-member")
+        );
     }
 
     #[tokio::test]

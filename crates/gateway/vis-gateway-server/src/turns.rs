@@ -1986,6 +1986,7 @@ impl NativeTurns {
                 let mut input = queue::validate_submission(body, None)
                     .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
                 input.automation = query.automation;
+                input.author_person_id = query.author_person_id;
                 goals::refuse_control(&input.request)?;
                 // A value in the request reaches neither the store nor the prompt.
                 if let Some(gateway) = self.gateway() {
@@ -2092,6 +2093,7 @@ impl NativeTurns {
                 if let Some(request) = &edit.request {
                     goals::refuse_control(request)?;
                 }
+                edit.author_person_id = query.author_person_id;
                 edit_previews(&queue, &tid, &mut edit, &session);
                 let action = edit.action;
                 effects.events = self
@@ -3308,6 +3310,10 @@ impl driver::Policy for TurnPolicy {
             .filter_map(|row| {
                 // take_marked moved the input out of the byte-free receipt.
                 let mut receipt = queue.get(&row.turn_id)?.clone();
+                receipt
+                    .input
+                    .author_person_id
+                    .clone_from(&row.input.author_person_id);
                 receipt.input.attachments.clone_from(&row.input.attachments);
                 Some(receipt)
             })

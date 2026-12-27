@@ -40,6 +40,9 @@ fn invalid(message: &'static str) -> AdmissionError {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Submission {
+    /// Private queue metadata. Set after parsing an untrusted request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_person_id: Option<String>,
     /// Set by the scheduler, including when it targets an existing web session.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub automation: bool,
@@ -69,12 +72,28 @@ impl Submission {
     }
 }
 
+fn reject_authorship(body: &Value) -> Result<(), AdmissionError> {
+    if [
+        "author",
+        "author_kind",
+        "author_person_id",
+        "author_session_id",
+    ]
+    .iter()
+    .any(|key| body.get(*key).is_some())
+    {
+        return Err(invalid("The gateway sets the message author."));
+    }
+    Ok(())
+}
+
 /// The host checks archive status and resolves uploads and comments before admission.
 /// Pass resolved comment text here; the host clears the drafts after acceptance.
 pub fn validate_submission(
     mut body: Value,
     comments: Option<&str>,
 ) -> Result<Submission, AdmissionError> {
+    reject_authorship(&body)?;
     let input = body
         .as_object_mut()
         .ok_or_else(|| invalid("invalid request"))?;
@@ -285,6 +304,9 @@ impl Turn {
         }
         let sent = edit.request.is_some();
         let named = edit.display_request.is_some();
+        if sent || named || edit.attachments.is_some() {
+            self.input.author_person_id = edit.author_person_id.take();
+        }
         if let Some(request) = edit.request.take() {
             self.input.request = request.clone();
             self.presentation.request = request;
@@ -450,6 +472,7 @@ pub enum EditAction {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueEdit {
+    pub author_person_id: Option<String>,
     pub request: Option<String>,
     pub display_request: Option<String>,
     pub attachments: Option<Vec<serde_json::Map<String, Value>>>,
@@ -465,6 +488,7 @@ pub struct QueueEdit {
 impl QueueEdit {
     /// Parse the queue body before resolving any new preview data.
     pub fn parse(body: &Value) -> Result<Self, AdmissionError> {
+        reject_authorship(body)?;
         if !QUEUE_EDIT_FIELDS.iter().any(|key| body.get(*key).is_some()) {
             return Err(invalid(
                 "request, display_request, attachments, deliver, queue_position or edit_action is required",
@@ -478,6 +502,7 @@ impl QueueEdit {
             ));
         }
         Ok(Self {
+            author_person_id: None,
             request: request_field(body)?,
             display_request: display_request_field(body)?,
             attachments: attachments_field(body)?,
@@ -1427,6 +1452,83 @@ impl SessionQueue {
 #[cfg(test)]
 mod staged_tests {
     use super::*;
+
+    #[test]
+    fn only_the_host_sets_a_message_author() {
+        for field in [
+            "author",
+            "author_kind",
+            "author_person_id",
+            "author_session_id",
+        ] {
+            let forged = json!({"request":"run",(field):"forged"});
+            assert!(validate_submission(forged.clone(), None).is_err());
+            assert!(QueueEdit::parse(&forged).is_err());
+        }
+        let mut input = validate_submission(json!({"request":"run"}), None).unwrap();
+        assert_eq!(input.author_person_id, None);
+        input.author_person_id = Some("member".into());
+        assert_eq!(
+            serde_json::from_value::<Submission>(json!(input)).unwrap(),
+            input
+        );
+    }
+    #[test]
+    fn moving_keeps_the_author_but_replacing_text_uses_the_editor() {
+        let mut queue = SessionQueue::new("session".into());
+        for id in ["run", "one", "two"] {
+            queue
+                .submit(Admission {
+                    turn_id: id.into(),
+                    now: 1,
+                    pick: Default::default(),
+                    previews: Default::default(),
+                    input: Submission {
+                        request: id.into(),
+                        author_person_id: Some("first".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        let editor = || QueueEdit {
+            author_person_id: Some("editor".into()),
+            ..Default::default()
+        };
+        queue
+            .edit(
+                "two",
+                QueueEdit {
+                    queue_position: Some(1),
+                    ..editor()
+                },
+                2,
+            )
+            .unwrap();
+        queue
+            .edit(
+                "one",
+                QueueEdit {
+                    request: Some("revised".into()),
+                    ..editor()
+                },
+                3,
+            )
+            .unwrap();
+        queue.send_now(4);
+        let (sent, _) = queue.take_marked("run", 1, 5);
+        assert_eq!(
+            sent.iter()
+                .map(|d| d.input.author_person_id.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("first"), Some("editor")]
+        );
+        assert!(
+            !serde_json::to_string(&sent[0].user_input())
+                .unwrap()
+                .contains("author_person_id")
+        );
+    }
 
     #[test]
     fn only_the_scheduler_marks_a_submission_as_automated() {

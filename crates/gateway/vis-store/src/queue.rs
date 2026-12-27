@@ -61,8 +61,16 @@ pub struct SentAttachments {
     pub attachments: Vec<NewAttachment>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SentMessage {
+    pub into_turn_id: String,
+    pub author_person_id: Option<String>,
+    pub queued_turn_id: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueUpdate {
+    pub sent_messages: Vec<SentMessage>,
     pub turns: Vec<PendingTurnInput>,
     pub hold: Option<Value>,
     pub owner: PendingOwner,

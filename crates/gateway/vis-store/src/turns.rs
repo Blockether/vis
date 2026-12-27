@@ -74,6 +74,9 @@ impl std::str::FromStr for PriorOutcome {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct NewTurn {
+    /// Set from trusted admission, never from a serialized client turn.
+    #[serde(skip)]
+    pub author_person_id: Option<String>,
     pub id: Option<String>,
     pub session_id: String,
     pub user_request: Option<String>,

@@ -152,6 +152,7 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
         )?;
     }
     let query = crate::turns::Query {
+        author_person_id: crate::turns::Query::for_request(r).author_person_id,
         automation: false,
         queued_only: r.query_str("status").as_deref() == Some("queued"),
         owner_wait_ms: if op == Operation::Get {
