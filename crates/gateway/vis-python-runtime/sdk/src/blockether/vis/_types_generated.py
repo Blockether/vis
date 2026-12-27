@@ -3156,10 +3156,25 @@ class SourceSpan(TypedDict):
     end: int
 
 
-class FaultDetail(TypedDict):
-    """Where a failed block failed."""
+class RuntimeOutsideCode(TypedDict):
+    """The code that failed outside a block, with its neighbours. The block has only
+    the call.
+    """
 
-    span: SourceSpan
+    name: NotRequired[str]
+    path: NotRequired[str]
+    text: str
+    start_line: int
+    line: int
+
+
+class FaultDetail(TypedDict):
+    """Where a failed block failed: the place in its code, and the code outside it that
+    this place called.
+    """
+
+    span: NotRequired[SourceSpan]
+    outside: NotRequired[RuntimeOutsideCode]
 
 
 ActivityState: TypeAlias = Literal[

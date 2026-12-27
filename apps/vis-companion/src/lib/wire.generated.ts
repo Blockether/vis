@@ -133,9 +133,10 @@ export type JsonValue =
 /** The state of a step or a block. */
 export type StepStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
-/** Where a failed block failed. */
+/** Where a failed block failed: the place in its code, and the code outside it that this place called. */
 export interface FaultDetail {
-  span: SourceSpan;
+  span?: SourceSpan;
+  outside?: RuntimeOutsideCode;
 }
 
 /** A range of UTF-8 bytes in code, not in display_code. */
@@ -6875,6 +6876,20 @@ export interface RuntimeGuestContext {
     project_root_path: string;
   } & { [key: string]: string };
   typed_handles: true;
+}
+
+/** The code that failed outside a block, with its neighbours. */
+export interface RuntimeOutsideCode {
+  /** The function that failed. */
+  name?: string;
+  /** The file as the agent writes it. */
+  path?: string;
+  /** Whole lines. */
+  text: string;
+  /** The number of the first line of the text. */
+  start_line: number;
+  /** The number of the line that failed. */
+  line: number;
 }
 
 /** The vis-runtime.json file at the root of a runtime package. */

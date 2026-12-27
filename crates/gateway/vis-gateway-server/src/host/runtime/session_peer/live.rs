@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::lock::Lock;
+use vis_contract::gateway::FaultDetail;
 use vis_guest::{
     CallId,
     native::{
@@ -557,19 +558,7 @@ fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) 
             }
             value = row.remove("value");
             if error.is_none() {
-                error = row.remove("fault").map(|fault_value| Fault {
-                    code: fault_value
-                        .get("code")
-                        .and_then(Value::as_str)
-                        .unwrap_or("eval-error")
-                        .into(),
-                    message: fault_value
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("The block failed.")
-                        .into(),
-                    data: Some(fault_value),
-                });
+                error = row.remove("fault").map(eval_fault);
             }
             repaired = row.get("repair").and_then(|change| repair(source, change));
         }
@@ -593,6 +582,34 @@ fn append_display(stdout: &mut String, display: String) {
     } else {
         stdout.push_str(&display);
     }
+}
+
+/// The error of a block, as its runtime reports it.
+#[derive(Deserialize)]
+struct EvalFault {
+    code: String,
+    message: String,
+    #[serde(flatten)]
+    detail: FaultDetail,
+}
+
+fn eval_fault(value: Value) -> Fault {
+    serde_json::from_value(value).map_or_else(
+        |_| Fault {
+            code: "eval-error".into(),
+            message: "The block failed.".into(),
+            data: None,
+        },
+        |EvalFault {
+             code,
+             message,
+             detail,
+         }| Fault {
+            code,
+            message,
+            data: Some(json!(detail)),
+        },
+    )
 }
 
 /// The bytes of the source that the runtime replaced.
@@ -634,6 +651,21 @@ mod evaluation_tests {
             repair(repaired, &json!({"start":1,"end":2,"text":""})),
             None
         );
+    }
+
+    #[test]
+    fn a_fault_keeps_its_place_and_the_code_outside_the_block() {
+        let detail = json!({"span": {"start": 1, "end": 4},
+            "outside": {"name": "helper", "text": "def helper(): 1 / 0", "start_line": 1, "line": 1}});
+        let mut fault = detail.clone();
+        fault["code"] = json!("syntax");
+        fault["message"] = json!("ZeroDivisionError: division by zero");
+        let read = eval_fault(fault);
+        assert_eq!(read.code, "syntax");
+        assert_eq!(read.message, "ZeroDivisionError: division by zero");
+        assert_eq!(read.data, Some(detail));
+        let broken = eval_fault(json!({"code": 1}));
+        assert_eq!((broken.code.as_str(), broken.data), ("eval-error", None));
     }
 
     #[test]

@@ -20,6 +20,12 @@ struct Answer<'a> {
     #[serde(borrow)]
     display: Option<&'a str>,
     repair: Option<Repair>,
+    fault: Option<FaultPlace>,
+}
+
+#[derive(Deserialize)]
+struct FaultPlace {
+    span: Option<Span>,
 }
 
 #[derive(Deserialize)]
@@ -530,9 +536,7 @@ fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
     } else {
         source
     };
-    if let Some(location) = value.get("fault").and_then(|fault| fault.get("span")) {
-        let location =
-            Span::deserialize(location).map_err(|_| wire::invalid("invalid fault span"))?;
+    if let Some(location) = answer.fault.and_then(|fault| fault.span) {
         span(&location, actual)?;
     }
     Ok(())

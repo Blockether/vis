@@ -6,6 +6,7 @@ import contextlib
 import importlib
 import inspect
 import io
+import json
 import linecache
 import os
 import re
@@ -326,11 +327,8 @@ def shown_path(filename):
     return path
 
 
-def excerpt(filename, line, first, last, text=""):
-    """The failed line with a mark, and its neighbours from `first` to `last`.
-
-    A file has the numbers that `show` gives. In an earlier block they name nothing.
-    """
+def outside_code(name, filename, line, first, last, text=""):
+    """The failed line and its neighbours from `first` to `last`, as data for the host."""
     linecache.checkcache(filename)
     lines = linecache.getlines(filename)
     if line <= len(lines):
@@ -338,20 +336,22 @@ def excerpt(filename, line, first, last, text=""):
         rows = lines[first - 1 : min(last, line + CONTEXT_LINES)]
     else:
         first, rows = line, [text]
+    code = {} if name == "<module>" else {"name": text_prefix(name, 1024)}
     if filename.startswith("<vis-"):
+        # The line numbers of an earlier block name nothing that the agent sees.
         rows = textwrap.dedent("".join(rows)).splitlines()
-    rows = [row.rstrip()[:MAX_LINE_CHARS] for row in rows]
-    if not any(rows):
-        return ""
-    width = len(str(first + len(rows) - 1))
-    return "".join(
-        f"\n{'>' if at == line else ' '} "
-        + (row if filename.startswith("<vis-") else f"{at:>{width}}│ {row}")
-        for at, row in enumerate(rows, start=first)
-    )
+        first, line = 1, line - first + 1
+    else:
+        code["path"] = text_prefix(shown_path(filename), 4096) or "<unknown>"
+    text = "\n".join(row.rstrip()[:MAX_LINE_CHARS] for row in rows)
+    return code | {
+        "text": text_prefix(text, 4096),
+        "start_line": first,
+        "line": line,
+    }
 
 
-def outside_place(error, filename):
+def failed_outside(error, filename):
     """The code that failed outside this block, or None.
 
     The span names only the call in this block. A helper of an earlier block, a
@@ -363,32 +363,27 @@ def outside_place(error, filename):
         and type(error.lineno) is int
         and error.lineno > 0
     ):
-        path, line = error.filename, error.lineno
-        if path == filename:
+        if error.filename == filename:
             return None
         text = error.text if type(error.text) is str else ""
-        return f"in {shown_path(path)}:{line}" + excerpt(
-            path, line, 1, sys.maxsize, text
+        return outside_code(
+            "<module>", error.filename, error.lineno, 1, sys.maxsize, text
         )
     calls = [
         (frame.f_code, line) for frame, line in traceback.walk_tb(error.__traceback__)
     ]
     inside = [at for at, (code, _) in enumerate(calls) if code.co_filename == filename]
     below = calls[inside[-1] + 1 :] if inside else calls
-    code, line = next(
-        ((c, n) for c, n in reversed(below) if n and own_code(c.co_filename)), (None, 0)
-    )
-    if code is None:
-        return None
-    path = code.co_filename
-    where = [] if code.co_name == "<module>" else [code.co_name]
-    if not path.startswith("<"):
-        where.append(f"{shown_path(path)}:{line}")
-    last = max((n for *_, n in code.co_lines() if n), default=line)
-    return f"in {', '.join(where)}" + excerpt(path, line, code.co_firstlineno, last)
+    for code, line in reversed(below):
+        if line and own_code(code.co_filename):
+            last = max((n for *_, n in code.co_lines() if n), default=line)
+            return outside_code(
+                code.co_name, code.co_filename, line, code.co_firstlineno, last
+            )
+    return None
 
 
-def fault(error, source, filename, name, maximum, *, restored=False):
+def fault(error, source, filename, maximum, *, restored=False):
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
         code = "syntax" if isinstance(error, SyntaxError) else "python"
@@ -431,14 +426,16 @@ def fault(error, source, filename, name, maximum, *, restored=False):
                 .removeprefix("assert ")
             )
     message = f"{type(error).__name__}: {detail}"
-    if place := outside_place(error, filename):
-        # A long message must not push its place out.
-        place = "\n" + place
-        message = text_prefix(message, max(0, maximum - len(place.encode()))) + place
     result = {"code": code, "message": text_prefix(message, maximum) or "Error"}
+    if outside := failed_outside(error, filename):
+        result["outside"] = outside
     if loc is not None:
         result["span"] = loc
-        result["frames"] = [{"name": name, "span": loc}]
+    # The host counts the whole fault as JSON, with each escape. More ends the session.
+    size = maximum
+    while size > 1 and len(json.dumps(result, ensure_ascii=False).encode()) > maximum:
+        size //= 2
+        result["message"] = text_prefix(message, size)
     return result
 
 

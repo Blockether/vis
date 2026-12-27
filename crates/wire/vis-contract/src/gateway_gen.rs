@@ -427,11 +427,15 @@ pub struct DictationStart {
     pub ticket: String,
 }
 
-/// Where a failed block failed.
+/// Where a failed block failed: the place in its code, and the code outside it that this place
+/// called.
 /// `gateway.json` `/$defs/fault_detail`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FaultDetail {
-    pub span: SourceSpan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<SourceSpan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<crate::runtime::OutsideCode>,
 }
 
 /// `gateway.json` `/$defs/session_fork_turns/properties/turns/items`.

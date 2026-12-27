@@ -7,3 +7,41 @@ crate::vocab::vocabulary! {
         Code => "code",
     }
 }
+
+/// The code that failed outside a block, with its neighbours. The block has only the call.
+/// `runtime.json` `/$defs/outside_code`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OutsideCode {
+    /// The function that failed. Absent when the runtime does not know it.
+    /// Bounds: `minLength` 1, `maxLength` 1024.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The file as the agent writes it. Absent for a helper of an earlier block: its line numbers
+    /// name nothing that the agent sees.
+    /// Bounds: `minLength` 1, `maxLength` 4096.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Whole lines. Empty when the runtime cannot read the file.
+    /// Bounds: `maxLength` 4096.
+    pub text: String,
+    /// The number of the first line of the text.
+    /// Bounds: `minimum` 1.
+    pub start_line: u64,
+    /// The number of the line that failed.
+    /// Bounds: `minimum` 1.
+    pub line: u64,
+}
+
+impl OutsideCode {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(text: String, start_line: u64, line: u64) -> Self {
+        Self {
+            name: None,
+            path: None,
+            text,
+            start_line,
+            line,
+        }
+    }
+}

@@ -856,7 +856,6 @@ class Peer:
                 error,
                 source,
                 filename,
-                name,
                 self.wire.limits["metadata_bytes"],
                 restored=self.restored,
             )

@@ -16,8 +16,9 @@ use vis_contract::{
     calls::Unfinished,
     content::{Block, BlockConversationPhase},
     event::{Payload, TurnFile},
-    gateway::{StepRevision, TurnSettledStatus as Status},
+    gateway::{FaultDetail, StepRevision, TurnSettledStatus as Status},
     open::Object,
+    runtime::OutsideCode,
 };
 use vis_engine::{
     driver::{
@@ -2134,6 +2135,38 @@ impl Policy for Masking {
         let token = github_token();
         Box::pin(async move { text.replace(&token, "[secret:GITHUB_TOKEN]") })
     }
+}
+
+#[test]
+fn the_code_around_an_error_is_masked_too() {
+    let token = github_token();
+    let host = Scripted::new(vec![tool_reply("a", "read()"), reply("done")]);
+    host.results.lock().push_back(ToolResult {
+        error: Some("KeyError: 'a'".into()),
+        result_detail: Some(FaultDetail {
+            span: None,
+            outside: Some(OutsideCode {
+                path: Some("lib.py".into()),
+                ..OutsideCode::new(format!("TOKEN = '{token}'\nrow['a']"), 1, 2)
+            }),
+        }),
+        ..ToolResult::default()
+    });
+    terminal(run_ready(run_turn(host.ports(&Masking), plan(), &Cancel::default())).unwrap());
+    let sent = last_tool_text(&host.requests.lock()[1]);
+    assert!(sent.contains("TOKEN = '[secret:GITHUB_TOKEN]'"), "{sent}");
+    assert!(
+        sent.contains("in lib.py:2") && !sent.contains(&token),
+        "{sent}"
+    );
+    let records = format!("{:?}", host.records.lock());
+    assert!(records.contains("row['a']") && !records.contains(&token));
+    let events = host.events.lock();
+    assert!(
+        events
+            .iter()
+            .all(|event| !format!("{:?}", event.payload).contains(&token))
+    );
 }
 
 #[test]

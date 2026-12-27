@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT.parents[2] / "contract"
 FIXTURES = CONTRACT / "fixtures/runtime-session"
 CODEC = {"id": "vis-python-data", "version": 1}
+PEER_METADATA_BYTES = 64 << 10
 SOCKET_TMP = None if os.name == "nt" else "/tmp"
 
 
@@ -54,7 +55,12 @@ def schema_validator():
 
     schemas = [
         json.loads((CONTRACT / "schema" / name).read_text(encoding="utf-8"))
-        for name in ("runtime-session.json", "runtime-package.json", "common.json")
+        for name in (
+            "runtime-session.json",
+            "runtime-package.json",
+            "runtime.json",
+            "common.json",
+        )
     ]
     registry = Registry().with_resources(
         (schema["$id"], Resource.from_contents(schema)) for schema in schemas
@@ -999,55 +1005,93 @@ print((await reply)[:2])""",
         self.assertIsNone(
             fault(3, f"{helper}\n{setup}\nimport sys; sys.path.insert(0, '.')")
         )
+        price = '    value = row["price"]'
         cases = [
             # A helper of an earlier block. Its line numbers mean nothing to the agent.
             (
                 'read({"a": 1})',
-                "KeyError: 'price'\nin read\n"
-                "  def read(row):\n"
-                "      size = len(row)\n"
-                ">     return row['price'] * size",
+                "KeyError: 'price'",
+                {
+                    "name": "read",
+                    "text": helper.partition("\n")[2],
+                    "start_line": 1,
+                    "line": 3,
+                },
             ),
             # The deepest line of an imported project file, not its caller.
             (
                 'import helpmod; helpmod.outer({"a": 1})',
-                "KeyError: 'price'\nin inner, helpmod.py:6\n"
-                "  5│ def inner(row):\n"
-                '> 6│     value = row["price"]\n'
-                "  7│     return value",
+                "KeyError: 'price'",
+                {
+                    "name": "inner",
+                    "path": "helpmod.py",
+                    "text": f"def inner(row):\n{price}\n    return value",
+                    "start_line": 5,
+                    "line": 6,
+                },
             ),
             # Source text that is not this block.
             (
                 "import broken",
-                "SyntaxError: invalid syntax\nin broken.py:2\n  1│ a = 1\n> 2│ b = = 2",
+                "SyntaxError: invalid syntax",
+                {
+                    "path": "broken.py",
+                    "text": "a = 1\nb = = 2",
+                    "start_line": 1,
+                    "line": 2,
+                },
             ),
             # The agent repaired one line. The file on disk is what counts.
             (
                 "Path('broken.py').write_text('a = 1\\nb = 2\\nc = = 3\\n')\nimport broken",
-                "SyntaxError: invalid syntax\nin broken.py:3\n"
-                "  1│ a = 1\n  2│ b = 2\n> 3│ c = = 3",
+                "SyntaxError: invalid syntax",
+                {
+                    "path": "broken.py",
+                    "text": "a = 1\nb = 2\nc = = 3",
+                    "start_line": 1,
+                    "line": 3,
+                },
             ),
             (
                 "import ast; ast.parse('a = 1\\nb = = 2')",
-                "SyntaxError: invalid syntax\nin <unknown>:2\n> 2│ b = = 2",
+                "SyntaxError: invalid syntax",
+                {"path": "<unknown>", "text": "b = = 2", "start_line": 2, "line": 2},
+            ),
+            (
+                "import ast; ast.parse('b = = 2', '')",
+                "SyntaxError: invalid syntax",
+                {"path": "<unknown>", "text": "b = = 2", "start_line": 1, "line": 1},
             ),
             # The span of the block already names these places.
-            ("1 / 0", "ZeroDivisionError: division by zero"),
+            ("1 / 0", "ZeroDivisionError: division by zero", None),
             (
                 "def local():\n    return [][0]\nlocal()",
                 "IndexError: list index out of range",
+                None,
             ),
             # The code of a library says nothing about the mistake.
             (
                 "json.loads('x')",
                 "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+                None,
             ),
         ]
-        for ident, (source, message) in enumerate(cases, start=4):
+        for ident, (source, message, outside) in enumerate(cases, start=4):
             with self.subTest(source=source):
                 result = fault(ident, source)
                 self.assertEqual(result["message"], message)
+                self.assertEqual(result.get("outside"), outside)
                 self.assertIn("span", result)
+
+    def test_a_very_long_error_fits_the_limit_of_the_host(self):
+        host = self.host()
+        limit = PEER_METADATA_BYTES
+        for ident, text in enumerate(('"x" * 100_000', '"\\0" * 100_000'), start=3):
+            self.evaluate(host, ident, f"raise ValueError({text})")
+            fault = self.terminal(host, ident)[0]["fault"]
+            size = len(json.dumps(fault, ensure_ascii=False).encode())
+            self.assertLessEqual(size, limit)
+            self.assertGreater(size, limit // 4)
 
     def test_a_syntax_error_without_an_end_keeps_its_place(self):
         # Python gives this error the end offset 0.
@@ -2644,8 +2688,13 @@ class SessionStateRestore(unittest.TestCase):
         fresh = self.fresh(self.capture(host, 4)[0])
         self.evaluate(fresh, 4, "second({})")
         self.assertEqual(
-            self.terminal(fresh, 4)[0]["fault"]["message"],
-            "KeyError: 'b'\nin second\n  def second(x):\n>     return x['b']",
+            self.terminal(fresh, 4)[0]["fault"]["outside"],
+            {
+                "name": "second",
+                "text": "def second(x):\n    return x['b']",
+                "start_line": 1,
+                "line": 2,
+            },
         )
 
     def test_default_imports_are_available_and_do_not_fill_checkpoints(self):

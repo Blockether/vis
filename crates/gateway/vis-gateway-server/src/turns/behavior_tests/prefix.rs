@@ -448,10 +448,11 @@ impl Tools for Work {
             let source = call.source.clone();
             let mut text = format!("output of {source} {}", "word ".repeat(120));
             let fault = source.find("fault").map(|at| FaultDetail {
-                span: SourceSpan {
+                span: Some(SourceSpan {
                     start: at as u64,
                     end: source.len() as u64,
-                },
+                }),
+                outside: None,
             });
             match source.as_str() {
                 "image" => {

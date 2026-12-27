@@ -393,18 +393,7 @@
         "code": {"type": "string", "minLength": 1, "maxLength": 128, "x-vis-max-bytes": 128},
         "message": {"type": "string", "minLength": 1, "maxLength": 65536, "x-vis-max-bytes": 65536},
         "span": {"$ref": "#/$defs/span"},
-        "frames": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-vis-max-bytes": 1024},
-              "span": {"$ref": "#/$defs/span"}
-            },
-            "required": ["name"]
-          }
-        }
+        "outside": {"$ref": "runtime.json#/$defs/outside_code"}
       },
       "required": ["code", "message"]
     },

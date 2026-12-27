@@ -39,6 +39,7 @@ import { liveRunName } from './live-record';
 import { AppAttachmentRow, type AppFile } from './AppAttachment';
 import { LiveView } from './LiveView';
 import { SyntaxCodeBlock } from './CodeBlock';
+import { languageOfPath } from '../lib/syntax';
 import { JustifiedProse } from './JustifiedProse';
 import { InlineMarkdown, LocalAttachmentPreview, Markdown, type OpenAttachment } from './Markdown';
 import {
@@ -127,6 +128,7 @@ import type {
   TranscriptionSegment,
   TurnCouncil,
   AttachmentPreview,
+  RuntimeOutsideCode,
 } from '@/lib/wire.generated';
 import type {
   GatewayAttachment,
@@ -715,11 +717,31 @@ function outputPreview(text: string) {
 // Rotating each SVG path invalidates layout on every frame when a run opens.
 const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
 
-function BlockCode({ value, language, stop, failed, error }: {
+/** The code outside the block that failed: a helper of an earlier block, a project file or parsed text. */
+function OutsideCode({ code: { name, path, text, start_line, line }, language }: { code: RuntimeOutsideCode; language: string }) {
+  const place = [name, path && `${path}:${line}`].filter(Boolean).join(', ');
+  return (
+    <div data-outside-code className="mt-(--layout-sm)">
+      <Text as="p" variant="tally" className="[overflow-wrap:anywhere]">{place ? `in ${place}` : 'outside this block'}</Text>
+      {text && (
+        <SyntaxCodeBlock
+          value={text}
+          language={(path && languageOfPath(path)) || language}
+          startLine={path ? start_line : undefined}
+          lineMarks={[line]}
+          compact bare frameless padded={false}
+        />
+      )}
+    </div>
+  );
+}
+
+function BlockCode({ value, language, stop, failed, error, outside }: {
   value: string;
   /** The code that failed, and the error to show beside it. */
   failed?: FailedCode | null;
   error?: string;
+  outside?: RuntimeOutsideCode;
   language: string;
   /** How the block stopped, when it did. */
   stop?: string;
@@ -736,6 +758,7 @@ function BlockCode({ value, language, stop, failed, error }: {
           compact bare frameless padded={false}
         />
       </div>
+      {outside && <OutsideCode code={outside} language={language} />}
       {stop && <Text variant="tally">({stop})</Text>}
     </section>
   );
@@ -784,6 +807,7 @@ const ExecutionResult = memo(function ExecutionResult({ block }: { block: HeldBl
   return (
     <section className="min-w-0" data-execution-result>
       {code && <BlockCode value={code} language={formCodeLanguage(block)} failed={error ? failed : null} error={error}
+        outside={error ? block.result_detail?.outside : undefined}
         stop={neverRan(block) ? 'not run' : isStopped(block) ? block.status : undefined} />}
       {stdout && (
         <pre

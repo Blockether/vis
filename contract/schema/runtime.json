@@ -991,6 +991,41 @@
         "typed_handles": {"const": true}
       },
       "required": ["session", "roots", "typed_handles"]
+    },
+    "outside_code": {
+      "description": "The code that failed outside a block, with its neighbours. The block has only the call.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The function that failed. Absent when the runtime does not know it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "path": {
+          "description": "The file as the agent writes it. Absent for a helper of an earlier block: its line numbers name nothing that the agent sees.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "text": {
+          "description": "Whole lines. Empty when the runtime cannot read the file.",
+          "type": "string",
+          "maxLength": 4096
+        },
+        "start_line": {
+          "description": "The number of the first line of the text.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "line": {
+          "description": "The number of the line that failed.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": ["text", "start_line", "line"]
     }
   }
 }

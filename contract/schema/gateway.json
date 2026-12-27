@@ -9435,16 +9435,16 @@
     },
     "fault_detail": {
       "type": "object",
-      "description": "Where a failed block failed.",
+      "description": "Where a failed block failed: the place in its code, and the code outside it that this place called.",
       "additionalProperties": false,
       "properties": {
         "span": {
           "$ref": "#/$defs/source_span"
+        },
+        "outside": {
+          "$ref": "runtime.json#/$defs/outside_code"
         }
-      },
-      "required": [
-        "span"
-      ]
+      }
     },
     "source_span": {
       "type": "object",

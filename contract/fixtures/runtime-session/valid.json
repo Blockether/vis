@@ -139,7 +139,7 @@
           "code": "syntax",
           "message": "Invalid syntax.",
           "span": {"start": 2, "end": 4},
-          "frames": [{"name": "example"}]
+          "outside": {"name": "helper", "path": "lib.py", "text": "def helper(row):\n    return row['a']", "start_line": 4, "line": 5}
         },
         "repair": {"start": 4, "end": 4, "text": ")"}
       }

@@ -124,7 +124,7 @@ source = sys.argv[2]
 try:
     compile(source, "<block>", "exec")
 except SyntaxError as error:
-    result = session_eval.fault(error, source, "<block>", "<module>", 500)
+    result = session_eval.fault(error, source, "<block>", 500)
     assert result["code"] == "syntax", result
     assert session_eval.CONTINUATION_ADVICE in result["message"], result
     assert "unexpected character" in result["message"], result
@@ -160,7 +160,7 @@ for source, expected in [
     try:
         exec(compile(source, "<block>", "exec"))
     except AssertionError as error:
-        result = session_eval.fault(error, source, "<block>", "<module>", 500)
+        result = session_eval.fault(error, source, "<block>", 500)
         assert result["message"] == "AssertionError: " + expected, result
     else:
         raise AssertionError("Expected assertion to fail")

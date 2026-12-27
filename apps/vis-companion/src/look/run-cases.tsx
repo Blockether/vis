@@ -20,14 +20,29 @@ const previews = storySteps(['Here is the first draft.', '', 'Now the last one.'
   blocks: [{ code: 'await visualize(html)', duration_ms: 20 }],
   attachments: [iterationAttachment({ iteration_id: `preview-${index}`, filename: `draft-${index}.visualize.html`, media_type: 'text/html', size: 20 })],
 })));
+// Code outside the block failed: in a project file, in a helper of an earlier block, in a file that cannot be read.
+const failures = storySteps([{
+  id: 'failures',
+  position: 1,
+  run: { head: 1, kind: 'steps' },
+  blocks: [
+    { status: 'failed', code: 'rows = load("orders.json")\ntotals(rows)', error: "KeyError: 'price'",
+      result_detail: { span: { start: 27, end: 39 }, outside: { name: 'totals', path: 'src/shop/billing/invoice_totals.py',
+        text: 'def totals(rows):\n    # Each row must have a price in the smallest unit of the currency, before tax and before any discount of the shop.\n    return sum(row["price"] * row["count"] for row in rows)', start_line: 98, line: 100 } } },
+    { status: 'failed', code: 'first([])', error: 'IndexError: list index out of range',
+      result_detail: { span: { start: 0, end: 9 }, outside: { name: 'first', text: 'def first(rows):\n    return rows[0]', start_line: 1, line: 2 } } },
+    { status: 'failed', display_language: 'clj', code: '(shop/total [])', error: 'IndexOutOfBoundsException',
+      result_detail: { span: { start: 0, end: 15 }, outside: { path: 'src/shop.clj', text: '', start_line: 3, line: 3 } } },
+  ],
+}]);
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-/** Every run case of one turn, as the gateway puts the steps into runs. States: closed, open, expanded, live, visualization. */
+/** Every run case of one turn, as the gateway puts the steps into runs. States: closed, open, expanded, live, visualization, failed. */
 export function RunCasesScene({ state, ready }: { state: string; ready: () => void }) {
   useEffect(() => {
     void (async () => {
       await frame();
-      if (state === 'open' || state === 'expanded') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
+      if (state === 'open' || state === 'expanded' || state === 'failed') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
       await frame();
       while (document.querySelector('[data-transcript-part][aria-busy=true]')) await frame();
       while (state === 'visualization' && document.querySelectorAll('iframe').length < previews.length) await frame();
@@ -65,7 +80,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
     );
   }
   const live = state === 'live';
-  const steps = (live ? runCases.live : runCases.settled) as unknown as Step[];
+  const steps = state === 'failed' ? failures : (live ? runCases.live : runCases.settled) as unknown as Step[];
   return (
     <div className="mx-auto max-w-3xl p-(--layout-lg)">
       <StepTrace whole live={live} steps={steps} />

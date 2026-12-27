@@ -992,14 +992,17 @@ impl Session {
                 Ok(ran) => ran,
                 Err(error) => return eval_failed(error),
             };
-            drop_moved_span(&mut result, &source, repaired.as_deref());
+            let detail = result
+                .error
+                .as_ref()
+                .and_then(|fault| fault_detail(fault, is_moved(&source, repaired.as_deref())));
             if let Some(repaired) = &repaired {
                 result.stdout.insert_str(0, &repair_note(&source, repaired));
             }
             if !result.settled {
                 return ToolResult {
                     is_repaired: repaired.is_some(),
-                    ..unsettled(result)
+                    ..unsettled(result, detail)
                 };
             }
             guard.finished = true;
@@ -1011,7 +1014,7 @@ impl Session {
                     .error
                     .as_ref()
                     .is_some_and(|fault| fault.code == "deadline"),
-                result_detail: result.error.as_ref().and_then(fault_detail),
+                result_detail: detail,
                 error: result.error.map(|fault| fault.message),
                 activity,
                 attachments: std::mem::take(
@@ -1067,30 +1070,28 @@ fn repair_note(source: &str, replacement: &str) -> String {
     note
 }
 
-/// The data of a fault that the model may see: the part of the block that failed.
-fn fault_detail(fault: &Fault) -> Option<FaultDetail> {
-    let detail = FaultDetail::deserialize(fault.data.as_ref()?).ok()?;
-    (detail.span.start <= detail.span.end).then_some(detail)
+/// The data of a fault that the model may see: the part of the block that failed, and the code
+/// outside it.
+fn fault_detail(fault: &Fault, is_moved: bool) -> Option<FaultDetail> {
+    let FaultDetail { span, outside } = FaultDetail::deserialize(fault.data.as_ref()?).ok()?;
+    let span = span.filter(|span| !is_moved && span.start <= span.end);
+    (span.is_some() || outside.is_some()).then_some(FaultDetail { span, outside })
 }
 
 /// A span counts bytes of the code that ran. It fits the original code only if the repair
 /// added text at its end.
-fn drop_moved_span(result: &mut Evaluation, source: &str, repaired: Option<&str>) {
-    if repaired.is_some_and(|code| !code.starts_with(source))
-        && let Some(fault) = &mut result.error
-    {
-        fault.data = None;
-    }
+fn is_moved(source: &str, repaired: Option<&str>) -> bool {
+    repaired.is_some_and(|code| !code.starts_with(source))
 }
 
-fn unsettled(result: Evaluation) -> ToolResult {
+fn unsettled(result: Evaluation, detail: Option<FaultDetail>) -> ToolResult {
     ToolResult {
         stdout: Some(result.stdout),
         is_timeout: result
             .error
             .as_ref()
             .is_some_and(|fault| fault.code == "timeout"),
-        result_detail: result.error.as_ref().and_then(fault_detail),
+        result_detail: detail,
         error: Some(result.error.map_or_else(
             || "The session worker did not settle the block.".into(),
             |fault| fault.message,
@@ -1137,6 +1138,7 @@ fn io_fault(error: io::Error) -> Fault {
 #[cfg(test)]
 mod evaluation_tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn shell_updates_wake_the_block_and_keep_the_same_rows_through_output() {
@@ -1214,35 +1216,27 @@ mod evaluation_tests {
     }
 
     #[test]
-    fn fault_detail_keeps_only_the_source_span() {
-        let evaluation = |span| Evaluation {
-            stdout: "before-error\n".into(),
-            value: None,
-            error: Some(Fault {
+    fn fault_detail_keeps_only_the_known_places() {
+        let place = |data: serde_json::Value, is_moved| {
+            let fault = Fault {
                 code: "eval-error".into(),
                 message: "pos-marker".into(),
-                data: Some(serde_json::json!({"span": span, "other": "not exposed"})),
-            }),
-            settled: false,
+                data: Some(data),
+            };
+            fault_detail(&fault, is_moved)
         };
-        let span = serde_json::json!({"start": 22, "end": 54});
-        let result = unsettled(evaluation(span.clone()));
-        assert_eq!(result.stdout.as_deref(), Some("before-error\n"));
-        assert_eq!(result.error.as_deref(), Some("pos-marker"));
+        let outside = json!({"name": "helper", "text": "f()", "start_line": 1, "line": 1});
+        let both =
+            json!({"span": {"start": 22, "end": 54}, "outside": outside, "other": "not exposed"});
         assert_eq!(
-            result.result_detail,
-            Some(FaultDetail {
-                span: vis_contract::gateway::SourceSpan { start: 22, end: 54 }
-            })
+            json!(place(both.clone(), false)),
+            json!({"span": {"start": 22, "end": 54}, "outside": outside})
         );
-        let mut moved = evaluation(span);
-        drop_moved_span(&mut moved, "x = (1", Some("x = 1"));
-        assert_eq!(unsettled(moved).result_detail, None);
-        assert!(
-            unsettled(evaluation(serde_json::json!({"start": 2, "end": 1})))
-                .result_detail
-                .is_none()
-        );
+        // The code outside the block is right even when the span no longer fits.
+        assert_eq!(json!(place(both, true)), json!({"outside": outside}));
+        assert_eq!(place(json!({"span": {"start": 2, "end": 1}}), false), None);
+        assert!(is_moved("x = (1", Some("x = 1")));
+        assert!(!is_moved("x = (1", Some("x = (1)")) && !is_moved("x", None));
     }
 
     #[test]
@@ -1278,7 +1272,7 @@ mod evaluation_tests {
     #[test]
     fn unsettled_runtime_fault_keeps_the_message_and_marks_only_timeouts() {
         for (code, timeout) in [("timeout", true), ("other", false)] {
-            let result = unsettled(Evaluation {
+            let ran = Evaluation {
                 stdout: "Before the fault".into(),
                 value: None,
                 error: Some(Fault {
@@ -1287,7 +1281,8 @@ mod evaluation_tests {
                     data: None,
                 }),
                 settled: false,
-            });
+            };
+            let result = unsettled(ran, None);
             assert_eq!(result.stdout.as_deref(), Some("Before the fault"));
             assert_eq!(result.error.as_deref(), Some("Guest fault"));
             assert_eq!(result.is_timeout, timeout);

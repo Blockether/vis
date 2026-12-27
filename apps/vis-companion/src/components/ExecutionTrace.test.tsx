@@ -92,6 +92,28 @@ describe('execution grouping', () => {
     expect(view.getByRole('tabpanel')).not.toHaveTextContent('formatted');
   });
 
+  // User request: show the code where it broke, not only the call in the block.
+  it.each([
+    { outside: { name: 'inner', path: 'src/lib.py', text: "def inner(row):\n    value = row['a']\n    return value", start_line: 9, line: 10 },
+      place: 'in inner, src/lib.py:10', numbers: ['9', '10', '11'], failed: "    value = row['a']" },
+    // The lines of a helper from an earlier block have no numbers that the reader could look up.
+    { outside: { name: 'old', text: 'def old(row):\n    return row[0]', start_line: 1, line: 2 },
+      place: 'in old', numbers: [], failed: '    return row[0]' },
+  ])('shows the code outside the block that failed: $place', ({ outside, place, numbers, failed }) => {
+    const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
+      code: 'inner({})', block_kind: 'code', error: "KeyError: 'a'",
+      result_detail: { span: { start: 0, end: 9 }, outside },
+    }]))} />);
+    const code = view.container.querySelector<HTMLElement>('[data-outside-code]')!;
+    expect(code.firstElementChild).toHaveTextContent(place);
+    expect([...code.querySelectorAll('[data-code-number]')].map((number) => number.textContent)).toEqual(numbers);
+    const marks = [...code.querySelectorAll('[data-code-mark]')];
+    expect(marks.map((mark) => mark.getAttribute('data-code-mark'))).toEqual([String(outside.line)]);
+    expect(marks[0]).toHaveClass('bg-err-surface');
+    expect(marks[0].textContent).toContain(failed.trim());
+    expect(view.getAllByText("KeyError: 'a'")).toHaveLength(1);
+  });
+
   // User request: code stands on a full-width band, its output on the page below. Both start at the text line.
   it('sets code on a band and its output on the page', () => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ code: 'print(42)', stdout: '42' }]))} />);

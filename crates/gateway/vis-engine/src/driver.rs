@@ -38,8 +38,8 @@ use vis_contract::{
     },
     foreign,
     gateway::{
-        self, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus, StepUserInput,
-        TurnSettledStatus as Status,
+        self, FaultDetail, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus,
+        StepUserInput, TurnSettledStatus as Status,
     },
     ids::{BlockId, StepId},
     nullable::Nullable,
@@ -677,6 +677,16 @@ impl<P: Policy> Driver<'_, P> {
             Some(text) if !text.is_empty() => Some(self.ports.policy.mask(session, &text).await),
             other => other,
         }
+    }
+
+    async fn masked_place(&self, detail: Option<FaultDetail>) -> Option<FaultDetail> {
+        let mut detail = detail?;
+        if let Some(code) = &mut detail.outside {
+            let session = &self.run.session_id;
+            code.text = self.ports.policy.mask(session, &code.text).await;
+            code.path = self.masked(session, code.path.take()).await;
+        }
+        Some(detail)
     }
 
     async fn start(&self) -> Result<(), RunError> {
@@ -1463,6 +1473,7 @@ impl<P: Policy> Driver<'_, P> {
         let session = &self.run.session_id;
         result.stdout = self.masked(session, result.stdout.take()).await;
         result.error = self.masked(session, result.error.take()).await;
+        result.result_detail = self.masked_place(result.result_detail.take()).await;
         result.model_text = self.masked(session, result.model_text.take()).await;
         if result.model_text.is_none()
             && result

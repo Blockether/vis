@@ -24,6 +24,12 @@ static PACKAGE: LazyLock<Value> = LazyLock::new(|| {
     )))
     .expect("runtime package schema")
 });
+static RUNTIME: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
+        "runtime.gen.json.zst"
+    )))
+    .expect("runtime schema")
+});
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -568,6 +574,7 @@ fn reference(schema: &Value, rule: &Value, v: &Value) -> bool {
     let schema = match file {
         "" => schema,
         "runtime-package.json" => &PACKAGE,
+        "runtime.json" => &RUNTIME,
         _ => return false,
     };
     schema
