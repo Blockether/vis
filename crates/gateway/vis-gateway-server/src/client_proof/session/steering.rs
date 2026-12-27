@@ -58,6 +58,15 @@ pub(crate) enum Revocation<'a> {
     Origin(&'a Origin),
 }
 
+impl Revocation<'_> {
+    fn includes(self, person: IdentityId, grant: &Grant) -> bool {
+        grant.person == *person.as_bytes()
+            && match self {
+                Self::Session => true,
+                Self::Origin(origin) => grant.space.as_deref() == origin.space(),
+            }
+    }
+}
 #[derive(Clone, Copy)]
 pub(crate) struct Send<'a> {
     pub session: &'a str,
@@ -199,20 +208,12 @@ impl<'a, R: Approved> Desk<'a, R> {
     }
 
     fn remove(state: &mut State, person: IdentityId, scope: Revocation<'_>) {
-        state.invitations.retain(|i| {
-            i.proposed.person != *person.as_bytes()
-                || match scope {
-                    Revocation::Session => false,
-                    Revocation::Origin(origin) => i.proposed.space.as_deref() != origin.space(),
-                }
-        });
+        state
+            .invitations
+            .retain(|i| !scope.includes(person, &i.proposed));
         let mut removed = std::collections::BTreeSet::new();
         state.grants.retain(|grant| {
-            let matches = grant.person == *person.as_bytes()
-                && match scope {
-                    Revocation::Session => true,
-                    Revocation::Origin(origin) => grant.space.as_deref() == origin.space(),
-                };
+            let matches = scope.includes(person, grant);
             if matches {
                 removed.insert(grant.revision);
             }

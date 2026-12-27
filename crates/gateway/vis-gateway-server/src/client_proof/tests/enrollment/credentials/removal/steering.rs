@@ -261,6 +261,44 @@ pub(super) fn exercise<'a>(
         .is_err()
     );
     share(&mut desk, &owner, &user, space.clone(), &[Right::Send]);
+    let selected = Revocation::Origin(&space);
+    assert!(desk.participation(&owner, Revocation::Session).is_err());
+    let stale_view = desk.participation(&user, Revocation::Session).unwrap();
+    assert_eq!(stale_view.rights().count(), 2);
+    let offered = propose(&mut desk, &owner, person, space.clone(), &[Right::Send]);
+    assert!(desk.leave(&phone, &stale_view).is_err());
+    let view = desk.participation(&user, selected).unwrap();
+    assert_eq!(view.rights().count(), 1);
+    assert_eq!(view.rights().next().unwrap().1, &[Right::Send]);
+    assert_eq!(view.pending_count(), 1);
+    assert!(desk.leave(&owner, &view).is_err());
+    let wait = Send {
+        operation: desk.operation(&user, &space, [88; 16]).unwrap(),
+        ..mention
+    };
+    desk.accept(&phone, wait).unwrap();
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
+    let mut peer = reopen();
+    peer.leave(&phone, &view).unwrap();
+    assert!(desk.leave(&user, &view).is_err());
+    assert!(desk.respond(&user, &offered, Decision::Accept).is_err());
+    desk.check(&user, id, &direct, Right::Read).unwrap();
+    assert!(desk.check(&user, id, &space, Right::Send).is_err());
+    share(&mut desk, &owner, &user, space.clone(), &[Right::Send]);
+    assert!(desk.leave(&user, &view).is_err());
+    assert!(peer.start(&user, wait).is_err());
+    let all = peer.participation(&phone, Revocation::Session).unwrap();
+    desk.leave(&user, &all).unwrap();
+    assert_eq!(
+        peer.participation(&phone, Revocation::Session)
+            .unwrap()
+            .rights()
+            .count(),
+        0
+    );
+    drop(peer);
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
+    share(&mut desk, &owner, &user, space.clone(), &[Right::Send]);
     let mention = Send {
         operation: desk.operation(&user, &space, [2; 16]).unwrap(),
         ..mention
@@ -398,6 +436,8 @@ pub(super) fn exercise<'a>(
             first,
         )
         .unwrap();
+        let elsewhere = desk.participation(&user, Revocation::Session).unwrap();
+        assert!(second.leave(&user, &elsewhere).is_err());
         let foreign = propose(&mut desk, &owner, person, direct.clone(), &[Right::Read]);
         assert!(second.respond(&user, &foreign, Decision::Accept).is_err());
         let snapshot = desk.review(&owner).unwrap();
@@ -517,10 +557,14 @@ pub(super) fn exercise<'a>(
             .unwrap(),
     ));
     let restart_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
+    let before_restart = desk
+        .participation(&user, Revocation::Origin(&space))
+        .unwrap();
     let mut stale = desk;
     executor.set(std::num::NonZeroU64::new(2).unwrap());
     let mut desk = reopen();
     assert!(open(first).is_err());
+    assert!(desk.leave(&phone, &before_restart).is_err());
     assert!(
         desk.respond(&phone, &restart_offer, Decision::Accept)
             .is_err()

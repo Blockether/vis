@@ -114,7 +114,100 @@ impl Version {
         Ok(())
     }
 }
+/// A participant sees configured rights, never another person's grants or
+/// session-wide counters. This snapshot cannot authorize any session action.
+pub(crate) struct Participation<'a> {
+    scope: [u8; 32],
+    executor: NonZeroU64,
+    person: IdentityId,
+    selection: Revocation<'a>,
+    grants: Vec<Grant>,
+    pending: Vec<Invitation>,
+}
+impl Participation<'_> {
+    pub(crate) fn rights(&self) -> impl Iterator<Item = (Option<&str>, &[Right])> {
+        self.grants
+            .iter()
+            .map(|g| (g.space.as_deref(), g.rights.as_slice()))
+    }
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+    fn matches(&self, state: &State) -> bool {
+        let selected = |g: &Grant| self.selection.includes(self.person, g);
+        // Unrelated changes may reorder rows through swap_remove.
+        let mut grants: Vec<_> = state.grants.iter().filter(|g| selected(g)).collect();
+        let mut pending: Vec<_> = state
+            .invitations
+            .iter()
+            .filter(|i| selected(&i.proposed))
+            .collect();
+        grants.sort_by_key(|g| g.revision);
+        pending.sort_by_key(|i| i.proposed.revision);
+        grants.into_iter().eq(self.grants.iter()) && pending.into_iter().eq(self.pending.iter())
+    }
+}
 impl<R: Approved> Desk<'_, R> {
+    pub(crate) fn participation<'a>(
+        &mut self,
+        client: &Client<'_, R>,
+        selection: Revocation<'a>,
+    ) -> Result<Participation<'a>, Invalid> {
+        let scope = self.ledger.scope();
+        let executor = self.executor;
+        self.live(client, |desk, state, person| {
+            if person == desk.owner.human {
+                return Err(Invalid);
+            }
+            expire(state, Time::now()?)?;
+            let mut grants: Vec<_> = state
+                .grants
+                .iter()
+                .filter(|g| selection.includes(person, g))
+                .cloned()
+                .collect();
+            let mut pending: Vec<_> = state
+                .invitations
+                .iter()
+                .filter(|i| selection.includes(person, &i.proposed))
+                .cloned()
+                .collect();
+            grants.sort_by_key(|g| g.revision);
+            pending.sort_by_key(|i| i.proposed.revision);
+            Ok(Participation {
+                scope,
+                executor,
+                person,
+                selection,
+                grants,
+                pending,
+            })
+        })
+    }
+    /// Leave exactly the reviewed routes. No send, read or interrupt needed.
+    pub(crate) fn leave(
+        &mut self,
+        client: &Client<'_, R>,
+        review: &Participation<'_>,
+    ) -> Result<(), Invalid> {
+        let scope = self.ledger.scope();
+        let executor = self.executor;
+        self.live(client, |desk, state, person| {
+            if person == desk.owner.human
+                || review.person != person
+                || scope != review.scope
+                || executor != review.executor
+                || (review.grants.is_empty() && review.pending.is_empty())
+                || !review.matches(state)
+            {
+                return Err(Invalid);
+            }
+            bump(state)?;
+            Self::remove(state, person, review.selection);
+            Ok(())
+        })
+    }
+
     pub(crate) fn review(&mut self, client: &Client<'_, R>) -> Result<Review, Invalid> {
         let scope = self.ledger.scope();
         let executor = self.executor;
