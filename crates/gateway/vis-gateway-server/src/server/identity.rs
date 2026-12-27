@@ -277,6 +277,7 @@ where
     };
     let body = body.to_bytes();
     let operation = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
+    let started = std::time::Instant::now();
     let result = PORTAL
         .lock()
         .as_mut()
@@ -297,9 +298,12 @@ where
     let Ok(value) = value else {
         return denied();
     };
+    let work_ms = started.elapsed().as_millis();
     HttpResponse::builder()
         .header("cache-control", "no-store")
         .header("content-type", "application/json")
+        .header("x-vis-gateway-work-ms", work_ms.to_string())
+        .header("x-vis-gateway-time-ms", super::wall_ms())
         .body(WireBody(Body::Bytes(value.to_string().into_bytes())))
         .unwrap_or_else(|_| denied())
 }
@@ -372,6 +376,34 @@ mod tests {
             let row = "00000000-0000-4000-8000-000000000066";
             Ok(Box::pin(std::future::ready(Ok(row.into()))))
         }
+    }
+
+    #[tokio::test]
+    async fn identity_replies_sample_gateway_time_after_work() {
+        let _turn = alone().await;
+        install(Box::new(Slow(Arc::new(AtomicBool::new(false)))));
+        let request = HttpRequest::post("/v1/identity/status")
+            .header("host", "gateway")
+            .header("content-type", "application/json")
+            .body(http_body_util::Full::new(hyper::body::Bytes::from("{}")))
+            .unwrap();
+        let before = super::super::wall_ms();
+        let response = answer(request).await;
+        close();
+        assert_eq!(response.status(), hyper::StatusCode::OK);
+        assert!(
+            response.headers()["x-vis-gateway-work-ms"]
+                .to_str()
+                .unwrap()
+                .parse::<u64>()
+                .is_ok()
+        );
+        let time = response.headers()["x-vis-gateway-time-ms"]
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!((before..=super::super::wall_ms()).contains(&time));
     }
 
     #[tokio::test(flavor = "current_thread")]

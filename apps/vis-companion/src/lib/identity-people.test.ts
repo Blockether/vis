@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest';
+import { captureGatewayTime } from './identity-client-clock';
+import type { Call } from './identity-client';
 
 import {
   createPersonalSession, invitations, people, personal, personalHistory, projectHistory, projects,
@@ -24,14 +26,38 @@ it('issues, scans and decides one invitation', async () => {
   vi.stubGlobal('location', { origin: 'https://vis.example.com' });
   const page = { address: 'https://vis.example.com', link: 'https://vis.example.com/#/identity', modules: [true, false] };
   const plain = { address: 'http://10.0.0.2:7890', link: null, modules: null };
-  const call = answers({ pages: [page, plain], expires_at: 7 }, review, { decided: true });
+  const now = Date.now();
+  const answer: Call = async (operation, _body, receiveTime) => {
+    if (operation === 'invite') {
+      receiveTime?.(captureGatewayTime()(String(now)));
+      return { pages: [page, plain], expires_at: now + 60_000 };
+    }
+    return operation === 'invite/scan' ? review : { decided: true };
+  };
+  const call = vi.fn(answer);
   const access = invitations(call, 'studio');
-  expect(await access.issue()).toEqual({ pages: [page, { ...plain, modules: [] }], expiresAt: 7 });
-  expect(call).toHaveBeenCalledWith('invite', { page: 'https://vis.example.com' });
+  const offer = await access.issue();
+  expect(offer.pages).toEqual([page, { ...plain, modules: [] }]);
+  expect(offer.remainingMs()).toBeGreaterThan(0);
+  expect(call).toHaveBeenCalledWith('invite', { page: 'https://vis.example.com' }, expect.any(Function));
   vi.unstubAllGlobals();
   expect(await access.scan('vis://applicant#1')).toEqual(review);
   expect(await access.decide(review.request, false)).toBe(true);
   expect(call).toHaveBeenLastCalledWith('invite/decide', { request: review.request, allow: false });
+});
+
+it.each([null, -1, 0, 60_001])('refuses an invitation with a missing or invalid lifetime (%s)', async duration => {
+  const now = Date.now();
+  vi.stubGlobal('location', { origin: 'https://vis.example.com' });
+  try {
+    const call: Call = async (_operation, _body, receiveTime) => {
+      if (duration !== null) receiveTime?.(captureGatewayTime()(String(now)));
+      return { pages: [], expires_at: now + (duration ?? 60_000) };
+    };
+    await expect(invitations(call, 'gateway').issue()).rejects.toThrow('Invalid reply');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('shares a project and reads it as a member', async () => {

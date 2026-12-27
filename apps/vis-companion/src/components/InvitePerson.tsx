@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { reachOf } from '../lib/endpoints';
+import { IDENTITY_TTL_MS } from '../lib/identity-client-clock';
 import { isCodePage, type CodePage } from '../lib/identity-link';
 import { CopyButton } from './CopyButton';
 import { QrScanner } from './QrScanner';
@@ -7,7 +8,7 @@ import { ChevronIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
-type Offer = { expiresAt: number; pages: CodePage[] };
+type Offer = { remainingMs(): number; pages: CodePage[] };
 type Review = { name: string | null; human: string; client: string; request: string; role: string; surface: string };
 
 // The owner channel binds these actions to one machine, login and invitation.
@@ -58,14 +59,15 @@ export function InvitePerson({ access, onBack }: Props) {
 function Invitation({ access, onBack }: Props) {
   const [state, show] = useState<State>({ step: 'ready' });
   const flight = useRef(false);
-  const expiresAt = 'offer' in state ? state.offer.expiresAt : undefined;
+  const shownOffer = 'offer' in state ? state.offer : undefined;
   useEffect(() => {
-    if (expiresAt === undefined) return;
+    if (!shownOffer) return;
     const timer = setTimeout(() => {
-      show(previous => 'offer' in previous && previous.step !== 'deciding' ? { step: 'expired' } : previous);
-    }, Math.max(0, expiresAt - Date.now()));
+      show(previous => 'offer' in previous && previous.offer === shownOffer && previous.step !== 'deciding'
+        ? { step: 'expired' } : previous);
+    }, Math.max(0, Math.ceil(shownOffer.remainingMs())));
     return () => clearTimeout(timer);
-  }, [expiresAt]);
+  }, [shownOffer]);
 
   async function run(pending: State, action: () => Promise<State>) {
     if (flight.current) return;
@@ -83,8 +85,8 @@ function Invitation({ access, onBack }: Props) {
   function issue() {
     void run({ step: 'issuing' }, async () => {
       const offer = await access.issue();
-      const left = offer.expiresAt - Date.now();
-      if (!Number.isSafeInteger(offer.expiresAt) || left <= 0 || left > 60000 ||
+      const left = offer.remainingMs();
+      if (!(left > 0 && left <= IDENTITY_TTL_MS) ||
           !offer.pages.some(page => page.link) || !offer.pages.every(page => isCodePage(page, 'invite'))) return { step: 'failed' };
       return { step: 'invite', offer };
     });
@@ -92,9 +94,9 @@ function Invitation({ access, onBack }: Props) {
 
   function scan(offer: Offer, code: string) {
     void run({ step: 'checking', offer }, async () => {
-      if (!/^vis:\/\/applicant#[a-f0-9]{64}$/.test(code) || Date.now() >= offer.expiresAt) return { step: 'failed' };
+      if (!/^vis:\/\/applicant#[a-f0-9]{64}$/.test(code) || !(offer.remainingMs() > 0)) return { step: 'failed' };
       const review = await access.scan(code);
-      if (!valid(review) || Date.now() >= offer.expiresAt) return { step: 'failed' };
+      if (!valid(review) || !(offer.remainingMs() > 0)) return { step: 'failed' };
       return { step: 'review', offer, review };
     });
   }
@@ -103,7 +105,7 @@ function Invitation({ access, onBack }: Props) {
     if (state.step !== 'review') return;
     const { offer, review } = state;
     void run({ step: 'deciding', offer, review }, async () => {
-      if (Date.now() >= offer.expiresAt) return { step: 'expired' };
+      if (!(offer.remainingMs() > 0)) return { step: 'expired' };
       const { name, human, role, surface, request } = review;
       if (await access.decide(request, allow) !== true) return { step: 'failed' };
       return allow ? { step: 'added', member: { name, human, role, surface } } : { step: 'declined' };

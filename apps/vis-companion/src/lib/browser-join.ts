@@ -3,16 +3,17 @@
 import { deviceClient, loadClient, loadPerson, localPair, signLocalView, storedClientProof, type LocalSigner } from './browser-identity';
 export { forgetDevice } from './browser-identity';
 import { prepareEnrollment, type VerifiedOffer } from './enrollment';
+import { gatewayWindow, IDENTITY_TTL_MS, type GatewayTime } from './identity-client-clock';
 
 type Evidence = { client: Uint8Array; human: Uint8Array; clientNonce: Uint8Array };
 type Signed = { document: Uint8Array; humanProof: Uint8Array; clientProof: Uint8Array };
 export interface PersonChannel extends Omit<VerifiedOffer, 'begin'> {
   readonly mode: 'person';
   readonly gatewayEpoch: number;
-  // `expiresAt` of the channel is an upper bound. The gateway names the real end here.
-  challenge(publicKeys: Evidence): Promise<{ document: Uint8Array; expiresAt: number }>;
+  // `expiresAt` of the channel is a local consent lease, not gateway time.
+  challenge(publicKeys: Evidence): Promise<{ document: Uint8Array; expiresAt: number; gatewayTime: GatewayTime | null }>;
   // Resolve only after acknowledgement of these exact bytes.
-  submit(proofs: Signed): Promise<void>;
+  submit(proofs: Signed, current: () => boolean): Promise<void>;
 }
 
 type LocalView = 'application_profile' | 'installation_owner' | 'remove_device';
@@ -100,20 +101,21 @@ async function identity(evidence: Uint8Array) {
 // Rebuild the gateway's exact document. No unknown fields, duplicate keys,
 // alternate encodings, different purposes or peer-selected human pins.
 function checkedDocument(raw: Uint8Array, terms: { client_invitation: object } | { enrollment: object },
-  gateway: number[], client: number[], expiry: number) {
+  gateway: number[], client: number[], expiry: number, now = Date.now()) {
   if (!(raw instanceof Uint8Array) || raw.length > 4096) throw new Error('Invalid challenge');
   const document = new Uint8Array(raw);
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(document));
   if (!parsed || typeof parsed !== 'object' || !('issued_at' in parsed) || !('nonce' in parsed) ||
       typeof parsed.issued_at !== 'number') throw new Error('Invalid challenge');
   const { issued_at, nonce } = parsed;
-  if (!Number.isSafeInteger(issued_at) || issued_at > Date.now() || issued_at < expiry - 60_000 ||
+  if (!Number.isSafeInteger(issued_at) || !Number.isSafeInteger(issued_at + IDENTITY_TTL_MS) ||
+      issued_at > now || issued_at < expiry - IDENTITY_TTL_MS ||
       !Array.isArray(nonce) || nonce.length !== 32 || !nonce.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
     throw new Error('Invalid challenge window or nonce');
   }
   const expected = new TextEncoder().encode(JSON.stringify({
     action: 'enroll', client, ...terms, epoch: 0,
-    expires_at: issued_at + 60_000, gateway, issued_at, nonce,
+    expires_at: issued_at + IDENTITY_TTL_MS, gateway, issued_at, nonce,
   }));
   if (expected.length !== document.length || expected.some((x, i) => document[i] !== x)) throw new Error('Wrong challenge');
   return document;
@@ -234,11 +236,9 @@ export async function hasLocalPerson(module: WebAssembly.Module): Promise<boolea
 // device without a local person needs the owner that it saved at its enrollment.
 export async function browserLogin(module: WebAssembly.Module, channel: {
   gatewayId: Uint8Array; gatewayEpoch: number; closed: AbortSignal; owner?: Uint8Array;
-}, raw: string) {
+}, raw: string, gatewayTime: GatewayTime | null) {
   const { closed, gatewayEpoch } = channel;
   const gateway = Array.from(channel.gatewayId);
-  const start = Date.now();
-  const tick = performance.now();
   if (closed.aborted || gateway.length !== 32 || !Number.isSafeInteger(gatewayEpoch) || gatewayEpoch < 0 ||
       typeof raw !== 'string' || raw.length > 4096) throw new Error('Invalid login channel');
   const parsed: unknown = JSON.parse(raw);
@@ -246,17 +246,14 @@ export async function browserLogin(module: WebAssembly.Module, channel: {
       !('nonce' in parsed) || !('credential' in parsed) || !parsed.credential || typeof parsed.credential !== 'object' ||
       !('generation' in parsed.credential) || typeof parsed.credential.generation !== 'number') throw new Error('Invalid challenge');
   const { issued_at, nonce, credential: { generation } } = parsed;
-  const expires = issued_at + 60_000;
-  function check() {
-    const now = Date.now();
-    const elapsed = performance.now() - tick;
-    if (closed.aborted || now < start || now >= expires || elapsed < 0 || elapsed >= expires - start) {
-      throw new Error('Inactive login');
-    }
-  }
-  if (!Number.isSafeInteger(issued_at) || !Number.isSafeInteger(expires) || issued_at > start ||
+  const expires = issued_at + IDENTITY_TTL_MS;
+  if (!gatewayTime || !Number.isSafeInteger(issued_at) || issued_at > gatewayTime.at ||
       !Number.isSafeInteger(generation) || generation < 0 || !Array.isArray(nonce) || nonce.length !== 32 ||
       !nonce.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid login');
+  const remaining = gatewayWindow(gatewayTime, expires);
+  function check() {
+    if (closed.aborted || !remaining || !(remaining() > 0)) throw new Error('Inactive login');
+  }
   check();
   const proof = await storedClientProof(signer(module, false), signer(module, true), async (device, person) => {
     const client = await identity(device);
@@ -280,8 +277,10 @@ export function prepareBrowserJoin(scan: string, channel: PersonChannel, module:
   const gatewayId = new Uint8Array(channel.gatewayId);
   const challenge = channel.challenge.bind(channel);
   const submit = channel.submit.bind(channel);
+  const active = channel.active.bind(channel);
+  let remaining: (() => number) | null = null;
   return prepareEnrollment(scan, 'person', {
-    active: channel.active.bind(channel),
+    active: () => active() === true && (!remaining || remaining() > 0),
     scan: channel.scan, gatewayId, expiresAt, inviter, machine, mode,
     async begin(current) {
       function check() {
@@ -294,20 +293,21 @@ export function prepareBrowserJoin(scan: string, channel: PersonChannel, module:
       const clientNonce = crypto.getRandomValues(new Uint8Array(32));
       const [client, human] = await Promise.all([identity(pair.clientEvidence), identity(pair.humanEvidence)]);
       check();
-      const { document: raw, expiresAt: end } = await challenge({ client: pair.clientEvidence, human: pair.humanEvidence, clientNonce: clientNonce.slice() });
+      const { document: raw, expiresAt: end, gatewayTime } = await challenge({ client: pair.clientEvidence, human: pair.humanEvidence, clientNonce: clientNonce.slice() });
+      remaining = gatewayWindow(gatewayTime, end);
+      if (!gatewayTime || !remaining) throw new Error('Invalid invitation window');
+      // Both the local consent lease and the gateway offer must still be live.
       check();
-      // The gateway may only shorten the window that this page allows.
-      if (!Number.isSafeInteger(end) || end <= Date.now() || end > expiresAt) throw new Error('Invalid invitation window');
       const document = checkedDocument(raw, { client_invitation: {
         enrollment: {
           client_nonce: Array.from(clientNonce), client_purpose: 'interactive', gateway_epoch: gatewayEpoch,
           human, human_epoch: 0, surface: 'browser',
         },
         expires_at: end, link: scan, pinned_human: null,
-      } }, Array.from(gatewayId), client, end);
+      } }, Array.from(gatewayId), client, end, gatewayTime.at);
       const { humanProof, clientProof } = await pair.sign(document);
       check();
-      await submit({ document: document.slice(), humanProof: humanProof.slice(), clientProof: clientProof.slice() });
+      await submit({ document: document.slice(), humanProof: humanProof.slice(), clientProof: clientProof.slice() }, current);
       check();
       return { mode: 'person', document, humanProof, clientProof };
     },

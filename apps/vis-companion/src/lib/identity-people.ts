@@ -1,6 +1,7 @@
 // People, project shares and Personal over one signed-in connection. The
 // gateway checks every call again. These checks only refuse malformed replies.
 import type { Call } from './identity-client';
+import { gatewayWindow, type GatewayTime } from './identity-client-clock';
 import { downloadedBlob } from './shared-download';
 
 export type Person = { human: string; name: string | null; role: string };
@@ -70,11 +71,11 @@ export function invitations(call: Call, machine: string) {
   return {
     machine,
     async issue() {
-      const { pages, expires_at } = record(await call('invite', { page: location.origin }));
-      return {
-        expiresAt: count(expires_at),
-        pages: codePages(pages),
-      };
+      let gatewayTime: GatewayTime | null = null;
+      const { pages, expires_at } = record(await call('invite', { page: location.origin }, time => { gatewayTime = time; }));
+      const remainingMs = gatewayWindow(gatewayTime, count(expires_at));
+      if (!remainingMs || !(remainingMs() > 0)) throw new Error('Invalid reply');
+      return { remainingMs, pages: codePages(pages) };
     },
     async scan(code: string) {
       const { name, human, client, request, role, surface } = record(await call('invite/scan', { scan: code }));

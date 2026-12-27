@@ -7,7 +7,7 @@ import { transformSync } from 'oxc-transform-react';
 import { chromium, webkit } from 'playwright';
 
 const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/examples/browser_join.wasm', import.meta.url));
-const scripts = new Map(['browser-join', 'browser-identity', 'enrollment'].map(name => {
+const scripts = new Map(['browser-join', 'browser-identity', 'enrollment', 'identity-client-clock'].map(name => {
   const source = readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8');
   return [`/${name}`, transformSync(`${name}.ts`, source).code];
 }));
@@ -67,9 +67,11 @@ async function exercise(change) {
       if (change === 'expiry') document.expires_at++;
       if (change === 'surface') enrollment.surface = 'native';
       if (change === 'dismiss') prompt.dismiss();
+      const tick = performance.now();
       const end = change === 'late' ? expiresAt + 60000 : change === 'past' ? Date.now() - 1 : expiresAt;
       if (change === 'late' || change === 'past') document.client_invitation.expires_at = end;
-      return { document: enc.encode(JSON.stringify(document) + (change === 'space' ? ' ' : '')), expiresAt: end };
+      return { document: enc.encode(JSON.stringify(document) + (change === 'space' ? ' ' : '')), expiresAt: end,
+        gatewayTime: { at: Date.now(), elapsed: () => performance.now() - tick } };
     },
     async submit({ document, humanProof, clientProof }) {
       sent = { document: text(document), humanProof: text(humanProof), clientProof: text(clientProof) };
@@ -161,12 +163,13 @@ async function exerciseDevice({ change, human }) {
   if (!result) return { ok: false, client };
   const device = await id(client);
   const login = pinned => {
+    const tick = performance.now();
     const issued_at = Date.now();
     return browserLogin(module, { ...channel, owner: pinned && new Uint8Array(pinned) }, JSON.stringify({
       action: 'authenticate', client: device,
       credential: { client_purpose: 'interactive', epochs: [1, 0, 0], generation: 0, human: owner, refresh: false, surface: 'browser' },
       epoch: 0, expires_at: issued_at + 60000, gateway: [...gatewayId], issued_at, nonce: Array(32).fill(4),
-    })).then(() => true, () => false);
+    }), { at: issued_at, elapsed: () => performance.now() - tick }).then(() => true, () => false);
   };
   return { ok: true, client, device, document, proof: result.proof, isOwner: String(result.human) === String(owner),
     logins: [await login(owner), await login(device), await login(undefined)],

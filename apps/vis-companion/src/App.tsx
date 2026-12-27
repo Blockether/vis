@@ -12,6 +12,7 @@ import { DIALOG_SELECTOR } from '@/components/ui/layers';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
 import { normalizeBase, onGatewayUnauthorized } from './lib/gateway';
+import { isMemberAt } from './lib/identity-transport';
 import { upsertConnection } from './lib/storage';
 import { isIosNativeApp } from './lib/host';
 import { splitScreen } from './lib/split-screen';
@@ -635,7 +636,10 @@ function SessionWorkspace({ state, layout, stack }: { state: ShellState; layout:
 }
 
 function useFirstPairing({ gateways: { active, conns }, sessions: { openTarget } }: ShellState) {
-  const address = !openTarget && active && !active.token && conns.length === 1 ? active.url : undefined;
+  // A member signs in with their identity, not a machine token.
+  const address = !openTarget && active && !active.token && conns.length === 1 && !isMemberAt(normalizeBase(active.url))
+    ? active.url
+    : undefined;
   const [refused, setRefused] = useState<string>();
   useEffect(() => {
     if (!address || address !== window.location.origin) return;

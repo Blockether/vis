@@ -3,10 +3,13 @@
 // blinking when cannot connect to gateway, no way to manage connections".
 // A gateway that answered nothing left the shell flickering on a session list
 // that never arrived, with no screen to pair or repair a machine from.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { renderApp } from './app-harness';
+import { GatewayClient } from './lib/gateway';
+import { PIN, READER, ROLE } from './lib/identity-transport';
+import { reply } from './test-gateway';
 
 it('offers the serving gateway token field immediately on first refusal', async () => {
   const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true }] });
@@ -14,6 +17,29 @@ it('offers the serving gateway token field immediately on first refusal', async 
     expect(await screen.findByText('Token missing or invalid.')).toBeVisible();
     expect(screen.getByLabelText('Pairing link or machine address')).toHaveValue(location.origin);
     expect(screen.getByLabelText('Bearer token')).toHaveValue('');
+  } finally {
+    view.unmount();
+    view.restore();
+  }
+});
+
+it('does not open owner token pairing when a saved member is refused during startup', async () => {
+  localStorage.setItem(PIN, 'a'.repeat(64));
+  localStorage.setItem(READER, 'b'.repeat(64));
+  localStorage.setItem(ROLE, 'member');
+  const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true }] });
+  const fetchGateway = globalThis.fetch;
+  globalThis.fetch = (input, init) =>
+    // The local identity signer is not ready yet.
+    typeof input === 'string' && input.startsWith('/') ? Promise.resolve(reply(503)) : fetchGateway(input, init);
+  try {
+    await waitFor(() => expect(view.requests).toContainEqual(expect.objectContaining({ route: 'listSessions' })));
+    await act(async () => {
+      await expect(new GatewayClient(view.conns[0]!).capabilities(undefined, { force: true }))
+        .rejects.toMatchObject({ status: 401 });
+    });
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+    expect(screen.queryByLabelText('Bearer token')).toBeNull();
   } finally {
     view.unmount();
     view.restore();

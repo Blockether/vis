@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { InvitePerson } from './InvitePerson';
 import { scanWithNativeScanner } from '../lib/scan';
+import { captureGatewayTime, gatewayWindow } from '../lib/identity-client-clock';
+import { invitations } from '../lib/identity-people';
+import type { Call } from '../lib/identity-client';
 
 vi.mock('../lib/scan', async original => ({
   ...await original<typeof import('../lib/scan')>(),
@@ -26,10 +29,14 @@ const review = {
   human: '11'.repeat(32), client: '22'.repeat(32), request: '33'.repeat(32),
   name: 'Bob' as string | null, role: 'Member', surface: 'Browser',
 };
+function offer(pages = [at('https://vis.example.com')]) {
+  const now = Date.now();
+  return { pages, remainingMs: gatewayWindow(captureGatewayTime()(String(now)), now + 30_000)! };
+}
 function owner() {
   return {
     machine: 'Studio',
-    issue: vi.fn(async () => ({ expiresAt: Date.now() + 30000, pages: [at('https://vis.example.com')] })),
+    issue: vi.fn(async () => offer()),
     scan: vi.fn(async (_code: string) => review),
     decide: vi.fn(async (_request: string, _allow: boolean) => true),
   };
@@ -71,6 +78,51 @@ it('identifies an unnamed member by the verified person ID', async () => {
   await scan();
   fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
   expect(await screen.findByRole('listitem')).toHaveTextContent(review.human);
+});
+
+it.each([0, 5_000])('shows a fresh invitation with %i ms browser clock lag', async lag => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const issued = Date.now();
+  vi.setSystemTime(issued - lag);
+  const call: Call = async (_operation, _body, receiveTime) => {
+    receiveTime?.(captureGatewayTime()(String(issued)));
+    return { expires_at: issued + 60_000, pages: [at('https://vis.example.com')] };
+  };
+  render(<InvitePerson access={invitations(call, 'gateway')} />);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Invite person' })); });
+  expect(screen.queryByRole('button', { name: 'Scan return QR' })).not.toBeNull();
+});
+
+it('charges invitation issue latency to the approval deadline when the wall clock stands still', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const issued = Date.now();
+  vi.setSystemTime(issued - 5_000);
+  const mono = vi.spyOn(performance, 'now').mockReturnValue(100);
+  try {
+    const answer: Call = async (operation, _body, receiveTime) => {
+      switch (operation) {
+        case 'invite': {
+          const sample = captureGatewayTime();
+          mono.mockReturnValue(110);
+          receiveTime?.(sample(String(issued)));
+          return { expires_at: issued + 60_000, pages: [at('https://vis.example.com')] };
+        }
+        case 'invite/scan': return review;
+        default: throw new Error('Unexpected identity operation');
+      }
+    };
+    const call = vi.fn(answer);
+    vi.mocked(scanWithNativeScanner).mockResolvedValue(code);
+    render(<InvitePerson access={invitations(call, 'gateway')} />);
+    await scan();
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    mono.mockReturnValue(60_100);
+    fireEvent.click(approve);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invitation expired');
+    expect(call.mock.calls.map(([operation]) => operation)).toEqual(['invite', 'invite/scan']);
+  } finally {
+    mono.mockRestore();
+  }
 });
 
 it('rejects a stale click before the expiration timer runs', async () => {
@@ -183,7 +235,7 @@ it('prefers an address that others can reach and explains the rest', async () =>
   const access = owner();
   const plain = { address: 'http://100.64.0.10:7890', link: null, modules: [] };
   const pages = [at('http://127.0.0.1:5373'), at('https://vis.example.com'), plain];
-  access.issue.mockResolvedValue({ expiresAt: Date.now() + 30000, pages });
+  access.issue.mockResolvedValue(offer(pages));
   render(<InvitePerson access={access} />);
   fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
   expect(await screen.findByRole('button', { name: 'https://vis.example.com', pressed: true })).toBeTruthy();
@@ -196,7 +248,7 @@ it('prefers an address that others can reach and explains the rest', async () =>
 
 it('shows no invitation when no address can open it', async () => {
   const access = owner();
-  access.issue.mockResolvedValue({ expiresAt: Date.now() + 30000, pages: [{ ...at('http://10.0.0.2:7890'), link: null }] });
+  access.issue.mockResolvedValue(offer([{ ...at('http://10.0.0.2:7890'), link: null }]));
   render(<InvitePerson access={access} />);
   fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
   expect(await screen.findByRole('alert')).toBeTruthy();
@@ -208,7 +260,7 @@ it.each([
   ['a path in the address', at('https://vis.example.com/other')],
 ])('refuses an invitation link with %s', async (_name, page) => {
   const access = owner();
-  access.issue.mockResolvedValue({ expiresAt: Date.now() + 30000, pages: [page] });
+  access.issue.mockResolvedValue(offer([page]));
   render(<InvitePerson access={access} />);
   fireEvent.click(screen.getByRole('button', { name: 'Invite person' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the request.');

@@ -17,12 +17,15 @@ const module = {} as WebAssembly.Module;
 const gateway = 'ab'.repeat(32);
 const secret = 'cd'.repeat(32);
 const bytes = (text: string) => new TextEncoder().encode(text);
+const gatewayNow = 1_800_000_000_000;
 const id = Array.from({ length: 32 }, (_, i) => i);
 const signal = () => new AbortController().signal;
 let replies: Record<string, unknown>;
 const request = vi.fn(async (path: string, _init: RequestInit) => {
   const reply = replies[path.replace('/v1/identity/', '')];
-  return new Response(reply === undefined ? null : JSON.stringify(reply), { status: reply === undefined ? 403 : 200 });
+  return new Response(reply === undefined ? null : JSON.stringify(reply), {
+    status: reply === undefined ? 403 : 200, headers: { 'x-vis-gateway-time-ms': String(gatewayNow) },
+  });
 });
 const body = (index: number) => JSON.parse(String(request.mock.calls[index][1].body)) as Record<string, unknown>;
 
@@ -84,7 +87,9 @@ it('logs in only to the pinned gateway and keeps the ticket out of storage', asy
   const call = await signIn(module, signal());
   expect(join.browserLogin.mock.calls[0][1].gatewayId).toEqual(new Uint8Array(32).fill(0xab));
   expect(await call('people', {})).toEqual({ people: [] });
-  const { headers, credentials } = request.mock.calls[2][1];
+  expect(join.browserLogin.mock.calls[0][3]).toMatchObject({ at: gatewayNow });
+  const { headers, credentials, mode, redirect } = request.mock.calls[2][1];
+  expect({ mode, redirect }).toEqual({ mode: 'same-origin', redirect: 'error' });
   expect(headers).toMatchObject({ Authorization: `Vis-Identity ${id.map(n => n.toString(16).padStart(2, '0')).join('')}.${'ef'.repeat(64)}` });
   expect(credentials).toBe('omit');
   expect(JSON.stringify({ ...localStorage })).not.toContain('efef');
@@ -102,7 +107,7 @@ it('stops every call when the login ends', async () => {
 it('joins through the bound attempt and pins the gateway only when it applies', async () => {
   channel.connectBrowser.mockImplementation(async (_scan: string, port: BrowserPort) => {
     expect(port.gatewayId).toEqual(new Uint8Array(32).fill(0xab));
-    expect(await port.begin('scan', 'human', 'client', id)).toEqual({ document: 'join', expiresAt: 1 });
+    expect(await port.begin('scan', 'human', 'client', id)).toMatchObject({ document: 'join', expiresAt: 1, gatewayTime: { at: gatewayNow } });
     expect(pinnedGateway()).toBeNull();
     expect(await port.apply('human-proof', 'client-proof', 'Bob', 'signed-name')).toEqual(id);
     return null;

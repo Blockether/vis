@@ -1,6 +1,7 @@
 // Client of the private identity endpoints of the gateway that serves this page.
 // The ticket stays in memory. A new login needs the local keys.
 import { connectBrowser } from './browser-channel';
+import { captureGatewayTime, IDENTITY_TTL_MS, type GatewayTime } from './identity-client-clock';
 import { PIN, READER, ROLE, within } from './identity-transport';
 import { browserLogin, enrollDevice, enrollOwner, forgetDevice, localClientId, signOwnerClaim } from './browser-join';
 
@@ -12,7 +13,8 @@ const ADDING = 'vis.identity.adding';
 export const EPOCH = 0;
 const ownerLink = /^vis:\/\/owner\/([0-9a-f]{64})#([0-9a-f]{64})$/;
 
-export type Call = (operation: string, body: object) => Promise<unknown>;
+type ReceiveTime = (time: GatewayTime | null) => void;
+export type Call = (operation: string, body: object, receiveTime?: ReceiveTime) => Promise<unknown>;
 
 export function toHex(bytes: ArrayLike<number>): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -26,16 +28,19 @@ export function fromHex(text: string): Uint8Array {
 /** The gateway answered and said no. A lost connection is a different error. */
 export class Refused extends Error {}
 
-async function send(operation: string, body: object, signal: AbortSignal, bearer?: string): Promise<unknown> {
+async function send(operation: string, body: object, signal: AbortSignal, bearer?: string, receiveTime?: ReceiveTime): Promise<unknown> {
+  const timed = operation === 'login/begin' || operation === 'join/begin' || operation === 'invite';
+  const sample = timed && receiveTime && captureGatewayTime();
   const response = await fetch(`/v1/identity/${operation}`, {
     method: 'POST', body: JSON.stringify(body), signal,
-    cache: 'no-store', credentials: 'omit', redirect: 'error',
+    cache: 'no-store', credentials: 'omit', redirect: 'error', mode: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...bearer && { Authorization: bearer } },
   });
   if (response.status === 403) throw new Refused('Request refused');
   if (!response.ok) throw new Error('Request failed');
   const reply: unknown = await response.json();
   signal.throwIfAborted();
+  if (sample) receiveTime?.(sample(response.headers.get('x-vis-gateway-time-ms'), response.headers.get('x-vis-gateway-work-ms')));
   return reply;
 }
 
@@ -147,16 +152,17 @@ export async function joinGateway(module: WebAssembly.Module, scan: string, sign
   return connectBrowser(scan, {
     scan, mode: 'person', gatewayId, gatewayEpoch: EPOCH, closed: signal,
     inviter: 'Gateway owner', machine: location.host,
-    // The upper bound of an offer. `begin` brings the real end.
-    expiresAt: Date.now() + 60_000,
+    // Local consent lease only. The gateway deadline arrives with `begin`.
+    expiresAt: Date.now() + IDENTITY_TTL_MS,
     active: () => !signal.aborted,
     async begin(invitation, human, client, nonce) {
-      const reply = await send('join/begin', { scan: invitation, human, client, nonce }, signal);
+      let gatewayTime: GatewayTime | null = null;
+      const reply = await send('join/begin', { scan: invitation, human, client, nonce }, signal, undefined, time => { gatewayTime = time; });
       const { epoch, expires_at } = record(reply);
       if (epoch !== EPOCH || typeof expires_at !== 'number') throw new Error('Invalid reply');
       const next = attempt(reply);
       pending = next.attempt;
-      return { document: next.document, expiresAt: expires_at };
+      return { document: next.document, expiresAt: expires_at, gatewayTime };
     },
     async apply(human, client, name, profile) {
       // Pin first, as in a claim: the reply can get lost. A browser with a pin keeps
@@ -312,17 +318,17 @@ export function sharedLogin(module: WebAssembly.Module, refused: string | null =
 export async function signIn(module: WebAssembly.Module, signal: AbortSignal): Promise<Call> {
   await sharedLogin(module);
   signal.throwIfAborted();
-  return async (operation, body) => {
+  return async (operation, body, receiveTime) => {
     signal.throwIfAborted();
     const bearer = await sharedLogin(module);
     try {
-      return await send(operation, body, signal, bearer);
+      return await send(operation, body, signal, bearer, receiveTime);
     } catch (error) {
       if (!(error instanceof Refused) || await isLive(bearer, signal)) throw error;
       // A restarted gateway forgot the login. Another tab can still hold it.
       const next = await sharedLogin(module, bearer);
       if (next === bearer) throw error;
-      return send(operation, body, signal, next);
+      return send(operation, body, signal, next, receiveTime);
     }
   };
 }
@@ -343,9 +349,10 @@ async function prove(module: WebAssembly.Module, signal: AbortSignal): Promise<s
   const gatewayId = pinnedGateway();
   const client = gatewayId && await localClientId(module);
   if (!gatewayId || !client) throw new Error('This browser has not joined a gateway');
-  const { attempt: pending, document } = attempt(await send('login/begin', { client }, signal));
+  let gatewayTime: GatewayTime | null = null;
+  const { attempt: pending, document } = attempt(await send('login/begin', { client }, signal, undefined, time => { gatewayTime = time; }));
   // The proof names the pinned gateway. Another gateway cannot use it.
-  const proof = await browserLogin(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal, owner: pinnedOwner() }, document);
+  const proof = await browserLogin(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal, owner: pinnedOwner() }, document, gatewayTime);
   const { ticket } = record(await send('login/finish', {
     attempt: pending, proof: new TextDecoder().decode(proof),
   }, signal));

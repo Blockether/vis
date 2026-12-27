@@ -2,11 +2,12 @@
 // from the scan. A reconnect needs a new offer, channel and user consent.
 import { prepareBrowserJoin, signApplicationProfile, type PersonChannel } from './browser-join';
 import { returnQr, type EnrollmentPrompt } from './enrollment';
+import type { GatewayTime } from './identity-client-clock';
 
 export interface BrowserPort extends Omit<PersonChannel, 'challenge' | 'submit'> {
   // The host invalidates this lease permanently on suspension or disconnect.
   readonly closed: AbortSignal;
-  begin(scan: string, human: string, client: string, nonce: number[]): Promise<{ document: string; expiresAt: number }>;
+  begin(scan: string, human: string, client: string, nonce: number[]): Promise<{ document: string; expiresAt: number; gatewayTime: GatewayTime | null }>;
   apply(humanProof: string, clientProof: string, name: string | null, signature: string): Promise<number[]>;
 }
 
@@ -28,22 +29,22 @@ export async function connectBrowser(scan: string, port: BrowserPort, module: We
       if (phase !== 'fresh' || !active()) throw new Error('Inactive channel');
       phase = 'spent';
       person = human.slice();
-      const { document, expiresAt: end } = await begin(scan, decode.decode(human), decode.decode(client), Array.from(clientNonce));
+      const { document, expiresAt: end, gatewayTime } = await begin(scan, decode.decode(human), decode.decode(client), Array.from(clientNonce));
       if (!active() || typeof document !== 'string' || document.length > 4096) throw new Error('Invalid challenge');
       phase = 'challenged';
-      return { document: encode.encode(document), expiresAt: end };
+      return { document: encode.encode(document), expiresAt: end, gatewayTime };
     },
-    async submit(proofs) {
-      if (phase !== 'challenged' || !active()) throw new Error('Inactive channel');
+    async submit(proofs, current) {
+      if (phase !== 'challenged' || !current()) throw new Error('Inactive channel');
       phase = 'spent';
       const qr = await returnQr({ mode: 'person', ...proofs });
       const expected = new Uint8Array(await crypto.subtle.digest('SHA-256', encode.encode(qr)));
-      if (!active()) throw new Error('Inactive channel');
+      if (!current()) throw new Error('Inactive channel');
       if (!person) throw new Error('Missing applicant');
       const proof = await signApplicationProfile(module, person, expected, selected);
-      if (!active()) throw new Error('Inactive channel');
+      if (!current()) throw new Error('Inactive channel');
       const receipt = await apply(decode.decode(proofs.humanProof), decode.decode(proofs.clientProof), selected, decode.decode(proof));
-      if (!active() || !Array.isArray(receipt) || receipt.length !== expected.length ||
+      if (!current() || !Array.isArray(receipt) || receipt.length !== expected.length ||
           expected.some((byte, i) => byte !== receipt[i])) throw new Error('Application not acknowledged');
     },
   }, module);

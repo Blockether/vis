@@ -160,7 +160,11 @@ function Preview({ module }) {
       scan: offer.link, mode: 'person', gatewayId: new Uint8Array(offer.id), gatewayEpoch: offer.epoch,
       expiresAt: offer.expiry, inviter: labels.person ?? fallback, machine: labels.machine ?? fallback, closed: signal,
       active: () => Date.now() < offer.expiry,
-      begin: async (...begin) => ({ document: await window.exchange({ begin }), expiresAt: offer.expiry }),
+      begin: async (...begin) => {
+        const document = await window.exchange({ begin });
+        const tick = performance.now();
+        return { document, expiresAt: offer.expiry, gatewayTime: { at: Date.now(), elapsed: () => performance.now() - tick } };
+      },
       apply: (...apply) => window.exchange({ apply }),
     }, module, lastName.current);
     if (signal.aborted) return;
