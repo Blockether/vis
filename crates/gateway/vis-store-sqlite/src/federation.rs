@@ -30,6 +30,25 @@ CREATE TABLE IF NOT EXISTS delivery (
 CREATE INDEX IF NOT EXISTS pending_delivery ON delivery(local, peer, incoming, seq)
     WHERE intent IS NOT NULL;";
 
+/// Per local gateway, peer and direction. Each pending row holds at most 256 KiB.
+const WINDOW: usize = 64;
+
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission<T> {
+    Stored(T),
+    Backpressure,
+}
+
+/// The fields to bind in a signed receipt. Not proof of authentication or execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Receipt {
+    pub sender: [u8; 32],
+    pub audience: [u8; 32],
+    pub space: [u8; 16],
+    pub received: [u8; 16],
+}
+
 /// Stable gateway identities, never transport addresses. A queue is host-selected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Queue {
@@ -143,44 +162,102 @@ impl Spool {
         Ok(Self { db, local })
     }
 
-    /// Only success permits a durable receipt. An error is not proof of absence:
-    /// reconcile using the same operation. Fresh proofs never replace stored data.
-    pub fn persist(&mut self, queue: Queue, record: &Record) -> Result<Committed> {
+    /// On backpressure keep the same operation ID and retry later. Never evict.
+    pub fn enqueue(&mut self, peer: [u8; 32], record: &Record) -> Result<Admission<Committed>> {
+        self.persist(Queue::Outbox(peer), record)
+    }
+
+    /// Only return a receipt after commit. An authorized duplicate can recover
+    /// a lost receipt even after local application or when the window is full.
+    pub fn receive(&mut self, peer: [u8; 32], record: &Record) -> Result<Admission<Receipt>> {
+        match self.persist(Queue::Inbox(peer), record)? {
+            Admission::Backpressure => Ok(Admission::Backpressure),
+            Admission::Stored(_) => Ok(Admission::Stored(Receipt {
+                sender: self.local,
+                audience: peer,
+                space: record.space,
+                received: record.operation,
+            })),
+        }
+    }
+
+    /// The caller verifies the signed receipt and supplies the authenticated
+    /// peer independently. An ACK closes only the corresponding outbound row.
+    pub fn acknowledge(&mut self, peer: [u8; 32], receipt: Receipt) -> Result<bool> {
+        if receipt.sender != peer || receipt.audience != self.local || peer == self.local {
+            return Err(invalid());
+        }
+        self.finish(Queue::Outbox(peer), receipt.space, receipt.received)
+    }
+
+    /// Host only, after durable local application. This never emits a receipt.
+    pub fn applied(
+        &mut self,
+        peer: [u8; 32],
+        space: [u8; 16],
+        operation: [u8; 16],
+    ) -> Result<bool> {
+        self.finish(Queue::Inbox(peer), space, operation)
+    }
+
+    fn persist(&mut self, queue: Queue, record: &Record) -> Result<Admission<Committed>> {
         let bytes = record.encode(self.local, queue)?;
         let digest = Sha256::new().chain_update(&bytes).finalize();
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let inserted = tx.execute(
-            "INSERT INTO delivery(local,peer,incoming,operation,space,digest,intent,evidence)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT(local,peer,incoming,operation) DO NOTHING",
-            params![
-                self.local,
-                queue.peer(),
-                queue.incoming(),
-                record.operation,
-                record.space,
-                digest,
-                bytes,
-                record.evidence
-            ],
-        )?;
-        let state = if inserted == 1 {
-            Committed::Pending
-        } else {
-            let pending=tx.query_row("SELECT intent IS NOT NULL FROM delivery
-                WHERE local=?1 AND peer=?2 AND incoming=?3 AND operation=?4 AND space=?5 AND digest=?6",
-                params![self.local,queue.peer(),queue.incoming(),record.operation,record.space,digest],
-                |r|r.get::<_,bool>(0)).optional()?.ok_or(Error::Invalid("Conflicting federation operation"))?;
+        // The immediate transaction serializes capacity checks with all writers.
+        let existing = tx
+            .query_row(
+                "SELECT space,digest,intent IS NOT NULL FROM delivery
+             WHERE local=?1 AND peer=?2 AND incoming=?3 AND operation=?4",
+                params![self.local, queue.peer(), queue.incoming(), record.operation],
+                |r| {
+                    Ok((
+                        r.get::<_, [u8; 16]>(0)?,
+                        r.get::<_, [u8; 32]>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let state = if let Some((space, stored, pending)) = existing {
+            if space != record.space || stored != digest {
+                return Err(Error::Invalid("Conflicting federation operation"));
+            }
             if pending {
                 Committed::Pending
             } else {
                 Committed::Finished
             }
+        } else {
+            let full=tx.query_row("SELECT EXISTS(SELECT 1 FROM delivery
+                WHERE local=?1 AND peer=?2 AND incoming=?3 AND intent IS NOT NULL LIMIT 1 OFFSET ?4)",
+                params![self.local,queue.peer(),queue.incoming(),WINDOW-1], |r|r.get::<_,bool>(0))?;
+            if full {
+                return Ok(Admission::Backpressure);
+            }
+            let changed = tx.execute(
+                "INSERT INTO delivery(local,peer,incoming,operation,space,digest,intent,evidence)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    self.local,
+                    queue.peer(),
+                    queue.incoming(),
+                    record.operation,
+                    record.space,
+                    digest,
+                    bytes,
+                    record.evidence
+                ],
+            )?;
+            if changed != 1 {
+                return Err(invalid());
+            }
+            Committed::Pending
         };
         tx.commit()?;
-        Ok(state)
+        Ok(Admission::Stored(state))
     }
 
     /// Oldest pending intent. Reading does not change it, even across a restart.
@@ -210,9 +287,8 @@ impl Spool {
         Ok(Some(record))
     }
 
-    /// Host only: after durable local application or a verified matching receipt.
     /// Keep a tombstone so a late retry cannot make the intent pending again.
-    pub fn finish(&mut self, queue: Queue, space: [u8; 16], operation: [u8; 16]) -> Result<bool> {
+    fn finish(&mut self, queue: Queue, space: [u8; 16], operation: [u8; 16]) -> Result<bool> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

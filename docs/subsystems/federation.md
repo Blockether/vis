@@ -98,6 +98,12 @@ an identical authorized retry. Never start, publish or charge twice. If the
 outcome cannot be proven, reconcile instead of replaying the effect. Match
 receipts to the expected peer and outstanding operation in the same Space.
 Receipt proves storage, not execution. Duplicate or late receipts have no effect.
+The host verifies the signed sender and audience before applying a receipt to
+one outbox row. A missing ACK leaves that operation pending across restarts.
+Retry with the same ID. The receiver can return the receipt again after local
+application. A full window refuses new IDs without eviction or ACK. It still
+accepts matching retries. Each gateway allows 64 pending records per peer in
+each direction. This limits pending work, not the space used by tombstones.
 
 The host holds a mention pending until live acceptance. Only then publish the
 question once. A busy agent may hold accepted work locally. Serialize start
