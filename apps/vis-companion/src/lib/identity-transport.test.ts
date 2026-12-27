@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const join = vi.hoisted(() => ({
+  browserLogin: vi.fn(), enrollOwner: vi.fn(), localClientId: vi.fn(), signOwnerClaim: vi.fn(),
+}));
+// The signer is WebAssembly from a real gateway.
+vi.mock('./browser-join', () => join);
+
+const id = Array.from({ length: 32 }, (_, i) => i);
+const tickets: string[] = [];
+let refusesLogin = false;
+/** The gateway keeps one live login for each device, so a new one ends the last. */
+const gateway = vi.fn(async (input: string, init: RequestInit = {}) => {
+  const path = input.replace(location.origin, '');
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  if (path === '/v1/identity/signer') return new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+  if (path === '/v1/identity/login/begin') {
+    return refusesLogin ? new Response(null, { status: 403 }) : json({ attempt: id, document: 'login' });
+  }
+  if (path === '/v1/identity/login/finish') {
+    tickets.push(String(tickets.length + 1).repeat(128).slice(0, 128));
+    return json({ ticket: tickets.at(-1) });
+  }
+  const sent = new Headers(init.headers).get('authorization');
+  if (path === '/healthz') return json({ sent });
+  return sent?.endsWith(`.${tickets.at(-1)}`) ? json({ sent }) : json({ error: { message: 'no' } }, 401);
+});
+const calls = (path: string) => gateway.mock.calls.filter(([url]) => url.endsWith(path));
+const sent = (path: string) => calls(path).map(([, init]) => new Headers(init?.headers).get('authorization'));
+
+/** One tab has its own copy of the modules. */
+async function openTab() {
+  vi.resetModules();
+  const { GatewayClient } = await import('./gateway');
+  return (conn: { url?: string; token?: string } = {}) => new GatewayClient({ url: location.origin, ...conn });
+}
+
+/** The channel between the tabs. A tab does not hear itself. */
+class Channel {
+  static open = new Set<Channel>();
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  constructor() { Channel.open.add(this); }
+  postMessage(data: unknown) {
+    for (const other of Channel.open) if (other !== this) queueMicrotask(() => other.onmessage?.({ data }));
+  }
+}
+
+beforeEach(() => {
+  tickets.length = 0;
+  refusesLogin = false;
+  Channel.open.clear();
+  vi.stubGlobal('location', { origin: 'https://gateway.example', host: 'gateway.example', protocol: 'https:' });
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('fetch', gateway);
+  vi.stubGlobal('BroadcastChannel', Channel);
+  localStorage.setItem('vis.identity.gateway', 'ab'.repeat(32));
+  join.localClientId.mockResolvedValue(id);
+  join.browserLogin.mockResolvedValue(new TextEncoder().encode('proof'));
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks(); localStorage.clear(); });
+
+it('signs the requests of the ordinary client with one login', async () => {
+  const client = (await openTab())();
+  await Promise.all([client.decisionModels(), client.generationModels()]);
+  expect(tickets).toHaveLength(1);
+  expect(sent('/v1/decisions/models')).toEqual([expect.stringMatching(/^Vis-Identity [0-9a-f]{64}\.1{128}$/)]);
+  // The open health check waits for no login and gets none.
+  await client.health();
+  expect(sent('/healthz')).toEqual([null]);
+});
+
+it('gives the login to no other address and does not replace a token', async () => {
+  const open = await openTab();
+  await open({ url: 'https://elsewhere.example' }).decisionModels().catch(() => null);
+  await open({ token: 'secret' }).decisionModels().catch(() => null);
+  localStorage.removeItem('vis.identity.gateway');
+  await open().decisionModels().catch(() => null);
+  expect(sent('/v1/decisions/models')).toEqual([null, 'Bearer secret', null]);
+  expect(tickets).toHaveLength(0);
+});
+
+it('shares one login between two tabs', async () => {
+  const [first, second] = [(await openTab())(), (await openTab())()];
+  await first.decisionModels();
+  await second.decisionModels();
+  await first.decisionModels();
+  expect(tickets).toHaveLength(1);
+  expect(sent('/v1/decisions/models')).toHaveLength(3);
+});
+
+it('signs in again once when the gateway ended the login', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const client = (await openTab())();
+  await client.decisionModels();
+  vi.advanceTimersByTime(60_000);
+  tickets.push('9'.repeat(128));
+  await client.decisionModels();
+  expect(tickets).toHaveLength(3);
+  expect(sent('/v1/decisions/models')).toHaveLength(3);
+});
+
+it('reports a refused login as unauthorized and does not ask again for each request', async () => {
+  refusesLogin = true;
+  const client = (await openTab())();
+  await expect(client.decisionModels()).rejects.toMatchObject({ status: 401 });
+  await expect(client.generationModels()).rejects.toMatchObject({ status: 401 });
+  expect(calls('/login/begin')).toHaveLength(1);
+});
+
+it('shows a signed-in person nothing that a token saved here', async () => {
+  const open = await openTab();
+  const saved = { id: 'sid', title: 'private' };
+  const owner = open({ token: 'secret' });
+  gateway.mockResolvedValueOnce(new Response(JSON.stringify(saved)));
+  await owner.session('sid');
+  expect(owner.cachedSession('sid')).toMatchObject(saved);
+  expect(open().cachedSession('sid')).toBeNull();
+});
+
+it('ends a request that its caller cancels during the login', async () => {
+  let finish = (_: unknown) => {};
+  join.localClientId.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const { signedFetch } = await import('./identity-transport');
+  const caller = new AbortController();
+  const request = signedFetch(`${location.origin}/v1/decisions/models`, { signal: caller.signal });
+  const cancelled = request.catch((error: unknown) => error);
+  await vi.waitFor(() => expect(join.localClientId).toHaveBeenCalled());
+  caller.abort();
+  expect(await cancelled).toMatchObject({ name: 'AbortError' });
+  // The lock of the tabs is free again for the next test.
+  finish(null);
+  await navigator.locks?.request('vis.identity.login', () => {});
+  expect(sent('/v1/decisions/models')).toEqual([]);
+});
+
+it('never takes back an older login that the gateway ended', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const client = (await openTab())();
+  await client.decisionModels();
+  const dead = sent('/v1/decisions/models')[0];
+  const other = new Channel();
+  // A sleeping tab answers with the login that it still holds.
+  other.onmessage = () => other.postMessage({ bearer: dead, since: Date.now() - 1 });
+  vi.advanceTimersByTime(60_000);
+  tickets.push('9'.repeat(128));
+  await client.decisionModels();
+  expect(tickets).toHaveLength(3);
+});
+
+it('takes no answer from the cache that another person can have filled', async () => {
+  const open = await openTab();
+  await open().decisionModels();
+  await open({ token: 'secret' }).decisionModels().catch(() => null);
+  expect(calls('/v1/decisions/models').map(([, init]) => init?.cache)).toEqual(['no-store', undefined]);
+  // Without an accepted login the cache could still answer in the place of the gateway.
+  refusesLogin = true;
+  Channel.open.clear();
+  await (await openTab())().decisionModels().catch(() => null);
+  expect(sent('/v1/decisions/models').at(-1)).toBeNull();
+  expect(calls('/v1/decisions/models').at(-1)?.[1]?.cache).toBe('no-store');
+});
+
+it('keeps the drafts of each person apart', async () => {
+  const { draftMessageKey } = await import('./draft-messages');
+  const keyOf = (reader: string) => {
+    localStorage.setItem('vis.identity.reader', reader);
+    return draftMessageKey(location.origin, 'sid');
+  };
+  expect(keyOf('alice')).not.toBe(keyOf('bob'));
+  expect(keyOf('bob')).toBe(keyOf('bob'));
+  expect(draftMessageKey('https://elsewhere.example', 'sid')).toBe('https://elsewhere.example\u0000sid');
+});
+
+it('takes no login back that another tab saw refused', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const client = (await openTab())();
+  await client.decisionModels();
+  const dead = sent('/v1/decisions/models')[0];
+  const other = new Channel();
+  other.postMessage({ dead });
+  // A later refusal does not make the tab forget the first one.
+  other.postMessage({ dead: 'another' });
+  await Promise.resolve();
+  other.onmessage = () => other.postMessage({ bearer: dead, since: Date.now() });
+  await client.decisionModels();
+  expect(sent('/v1/decisions/models')[1]).not.toBe(dead);
+});
+
+it('gives up on a signer that never arrives', async () => {
+  vi.resetModules();
+  const stop = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+  const { identityLogin } = await import('./identity-transport');
+  gateway.mockReturnValueOnce(new Promise(() => {}));
+  const login = identityLogin().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(calls('/v1/identity/signer')).toHaveLength(1));
+  stop.abort(new DOMException('late', 'TimeoutError'));
+  expect(await Promise.race([login, new Promise(resolve => { setTimeout(resolve, 200, 'waits'); })])).toMatchObject({ name: 'TimeoutError' });
+  vi.restoreAllMocks();
+});
+
+it('tells the gateway only about the drafts of this person', async () => {
+  vi.resetModules();
+  const { dirtySessionIds, draftMessageKey, writeDraftMessage } = await import('./draft-messages');
+  for (const reader of ['alice', 'bob']) {
+    localStorage.setItem('vis.identity.reader', reader);
+    writeDraftMessage(draftMessageKey(location.origin, `sid-${reader}`), { text: 'words' });
+  }
+  expect(dirtySessionIds(location.origin)).toEqual(['sid-bob']);
+});
+
+it('names no session of another person in the memory report', async () => {
+  const sources = new Map<string, () => Iterable<{ title?: string }>>();
+  vi.doMock('./perf', async (original) => ({
+    ...await original<typeof import('./perf')>(),
+    registerMemorySource: (name: string, collect: () => Iterable<{ title?: string }>) => sources.set(name, collect),
+  }));
+  const open = await openTab();
+  vi.doUnmock('./perf');
+  await open().decisionModels();
+  for (const [title, conn] of [['private', { token: 'secret' }], ['mine', {}]] as const) {
+    gateway.mockImplementationOnce(async () => new Response(JSON.stringify({ id: title, title })));
+    await open(conn).session(title);
+  }
+  const titles = Array.from(sources.get('gateway snapshots')!(), cell => cell.title).filter(Boolean);
+  expect(titles).not.toContain('private');
+  expect(titles).toContain('mine');
+});
+
+it('remembers a refusal that comes after a newer login', async () => {
+  vi.resetModules();
+  const { sharedLogin } = await import('./identity-client');
+  const signer = {} as WebAssembly.Module;
+  const other = new Channel();
+  const login = (digit: string) => `Vis-Identity ${'0'.repeat(64)}.${digit.repeat(128)}`;
+  other.onmessage = () => other.postMessage({ bearer: login('b'), since: Date.now() });
+  expect(await sharedLogin(signer)).toBe(login('b'));
+  expect(await sharedLogin(signer, login('a'))).toBe(login('b'));
+  // The newer login ends, and a sleeping tab offers the old one.
+  other.postMessage({ dead: login('b') });
+  await Promise.resolve();
+  other.onmessage = () => other.postMessage({ bearer: login('a'), since: Date.now() });
+  expect(await sharedLogin(signer)).not.toBe(login('a'));
+});

@@ -8,6 +8,7 @@
 import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
+import { identityLogin, readerAt, scopeAt, signedFetch, within } from './identity-transport';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
 import { activityProjectionFromWire } from './activity';
 import taskSchema from '../../../../contract/schema/task.json';
@@ -1602,8 +1603,10 @@ const SESSION_SNAPSHOT_KINDS = new Set([
 registerMemorySource('gateway snapshots', function* (): Iterable<MemoryCell> {
   const titles = new Map<string, string>();
   for (const [key, value] of snapshots) {
-    const [, kind, sid] = key.split('\u0000');
-    const title = kind === 'session' ? (value as Session | null)?.title : undefined;
+    const [scope, kind, sid] = key.split('\u0000');
+    // Another person on this browser can have saved sessions too.
+    const isOwn = scope === scopeAt(scope.split('#')[0]);
+    const title = isOwn && kind === 'session' ? (value as Session | null)?.title : undefined;
     if (sid && title) titles.set(sid, title);
   }
   for (const [key, value] of snapshots) {
@@ -2397,9 +2400,16 @@ export class GatewayClient {
   private headSpaceRows: Space[] | null = null;
   /** The walls cut from `headSpaceRows`, by root, so one head answers one page object. */
   private headWall: SpacePage | null = null;
+  /** Whether this browser signs in here with its own keys. A token goes first. */
+  private readonly isSignedIn: boolean;
+  /** Names the saved copies of this gateway. A signed-in person has own ones. */
+  private readonly scope: string;
   constructor(conn: GatewayConn) {
     this.base = normalizeBase(conn.url);
     this.token = conn.token;
+    const reader = this.token?.trim() ? null : readerAt(this.base);
+    this.isSignedIn = reader !== null;
+    this.scope = reader === null ? this.base : scopeAt(this.base);
     this.overview = this.cachedProjectsOverview();
     registerMemoryOwner('gateway client', this, (client) => client.memoryCells());
   }
@@ -2422,7 +2432,7 @@ export class GatewayClient {
 
   /** Cache key for one of this gateway's snapshot-able payloads. */
   private snapshotKey(kind: string, sid?: string): string {
-    return sid ? `${this.base}\u0000${kind}\u0000${sid}` : `${this.base}\u0000${kind}`;
+    return sid ? `${this.scope}\u0000${kind}\u0000${sid}` : `${this.scope}\u0000${kind}`;
   }
 
   private headers(extra?: HeadersInit): Headers {
@@ -2434,6 +2444,20 @@ export class GatewayClient {
     // instead of a shape we would misread.
     for (const [k, v] of Object.entries(PROTOCOL_HEADERS)) h.set(k, v);
     return h;
+  }
+
+  /** `fetch` for this gateway. The health check is open, so it waits for no login. */
+  private send(path: string, init: RequestInit): Promise<Response> {
+    const url = this.base + path;
+    return path !== '/healthz' && this.isSignedIn ? signedFetch(url, init) : fetch(url, init);
+  }
+
+  /** The headers of an upload with the login, because `fetch` cannot make it. */
+  private async uploadHeaders(extra?: HeadersInit, signal?: AbortSignal): Promise<Headers> {
+    const headers = this.headers(extra);
+    const login = await within(identityLogin(), signal);
+    if (login) headers.set('Authorization', login);
+    return headers;
   }
 
   /**
@@ -2508,7 +2532,7 @@ export class GatewayClient {
     try {
       let res: Response;
       try {
-        const send = (trySignal: AbortSignal, isFirst = true) => fetch(this.base + path, {
+        const send = (trySignal: AbortSignal, isFirst = true) => this.send(path, {
           method,
           headers,
           body: body === undefined ? undefined : isRaw ? (body as Blob) : JSON.stringify(body),
@@ -3181,7 +3205,7 @@ export class GatewayClient {
     let failure: { cause: unknown } | undefined;
     try {
       const res = await raceAbort(
-        fetch(this.base + path, {
+        this.send(path, {
           method,
           headers,
           body: options.body,
@@ -3265,7 +3289,7 @@ export class GatewayClient {
    *
    * XHR, not `fetch`: `fetch` still cannot report upload progress in a WebView.
    */
-  private uploadVoice(
+  private async uploadVoice(
     sid: string,
     wav: Blob,
     onUploaded: (percent: number) => void,
@@ -3276,6 +3300,8 @@ export class GatewayClient {
     const seconds = Math.round(budget / 1000);
     // A quiet last sentence after a pause can fall outside the detected speech windows.
     const path = withEngine(`/v1/sessions/${encodeURIComponent(sid)}/voice?preserve_audio=true`, engine);
+    const type = { 'Content-Type': 'audio/wav' };
+    const headers = this.isSignedIn ? await this.uploadHeaders(type, signal) : this.headers(type);
     return new Promise<VoiceJob>((resolve, reject) => {
       if (signal?.aborted) {
         reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -3296,7 +3322,7 @@ export class GatewayClient {
       };
       xhr.open('POST', `${this.base}${path}`);
       xhr.timeout = budget;
-      this.headers({ 'Content-Type': 'audio/wav' }).forEach((value, key) =>
+      headers.forEach((value, key) =>
         xhr.setRequestHeader(key, value),
       );
       if (xhr.upload) {
@@ -3400,7 +3426,7 @@ export class GatewayClient {
     try {
       armStall();
       const response = await raceAbort(
-        fetch(this.base + path, {
+        this.send(path, {
           headers: this.headers({ Accept: 'text/event-stream' }),
           signal: streamSignal,
         }),
@@ -5564,7 +5590,7 @@ export class GatewayClient {
     shelfLimit?: number,
   ): string {
     return [
-      this.base,
+      this.scope,
       root,
       String(limit),
       after,
@@ -6266,7 +6292,7 @@ export class GatewayClient {
 
   /** The question a page of the Spaces answered, as one string. */
   private spaceWallKey(archived: ArchiveView, bands?: BandWindow): string {
-    return [this.base, archived, bands ? `${bands.limit}:${bands.offset}` : ''].join('\u0000');
+    return [this.scope, archived, bands ? `${bands.limit}:${bands.offset}` : ''].join('\u0000');
   }
 
   /** A Space changed on this device must not be painted from a page saved before the change. */
@@ -6508,7 +6534,7 @@ export class GatewayClient {
   private async sessionFile(path: string, init: RequestInit = {}): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(`${this.base}${path}`, { ...init, headers: this.headers(init.headers) });
+      response = await this.send(path, { ...init, headers: this.headers(init.headers) });
     } catch (cause) {
       if (init.signal?.aborted) throw cause;
       throw new GatewayError(0, `network error: ${errorOfDiagnostic(cause)}`);
@@ -6881,10 +6907,11 @@ export class GatewayClient {
       return cached;
     }
     const endpoint = this.attachmentEndpoint(sid, iterationId, index);
+    const saved = this.scope === this.base ? endpoint : `${endpoint}?reader=${encodeURIComponent(this.scope)}`;
     const left = new AbortController();
     const download: AttachmentDownload = { owner: this, key, controller: left, isLeft: false, isQueued: false };
     const pending = (async () => {
-      const stored = await readCachedAttachment(endpoint);
+      const stored = await readCachedAttachment(saved);
       if (stored) {
         this.attachmentSizes.set(key, stored.size);
         return playableSource(stored);
@@ -6913,7 +6940,7 @@ export class GatewayClient {
         let failure: { cause: unknown } | undefined;
         try {
           const response = await raceAbort(
-            fetch(endpoint, { headers: this.headers(), signal: limit.signal }),
+            this.send(endpoint.slice(this.base.length), { headers: this.headers(), signal: limit.signal }),
             limit.signal,
           );
           status = response.status;
@@ -6950,7 +6977,7 @@ export class GatewayClient {
       }
       this.attachmentSizes.set(key, blob.size);
       // Keeping it is best-effort and never blocks the source it just produced.
-      void writeCachedAttachment(endpoint, blob);
+      void writeCachedAttachment(saved, blob);
       return playableSource(blob);
     })().finally(() => attachmentDownloads.delete(download));
     pending.catch(() => {
@@ -7392,6 +7419,16 @@ export class GatewayClient {
     const isSmall = body.size <= SMALL_UPLOAD_BYTES;
     const release = takeGatewaySlot(gate, isSmall) ?? (await awaitGatewaySlot(gate, isSmall, signal));
     const budget = requestDeadlineMs(body.size);
+    const headers = !this.isSignedIn ? this.headers(extraHeaders) :
+      await this.uploadHeaders(extraHeaders, signal).catch((error: unknown) => {
+        release();
+        throw error;
+      });
+    // The caller can cancel while the login is on its way.
+    if (signal?.aborted) {
+      release();
+      throw new DOMException('Aborted', 'AbortError');
+    }
     return new Promise<T>((resolve, reject) => {
       const diagnostic = startRequestDiagnostic(this.base, 'POST', path, { transport: 'xhr' });
       const xhr = new XMLHttpRequest();
@@ -7406,7 +7443,7 @@ export class GatewayClient {
       };
       xhr.open('POST', `${this.base}${path}`);
       xhr.timeout = budget;
-      this.headers(extraHeaders).forEach((value, key) => xhr.setRequestHeader(key, value));
+      headers.forEach((value, key) => xhr.setRequestHeader(key, value));
       if (xhr.upload) {
         xhr.upload.onprogress = (event: ProgressEvent) => {
           if (event.lengthComputable) onSent(Math.min(event.loaded, body.size));
@@ -7969,7 +8006,7 @@ export class GatewayClient {
         try {
           armStall(SSE_CONNECT_TIMEOUT_MS);
           const response = await raceAbort(
-            firstAnswer((trySignal, isFirst) => fetch(`${this.base}${ATTACH_PATH}?${ATTACH_QUERY}`, {
+            firstAnswer((trySignal, isFirst) => this.send(`${ATTACH_PATH}?${ATTACH_QUERY}`, {
               headers: this.headers({ Accept: 'text/event-stream' }),
               signal: trySignal,
               // Chromium holds a GET until an equal one ends, unless it skips the cache.

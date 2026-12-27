@@ -7,7 +7,10 @@ const channel = vi.hoisted(() => ({ connectBrowser: vi.fn() }));
 vi.mock('./browser-join', () => join);
 vi.mock('./browser-channel', () => channel);
 import type { BrowserPort } from './browser-channel';
-import { claimGateway, joinGateway, login, pinGateway, pinnedGateway, Refused, signIn } from './identity-client';
+
+type Client = typeof import('./identity-client');
+let claimGateway: Client['claimGateway'], joinGateway: Client['joinGateway'], pinGateway: Client['pinGateway'];
+let pinnedGateway: Client['pinnedGateway'], Refused: Client['Refused'], signIn: Client['signIn'];
 
 const module = {} as WebAssembly.Module;
 const gateway = 'ab'.repeat(32);
@@ -22,14 +25,18 @@ const request = vi.fn(async (path: string, _init: RequestInit) => {
 });
 const body = (index: number) => JSON.parse(String(request.mock.calls[index][1].body)) as Record<string, unknown>;
 
-beforeEach(() => {
+beforeEach(async () => {
+  // The login lives as long as the module.
+  vi.resetModules();
+  ({ claimGateway, joinGateway, pinGateway, pinnedGateway, Refused, signIn } = await import('./identity-client'));
   localStorage.clear();
+  vi.stubGlobal('BroadcastChannel', undefined);
   vi.stubGlobal('fetch', request);
   vi.stubGlobal('location', { host: 'gateway.example' });
   replies = {
     'claim/begin': { attempt: id, document: 'claim' }, 'claim/finish': { claimed: true },
     'login/begin': { attempt: id, document: 'login' }, 'login/finish': { ticket: 'ef'.repeat(64) },
-    people: { people: [] },
+    people: { people: [] }, session: {},
     status: { gateway: Array(32).fill(0xab), claimed: true },
     'join/begin': { attempt: id, document: 'join', epoch: 0, expires_at: 1 }, 'join/finish': { receipt: id },
   };
@@ -70,10 +77,10 @@ it('never sends the owner secret to a gateway that the link does not name', asyn
 });
 
 it('logs in only to the pinned gateway and keeps the ticket out of storage', async () => {
-  await expect(login(module, signal())).rejects.toThrow('has not joined');
+  await expect(signIn(module, signal())).rejects.toThrow('has not joined');
   expect(request).not.toHaveBeenCalled();
   pinGateway(new Uint8Array(32).fill(0xab));
-  const call = await login(module, signal());
+  const call = await signIn(module, signal());
   expect(join.browserLogin.mock.calls[0][1].gatewayId).toEqual(new Uint8Array(32).fill(0xab));
   expect(await call('people', {})).toEqual({ people: [] });
   const { headers, credentials } = request.mock.calls[2][1];
@@ -86,7 +93,7 @@ it('logs in only to the pinned gateway and keeps the ticket out of storage', asy
 it('stops every call when the login ends', async () => {
   pinGateway(new Uint8Array(32).fill(0xab));
   const session = new AbortController();
-  const call = await login(module, session.signal);
+  const call = await signIn(module, session.signal);
   session.abort();
   await expect(call('people', {})).rejects.toThrow();
 });
@@ -117,7 +124,7 @@ it('never opens an invitation of another gateway or a changed key epoch', async 
 
 it('tells a refusal from a broken gateway', async () => {
   pinGateway(new Uint8Array(32).fill(0xab));
-  const call = await login(module, signal());
+  const call = await signIn(module, signal());
   await expect(call('projects', {})).rejects.toBeInstanceOf(Refused);
   request.mockResolvedValueOnce(new Response(null, { status: 502 }));
   await expect(call('people', {})).rejects.not.toBeInstanceOf(Refused);
@@ -141,6 +148,25 @@ it('renews an old login once and tries again after a failed renewal', async () =
     replies['login/begin'] = saved;
     await call('people', {});
     expect(logins()).toBe(4);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('replaces a login that the gateway forgot, but keeps it after an ordinary refusal', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  const logins = () => request.mock.calls.filter(([path]) => path.endsWith('login/begin')).length;
+  try {
+    pinGateway(new Uint8Array(32).fill(0xab));
+    const call = await signIn(module, signal());
+    now.mockReturnValue(1_000_000 + 60_000);
+    await expect(call('projects', {})).rejects.toBeInstanceOf(Refused);
+    expect(logins()).toBe(1);
+    replies['login/finish'] = { ticket: '12'.repeat(64) };
+    // A restarted gateway refuses the call and the login itself.
+    for (let i = 0; i < 2; i++) request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await call('people', {})).toEqual({ people: [] });
+    expect(logins()).toBe(2);
   } finally {
     now.mockRestore();
   }

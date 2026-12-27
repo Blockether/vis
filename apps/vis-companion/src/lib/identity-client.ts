@@ -1,9 +1,9 @@
 // Client of the private identity endpoints of the gateway that serves this page.
-// The ticket stays in memory. A reload needs a new login with the local keys.
+// The ticket stays in memory. A new login needs the local keys.
 import { connectBrowser } from './browser-channel';
+import { PIN, READER, within } from './identity-transport';
 import { browserLogin, enrollOwner, localClientId, signOwnerClaim } from './browser-join';
 
-const PIN = 'vis.identity.gateway';
 /** Keys of a private gateway never rotate, so its epoch stays at zero. */
 const EPOCH = 0;
 const ownerLink = /^vis:\/\/owner\/([0-9a-f]{64})#([0-9a-f]{64})$/;
@@ -57,6 +57,7 @@ export function pinGateway(gateway: Uint8Array): void {
   const current = localStorage.getItem(PIN);
   if (pin.length !== 64 || (current && current !== pin)) throw new Error('This browser belongs to another gateway');
   localStorage.setItem(PIN, pin);
+  localStorage.setItem(READER, toHex(crypto.getRandomValues(new Uint8Array(16))));
 }
 
 /** The gateway behind this page, by its own word. Compare it with a link or a pin. */
@@ -137,27 +138,116 @@ export async function joinGateway(module: WebAssembly.Module, scan: string, sign
 
 /** The gateway accepts a ticket for five minutes. Log in again before that. */
 const RENEW_MS = 4 * 60_000;
+/** A login must end, because other tabs wait for it. */
+const LOGIN_MS = 20_000;
+/** How long another tab may take to hand over its login. */
+const ASK_MS = 100;
+/** A login that is refused at this age is not an old one. A new one would not help. */
+const YOUNG_MS = 5_000;
+
+interface Login { bearer: string; since: number }
+
+// The gateway keeps one login for each device, and a new one ends the last. So all tabs
+// of this browser share it. It goes from tab to tab and never into storage.
+let held: Login | null = null;
+/** The logins that the gateway refused. A sleeping tab can still offer one. */
+const ended = new Set<string>();
+let flight: Promise<string> | null = null;
+let tabs: BroadcastChannel | null = null;
+
+function isFresh(login: Login | null): login is Login {
+  const age = Date.now() - (login?.since ?? Infinity);
+  // A clock that moved back proves nothing about the age of the ticket.
+  return age >= 0 && age < RENEW_MS;
+}
+
+function hear(data: unknown) {
+  if (!data || typeof data !== 'object') return;
+  if ('dead' in data) {
+    if (typeof data.dead === 'string') ended.add(data.dead);
+    if (held?.bearer === data.dead) held = null;
+    if (isFresh(held)) tabs?.postMessage(held);
+    return;
+  }
+  const { bearer, since } = data as Partial<Login>;
+  if (typeof bearer !== 'string' || typeof since !== 'number' || ended.has(bearer)) return;
+  const login = { bearer, since };
+  if (isFresh(login) && (!isFresh(held) || held.since < since)) held = login;
+}
+
+/** The login of another tab, if one answers. `dead` is a login that the gateway refused. */
+async function askTabs(dead: string | null): Promise<Login | null> {
+  if (typeof BroadcastChannel === 'undefined') return null;
+  if (!tabs) {
+    tabs = new BroadcastChannel('vis.identity.login');
+    tabs.onmessage = ({ data }) => hear(data);
+  }
+  tabs.postMessage({ dead });
+  const end = performance.now() + ASK_MS;
+  while (!isFresh(held) && performance.now() < end) await new Promise(resolve => { setTimeout(resolve, 10); });
+  return isFresh(held) ? held : null;
+}
+
+async function renew(module: WebAssembly.Module, dead: string | null): Promise<string> {
+  const known = await askTabs(dead);
+  if (known) return known.bearer;
+  const since = Date.now();
+  const end = AbortSignal.timeout(LOGIN_MS);
+  const bearer = await within(prove(module, end), end);
+  held = { bearer, since };
+  tabs?.postMessage(held);
+  return bearer;
+}
+
+/** The login that all tabs of this browser share. Pass a `refused` one to replace it. */
+export function sharedLogin(module: WebAssembly.Module, refused: string | null = null): Promise<string> {
+  let dead: string | null = null;
+  if (refused && held?.bearer !== refused) ended.add(refused);
+  if (held && held.bearer === refused && Date.now() - held.since >= YOUNG_MS) {
+    ended.add(refused);
+    dead = refused;
+    held = null;
+  }
+  if (isFresh(held)) return Promise.resolve(held.bearer);
+  const work = () => renew(module, dead);
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  flight ??= (async () => locks ? locks.request('vis.identity.login', { signal: AbortSignal.timeout(LOGIN_MS) }, work) : work())()
+    .finally(() => { flight = null; });
+  return flight;
+}
 
 /** Calls that renew the login when it gets old. Council tickets end with their login. */
 export async function signIn(module: WebAssembly.Module, signal: AbortSignal): Promise<Call> {
-  let since = Date.now();
-  let current = login(module, signal);
-  await current;
+  await sharedLogin(module);
+  signal.throwIfAborted();
   return async (operation, body) => {
-    const now = Date.now();
-    // A clock that moved back proves nothing about the age of the ticket.
-    if (now < since || now - since >= RENEW_MS) {
-      since = now;
-      current = login(module, signal);
-      // A failed renewal must not stay for the next call.
-      current.catch(() => { since = -Infinity; });
+    signal.throwIfAborted();
+    const bearer = await sharedLogin(module);
+    try {
+      return await send(operation, body, signal, bearer);
+    } catch (error) {
+      if (!(error instanceof Refused) || await isLive(bearer, signal)) throw error;
+      // A restarted gateway forgot the login. Another tab can still hold it.
+      const next = await sharedLogin(module, bearer);
+      if (next === bearer) throw error;
+      return send(operation, body, signal, next);
     }
-    return (await current)(operation, body);
   };
 }
 
-/** Prove the local keys to the pinned gateway. Returns calls bound to this login. */
-export async function login(module: WebAssembly.Module, signal: AbortSignal): Promise<Call> {
+/** The gateway refuses a call and an ended login in the same way. This call only reads the login. */
+async function isLive(bearer: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    await send('session', {}, signal, bearer);
+    return true;
+  } catch (error) {
+    // Without an answer the first refusal stands.
+    return !(error instanceof Refused);
+  }
+}
+
+/** Prove the local keys to the pinned gateway. Returns the credential of this login. */
+async function prove(module: WebAssembly.Module, signal: AbortSignal): Promise<string> {
   const gatewayId = pinnedGateway();
   const client = gatewayId && await localClientId(module);
   if (!gatewayId || !client) throw new Error('This browser has not joined a gateway');
@@ -168,6 +258,5 @@ export async function login(module: WebAssembly.Module, signal: AbortSignal): Pr
     attempt: pending, proof: new TextDecoder().decode(proof),
   }, signal));
   if (typeof ticket !== 'string' || !/^[0-9a-f]{128}$/.test(ticket)) throw new Error('Invalid ticket');
-  const bearer = `Vis-Identity ${toHex(client)}.${ticket}`;
-  return (operation, body) => send(operation, body, signal, bearer);
+  return `Vis-Identity ${toHex(client)}.${ticket}`;
 }

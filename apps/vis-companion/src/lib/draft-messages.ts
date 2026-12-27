@@ -9,6 +9,7 @@ import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
+import { readerAt } from './identity-transport';
 import { insertImageReferences, referencedAttachments, restoreImageReferences } from './composer-images';
 import type { AttachmentOrigin } from './wire.generated';
 
@@ -90,10 +91,13 @@ export const EMPTY_DRAFT_MESSAGE: DraftMessage = {
 
 /**
  * One draft message per (gateway, session): the same sid on another machine is
- * another thread.
+ * another thread. People who sign in on one browser do not share drafts. The name of
+ * the person comes last, because readers split the gateway and the session off the front.
  */
 export function draftMessageKey(gatewayBase: string, sid: string): string {
-  return `${gatewayBase}\u0000${sid}`;
+  const reader = readerAt(gatewayBase);
+  const key = `${gatewayBase}\u0000${sid}`;
+  return reader === null ? key : `${key}\u0000${reader}`;
 }
 
 let store: DraftMessageStore | null = null;
@@ -492,13 +496,16 @@ export function draftMessageHasUnsent(message: DraftMessage | undefined): boolea
 export function dirtySessionIds(gatewayBase: string): string[] {
   const prefix = `${gatewayBase}\u0000`;
   const ids = new Set<string>();
+  // Another person on this browser can have drafts for the same gateway.
+  const add = (key: string) => {
+    if (!key.startsWith(prefix)) return;
+    const [sid] = key.slice(prefix.length).split('\u0000');
+    if (draftMessageKey(gatewayBase, sid) === key) ids.add(sid);
+  };
   for (const [key, message] of Object.entries(store ?? {})) {
-    if (!key.startsWith(prefix)) continue;
-    if (draftMessageHasUnsent(message)) ids.add(key.slice(prefix.length));
+    if (draftMessageHasUnsent(message)) add(key);
   }
-  for (const key of sending.keys()) {
-    if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
-  }
+  for (const key of sending.keys()) add(key);
   return [...ids].sort();
 }
 

@@ -1,0 +1,75 @@
+// Signs the requests of the ordinary client to the gateway that serves this page.
+/** Names the gateway that this browser joined. */
+export const PIN = 'vis.identity.gateway';
+/** How long a refused login stands. The owner can approve this browser at any time. */
+const REFUSED_MS = 5_000;
+/** A signer that does not arrive must not hold every request. */
+const SIGNER_MS = 20_000;
+
+let refusedAt = -Infinity;
+let signer: Promise<WebAssembly.Module> | null = null;
+
+/** The person that joined in this browser. Each join makes a new one. */
+export const READER = 'vis.identity.reader';
+
+/**
+ * Who signs in at `base`, or null when this browser does not. The login never goes to
+ * another address. Saved copies carry this name, so no person sees those of another.
+ */
+export function readerAt(base: string): string | null {
+  if (typeof location === 'undefined' || typeof localStorage === 'undefined' || base !== location.origin) return null;
+  const pin = localStorage.getItem(PIN);
+  return pin && `${pin}.${localStorage.getItem(READER) ?? ''}`;
+}
+
+/** Names the saved copies of the person that signs in at `base`. */
+export function scopeAt(base: string): string {
+  const reader = readerAt(base);
+  return reader === null ? base : `${base}#${reader}`;
+}
+
+/** The result of `work`, or the reason of `signal` when that comes first. */
+export function within<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
+/** The credential of this browser, or null when the gateway does not accept it. */
+export async function identityLogin(refused: string | null = null): Promise<string | null> {
+  if (performance.now() - refusedAt < REFUSED_MS) return null;
+  // The signer loads only in a browser that joined a gateway.
+  const [{ sharedLogin }, { loadSigner }] = await Promise.all([import('./identity-client'), import('./identity-attach')]);
+  try {
+    signer ??= within(loadSigner(), AbortSignal.timeout(SIGNER_MS));
+    return await sharedLogin(await signer, refused);
+  } catch (error) {
+    signer = null;
+    // A lost connection says nothing about the login.
+    if (error instanceof TypeError || error instanceof DOMException) throw error;
+    refusedAt = performance.now();
+    return null;
+  }
+}
+
+/** `fetch` with the login. The gateway refuses an ended login before it acts, so ask once more. */
+export async function signedFetch(url: string, init: RequestInit): Promise<Response> {
+  const send = (login: string | null) => {
+    init.signal?.throwIfAborted();
+    const headers = new Headers(init.headers);
+    if (login) headers.set('Authorization', login);
+    // The cache of the browser does not know who asks.
+    return fetch(url, { ...init, headers, cache: 'no-store', ...login && { redirect: 'error' as const } });
+  };
+  const login = await within(identityLogin(), init.signal);
+  const response = await send(login);
+  if (response.status !== 401 || !login) return response;
+  const next = await within(identityLogin(login), init.signal);
+  if (!next || next === login) return response;
+  response.body?.cancel().catch(() => {});
+  return send(next);
+}
