@@ -47,7 +47,7 @@ export const VISUALIZATION_SIZE = `
 
 export const VISUALIZATION_SHELL = `<!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
 <style>
   :root { color-scheme: light dark; font: var(--visualization-font); }
   :where(body, body *, body *::before, body *::after) { border-radius: 0px !important; }

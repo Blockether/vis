@@ -6,7 +6,7 @@ import { menuPosition } from '../lib/anchored-menu';
 import { isKeyboardCovering, readViewportMetrics } from '../lib/viewport-metrics';
 import appHtml from '../../index.html?raw';
 import lookHtml from '../../look.html?raw';
-import { VISUALIZATION_SIZE } from '../lib/visualization';
+import { VISUALIZATION_SHELL, VISUALIZATION_SIZE } from '../lib/visualization';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { SessionEventsContext } from '../lib/session-events';
 import { Visualization, VisualizationPreview } from './Visualization';
@@ -97,6 +97,12 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
 });
 
 // User report: quick clicks on the arrow were lost while the frame still answered the first one.
+it('lets a preview bring its own font and nothing from the network', () => {
+  const policy = /Content-Security-Policy" content="([^"]+)/.exec(VISUALIZATION_SHELL)?.[1].split('; ');
+  expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain('font-src data:');
+});
+
 it('counts every quick click before the frame answers', () => {
   const edit = vi.fn();
   const bar = (active: number) => <VisualizationControls view={{variants: ['A', 'B', 'C', 'D'], active, groups: []}}
