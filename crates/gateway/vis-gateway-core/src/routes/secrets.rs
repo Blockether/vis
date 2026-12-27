@@ -105,12 +105,22 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             hosts,
             created_at: now,
         };
-        g.with_secrets(&sid, |secrets| secrets.put(row.clone()))
-            .await?
+        // The old value stays in use when the write fails, and both are hidden.
+        g.secrets_load(&sid).await?;
+        let mut change = g
+            .secret_change(row.session.as_deref(), &row.name)
+            .ok_or_else(busy)?;
+        g.with_secrets(&sid, |secrets| secrets.stage(&row))
+            .await
+            .inspect_err(|_| change.answered())?
+            .map_err(refused)
+            .inspect_err(|_| change.answered())?;
+        let stored = g.services().store.secret_put(row.clone()).await;
+        change.answered();
+        stored?;
+        change
+            .repeat(|secrets| secrets.put(row.clone()))
             .map_err(refused)?;
-        g.services().store.secret_put(row.clone()).await?;
-        // A reset during the write emptied the memory and can have read the old rows.
-        drop(g.secrets().lock().put(row.clone()));
         answer(200, json!(row.info()))
     })
 }
@@ -125,8 +135,9 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
         // The session of a member never stored one.
         let (own, global) = g
             .with_secrets(&sid, |secrets| {
-                let own = secrets.delete(Some(&sid), &name)?;
-                Ok((own, !own && !is_member && secrets.delete(None, &name)?))
+                let own = secrets.can_delete(Some(&sid), &name)?;
+                let global = !own && !is_member && secrets.can_delete(None, &name)?;
+                Ok((own, global))
             })
             .await?
             .map_err(refused)?;
@@ -135,11 +146,22 @@ fn drop_secret<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'
         }
         let owner = own.then_some(sid);
         let store = &g.services().store;
-        let gone = store.secret_delete(owner.clone(), name.clone()).await?;
-        // A reset during the write emptied the memory and can have read the old rows.
-        drop(g.secrets().lock().delete(owner.as_deref(), &name));
+        let mut change = g.secret_change(owner.as_deref(), &name).ok_or_else(busy)?;
+        let gone = store.secret_delete(owner.clone(), name.clone()).await;
+        change.answered();
+        let gone = gone?;
+        // Only now: a failed write must not uncover the value.
+        drop(change.repeat(|secrets| secrets.delete(owner.as_deref(), &name)));
         answer(200, json!(gone))
     })
+}
+
+fn busy() -> ApiError {
+    ApiError::new(
+        409,
+        "secret-busy",
+        "Another request changes this secret now. Try again.",
+    )
 }
 
 /// The text field `key` of `body`, when it is a string.

@@ -168,6 +168,12 @@ pub struct Secrets {
     /// the secrets that masking found since then: the next read keeps them.
     stale: HashMap<String, std::collections::BTreeSet<String>>,
     globals: Option<BTreeMap<String, SecretRow>>,
+    /// The values that a change gave or replaced, by session and name. They stay hidden
+    /// until a deletion or a restart: the store can hold them after an error, and a tool
+    /// can still print an old one.
+    changed: BTreeMap<Key, std::collections::BTreeSet<String>>,
+    /// The secrets that a request changes now.
+    changing: std::collections::BTreeSet<Key>,
     /// Counts the changes that rows read from the store before them do not have.
     revision: u64,
 }
@@ -188,21 +194,25 @@ impl Secrets {
 
     /// Load `rows`, the global and the session rows of `session`, replacing what the
     /// session held. Rows that fail validation are skipped.
-    pub fn load(&mut self, session: &str, rows: Vec<SecretRow>) {
+    pub fn load(&mut self, session: &str, mut rows: Vec<SecretRow>) {
         let mut entry = Entry::default();
-        let mut globals = BTreeMap::new();
         let own_only = self.own_only.contains(session);
-        for row in rows {
-            let is_global = row.session.is_none();
-            if is_global {
-                globals.insert(row.name.clone(), row.clone());
-            }
-            if !is_global || !own_only {
-                Self::keep(&mut entry, row);
-            }
+        // A member's read is not complete. Later changes keep the first complete one.
+        if !own_only && self.globals.is_none() {
+            let shared = rows.iter().filter(|row| row.session.is_none());
+            let shared = shared.map(|row| (row.name.clone(), row.clone()));
+            self.globals = Some(shared.collect());
         }
-        if self.globals.is_none() {
-            self.globals = Some(globals);
+        // A later row wins: the configuration over the session over a global one.
+        rows.sort_by_key(|row| match (row.source, &row.session) {
+            (Source::Config, _) => 2,
+            (_, Some(_)) => 1,
+            (_, None) => 0,
+        });
+        for row in rows {
+            if row.session.is_some() || !own_only {
+                Self::keep_both(&mut entry, row);
+            }
         }
         // Secrets that masking found before the load stay. Rows of an earlier load go.
         let fresh = self.stale.remove(session);
@@ -210,8 +220,18 @@ impl Secrets {
         for (name, row) in found.into_iter().flatten() {
             let is_old = fresh.as_ref().is_some_and(|fresh| !fresh.contains(&name));
             let is_closed = is_old || own_only && row.session.is_none();
-            if !is_closed && !entry.rows.contains_key(&name) {
+            if is_closed {
+                continue;
+            }
+            if entry.rows.contains_key(&name) {
+                entry.vault.hide(&row.value);
+            } else {
                 Self::keep(&mut entry, row);
+            }
+        }
+        for ((owner, _), values) in &self.changed {
+            if owner.as_deref().map_or(!own_only, |owner| owner == session) {
+                values.iter().for_each(|value| entry.vault.hide(value));
             }
         }
         self.sessions.insert(session.to_owned(), entry);
@@ -241,59 +261,117 @@ impl Secrets {
         }
     }
 
-    /// Store `row`: in its session, or in every loaded session when it is global.
-    /// Configuration rows can only be replaced by configuration rows.
-    pub fn put(&mut self, row: SecretRow) -> Result<(), SecretError> {
-        self.revision = self.revision.wrapping_add(1);
+    /// Whether `row` can be stored now.
+    fn check(&self, row: &SecretRow) -> Result<(), SecretError> {
         if !vis_secrets_masking::is_name(&row.name) {
             return Err(SecretError::Invalid(InsertError::Name));
         }
         if row.value.is_empty() {
             return Err(SecretError::Invalid(InsertError::Empty));
         }
-        let held_by_config = |entry: &Entry| {
-            entry
-                .rows
-                .get(&row.name)
-                .is_some_and(|r| r.source == Source::Config)
+        if row.source != Source::Config && self.is_configured(row.session.as_deref(), &row.name) {
+            return Err(SecretError::Config(row.name.clone()));
+        }
+        Ok(())
+    }
+
+    /// Whether the configuration holds `name` in `session`, or in any session.
+    fn is_configured(&self, session: Option<&str>, name: &str) -> bool {
+        let holds = |entry: &Entry| {
+            let row = entry.rows.get(name);
+            row.is_some_and(|row| row.source == Source::Config)
         };
-        if row.source != Source::Config {
-            let blocked = match &row.session {
-                Some(s) => self.sessions.get(s).is_some_and(held_by_config),
-                None => self.sessions.values().any(held_by_config),
-            };
-            if blocked {
-                return Err(SecretError::Config(row.name));
+        match session {
+            Some(session) => self.sessions.get(session).is_some_and(holds),
+            None => self.sessions.values().any(holds),
+        }
+    }
+
+    /// Hide the value of `row` before the store writes it. The value that is in use now
+    /// stays in use until [`Secrets::put`].
+    pub fn stage(&mut self, row: &SecretRow) -> Result<(), SecretError> {
+        self.check(row)?;
+        self.revision = self.revision.wrapping_add(1);
+        let own_only = &self.own_only;
+        for (session, entry) in &mut self.sessions {
+            let is_reached = row
+                .session
+                .as_ref()
+                .map_or(!own_only.contains(session), |owner| owner == session);
+            if is_reached {
+                entry.vault.hide(&row.value);
             }
         }
+        // After a cut-off change the store gives only one of the two values.
+        let old = match &row.session {
+            Some(session) => self.sessions.get(session).map(|entry| &entry.rows),
+            None => self.globals.as_ref(),
+        };
+        let old = old.and_then(|rows| rows.get(&row.name));
+        let old = old.map(|old| old.value.clone());
+        let values = self
+            .changed
+            .entry((row.session.clone(), row.name.clone()))
+            .or_default();
+        values.insert(row.value.clone());
+        values.extend(old);
+        Ok(())
+    }
+
+    /// Whether `delete` has something to delete.
+    pub fn can_delete(&self, session: Option<&str>, name: &str) -> Result<bool, SecretError> {
+        if self.is_configured(session, name) {
+            return Err(SecretError::Config(name.to_owned()));
+        }
+        let holds = |entry: &Entry| {
+            let row = entry.rows.get(name);
+            row.is_some_and(|row| row.session.is_some() == session.is_some())
+        };
+        let globals = self.globals.as_ref();
+        Ok(match session {
+            Some(session) => self.sessions.get(session).is_some_and(holds),
+            None => {
+                globals.is_some_and(|globals| globals.contains_key(name))
+                    || self.sessions.values().any(holds)
+            }
+        })
+    }
+
+    /// Store `row`: in its session, or in every loaded session when it is global.
+    /// Configuration rows can only be replaced by configuration rows.
+    pub fn put(&mut self, row: SecretRow) -> Result<(), SecretError> {
+        self.revision = self.revision.wrapping_add(1);
+        self.check(&row)?;
         if let Some(s) = row.session.clone() {
             let is_stale = self.stale.contains_key(&s);
             let entry = self.sessions.entry(s).or_default();
             if is_stale {
                 Self::retire(entry, &row.name);
             }
-            Self::keep(entry, row);
+            Self::keep_both(entry, row);
             return Ok(());
         }
-        // A session secret of the same name wins over a global one.
-        let open = |entry: &&mut Entry| {
-            entry
-                .rows
-                .get(&row.name)
-                .is_none_or(|r| r.session.is_none())
-        };
-        let own_only = &self.own_only;
-        let takes_globals = self
-            .sessions
-            .iter_mut()
-            .filter(|(session, _)| !own_only.contains(*session))
-            .map(|(_, entry)| entry);
-        for entry in takes_globals.filter(open) {
-            Self::keep(entry, row.clone());
+        for (session, entry) in &mut self.sessions {
+            // A session that is not loaded reads its global rows later.
+            if self.own_only.contains(session) {
+                continue;
+            }
+            if !self.loaded.contains(session) {
+                entry.vault.hide(&row.value);
+                continue;
+            }
+            // A session secret of the same name wins over a global one.
+            let held = entry.rows.get(&row.name);
+            if held.is_some_and(|held| held.session.is_some()) {
+                entry.vault.hide(&row.value);
+            } else {
+                Self::keep_both(entry, row.clone());
+            }
         }
-        self.globals
-            .get_or_insert_with(BTreeMap::new)
-            .insert(row.name.clone(), row);
+        // Without a complete read the next one brings this row too.
+        if let Some(globals) = &mut self.globals {
+            globals.insert(row.name.clone(), row);
+        }
         Ok(())
     }
 
@@ -315,17 +393,18 @@ impl Secrets {
     /// whether a row went. Configuration rows stay.
     pub fn delete(&mut self, session: Option<&str>, name: &str) -> Result<bool, SecretError> {
         self.revision = self.revision.wrapping_add(1);
+        if self.is_configured(session, name) {
+            return Err(SecretError::Config(name.to_owned()));
+        }
+        self.changed
+            .remove(&(session.map(str::to_owned), name.to_owned()));
         let mut gone = false;
-        let mut forget = |entry: &mut Entry, global: bool| -> Result<(), SecretError> {
-            match entry.rows.get(name) {
-                Some(r) if r.source == Source::Config => Err(SecretError::Config(name.to_owned())),
-                Some(r) if r.session.is_none() == global => {
-                    entry.rows.remove(name);
-                    entry.vault.remove(name);
-                    gone = true;
-                    Ok(())
-                }
-                _ => Ok(()),
+        let mut forget = |entry: &mut Entry, global: bool| {
+            let row = entry.rows.get(name);
+            if row.is_some_and(|row| row.session.is_none() == global) {
+                entry.rows.remove(name);
+                entry.vault.remove(name);
+                gone = true;
             }
         };
         if let Some(s) = session {
@@ -333,12 +412,18 @@ impl Secrets {
                 return Ok(true);
             }
             if let Some(entry) = self.sessions.get_mut(s) {
-                forget(entry, false)?;
+                forget(entry, false);
+                // The global secret of that name is in use again.
+                let globals = self.globals.as_ref().filter(|_| gone);
+                let global = globals.and_then(|globals| globals.get(name));
+                if let Some(row) = global.filter(|_| !self.own_only.contains(s)) {
+                    Self::keep(entry, row.clone());
+                }
             }
             return Ok(gone);
         }
         for entry in self.sessions.values_mut() {
-            forget(entry, true)?;
+            forget(entry, true);
         }
         let global = self
             .globals
@@ -370,13 +455,16 @@ impl Secrets {
         self.jailed.remove(session);
         self.own_only.remove(session);
         self.stale.remove(session);
+        self.changed
+            .retain(|(owner, _), _| owner.as_deref() != Some(session));
     }
 
-    /// Read the secrets of a jailed session again at the next use. It stays jailed,
+    /// Read the secrets of a member's session again at the next use. It stays jailed,
     /// and the old values stay hidden when that read fails.
     pub fn refresh_jailed(&mut self, session: &str) {
         self.revision = self.revision.wrapping_add(1);
         self.loaded.remove(session);
+        self.own_only.insert(session.to_owned());
         if self.sessions.contains_key(session) {
             self.stale.entry(session.to_owned()).or_default();
         }
@@ -404,6 +492,17 @@ impl Secrets {
         self.jailed.contains(session)
     }
 
+    /// Whether text of `session` is masked. The setting `redact` belongs to the owner,
+    /// so it does not open the session of a member.
+    pub fn masks(&self, session: &str, redact: bool) -> bool {
+        self.is_jailed(session) && (redact || self.own_only.contains(session))
+    }
+
+    /// Counts the changes. The same number means the same secrets.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The secrets of `session` without their values, sorted by name.
     pub fn list(&self, session: &str) -> Vec<SecretInfo> {
         self.usable(session)
@@ -426,6 +525,12 @@ impl Secrets {
     /// request leaves for the provider.
     pub fn guard(&mut self, session: &str, text: &str, now: i64) -> Masked {
         self.masked(session, text, now, false)
+    }
+
+    /// Hide the known values of `session` in masked text. It finds no new secret.
+    pub fn cover_known(&mut self, session: &str, text: &str) -> String {
+        let entry = self.sessions.entry(session.to_owned()).or_default();
+        entry.vault.cover_known(text)
     }
 
     fn masked(&mut self, session: &str, text: &str, now: i64, escape: bool) -> Masked {
@@ -454,6 +559,10 @@ impl Secrets {
             }
             entry.rows.insert(row.name.clone(), row.clone());
             found.push(row);
+        }
+        // A request that was masked before knows nothing of these.
+        if !found.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
         }
         Masked { text, found }
     }
@@ -500,16 +609,20 @@ impl Secrets {
     /// Take the row `name` away but keep its value hidden in text until the next read.
     fn retire(entry: &mut Entry, name: &str) {
         entry.rows.remove(name);
-        // A name can also hold a value that was hidden here before.
-        let Some(value) = entry.vault.value(name).map(str::to_owned) else {
-            return;
-        };
-        let hidden = (1_u64..)
-            .map(|n| format!("OLD_SECRET_{n}"))
-            .find(|hidden| entry.vault.value(hidden).is_none());
-        if let Some(hidden) = hidden {
-            // The value moves to the new name. It is not empty, so this cannot fail.
-            let _ = entry.vault.insert(&hidden, &value);
+        // It gets no other name: text of the model can hold the marker of any name.
+        if let Some(value) = entry.vault.remove(name) {
+            entry.vault.hide(&value);
+        }
+    }
+
+    /// Keep `row`. Another value that its name held stays hidden.
+    fn keep_both(entry: &mut Entry, row: SecretRow) {
+        let old = entry.rows.get(&row.name);
+        let old = old.filter(|old| old.value != row.value);
+        let old = old.map(|old| old.value.clone());
+        Self::keep(entry, row);
+        if let Some(old) = old {
+            entry.vault.hide(&old);
         }
     }
 
@@ -600,10 +713,64 @@ fn host_in(allowed: &[String], host: &str) -> bool {
     })
 }
 
+/// A session, or none for a global secret, and a name.
+type Key = (Option<String>, String);
+
+/// One secret that a request changes.
+pub(crate) struct Change<'a> {
+    gateway: &'a Gateway,
+    key: Key,
+    is_open: bool,
+}
+
+impl Change<'_> {
+    /// The store has answered.
+    pub(crate) fn answered(&mut self) {
+        self.is_open = false;
+    }
+
+    /// Repeat in memory what the store did. When the memory refuses, for example because
+    /// a configuration arrived meanwhile, the next use reads the store again.
+    pub(crate) fn repeat<T>(
+        &self,
+        work: impl FnOnce(&mut Secrets) -> Result<T, SecretError>,
+    ) -> Result<T, SecretError> {
+        let mut secrets = self.gateway.secrets.lock();
+        let result = work(&mut secrets);
+        if result.is_err() {
+            secrets.reset();
+        }
+        result
+    }
+}
+
+impl Drop for Change<'_> {
+    fn drop(&mut self) {
+        let mut secrets = self.gateway.secrets.lock();
+        secrets.changing.remove(&self.key);
+        // The request was cut off, so only the store knows the result.
+        if self.is_open {
+            secrets.reset();
+        }
+    }
+}
+
 impl Gateway {
     /// The secrets of the loaded sessions.
     pub fn secrets(&self) -> &vis_codec::lock::Lock<Secrets> {
         &self.secrets
+    }
+
+    /// Hold the secret `name` for one change, or `None` while another request changes it.
+    /// The store and the memory then see all changes in one order.
+    pub(crate) fn secret_change(&self, session: Option<&str>, name: &str) -> Option<Change<'_>> {
+        let key = (session.map(str::to_owned), name.to_owned());
+        let is_free = self.secrets.lock().changing.insert(key.clone());
+        is_free.then(|| Change {
+            gateway: self,
+            key,
+            is_open: true,
+        })
     }
 
     /// Whether text on its way to a model is masked: `jail.secrets_redact`, on by default.
@@ -618,21 +785,19 @@ impl Gateway {
 
     /// Mask `text` of `session` on its way to the model. New secrets are stored and
     /// announced as `secrets.stored`. Without the jail, or with `jail.secrets_redact`
-    /// off, `text` stays: masking guards only what a jail keeps in.
+    /// off for a session of the owner, `text` stays: masking guards only what a jail
+    /// keeps in.
     pub async fn secrets_mask(
         &self,
         session: &str,
         text: &str,
         origin: Origin,
     ) -> Result<String, StoreError> {
-        if !self.secrets_redact() {
-            return Ok(text.to_owned());
-        }
         let now = i64::try_from(self.ports().clock.wall_ms()).unwrap_or(i64::MAX);
         let masked = self
             .with_secrets(session, |secrets| {
                 secrets
-                    .is_jailed(session)
+                    .masks(session, self.secrets_redact())
                     .then(|| secrets.mask(session, text, now))
             })
             .await?;
@@ -712,7 +877,7 @@ impl Gateway {
             let own_only = facts.as_ref().is_none_or(|facts| facts.is_member());
             // A member always runs jailed, also when the setting cannot be read.
             let jailed = facts.is_some_and(|facts| facts.is_member())
-                || store.secret_jail(session.to_owned()).await.unwrap_or(false);
+                || store.secret_jail(session.to_owned()).await?;
             let rows = store.secret_rows(session.to_owned()).await?;
             let mut secrets = self.secrets.lock();
             secrets.load_read(session, revision, rows, (jailed, own_only));

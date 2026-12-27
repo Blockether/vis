@@ -65,11 +65,13 @@ impl Provider for Guarded {
                 .gateway
                 .upgrade()
                 .ok_or_else(vis_injection_guard::unavailable)?;
-            if gw.secrets_redact() {
-                mask(&gw, &self.sid, &mut call).await;
-            }
+            let revision = mask(&gw, &self.sid, &mut call).await?;
             call.inspect(gw.services().turns.as_ref(), &self.sid, self.sampling)
                 .await?;
+            // A secret can arrive while the inspection waits.
+            if gw.secrets().lock().revision() != revision {
+                mask(&gw, &self.sid, &mut call).await?;
+            }
             self.inner.request(call).await
         })
     }
@@ -150,29 +152,63 @@ fn quiet(frame: ProviderFrame) -> ProviderFrame {
     }
 }
 
-/// Mask `call` in place. New secrets are stored after the call leaves.
-async fn mask(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest) {
+/// Mask `call` in place and return the revision of the secrets. New secrets are stored
+/// after the call leaves. Without the stored secrets nothing leaves.
+async fn mask(gw: &Arc<Gateway>, sid: &str, call: &mut CallRequest) -> Result<u64, StreamFailure> {
     let now = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
-    let loaded = gw.with_secrets(sid, |secrets| mask_call(secrets, sid, call, now));
-    // When the store fails, mask with what this gateway holds.
-    let found = loaded
-        .await
-        .unwrap_or_else(|_| mask_call(&mut gw.secrets().lock(), sid, call, now));
+    let work = |secrets: &mut Secrets| {
+        let found = mask_call(secrets, sid, call, now, gw.secrets_redact());
+        (found, secrets.revision())
+    };
+    let (found, revision) = gw.with_secrets(sid, work).await.map_err(|error| {
+        glog!("Cannot read the secrets of a session: {error:?}");
+        unreadable()
+    })?;
     announce(gw, sid, found);
+    Ok(revision)
+}
+
+fn unreadable() -> StreamFailure {
+    StreamFailure {
+        code: Some("secrets-unavailable".into()),
+        message: "Cannot read the stored secrets, so the request was not sent.".into(),
+        status: None,
+        reached_output: false,
+    }
 }
 
 /// Look at the jail and mask under one lock, so that a reset of the secrets between
 /// them cannot let a value out. Return the new secrets.
-fn mask_call(secrets: &mut Secrets, sid: &str, call: &mut CallRequest, now: i64) -> Vec<SecretRow> {
+fn mask_call(
+    secrets: &mut Secrets,
+    sid: &str,
+    call: &mut CallRequest,
+    now: i64,
+    redact: bool,
+) -> Vec<SecretRow> {
     let mut found = Vec::new();
     // Without the jail nothing is masked.
-    if !secrets.is_jailed(sid) {
+    if !secrets.masks(sid, redact) {
         return found;
     }
-    let mut guard = |text: &str| {
+    guard_call(call, |text| {
         let masked = secrets.guard(sid, text, now);
         found.extend(masked.found);
-        (masked.text != text).then_some(masked.text)
+        masked.text
+    });
+    // An earlier text can hold a value that only a later one gave away. One pass is
+    // enough, because it finds nothing new.
+    if !found.is_empty() {
+        guard_call(call, |text| secrets.cover_known(sid, text));
+    }
+    found
+}
+
+/// Put each text of `call` through `mask`.
+fn guard_call(call: &mut CallRequest, mut mask: impl FnMut(&str) -> String) {
+    let mut guard = |text: &str| {
+        let masked = mask(text);
+        (masked != text).then_some(masked)
     };
     if let Some(request) = guard_request(&mut guard, &call.request) {
         call.replace_request(Arc::new(request));
@@ -180,7 +216,6 @@ fn mask_call(secrets: &mut Secrets, sid: &str, call: &mut CallRequest, now: i64)
     if let Some(text) = call.standing_context.as_deref().and_then(&mut guard) {
         call.standing_context = Some(text);
     }
-    found
 }
 
 fn announce(gw: &Arc<Gateway>, sid: &str, found: Vec<SecretRow>) {
@@ -262,7 +297,174 @@ fn guard_value(guard: &mut impl FnMut(&str) -> Option<String>, value: &mut Value
 
 #[cfg(test)]
 mod tests {
-    use super::guard_request;
+    fn call_with(request: CanonicalRequest) -> super::CallRequest {
+        use super::{Arc, CallRequest, Value};
+        CallRequest {
+            run: vis_engine::driver::Run {
+                session_id: "sid".into(),
+                turn_id: "tid".into(),
+                run_id: "rid".into(),
+            },
+            request: Arc::new(request),
+            reasoning_default: Value::Null,
+            standing_context: None,
+            route: None,
+            iteration: 0,
+            attempt: 0,
+            extra_body: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        }
+    }
+
+    /// The default services have no store.
+    fn without_a_store() -> std::sync::Arc<vis_gateway_core::Gateway> {
+        use std::sync::Arc;
+        use vis_gateway_core::testing::{CountedIds, InlineSpawner, ManualClock};
+        Arc::new(vis_gateway_core::Gateway::with_services(
+            vis_gateway_core::Config::default(),
+            vis_gateway_core::Ports {
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            vis_gateway_core::ports::Readiness::Ready,
+            vis_gateway_core::services::Services::default(),
+        ))
+    }
+
+    #[test]
+    fn output_stays_out_of_the_history_when_the_secrets_cannot_be_read() {
+        let text = super::super::fallback_mask(&without_a_store(), "sid", "a plain password");
+        assert!(!text.contains("password"), "{text}");
+    }
+
+    /// A request leaves only when the stored secrets can be read.
+    #[tokio::test]
+    async fn no_request_leaves_when_the_secrets_cannot_be_read() {
+        use super::*;
+        struct Closed;
+        impl Provider for Closed {
+            fn request(
+                &self,
+                _: CallRequest,
+            ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+                panic!("the request left");
+            }
+        }
+        let gateway = without_a_store();
+        let call = call_with(CanonicalRequest::default());
+        let provider = guarded(Arc::new(Closed), Arc::downgrade(&gateway), "sid");
+        let refusal = provider.request(call).await.err().unwrap();
+        assert_eq!(refusal.code.as_deref(), Some("secrets-unavailable"));
+    }
+
+    use super::*;
+    use std::sync::OnceLock;
+    use vis_codec::lock::Lock;
+    use vis_gateway_core::{
+        services::{ApiFuture, Services},
+        store::{SessionFacts, Store, StoreFuture},
+        testing::{CountedIds, InlineSpawner, ManualClock},
+        turns::{Inspection, Turns},
+    };
+
+    /// A jailed session without stored secrets.
+    struct Jailed;
+    impl Store for Jailed {
+        fn session_get(&self, _: String) -> StoreFuture<'_, Option<SessionFacts>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
+            Box::pin(async { Ok(true) })
+        }
+        fn secret_rows(&self, _: String) -> StoreFuture<'_, Vec<SecretRow>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    const FOUND: &str = "DB_PASSWORD=Tr0ub4dor&3x";
+
+    /// Another task finds a secret while the inspection waits.
+    #[derive(Default)]
+    struct Finds(OnceLock<Weak<Gateway>>);
+    impl Turns for Finds {
+        fn inspect_tool<'a>(&'a self, sid: &'a str, _: &'a str) -> ApiFuture<'a, Inspection> {
+            if let Some(gateway) = self.0.get().and_then(Weak::upgrade) {
+                let masked = gateway.secrets().lock().mask(sid, FOUND, 1);
+                assert_eq!(masked.found.len(), 1);
+            }
+            Box::pin(async { Ok(Inspection::Pass) })
+        }
+    }
+
+    /// Keeps the messages that leave.
+    #[derive(Default)]
+    struct Sent(Lock<String>);
+    impl Provider for Sent {
+        fn request(
+            &self,
+            call: CallRequest,
+        ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+            self.0.set(format!("{:?}", call.request.messages));
+            Box::pin(async { Err(unreadable()) })
+        }
+    }
+
+    /// What the provider gets for these tool results.
+    async fn sent(results: &[&str], is_found_elsewhere: bool) -> String {
+        let turns = Arc::new(Finds::default());
+        let gateway = Arc::new(Gateway::with_services(
+            vis_gateway_core::Config::default(),
+            vis_gateway_core::Ports {
+                clock: Arc::new(ManualClock::default()),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            vis_gateway_core::ports::Readiness::Ready,
+            Services {
+                store: Arc::new(Jailed),
+                turns: turns.clone(),
+                ..Services::default()
+            },
+        ));
+        if is_found_elsewhere {
+            turns.0.set(Arc::downgrade(&gateway)).unwrap();
+        }
+        let message = |text: &&str| {
+            let result = Content::ToolResult {
+                id: "c".into(),
+                text: (*text).into(),
+                is_error: false,
+            };
+            Message::new(Role::User, vec![result.into()])
+        };
+        let request = CanonicalRequest {
+            messages: results.iter().map(message).collect(),
+            ..CanonicalRequest::default()
+        };
+        let sent = Arc::new(Sent::default());
+        let provider = guarded(sent.clone(), Arc::downgrade(&gateway), "sid");
+        drop(provider.request(call_with(request)).await);
+        sent.0.lock().clone()
+    }
+
+    #[tokio::test]
+    async fn a_secret_that_is_found_late_does_not_leave() {
+        let bare = "it is Tr0ub4dor&3x";
+        let one = format!("{bare}\n{FOUND}");
+        for (results, is_found_elsewhere) in [
+            (&[bare][..], true),
+            (&[bare, FOUND][..], false),
+            (&[one.as_str()][..], false),
+        ] {
+            let text = sent(results, is_found_elsewhere).await;
+            assert!(text.contains("it is [secret:"), "{text}");
+            assert!(!text.contains("Tr0ub4dor"), "{text}");
+        }
+    }
+
     use serde_json::json;
     use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, ToolCall};
 

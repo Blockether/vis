@@ -2924,8 +2924,7 @@ impl driver::Policy for TurnPolicy {
             return Box::pin(std::future::ready(text.to_owned()));
         };
         Box::pin(async move {
-            // A store that fails must neither hide the work of the tool nor let a
-            // value through: mask with what this gateway holds and its rules.
+            // A store that fails must not let a value through.
             let stored = gateway.secrets_mask(session, text, Origin::Tool).await;
             stored.unwrap_or_else(|_| fallback_mask(&gateway, session, text))
         })
@@ -4073,11 +4072,14 @@ mod wire_tests {
     }
 }
 
-/// Mask with what this gateway holds when the store fails. Without the jail nothing
-/// is masked.
+/// Mask with what this gateway holds when the store fails. Without the stored secrets
+/// nobody knows what `text` holds, so all of it stays out of the history.
 fn fallback_mask(gateway: &Gateway, session: &str, text: &str) -> String {
     let mut secrets = gateway.secrets().lock();
-    if !secrets.is_jailed(session) {
+    if !secrets.is_loaded(session) {
+        return "[output hidden: the stored secrets could not be read]".to_owned();
+    }
+    if !secrets.masks(session, gateway.secrets_redact()) {
         return text.to_owned();
     }
     let now = i64::try_from(gateway.ports().clock.wall_ms()).unwrap_or(i64::MAX);

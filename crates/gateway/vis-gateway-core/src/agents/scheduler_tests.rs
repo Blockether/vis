@@ -181,6 +181,10 @@ impl Store for Scheduler {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Agent>> {
         let rows = self.rows.lock();
         let row = rows.iter().find(|row| row.session_id.as_str() == id);

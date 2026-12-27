@@ -3661,6 +3661,40 @@ fn a_secret_of_a_request_is_a_marker_for_the_store_and_the_model() {
     });
 }
 
+/// The owner can turn the masking off, but not for a member.
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_secret_of_a_member_never_reaches_the_model() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.reply("done");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}\n").await;
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+        h.gateway.set_secrets_redact(false);
+        let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");
+        let body = json!({"request": format!("GITHUB_TOKEN={token}")});
+        let mut request = Request::new("POST", &format!("/v1/sessions/{sid}/turns"))
+            .with_body(serde_json::to_vec(&body).unwrap());
+        request
+            .headers
+            .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+        let answer = h.gateway.handle(request.with_member(&bob)).await;
+        assert!(matches!(answer.status, 200 | 202), "{}", answer.status);
+        h.until(async || !script.calls.lock().is_empty()).await;
+        let sent = format!("{:?}", script.calls.lock()[0].request);
+        assert!(sent.contains("[secret:GITHUB_TOKEN]"), "{sent}");
+        assert!(!sent.contains(&token), "{sent}");
+        h.stop().await;
+    });
+}
+
 /// Without the jail a session has no masking.
 #[test]
 fn a_session_without_the_jail_is_not_masked() {

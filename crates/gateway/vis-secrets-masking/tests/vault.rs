@@ -112,8 +112,10 @@ fn insert_replace_and_remove() {
     assert_eq!(vault.mask("value-one-long"), "value-one-long");
     assert_eq!(vault.mask("value-two-long"), "[secret:A]");
     vault.insert("B", "value-two-long").expect("valid");
-    assert_eq!(vault.names(), ["B"]);
+    assert_eq!(vault.names(), ["A", "B"]);
     assert_eq!(vault.remove("B").as_deref(), Some("value-two-long"));
+    assert_eq!(vault.mask("value-two-long"), "[secret:A]");
+    vault.remove("A");
     assert_eq!(vault.mask("value-two-long"), "value-two-long");
     assert!(is_name("x_1") && !is_name("_1") && !is_name(&"a".repeat(65)));
 }
@@ -184,4 +186,55 @@ fn a_value_that_looks_like_an_encoded_secret_uncovers_nothing() {
         assert_eq!(vault.mask(plain), plain);
         assert_eq!(vault.mask(encoded), encoded);
     }
+}
+
+#[test]
+fn two_names_can_hold_one_value() {
+    let mut vault = Vault::new();
+    vault.insert("A", "value-one-long").unwrap();
+    vault.insert("B", "value-one-long").unwrap();
+    assert_eq!(vault.value("A"), Some("value-one-long"));
+    vault.insert("B", "value-two-long").unwrap();
+    assert_eq!(vault.mask("value-one-long"), "[secret:A]");
+    assert_eq!(vault.mask("value-two-long"), "[secret:B]");
+    vault.insert("B", "value-one-long").unwrap();
+    vault.remove("A");
+    assert_eq!(vault.mask("value-one-long"), "[secret:B]");
+}
+
+#[test]
+fn a_hidden_value_has_no_marker_and_gives_way_to_a_name() {
+    let mut vault = Vault::new();
+    vault.hide("value-one-long");
+    assert_eq!(vault.mask("a value-one-long b"), "a [secret hidden] b");
+    assert_eq!(
+        vault.restore("[secret hidden] [secret:]"),
+        "[secret hidden] [secret:]"
+    );
+    assert!(vault.names().is_empty() && vault.take_found().is_empty());
+    vault.insert("A", "value-one-long").expect("valid");
+    assert_eq!(vault.mask("value-one-long"), "[secret:A]");
+    vault.hide("value-one-long");
+    assert_eq!(vault.mask("value-one-long"), "[secret:A]");
+    vault.remove("A");
+    assert_eq!(vault.mask("value-one-long"), "[secret hidden]");
+}
+
+#[test]
+fn a_guard_leaves_its_own_markers_whole() {
+    let mut vault = Vault::new();
+    vault.insert("WORD", "secret").unwrap();
+    vault.insert("DB_PASSWORD", "Tr0ub4dor&3x").unwrap();
+    let once = vault.guard("Tr0ub4dor&3x and secret");
+    assert_eq!(once, "[secret:DB_PASSWORD] and [secret:WORD]");
+    assert_eq!(vault.guard(&once), once);
+    assert_eq!(
+        vault.guard("[secret hidden] secret"),
+        "[secret hidden] [secret:WORD]"
+    );
+    // Only a name of this vault makes a marker.
+    assert_eq!(
+        vault.guard("[secret:secret]"),
+        "[[secret:WORD]:[secret:WORD]]"
+    );
 }

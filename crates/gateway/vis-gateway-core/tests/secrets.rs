@@ -9,7 +9,7 @@ use vis_gateway_core::{
     ports::Readiness,
     secrets::{Origin, SecretRow, Source},
     services::{ApiFuture, Events, Services},
-    store::{Session, SessionFacts, Store, StoreFuture},
+    store::{Session, SessionFacts, Store, StoreError, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
 };
 
@@ -24,6 +24,10 @@ struct Host {
 }
 
 impl Store for Host {
+    fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok((id == SID).then(|| SessionFacts {
@@ -282,10 +286,25 @@ struct Shared {
     host: Host,
     is_jailed: AtomicBool,
     is_member: AtomicBool,
+    /// Only the read of the jail setting fails.
+    is_jail_down: AtomicBool,
+    /// Every read and write of secrets fails.
+    is_down: AtomicBool,
+    /// A write changes the rows and never answers.
+    is_stuck: AtomicBool,
     act: Lock<Option<Act>>,
 }
 
 impl Shared {
+    fn up(&self) -> Result<(), StoreError> {
+        let is_down = self.is_down.load(Ordering::SeqCst);
+        if is_down {
+            Err(StoreError::Failed)
+        } else {
+            Ok(())
+        }
+    }
+
     fn next(&self, act: impl FnOnce() + Send + 'static) {
         self.act.set(Some(Box::new(act)));
     }
@@ -314,11 +333,20 @@ impl Store for Shared {
 
     fn secret_jail(&self, _: String) -> StoreFuture<'_, bool> {
         let is_jailed = self.is_jailed.load(Ordering::SeqCst);
-        Box::pin(async move { Ok(is_jailed) })
+        let is_down = self.is_jail_down.load(Ordering::SeqCst);
+        Box::pin(async move {
+            self.up()?;
+            if is_down {
+                Err(StoreError::Failed)
+            } else {
+                Ok(is_jailed)
+            }
+        })
     }
 
     fn secret_rows(&self, session: String) -> StoreFuture<'_, Vec<SecretRow>> {
         Box::pin(async move {
+            self.up()?;
             let rows = self.host.secret_rows(session).await?;
             self.act();
             Ok(rows)
@@ -326,13 +354,23 @@ impl Store for Shared {
     }
 
     fn secret_put(&self, row: SecretRow) -> StoreFuture<'_, ()> {
-        self.act();
-        self.host.secret_put(row)
+        Box::pin(async move {
+            self.act();
+            self.up()?;
+            self.host.secret_put(row).await?;
+            if self.is_stuck.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        })
     }
 
     fn secret_delete(&self, session: Option<String>, name: String) -> StoreFuture<'_, bool> {
-        self.act();
-        self.host.secret_delete(session, name)
+        Box::pin(async move {
+            self.act();
+            self.up()?;
+            self.host.secret_delete(session, name).await
+        })
     }
 }
 
@@ -471,4 +509,273 @@ fn a_found_secret_is_stored_and_its_notice_takes_a_number_from_the_sequencer() {
     ready(gateway.secrets_announce(SID, vec![found], Origin::Tool)).unwrap();
     assert_eq!(value(&gateway, SID).as_deref(), Some("found-value"));
     assert_eq!(*events.kinds.lock(), [vis_events::Kind::SecretsStored]);
+}
+
+fn masked(gateway: &Gateway, text: &str) -> String {
+    ready(gateway.secrets_mask(SID, text, Origin::Tool)).unwrap()
+}
+
+/// A jailed session of the owner with TOKEN = old-long-value.
+fn jailed() -> (Arc<Shared>, Arc<Gateway>) {
+    let (store, _, gateway) = shared();
+    store.is_jailed.store(true, Ordering::SeqCst);
+    put(&gateway, "old-long-value", "session");
+    // Only the store knows the value, as after a restart.
+    gateway.secrets().lock().unload(SID);
+    // The read is over, so a hook or an error of a test meets the write.
+    value(&gateway, SID);
+    (store, gateway)
+}
+
+#[test]
+fn a_failed_change_uncovers_no_value() {
+    let (store, gateway) = jailed();
+    store.is_down.store(true, Ordering::SeqCst);
+    let body = json!({"value": "new-long-value"});
+    let (status, _) = call(&gateway, "PUT", &secrets_route("TOKEN"), Some(body));
+    assert!(status >= 500, "{status}");
+    let text = masked(&gateway, "old-long-value new-long-value");
+    assert!(!text.contains("long-value"), "{text}");
+    // The stored value is still the one in use.
+    assert_eq!(value(&gateway, SID).as_deref(), Some("old-long-value"));
+    let (status, _) = call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
+    assert!(status >= 500, "{status}");
+    assert_eq!(masked(&gateway, "old-long-value"), "[secret:TOKEN]");
+}
+
+#[test]
+fn a_new_value_is_hidden_while_the_store_writes_it() {
+    let (store, gateway) = jailed();
+    let other = gateway.clone();
+    store.next(move || {
+        let text = masked(&other, "old-long-value new-long-value");
+        assert!(!text.contains("long-value"), "{text}");
+    });
+    put(&gateway, "new-long-value", "session");
+    assert_eq!(masked(&gateway, "new-long-value"), "[secret:TOKEN]");
+}
+
+#[test]
+fn a_value_on_its_way_to_the_store_stays_hidden_after_a_new_read() {
+    let (store, gateway) = jailed();
+    let before = gateway.secrets().lock().revision();
+    let other = gateway.clone();
+    let seen = Arc::new(AtomicBool::new(false));
+    let was_seen = seen.clone();
+    store.next(move || {
+        // A request that was masked before this change must be masked again.
+        assert_ne!(other.secrets().lock().revision(), before);
+        was_seen.store(true, Ordering::SeqCst);
+    });
+    put(&gateway, "first-long-value", "session");
+    assert!(seen.load(Ordering::SeqCst));
+
+    // The store can hold the value although it reported an error.
+    store.is_down.store(true, Ordering::SeqCst);
+    let body = json!({"value": "lost-long-value"});
+    let (status, _) = call(&gateway, "PUT", &secrets_route("TOKEN"), Some(body));
+    assert!(status >= 500, "{status}");
+    store.is_down.store(false, Ordering::SeqCst);
+    gateway.secrets().lock().reset();
+    let text = masked(&gateway, "first-long-value lost-long-value");
+    assert_eq!(text, "[secret:TOKEN] [secret hidden]");
+}
+
+#[test]
+fn two_changes_of_one_secret_never_mix() {
+    let (store, gateway) = jailed();
+    // Only the stored rows count now. The read must not take the hook of the write.
+    gateway.secrets().lock().reset();
+    value(&gateway, SID);
+    let other = gateway.clone();
+    store.next(move || {
+        let gone = call(&other, "DELETE", &secrets_route("TOKEN"), None);
+        assert_eq!(gone.0, 409);
+    });
+    put(&gateway, "new-long-value", "session");
+    assert_eq!(value(&gateway, SID).as_deref(), Some("new-long-value"));
+    // The value that was replaced can still be in the output of a tool.
+    assert_eq!(masked(&gateway, "old-long-value"), "[secret hidden]");
+    let gone = call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
+    assert_eq!(gone, (200, json!(true)));
+}
+
+#[test]
+fn a_replaced_value_stays_hidden_after_a_new_read() {
+    // The reset comes during the write or after it.
+    for is_late in [false, true] {
+        let (store, gateway) = jailed();
+        let other = gateway.clone();
+        if !is_late {
+            store.next(move || other.secrets().lock().reset());
+        }
+        put(&gateway, "new-long-value", "session");
+        if is_late {
+            gateway.secrets().lock().reset();
+        }
+        let text = masked(&gateway, "old-long-value new-long-value");
+        assert_eq!(text, "[secret hidden] [secret:TOKEN]", "{is_late}");
+    }
+}
+
+#[test]
+fn masking_that_goes_on_during_a_read_counts() {
+    let (store, gateway) = jailed();
+    gateway.set_secrets_redact(false);
+    assert_eq!(masked(&gateway, "old-long-value"), "old-long-value");
+    gateway.secrets().lock().reset();
+    let other = gateway.clone();
+    store.next(move || {
+        other.set_secrets_redact(true);
+        other.secrets().lock().reset();
+    });
+    assert_eq!(masked(&gateway, "old-long-value"), "[secret:TOKEN]");
+}
+
+#[test]
+fn a_change_that_is_cut_off_is_read_from_the_store() {
+    let (store, gateway) = jailed();
+    store.is_stuck.store(true, Ordering::SeqCst);
+    let body = json!({"value": "new-long-value"});
+    let mut change = Box::pin(gateway.handle(request("PUT", &secrets_route("TOKEN"), Some(body))));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(change.as_mut().poll(&mut cx).is_pending());
+    drop(change);
+    store.is_stuck.store(false, Ordering::SeqCst);
+    assert_eq!(value(&gateway, SID).as_deref(), Some("new-long-value"));
+    // A tool can still print the value that was replaced.
+    assert_eq!(masked(&gateway, "old-long-value"), "[secret hidden]");
+    put(&gateway, "last-long-value", "session");
+}
+
+#[test]
+fn a_configuration_read_during_a_deletion_keeps_no_deleted_secret() {
+    let (store, _, gateway) = shared();
+    put(&gateway, "global-long-value", "global");
+    let route = format!("/v1/sessions/{OTHER}/secrets/TOKEN");
+    let own = json!({"value": "other-long-value"});
+    assert_eq!(call(&gateway, "PUT", &route, Some(own)).0, 200);
+    let (other, rows) = (gateway.clone(), store.clone());
+    store.next(move || {
+        rows.host.rows.lock().push(SecretRow {
+            session: Some(SID.into()),
+            name: "TOKEN".into(),
+            kind: "config".into(),
+            source: Source::Config,
+            value: "config-long-value".into(),
+            hosts: None,
+            created_at: 1,
+        });
+        other.secrets().lock().reset();
+        value(&other, SID);
+        value(&other, OTHER);
+    });
+    call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
+    assert_eq!(value(&gateway, SID).as_deref(), Some("config-long-value"));
+    assert_eq!(call(&gateway, "DELETE", &route, None), (200, json!(true)));
+    assert_eq!(value(&gateway, OTHER), None);
+}
+
+#[test]
+fn one_name_with_two_values_hides_both() {
+    for order in [["session", "global"], ["global", "session"]] {
+        let (_, gateway) = jailed();
+        for scope in order {
+            put(&gateway, &format!("{scope}-long-value"), scope);
+        }
+        for is_read_again in [false, true] {
+            if is_read_again {
+                gateway.secrets().lock().reset();
+            }
+            let text = masked(&gateway, "global-long-value session-long-value");
+            assert!(!text.contains("long-value"), "{order:?} {text}");
+            assert_eq!(value(&gateway, SID).as_deref(), Some("session-long-value"));
+        }
+        // Without the value of the session the one for every session is in use again.
+        call(&gateway, "DELETE", &secrets_route("TOKEN"), None);
+        assert_eq!(value(&gateway, SID).as_deref(), Some("global-long-value"));
+    }
+}
+
+#[test]
+fn the_configuration_wins_over_a_stored_secret_and_both_are_hidden() {
+    let (store, gateway) = jailed();
+    let row = |session: Option<&str>, source, value: &str| SecretRow {
+        session: session.map(str::to_owned),
+        name: "TOKEN".into(),
+        kind: "test".into(),
+        source,
+        value: value.into(),
+        hosts: None,
+        created_at: 1,
+    };
+    let config = row(Some(SID), Source::Config, "config-long-value");
+    let global = row(None, Source::User, "global-long-value");
+    for rows in [vec![config.clone(), global.clone()], vec![global, config]] {
+        store.host.rows.set(rows);
+        gateway.secrets().lock().reset();
+        let text = masked(&gateway, "config-long-value global-long-value");
+        assert!(!text.contains("long-value"), "{text}");
+        assert_eq!(value(&gateway, SID).as_deref(), Some("config-long-value"));
+    }
+}
+
+#[test]
+fn an_old_value_never_gets_the_name_of_another_secret() {
+    let (store, gateway) = jailed();
+    store.is_member.store(true, Ordering::SeqCst);
+    gateway.secrets().lock().reset();
+    ready(gateway.secrets_load(SID)).unwrap();
+    {
+        let mut secrets = gateway.secrets().lock();
+        secrets.refresh_jailed(SID);
+        assert!(secrets.delete(Some(SID), "TOKEN").unwrap());
+        let text = secrets.mask(SID, "old-long-value", 1).text;
+        assert!(!text.contains("old-long-value"), "{text}");
+        assert!(
+            vis_secrets_masking::marker_names(&text).is_empty(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_read_of_the_jail_is_an_error() {
+    let (store, gateway) = jailed();
+    gateway.secrets().lock().reset();
+    store.is_jail_down.store(true, Ordering::SeqCst);
+    assert!(ready(gateway.secrets_load(SID)).is_err());
+}
+
+#[test]
+fn the_setting_of_the_owner_does_not_unmask_a_member() {
+    for is_member in [false, true] {
+        let (store, gateway) = jailed();
+        store.is_member.store(is_member, Ordering::SeqCst);
+        gateway.secrets().lock().reset();
+        gateway.set_secrets_redact(false);
+        let text = masked(&gateway, "old-long-value");
+        assert_eq!(text.contains("old-long-value"), !is_member, "{text}");
+    }
+}
+
+/// A reset during another global change must not leave a part of the global secrets.
+#[test]
+fn a_replaced_global_value_stays_hidden_after_a_new_read() {
+    let (store, _, gateway) = shared();
+    store.is_jailed.store(true, Ordering::SeqCst);
+    put(&gateway, "old-long-value", "global");
+    // Only the store knows the value, as after a restart.
+    gateway.secrets().lock().delete(None, "TOKEN").unwrap();
+    gateway.secrets().lock().reset();
+    value(&gateway, SID);
+    let other = gateway.clone();
+    store.next(move || other.secrets().lock().reset());
+    let body = json!({"value": "unrelated-value", "scope": "global"});
+    let (status, info) = call(&gateway, "PUT", &secrets_route("UNRELATED"), Some(body));
+    assert_eq!(status, 200, "{info}");
+    put(&gateway, "new-long-value", "global");
+    gateway.secrets().lock().reset();
+    let text = masked(&gateway, "old-long-value new-long-value unrelated-value");
+    assert_eq!(text, "[secret hidden] [secret:TOKEN] [secret:UNRELATED]");
 }

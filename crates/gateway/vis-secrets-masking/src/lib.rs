@@ -85,6 +85,8 @@ pub const MIN_REPEAT: usize = 8;
 
 /// Start of every marker. A marker is `[secret:NAME]`.
 pub const MARKER_PREFIX: &str = "[secret:";
+/// What text shows for a value that has no name.
+pub const HIDDEN: &str = "[secret hidden]";
 
 /// What [`Vault::mask`] writes for a literal `[secret:` in its input, so text from a
 /// file or a web page cannot pass for a marker.
@@ -158,6 +160,8 @@ pub struct Vault {
     /// Lengths of the values and forms shorter than [`MIN_REPEAT`], with their counts.
     /// Such a value is masked where it stands as a whole word.
     shorts: std::collections::BTreeMap<usize, usize>,
+    /// Values without a name. They are hidden, and nothing can put them back.
+    hidden: std::collections::BTreeSet<String>,
     /// Secrets that masking found since the last [`Vault::take_found`].
     found: Vec<Found>,
 }
@@ -198,8 +202,8 @@ impl Vault {
         self.policy = policy;
     }
 
-    /// Keep `value` as the secret `name`, replacing what that name held. A value that
-    /// another name held moves to `name`. A value shorter than [`MIN_REPEAT`] is masked
+    /// Keep `value` as the secret `name`, replacing what that name held. Two names can
+    /// hold one value; text then shows the later name. A value shorter than [`MIN_REPEAT`] is masked
     /// where it stands as a whole word, so `pin` does not hide `spinner`.
     pub fn insert(&mut self, name: &str, value: &str) -> Result<(), InsertError> {
         if !is_name(name) {
@@ -209,14 +213,15 @@ impl Vault {
             return Err(InsertError::Empty);
         }
         self.remove(name);
-        // `value` can also be an encoded form of another secret, which then stays.
-        if let Some(old) = self.names.get(value).cloned()
-            && self.values.get(&old).is_some_and(|held| held == value)
-        {
-            self.remove(&old);
-        }
         self.keep(name.to_owned(), value);
         Ok(())
+    }
+
+    /// Hide `value` as [`HIDDEN`], unless a name holds it too.
+    pub fn hide(&mut self, value: &str) {
+        if !value.is_empty() && self.hidden.insert(value.to_owned()) {
+            self.cover("", value);
+        }
     }
 
     /// Forget the secret `name` and return its value.
@@ -241,6 +246,15 @@ impl Vault {
         shared.sort_unstable();
         for (name, held) in shared {
             self.keep(name, &held);
+        }
+        let still_hidden: Vec<String> = self
+            .hidden
+            .iter()
+            .filter(|held| forms(held).iter().any(|form| lost.contains(form)))
+            .cloned()
+            .collect();
+        for held in still_hidden {
+            self.cover("", &held);
         }
         Some(value)
     }
@@ -275,6 +289,28 @@ impl Vault {
         self.mask_with(text, false)
     }
 
+    /// Like [`Vault::guard`], but only for the values that the vault knows. It looks for
+    /// no new secret.
+    pub fn cover_known(&mut self, text: &str) -> String {
+        self.render(text, &[], false)
+    }
+
+    /// The length of the marker of this vault that starts at `at`.
+    fn marker_at(&self, text: &str, at: usize) -> Option<usize> {
+        let rest = text.get(at..)?;
+        if rest.starts_with(HIDDEN) {
+            return Some(HIDDEN.len());
+        }
+        let rest = rest.strip_prefix(MARKER_PREFIX)?;
+        // A name is short, so an open marker does not read the whole text.
+        let end = rest.bytes().take(MAX_NAME + 1).position(|b| b == b']')?;
+        let name = rest.get(..end)?;
+        let len = MARKER_PREFIX.len().saturating_add(name.len());
+        self.values
+            .contains_key(name)
+            .then(|| len.saturating_add(1))
+    }
+
     fn mask_with(&mut self, text: &str, escape: bool) -> String {
         let findings = scan_with(text, self.policy);
         let before = self.values.len();
@@ -305,6 +341,11 @@ impl Vault {
                 out.push_str(&marker);
                 i = i.saturating_add(value.len());
                 copied = i;
+                continue;
+            }
+            // Masked text has markers. A value that looks like a part of one stays.
+            if let Some(len) = (!escape).then(|| self.marker_at(text, i)).flatten() {
+                i = i.saturating_add(len);
                 continue;
             }
             if let Some(f) = findings.get(next).filter(|f| f.start == i) {
@@ -413,13 +454,19 @@ impl Vault {
 
     /// Store `value` under `name` with its encoded forms.
     fn keep(&mut self, name: String, value: &str) {
+        self.cover(&name, value);
+        self.values.insert(name, value.to_owned());
+    }
+
+    /// Mask `value` and its encoded forms as `name`. An empty name is a hidden value.
+    fn cover(&mut self, name: &str, value: &str) {
         for form in forms(value) {
-            // The value itself wins over an encoded form of another secret.
-            let holder = self.names.get_mut(&form);
-            if let Some(holder) = holder.filter(|_| form == value) {
-                holder.clone_from(&name);
-            }
-            if self.names.contains_key(&form) {
+            if let Some(holder) = self.names.get_mut(&form) {
+                // The value itself wins over an encoded form of another secret, and a
+                // name wins over a hidden value.
+                if !name.is_empty() && (form == value || holder.is_empty()) {
+                    name.clone_into(holder);
+                }
                 continue;
             }
             if let Some(k) = head(form.as_bytes()) {
@@ -430,16 +477,22 @@ impl Vault {
                 let count = self.shorts.entry(form.len()).or_default();
                 *count = count.saturating_add(1);
             }
-            self.names.insert(form, name.clone());
+            self.names.insert(form, name.to_owned());
         }
-        self.values.insert(name, value.to_owned());
     }
 
     /// The marker of a remembered value or form.
     fn marker_of(&self, value: &str) -> String {
-        self.names
-            .get(value)
-            .map_or_else(|| marker("secret"), |name| marker(name))
+        self.names.get(value).map_or_else(
+            || marker("secret"),
+            |name| {
+                if name.is_empty() {
+                    HIDDEN.to_owned()
+                } else {
+                    marker(name)
+                }
+            },
+        )
     }
 
     /// The longest remembered value or form that starts at `i` and ends by `limit`.
