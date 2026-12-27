@@ -233,8 +233,11 @@ fn a_test_run_counts_its_cases_and_keeps_its_coverage() {
     assert_eq!(coverage.files.len(), 2);
     let report = std::path::Path::new("/project").join("target/coverage/clofidence.json");
     assert_eq!(coverage.report, report.to_string_lossy());
-    assert_eq!(coverage.files[0].gaps[0].line, 6);
-    assert_eq!(coverage.files[0].gaps[0].kind, "branch");
+    // The least covered file is first.
+    let shares = coverage.files.iter().map(|file| (file.covered, file.total));
+    assert_eq!(shares.collect::<Vec<_>>(), [(0, 2), (3, 4)]);
+    assert_eq!(coverage.files[1].gaps[0].line, 6);
+    assert_eq!(coverage.files[1].gaps[0].kind, vis_lang::GapKind::Branch);
 }
 
 #[test]

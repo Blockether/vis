@@ -16,7 +16,7 @@ use vis_lang::fs::PathExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 use vis_lang::json::{or_default, rows};
-use vis_lang::{CoverageGap, CoverageResult, FileCoverage};
+use vis_lang::{CoverageGap, CoverageResult, FileCoverage, GapKind};
 
 // Only the extension can read its scratch. Keep the original JSON in this worker,
 // never accept a path from another tool or expose one to the session.
@@ -172,7 +172,7 @@ fn line_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
             gaps.push(CoverageGap {
                 line: u32::try_from(*first).unwrap_or(0),
                 end_line: u32::try_from(*last).unwrap_or(0),
-                kind: "line".into(),
+                kind: GapKind::Line,
                 detail: text(lines, start),
             });
             current.clear();
@@ -195,7 +195,7 @@ fn branch_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
             CoverageGap {
                 line: u32::try_from(start).unwrap_or(0),
                 end_line: u32::try_from(start).unwrap_or(0),
-                kind: "branch".into(),
+                kind: GapKind::Branch,
                 detail: format!(
                     "{start} -> {target}: {}",
                     text(lines, usize::try_from(start).unwrap_or(0))
@@ -233,7 +233,7 @@ pub fn of(data: &Measured, root: &Path, report: &str) -> CoverageResult {
         let lines = source(root, path);
         let mut gaps = line_gaps(info, &lines);
         gaps.extend(branch_gaps(info, &lines));
-        gaps.sort_by_key(|gap| (gap.line, gap.kind != "line"));
+        gaps.sort_by_key(|gap| (gap.line, gap.kind != GapKind::Line));
         files.push(FileCoverage {
             path: name,
             covered: info.summary.covered_lines,
@@ -243,33 +243,7 @@ pub fn of(data: &Measured, root: &Path, report: &str) -> CoverageResult {
             gaps,
         });
     }
-    files.sort_by(|left, right| {
-        let share = |file: &FileCoverage| {
-            if file.total == 0 {
-                1.0
-            } else {
-                file.covered as f64 / file.total as f64
-            }
-        };
-        share(left)
-            .partial_cmp(&share(right))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left.path.cmp(&right.path))
-    });
-    let covered = files.iter().map(|file| file.covered).sum();
-    let total = files.iter().map(|file| file.total).sum();
-    let branches_covered = files.iter().map(|file| file.branches_covered).sum();
-    let branches_total = files.iter().map(|file| file.branches_total).sum();
-    CoverageResult {
-        language: "python".into(),
-        unit: "lines".into(),
-        covered,
-        total,
-        files,
-        report: report.to_owned(),
-        branches_covered,
-        branches_total,
-    }
+    CoverageResult::of("python", "lines", files, report.to_owned())
 }
 
 #[cfg(test)]

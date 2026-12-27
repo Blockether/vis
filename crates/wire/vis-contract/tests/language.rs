@@ -1,9 +1,9 @@
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use vis_contract::language::{
-    BuildArtifact, BuildOutput, BuildResult, CoverageGap, CoverageResult, Diagnostic, FileCoverage,
-    FormatResult, LintResult, ReplResult, ReplSession, Severity, SyntaxResult, TestCounts,
-    TestFailure, TestResult,
+    BuildArtifact, BuildResult, CoverageGap, CoverageResult, Diagnostic, FileCoverage,
+    FormatResult, Level, LintResult, ReplResult, ReplSession, SyntaxResult, TestFailure,
+    TestResult, counts,
 };
 use vis_testkit::assert_schema;
 
@@ -11,8 +11,8 @@ fn decode<T: DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).expect("valid fixture fields")
 }
 
-fn number(args: &Value, key: &str) -> u64 {
-    args[key].as_u64().expect("fixture integer")
+fn number(args: &Value, key: &str) -> u32 {
+    decode(&args[key])
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> &'a str {
@@ -30,66 +30,58 @@ fn file_at(path: &str, covered: u64, total: u64) -> FileCoverage {
     }
 }
 
-fn coverage_record(args: &Value, file: FileCoverage) -> CoverageResult {
-    let input = &args["coverage_result"];
-    CoverageResult::of(
-        text(input, "language"),
-        text(input, "unit"),
-        vec![file, file_at("other.py", 4, 10)],
-    )
-}
-
-fn test_record(args: &Value, failure: TestFailure, coverage: CoverageResult) -> TestResult {
-    let input = &args["test_result"];
-    TestResult::of(
-        text(input, "language"),
-        TestCounts {
-            total: number(input, "total"),
-            passed: number(input, "passed"),
-            failed: number(input, "failed"),
-            skipped: number(input, "skipped"),
-        },
-        number(input, "duration_ms"),
-        vec![failure],
-        "",
-        Some(coverage),
-    )
-}
-
-fn build_record(input: &Value, artifact: BuildArtifact, row: Diagnostic) -> BuildResult {
-    BuildResult::of(
-        text(input, "language"),
-        text(input, "target"),
-        BuildOutput {
-            artifacts: vec![artifact],
-            diagnostics: vec![row],
-            ..BuildOutput::default()
-        },
-    )
-}
-
 fn results(args: &Value) -> Value {
     let row: Diagnostic = decode(&args["diagnostic"]);
     let gap: CoverageGap = decode(&args["coverage_gap"]);
     let mut file: FileCoverage = decode(&args["file_coverage"]);
     file.gaps.push(gap.clone());
-    let coverage = coverage_record(args, file.clone());
+    let input = &args["coverage_result"];
+    let coverage = CoverageResult::of(
+        text(input, "language"),
+        text(input, "unit"),
+        vec![file.clone(), file_at("other.py", 4, 10)],
+        String::new(),
+    );
     let failure: TestFailure = decode(&args["test_failure"]);
     let artifact: BuildArtifact = decode(&args["build_artifact"]);
+    let input = &args["test_result"];
+    let test = TestResult {
+        language: text(input, "language").into(),
+        total: number(input, "total"),
+        passed: number(input, "passed"),
+        failed: number(input, "failed"),
+        skipped: number(input, "skipped"),
+        duration_ms: decode(&input["duration_ms"]),
+        failures: vec![failure.clone()],
+        coverage: Some(coverage.clone()),
+        ..TestResult::default()
+    };
+    let input = &args["build_result"];
+    let (errors, warnings) = counts(std::slice::from_ref(&row));
+    let build = BuildResult {
+        language: text(input, "language").into(),
+        target: text(input, "target").into(),
+        artifacts: vec![artifact.clone()],
+        diagnostics: vec![row.clone()],
+        errors,
+        warnings,
+        is_built: errors == 0,
+        ..BuildResult::default()
+    };
     let lint = &args["lint_result"];
     let syntax = &args["syntax_result"];
     json!({
         "diagnostic": row,
         "format_result": decode::<FormatResult>(&args["format_result"]),
-        "lint_result": LintResult::of(text(lint, "language"), vec![row.clone()], number(lint, "files")),
-        "syntax_result": SyntaxResult::of(text(syntax, "language"), vec![row.clone()], number(syntax, "files")),
+        "lint_result": LintResult::of(text(lint, "language"), number(lint, "files"), vec![row.clone()]),
+        "syntax_result": SyntaxResult::of(text(syntax, "language"), number(syntax, "files"), vec![row.clone()]),
         "test_failure": failure,
         "coverage_gap": gap,
         "file_coverage": file,
         "coverage_result": coverage,
-        "test_result": test_record(args, failure.clone(), coverage.clone()),
+        "test_result": test,
         "build_artifact": artifact,
-        "build_result": build_record(&args["build_result"], artifact.clone(), row.clone()),
+        "build_result": build,
         "repl_result": decode::<ReplResult>(&args["repl_result"]),
         "repl_session": decode::<ReplSession>(&args["repl_session"]),
     })
@@ -110,7 +102,7 @@ fn reference_records_are_byte_identical_and_follow_the_schema() {
     }
 }
 
-fn diagnostic(level: Severity) -> Diagnostic {
+fn diagnostic(level: Level) -> Diagnostic {
     Diagnostic {
         path: "test.py".into(),
         line: 1,
@@ -124,11 +116,11 @@ fn diagnostic(level: Severity) -> Diagnostic {
 #[test]
 fn grouped_rows_follow_the_schema_and_restore_locations() {
     let rows = vec![
-        diagnostic(Severity::Error),
-        diagnostic(Severity::Error),
-        diagnostic(Severity::Warning),
+        diagnostic(Level::Error),
+        diagnostic(Level::Error),
+        diagnostic(Level::Warning),
     ];
-    let lint = LintResult::of("Go", rows, 1);
+    let lint = LintResult::of("Go", 1, rows);
     let mut wire = json!(lint);
     assert_schema("language-result", "lint_result", &wire);
     assert_eq!(decode::<LintResult>(&wire), lint);
@@ -140,18 +132,14 @@ fn grouped_rows_follow_the_schema_and_restore_locations() {
         line: 12,
         message: "missing".into(),
     });
-    let run = TestResult::of(
-        "Go",
-        TestCounts {
-            total: 2,
-            failed: 2,
-            ..Default::default()
-        },
-        10,
-        failures.to_vec(),
-        "",
-        None,
-    );
+    let run = TestResult {
+        language: "Go".into(),
+        total: 2,
+        failed: 2,
+        duration_ms: 10,
+        failures: failures.to_vec(),
+        ..TestResult::default()
+    };
     let wire = json!(run);
     assert_schema("language-result", "test_result", &wire);
     assert_eq!(wire["failures"][0]["also"][0]["test"], "b");
@@ -160,61 +148,26 @@ fn grouped_rows_follow_the_schema_and_restore_locations() {
 
 #[test]
 fn diagnostics_validate_level_and_drive_verdicts() {
-    let mut invalid = json!(diagnostic(Severity::Error));
+    let mut invalid = json!(diagnostic(Level::Error));
     invalid["level"] = json!("fatal");
     assert!(serde_json::from_value::<Diagnostic>(invalid).is_err());
 
     let rows = vec![
-        diagnostic(Severity::Info),
-        diagnostic(Severity::Error),
-        diagnostic(Severity::Warning),
+        diagnostic(Level::Info),
+        diagnostic(Level::Error),
+        diagnostic(Level::Warning),
     ];
-    let lint =
-        LintResult::of("Go", rows.clone(), 1).with_command(vec!["ruff".into()], "preset:ruff");
+    let lint = LintResult::of("Go", 1, rows.clone());
     assert_eq!((lint.errors, lint.warnings, lint.is_clean), (1, 1, false));
     assert_eq!(lint.diagnostics, rows);
-    assert_eq!(lint.command, ["ruff"]);
-    assert_eq!(lint.chosen_by, "preset:ruff");
-    assert!(!LintResult::of("Go", vec![diagnostic(Severity::Info)], 1).is_clean);
-    assert!(LintResult::of("Go", Vec::new(), 3).is_clean);
-    assert!(!SyntaxResult::of("Go", rows, 1).is_clean);
-    assert!(SyntaxResult::of("Go", Vec::new(), 3).is_clean);
+    assert!(!LintResult::of("Go", 1, vec![diagnostic(Level::Info)]).is_clean);
+    assert!(LintResult::of("Go", 3, Vec::new()).is_clean);
+    assert!(!SyntaxResult::of("Go", 1, rows).is_clean);
+    assert!(SyntaxResult::of("Go", 3, Vec::new()).is_clean);
 }
 
 #[test]
-fn builds_and_test_runs_use_runner_verdicts() {
-    let warning = BuildOutput {
-        diagnostics: vec![diagnostic(Severity::Warning)],
-        ..BuildOutput::default()
-    };
-    let built = BuildResult::of("Go", "wheel", warning);
-    assert_eq!((built.errors, built.warnings, built.is_built), (0, 1, true));
-    let error = BuildOutput {
-        diagnostics: vec![diagnostic(Severity::Error)],
-        ..BuildOutput::default()
-    };
-    assert!(!BuildResult::of("Go", "wheel", error).is_built);
-    let failed = BuildOutput {
-        is_built: false,
-        ..BuildOutput::default()
-    };
-    assert!(!BuildResult::of("Go", "wheel", failed).is_built);
-
-    let plain = TestResult::of("Go", TestCounts::default(), 0, Vec::new(), "", None);
-    assert!(!plain.is_passed);
-    assert!(json!(plain).get("freshness").is_none());
-    assert_eq!(json!(plain)["coverage"], Value::Null);
-    let counts = TestCounts {
-        total: 3,
-        passed: 2,
-        failed: 1,
-        skipped: 0,
-    };
-    assert!(!TestResult::of("Go", counts, 0, Vec::new(), "", None).is_passed);
-}
-
-#[test]
-fn coverage_orders_rounded_ties_and_sums_counts() {
+fn coverage_puts_the_least_covered_file_first_and_sums_counts() {
     let mut file = file_at("b.py", 5004, 10_000);
     file.branches_covered = 1;
     file.branches_total = 16;
@@ -224,13 +177,13 @@ fn coverage_orders_rounded_ties_and_sums_counts() {
         file_at("a.py", 4996, 10_000),
         file_at("empty.py", 0, 0),
     ];
-    let coverage = CoverageResult::of("Go", "lines", files).with_report("coverage.json");
+    let coverage = CoverageResult::of("Go", "lines", files, "coverage.json".into());
     let paths: Vec<_> = coverage
         .files
         .iter()
         .map(|file| file.path.as_str())
         .collect();
-    assert_eq!(paths, ["empty.py", "a.py", "b.py", "z.py"]);
+    assert_eq!(paths, ["a.py", "z.py", "b.py", "empty.py"]);
     assert_eq!((coverage.covered, coverage.total), (10_001, 20_002));
     assert_eq!(
         (coverage.branches_covered, coverage.branches_total),
@@ -239,8 +192,8 @@ fn coverage_orders_rounded_ties_and_sums_counts() {
     assert_eq!(coverage.percent(), 50.0);
     assert_eq!(coverage.branch_percent(), Some(6.2));
     assert_eq!(file.branch_percent(), Some(6.2));
-    assert_eq!(coverage.files[0].branch_percent(), None);
-    let empty = CoverageResult::of("Go", "lines", Vec::new());
+    assert_eq!(coverage.files[3].branch_percent(), None);
+    let empty = CoverageResult::of("Go", "lines", Vec::new(), String::new());
     assert_eq!(empty.percent(), 0.0);
     assert_eq!(empty.branch_percent(), None);
 }

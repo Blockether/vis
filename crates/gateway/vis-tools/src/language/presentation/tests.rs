@@ -1,7 +1,6 @@
 use super::*;
 use vis_contract::language::{
-    BuildArtifact, BuildOutput, CoverageGap, CoverageResult, FileCoverage, GapKind, TestCounts,
-    TestFailure, TestResult,
+    BuildArtifact, CoverageGap, CoverageResult, FileCoverage, GapKind, TestFailure, TestResult,
 };
 use vis_testkit::assert_schema;
 
@@ -35,12 +34,15 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
         path: path.into(),
         line: 1,
         column: 2,
-        level: Severity::Warning,
+        level: Level::Warning,
         message: "finding".into(),
         rule: "R01".into(),
     });
     // Several commands have no single command line, but the card still names them.
-    let lint = LintResult::of("go", rows.to_vec(), 3).with_command(Vec::new(), "types + lint");
+    let lint = LintResult {
+        chosen_by: "types + lint".into(),
+        ..LintResult::of("go", 3, rows.to_vec())
+    };
     let value = lint_presentation("Lint", &lint);
     assert_presentation(&value);
     assert!(value.to_string().contains("Checked by types + lint"));
@@ -48,7 +50,7 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
     assert_eq!(value["summary"], "2 warnings in 2 of 3 files");
     assert_eq!(value["sections"][0]["headline"], "src");
     assert_eq!(value["sections"][0]["content"][0]["rows"][0][0], "a.py:1");
-    let row = |path: &str, line: u64, level: Severity| Diagnostic {
+    let row = |path: &str, line: u32, level: Level| Diagnostic {
         path: path.into(),
         line,
         column: 1,
@@ -57,14 +59,14 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
         rule: "R01".into(),
     };
     let rows = vec![
-        row("a/a.py", 1, Severity::Warning),
-        row("z/z.py", 1, Severity::Warning),
-        row("z/z.py", 9, Severity::Error),
+        row("a/a.py", 1, Level::Warning),
+        row("z/z.py", 1, Level::Warning),
+        row("z/z.py", 9, Level::Error),
     ];
-    let value = lint_presentation("Lint", &LintResult::of("go", rows, 2));
+    let value = lint_presentation("Lint", &LintResult::of("go", 2, rows));
     assert_eq!(value["sections"][0]["headline"], "z", "errors come first");
     assert_eq!(value["sections"][0]["content"][0]["rows"][0][0], "z.py:9");
-    let value = syntax_presentation("Check", &SyntaxResult::of("go", Vec::new(), 3));
+    let value = syntax_presentation("Check", &SyntaxResult::of("go", 3, Vec::new()));
     assert_presentation(&value);
     assert_eq!(value["verdict"], "passed");
     assert_eq!(value["summary"], "no syntax errors in 3 files");
@@ -72,18 +74,14 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
 
 #[test]
 fn the_card_uses_the_runner_verdict() {
-    let mut result = TestResult::of(
-        "rust",
-        TestCounts {
-            total: 1,
-            passed: 1,
-            ..TestCounts::default()
-        },
-        10,
-        vec![],
-        "",
-        None,
-    );
+    let mut result = TestResult {
+        language: "rust".into(),
+        total: 1,
+        passed: 1,
+        duration_ms: 10,
+        is_passed: true,
+        ..TestResult::default()
+    };
     let card = test_presentation("Tests", &result);
     assert_presentation(&card);
     assert_eq!(card["summary"], "1 passed");
@@ -111,27 +109,26 @@ fn tests_show_a_tally_nested_failure_compare_and_coverage_gaps() {
                 detail: "12 -> 13".into(),
             }],
         }],
-    )
-    .with_report("coverage.json");
+        "coverage.json".into(),
+    );
     let failure = TestFailure {
         test: "top › sub › case".into(),
         path: "tests/a.py".into(),
         line: 3,
         message: "Assert failed\nExpected: 2\nActual: 3".into(),
     };
-    let result = TestResult::of(
-        "go",
-        TestCounts {
-            total: 3,
-            passed: 1,
-            failed: 1,
-            skipped: 1,
-        },
-        29,
-        vec![failure],
-        "do not repeat runner output",
-        Some(coverage),
-    );
+    let result = TestResult {
+        language: "go".into(),
+        total: 3,
+        passed: 1,
+        failed: 1,
+        skipped: 1,
+        duration_ms: 29,
+        failures: vec![failure],
+        output: "do not repeat runner output".into(),
+        coverage: Some(coverage),
+        ..TestResult::default()
+    };
     let value = test_presentation("Tests", &result);
     assert_presentation(&value);
     assert_eq!(
@@ -167,19 +164,13 @@ fn a_run_without_a_report_names_its_runner_in_the_head_line() {
         line: 0,
         message: "vitest exited with status 0 and wrote no report.\n".into(),
     };
-    let result = TestResult::of(
-        "javascript",
-        TestCounts {
-            total: 0,
-            passed: 0,
-            failed: 1,
-            skipped: 0,
-        },
-        10,
-        vec![failure],
-        "",
-        None,
-    );
+    let result = TestResult {
+        language: "javascript".into(),
+        failed: 1,
+        duration_ms: 10,
+        failures: vec![failure],
+        ..TestResult::default()
+    };
     let value = test_presentation("js.run_tests", &result);
     assert_presentation(&value);
     assert_eq!(value["headline"], "js.run_tests · vitest run");
@@ -195,19 +186,18 @@ fn a_run_without_a_report_names_its_runner_in_the_head_line() {
 fn build_repl_and_session_keep_content_in_reader_order() {
     let value = build_presentation(
         "Build",
-        &BuildResult::of(
-            "Go",
-            "wheel",
-            BuildOutput {
-                artifacts: vec![BuildArtifact {
-                    path: "app.whl".into(),
-                    kind: "wheel".into(),
-                    size_bytes: 4200,
-                }],
-                duration_ms: 80,
-                ..BuildOutput::default()
-            },
-        ),
+        &BuildResult {
+            language: "Go".into(),
+            target: "wheel".into(),
+            artifacts: vec![BuildArtifact {
+                path: "app.whl".into(),
+                kind: "wheel".into(),
+                size_bytes: 4200,
+            }],
+            duration_ms: 80,
+            is_built: true,
+            ..BuildResult::default()
+        },
     );
     assert_presentation(&value);
     assert_eq!(

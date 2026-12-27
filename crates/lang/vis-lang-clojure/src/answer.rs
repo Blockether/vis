@@ -1,6 +1,7 @@
 //! What the Clojure library answers. A key that it leaves out is empty.
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
+use vis_lang::GapKind;
 use vis_lang::json::{or_default, rows};
 
 /// The answer to one verb. An answer of another type is an empty one.
@@ -166,7 +167,7 @@ pub struct Gap {
     #[serde(deserialize_with = "or_default")]
     pub end_line: u32,
     #[serde(deserialize_with = "or_default")]
-    pub kind: String,
+    pub kind: Option<GapKind>,
     #[serde(deserialize_with = "or_default")]
     pub detail: String,
 }

@@ -9,8 +9,8 @@ use crate::answer::{
 };
 use vis_lang::line_changes;
 use vis_lang::results::{
-    CoverageGap, CoverageResult, Diagnostic, FileCoverage, FormatResult, Level, LintResult,
-    ReplResult, ReplSession, TestFailure, TestResult,
+    CoverageGap, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind, Level,
+    LintResult, ReplResult, ReplSession, TestFailure, TestResult,
 };
 
 /// The language every result names.
@@ -96,7 +96,7 @@ fn gap(one: Gap) -> CoverageGap {
     CoverageGap {
         line: one.line,
         end_line: one.end_line,
-        kind: or(one.kind, "expression"),
+        kind: one.kind.unwrap_or(GapKind::Expression),
         detail: one.detail,
     }
 }
@@ -123,16 +123,8 @@ fn coverage(measured: Measured, root: &str) -> Result<CoverageResult, String> {
             .to_string_lossy()
             .into_owned()
     };
-    Ok(CoverageResult {
-        language: LANGUAGE.into(),
-        unit: or(measured.unit, "expressions"),
-        covered: files.iter().map(|file| file.covered).sum(),
-        total: files.iter().map(|file| file.total).sum(),
-        branches_covered: files.iter().map(|file| file.branches_covered).sum(),
-        branches_total: files.iter().map(|file| file.branches_total).sum(),
-        files,
-        report,
-    })
+    let unit = or(measured.unit, "expressions");
+    Ok(CoverageResult::of(LANGUAGE, unit, files, report))
 }
 
 /// Keep the cause at the start and the runner summary at the end.

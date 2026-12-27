@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use vis_contract::language::{
-    BuildResult, Diagnostic, FormatResult, LintResult, ReplResult, ReplSession, Severity,
-    SyntaxResult,
+    BuildResult, Diagnostic, FormatResult, Level, LintResult, ReplResult, ReplSession, SyntaxResult,
 };
 
 mod tests_run;
@@ -143,7 +142,7 @@ fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{suffix}")
 }
 
-fn files(n: u64) -> String {
+fn files(n: u32) -> String {
     let suffix = if n == 1 { "" } else { "s" };
     format!("{n} file{suffix}")
 }
@@ -216,7 +215,7 @@ fn format_summary(result: &FormatResult) -> String {
     format!("{where_} {verb}{changes}")
 }
 
-fn location(path: &str, line: u64) -> String {
+fn location(path: &str, line: u32) -> String {
     match (path.is_empty(), line) {
         (_, 0) => path.into(),
         (true, _) => line.to_string(),
@@ -240,28 +239,20 @@ fn dirname(path: &str) -> &str {
     }
 }
 
-fn level(severity: Severity) -> &'static str {
+fn rank(severity: Level) -> u8 {
     match severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-        Severity::Info => "info",
-    }
-}
-
-fn rank(severity: Severity) -> u8 {
-    match severity {
-        Severity::Error => 0,
-        Severity::Warning => 1,
-        Severity::Info => 2,
+        Level::Error => 0,
+        Level::Warning => 1,
+        Level::Info => 2,
     }
 }
 
 fn tally(rows: &[&Diagnostic]) -> String {
-    [Severity::Error, Severity::Warning, Severity::Info]
+    [Level::Error, Level::Warning, Level::Info]
         .into_iter()
         .filter_map(|severity| {
             let n = rows.iter().filter(|row| row.level == severity).count();
-            (n > 0).then(|| count(n, level(severity)))
+            (n > 0).then(|| count(n, severity.as_str()))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -278,7 +269,7 @@ fn findings(rows: &[&Diagnostic], grouped: bool) -> Vec<Value> {
             };
             vec![
                 location(path, row.line),
-                level(row.level).into(),
+                row.level.as_str().into(),
                 row.rule.clone(),
                 row.message.clone(),
             ]
@@ -308,13 +299,13 @@ fn directory_section(directory: &str, rows: &[&Diagnostic]) -> Value {
     )
 }
 
-fn found(label: &str, rows: &[Diagnostic], checked: u64, mut after: Vec<Value>) -> Value {
+fn found(label: &str, rows: &[Diagnostic], checked: u32, mut after: Vec<Value>) -> Value {
     let flagged = rows
         .iter()
         .map(|row| &row.path)
         .collect::<BTreeSet<_>>()
         .len();
-    let flagged = u64::try_from(flagged).unwrap_or(u64::MAX);
+    let flagged = u32::try_from(flagged).unwrap_or(u32::MAX);
     let where_ = if checked > flagged {
         format!("{flagged} of {}", files(checked))
     } else {
@@ -352,7 +343,7 @@ fn found(label: &str, rows: &[Diagnostic], checked: u64, mut after: Vec<Value>) 
     checks(label, &summary, content, sections, false)
 }
 
-fn clean(label: &str, summary: &str, checked: u64, content: Vec<Value>) -> Value {
+fn clean(label: &str, summary: &str, checked: u32, content: Vec<Value>) -> Value {
     let summary = if checked == 0 {
         summary.into()
     } else {
@@ -426,7 +417,7 @@ pub fn build_presentation(label: &str, result: &BuildResult) -> Value {
                     } else {
                         format!("{}:{}", row.path, row.line)
                     },
-                    level(row.level).into(),
+                    row.level.as_str().into(),
                     row.message.clone(),
                 ]
             }),

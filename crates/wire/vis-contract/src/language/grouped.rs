@@ -89,18 +89,18 @@ where
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
-pub struct DiagnosticSite<N> {
+pub struct DiagnosticSite {
     pub position: usize,
     pub path: String,
-    pub line: N,
-    pub column: N,
+    pub line: u32,
+    pub column: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
-pub struct TestSite<N> {
+pub struct TestSite {
     pub position: usize,
     pub test: String,
     pub path: String,
-    pub line: N,
+    pub line: u32,
 }

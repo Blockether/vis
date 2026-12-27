@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vis_contract::language::{CoverageResult, FileCoverage, GapKind, TestFailure, TestResult};
+use vis_contract::language::{CoverageResult, FileCoverage, TestFailure, TestResult};
 
 use super::{
     MAX_FINDINGS, MAX_ROWS, MAX_SECTIONS, basename, checks, clip, code, count, flat, line,
@@ -296,12 +296,7 @@ fn gap_section(file: &FileCoverage) -> Value {
         } else {
             gap.line.to_string()
         };
-        let kind = match gap.kind {
-            GapKind::Line => "line",
-            GapKind::Branch => "branch",
-            GapKind::Expression => "expression",
-        };
-        vec![at, kind.into(), line(&gap.detail, 200)]
+        vec![at, gap.kind.as_str().into(), line(&gap.detail, 200)]
     });
     let mut content = vec![table(&["Line", "Kind", "Never ran"], rows)];
     if file.gaps.len() > MAX_FINDINGS {
