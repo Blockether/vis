@@ -7,7 +7,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use vis_contract::gateway::WebLaunchGrant;
+use vis_contract::gateway::{WebLaunch, WebLaunchGrant};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Post, "/v1/web/launches", mint),
@@ -75,10 +75,12 @@ fn mint<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             ));
         }
         codes.insert(code.clone(), expires);
-        Ok(Response::json(
-            200,
-            &json!({"code":code,"expires_at":expires,"gateway_id":g.id}),
-        ))
+        let launch = WebLaunch {
+            code,
+            expires_at: i64::try_from(expires).unwrap_or(i64::MAX),
+            gateway_id: g.id.clone(),
+        };
+        answer(200, launch)
     })
 }
 
