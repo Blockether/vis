@@ -1,8 +1,8 @@
 //! What the Clojure library answers. A key that it leaves out is empty.
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
-use vis_lang::GapKind;
 use vis_lang::json::{or_default, rows};
+use vis_lang::{FileCoverage, Level};
 
 /// The answer to one verb. An answer of another type is an empty one.
 pub fn read<T: DeserializeOwned + Default>(answer: Value) -> T {
@@ -63,8 +63,9 @@ pub struct Finding {
     pub row: u32,
     #[serde(deserialize_with = "or_default")]
     pub col: u32,
+    /// `None` for a level that the contract does not have.
     #[serde(deserialize_with = "or_default")]
-    pub level: FindingLevel,
+    pub level: Option<Level>,
     #[serde(deserialize_with = "or_default")]
     pub message: String,
     /// The rule of clj-kondo. The compiler gives its `provider` only.
@@ -72,16 +73,6 @@ pub struct Finding {
     pub rule: String,
     #[serde(deserialize_with = "or_default")]
     pub provider: String,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FindingLevel {
-    Error,
-    Info,
-    #[default]
-    #[serde(other)]
-    Warning,
 }
 
 /// `test`.
@@ -139,37 +130,7 @@ pub struct Measured {
     #[serde(deserialize_with = "or_default")]
     pub report: String,
     #[serde(deserialize_with = "rows")]
-    pub files: Vec<MeasuredFile>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct MeasuredFile {
-    #[serde(deserialize_with = "or_default")]
-    pub path: String,
-    #[serde(deserialize_with = "or_default")]
-    pub covered: u64,
-    #[serde(deserialize_with = "or_default")]
-    pub total: u64,
-    #[serde(deserialize_with = "or_default")]
-    pub branches_covered: u64,
-    #[serde(deserialize_with = "or_default")]
-    pub branches_total: u64,
-    #[serde(deserialize_with = "rows")]
-    pub gaps: Vec<Gap>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Gap {
-    #[serde(deserialize_with = "or_default")]
-    pub line: u32,
-    #[serde(deserialize_with = "or_default")]
-    pub end_line: u32,
-    #[serde(deserialize_with = "or_default")]
-    pub kind: Option<GapKind>,
-    #[serde(deserialize_with = "or_default")]
-    pub detail: String,
+    pub files: Vec<FileCoverage>,
 }
 
 /// `repl`: what happened to the nREPL, and its state now.
