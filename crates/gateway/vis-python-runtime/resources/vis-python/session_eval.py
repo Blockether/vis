@@ -10,6 +10,7 @@ import linecache
 import os
 import re
 import sys
+import textwrap
 import threading
 import traceback
 import types
@@ -293,6 +294,7 @@ CONTINUATION_ADVICE = (
 
 
 MAX_LINE_CHARS = 200
+CONTEXT_LINES = 2
 #: Code that the agent did not write: the standard library and this runtime.
 FOREIGN = tuple(
     os.path.normcase(os.path.abspath(path)) + os.sep
@@ -324,7 +326,32 @@ def shown_path(filename):
     return path
 
 
-def outside_place(error, filename, frames):
+def excerpt(filename, line, first, last, text=""):
+    """The failed line with a mark, and its neighbours from `first` to `last`.
+
+    A file has the numbers that `show` gives. In an earlier block they name nothing.
+    """
+    linecache.checkcache(filename)
+    lines = linecache.getlines(filename)
+    if line <= len(lines):
+        first = max(first, line - CONTEXT_LINES)
+        rows = lines[first - 1 : min(last, line + CONTEXT_LINES)]
+    else:
+        first, rows = line, [text]
+    if filename.startswith("<vis-"):
+        rows = textwrap.dedent("".join(rows)).splitlines()
+    rows = [row.rstrip()[:MAX_LINE_CHARS] for row in rows]
+    if not any(rows):
+        return ""
+    width = len(str(first + len(rows) - 1))
+    return "".join(
+        f"\n{'>' if at == line else ' '} "
+        + (row if filename.startswith("<vis-") else f"{at:>{width}}│ {row}")
+        for at, row in enumerate(rows, start=first)
+    )
+
+
+def outside_place(error, filename):
     """The code that failed outside this block, or None.
 
     The span names only the call in this block. A helper of an earlier block, a
@@ -334,25 +361,31 @@ def outside_place(error, filename, frames):
         isinstance(error, SyntaxError)
         and type(error.filename) is str
         and type(error.lineno) is int
+        and error.lineno > 0
     ):
-        if error.filename == filename:
+        path, line = error.filename, error.lineno
+        if path == filename:
             return None
-        where = f"{shown_path(error.filename)}:{error.lineno}"
         text = error.text if type(error.text) is str else ""
-    else:
-        inside = [at for at, frame in enumerate(frames) if frame.filename == filename]
-        below = frames[inside[-1] + 1 :] if inside else frames
-        frame = next((f for f in reversed(below) if own_code(f.filename)), None)
-        if frame is None:
-            return None
-        # The number of a line in an earlier block names nothing that the agent sees.
-        where = [] if frame.name == "<module>" else [frame.name]
-        if not frame.filename.startswith("<"):
-            where.append(f"{shown_path(frame.filename)}:{frame.lineno}")
-        where = ", ".join(where)
-        text = frame.line
-    text = (text or "").strip()[:MAX_LINE_CHARS]
-    return f"in {where}: {text}" if text else f"in {where}"
+        return f"in {shown_path(path)}:{line}" + excerpt(
+            path, line, 1, sys.maxsize, text
+        )
+    calls = [
+        (frame.f_code, line) for frame, line in traceback.walk_tb(error.__traceback__)
+    ]
+    inside = [at for at, (code, _) in enumerate(calls) if code.co_filename == filename]
+    below = calls[inside[-1] + 1 :] if inside else calls
+    code, line = next(
+        ((c, n) for c, n in reversed(below) if n and own_code(c.co_filename)), (None, 0)
+    )
+    if code is None:
+        return None
+    path = code.co_filename
+    where = [] if code.co_name == "<module>" else [code.co_name]
+    if not path.startswith("<"):
+        where.append(f"{shown_path(path)}:{line}")
+    last = max((n for *_, n in code.co_lines() if n), default=line)
+    return f"in {', '.join(where)}" + excerpt(path, line, code.co_firstlineno, last)
 
 
 def fault(error, source, filename, name, maximum, *, restored=False):
@@ -398,7 +431,7 @@ def fault(error, source, filename, name, maximum, *, restored=False):
                 .removeprefix("assert ")
             )
     message = f"{type(error).__name__}: {detail}"
-    if place := outside_place(error, filename, frames):
+    if place := outside_place(error, filename):
         # A long message must not push its place out.
         place = "\n" + place
         message = text_prefix(message, max(0, maximum - len(place.encode()))) + place

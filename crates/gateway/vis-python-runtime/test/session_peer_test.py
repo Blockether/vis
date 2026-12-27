@@ -1000,21 +1000,36 @@ print((await reply)[:2])""",
             fault(3, f"{helper}\n{setup}\nimport sys; sys.path.insert(0, '.')")
         )
         cases = [
-            # A helper of an earlier block.
+            # A helper of an earlier block. Its line numbers mean nothing to the agent.
             (
                 'read({"a": 1})',
-                "KeyError: 'price'\nin read: return row['price'] * size",
+                "KeyError: 'price'\nin read\n"
+                "  def read(row):\n"
+                "      size = len(row)\n"
+                ">     return row['price'] * size",
             ),
             # The deepest line of an imported project file, not its caller.
             (
                 'import helpmod; helpmod.outer({"a": 1})',
-                "KeyError: 'price'\nin inner, helpmod.py:6: value = row[\"price\"]",
+                "KeyError: 'price'\nin inner, helpmod.py:6\n"
+                "  5│ def inner(row):\n"
+                '> 6│     value = row["price"]\n'
+                "  7│     return value",
             ),
             # Source text that is not this block.
-            ("import broken", "SyntaxError: invalid syntax\nin broken.py:2: b = = 2"),
+            (
+                "import broken",
+                "SyntaxError: invalid syntax\nin broken.py:2\n  1│ a = 1\n> 2│ b = = 2",
+            ),
+            # The agent repaired one line. The file on disk is what counts.
+            (
+                "Path('broken.py').write_text('a = 1\\nb = 2\\nc = = 3\\n')\nimport broken",
+                "SyntaxError: invalid syntax\nin broken.py:3\n"
+                "  1│ a = 1\n  2│ b = 2\n> 3│ c = = 3",
+            ),
             (
                 "import ast; ast.parse('a = 1\\nb = = 2')",
-                "SyntaxError: invalid syntax\nin <unknown>:2: b = = 2",
+                "SyntaxError: invalid syntax\nin <unknown>:2\n> 2│ b = = 2",
             ),
             # The span of the block already names these places.
             ("1 / 0", "ZeroDivisionError: division by zero"),
@@ -2630,7 +2645,7 @@ class SessionStateRestore(unittest.TestCase):
         self.evaluate(fresh, 4, "second({})")
         self.assertEqual(
             self.terminal(fresh, 4)[0]["fault"]["message"],
-            "KeyError: 'b'\nin second: return x['b']",
+            "KeyError: 'b'\nin second\n  def second(x):\n>     return x['b']",
         )
 
     def test_default_imports_are_available_and_do_not_fill_checkpoints(self):
