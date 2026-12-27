@@ -2,7 +2,9 @@ use super::*;
 use crate::client_proof::session::steering::Admission;
 use crate::client_proof::session::steering::Publication;
 use crate::client_proof::session::steering::scope_key;
-use crate::client_proof::session::steering::{Current, Desk, Origin, Right, Scope, Send};
+use crate::client_proof::session::steering::{
+    Current, Desk, Origin, Revocation, Right, Scope, Send,
+};
 use std::cell::{Cell, RefCell};
 use vis_codec::id::SharedSpaceId;
 use vis_store_sqlite::steering::Phase;
@@ -132,7 +134,8 @@ pub(super) fn exercise<'a>(
     };
     desk.accept(&user, request).unwrap();
     let mut other_connection = reopen();
-    desk.revoke(&owner, person, &direct).unwrap();
+    desk.revoke(&owner, person, Revocation::Origin(&direct))
+        .unwrap();
     assert!(other_connection.start(&user, request).is_err());
     drop(other_connection);
     drop(desk);
@@ -375,7 +378,13 @@ pub(super) fn exercise<'a>(
         operation: desk.operation(&user, &direct, [34; 16]).unwrap(),
         ..request
     };
-    desk.accept(&user, orphan).unwrap();
+    assert!(desk.status(&phone, &space, orphan.operation).is_err());
+    assert_eq!(desk.accept(&user, orphan).unwrap(), Admission::New);
+    assert_eq!(
+        desk.status(&phone, &space, orphan.operation).unwrap(),
+        Phase::Pending
+    );
+    assert!(desk.status(&phone, &direct, orphan.operation).is_err());
     desk.start(&user, orphan).unwrap();
     desk.accept(&user, waiting).unwrap();
     desk.accept(&user, queued).unwrap();
@@ -393,6 +402,14 @@ pub(super) fn exercise<'a>(
         desk.accept(&phone, orphan).unwrap(),
         Admission::Retry(Phase::OutcomeUnknown)
     );
+    assert_eq!(
+        desk.status(&phone, &space, orphan.operation).unwrap(),
+        Phase::OutcomeUnknown
+    );
+    assert_eq!(
+        desk.status(&phone, &space, waiting.operation).unwrap(),
+        Phase::Withdrawn
+    );
     assert!(desk.accept(&phone, waiting).is_err());
     drop(desk);
     let mut desk = reopen();
@@ -402,6 +419,72 @@ pub(super) fn exercise<'a>(
     assert!(desk.release(&user, orphan, "approved").is_err());
     assert!(desk.start(&user, orphan).is_err());
     desk.withdraw(&phone, queued).unwrap();
+    // Removing access to the session must cover every path to it.
+    desk.grant(&owner, person, wrong.clone(), &[Right::Send])
+        .unwrap();
+    let in_space = Send {
+        operation: desk.operation(&user, &space, [41; 16]).unwrap(),
+        ..mention
+    };
+    let other_space = Send {
+        operation: desk.operation(&user, &wrong, [42; 16]).unwrap(),
+        origin: &wrong,
+        ..mention
+    };
+    let in_session = Send {
+        operation: desk.operation(&user, &direct, [43; 16]).unwrap(),
+        ..request
+    };
+    for send in [in_space, other_space, in_session] {
+        desk.accept(&user, send).unwrap();
+    }
+    desk.start(&phone, in_space).unwrap();
+    publish.replace(Some(
+        desk.approve_publication(&owner, person, in_space, "approved")
+            .unwrap(),
+    ));
+    let mut connected = reopen();
+    assert!(desk.revoke(&user, person, Revocation::Session).is_err());
+    let fail = dir.join("fail-advance");
+    std::fs::write(&fail, []).unwrap();
+    assert!(desk.revoke(&owner, person, Revocation::Session).is_err());
+    std::fs::remove_file(fail).unwrap();
+    for send in [in_space, other_space, in_session] {
+        assert!(
+            connected
+                .status(&phone, send.origin, send.operation)
+                .is_ok()
+        );
+    }
+    desk.revoke(&owner, person, Revocation::Session).unwrap();
+    desk.revoke(&owner, person, Revocation::Session).unwrap();
+    for send in [in_space, other_space, in_session] {
+        assert!(
+            connected
+                .status(&phone, send.origin, send.operation)
+                .is_err()
+        );
+    }
+    assert!(connected.release(&phone, in_space, "approved").is_err());
+    drop(connected);
+    drop(desk);
+    desk = reopen();
+    for origin in [&space, &wrong, &direct] {
+        assert!(desk.check(&user, id, origin, Right::Send).is_err());
+    }
+    for origin in [&space, &wrong] {
+        desk.grant(&owner, person, origin.clone(), &[Right::Send])
+            .unwrap();
+    }
+    desk.grant(&owner, person, direct.clone(), &Right::SHARED)
+        .unwrap();
+    for send in [in_space, other_space, in_session] {
+        assert!(desk.status(&user, send.origin, send.operation).is_err());
+    }
+    assert!(desk.release(&user, in_space, "approved").is_err());
+    for send in [other_space, in_session] {
+        assert!(desk.start(&phone, send).is_err());
+    }
     // A single sender cannot consume the whole session's pending budget.
     let ids: Vec<_> = (10..=27)
         .map(|n| desk.operation(&user, &direct, [n; 16]).unwrap())
@@ -426,7 +509,9 @@ pub(super) fn exercise<'a>(
         ..request
     };
     desk.accept(&user, last).unwrap();
-    desk.revoke(&owner, person, &direct).unwrap();
+    desk.revoke(&owner, person, Revocation::Origin(&direct))
+        .unwrap();
+    desk.check(&phone, id, &space, Right::Send).unwrap();
     drop(desk);
     desk = reopen();
     desk.grant(&owner, person, direct.clone(), &Right::SHARED)

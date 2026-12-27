@@ -52,6 +52,12 @@ pub(crate) enum Origin {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum Revocation<'a> {
+    Session,
+    Origin(&'a Origin),
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct Send<'a> {
     pub session: &'a str,
     pub origin: &'a Origin,
@@ -204,7 +210,7 @@ impl<'a, R: Approved> Desk<'a, R> {
             desk.sessions.members.owner(desk.owner.gateway, person)?;
             let epoch = desk.current(person, &origin)?.epoch;
             state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
-            Self::remove(state, person, &origin);
+            Self::remove(state, person, Revocation::Origin(&origin));
             if state.grants.len() >= GRANT_LIMIT {
                 return Err(Invalid);
             }
@@ -218,17 +224,26 @@ impl<'a, R: Approved> Desk<'a, R> {
             Ok(())
         })
     }
-    fn remove(state: &mut State, person: IdentityId, origin: &Origin) {
-        if let Some(index) = state
-            .grants
-            .iter()
-            .position(|g| g.person == *person.as_bytes() && g.space.as_deref() == origin.space())
-        {
-            let removed = state.grants.swap_remove(index);
-            for receipt in state.receipts.values_mut() {
-                if receipt.revision == removed.revision && receipt.phase == Phase::Pending {
-                    receipt.phase = Phase::Withdrawn;
-                }
+    fn remove(state: &mut State, person: IdentityId, scope: Revocation<'_>) {
+        let mut removed = std::collections::BTreeSet::new();
+        state.grants.retain(|grant| {
+            let matches = grant.person == *person.as_bytes()
+                && match scope {
+                    Revocation::Session => true,
+                    Revocation::Origin(origin) => grant.space.as_deref() == origin.space(),
+                };
+            if matches {
+                removed.insert(grant.revision);
+            }
+            !matches
+        });
+        // Revocation denies later release. It never interrupts a running turn.
+        for receipt in state.receipts.values_mut() {
+            if receipt.person == *person.as_bytes()
+                && receipt.phase == Phase::Pending
+                && removed.contains(&receipt.revision)
+            {
+                receipt.phase = Phase::Withdrawn;
             }
         }
     }
@@ -236,14 +251,30 @@ impl<'a, R: Approved> Desk<'a, R> {
         &mut self,
         client: &Client<'_, R>,
         person: IdentityId,
-        origin: &Origin,
+        scope: Revocation<'_>,
     ) -> Result<(), Invalid> {
         self.live(client, |desk, state, actor| {
             if actor != desk.owner.human {
                 return Err(Invalid);
             }
-            Self::remove(state, person, origin);
+            Self::remove(state, person, scope);
             Ok(())
+        })
+    }
+    /// A reconnect can inspect only its own operation, not the transcript or
+    /// worker activity. Unknown and inaccessible IDs both deny. Never enqueue.
+    pub(crate) fn status(
+        &mut self,
+        client: &Client<'_, R>,
+        origin: &Origin,
+        operation: [u8; 32],
+    ) -> Result<Phase, Invalid> {
+        self.live(client, |desk, state, person| {
+            let (revision, _) = desk.require(state, person, &desk.id, origin, Right::Send)?;
+            let receipt = state.receipts.get(&operation).ok_or(Invalid)?;
+            (receipt.person == *person.as_bytes() && receipt.revision == revision)
+                .then_some(receipt.phase)
+                .ok_or(Invalid)
         })
     }
     pub(crate) fn check(
