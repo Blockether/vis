@@ -282,6 +282,8 @@ fn drop_old_state(dir: &Path) {
 struct Part {
     files: u32,
     diagnostics: Vec<Diagnostic>,
+    /// The checkers that the project names and does not have.
+    absent: Vec<Diagnostic>,
     commands: Vec<Vec<String>>,
     /// The checkers that ran.
     ran: Vec<String>,
@@ -291,9 +293,9 @@ struct Part {
 
 impl Part {
     /// Nothing to say about a tool that the project does not use.
-    fn skipped(is_expected: bool, message: &str) -> Self {
+    fn absent(is_expected: bool, message: &str) -> Self {
         Self {
-            diagnostics: is_expected.then(|| missing(message)).into_iter().collect(),
+            absent: is_expected.then(|| missing(message)).into_iter().collect(),
             ..Self::default()
         }
     }
@@ -323,42 +325,58 @@ pub(crate) async fn run(cx: &CallContext, root: &Path, args: &Args) -> Result<Li
         let part = part?;
         all.files = all.files.max(part.files);
         all.diagnostics.extend(part.diagnostics);
+        all.absent.extend(part.absent);
         all.commands.extend(part.commands);
         all.ran.extend(part.ran);
         all.covers.extend(part.covers);
     }
-    let Part {
-        files,
-        mut diagnostics,
-        mut commands,
-        mut ran,
-        covers,
-    } = all;
-    if ran.is_empty() {
-        diagnostics.push(missing("No project checks ran"));
+    Ok(all.into_result(args.lint.unwrap_or(true)))
+}
+
+impl Part {
+    /// The answer of the whole check. One sentence tells that no checker was there.
+    fn into_result(self, has_lint: bool) -> LintResult {
+        let Self {
+            files,
+            mut diagnostics,
+            absent,
+            mut commands,
+            mut ran,
+            covers,
+        } = self;
+        if ran.is_empty() && diagnostics.is_empty() {
+            diagnostics.push(missing(if has_lint {
+            "Nothing was checked: the project has no installed TypeScript, ESLint, Oxlint or \
+             Biome, and no typecheck or lint script."
+        } else {
+            "Nothing was checked: the project has no installed TypeScript and no typecheck script."
+        }));
+        } else {
+            diagnostics.extend(absent);
+        }
+        // The type check script can start the same compiler.
+        let mut seen = HashSet::new();
+        diagnostics.retain(|row| {
+            row.path.is_empty()
+                || seen.insert((
+                    row.path.clone(),
+                    row.line,
+                    row.column,
+                    row.rule.clone(),
+                    row.message.clone(),
+                ))
+        });
+        diagnostics.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+        let mut result = LintResult::of("javascript", files, diagnostics);
+        if !ran.is_empty() {
+            ran.extend(covers);
+        }
+        result.chosen_by = ran.join(" + ");
+        if commands.len() == 1 {
+            result.command = commands.pop().unwrap_or_default();
+        }
+        result
     }
-    // The type check script can start the same compiler.
-    let mut seen = HashSet::new();
-    diagnostics.retain(|row| {
-        row.path.is_empty()
-            || seen.insert((
-                row.path.clone(),
-                row.line,
-                row.column,
-                row.rule.clone(),
-                row.message.clone(),
-            ))
-    });
-    diagnostics.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
-    let mut result = LintResult::of("javascript", files, diagnostics);
-    if !ran.is_empty() {
-        ran.extend(covers);
-    }
-    result.chosen_by = ran.join(" + ");
-    if commands.len() == 1 {
-        result.command = commands.pop().unwrap_or_default();
-    }
-    Ok(result)
 }
 
 /// A checker that saw no file checked nothing.
@@ -441,7 +459,7 @@ async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part
     // A transitive eslint binary without a project config checks no files.
     let wanted = eslint_expected(root);
     let Some(eslint) = binary(root, "eslint").filter(|_| wanted) else {
-        return Ok(Part::skipped(
+        return Ok(Part::absent(
             wanted,
             "ESLint: skipped; no project-local executable",
         ));
@@ -465,7 +483,7 @@ async fn oxlint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part
     // Other tools bring an oxlint binary of their own.
     let wanted = oxlint_expected(root);
     let Some(oxlint) = binary(root, "oxlint").filter(|_| wanted) else {
-        return Ok(Part::skipped(
+        return Ok(Part::absent(
             wanted,
             "Oxlint: skipped; no project-local executable",
         ));
@@ -597,7 +615,7 @@ async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
                 .any(|name| dir.join(name).file_exists())
                 || Manifest::of(dir).declares("@biomejs/biome")
         });
-        return Ok(Part::skipped(
+        return Ok(Part::absent(
             expected,
             "Biome: skipped; no project-local executable",
         ));
@@ -734,10 +752,12 @@ async fn script(
             });
         }
         Script::Writes => {
-            return Ok(Part::skipped(
-                true,
-                &format!("{shown}: skipped; it can change files. Run it in the shell."),
-            ));
+            return Ok(Part {
+                diagnostics: vec![missing(format!(
+                    "{shown}: skipped; it can change files. Run it in the shell."
+                ))],
+                ..Part::default()
+            });
         }
         // Like `npm run`, it finds the programs of the project.
         Script::Rest(steps) if manager == "npm" => {
@@ -784,13 +804,13 @@ fn script_findings(root: &Path, shown: &str, run: &ToolRun) -> Vec<Diagnostic> {
 async fn types(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
     let Some(config) = ts_config(root) else {
         let expected = scope(root).any(|dir| Manifest::of(dir).declares("typescript"));
-        return Ok(Part::skipped(
+        return Ok(Part::absent(
             expected,
             "TypeScript: skipped; no tsconfig.json or jsconfig.json",
         ));
     };
     let Some(tsc) = binary(root, "tsc") else {
-        return Ok(Part::skipped(
+        return Ok(Part::absent(
             true,
             "TypeScript: skipped; no project-local tsc",
         ));
@@ -1259,15 +1279,57 @@ mod tests {
 
     #[test]
     fn a_check_names_only_what_the_project_expects_and_did_not_get() {
-        assert!(
-            Part::skipped(false, "Biome: skipped")
-                .diagnostics
-                .is_empty()
-        );
-        assert_eq!(Part::skipped(true, "Biome: skipped").diagnostics.len(), 1);
+        assert!(Part::absent(false, "Biome: skipped").absent.is_empty());
+        assert_eq!(Part::absent(true, "Biome: skipped").absent.len(), 1);
         assert!(saw_files("Oxlint", 0, &[]).is_some());
         assert!(saw_files("Oxlint", 2, &[]).is_none());
         assert!(saw_files("Oxlint", 0, &[missing("it did not start")]).is_none());
+    }
+
+    #[test]
+    fn a_project_without_any_checker_gets_one_sentence() {
+        let said = |part: Part, has_lint| {
+            let result = part.into_result(has_lint);
+            assert!(!result.is_clean, "nothing was checked");
+            result
+                .diagnostics
+                .into_iter()
+                .map(|row| row.message)
+                .collect::<Vec<_>>()
+        };
+        // A tsconfig.json alone names TypeScript, and nobody installed it.
+        let types = || Part::absent(true, "TypeScript: skipped; no project-local tsc");
+        assert_eq!(
+            said(types(), true),
+            [
+                "Nothing was checked: the project has no installed TypeScript, ESLint, Oxlint or Biome, and no typecheck or lint script."
+            ]
+        );
+        assert_eq!(
+            said(types(), false),
+            [
+                "Nothing was checked: the project has no installed TypeScript and no typecheck script."
+            ]
+        );
+        // A linter that ran does not hide the check that did not.
+        let linted = Part {
+            files: 2,
+            ran: vec!["ESLint".into()],
+            ..types()
+        };
+        assert_eq!(
+            said(linted, true),
+            ["TypeScript: skipped; no project-local tsc"]
+        );
+        // A script that the check does not start is a reason of its own.
+        let script = Part {
+            diagnostics: vec![missing("npm run lint: skipped; it can change files.")],
+            ..Part::default()
+        };
+        assert_eq!(
+            said(script, true),
+            ["npm run lint: skipped; it can change files."]
+        );
     }
 
     #[test]
