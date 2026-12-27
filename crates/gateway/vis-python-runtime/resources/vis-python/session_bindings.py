@@ -53,18 +53,19 @@ async def settle(tasks):
     )
 
 
-async def gather(*awaitables):
+async def gather(*awaitables, return_exceptions=True):
     """Await work in argument order; a failed call holds its error, not a raise.
 
     Every sibling runs to its own end, so one failing tool call still leaves the
     other answers in their slots. Only an interruption ends the wait: it
     cancels the siblings, settles their wire calls, and propagates.
+    With `return_exceptions=False` the first error does the same.
     """
     tasks = []
     try:
         for item in awaitables:
             tasks.append(asyncio.ensure_future(item))
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=return_exceptions)
         stopped = next(
             (item for item in results if isinstance(item, asyncio.CancelledError)), None
         )

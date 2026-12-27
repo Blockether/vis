@@ -1383,6 +1383,36 @@ print(type(first).__name__, first.code, type(second).__name__, second.code)
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(output, "Fault tool Fault limit\n")
 
+    def test_gather_accepts_return_exceptions(self):
+        host = self.host()
+        self.evaluate(
+            host,
+            3,
+            """
+async def fail():
+    raise ValueError('bad')
+kept = await gather(fail(), return_exceptions=True)
+try:
+    await gather(demo.say('fail'), demo.say('park'), return_exceptions=False)
+except Exception as error:
+    print(kept, 'raised', error)
+""",
+        )
+        first, second = host.read(), host.read()
+        host.send({"id": first["id"], "error": {"code": "tool", "message": "Failed."}})
+        cancel = host.read()
+        self.assertEqual(cancel["call"], second["id"])
+        host.send({"id": cancel["id"], "value": "accepted"})
+        host.send(
+            {
+                "id": second["id"],
+                "error": {"code": "cancelled", "message": "Cancelled."},
+            }
+        )
+        result, output = self.terminal(host, 3)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(output, "[ValueError('bad')] raised Failed.\n")
+
     def test_interrupt_cancels_and_drains_every_gather_sibling(self):
         host = self.host()
         self.evaluate(

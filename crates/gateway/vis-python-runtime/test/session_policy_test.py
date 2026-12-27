@@ -55,6 +55,39 @@ else:
         self.assertIn("outside the readable roots", done.stdout)
         self.assertIn(session_policy.ROOTS_ADVICE, done.stdout)
 
+    def test_a_recursive_glob_passes_a_large_dependency_folder(self):
+        script = """
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import session_policy
+from session_platform import Platform
+
+for i in range(10_001):
+    Path("node_modules", str(i)).touch()
+platform = Platform(os.getcwd(), os.getcwd())
+platform.policy.scan_boundary(True)
+assert len(list(Path().glob("**/*"))) == 10_002
+print("complete")
+session_policy.SCAN_CAP = 5
+platform.policy.scan_boundary(True)
+assert len(list(Path().glob("**/*"))) <= 5
+"""
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "node_modules").mkdir()
+            done = subprocess.run(
+                [sys.executable, "-c", script, str(ROOT / "resources/vis-python")],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        complete, warning = done.stdout.split("complete")
+        self.assertEqual(complete, "")
+        self.assertIn("Directory walks stopped after 5 entries", warning)
+
     @unittest.skipIf(os.name == "nt", "Windows has no /dev/fd")
     def test_a_refused_descriptor_names_the_output_stream(self):
         with tempfile.TemporaryDirectory() as root:

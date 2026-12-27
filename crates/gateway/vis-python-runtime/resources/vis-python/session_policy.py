@@ -7,7 +7,8 @@ import sys
 import threading
 
 THREAD_CAP = 100
-SCAN_CAP = 10_000
+# A checkout with build output has about a million entries, walked in seconds.
+SCAN_CAP = 2_000_000
 THREAD_ERROR = (
     f"the sandbox may run {THREAD_CAP} threads at once and they are all taken"
 )
