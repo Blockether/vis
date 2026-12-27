@@ -1,4 +1,5 @@
 use super::*;
+mod steering;
 use crate::client_proof::session::{Members, Sessions, provision as pin_owner};
 use crate::client_proof::{
     authority::{Authority, Client, Membership},
@@ -194,6 +195,42 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         assert_eq!(row.payload, entry.payload);
         sid
     });
+    use crate::client_proof::session::steering::{Current, Origin, Publication, Right, Scope};
+    let generation = std::cell::Cell::new(1);
+    let publish = std::cell::Cell::new(None);
+    let policy = |scope: Scope<'_>| {
+        assert_eq!(scope.owner, a.human);
+        assert_eq!(scope.sender, b.human);
+        assert_eq!(scope.session, alice_id);
+        Some(Current {
+            epoch: std::num::NonZeroU64::new(generation.get())?,
+            publish: match scope.origin {
+                Origin::Direct => None,
+                Origin::Space(_) => publish.get().map(|op| Publication::new(op, "approved")),
+            },
+        })
+    };
+    let mut desk = steering::exercise(
+        &sessions,
+        [
+            admin(),
+            user(),
+            Client {
+                authority: &auth,
+                credential: &second,
+                target: p,
+                parties: &phone,
+            },
+        ],
+        [&alice_id, &bob_id],
+        &policy,
+        &generation,
+        &publish,
+    );
+    desk.grant(&admin(), b.human, Origin::Direct, &Right::SHARED)
+        .unwrap();
+    desk.check(&user(), &alice_id, &Origin::Direct, Right::Read)
+        .unwrap();
     let bob_turn = format!("queued-{bob_id}");
     assert!(
         sessions
@@ -246,7 +283,6 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             .claim_queued_turn(&first, b, &bob, &held, None)
             .is_err()
     );
-    drop(store);
     assert!(auth.finish(pending, p, &phone, &proof).is_err());
     for (t, party, credential) in [(b, &bob, &first), (p, &phone, &second)] {
         assert!(
@@ -255,7 +291,13 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         );
         assert!(auth.issue(t, party, None).is_err());
     }
+    assert!(
+        desk.check(&user(), &alice_id, &Origin::Direct, Right::Read)
+            .is_err()
+    );
     auth.dispatch(&owner, a, &alice, || Ok(|| Ok(()))).unwrap();
+    drop(desk);
+    drop(store);
     drop(auth);
 
     let db = ledger(&dir).unwrap();

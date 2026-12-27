@@ -1,6 +1,14 @@
 //! Private host only. The host serializes membership changes with dispatch,
 //! approves the root and runtime separately, and never accepts row IDs from peers.
 pub mod settings;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Private admission only until project isolation and authenticated routing are verified"
+    )
+)]
+pub(crate) mod steering;
 use super::{
     IdentityId, Invalid,
     authority::Authority,
