@@ -179,19 +179,8 @@ export interface RouterProvider {
   reasoning_level?: string | null;
   /** The default `reasoning_effort` rung of sessions on this provider, for exact levels. */
   reasoning_effort?: string | null;
-  /**
-   * The live auth evidence, classified by the gateway so that every client shows the
-   * same. Only an older gateway sends the fields that this type adds.
-   */
-  status?: ProviderAccount['status'] & {
-    /** Where the credential came from: `auth-file`, `config`, `env-var`, … */
-    source?: string;
-    account_type?: string;
-    /** Milliseconds until the credential expires. */
-    expires_in_ms?: number;
-    /** A live check that failed for a moment. The credential stays usable. */
-    warning?: string;
-  };
+  /** The live auth evidence, classified by the gateway so that every client shows the same. */
+  status?: ProviderAccount['status'];
   limits?: ProviderReport;
   /**
    * The accounts of this provider in router order, primary first. The gateway router

@@ -1135,8 +1135,6 @@ export const STORY_PROVIDERS: RouterProvider[] = [
     status: {
       is_authenticated: true,
       auth_state: 'verified',
-      account_type: 'Coding plan',
-      source: 'auth-file',
     },
   },
   {
@@ -1151,7 +1149,7 @@ export const STORY_PROVIDERS: RouterProvider[] = [
     status: {
       is_authenticated: true,
       auth_state: 'degraded',
-      warning: 'The last live check timed out; the credential still works.',
+      error: 'The last live check timed out; the credential still works.',
     },
   },
   {
@@ -1218,7 +1216,7 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     default_model: 'claude-opus-5-5',
     is_fallback: false,
     fallback_model: null,
-    status: { is_authenticated: true, auth_state: 'verified', account_type: 'Max', source: 'auth-file' },
+    status: { is_authenticated: true, auth_state: 'verified' },
     limits: {
       provider_id: 'anthropic',
       status: 'ok',
@@ -1243,7 +1241,7 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     default_model: null,
     is_fallback: true,
     fallback_model: 'gpt-6.2-sol',
-    status: { is_authenticated: true, auth_state: 'verified', account_type: 'Pro', source: 'auth-file' },
+    status: { is_authenticated: true, auth_state: 'verified' },
     limits: {
       provider_id: 'openai-codex',
       status: 'ok',
@@ -1282,7 +1280,7 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     default_model: null,
     is_fallback: false,
     fallback_model: null,
-    status: { is_authenticated: true, auth_state: 'verified', source: 'config' },
+    status: { is_authenticated: true, auth_state: 'verified' },
   },
   {
     id: 'openrouter',
@@ -1294,7 +1292,7 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     default_model: null,
     is_fallback: false,
     fallback_model: null,
-    status: { is_authenticated: true, auth_state: 'verified', source: 'env-var' },
+    status: { is_authenticated: true, auth_state: 'verified' },
     limits: {
       provider_id: 'openrouter',
       status: 'ok',
@@ -1328,7 +1326,7 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     status: {
       is_authenticated: true,
       auth_state: 'degraded',
-      warning: 'Could not check the account limits.',
+      error: 'Could not check the account limits.',
     },
   },
   {

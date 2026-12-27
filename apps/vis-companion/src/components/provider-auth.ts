@@ -7,7 +7,7 @@ import type {
 } from '../lib/types';
 import type { ProviderAccount, ProviderAuthPurpose, ProviderReport, ProviderResetOutcome } from '../lib/wire.generated';
 import { accountErrorText } from '../lib/provider-accounts';
-import { humanMs, legacyQuotaValue } from './provider-limits';
+import { legacyQuotaValue } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from './icons';
 
@@ -78,22 +78,8 @@ export function providerStatusMark(provider: RouterProvider) {
 }
 
 /**
- * The daemon reports WHERE a credential came from as a machine token
- * (`auth-file`, `env-var`, …); say it in words instead.
- */
-const SOURCE_LABELS: Record<string, string> = {
-  'auth-file': 'signed-in session',
-  keychain: 'system keychain',
-  'env-var': 'environment key',
-  config: 'config key',
-  'api-key': 'API key',
-};
-
-/**
- * One line describing where the credential came from and how long it is good
- * for. Token previews (`oauth_token_preview`, `api_key_preview`) are
- * deliberately never rendered — the daemon owns the secret and this device has
- * no reason to echo even a fragment of it.
+ * One line about the sign-in of a provider: what is wrong with it, or who owns it. The
+ * daemon owns the secret, so no surface shows a part of it.
  */
 export function providerStatusLine(provider: RouterProvider): string {
   const status = provider.status;
@@ -103,22 +89,11 @@ export function providerStatusLine(provider: RouterProvider): string {
     return status?.error ?? limitsMessage ?? 'Provider credentials were rejected.';
   }
   if (authState === 'degraded') {
-    return (
-      status?.warning ?? status?.error ?? limitsMessage ?? 'Live check failed; the credential still works.'
-    );
+    return status?.error ?? limitsMessage ?? 'Live check failed; the credential still works.';
   }
   if (!status?.is_authenticated) return status?.detail ?? 'Not signed in';
-  const source = status.source ? (SOURCE_LABELS[status.source] ?? status.source) : undefined;
-  if (authState === 'unverified') {
-    return source ? `${source} · not verified` : 'Saved, not verified';
-  }
-  const parts = [status.detail, source, status.account_type].filter(
-    (part): part is string => !!part && part.length > 0,
-  );
-  if (typeof status.expires_in_ms === 'number' && status.expires_in_ms > 0) {
-    parts.push(`expires in ${humanMs(status.expires_in_ms)}`);
-  }
-  return parts.length ? parts.join(' · ') : 'Signed in';
+  if (authState === 'unverified') return 'Saved, not verified';
+  return status.detail || 'Signed in';
 }
 
 /** The first two quota cells in gateway order. */
@@ -361,7 +336,6 @@ export function useProviderFleet(
                   is_authenticated: true,
                   auth_state: 'verified',
                   error: undefined,
-                  warning: undefined,
                 },
               };
             }

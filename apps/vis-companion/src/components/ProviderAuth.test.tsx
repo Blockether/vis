@@ -221,7 +221,7 @@ describe('unscopedMessage', () => {
 describe('provider authentication verdict', () => {
   it('paints only a live-confirmed credential green', () => {
     const verified = provider('openrouter');
-    verified.status = { is_authenticated: true, auth_state: 'verified', source: 'config' };
+    verified.status = { is_authenticated: true, auth_state: 'verified' };
     verified.limits = providerReport();
 
     expect(isProviderAuthed(verified)).toBe(true);
@@ -237,7 +237,6 @@ describe('provider authentication verdict', () => {
     rejected.status = {
       is_authenticated: false,
       auth_state: 'rejected',
-      source: 'config',
       error: 'Z.ai (Coding Plan) rejected the current API key.',
     };
     rejected.limits = providerReport(
@@ -258,7 +257,7 @@ describe('provider authentication verdict', () => {
     degraded.status = {
       is_authenticated: true,
       auth_state: 'degraded',
-      warning: 'Limits are temporarily unavailable.',
+      error: 'Limits are temporarily unavailable.',
     };
     degraded.limits = providerReport({ note: 'Limits are temporarily unavailable.' }, { status: 'error' });
 
@@ -272,7 +271,7 @@ describe('provider authentication verdict', () => {
 
   it('paints a saved but unverified key as a neutral dashed ring', () => {
     const unverified = provider('openai');
-    unverified.status = { is_authenticated: true, auth_state: 'unverified', source: 'config' };
+    unverified.status = { is_authenticated: true, auth_state: 'unverified' };
 
     expect(isProviderAuthed(unverified)).toBe(true);
     expect(providerStatusMark(unverified)).toEqual({

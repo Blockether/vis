@@ -124,7 +124,6 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
                   <ProviderMark provider={provider} />
                   <span className="min-w-0 flex-1 truncate emphasis-label">{provider.label}
                     {value && <span className="emphasis-regular text-muted"> ({value})</span>}
-                    {provider.status?.account_type && <span className="emphasis-regular text-muted"> · {provider.status.account_type}</span>}
                     {!!stale && <span className="block type-caption text-warn" title={provider.limits?.dynamic?.note}>
                       Last known{now - stale >= 60_000 && ` · ${resetIn(now - stale)} ago`}
                     </span>}
