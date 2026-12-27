@@ -197,7 +197,8 @@ describe('SessionHeader', () => {
     // User request: one icon, without words.
     expect(goalText).toHaveTextContent('');
     expect(goalText.querySelectorAll('svg')).toHaveLength(1);
-    expect(goalText).not.toHaveClass('bg-live-surface');
+    // No status has a fill, not even the active one.
+    expect(goalText.className).not.toMatch(/(^| )bg-(?!transparent)/);
     // The status is the icon of the same state in Team.
     expect(goalText.querySelector('.lucide-lock')).toBeInTheDocument();
     fireEvent.click(goalText);

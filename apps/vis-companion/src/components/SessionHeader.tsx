@@ -94,11 +94,11 @@ function GoalTrigger({ ref, goal, now, isOpen, onClick }: {
   ref: Ref<HTMLButtonElement>; goal: SessionGoal; now: number; isOpen: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const { state, ink, tint = '' } = GOAL_MARKS[goal.status];
+  const { state, ink } = GOAL_MARKS[goal.status];
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${goalDuration(goal, now)}`;
   return (
     <Button ref={ref} size="icon" variant="ghost" title={label} aria-label={label}
-      aria-haspopup="dialog" aria-expanded={isOpen} className={`${ink} ${tint}`} onClick={onClick}>
+      aria-haspopup="dialog" aria-expanded={isOpen} className={ink} onClick={onClick}>
       <StateIcon state={state} size="action" />
     </Button>
   );

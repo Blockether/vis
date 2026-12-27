@@ -6,7 +6,6 @@ import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { Dialog, DialogContent } from './components/ui/dialog';
 import { Popover, PopoverContent } from './components/ui/popover';
-import { GOAL_MARKS } from './components/goal-marks';
 import { stampViewport } from './lib/host';
 
 const read = (file: string) => readFileSync(file, 'utf8');
@@ -39,12 +38,9 @@ it('types a comment at the size of the messages on a phone', () => {
 });
 
 // User request: the model button in the composer has no fill of its own.
-it('keeps the live background on the active goal, not on the model button', () => {
-  expect(read('src/colors.css')).toMatch(/--color-live-surface:/);
-  expect(GOAL_MARKS.active.tint).toBe('bg-live-surface');
+it('gives the model button no background', () => {
   const button = read('src/components/ComposerResponseControls.tsx').split('\n').find((line) => line.includes('type-composer-copy'));
   expect(button).toMatch(/(?<![\w:-])bg-transparent/);
-  expect(button).not.toContain('bg-live-surface');
 });
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15';
