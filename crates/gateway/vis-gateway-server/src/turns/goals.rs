@@ -71,9 +71,9 @@ async fn change<E>(
             Err(error) => return Ok(Err(error)),
         };
         // Counting a reply adds no status change, so the last one keeps its own turn.
-        let last = old.as_ref().and_then(|old| old.history.last());
+        let last = old.as_ref().and_then(Goal::last_change);
         if let Some(turn_id) = turn_id
-            && let Some(change) = goal.history.last_mut()
+            && let Some(change) = goal.last_change_mut()
             && last != Some(&*change)
         {
             change.turn_id.get_or_insert_with(|| turn_id.into());
@@ -86,7 +86,7 @@ async fn change<E>(
             continue;
         }
         let updated = GoalUpdated {
-            goal: Some(goal.clone().into()),
+            goal: Some(goal.0.clone()),
         };
         host.publish(sid, Payload::SessionGoalUpdated(updated))
             .await?;

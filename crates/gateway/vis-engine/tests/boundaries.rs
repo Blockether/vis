@@ -444,7 +444,7 @@ fn goal_history_tracks_transitions_across_reload_without_meter_ticks() {
     assert_eq!(json!(next)["history"].as_array().map(Vec::len), Some(1));
     let retired = blocked.retire(400);
     assert_eq!(
-        retired.history.last().map(|end| (end.status, end.reason)),
+        retired.last_change().map(|end| (end.status, end.reason)),
         Some((Status::Cleared, goal::Reason::GoalReplaced))
     );
     assert_schema("gateway", "session_goal", &json!(retired));
@@ -472,14 +472,16 @@ fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
     let first = Goal::replace(None, "g".into(), "Build", None, 100).unwrap();
     let mut legacy = json!(first);
     legacy.as_object_mut().unwrap().remove("history");
-    let old: Goal = serde_json::from_value(legacy).unwrap();
-    assert!(old.history.is_empty());
+    let old: Goal = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(old.last_change(), None);
+    assert_eq!(json!(old), legacy, "an old goal stays as it is");
     let mut row = old
         .pause_on_failure(&old, TurnSettledStatus::Failed, 200)
         .unwrap();
-    assert_eq!(row.history.len(), 1);
-    assert_eq!(row.history[0].reason, goal::Reason::TurnFailed);
-    assert_eq!(row.history[0].actor, goal::Actor::Gateway);
+    let history = row.history.as_deref().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].reason, goal::Reason::TurnFailed);
+    assert_eq!(history[0].actor, goal::Actor::Gateway);
     for now in 201..=332 {
         let next = if row.status == Status::Paused {
             row.resume(now)
@@ -488,8 +490,9 @@ fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
         };
         row = next.unwrap().unwrap();
     }
-    assert_eq!(row.history.len(), 128);
-    assert_eq!(row.history[0].changed_at, 205);
-    assert_eq!(row.history.last().unwrap().changed_at, 332);
+    let history = row.history.as_deref().unwrap();
+    assert_eq!(history.len(), 128);
+    assert_eq!(history[0].changed_at, 205);
+    assert_eq!(history[127].changed_at, 332);
     assert_schema("gateway", "session_goal", &json!(row));
 }

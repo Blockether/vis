@@ -5,6 +5,7 @@ use crate::{
     transcript::{text_message, trim_nonblank},
 };
 use serde::{Deserialize, Serialize};
+use std::ops::{Deref, DerefMut};
 pub use vis_contract::gateway::{
     GoalStatus as Status, GoalTransition as Transition, GoalTransitionActor as Actor,
     GoalTransitionReason as Reason,
@@ -47,40 +48,22 @@ fn transition(status: Status, changed_at: u64, reason: Reason) -> Transition {
     Transition::new(status, changed_at, actor, reason)
 }
 
+/// The goal that clients see, with the rules for each change of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Goal {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub history: Vec<Transition>,
-    pub id: String,
-    pub objective: String,
-    pub status: Status,
-    pub iteration_budget: Option<u64>,
-    pub iterations_used: u64,
-    pub tokens_used: u64,
-    pub time_used_ms: u64,
-    pub revision: u64,
-    pub version: u64,
-    pub created_at: u64,
-    pub updated_at: u64,
+#[serde(transparent)]
+pub struct Goal(pub SessionGoal);
+
+impl Deref for Goal {
+    type Target = SessionGoal;
+
+    fn deref(&self) -> &SessionGoal {
+        &self.0
+    }
 }
 
-/// The goal as clients see it.
-impl From<Goal> for SessionGoal {
-    fn from(goal: Goal) -> Self {
-        Self {
-            id: goal.id,
-            objective: goal.objective,
-            status: goal.status,
-            history: (!goal.history.is_empty()).then_some(goal.history),
-            iteration_budget: goal.iteration_budget,
-            tokens_used: goal.tokens_used,
-            time_used_ms: goal.time_used_ms,
-            revision: goal.revision,
-            version: goal.version,
-            created_at: goal.created_at,
-            updated_at: goal.updated_at,
-            iterations_used: goal.iterations_used,
-        }
+impl DerefMut for Goal {
+    fn deref_mut(&mut self) -> &mut SessionGoal {
+        &mut self.0
     }
 }
 
@@ -207,9 +190,9 @@ impl Goal {
                 "Goal iteration budget must be an integer from 1 to 9007199254740991.".into(),
             ));
         }
-        Ok(Self {
+        Ok(Self(SessionGoal {
             id,
-            history: vec![transition(Status::Active, now, Reason::GoalSet)],
+            history: Some(vec![transition(Status::Active, now, Reason::GoalSet)]),
             objective: objective.into(),
             status: Status::Active,
             iteration_budget: budget,
@@ -220,7 +203,16 @@ impl Goal {
             version: 1,
             created_at: now,
             updated_at: now,
-        })
+        }))
+    }
+
+    /// The last status change. A goal of an old version can have none.
+    pub fn last_change(&self) -> Option<&Transition> {
+        self.history.as_ref()?.last()
+    }
+
+    pub fn last_change_mut(&mut self) -> Option<&mut Transition> {
+        self.history.as_mut()?.last_mut()
     }
 
     pub fn reached(&self) -> bool {
@@ -299,11 +291,11 @@ impl Goal {
 
     /// The first turn after a clear tells the model. Name this turn in the change.
     pub fn told_in(&self, turn: &str, now: u64) -> Option<Self> {
-        let last = self.history.last()?;
+        let last = self.last_change()?;
         (self.status == Status::Cleared && last.turn_id.is_none())
             .then(|| {
                 self.change(now, |goal| {
-                    if let Some(last) = goal.history.last_mut() {
+                    if let Some(last) = goal.last_change_mut() {
                         last.turn_id = Some(turn.into());
                     }
                 })
@@ -315,8 +307,7 @@ impl Goal {
     pub fn is_ended_in(&self, turn: &str) -> bool {
         matches!(self.status, Status::Complete | Status::Cleared)
             && self
-                .history
-                .last()
+                .last_change()
                 .is_some_and(|last| last.turn_id.as_ref().is_some_and(|id| id.as_str() == turn))
     }
 
@@ -410,8 +401,9 @@ impl Goal {
             g.status = status;
             g.version += u64::from(reason != Reason::IterationLimit);
             // Bound the session snapshot carried by list and stream responses.
-            g.history.push(transition(status, now, reason));
-            g.history.drain(..g.history.len().saturating_sub(128));
+            let history = g.history.get_or_insert_default();
+            history.push(transition(status, now, reason));
+            history.drain(..history.len().saturating_sub(128));
         })
     }
 }
