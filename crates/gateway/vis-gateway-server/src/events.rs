@@ -383,6 +383,23 @@ impl NativeEvents {
         }
     }
 
+    /// Publish the end of a session, then drop what the host keeps of it.
+    async fn end_session(&self, sid: &str, deleted: &Payload) {
+        let lock = self.lock(sid);
+        let _guard = lock.lock().await;
+        let is_member = self.is_member(sid).await;
+        let _ = self.admit(sid, deleted, false, is_member);
+        if !is_member {
+            let now = self.clock.wall_ms();
+            let _ = self.hub.publish_fleet(Some(sid), now, deleted);
+        }
+        self.members.lock().remove(sid);
+        self.hub.forget(sid);
+        self.queues.lock().remove(sid);
+        self.clear_running_turn(sid);
+        self.clear_session_metrics(sid);
+    }
+
     /// The caller holds the lock of the session. The fleet stream and the phones
     /// belong to the owner of the gateway, so they get nothing of a member.
     fn admit(
@@ -395,13 +412,9 @@ impl NativeEvents {
         let now = self.clock.wall_ms();
         if is_member {
             // News of the whole host is only for its owner.
-            let is_host_news = match payload {
-                Payload::ExtensionsReloaded(_) => true,
-                Payload::Notification(notice) => {
-                    notice.scope == vis_contract::gateway::Reach::Global
-                }
-                _ => false,
-            };
+            let is_host_news = matches!(payload, Payload::ExtensionsReloaded(_))
+                || matches!(payload, Payload::Notification(notice)
+                    if notice.scope == vis_contract::gateway::Reach::Global);
             if is_host_news {
                 return Ok(());
             }
@@ -689,19 +702,7 @@ impl Events for NativeEvents {
         Box::pin(async move {
             let deleted = Payload::SessionDeleted(SessionDeleted {});
             for sid in sessions {
-                let lock = self.lock(sid);
-                let _guard = lock.lock().await;
-                let is_member = self.is_member(sid).await;
-                let _ = self.admit(sid, &deleted, false, is_member);
-                if !is_member {
-                    let now = self.clock.wall_ms();
-                    let _ = self.hub.publish_fleet(Some(sid), now, &deleted);
-                }
-                self.members.lock().remove(sid);
-                self.hub.forget(sid);
-                self.queues.lock().remove(sid);
-                self.clear_running_turn(sid);
-                self.clear_session_metrics(sid);
+                self.end_session(sid, &deleted).await;
             }
         })
     }

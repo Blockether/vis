@@ -26,50 +26,7 @@ impl SqliteStore {
             if blocks.is_empty() {
                 return Ok(None);
             }
-            let mut messages: Vec<MessageSource> = Vec::new();
-            let mut statement = db.prepare_cached(
-                "SELECT m.id,m.council_entry_id,a.id,a.version,o.value
-                 FROM session_message m
-                 LEFT JOIN session_turn_iteration i ON i.id=m.iteration_id
-                 LEFT JOIN session_attachment a ON a.session_turn_soul_id=m.turn_id
-                   AND a.session_turn_iteration_id IS NULL AND a.audience!='user'
-                   AND (a.queued_turn_id=m.queued_turn_id OR
-                       (m.position=1 AND a.queued_turn_id IS NULL))
-                 LEFT JOIN session_attachment_meta o ON o.attachment_id=a.id AND o.key='origin'
-                 WHERE m.turn_id=?1 AND ((m.queued_turn_id IS NULL AND m.iteration_id IS NULL)
-                   OR i.session_turn_state_id=?2)
-                 ORDER BY m.position,a.position,a.id",
-            )?;
-            let mut inputs = statement.query(params![turn, state.as_str()])?;
-            while let Some(row) = inputs.next()? {
-                let message_id: String = row.get(0)?;
-                if messages
-                    .last()
-                    .is_none_or(|last| last.message_id != message_id)
-                {
-                    messages.push(MessageSource {
-                        message_id,
-                        council_entry_id: row.get(1)?,
-                        attachments: Vec::new(),
-                    });
-                }
-                if let Some(attachment_id) = row.get::<_, Option<String>>(2)? {
-                    let reported_origin = row
-                        .get::<_, Option<String>>(4)?
-                        .as_deref()
-                        .map(serde_json::from_str)
-                        .transpose()?;
-                    messages
-                        .last_mut()
-                        .ok_or(Error::Invalid("Missing input message"))?
-                        .attachments
-                        .push(AttachmentSource {
-                            attachment_id,
-                            version: row.get(3)?,
-                            reported_origin,
-                        });
-                }
-            }
+            let messages = message_sources(db, turn, state)?;
             let turn_council_pings = rows(
                 db,
                 "SELECT p.entry_id FROM council_ping p
@@ -86,4 +43,53 @@ impl SqliteStore {
             }))
         })
     }
+}
+
+/// The messages that this state of `turn` got, each with its files.
+fn message_sources(db: &Connection, turn: &str, state: &TurnStateId) -> Result<Vec<MessageSource>> {
+    let mut messages: Vec<MessageSource> = Vec::new();
+    let mut statement = db.prepare_cached(
+        "SELECT m.id,m.council_entry_id,a.id,a.version,o.value
+         FROM session_message m
+         LEFT JOIN session_turn_iteration i ON i.id=m.iteration_id
+         LEFT JOIN session_attachment a ON a.session_turn_soul_id=m.turn_id
+           AND a.session_turn_iteration_id IS NULL AND a.audience!='user'
+           AND (a.queued_turn_id=m.queued_turn_id OR
+               (m.position=1 AND a.queued_turn_id IS NULL))
+         LEFT JOIN session_attachment_meta o ON o.attachment_id=a.id AND o.key='origin'
+         WHERE m.turn_id=?1 AND ((m.queued_turn_id IS NULL AND m.iteration_id IS NULL)
+           OR i.session_turn_state_id=?2)
+         ORDER BY m.position,a.position,a.id",
+    )?;
+    let mut inputs = statement.query(params![turn, state.as_str()])?;
+    while let Some(row) = inputs.next()? {
+        let message_id: String = row.get(0)?;
+        if messages
+            .last()
+            .is_none_or(|last| last.message_id != message_id)
+        {
+            messages.push(MessageSource {
+                message_id,
+                council_entry_id: row.get(1)?,
+                attachments: Vec::new(),
+            });
+        }
+        if let Some(attachment_id) = row.get::<_, Option<String>>(2)? {
+            let reported_origin = row
+                .get::<_, Option<String>>(4)?
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            messages
+                .last_mut()
+                .ok_or(Error::Invalid("Missing input message"))?
+                .attachments
+                .push(AttachmentSource {
+                    attachment_id,
+                    version: row.get(3)?,
+                    reported_origin,
+                });
+        }
+    }
+    Ok(messages)
 }

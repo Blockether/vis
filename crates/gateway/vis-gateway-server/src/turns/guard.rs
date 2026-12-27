@@ -59,7 +59,7 @@ impl Provider for Guarded {
     fn request(
         &self,
         mut call: CallRequest,
-    ) -> BoxFuture<'_, Result<std::pin::Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+    ) -> BoxFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
         Box::pin(async move {
             let gw = self
                 .gateway
@@ -96,7 +96,8 @@ impl Provider for Private {
                 Ok(stream) => Quiet::Open(stream),
                 Err(failure) => Quiet::Failed(Some(failure)),
             };
-            Ok(Box::pin(source) as Stream)
+            let stream: Stream = Box::pin(source);
+            Ok(stream)
         })
     }
 }
@@ -134,9 +135,7 @@ fn quiet(frame: ProviderFrame) -> ProviderFrame {
     match frame {
         // The message still decides the kind of the failure.
         ProviderFrame::Failure(failure) | ProviderFrame::Event(StreamEvent::Error { failure }) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |time| time.as_millis() as u64);
+            let now = crate::server::wall_ms();
             hide(Box::new(Failure::from_stream(failure, now)))
         }
         ProviderFrame::Classified(failure) => hide(failure),

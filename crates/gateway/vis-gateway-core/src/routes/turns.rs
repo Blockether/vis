@@ -147,8 +147,7 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
         ));
     }
     let mut body = match op {
-        Operation::Submit | Operation::Edit => r.body_json().await?,
-        Operation::CancelCurrent => r.body_json().await?,
+        Operation::Submit | Operation::Edit | Operation::CancelCurrent => r.body_json().await?,
         _ => Value::Null,
     };
     if r.member().is_some() && op == Operation::Submit && !is_open_for_member(&body) {

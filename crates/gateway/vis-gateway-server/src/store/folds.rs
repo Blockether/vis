@@ -74,14 +74,16 @@ impl Prior {
     fn folded_authors(&self, visible: &Visibility<'_>) -> BTreeMap<usize, Vec<&MessageAuthor>> {
         let mut groups = BTreeMap::<usize, Vec<&MessageAuthor>>::new();
         for (turn, authors) in &self.history.authors {
-            if let Some(index) = visible.owner_index(*turn, None) {
-                let labels = groups.entry(index).or_default();
-                for author in authors {
-                    if !labels.contains(&author) {
-                        labels.push(author);
-                    }
-                }
-            }
+            let Some(index) = visible.owner_index(*turn, None) else {
+                continue;
+            };
+            let labels = groups.entry(index).or_default();
+            // `record_author` keeps each author of one turn once.
+            let new: Vec<_> = authors
+                .iter()
+                .filter(|author| !labels.contains(author))
+                .collect();
+            labels.extend(new);
         }
         groups
     }

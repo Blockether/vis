@@ -502,6 +502,28 @@ impl SqliteStore {
     }
 }
 
+/// Add the sender of one message row to the senders of its turn.
+fn add_author(row: &Row<'_>, session: &str, authors: &mut MessageAuthors) -> rusqlite::Result<()> {
+    let author = match (
+        row.get::<_, Option<String>>(4)?,
+        row.get::<_, Option<String>>(5)?,
+    ) {
+        (Some(id), None) => MessageAuthors::member(session, &id),
+        (None, Some(id)) => MessageAuthors::agent(session, &id),
+        _ => vis_contract::gateway::MessageAuthor::Unknown,
+    };
+    if row.get::<_, i64>(1)? == 1 {
+        authors.initial = author.clone();
+    }
+    if let Some(entry) = row.get(3)? {
+        authors.council.insert(entry, author.clone());
+    }
+    if let Some(queued) = row.get(2)? {
+        authors.queued.insert(queued, author);
+    }
+    Ok(())
+}
+
 impl TurnStore for SqliteStore {
     fn message_authors(
         &self,
@@ -522,24 +544,7 @@ impl TurnStore for SqliteStore {
             let mut rows = query.query(params![session, serde_json::to_string(turns)?])?;
             let mut result = BTreeMap::<String, MessageAuthors>::new();
             while let Some(row) = rows.next()? {
-                let authors = result.entry(row.get(0)?).or_default();
-                let author = match (
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                ) {
-                    (Some(id), None) => MessageAuthors::member(session, &id),
-                    (None, Some(id)) => MessageAuthors::agent(session, &id),
-                    _ => vis_contract::gateway::MessageAuthor::Unknown,
-                };
-                if row.get::<_, i64>(1)? == 1 {
-                    authors.initial = author.clone();
-                }
-                if let Some(entry) = row.get(3)? {
-                    authors.council.insert(entry, author.clone());
-                }
-                if let Some(queued) = row.get(2)? {
-                    authors.queued.insert(queued, author);
-                }
+                add_author(row, session, result.entry(row.get(0)?).or_default())?;
             }
             Ok(result)
         })

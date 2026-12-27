@@ -76,6 +76,14 @@ pub(crate) async fn next_chunk(stream: &mut BodyChunks) -> Option<BodyRead> {
     poll_fn(|cx| stream.as_mut().poll_next(cx)).await
 }
 
+/// Whose login the host checked for a request.
+enum Login {
+    Unchecked,
+    Owner,
+    /// The owner row of the member.
+    Member(String),
+}
+
 pub struct Request {
     pub method: String,
     pub path: String,
@@ -84,8 +92,7 @@ pub struct Request {
     pub peer: Peer,
     owned_stdio: bool,
     agent_session: Option<String>,
-    member: Option<String>,
-    is_owner_login: bool,
+    login: Login,
     pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
@@ -116,8 +123,7 @@ impl Request {
             peer: Peer::default(),
             owned_stdio: false,
             agent_session: None,
-            member: None,
-            is_owner_login: false,
+            login: Login::Unchecked,
             admission: None,
             body: InputBody::Absent,
             gzip: false,
@@ -142,12 +148,15 @@ impl Request {
     /// Record the person whose login the host checked for this request, as the owner
     /// of their rows in the store. Never populate it from socket headers.
     pub fn with_member(mut self, owner: &str) -> Self {
-        self.member = Some(owner.into());
+        self.login = Login::Member(owner.into());
         self
     }
 
     pub(crate) fn member(&self) -> Option<&str> {
-        self.member.as_deref()
+        match &self.login {
+            Login::Member(owner) => Some(owner),
+            Login::Unchecked | Login::Owner => None,
+        }
     }
 
     pub fn agent_session(&self) -> Option<&str> {
@@ -161,12 +170,15 @@ impl Request {
     /// The host checked that this login belongs to the owner of the gateway.
     /// Never set it from a header.
     pub fn with_owner_login(mut self) -> Self {
-        self.is_owner_login = true;
+        // A member never becomes the owner.
+        if self.member().is_none() {
+            self.login = Login::Owner;
+        }
         self
     }
 
     pub(crate) fn is_owner_login(&self) -> bool {
-        self.is_owner_login
+        matches!(self.login, Login::Owner)
     }
 
     pub(super) fn can_use_lease(&self) -> bool {
@@ -244,11 +256,21 @@ impl Request {
     }
 
     fn body_limit(&self) -> usize {
-        if self.member.is_some() {
+        if self.member().is_some() {
             MEMBER_BODY
         } else {
             coding::INFLATE_LIMIT
         }
+    }
+
+    /// Refuse a chunk that brings the body of a member above its limit.
+    fn check_chunk(&self, held: usize, chunk: &[u8]) -> Result<(), ApiError> {
+        if self.member().is_some() && held.saturating_add(chunk.len()) > MEMBER_BODY {
+            return Err(
+                ApiError::new(413, "payload-too-large", "The request body is too large.").closing(),
+            );
+        }
+        Ok(())
     }
 
     pub async fn body_bytes(&self) -> Result<&[u8], ApiError> {
@@ -285,14 +307,7 @@ impl Request {
                 let mut bytes = Vec::new();
                 while let Some(chunk) = next_chunk(&mut stream).await {
                     let chunk = chunk?;
-                    if self.member.is_some() && bytes.len() + chunk.len() > MEMBER_BODY {
-                        let refusal = ApiError::new(
-                            413,
-                            "payload-too-large",
-                            "The request body is too large.",
-                        );
-                        return Err(refusal.closing());
-                    }
+                    self.check_chunk(bytes.len(), &chunk)?;
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(bytes)

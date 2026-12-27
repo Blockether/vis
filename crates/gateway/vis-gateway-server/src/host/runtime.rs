@@ -1483,6 +1483,16 @@ impl LazyWorker {
         Ok(())
     }
 
+    /// The start failure that the user of this session can read.
+    fn start_refusal(&self, error: &io::Error) -> ToolResult {
+        let failure = worker_start_failure(error);
+        if self.facts.is_member() {
+            unnamed_failure(failure)
+        } else {
+            failure
+        }
+    }
+
     async fn evaluation_worker<'a>(
         &self,
         slot: &'a mut Option<retained::Worker>,
@@ -1503,12 +1513,7 @@ impl LazyWorker {
                 Ok(worker) => *slot = Some(worker),
                 Err(error) => {
                     self.log_start_failure("evaluate", &error);
-                    let failure = worker_start_failure(&error);
-                    return Err(Box::new(if self.facts.is_member() {
-                        unnamed_failure(failure)
-                    } else {
-                        failure
-                    }));
+                    return Err(Box::new(self.start_refusal(&error)));
                 }
             }
         }

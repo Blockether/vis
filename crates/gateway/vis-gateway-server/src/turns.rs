@@ -1427,10 +1427,7 @@ pub(super) fn with_queue_facts(stored: gateway::Turn, queued: gateway::Turn) -> 
 const MEMBER_QUEUE: usize = 100;
 
 /// Previews of the files that the text names. The host reads no file for a member.
-fn named_files(
-    request: &str,
-    session: &SessionFacts,
-) -> Vec<vis_contract::gateway::AttachmentPreview> {
+fn named_files(request: &str, session: &SessionFacts) -> Vec<gateway::AttachmentPreview> {
     if session.is_member() {
         return Vec::new();
     }
@@ -3349,22 +3346,7 @@ impl driver::Policy for TurnPolicy {
         state.queue = queue;
         state.keep_committed_receipts();
         // Save the same ordered, byte-free rows that the live step shows.
-        let rows: Vec<_> = delivery
-            .iter()
-            .map(|message| {
-                let mut row = message.user_input();
-                row.author = Some(
-                    message
-                        .input
-                        .author_person_id
-                        .as_deref()
-                        .map_or(gateway::MessageAuthor::Unknown, |person| {
-                            vis_store::MessageAuthors::member(&run.session_id, person)
-                        }),
-                );
-                row
-            })
-            .collect();
+        let rows = shown_inputs(&delivery, &run.session_id);
         state
             .observations
             .entry(run.turn_id.clone())
@@ -3391,6 +3373,20 @@ impl driver::Policy for TurnPolicy {
         }
         input
     }
+}
+
+/// The byte-free rows that the live step shows, with the label of each sender.
+fn shown_inputs(delivery: &[queue::Delivery], sid: &str) -> Vec<StepUserInput> {
+    let label = |person: &str| vis_store::MessageAuthors::member(sid, person);
+    delivery
+        .iter()
+        .map(|message| {
+            let person = message.input.author_person_id.as_deref();
+            let mut row = message.user_input();
+            row.author = Some(person.map_or(gateway::MessageAuthor::Unknown, label));
+            row
+        })
+        .collect()
 }
 
 /// One Council entry, as the model reads it. The text of a trusted task is in the prompt.

@@ -53,7 +53,8 @@ fn put(
         params![turn.turn_id,sid,kind.as_str(),position,payload::pack(&turn.payload)?,owner.owner_pid,owner.owner_started_at,at])?;
     Ok(())
 }
-fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
+/// Save what the queue has sent into running turns.
+fn put_sent(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
     for sent in &queue.sent_messages {
         if !is_current_turn(db, sid, &sent.into_turn_id)? {
             return Err(crate::Error::Invalid("Wrong delivery turn."));
@@ -69,6 +70,10 @@ fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Resul
     for receipt in &queue.sent_receipts {
         aggregates::put(db, receipt, true)?;
     }
+    Ok(())
+}
+fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<()> {
+    put_sent(db, sid, queue, at)?;
     crate::execute_cached(
         db,
         "DELETE FROM gateway_pending_turn WHERE session_id=?1 AND kind='queued'",

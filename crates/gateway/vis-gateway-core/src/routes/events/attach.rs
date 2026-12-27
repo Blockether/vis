@@ -113,6 +113,33 @@ async fn announce(gw: &Gateway, detail: vis_events::AttachGeneration) {
     }));
 }
 
+/// The sessions of `attach` that belong to somebody else. They look like missing ones.
+async fn foreign_sessions(
+    gw: &Gateway,
+    request: &Request,
+    attach: &[AttachRequest],
+    detach: &[String],
+) -> Result<HashSet<String>, ApiError> {
+    let mut foreign = HashSet::new();
+    let Some(owner) = request.member() else {
+        for sid in attach.iter().map(|row| &row.session_id).chain(detach) {
+            request.require_session(sid)?;
+        }
+        return Ok(foreign);
+    };
+    // Each session costs a read. A detach touches only this stream.
+    if attach.len() > ATTACH_MAX_SESSIONS {
+        return Err(attach_error(AttachError::TooMany));
+    }
+    for row in attach {
+        let (store, sid) = (&gw.services().store, &row.session_id);
+        if !store.session_is_owned(sid.clone(), owner.into()).await? {
+            foreign.insert(sid.clone());
+        }
+    }
+    Ok(foreign)
+}
+
 pub(super) fn control<'a>(
     gw: &'a Gateway,
     request: &'a Request,
@@ -132,23 +159,7 @@ pub(super) fn control<'a>(
             .ok_or_else(|| closed().closing())?;
         let (attach, detach) = control_body(request).await?;
         // Authorize the whole batch before beginning any change to the stream.
-        let mut foreign = HashSet::new();
-        if let Some(owner) = request.member() {
-            // Each session costs a read. A detach touches only this stream.
-            if attach.len() > ATTACH_MAX_SESSIONS {
-                return Err(attach_error(AttachError::TooMany));
-            }
-            for row in &attach {
-                let (store, sid) = (&gw.services().store, &row.session_id);
-                if !store.session_is_owned(sid.clone(), owner.into()).await? {
-                    foreign.insert(sid.clone());
-                }
-            }
-        } else {
-            for sid in attach.iter().map(|row| &row.session_id).chain(&detach) {
-                request.require_session(sid)?;
-            }
-        }
+        let foreign = foreign_sessions(gw, request, &attach, &detach).await?;
         let permit = handle.control().await.map_err(attach_error)?;
         let detached = permit.begin(&attach, &detach).map_err(attach_error)?;
         let mut attached = Vec::new();

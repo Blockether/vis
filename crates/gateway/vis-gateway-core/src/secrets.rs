@@ -281,10 +281,10 @@ impl Secrets {
             let row = entry.rows.get(name);
             row.is_some_and(|row| row.source == Source::Config)
         };
-        match session {
-            Some(session) => self.sessions.get(session).is_some_and(holds),
-            None => self.sessions.values().any(holds),
-        }
+        session.map_or_else(
+            || self.sessions.values().any(holds),
+            |session| self.sessions.get(session).is_some_and(holds),
+        )
     }
 
     /// Hide the value of `row` before the store writes it. The value that is in use now
@@ -328,13 +328,13 @@ impl Secrets {
             row.is_some_and(|row| row.session.is_some() == session.is_some())
         };
         let globals = self.globals.as_ref();
-        Ok(match session {
-            Some(session) => self.sessions.get(session).is_some_and(holds),
-            None => {
+        Ok(session.map_or_else(
+            || {
                 globals.is_some_and(|globals| globals.contains_key(name))
                     || self.sessions.values().any(holds)
-            }
-        })
+            },
+            |session| self.sessions.get(session).is_some_and(holds),
+        ))
     }
 
     /// Store `row`: in its session, or in every loaded session when it is global.
@@ -411,14 +411,15 @@ impl Secrets {
             if self.retire_stale(s, name) {
                 return Ok(true);
             }
-            if let Some(entry) = self.sessions.get_mut(s) {
-                forget(entry, false);
-                // The global secret of that name is in use again.
-                let globals = self.globals.as_ref().filter(|_| gone);
-                let global = globals.and_then(|globals| globals.get(name));
-                if let Some(row) = global.filter(|_| !self.own_only.contains(s)) {
-                    Self::keep(entry, row.clone());
-                }
+            let Some(entry) = self.sessions.get_mut(s) else {
+                return Ok(false);
+            };
+            forget(entry, false);
+            // The global secret of that name is in use again.
+            let globals = self.globals.as_ref().filter(|_| gone);
+            let global = globals.and_then(|globals| globals.get(name));
+            if let Some(row) = global.filter(|_| !self.own_only.contains(s)) {
+                Self::keep(entry, row.clone());
             }
             return Ok(gone);
         }

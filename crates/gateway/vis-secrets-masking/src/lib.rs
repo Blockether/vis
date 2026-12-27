@@ -458,15 +458,23 @@ impl Vault {
         self.values.insert(name, value.to_owned());
     }
 
+    /// Give a known `form` of `value` its best name. Returns whether the form is known.
+    fn rename_known(&mut self, form: &str, name: &str, value: &str) -> bool {
+        let Some(holder) = self.names.get_mut(form) else {
+            return false;
+        };
+        // The value itself wins over an encoded form of another secret, and a
+        // name wins over a hidden value.
+        if !name.is_empty() && (form == value || holder.is_empty()) {
+            name.clone_into(holder);
+        }
+        true
+    }
+
     /// Mask `value` and its encoded forms as `name`. An empty name is a hidden value.
     fn cover(&mut self, name: &str, value: &str) {
         for form in forms(value) {
-            if let Some(holder) = self.names.get_mut(&form) {
-                // The value itself wins over an encoded form of another secret, and a
-                // name wins over a hidden value.
-                if !name.is_empty() && (form == value || holder.is_empty()) {
-                    name.clone_into(holder);
-                }
+            if self.rename_known(&form, name, value) {
                 continue;
             }
             if let Some(k) = head(form.as_bytes()) {

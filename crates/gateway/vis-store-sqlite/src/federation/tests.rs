@@ -87,7 +87,7 @@ fn queues_are_scoped_and_reads_do_not_consume() {
     for _ in 0..2 {
         let row = open(&dir).next_pending(IN).unwrap().unwrap();
         assert_eq!(row.operation, item.operation);
-        assert!(row.intent == item.intent);
+        assert_eq!(row.intent, item.intent);
         assert_eq!(row.evidence, item.evidence);
     }
     apply(&mut store, PEER, &item);
@@ -169,7 +169,10 @@ fn reject_wrong_route_and_invalid_intents() {
         store.persist(OUT, &item).unwrap(),
         Admission::Stored(Committed::Pending)
     );
-    assert!(open(&dir).next_pending(OUT).unwrap().unwrap().intent == item.intent);
+    assert_eq!(
+        open(&dir).next_pending(OUT).unwrap().unwrap().intent,
+        item.intent
+    );
 }
 
 #[test]

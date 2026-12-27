@@ -60,6 +60,21 @@ fn count(value: i64) -> u64 {
     value.try_into().unwrap_or_default()
 }
 
+/// Name the sender of each message that the steps got.
+fn name_senders(steps: &mut [Step], authors: Option<&db::MessageAuthors>) {
+    for message in steps
+        .iter_mut()
+        .flat_map(|step| step.user_input.iter_mut().flatten())
+    {
+        message.author = Some(
+            authors
+                .and_then(|authors| authors.queued.get(message.queued_turn_id.as_str()))
+                .cloned()
+                .unwrap_or(MessageAuthor::Unknown),
+        );
+    }
+}
+
 /// The steps of the latest attempt of each turn. With `newest`, a step before that many of
 /// the last ones can have only its revision.
 pub(super) fn load(
@@ -127,19 +142,7 @@ pub(super) fn load(
             }
             result.push(step);
         }
-        let authors = authors.get(id);
-        for message in result
-            .steps
-            .iter_mut()
-            .flat_map(|step| step.user_input.iter_mut().flatten())
-        {
-            message.author = Some(
-                authors
-                    .and_then(|authors| authors.queued.get(message.queued_turn_id.as_str()))
-                    .cloned()
-                    .unwrap_or(MessageAuthor::Unknown),
-            );
-        }
+        name_senders(&mut result.steps, authors.get(id));
         found.insert(id.clone(), result);
     }
     Ok(found)

@@ -701,9 +701,7 @@ impl AttachmentStore for SqliteStore {
         value: &serde_json::Value,
     ) -> vis_store::Result<()> {
         if key == "origin" {
-            return Err(vis_store::Error::Invalid(
-                "Attachment origin is fixed on admission.",
-            ));
+            return Err(Error::Invalid("Attachment origin is fixed on admission."));
         }
         let text = payload::pack(value)?;
         self.write_session_metadata(sid, |db| {

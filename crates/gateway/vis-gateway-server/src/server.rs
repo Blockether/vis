@@ -384,21 +384,20 @@ impl SessionHost for NativeSessionHost {
         input: vis_gateway_core::store::NewSession,
     ) -> ApiFuture<'_, vis_gateway_core::store::NewSession> {
         Box::pin(async move {
-            if let Some(host) = &self.runtime {
-                let is_member = input.is_member();
-                let prepared = host.prepare_session(input).await;
-                if let (true, Err(error)) = (is_member, &prepared) {
-                    // The member gets no cause. The text can hold settings, so only its kind is here.
-                    glog!(
-                        "Cannot prepare the session of a member: {} {}",
-                        error.status,
-                        error.kind()
-                    );
-                }
-                prepared
-            } else {
-                Ok(input)
+            let Some(host) = &self.runtime else {
+                return Ok(input);
+            };
+            let is_member = input.is_member();
+            let prepared = host.prepare_session(input).await;
+            if let (true, Err(error)) = (is_member, &prepared) {
+                // The member gets no cause. The text can hold settings, so only its kind is here.
+                glog!(
+                    "Cannot prepare the session of a member: {} {}",
+                    error.status,
+                    error.kind()
+                );
             }
+            prepared
         })
     }
 
@@ -1314,6 +1313,29 @@ fn copy_headers(from: &hyper::HeaderMap, request: &mut Request) {
     }
 }
 
+type LoginCheck = Pin<Box<dyn Future<Output = bool> + Send>>;
+
+/// The end of a request body, or a refusal when the login ended while the body arrived.
+fn end_of_body(
+    recheck: &mut Option<LoginCheck>,
+    cx: &mut Context<'_>,
+) -> Poll<Option<Result<Vec<u8>, vis_gateway_core::ApiError>>> {
+    let Some(check) = recheck else {
+        return Poll::Ready(None);
+    };
+    let is_live = std::task::ready!(check.as_mut().poll(cx));
+    *recheck = None;
+    if is_live {
+        return Poll::Ready(None);
+    }
+    Poll::Ready(Some(Err(vis_gateway_core::ApiError::new(
+        401,
+        "unauthorized",
+        "The login has ended.",
+    )
+    .closing())))
+}
+
 async fn answer(
     raw: HttpRequest<Incoming>,
     peer: Peer,
@@ -1395,7 +1417,7 @@ async fn answer(
         login = Some((sent, entrant));
     }
     // The login can end while the body arrives.
-    let mut recheck: Option<Pin<Box<dyn Future<Output = bool> + Send>>> = None;
+    let mut recheck: Option<LoginCheck> = None;
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
@@ -1423,21 +1445,7 @@ async fn answer(
                     )
                     .closing())));
                 }
-                None => {
-                    if let Some(check) = recheck.as_mut() {
-                        let is_live = std::task::ready!(check.as_mut().poll(cx));
-                        recheck = None;
-                        if !is_live {
-                            return Poll::Ready(Some(Err(vis_gateway_core::ApiError::new(
-                                401,
-                                "unauthorized",
-                                "The login has ended.",
-                            )
-                            .closing())));
-                        }
-                    }
-                    return Poll::Ready(None);
-                }
+                None => return end_of_body(&mut recheck, cx),
             }
         }
     });

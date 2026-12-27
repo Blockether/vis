@@ -53,6 +53,25 @@ fn list<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Resp
     })
 }
 
+/// Store `row`. The old value stays in use when the write fails, and both are hidden.
+async fn write_row(g: &Gateway, sid: &str, row: &SecretRow) -> Result<(), ApiError> {
+    g.secrets_load(sid).await?;
+    let mut change = g
+        .secret_change(row.session.as_deref(), &row.name)
+        .ok_or_else(busy)?;
+    g.with_secrets(sid, |secrets| secrets.stage(row))
+        .await
+        .inspect_err(|_| change.answered())?
+        .map_err(refused)
+        .inspect_err(|_| change.answered())?;
+    let stored = g.services().store.secret_put(row.clone()).await;
+    change.answered();
+    stored?;
+    change
+        .repeat(|secrets| secrets.put(row.clone()))
+        .map_err(refused)
+}
+
 fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = known(g, &path_id(p.clone(), "sid")).await?;
@@ -105,22 +124,7 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             hosts,
             created_at: now,
         };
-        // The old value stays in use when the write fails, and both are hidden.
-        g.secrets_load(&sid).await?;
-        let mut change = g
-            .secret_change(row.session.as_deref(), &row.name)
-            .ok_or_else(busy)?;
-        g.with_secrets(&sid, |secrets| secrets.stage(&row))
-            .await
-            .inspect_err(|_| change.answered())?
-            .map_err(refused)
-            .inspect_err(|_| change.answered())?;
-        let stored = g.services().store.secret_put(row.clone()).await;
-        change.answered();
-        stored?;
-        change
-            .repeat(|secrets| secrets.put(row.clone()))
-            .map_err(refused)?;
+        write_row(g, &sid, &row).await?;
         answer(200, json!(row.info()))
     })
 }
