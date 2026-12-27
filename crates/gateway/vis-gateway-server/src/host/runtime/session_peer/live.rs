@@ -26,7 +26,7 @@ use vis_guest::{
                 Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
                 REUSE_TOOLS, Session, SessionError,
             },
-            wire::{Codec, Limits, PeerError},
+            wire::{Codec, Limits},
         },
     },
     runtime::{
@@ -62,11 +62,10 @@ impl CallHandler for Relay {
         if let Some(bridge) = self.current() {
             CallHandler::invoke(bridge.as_ref(), call, reply);
         } else {
-            reply.finish(Err(PeerError {
-                code: "stale-call".into(),
-                message: "The session has no active call scope.".into(),
-                data: None,
-            }));
+            reply.finish(Err(Fault::new(
+                "stale-call",
+                "The session has no active call scope.",
+            )));
         }
     }
 
@@ -518,11 +517,7 @@ fn deadline(duration: Duration) -> Instant {
 }
 
 fn fault(error: impl std::fmt::Display) -> Fault {
-    Fault {
-        code: "session-peer".into(),
-        message: error.to_string(),
-        data: None,
-    }
+    Fault::new("session-peer", error.to_string())
 }
 
 fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) {
@@ -538,16 +533,10 @@ fn evaluate(report: EvalReport, source: String) -> (Evaluation, Option<String>) 
         stdout.push_str("\n[Output incomplete.]\n");
     }
     let mut error = report.cancelled.map(|reason| match reason {
-        InterruptReason::Deadline => Fault {
-            code: "deadline".into(),
-            message: "The block passed its time limit.".into(),
-            data: None,
-        },
-        InterruptReason::User | InterruptReason::Stop => Fault {
-            code: "interrupted".into(),
-            message: "The block was interrupted.".into(),
-            data: None,
-        },
+        InterruptReason::Deadline => Fault::new("deadline", "The block passed its time limit."),
+        InterruptReason::User | InterruptReason::Stop => {
+            Fault::new("interrupted", "The block was interrupted.")
+        }
     });
     let mut value = None;
     let mut repaired = None;
@@ -595,11 +584,7 @@ struct EvalFault {
 
 fn eval_fault(value: Value) -> Fault {
     serde_json::from_value(value).map_or_else(
-        |_| Fault {
-            code: "eval-error".into(),
-            message: "The block failed.".into(),
-            data: None,
-        },
+        |_| Fault::new("eval-error", "The block failed."),
         |EvalFault {
              code,
              message,

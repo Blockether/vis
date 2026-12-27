@@ -241,6 +241,19 @@ pub struct Fault {
     pub data: Option<Value>,
 }
 
+impl Fault {
+    /// A fault without data.
+    #[cold]
+    #[inline(never)]
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            data: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PromptSections {

@@ -45,7 +45,7 @@ impl SharedExtension {
                 .await?;
         let capabilities = worker.hello(hello).await?;
         if !capabilities.supports(PACKAGES) {
-            return Err(fault(
+            return Err(Fault::new(
                 "unsupported",
                 "The runtime cannot host several packages.",
             ));
@@ -317,7 +317,7 @@ impl Live {
                 callback_fields(row)?;
                 return self.reply(
                     id,
-                    Err(fault(
+                    Err(Fault::new(
                         "tool_not_bound",
                         "The tool is not bound to this block.",
                     )),
@@ -327,7 +327,7 @@ impl Live {
                 || {
                     self.reply(
                         id,
-                        Err(fault("unknown-target", "The package is not bound.")),
+                        Err(Fault::new("unknown-target", "The package is not bound.")),
                     )
                 },
                 |lane| lane.frame(Value::Object(row)),

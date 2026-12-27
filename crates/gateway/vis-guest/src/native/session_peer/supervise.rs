@@ -3,10 +3,11 @@
 use super::{
     bulk::{self, Seal},
     clock::Clock,
-    wire::{self, Codec, Limits, PeerError},
+    wire::{self, Codec, Limits},
 };
-use crate::native::{
-    ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process,
+use crate::{
+    native::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process},
+    runtime::Fault,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -48,7 +49,7 @@ static GENERATIONS: AtomicUsize = AtomicUsize::new(0);
 #[derive(Debug)]
 pub enum SessionError {
     Io(io::Error),
-    Peer(PeerError),
+    Peer(Fault),
     Lost(String),
     Busy,
 }
@@ -71,7 +72,7 @@ impl fmt::Display for SessionError {
 impl std::error::Error for SessionError {}
 
 type Result<T> = std::result::Result<T, SessionError>;
-type Reply = std::result::Result<Value, PeerError>;
+type Reply = std::result::Result<Value, Fault>;
 type Retired = dyn Fn(u64) + Send + Sync;
 
 /// The flags of an eval answer. The answer itself stays JSON for the caller.

@@ -215,7 +215,7 @@ fn completed(state: &mut State, id: u64) -> Option<(Result<Value>, bool, bool)> 
 }
 
 fn cancel_error() -> SessionError {
-    SessionError::Peer(PeerError::new("cancelled", "Eval cancelled"))
+    SessionError::Peer(Fault::new("cancelled", "Eval cancelled"))
 }
 
 fn cancel_eval(state: &mut State, reason: InterruptReason) -> Result<bool> {

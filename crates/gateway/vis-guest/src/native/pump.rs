@@ -916,7 +916,7 @@ impl Live {
         if let Some(active) = state.active.get_mut(owner.unwrap_or_default()) {
             active.frames += 1;
             if active.frames > MAX_FRAME_BURST {
-                return Err(fault(
+                return Err(Fault::new(
                     "runtime-frame-limit",
                     "The runtime worker exceeded its frame limit.",
                 ));
@@ -936,7 +936,7 @@ impl Live {
             drop(state);
             return self.reply(
                 id,
-                Err(fault(
+                Err(Fault::new(
                     "tool_not_bound",
                     "The tool is not bound to this block.",
                 )),
@@ -985,7 +985,7 @@ impl Live {
         payload: Value,
         cancel: &CallbackCancel,
     ) -> Answer {
-        let failure = || fault("tool_failed", "The host tool call failed.");
+        let failure = || Fault::new("tool_failed", "The host tool call failed.");
         let (name, args, kwargs) = if self.role == Role::Extension {
             (None, vec![payload], None)
         } else {
@@ -1078,7 +1078,7 @@ impl State {
                 .find(|a| a.block == *parent && a.callbacks > 0 && !a.cancel.is_cancelled())
                 .ok_or_else(busy)?;
             if active.depth >= CALL_DEPTH {
-                return Err(fault(
+                return Err(Fault::new(
                     "runtime-depth",
                     "The runtime extension call depth limit was reached.",
                 ));
@@ -1166,7 +1166,7 @@ impl State {
                     }
                 };
                 if masked {
-                    answer = Err(fault(
+                    answer = Err(Fault::new(
                         "masked_answer",
                         "A masked answer cannot leave the extension.",
                     ));
@@ -1209,15 +1209,6 @@ fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max
 }
 
-#[cold]
-#[inline(never)]
-fn fault(code: &str, message: &str) -> Fault {
-    Fault {
-        code: code.into(),
-        message: message.into(),
-        data: None,
-    }
-}
 fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {
     if role == Role::Extension && version == Some(PROTOCOL_VERSION) {
         return Ok(());
@@ -1230,11 +1221,11 @@ fn check_worker_protocol(role: Role, version: Option<u8>) -> Result<(), Fault> {
         || format!("The runtime does not declare a native {name} worker protocol."),
         |revision| format!("The native {name} worker protocol revision {revision} is not supported by this pump."),
     );
-    Err(fault("runtime-protocol", &message))
+    Err(Fault::new("runtime-protocol", message))
 }
 
 fn protocol() -> Fault {
-    fault(
+    Fault::new(
         "runtime-protocol",
         "The runtime worker sent an invalid frame.",
     )
@@ -1263,7 +1254,7 @@ fn failure_line(
 }
 
 fn stopped() -> Fault {
-    fault("runtime-stopped", "The runtime worker stopped.")
+    Fault::new("runtime-stopped", "The runtime worker stopped.")
 }
 #[cold]
 #[inline(never)]
@@ -1273,19 +1264,19 @@ fn start_process_fault(error: Error, message: &str) -> Fault {
             .get_ref()
             .is_some_and(|cause| cause.is::<crate::native::package::PythonJailRefusal>())
     {
-        return fault("runtime-start", &error.to_string());
+        return Fault::new("runtime-start", error.to_string());
     }
-    fault("runtime-start", message)
+    Fault::new("runtime-start", message)
 }
 
 fn timeout() -> Fault {
-    fault(
+    Fault::new(
         "runtime-timeout",
         "The runtime worker did not reply before its deadline.",
     )
 }
 fn busy() -> Fault {
-    fault("runtime-busy", "The runtime worker is busy.")
+    Fault::new("runtime-busy", "The runtime worker is busy.")
 }
 fn io_fault(error: io::Error) -> Fault {
     match error.kind() {

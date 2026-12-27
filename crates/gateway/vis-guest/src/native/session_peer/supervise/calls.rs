@@ -120,7 +120,7 @@ impl Drop for CallReply {
         if let Some(lease) = self.lease.take() {
             finish(
                 &lease,
-                Err(PeerError::new("tool", "Host service dropped the reply")),
+                Err(Fault::new("tool", "Host service dropped the reply")),
             );
         }
     }
@@ -151,7 +151,7 @@ fn prepare(lease: &Arc<Lease>, result: Reply) -> Option<PreparedReply> {
     let encoded = encode_call_result(id, result, limits).or_else(|_| {
         encode_call_result(
             id,
-            Err(PeerError::new(
+            Err(Fault::new(
                 "limit",
                 "Host service result exceeds wire bounds",
             )),
@@ -325,13 +325,8 @@ pub(super) fn abort_all(state: &mut State) -> io::Result<()> {
     let mut result = Ok(());
     for (id, lease) in std::mem::take(&mut state.calls) {
         cancel(state.dispatch.as_ref(), &lease);
-        result = result.and_then(|()| {
-            reply(
-                state,
-                id,
-                Err(PeerError::new("cancelled", "Eval cancelled")),
-            )
-        });
+        result =
+            result.and_then(|()| reply(state, id, Err(Fault::new("cancelled", "Eval cancelled"))));
     }
     result
 }
@@ -436,7 +431,7 @@ fn admission(
     call: &Call,
     fits: bool,
     charge: usize,
-) -> io::Result<Option<PeerError>> {
+) -> io::Result<Option<Fault>> {
     let live = state
         .eval
         .as_mut()
@@ -454,21 +449,18 @@ fn admission(
             .as_ref()
             .is_some_and(|clock| clock.expired(Instant::now()))
     {
-        return Ok(Some(PeerError::new(
+        return Ok(Some(Fault::new(
             "cancelled",
             "Eval is no longer admitting calls",
         )));
     }
     if !fits {
-        return Ok(Some(PeerError::new(
-            "limit",
-            "Invoke exceeds argument bounds",
-        )));
+        return Ok(Some(Fault::new("limit", "Invoke exceeds argument bounds")));
     }
     if core.working_calls.load(Ordering::Acquire) >= state.limits.pending_invokes
         || core.work.load(Ordering::Acquire) + charge > state.limits.inbound_work_bytes / 2
     {
-        return Ok(Some(PeerError::new("overload", "Invoke lane is full")));
+        return Ok(Some(Fault::new("overload", "Invoke lane is full")));
     }
     core.working_calls.fetch_add(1, Ordering::AcqRel);
     core.work.fetch_add(charge, Ordering::AcqRel);
@@ -488,7 +480,7 @@ pub(super) fn invoke_cancel(core: &Core, frame: &Value) -> io::Result<()> {
         reply(
             &mut state,
             call,
-            Err(PeerError::new("cancelled", "Invoke cancelled")),
+            Err(Fault::new("cancelled", "Invoke cancelled")),
         )?;
         "accepted"
     } else {

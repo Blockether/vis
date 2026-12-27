@@ -1,9 +1,9 @@
 //! Bind the local invoke router to the native session supervisor.
 
 use super::*;
-use vis_guest::native::session_peer::{
-    supervise::{Call, CallHandler, CallReply, EvalKey},
-    wire::PeerError,
+use vis_guest::{
+    native::session_peer::supervise::{Call, CallHandler, CallReply, EvalKey},
+    runtime::Fault,
 };
 
 impl From<EvalKey> for Ticket {
@@ -57,7 +57,7 @@ impl Reply for CallReply {
     }
 }
 
-fn peer_error(error: &ApiError) -> PeerError {
+fn peer_error(error: &ApiError) -> Fault {
     let envelope = error.envelope();
     let mut data = envelope
         .get("error")
@@ -68,7 +68,7 @@ fn peer_error(error: &ApiError) -> PeerError {
     code.truncate(code.floor_char_boundary(128));
     let mut message = take_text(&mut data, "message", "Host call failed.");
     message.truncate(message.floor_char_boundary(65_536));
-    PeerError {
+    Fault {
         code,
         message,
         data: (!data.is_empty()).then_some(Value::Object(data)),
