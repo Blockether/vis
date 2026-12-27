@@ -5,7 +5,9 @@ use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     ports::Readiness,
     services::Services,
-    store::{Archive, Project, Session, SessionFacts, SessionLookup, Space, Store, StoreFuture},
+    store::{
+        ArchiveFilter, Project, Session, SessionFacts, SessionLookup, Space, Store, StoreFuture,
+    },
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 
@@ -81,10 +83,10 @@ impl Store for Host {
             ])
         })
     }
-    fn project_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Project>> {
+    fn project_list(&self, _: Option<String>, _: ArchiveFilter) -> StoreFuture<'_, Vec<Project>> {
         Box::pin(async { Ok(Vec::new()) })
     }
-    fn space_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Space>> {
+    fn space_list(&self, _: Option<String>, _: ArchiveFilter) -> StoreFuture<'_, Vec<Space>> {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn session_read_marks(&self, _: String) -> StoreFuture<'_, BTreeMap<String, i64>> {

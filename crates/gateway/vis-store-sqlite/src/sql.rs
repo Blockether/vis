@@ -151,7 +151,7 @@ pub(crate) const LATEST_STATE: &str =
 pub(crate) const META: &str = "q.id,q.position,q.created_at,q.request_kind,ts.status";
 pub(crate) const ORDER: &str = "ORDER BY c.depth DESC,q.position,q.created_at";
 pub(crate) const CREATE_PROJECT: &str = "INSERT INTO project (id,owner_id,name,color,position,root,created_at)
-                VALUES (?1,coalesce(?2,'local'),?3,?4,coalesce(?5,(SELECT max(position)+1 FROM project WHERE owner_id=coalesce(?2,'local')),0),?6,?7)";
+                VALUES (?1,coalesce(?2,'local'),?3,?4,coalesce((SELECT max(position)+1 FROM project WHERE owner_id=coalesce(?2,'local')),0),?5,?6)";
 pub(crate) const PROJECT: &str = "SELECT p.*,(SELECT count(*) FROM session_soul s WHERE s.project_id=p.id) session_count FROM project p";
 pub(crate) fn project_get() -> String {
     format!("{PROJECT} WHERE p.id=?1")

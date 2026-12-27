@@ -507,7 +507,7 @@ async fn a_member_session_starts_only_in_an_own_project() {
                     ..Default::default()
                 })?;
                 let patch = db::ProjectPatch {
-                    root: Some(Some(to.clone())),
+                    root: Some(to.clone()),
                     ..Default::default()
                 };
                 w.db.project_update(&project.id, &patch)?;
@@ -724,7 +724,10 @@ async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
         })
         .await
         .unwrap();
-    let projects = store.project_list(None, Archive::Include).await.unwrap();
+    let projects = store
+        .project_list(None, ArchiveFilter::Include)
+        .await
+        .unwrap();
     assert!(projects.iter().any(|listed| listed.id == project.id));
     assert!(
         projects

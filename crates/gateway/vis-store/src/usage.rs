@@ -1,4 +1,5 @@
 use crate::prelude::*;
+pub use vis_contract::gateway::{ExtensionUsage, SubagentUsage};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TurnStats {
@@ -66,23 +67,4 @@ pub struct PreviousRequestUsage {
     pub last_request_turn_id: String,
     pub last_request_turn_position: i64,
     pub last_request_iteration: i64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct SubagentUsage {
-    pub agent_count: i64,
-    pub active_count: i64,
-    pub iteration_count: i64,
-    pub input_tokens: i64,
-    pub output_tokens: i64,
-    pub cost_usd: f64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct ExtensionUsage {
-    pub session_count: i64,
-    pub iteration_count: i64,
-    pub input_tokens: i64,
-    pub output_tokens: i64,
-    pub cost_usd: f64,
 }

@@ -23,7 +23,7 @@ fn group(r: &Row<'_>) -> rusqlite::Result<Space> {
         id: r.get("id")?,
         owner_id: r.get("owner_id")?,
         name: r.get("name")?,
-        color: r.get("color")?,
+        color: SpaceColor::from_wire(&r.get::<_, String>("color")?).unwrap_or(SpaceColor::Slate),
         active_at: r.get("active_at")?,
         created_at: r.get("created_at")?,
         archived_at: r.get("archived_at")?,
@@ -137,15 +137,7 @@ impl NavigationStore for SqliteStore {
             let id = new_id(db)?;
             db.execute(
                 sql::CREATE_PROJECT,
-                params![
-                    id,
-                    input.owner_id,
-                    input.name,
-                    input.color,
-                    input.position,
-                    root,
-                    now_ms()
-                ],
+                params![id, input.owner_id, input.name, input.color, root, now_ms()],
             )?;
             get_project(db, &id)?.ok_or(Error::Invalid("Missing new project."))
         })
@@ -166,15 +158,15 @@ impl NavigationStore for SqliteStore {
         self.write(|db| {
             let Some(before)=get_project(db,id)? else {return Ok(None)};
             // The host chooses the folder of a member, and no patch can change it.
-            if before.owner_id!="local" && input.root.as_ref().is_some_and(|root| *root!=before.root) {
+            if before.owner_id!="local" && input.root.is_some() && input.root!=before.root {
                 return Err(Error::Invalid("The folder of a member project stays."));
             }
             let now=now_ms();
             db.execute("UPDATE project SET name=coalesce(?2,name),color=CASE WHEN ?3 THEN ?4 ELSE color END,
                 position=coalesce(?5,position),archived_at=CASE WHEN ?6 IS NULL THEN archived_at WHEN ?6 THEN ?7 END,
-                root=CASE WHEN ?8 THEN ?9 ELSE root END WHERE id=?1",
-                params![id,input.name,input.color.is_some(),input.color.as_ref().and_then(Option::as_ref),input.position,input.archived,now,input.root.is_some(),input.root.as_ref().and_then(Option::as_ref)])?;
-            if let (Some(from),Some(Some(to)))=(&before.root,&input.root) && from!=to {
+                root=coalesce(?8,root) WHERE id=?1",
+                params![id,input.name,input.color.is_some(),input.color.as_ref().and_then(Option::as_ref),input.position,input.archived,now,input.root])?;
+            if let (Some(from),Some(to))=(&before.root,&input.root) && from!=to {
                 db.execute("UPDATE session_root SET root=?2 WHERE root=?1 AND id NOT IN (SELECT st.root_id FROM session_soul s
                     JOIN session_state st ON st.session_soul_id=s.id
                     WHERE coalesce(s.owner_id,'local')<>'local' AND st.root_id IS NOT NULL)",params![from,to])?;
@@ -256,13 +248,10 @@ impl NavigationStore for SqliteStore {
         &self,
         owner: Option<&str>,
         name: &str,
-        color: Option<&str>,
+        color: Option<SpaceColor>,
     ) -> vis_store::Result<Space> {
         let name = valid(name, "persistance/invalid-group-name")?.trim();
-        let color = color
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("slate");
+        let color = color.unwrap_or(SpaceColor::Slate).wire();
         self.write(|db| {
             let id=new_id(db)?;
             db.execute("INSERT INTO space(id,owner_id,name,color,created_at) VALUES(?1,coalesce(?2,'local'),?3,?4,?5)",params![id,owner,name,color,now_ms()])?;
@@ -280,12 +269,7 @@ impl NavigationStore for SqliteStore {
             .map(|n| valid(n, "persistance/invalid-group-name"))
             .transpose()?
             .map(str::trim);
-        let color = input
-            .color
-            .as_deref()
-            .map(|n| valid(n, "persistance/invalid-group-color"))
-            .transpose()?
-            .map(str::trim);
+        let color = input.color.map(SpaceColor::wire);
         self.write(|db| {
             db.execute(
                 "UPDATE space SET name=coalesce(?2,name),color=coalesce(?3,color),

@@ -1,4 +1,4 @@
-use crate::{ApiError, Params, Request, Response, store::Archive};
+use crate::{ApiError, Params, Request, Response, store::ArchiveFilter};
 use serde::Serialize;
 use serde_json::Value;
 use std::any::Any;
@@ -38,11 +38,11 @@ pub(super) fn validated(request: &Request, payload: &Value, parts: &Value) -> Re
     response
 }
 
-pub(super) fn archived(request: &Request) -> Result<Archive, ApiError> {
+pub(super) fn archived(request: &Request) -> Result<ArchiveFilter, ApiError> {
     match request.query_str("archived").as_deref() {
-        None | Some("exclude") => Ok(Archive::Exclude),
-        Some("only") => Ok(Archive::Only),
-        Some("include") => Ok(Archive::Include),
+        None | Some("exclude") => Ok(ArchiveFilter::Exclude),
+        Some("only") => Ok(ArchiveFilter::Only),
+        Some("include") => Ok(ArchiveFilter::Include),
         _ => Err(ApiError::new(
             400,
             "invalid-archived",

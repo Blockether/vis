@@ -49,6 +49,7 @@ mod routes_gen;
 pub mod runtime;
 pub mod settings;
 pub mod shell;
+pub mod store;
 pub mod task;
 pub mod view;
 mod vocab;

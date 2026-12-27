@@ -17,7 +17,7 @@ const BYTE_TARGET: usize = 1024 * 1024;
 const RESOURCES: usize = 8;
 
 /// Metadata from the stored Activity history, separate from a filtered page.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct History {
     pub state: State,
     pub counts: Counts,
@@ -171,7 +171,7 @@ pub fn page(
                 after: natural(after),
                 next_after: next_after.map(natural),
             }),
-            ..Projection::new(state, counts.clone(), rows)
+            ..Projection::new(state, counts, rows)
         };
         ActivityPage {
             after,

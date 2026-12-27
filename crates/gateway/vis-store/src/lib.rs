@@ -89,19 +89,6 @@ mod prelude {
 mod serde_fields {
     use serde::{Deserialize, Deserializer};
 
-    /// Skip an absent patch field when the patch is written.
-    pub(crate) fn none<T>(value: &Option<T>) -> bool {
-        value.is_none()
-    }
-
-    /// Keep an explicit null apart from an absent field.
-    #[expect(clippy::option_option, reason = "a patch field keeps, clears or sets")]
-    pub(crate) fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-        d: D,
-    ) -> Result<Option<Option<T>>, D::Error> {
-        Option::<T>::deserialize(d).map(Some)
-    }
-
     #[expect(clippy::option_option, reason = "a patch field keeps, clears or sets")]
     pub(crate) fn inline_payload<'de, D: Deserializer<'de>>(
         d: D,

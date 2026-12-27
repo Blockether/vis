@@ -8,7 +8,7 @@ use crate::{
     ApiError, Gateway, Params, Request, Response,
     extensions::{Names, client},
     services::ApiFuture,
-    store::{Archive, ModelPin, NewSession, SessionCreation, StoreError},
+    store::{ArchiveFilter, ModelPin, NewSession, SessionCreation, StoreError},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -153,7 +153,7 @@ impl CreateRequest {
         let mut own = g
             .services()
             .store
-            .project_list(Some(owner.to_owned()), Archive::Exclude)
+            .project_list(Some(owner.to_owned()), ArchiveFilter::Exclude)
             .await?;
         if let Some(id) = &self.project_id {
             own.retain(|project| project.id == *id);

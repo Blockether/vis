@@ -2,7 +2,7 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{Archive, Space, SpacePatch},
+    store::{ArchiveFilter, Space, SpaceColor, SpacePatch},
     views::{Sent, fields},
 };
 use serde::{Deserialize, Serialize};
@@ -17,18 +17,13 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/sessions/:sid/spaces/:gid", leave),
 ];
 
-const COLORS: &[&str] = &[
-    "slate", "blue", "green", "amber", "red", "violet", "cyan", "pink",
-];
-
-fn color(value: &Value) -> Result<String, ApiError> {
+fn color(value: &Value) -> Result<SpaceColor, ApiError> {
     value
         .as_str()
-        .filter(|s| COLORS.contains(s))
-        .map(str::to_owned)
+        .and_then(SpaceColor::from_wire)
         .ok_or_else(|| {
             invalid("color must be one of the closed Space palette tokens")
-                .extra("colors", json!(COLORS))
+                .extra("colors", json!(SpaceColor::ALL))
         })
 }
 
@@ -46,7 +41,7 @@ pub(super) struct Page {
 pub(super) async fn page(
     g: &Gateway,
     owner: Option<String>,
-    archive: Archive,
+    archive: ArchiveFilter,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Page, ApiError> {

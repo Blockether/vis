@@ -689,20 +689,6 @@ fn store_error(error: db::Error) -> StoreError {
     }
 }
 
-fn archive(value: Archive) -> db::ArchiveFilter {
-    match value {
-        Archive::Include => db::ArchiveFilter::Include,
-        Archive::Only => db::ArchiveFilter::Only,
-        Archive::Exclude => db::ArchiveFilter::Exclude,
-    }
-}
-
-macro_rules! copy_record {
-    ($input:ident => $output:ident { $($field:ident),* $(,)? }) => {
-        $output { $($field: $input.$field,)* }
-    };
-}
-
 /// The directory of the gateway process, for a session without a root.
 fn current_dir() -> String {
     std::env::current_dir().map_or_else(|_| ".".into(), |path| path.to_string_lossy().into_owned())
@@ -735,10 +721,9 @@ fn check_page(page: &db::SessionPageFacts) -> db::Result<()> {
 }
 
 /// One project that a caller wants to use.
-fn open_project(p: db::Project) -> db::Result<Project> {
+fn open_project(p: Project) -> db::Result<Project> {
     check_apart(Some(&p.owner_id), p.root.as_deref())?;
-    let root = p.root.clone();
-    Ok(Project { root, ..project(p) })
+    Ok(p)
 }
 
 /// One session that a caller wants to use. The folder is checked once and kept: a folder
@@ -766,51 +751,16 @@ fn visible_root(owner: Option<&str>, root: Option<String>) -> Option<String> {
     root
 }
 
-fn project(p: db::Project) -> Project {
+fn project(p: Project) -> Project {
     Project {
         root: visible_root(Some(&p.owner_id), p.root),
-        id: p.id,
-        owner_id: p.owner_id,
-        name: p.name,
-        color: p.color,
-        position: p.position,
-        created_at: p.created_at,
-        archived_at: p.archived_at,
-        session_count: p.session_count,
+        ..p
     }
 }
 
-fn space(g: db::Space) -> Space {
-    copy_record!(g => Space {id,owner_id,name,color,active_at,created_at,archived_at,session_count})
-}
-
-fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFacts> {
-    let s = page.session;
-    let session = Session {
-        id: s.id,
-        kind: s.kind,
-        channel: s.channel,
-        runtime_id: s.runtime_id,
-        external_id: s.external_id,
-        title: s.title,
-        goal: s.goal,
-        model: s.model,
-        version: s.version,
-        created_at: s.created_at,
-        owner_id: s.owner_id,
-        project_id: s.project_id,
-        project_position: s.project_position,
-        space_ids: s.space_ids,
-        favorite_rank: s.favorite_rank,
-        archived_at: s.archived_at,
-        origin: s.origin,
-        imported_from: s.imported_from,
-        provider: s.provider,
-        project_name: s.project_name,
-        model_pref: s.model_pref,
-        forked_from: s.forked_from.map(serde_json::to_value).transpose()?,
-    };
-    Ok(SessionFacts {
+fn scope(page: db::SessionPageFacts, is_claimed: bool) -> SessionFacts {
+    let session = page.session;
+    SessionFacts {
         last_activity_ms: session.created_at,
         answer_count: 0,
         turn_count: 0,
@@ -820,7 +770,7 @@ fn scope(page: db::SessionPageFacts, is_claimed: bool) -> db::Result<SessionFact
         root: visible_root(session.owner_id.as_deref(), page.root),
         session,
         is_claimed,
-    })
+    }
 }
 
 fn facts(
@@ -830,19 +780,19 @@ fn facts(
 ) -> db::Result<SessionFacts> {
     let id = page.session.id.clone();
     let turns = store.sessions_turn_summary(std::slice::from_ref(&id))?;
-    with_turns(
+    Ok(with_turns(
         page,
         is_claimed,
         turns.get(&id).copied().unwrap_or_default(),
-    )
+    ))
 }
 
 fn with_turns(
     page: db::SessionPageFacts,
     is_claimed: bool,
     turns: db::TurnSummary,
-) -> db::Result<SessionFacts> {
-    let mut scoped = scope(page, is_claimed)?;
+) -> SessionFacts {
+    let mut scoped = scope(page, is_claimed);
     if let Some(at) = turns.newest_turn_at {
         scoped.last_activity_ms = at;
     }
@@ -850,7 +800,7 @@ fn with_turns(
     scoped.answer_count = turns.answer_count;
     scoped.was_failed = turns.last_status == Some(db::TurnStatus::Error);
     scoped.was_interrupted = turns.last_status == Some(db::TurnStatus::Interrupted);
-    Ok(scoped)
+    scoped
 }
 
 fn session(store: &dyn db::Store, id: &str) -> db::Result<Option<SessionFacts>> {
@@ -1266,10 +1216,14 @@ impl Store for NativeStore {
             Ok(project.map(|project| project.id))
         })
     }
-    fn project_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Project>> {
+    fn project_list(
+        &self,
+        owner: Option<String>,
+        a: ArchiveFilter,
+    ) -> StoreFuture<'_, Vec<Project>> {
         self.read(move |r| {
             Ok(r.db
-                .project_list(owner.as_deref(), archive(a))?
+                .project_list(owner.as_deref(), a)?
                 .into_iter()
                 .map(project)
                 .collect())
@@ -1284,27 +1238,22 @@ impl Store for NativeStore {
         self.call(move |w| {
             w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
             // The folder is checked once, before the write. The answer keeps it.
-            let project = |p: db::Project| Project {
-                root: p.root.clone(),
-                ..project(p)
-            };
             if let Some(found) = w.db.project_get_by_root(owner.as_deref(), &root)? {
-                return Ok(project(found));
+                return Ok(found);
             }
-            let input = db::NewProject {
+            let input = NewProject {
                 owner_id: owner,
                 root: Some(root),
                 name,
                 ..Default::default()
             };
             match w.db.project_create(&input) {
-                Ok(value) => Ok(project(value)),
+                Ok(value) => Ok(value),
                 Err(error) => {
                     w.db.project_get_by_root(
                         input.owner_id.as_deref(),
                         input.root.as_deref().unwrap_or_default(),
                     )?
-                    .map(project)
                     .ok_or(error)
                 }
             }
@@ -1314,14 +1263,7 @@ impl Store for NativeStore {
         self.call(move |w| {
             let owner = input.owner_id.as_deref().unwrap_or(MAIN_OWNER);
             w.keep_apart(owner, input.root.as_deref())?;
-            w.db.project_create(&db::NewProject {
-                name: input.name,
-                owner_id: input.owner_id,
-                color: input.color,
-                root: input.root,
-                ..Default::default()
-            })
-            .map(project)
+            w.db.project_create(&input).map(project)
         })
     }
     fn project_patch(&self, id: String, patch: ProjectPatch) -> StoreFuture<'_, Option<Project>> {
@@ -1331,18 +1273,7 @@ impl Store for NativeStore {
             {
                 w.keep_apart(&before.owner_id, Some(root))?;
             }
-            Ok(w.db
-                .project_update(
-                    &id,
-                    &db::ProjectPatch {
-                        name: patch.name,
-                        color: patch.color,
-                        position: patch.position,
-                        archived: patch.archived,
-                        root: patch.root.map(Some),
-                    },
-                )?
-                .map(project))
+            Ok(w.db.project_update(&id, &patch)?.map(project))
         }))
     }
     fn project_delete(&self, id: String) -> StoreFuture<'_, ()> {
@@ -1358,40 +1289,21 @@ impl Store for NativeStore {
         self.call(move |w| w.db.project_reorder_sessions(&id, &order, true))
     }
     fn space_get(&self, id: String) -> StoreFuture<'_, Option<Space>> {
-        self.read(move |r| Ok(r.db.space_get(&id)?.map(space)))
+        self.read(move |r| r.db.space_get(&id))
     }
-    fn space_list(&self, owner: Option<String>, a: Archive) -> StoreFuture<'_, Vec<Space>> {
-        self.read(move |r| {
-            Ok(r.db
-                .space_list(owner.as_deref(), archive(a))?
-                .into_iter()
-                .map(space)
-                .collect())
-        })
+    fn space_list(&self, owner: Option<String>, a: ArchiveFilter) -> StoreFuture<'_, Vec<Space>> {
+        self.read(move |r| r.db.space_list(owner.as_deref(), a))
     }
     fn space_create(
         &self,
         owner: Option<String>,
         name: String,
-        color: Option<String>,
+        color: Option<SpaceColor>,
     ) -> StoreFuture<'_, Space> {
-        self.call(move |w| {
-            Ok(space(w.db.space_create(
-                owner.as_deref(),
-                &name,
-                color.as_deref(),
-            )?))
-        })
+        self.call(move |w| w.db.space_create(owner.as_deref(), &name, color))
     }
     fn space_patch(&self, id: String, patch: SpacePatch) -> StoreFuture<'_, Option<Space>> {
-        changed(self.call(move |w| {
-            let patch = db::SpacePatch {
-                name: patch.name,
-                color: patch.color,
-                archived: patch.archived,
-            };
-            Ok(w.db.space_update(&id, &patch)?.map(space))
-        }))
+        changed(self.call(move |w| w.db.space_update(&id, &patch)))
     }
     fn space_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.read(move |r| r.db.space_session_ids(&id))
@@ -1450,13 +1362,15 @@ impl Store for NativeStore {
         self.read(move |r| r.db.session_pinned(&sid))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session(id, |_, page| open_session(page, |page| scope(page, true)))
+        self.session(id, |_, page| {
+            open_session(page, |page| Ok(scope(page, true)))
+        })
     }
     fn session_is_owned(&self, id: String, owner: String) -> StoreFuture<'_, bool> {
         self.read(move |r| r.db.session_is_owned(&id, &owner))
     }
     fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session(id, |_, page| scope(page, true))
+        self.session(id, |_, page| Ok(scope(page, true)))
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
         self.read(move |r| {
@@ -1468,14 +1382,15 @@ impl Store for NativeStore {
             let ids = list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
             let mut pages = r.db.session_page_facts(&ids)?;
             let turns = r.db.sessions_turn_summary(&ids)?;
-            list.into_iter()
+            Ok(list
+                .into_iter()
                 .filter_map(|s| {
                     let turns = turns.get(&s.id).copied().unwrap_or_default();
                     pages
                         .remove(&s.id)
                         .map(|page| with_turns(page, s.claimed_at != 0, turns))
                 })
-                .collect()
+                .collect())
         })
     }
     fn session_search(
@@ -1705,7 +1620,7 @@ impl Store for NativeStore {
                 let owner = Some("local");
                 let project = match w.db.project_get_by_root(owner, &root)? {
                     Some(found) => found,
-                    None => w.db.project_create(&db::NewProject {
+                    None => w.db.project_create(&NewProject {
                         owner_id: owner.map(str::to_owned),
                         name: root
                             .rsplit('/')

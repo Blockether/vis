@@ -9,8 +9,13 @@ use vis_contract::{
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
     council::{CouncilEntry, CouncilPing, CouncilThread},
-    gateway::{ModelPref, ModelRoute, SessionGoal, SessionOrigin, Step, StepRevision, Turn},
+    gateway::{ModelRoute, Step, StepRevision, Turn},
     open::Object,
+};
+
+pub use vis_contract::{
+    gateway::{Project, Space, SpaceColor},
+    store::{ArchiveFilter, NewProject, ProjectPatch, Session, SpacePatch},
 };
 
 pub mod attachment;
@@ -53,63 +58,6 @@ pub struct TranscriptFind {
     pub regex: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Archive {
-    #[default]
-    Exclude,
-    Include,
-    Only,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Project {
-    pub id: String,
-    pub owner_id: String,
-    pub name: String,
-    pub color: Option<String>,
-    pub position: i64,
-    pub created_at: i64,
-    pub archived_at: Option<i64>,
-    pub root: Option<String>,
-    pub session_count: i64,
-}
-
-#[derive(Clone, Debug)]
-pub struct NewProject {
-    pub name: String,
-    pub owner_id: Option<String>,
-    pub color: Option<String>,
-    pub root: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectPatch {
-    pub name: Option<String>,
-    pub color: Option<Option<String>>,
-    pub position: Option<i64>,
-    pub archived: Option<bool>,
-    pub root: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Space {
-    pub id: String,
-    pub owner_id: String,
-    pub name: String,
-    pub color: String,
-    pub active_at: i64,
-    pub created_at: i64,
-    pub archived_at: Option<i64>,
-    pub session_count: i64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SpacePatch {
-    pub name: Option<String>,
-    pub color: Option<String>,
-    pub archived: Option<bool>,
-}
-
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SpaceDeletion {
     pub space_id: String,
@@ -122,38 +70,6 @@ pub struct SpaceDeletion {
 pub struct ModelPin {
     pub provider: String,
     pub model: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Session {
-    pub id: String,
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub channel: String,
-    pub runtime_id: String,
-    pub external_id: Option<String>,
-    pub title: Option<String>,
-    pub goal: Option<SessionGoal>,
-    pub model: Option<String>,
-    pub version: i64,
-    pub created_at: i64,
-    pub owner_id: Option<String>,
-    pub project_id: Option<String>,
-    pub project_position: i64,
-    /// Every Space that holds the session.
-    pub space_ids: Vec<String>,
-    pub favorite_rank: Option<i64>,
-    pub archived_at: Option<i64>,
-    pub origin: Option<SessionOrigin>,
-    pub imported_from: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_pref: Option<ModelPref>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forked_from: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -399,7 +315,7 @@ pub trait Store: Send + Sync {
         automation_callback_update(row: CallbackRecord) -> bool;
         project_get(id: String) -> Option<Project>;
         project_by_root(owner: Option<String>, root: String) -> Option<Project>;
-        project_list(owner: Option<String>, archive: Archive) -> Vec<Project>;
+        project_list(owner: Option<String>, archive: ArchiveFilter) -> Vec<Project>;
         project_ensure(owner: Option<String>, root: String, name: String) -> Project;
         project_create(input: NewProject) -> Project;
         project_patch(id: String, patch: ProjectPatch) -> Option<Project>;
@@ -407,8 +323,8 @@ pub trait Store: Send + Sync {
         project_members(id: String) -> Vec<String>;
         project_reorder(id: String, order: Vec<String>) -> usize;
         space_get(id: String) -> Option<Space>;
-        space_list(owner: Option<String>, archive: Archive) -> Vec<Space>;
-        space_create(owner: Option<String>, name: String, color: Option<String>) -> Space;
+        space_list(owner: Option<String>, archive: ArchiveFilter) -> Vec<Space>;
+        space_create(owner: Option<String>, name: String, color: Option<SpaceColor>) -> Space;
         space_patch(id: String, patch: SpacePatch) -> Option<Space>;
         space_members(id: String) -> Vec<String>;
         space_add_session(id: String, session: String) -> bool;

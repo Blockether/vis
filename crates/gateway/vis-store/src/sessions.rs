@@ -1,6 +1,9 @@
 use crate::prelude::*;
-pub use vis_contract::gateway::ModelPref;
 use vis_contract::gateway::{SessionGoal, SessionOrigin};
+pub use vis_contract::{
+    gateway::ModelPref,
+    store::{ForkedFrom, Session},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointIdentity {
@@ -60,38 +63,6 @@ pub struct NewSession {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Session {
-    pub id: String,
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub channel: String,
-    pub runtime_id: String,
-    pub external_id: Option<String>,
-    pub title: Option<String>,
-    pub goal: Option<SessionGoal>,
-    pub model: Option<String>,
-    pub version: i64,
-    pub created_at: i64,
-    pub owner_id: Option<String>,
-    pub project_id: Option<String>,
-    pub project_position: i64,
-    /// The Spaces of the session, oldest membership first.
-    pub space_ids: Vec<String>,
-    pub favorite_rank: Option<i64>,
-    pub archived_at: Option<i64>,
-    pub origin: Option<SessionOrigin>,
-    pub imported_from: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_pref: Option<ModelPref>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub forked_from: Option<ForkedFrom>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct SessionListRow {
     pub id: String,
     pub channel: String,
@@ -122,12 +93,6 @@ pub struct SessionListFilter {
     pub archived: Option<bool>,
     pub limit: Option<u32>,
     pub offset: u32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ForkedFrom {
-    pub session_id: String,
-    pub turn_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -514,7 +514,7 @@ pub struct ContentTerminalLines {
 }
 
 /// `activity.json` `/$defs/counts`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Counts {
     pub running: u64,
     pub succeeded: u64,

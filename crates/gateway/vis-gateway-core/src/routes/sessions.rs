@@ -14,7 +14,7 @@ use super::{common::*, extensions, models, projects, spaces, transcripts, views}
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::{ApiFuture, PromptOptions},
-    store::{Archive, SessionFacts, SessionLookup, SessionPatch, Space},
+    store::{ArchiveFilter, SessionFacts, SessionLookup, SessionPatch, Space},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -954,7 +954,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         };
         let all = g.services().store.session_list(lookup).await?;
         let reader = owner.as_deref().unwrap_or("local");
-        let archived_spaces: BTreeSet<_> = if archive != Archive::Include || shelf.is_some() {
+        let archived_spaces: BTreeSet<_> = if archive != ArchiveFilter::Include || shelf.is_some() {
             archive_spaces(g, owner.as_deref()).await?
         } else {
             BTreeSet::new()
@@ -977,9 +977,9 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                         .is_none_or(|prefix| r.id.starts_with(prefix))
                     && (wanted.is_empty() || wanted.contains(&r.id))
                     && match archive {
-                        Archive::Include => true,
-                        Archive::Exclude => !is_archived,
-                        Archive::Only => is_archived,
+                        ArchiveFilter::Include => true,
+                        ArchiveFilter::Exclude => !is_archived,
+                        ArchiveFilter::Only => is_archived,
                     }
             })
             .map(|s| (rank(g, s, &dirty, order), s))
@@ -1069,10 +1069,14 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 && space.is_none()
                 && wanted.is_empty()
                 && prefix.is_none()
-                && archive == Archive::Exclude
+                && archive == ArchiveFilter::Exclude
             {
                 let store = &g.services().store;
-                page.spaces = Some(store.space_list(owner.clone(), Archive::Exclude).await?);
+                page.spaces = Some(
+                    store
+                        .space_list(owner.clone(), ArchiveFilter::Exclude)
+                        .await?,
+                );
             }
             page.space_page = wall;
         }
@@ -1101,7 +1105,7 @@ async fn project_roots(
     let store = &g.services().store;
     // The list hides a folder that the gateway owner must not open.
     let named = store.project_id_by_root(None, root.to_owned()).await?;
-    let projects = store.project_list(None, Archive::Include).await?;
+    let projects = store.project_list(None, ArchiveFilter::Include).await?;
     Ok(Some(
         projects
             .into_iter()
@@ -1136,7 +1140,7 @@ pub(super) async fn archive_spaces(
 ) -> Result<BTreeSet<String>, ApiError> {
     Ok(g.services()
         .store
-        .space_list(owner.map(str::to_owned), Archive::Only)
+        .space_list(owner.map(str::to_owned), ArchiveFilter::Only)
         .await?
         .into_iter()
         .map(|space| space.id)
@@ -1198,7 +1202,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 ..Default::default()
             })
             .await?;
-        let archived_spaces = if archive == Archive::Include {
+        let archived_spaces = if archive == ArchiveFilter::Include {
             BTreeSet::new()
         } else {
             archive_spaces(g, None).await?
@@ -1230,9 +1234,9 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         candidates.retain(|s| {
             listed(g, s, &dirty)
                 && match archive {
-                    Archive::Include => true,
-                    Archive::Only => is_archived(s, &archived_spaces),
-                    Archive::Exclude => !is_archived(s, &archived_spaces),
+                    ArchiveFilter::Include => true,
+                    ArchiveFilter::Only => is_archived(s, &archived_spaces),
+                    ArchiveFilter::Exclude => !is_archived(s, &archived_spaces),
                 }
                 && hits
                     .as_ref()

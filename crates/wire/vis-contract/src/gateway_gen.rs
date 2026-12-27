@@ -171,6 +171,20 @@ crate::vocab::vocabulary! {
         Running => "running",
         Suspended => "suspended",
     }
+    /// Closed palette token a Space is painted with. Every channel maps a token to its own theme,
+    /// so a Space keeps its identity across the TUI, the companion app and the web UI. Never a hex
+    /// string.
+    /// `gateway.json` `/$defs/space_color`.
+    SpaceColor {
+        Slate => "slate",
+        Blue => "blue",
+        Green => "green",
+        Amber => "amber",
+        Red => "red",
+        Violet => "violet",
+        Cyan => "cyan",
+        Pink => "pink",
+    }
     /// The state of a step or a block. The gateway sets it. A client never infers it. running is
     /// the only open state. interrupted: the gateway stopped before the work ended.
     /// `gateway.json` `/$defs/step_status`.
@@ -425,6 +439,18 @@ pub struct DecisionModels {
 pub struct DictationStart {
     pub media_path: String,
     pub ticket: String,
+}
+
+/// Usage of extension children at all depths.
+/// `gateway.json` `/$defs/session_usage/properties/usage/properties/extensions`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExtensionUsage {
+    pub cost_usd: f64,
+    pub input_tokens: i64,
+    pub iteration_count: i64,
+    pub output_tokens: i64,
+    pub session_count: i64,
 }
 
 /// Where a failed block failed: the place in its code, and the code outside it that this place
@@ -776,6 +802,22 @@ impl ModelPref {
 pub struct ModelRoute {
     pub provider: Option<String>,
     pub model: Option<String>,
+}
+
+/// `gateway.json` `/$defs/project`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Project {
+    /// Bounds: `minLength` 1.
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub color: Option<String>,
+    pub position: i64,
+    pub session_count: i64,
+    pub created_at: i64,
+    pub archived_at: Option<i64>,
+    pub root: Option<String>,
 }
 
 /// `gateway.json` `/$defs/project_delete_result`.
@@ -1298,6 +1340,22 @@ pub struct SourceSpan {
     pub end: u64,
 }
 
+/// A Space. It has its own Council log and holds sessions of any project.
+/// `gateway.json` `/$defs/space`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Space {
+    /// Bounds: `minLength` 1.
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub color: SpaceColor,
+    pub active_at: i64,
+    pub session_count: i64,
+    pub created_at: i64,
+    pub archived_at: Option<i64>,
+}
+
 /// One step of a turn, whole. Live events, attach and reads use this shape. See docs/TRANSCRIPT.md.
 /// `gateway.json` `/$defs/step`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1498,6 +1556,19 @@ impl StepUserInput {
             attachment_previews: None,
         }
     }
+}
+
+/// Usage of Council subagents at all depths.
+/// `gateway.json` `/$defs/session_usage/properties/usage/properties/subagents`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SubagentUsage {
+    pub active_count: i64,
+    pub agent_count: i64,
+    pub cost_usd: f64,
+    pub input_tokens: i64,
+    pub iteration_count: i64,
+    pub output_tokens: i64,
 }
 
 /// The run of a step. The gateway puts the steps of a turn into runs

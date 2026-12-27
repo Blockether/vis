@@ -2,7 +2,7 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    store::{Archive, NewProject, Project, ProjectPatch, SessionFacts, Space, StoreError},
+    store::{ArchiveFilter, NewProject, Project, ProjectPatch, SessionFacts, Space, StoreError},
     views::{Sent, fields},
 };
 use serde::{Deserialize, Serialize};
@@ -100,7 +100,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .await?;
         let spaces = if req.query_raw("include").as_deref() == Some("spaces") {
             let store = &g.services().store;
-            Some(store.space_list(owner, Archive::Include).await?)
+            Some(store.space_list(owner, ArchiveFilter::Include).await?)
         } else {
             None
         };
@@ -257,7 +257,7 @@ pub(super) async fn overview(
     let mut projects = g
         .services()
         .store
-        .project_list(owner.map(str::to_owned), Archive::Exclude)
+        .project_list(owner.map(str::to_owned), ArchiveFilter::Exclude)
         .await?;
     let archived_spaces = sessions::archive_spaces(g, owner).await?;
     let marks = g

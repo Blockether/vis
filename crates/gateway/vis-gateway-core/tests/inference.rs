@@ -26,7 +26,7 @@ use vis_gateway_core::{
         SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
     services::{ApiFuture, LiveStart, Services, VoiceMedia, VoiceTicket},
-    store::{Archive, Session, SessionFacts, Space, Store, StoreFuture},
+    store::{ArchiveFilter, Session, SessionFacts, Space, SpaceColor, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 use vis_testkit::assert_schema;
@@ -78,13 +78,13 @@ impl Store for StoredSession {
         })
     }
 
-    fn space_list(&self, _: Option<String>, _: Archive) -> StoreFuture<'_, Vec<Space>> {
+    fn space_list(&self, _: Option<String>, _: ArchiveFilter) -> StoreFuture<'_, Vec<Space>> {
         Box::pin(async move {
             Ok(Vec::from_iter(self.archived.then(|| Space {
                 id: "group".into(),
                 owner_id: "local".into(),
                 name: "Archived".into(),
-                color: "blue".into(),
+                color: SpaceColor::Blue,
                 active_at: 0,
                 created_at: 0,
                 archived_at: Some(1),

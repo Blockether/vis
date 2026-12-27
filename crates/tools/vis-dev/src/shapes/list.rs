@@ -208,6 +208,10 @@ pub(super) const SHAPES: &[Shape] = &[
         module: "agents",
         ..shape("gateway", "/$defs/session_team", "TeamCounts")
     },
+    Shape {
+        derives: &["Copy", "Default"],
+        ..shape("activity", "/$defs/counts", "Counts")
+    },
     shape("council", "/$defs/entry", "CouncilEntry"),
     Shape {
         ids: &[("id", "AgentRef")],
@@ -280,6 +284,25 @@ pub(super) const SHAPES: &[Shape] = &[
     Shape {
         ids: &[("id", "StepId")],
         ..shape("gateway", "/$defs/step_revision", "StepRevision")
+    },
+    shape("gateway", "/$defs/project", "Project"),
+    shape("gateway", "/$defs/space", "Space"),
+    shape("gateway", "/$defs/space_color", "SpaceColor"),
+    Shape {
+        derives: &["Default"],
+        ..shape(
+            "gateway",
+            "/$defs/session_usage/properties/usage/properties/subagents",
+            "SubagentUsage",
+        )
+    },
+    Shape {
+        derives: &["Default"],
+        ..shape(
+            "gateway",
+            "/$defs/session_usage/properties/usage/properties/extensions",
+            "ExtensionUsage",
+        )
     },
     shape("gateway", "/$defs/session_goal", "SessionGoal"),
     shape("gateway", "/$defs/session_origin/anyOf/1", "SessionOrigin"),

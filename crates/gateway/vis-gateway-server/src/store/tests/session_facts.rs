@@ -5,12 +5,8 @@ use db::TurnStatus::{Done, Error, Interrupted, Running};
 use vis_contract::gateway::RequestKind;
 
 /// The facts as the store counted them from each turn, before it had `sessions_turn_summary`.
-fn counted(
-    page: db::SessionPageFacts,
-    is_claimed: bool,
-    turns: &[db::TurnMeta],
-) -> db::Result<SessionFacts> {
-    let mut scoped = scope(page, is_claimed)?;
+fn counted(page: db::SessionPageFacts, is_claimed: bool, turns: &[db::TurnMeta]) -> SessionFacts {
+    let mut scoped = scope(page, is_claimed);
     scoped.last_activity_ms = turns
         .iter()
         .map(|turn| turn.created_at)
@@ -24,7 +20,7 @@ fn counted(
     scoped.answer_count = user_turns
         .filter(|t| t.status != db::TurnStatus::Running)
         .count() as i64;
-    Ok(scoped)
+    scoped
 }
 
 fn add_session(store: &dyn db::Store, title: &str) -> db::Result<String> {
@@ -138,7 +134,7 @@ async fn listed_facts_equal_the_facts_counted_from_each_turn() {
                 .map(|row| {
                     let page = pages.remove(&row.id).unwrap();
                     let turns = r.db.session_turns_meta(&row.id)?;
-                    counted(page, row.claimed_at != 0, &turns)
+                    Ok(counted(page, row.claimed_at != 0, &turns))
                 })
                 .collect::<db::Result<Vec<_>>>()
         })

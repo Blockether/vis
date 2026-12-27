@@ -131,7 +131,12 @@ pub trait NavigationStore {
     fn space_get(&self, id: &str) -> Result<Option<Space>>;
     fn space_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<Space>>;
     /// No owner means the local owner.
-    fn space_create(&self, owner: Option<&str>, name: &str, color: Option<&str>) -> Result<Space>;
+    fn space_create(
+        &self,
+        owner: Option<&str>,
+        name: &str,
+        color: Option<SpaceColor>,
+    ) -> Result<Space>;
     fn space_update(&self, id: &str, input: &SpacePatch) -> Result<Option<Space>>;
     fn space_delete(&self, id: &str) -> Result<bool>;
     /// Add a session to a Space of the same owner. False means it was already there.
