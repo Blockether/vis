@@ -6,7 +6,6 @@ use crate::{
     Access, Caller, Error, Policy as _, ShellDoor, ShellRequest,
     native::{OwnedShell, ShellChild},
 };
-use serde::Deserialize;
 use std::{
     ffi::{OsStr, OsString},
     fmt,
@@ -19,11 +18,11 @@ use std::{
 };
 use vis_contract::shell::{LaunchOp, Rlimit};
 use vis_guest::jail::{Sealed, WindowsJail, WindowsProcess, WindowsStdio, files::Authority};
-use vis_guest::native::{
-    CommandPaths, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
-    StopScope, WorkerProcess, windows_python_jail_error,
-};
 use vis_guest::native::{ControlPipes, exit};
+use vis_guest::native::{
+    LaunchPurpose, LaunchStdio, PackageTool, StopScope, WorkerProcess, package_reply,
+    windows_python_jail_error,
+};
 use vis_policy::{Egress, Profile};
 
 /// The process drops before its jail. The jail context owns the native job.
@@ -398,35 +397,6 @@ fn staged(
     Ok(out)
 }
 
-/// One package tool operation. The tool reads one JSON request line and writes one JSON reply.
-#[expect(
-    missing_debug_implementations,
-    reason = "trait object fields have no Debug"
-)]
-pub struct PackageTool<'a> {
-    pub package: &'a Package,
-    pub operation: PackageOperation,
-    pub paths: CommandPaths<'a>,
-    pub request: &'a serde_json::Map<String, serde_json::Value>,
-    pub profile: Profile,
-    pub environment: &'a PackageEnvironment,
-    pub deadline: Instant,
-    pub output_limit: usize,
-}
-
-/// The keys of a package tool reply that say how the operation ended.
-#[derive(Default, Deserialize)]
-struct PackageReply {
-    ok: Option<bool>,
-    #[serde(default)]
-    error: serde_json::Value,
-}
-
-#[derive(Default, Deserialize)]
-struct PackageError {
-    message: String,
-}
-
 /// Run one package tool operation in a new jail context with no network.
 pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_json::Value> {
     if tool.output_limit == 0 {
@@ -502,21 +472,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
             "The package tool output is too large",
         ));
     }
-    let reply: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    let outcome = PackageReply::deserialize(&reply).unwrap_or_default();
-    let error;
-    let refusal = match outcome.ok {
-        Some(true) if status.success() => return Ok(reply),
-        Some(true) => "Make the package tool exit with status zero on success.",
-        Some(false) => {
-            error = PackageError::deserialize(&outcome.error).unwrap_or_default();
-            Some(error.message.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("The package tool refused the operation. Check its error reply.")
-        }
-        None => "Set ok to true or false in the package tool reply.",
-    };
-    Err(io::Error::other(refusal.to_owned()))
+    package_reply(&bytes, status)
 }
 
 /// A jailed process with separate pipes. The host discards its error stream.

@@ -34,8 +34,8 @@ mod target;
 pub use environment::{PackageEnvironment, blocked_env, requestable_worker_env};
 pub use installed::{discover_installed, discover_installed_where};
 pub use package::{
-    CommandPaths, Package, PackageOperation, PythonInterpreter, SystemInterpreter,
-    windows_python_jail_error,
+    CommandPaths, Package, PackageOperation, PackageTool, PythonInterpreter, SystemInterpreter,
+    package_reply, windows_python_jail_error,
 };
 #[cfg(any(unix, windows))]
 pub use package_calls::{

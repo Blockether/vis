@@ -4,8 +4,7 @@ mod leaf;
 
 use super::abi::{Jail, LaunchPolicy, Started, invalid};
 use crate::native::{
-    CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment,
-    PackageOperation, StopScope, WorkerProcess, exit,
+    ControlPipes, LaunchPurpose, LaunchStdio, PackageTool, StopScope, WorkerProcess, exit, package_reply,
 };
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -156,19 +155,7 @@ impl Launcher {
             tool.deadline,
             tool.output_limit,
         )?;
-        let reply: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        let refusal = match reply.get("ok").and_then(serde_json::Value::as_bool) {
-            Some(true) if status.success() => return Ok(reply),
-            Some(true) => "Make the package tool exit with status zero on success.",
-            Some(false) => reply
-                .get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("The package tool refused the operation. Check its error reply."),
-            None => "Set ok to true or false in the package tool reply.",
-        };
-        Err(io::Error::other(refusal.to_owned()))
+        package_reply(&bytes, status)
     }
 
     fn start(
@@ -511,26 +498,6 @@ impl crate::native::Launcher for Launcher {
             );
         }
         Ok(Box::new(child))
-    }
-}
-
-/// Host-validated options for a one-shot request. The deadline covers I/O and exit.
-pub struct PackageTool<'a> {
-    pub package: &'a Package,
-    pub operation: PackageOperation,
-    pub paths: CommandPaths<'a>,
-    pub request: &'a serde_json::Map<String, serde_json::Value>,
-    pub profile: Profile,
-    pub environment: &'a PackageEnvironment,
-    pub deadline: Instant,
-    pub output_limit: usize,
-}
-
-impl fmt::Debug for PackageTool<'_> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("PackageTool")
-            .field("operation", &self.operation)
-            .finish_non_exhaustive()
     }
 }
 
