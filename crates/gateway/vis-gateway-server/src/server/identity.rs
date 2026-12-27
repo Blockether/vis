@@ -48,8 +48,15 @@ pub(super) fn prepare(home: &Path, main: Option<PathBuf>) -> io::Result<Option<O
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
         _ => (),
     }
-    let prepared = Prepared::installed(home)
-        .map_err(|_| io::Error::other("Cannot lock the private Council directory"))?;
+    #[cfg(not(test))]
+    let prepared = Prepared::installed(home);
+    #[cfg(test)]
+    let prepared = match *tests::GATEWAY.lock() {
+        Some(gateway) => Prepared::fixture(home, gateway),
+        None => Prepared::installed(home),
+    };
+    let prepared =
+        prepared.map_err(|_| io::Error::other("Cannot lock the private Council directory"))?;
     Ok(Some(Opening {
         prepared,
         places: Places { main, council },
@@ -264,5 +271,101 @@ mod tests {
             close();
         }
         .await;
+    }
+
+    /// The gateway of a test process that has no installation.
+    pub(super) static GATEWAY: Lock<Option<vis_crypto::IdentityId>> = Lock::new(None);
+    const ENTRY: &str = "VIS_TEST_IDENTITY_ENTRY";
+
+    /// Kills the test gateway and removes its folder.
+    struct Child(std::process::Child, PathBuf);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    /// The status of an owner route. Waits until the store is open.
+    fn owner_status(port: u16, token: Option<&str>) -> u16 {
+        use std::io::{Read, Write};
+        let login = token.map_or_else(String::new, |t| format!("authorization: Bearer {t}\r\n"));
+        for _ in 0..200 {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let wait = Some(std::time::Duration::from_secs(20));
+            stream.set_read_timeout(wait).unwrap();
+            write!(
+                stream,
+                "GET /v1/settings HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nx-vis-protocol: 26\r\n{login}connection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).unwrap();
+            let answer = String::from_utf8_lossy(&answer);
+            let status = answer.split(' ').nth(1).unwrap().parse().unwrap();
+            if status != 503 {
+                return status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        503
+    }
+
+    #[test]
+    fn a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        if let Ok(entry) = std::env::var(ENTRY) {
+            if entry == "identity" {
+                *GATEWAY.lock() = Some(vis_crypto::IdentityId::from_genesis(b"{}").unwrap());
+                install(Box::new(Slow(Arc::default())));
+            }
+            let mut options =
+                crate::Options::new(&Default::default(), &Default::default()).unwrap();
+            assert!(!options.force_token);
+            options.port = 0;
+            options.host = "127.0.0.1".into();
+            let runtime = crate::gateway_runtime().unwrap();
+            runtime.block_on(crate::server::serve(options)).unwrap();
+            return;
+        }
+        let mut statuses = Vec::new();
+        for entry in ["identity", "ordinary"] {
+            let (_, dir) = crate::host::runtime::scratch::create("vis-entry-").unwrap();
+            let dir = dir.canonicalize().unwrap();
+            let name = "server::identity::tests::a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login";
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture"])
+                .env_clear()
+                .current_dir(&dir)
+                .env("HOME", &dir)
+                .env("VIS_HOME", &dir)
+                .env("TMPDIR", &dir)
+                .env(ENTRY, entry)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut child = Child(child, dir);
+            let mut lines = io::BufReader::new(child.0.stdout.take().unwrap()).lines();
+            let port = lines
+                .find_map(|line| {
+                    let line = line.unwrap();
+                    let (_, port) = line.split_once("listening on http://127.0.0.1:")?;
+                    port.trim().parse::<u16>().ok()
+                })
+                .unwrap();
+            // Keep reading, so that a full pipe never stops the gateway.
+            let reader = std::thread::spawn(move || lines.for_each(drop));
+            let token = std::fs::read_to_string(child.1.join("gateway.token")).unwrap();
+            statuses.push((
+                owner_status(port, None),
+                owner_status(port, Some(token.trim())),
+            ));
+            drop(child);
+            reader.join().unwrap();
+        }
+        assert_eq!(statuses, [(401, 200), (200, 200)]);
     }
 }

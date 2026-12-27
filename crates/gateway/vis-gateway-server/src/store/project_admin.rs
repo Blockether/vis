@@ -368,6 +368,15 @@ impl Prepared {
         })
     }
 
+    /// A gateway without an installation in the platform vault.
+    #[cfg(test)]
+    pub(crate) fn fixture(
+        home: &std::path::Path,
+        gateway: vis_crypto::IdentityId,
+    ) -> StoreResult<Self> {
+        Self::new(home, |_| Ok(gateway))
+    }
+
     fn new(
         home: &std::path::Path,
         bind: impl FnOnce(&std::path::Path) -> StoreResult<vis_crypto::IdentityId>,

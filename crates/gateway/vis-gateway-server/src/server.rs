@@ -901,6 +901,17 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         };
         identity::prepare(&options.home, main)?
     };
+    // Without a login nobody can tell the owner from a member.
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let has_identity = opening.is_some();
+    #[cfg(not(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    )))]
+    let has_identity = false;
     let (store, mut store_ready, worker) = NativeStore::open(backend, options.home.clone())?;
     let mut store_starting = true;
     let config = Config {
@@ -908,7 +919,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         port,
         db: Some(options.db.clone()),
         token,
-        force_token: options.force_token,
+        force_token: options.force_token || has_identity,
         managed: options.managed,
         pid: Some(std::process::id()),
         version: Some(release_version().into()),
