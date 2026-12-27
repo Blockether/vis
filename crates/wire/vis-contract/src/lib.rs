@@ -16,6 +16,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod answer;
 pub mod automations;
 pub mod calls;
 pub mod config;

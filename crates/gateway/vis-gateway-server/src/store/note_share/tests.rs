@@ -810,6 +810,66 @@ fn the_desk_links_a_member_session_only_to_ordinary_sessions_of_the_owner() {
     });
 }
 
+/// Model an explicit send of the opened copy, not permission to reopen its source.
+fn record_answer<'a>(
+    store: &'a SqliteStore,
+    sid: &'a str,
+    opened: &desk::Opened,
+) -> impl FnOnce() + 'a {
+    use vis_codec::base64::base64_encode;
+    use vis_store::{AttachmentOrigin, FinishTurn, NewAttachment, NewTurn, TurnStatus, TurnStore};
+    let origin = AttachmentOrigin {
+        author: "label".into(),
+        delivery: opened.id.to_string(),
+        version: 1,
+    };
+    let turn = store
+        .turn_create(&NewTurn {
+            session_id: sid.into(),
+            user_request: Some("Summarize".into()),
+            attachments: vec![NewAttachment {
+                origin: Some(origin.clone()),
+                filename: Some(opened.file.name.clone()),
+                media_type: opened.file.media_type.clone(),
+                base64: Some(base64_encode(opened.file.text.as_bytes())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let content = vec![vis_contract::content::Block::Prose {
+        id: "answer".into(),
+        markdown: "Saved summary".into(),
+    }];
+    store
+        .turn_finish(
+            &turn,
+            &FinishTurn {
+                content: Some(content.clone()),
+                status: Some(TurnStatus::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let state = store.turn_states(&turn).unwrap().pop().unwrap().state_id;
+    let sources = store.answer_sources(sid, &turn, &state).unwrap().unwrap();
+    let file = &sources.messages[0].attachments[0];
+    let label = file.reported_origin.as_ref().unwrap();
+    assert_eq!(label.delivery, origin.delivery);
+    assert_eq!(label.version, origin.version);
+    assert_eq!(file.version, 1);
+    move || {
+        assert_eq!(
+            store.session_turn(sid, &turn).unwrap().unwrap().content,
+            content
+        );
+        assert_eq!(
+            store.answer_sources(sid, &turn, &state).unwrap().unwrap(),
+            sources
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
     use super::desk::{Desk, Seat};
@@ -912,6 +972,7 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
                 let spaces = Spaces::open(&area.join("council"), &identity(host.id())).unwrap();
                 let messages = SqliteStore::open(area.join("council")).unwrap();
+                let answers = main.share();
                 let mut desk =
                     Desk::new(host, alice, (main, messages), spaces, |_| Ok(None)).unwrap();
 
@@ -976,6 +1037,7 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 let seen = desk.open(&reader(), &link, None).unwrap();
                 assert_eq!((seen.author, seen.file.text.as_str()), (bob, text));
                 assert_eq!(seen.sessions, ids);
+                let retained = record_answer(&answers, &target, &seen);
                 let own = desk.open(&author(), &link, Some(seen.id)).unwrap();
                 assert_eq!(own.file, seen.file);
                 assert!(own.sessions.is_empty());
@@ -1006,6 +1068,8 @@ async fn a_member_sends_one_reviewed_file_that_only_the_owner_opens() {
                 // A removed person who joins again starts without the old file.
                 desk.forget(bob.id()).unwrap();
                 closed(&mut desk);
+                assert!(desk.open(&reader(), &link, Some(seen.id)).is_err());
+                retained();
                 desk.author(&author(), seat(), InviteAction::Invite)
                     .unwrap();
                 let Ok(Reply::Ticket(ticket, _)) =

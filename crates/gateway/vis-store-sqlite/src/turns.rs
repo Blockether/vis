@@ -16,6 +16,7 @@ use vis_contract::{
 
 mod events;
 mod facts;
+mod sources;
 #[cfg(test)]
 mod summary_tests;
 pub(crate) use facts::pressure_stale;
