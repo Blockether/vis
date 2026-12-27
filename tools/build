@@ -134,6 +134,8 @@ case "$std" in
         fi
         export VIS_SMALL_STD=1
         echo 'build: cargo nightly with a size-optimized standard library' >&2
+        # The list replaces the default features. Without panic-unwind the std of an
+        # unwinding build does not compile.
         exec cargo "+$nightly" "$command" ${VIS_BUILD_JOBS:+"-j$VIS_BUILD_JOBS"} \
-            -Zbuild-std=std,panic_unwind -Zbuild-std-features=optimize_for_size "$@" ;;
+            -Zbuild-std=std,panic_unwind -Zbuild-std-features=optimize_for_size,panic-unwind "$@" ;;
 esac
