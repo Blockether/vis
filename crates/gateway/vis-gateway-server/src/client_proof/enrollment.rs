@@ -197,6 +197,37 @@ impl Enrollment {
         registry.insert(&record)
     }
 
+    /// The proof of the person alone. It consumes nothing.
+    pub(super) fn check_human(
+        &self,
+        parties: &Parties<'_>,
+        registry: &impl Registry,
+        proof: &[u8],
+    ) -> Result<(), Invalid> {
+        if parties.human.id() != self.target.human {
+            return Err(Invalid);
+        }
+        let (epoch, keys) = parties.human.active(registry).ok_or(Invalid)?;
+        let context = Context {
+            signer: self.target.human,
+            epoch,
+            purpose: Purpose::ClientEnrollment,
+        };
+        keys.verify(context, self.document()?, proof)?;
+        Ok(())
+    }
+
+    /// The proof of the new client alone. It consumes nothing.
+    pub(super) fn check_client(
+        &self,
+        parties: &Parties<'_>,
+        registry: &impl Registry,
+        proof: &[u8],
+    ) -> Result<(), Invalid> {
+        self.challenge
+            .check(self.target.audience(), parties.client, registry, proof)
+    }
+
     pub(super) fn verify(
         mut self,
         expected: Target,
@@ -212,13 +243,7 @@ impl Enrollment {
         if record.gateway_epoch != self.gateway_epoch || record.human_epoch != self.human_epoch {
             return Err(Invalid);
         }
-        let (epoch, keys) = parties.human.active(registry).ok_or(Invalid)?;
-        let context = Context {
-            signer: expected.human,
-            epoch,
-            purpose: Purpose::ClientEnrollment,
-        };
-        keys.verify(context, self.document()?, human_proof)?;
+        self.check_human(parties, registry, human_proof)?;
         self.challenge
             .verify(expected.audience(), parties.client, registry, client_proof)?;
         Ok(record)

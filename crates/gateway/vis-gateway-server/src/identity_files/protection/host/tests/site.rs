@@ -846,6 +846,174 @@ async fn each_person_keeps_a_private_personal_after_restart() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn the_owner_adds_a_phone_that_never_holds_the_key_of_the_person() {
+    let _turn = crate::server::identity::alone().await;
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-device");
+    let (alice, desktop) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    let (phone, tablet) = (Key::new(Kind::Client, 80), Key::new(Kind::Client, 100));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &desktop, &alice)).unwrap();
+    }
+    restart(&host);
+    let owner = login(&desktop).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+
+    // Only the owner makes a code. A new code ends the last one.
+    assert!(post("device/offer", &[], json!({})).await.is_none());
+    assert!(post("device/offer", &bob_auth, json!({})).await.is_none());
+    let begin = |offer: &serde_json::Value, device: &Key| json!({"secret": offer["secret"], "client": text(device.raw.clone()), "nonce": vec![9; 32]});
+    let old = post("device/offer", &auth, json!({})).await.unwrap();
+    let offer = post("device/offer", &auth, json!({})).await.unwrap();
+    assert!(
+        post("device/begin", &[], begin(&old, &phone))
+            .await
+            .is_none()
+    );
+    let wrong = json!({"secret": "0".repeat(64)});
+    assert!(
+        post("device/begin", &[], begin(&wrong, &phone))
+            .await
+            .is_none()
+    );
+    assert!(post("device/review", &auth, json!({})).await.is_none());
+
+    // The phone asks. The code works once.
+    let asked = post("device/begin", &[], begin(&offer, &phone))
+        .await
+        .unwrap();
+    assert!(
+        post("device/begin", &[], begin(&offer, &tablet))
+            .await
+            .is_none()
+    );
+    let document = asked["document"].as_str().unwrap().as_bytes();
+    // Nothing to review before the phone proves its key. A wrong proof ends nothing.
+    assert!(post("device/review", &auth, json!({})).await.is_none());
+    let finish = |key: &Key| {
+        json!({"attempt": asked["attempt"],
+            "proof": text(key.sign(Purpose::ClientProof, document))})
+    };
+    assert!(post("device/finish", &[], finish(&tablet)).await.is_none());
+    assert!(post("device/review", &auth, json!({})).await.is_none());
+    let sent = post("device/finish", &[], finish(&phone)).await.unwrap();
+    assert!(login(&phone).await.is_none());
+
+    // Both screens show one number. Only the key of the person approves.
+    let review = post("device/review", &auth, json!({})).await.unwrap();
+    assert_eq!(review["number"], sent["number"]);
+    assert_eq!(review["document"], asked["document"]);
+    assert_eq!(review["client"], hex(phone.id.as_bytes()));
+    let approve = |signer: &Key| {
+        json!({"request": review["request"],
+            "proof": text(signer.sign(Purpose::ClientEnrollment, document))})
+    };
+    assert!(
+        post("device/approve", &bob_auth, approve(&alice))
+            .await
+            .is_none()
+    );
+    assert!(post("device/approve", &auth, approve(&bob)).await.is_none());
+    let mut other = approve(&alice);
+    other["request"] = json!("0".repeat(64));
+    assert!(post("device/approve", &auth, other).await.is_none());
+    assert!(login(&phone).await.is_none());
+    post("device/approve", &auth, approve(&alice))
+        .await
+        .unwrap();
+    assert!(
+        post("device/approve", &auth, approve(&alice))
+            .await
+            .is_none()
+    );
+
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        let phone_login = login(&phone).await.unwrap();
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("host", "gateway".parse().unwrap());
+        headers.insert("authorization", phone_login.parse().unwrap());
+        let entrant = crate::server::identity::Login::read(&headers)
+            .unwrap()
+            .entrant()
+            .await;
+        assert!(matches!(
+            entrant,
+            Some(crate::client_proof::portal::Entrant::Owner)
+        ));
+    }
+
+    // One device leaves. The other devices and the member stay.
+    let owner = login(&desktop).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let phone_login = login(&phone).await.unwrap();
+    let phone_auth = [("authorization", phone_login.as_str())];
+    let list = post("device/list", &auth, json!({})).await.unwrap();
+    assert_eq!(list["devices"].as_array().unwrap().len(), 2);
+    // Only the key of the person ends a device. The list gives the text to sign.
+    let ending = |key: &Key| {
+        let (client, gateway) = (hex(key.id.as_bytes()), hex(gateway.as_bytes()));
+        format!(r#"{{"action":"remove-device","client":"{client}","gateway":"{gateway}"}}"#)
+    };
+    let remove = |key: &Key, signer: &Key, signed: &Key| {
+        let proof = signer.sign(Purpose::Revocation, ending(signed).as_bytes());
+        json!({"client": hex(key.id.as_bytes()), "proof": text(proof)})
+    };
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    for (headers, key, signer, signed) in [
+        (&bob_auth, &phone, &alice, &phone),
+        (&auth, &desktop, &alice, &desktop),
+        (&auth, &laptop, &alice, &laptop),
+        (&phone_auth, &desktop, &bob, &desktop),
+        (&phone_auth, &desktop, &alice, &phone),
+    ] {
+        let body = remove(key, signer, signed);
+        assert!(post("device/remove", headers, body).await.is_none());
+    }
+    post("device/remove", &auth, remove(&phone, &alice, &phone))
+        .await
+        .unwrap();
+    let carol = Key::new(Kind::Human, 120);
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        let owner = login(&desktop).await.unwrap();
+        let auth = [("authorization", owner.as_str())];
+        let list = post("device/list", &auth, json!({})).await.unwrap();
+        assert_eq!(
+            list["devices"],
+            json!([{"client": hex(desktop.id.as_bytes()), "is_current": true,
+                "document": ending(&desktop)}])
+        );
+        // Nobody joins with the removed device.
+        let issued = post("invite", &auth, json!({})).await.unwrap();
+        let link = issued["link"].as_str().unwrap();
+        assert!(join(link, &carol, &phone, None).await.is_none());
+        assert!(post("session", &phone_auth, json!({})).await.is_none());
+        assert!(login(&phone).await.is_none());
+        assert!(login(&desktop).await.is_some());
+        assert!(login(&laptop).await.is_some());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
     let _turn = crate::server::identity::alone().await;
     use serde_json::json;
@@ -2145,4 +2313,65 @@ async fn a_join_with_a_wrong_proof_or_an_unsigned_name_admits_nobody() {
     assert!(login(&laptop).await.is_none());
     let people = post("people", &auth, json!({})).await.unwrap();
     assert_eq!(people["people"].as_array().unwrap().len(), 1);
+}
+
+/// The ledger still names the device, so a restart would not see an owner device.
+#[tokio::test]
+async fn a_device_of_a_removed_member_never_becomes_a_device_of_the_owner() {
+    let _turn = crate::server::identity::alone().await;
+    use serde_json::json;
+    let (host, secret, gateway) = remote("site-device-member");
+    let (alice, desktop) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    let phone = Key::new(Kind::Client, 80);
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &desktop, &alice)).unwrap();
+    }
+    restart(&host);
+    let owner = login(&desktop).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+    let remove = |key: &Key| json!({"human": hex(key.id.as_bytes())});
+    post("people/remove", &auth, remove(&bob)).await.unwrap();
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        let owner = login(&desktop).await.unwrap();
+        let auth = [("authorization", owner.as_str())];
+        let offer = post("device/offer", &auth, json!({})).await.unwrap();
+        let begin = |device: &Key| json!({"secret": offer["secret"], "client": text(device.raw.clone()), "nonce": vec![9; 32]});
+        assert!(
+            post("device/begin", &[], begin(&laptop)).await.is_none(),
+            "{round}"
+        );
+        // The refusal does not use up the code.
+        assert!(post("device/begin", &[], begin(&phone)).await.is_some());
+    }
+}
+
+/// A file without a synced folder can vanish, while the approval stays.
+#[test]
+fn saved_evidence_is_synced_again_after_a_failed_sync() {
+    use crate::identity_files::{
+        bootstrap::Evidence,
+        write_failures::{Point, fail_next},
+    };
+    let (host, _, _) = remote("site-evidence");
+    let store = Evidence::open(&host.root).unwrap();
+    let key = Key::new(Kind::Client, 40);
+    for _ in 0..2 {
+        fail_next(Point::Sync);
+        assert!(store.save(Kind::Client, &key.raw).is_err());
+    }
+    assert_eq!(store.save(Kind::Client, &key.raw).unwrap(), key.id);
 }

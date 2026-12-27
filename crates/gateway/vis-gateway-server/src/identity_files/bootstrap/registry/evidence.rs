@@ -47,7 +47,10 @@ impl Evidence {
         let id = verify(kind, bytes)?.id();
         if self.read(id.as_bytes())?.is_some() {
             // Another valid proof of the same identity is enough.
-            return self.load(kind, id.as_bytes()).map(|_| id);
+            self.load(kind, id.as_bytes())?;
+            // The save that made the file can have failed at this step.
+            self.0.sync_dir()?;
+            return Ok(id);
         }
         self.0.install(&name(id.as_bytes(), "genesis")?, &[bytes])?;
         Ok(id)

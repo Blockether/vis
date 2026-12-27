@@ -12,7 +12,10 @@ use super::{
     },
 };
 use crate::identity_files::bootstrap::Evidence;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use vis_crypto::genesis::history::{Head, Record};
 use vis_gateway_core::membership::Role;
 use vis_store_sqlite::{
@@ -35,6 +38,8 @@ pub struct Roster {
     clients: Vec<Registration>,
     /// Never released, also after removal.
     keys: HashMap<[u8; 32], IdentityId>,
+    /// Removed devices of the owner. Nobody can enroll one again.
+    retired: HashSet<IdentityId>,
 }
 
 /// Verified histories for callers of the authority. Not a grant.
@@ -97,6 +102,7 @@ impl Roster {
             people: HashMap::new(),
             clients: Vec::new(),
             keys: HashMap::new(),
+            retired: HashSet::new(),
         };
         roster.reserve(gateway)?;
         roster.reserve(owner)?;
@@ -152,6 +158,7 @@ impl Roster {
                 return Err(Invalid);
             }
             if db.generation(saved, None).is_err() {
+                roster.retired.insert(id);
                 continue;
             }
             let row = credentials::restore_approval(db, target, &all.parties(target)?, &roster)?;
@@ -280,6 +287,31 @@ impl Roster {
         Ok(target)
     }
 
+    /// The devices of the owner in a stable order.
+    pub(super) fn devices(&self) -> Vec<IdentityId> {
+        let own = self.clients.iter().filter(|r| r.target.human == self.owner);
+        let mut rows: Vec<_> = own.map(|r| r.target.client).collect();
+        rows.sort_by_key(|id| *id.as_bytes());
+        rows
+    }
+
+    /// End one device of the owner for good. Its keys stay reserved.
+    pub(super) fn drop_device(
+        &mut self,
+        client: IdentityId,
+        db: &mut Credentials,
+    ) -> Result<(), Invalid> {
+        let target = self.approved(client)?;
+        if target.human != self.owner {
+            return Err(Invalid);
+        }
+        db.revoke(credentials::client(target)?)
+            .map_err(|_| Invalid)?;
+        self.clients.retain(|r| r.target.client != client);
+        self.retired.insert(client);
+        Ok(())
+    }
+
     /// Owner first, then a stable order.
     pub fn people(&self) -> Vec<(IdentityId, Role)> {
         let mut rows: Vec<_> = self.people.iter().map(|(id, p)| (*id, p.role)).collect();
@@ -306,7 +338,10 @@ impl Registry for Roster {
         self.gateway
     }
     fn registered(&self, client: IdentityId) -> Result<bool, Invalid> {
-        Ok(self.clients.iter().any(|r| r.target.client == client))
+        Ok(
+            self.retired.contains(&client)
+                || self.clients.iter().any(|r| r.target.client == client),
+        )
     }
     fn key_owner(&self, key: [u8; 32]) -> Result<Option<IdentityId>, Invalid> {
         Ok(self.keys.get(&key).copied())

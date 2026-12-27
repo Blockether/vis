@@ -17,12 +17,12 @@ fn usable(uri: &Uri) -> bool {
 }
 
 /// The secret stays after `#`, so no server receives it.
-fn browser_link(address: &str, link: &str) -> String {
+fn browser_link(address: &str, name: &str, link: &str) -> String {
     let link = link
         .replace(':', "%3A")
         .replace('/', "%2F")
         .replace('#', "%23");
-    format!("{address}/#/identity?invite={link}")
+    format!("{address}/#/identity?{name}={link}")
 }
 
 /// Each address once, in the given order. No link means that it needs HTTPS.
@@ -30,10 +30,19 @@ pub(crate) fn pages<'a>(
     addresses: impl IntoIterator<Item = &'a str>,
     link: &str,
 ) -> Vec<(String, Option<String>)> {
+    named(addresses, "invite", link)
+}
+
+/// The same with another name for the secret part.
+pub(crate) fn named<'a>(
+    addresses: impl IntoIterator<Item = &'a str>,
+    name: &str,
+    link: &str,
+) -> Vec<(String, Option<String>)> {
     let mut pages: Vec<(String, Option<String>)> = Vec::new();
     for (address, uri) in addresses.into_iter().filter_map(origin) {
         if pages.iter().all(|(seen, _)| *seen != address) {
-            let link = usable(&uri).then(|| browser_link(&address, link));
+            let link = usable(&uri).then(|| browser_link(&address, name, link));
             pages.push((address, link));
         }
     }

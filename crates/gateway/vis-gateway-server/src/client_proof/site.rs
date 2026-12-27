@@ -1,6 +1,7 @@
 //! One activated gateway: its owner, people and devices. The host builds it from
 //! protected state at startup. Nothing here runs in an ordinary installation.
 pub(crate) mod council;
+pub(crate) mod devices;
 pub(crate) mod people;
 pub(crate) mod personal;
 pub(crate) mod projects;
@@ -98,6 +99,7 @@ pub(crate) struct Site<I> {
     pub(super) state: Option<State>,
     logins: VecDeque<Login>,
     desk: Option<people::Desk>,
+    device: Option<devices::Desk>,
     /// Present once the main store is open.
     pub(super) projects: Option<projects::Projects>,
     pub(super) council: Option<council::Council>,
@@ -142,6 +144,7 @@ impl<I: Installation> Site<I> {
             state: None,
             logins: VecDeque::new(),
             desk: None,
+            device: None,
             projects: None,
             council: None,
             seats: None,

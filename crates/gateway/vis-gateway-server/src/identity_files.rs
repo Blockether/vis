@@ -193,6 +193,13 @@ impl LocalFiles {
         Ok(Self { dir, owner })
     }
 
+    /// Without it a new name can vanish after a power loss.
+    fn sync_dir(&self) -> Result<(), StoreError> {
+        #[cfg(all(test, feature = "identity-bootstrap"))]
+        write_failures::check(write_failures::Point::Sync)?;
+        self.dir.sync_all().map_err(|_| Unreadable)
+    }
+
     fn publish(&self, temp: &CStr, destination: &CStr) -> Result<(), StoreError> {
         let fd = self.dir.as_raw_fd();
         // SAFETY: both names are live C strings relative to the pinned directory.
@@ -219,9 +226,7 @@ impl LocalFiles {
             }
         };
         if result == 0 {
-            #[cfg(all(test, feature = "identity-bootstrap"))]
-            write_failures::check(write_failures::Point::Sync)?;
-            return self.dir.sync_all().map_err(|_| Unreadable);
+            return self.sync_dir();
         }
         if io::Error::last_os_error().kind() == io::ErrorKind::AlreadyExists {
             return Err(StoreError::Conflict);

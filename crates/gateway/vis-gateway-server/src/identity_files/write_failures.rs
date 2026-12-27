@@ -22,6 +22,11 @@ thread_local! {
     static FAIL: std::cell::Cell<Option<(Point, usize)>> = const { std::cell::Cell::new(None) };
 }
 
+/// The next step of this kind fails once, on this thread.
+pub(super) fn fail_next(point: Point) {
+    FAIL.set(Some((point, 0)));
+}
+
 pub(super) fn check(point: Point) -> Result<(), StoreError> {
     if let Some((at, remaining)) = FAIL.get()
         && (point == at || (at == Point::Exit && point == Point::Sync))

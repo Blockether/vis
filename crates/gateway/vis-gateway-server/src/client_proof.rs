@@ -136,7 +136,20 @@ impl Challenge {
         journal: &impl Journal,
         proof: &[u8],
     ) -> Result<(), Invalid> {
-        let pending = self.0.take().ok_or(Invalid)?;
+        let checked = self.check(expected, client, journal, proof);
+        self.0 = None;
+        checked
+    }
+
+    /// The same check. It consumes nothing.
+    fn check(
+        &self,
+        expected: Audience,
+        client: &History,
+        journal: &impl Journal,
+        proof: &[u8],
+    ) -> Result<(), Invalid> {
+        let pending = self.0.as_ref().ok_or(Invalid)?;
         if expected != pending.audience
             || client.kind() != Kind::Client
             || client.id() != pending.client

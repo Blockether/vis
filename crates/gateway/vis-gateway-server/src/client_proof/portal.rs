@@ -109,6 +109,35 @@ struct Invite {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BeginDevice {
+    secret: String,
+    client: String,
+    nonce: [u8; 32],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishDevice {
+    attempt: [u8; 32],
+    proof: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApproveDevice {
+    request: String,
+    proof: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveDevice {
+    client: String,
+    proof: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Share {
     human: String,
     project: String,
@@ -489,6 +518,18 @@ impl<I: Installation> Site<I> {
                 empty(body)?;
                 Ok(json!({"gateway": self.gateway().as_bytes(), "claimed": self.claimed()}))
             }
+            ("device/begin", None) => {
+                let input: BeginDevice = read(body)?;
+                let secret = unhex(&input.secret).ok_or(Invalid)?;
+                let (attempt, document) =
+                    self.begin_device(&secret, input.client.into_bytes(), input.nonce)?;
+                Ok(json!({"attempt": attempt, "document": text(document)?}))
+            }
+            ("device/finish", None) => {
+                let FinishDevice { attempt, proof } = read(body)?;
+                let number = self.finish_device(&attempt, proof.into_bytes())?;
+                Ok(json!({"number": number}))
+            }
             ("claim/begin", None) => {
                 let input: BeginClaim = read(body)?;
                 let evidence = [input.human.into_bytes(), input.client.into_bytes()];
@@ -616,6 +657,47 @@ impl<I: Installation> Site<I> {
                     "expires_at": issued.expires_at,
                     "pages": rows,
                 }))
+            }
+            "device/offer" => {
+                let Invite { page } = read(body)?;
+                let secret = hex(&self.offer_device(target, credential)?);
+                let addresses = pages::offered(&self.addresses, page.as_deref());
+                let mut rows = Vec::new();
+                for (address, link) in pages::named(addresses, "device", &secret) {
+                    let modules = link.as_deref().map(modules).transpose()?;
+                    rows.push(json!({"address": address, "link": link, "modules": modules}));
+                }
+                Ok(json!({"secret": secret, "pages": rows}))
+            }
+            "device/review" => {
+                empty(body)?;
+                let shown = self.review_device(target, credential)?;
+                Ok(json!({
+                    "request": shown.request,
+                    "number": shown.number,
+                    "document": text(shown.document)?,
+                    "client": hex(shown.client.as_bytes()),
+                }))
+            }
+            "device/approve" => {
+                let ApproveDevice { request, proof } = read(body)?;
+                self.approve_device(target, credential, &request, proof.as_bytes())?;
+                Ok(json!({"approved": true}))
+            }
+            "device/list" => {
+                empty(body)?;
+                let rows = self.devices(target, credential)?;
+                let row = |(id, document): (super::IdentityId, String)| {
+                    json!({"client": hex(id.as_bytes()), "is_current": id == target.client,
+                        "document": document})
+                };
+                Ok(json!({"devices": rows.into_iter().map(row).collect::<Vec<_>>()}))
+            }
+            "device/remove" => {
+                let RemoveDevice { client, proof } = read(body)?;
+                let client = unhex(&client).ok_or(Invalid)?;
+                self.remove_device(target, credential, &client, proof.as_bytes())?;
+                Ok(json!({"removed": true}))
             }
             "invite/scan" => {
                 let Scan { scan } = read(body)?;
