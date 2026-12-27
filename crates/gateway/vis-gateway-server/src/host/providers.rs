@@ -272,6 +272,45 @@ pub(in crate::host) fn project_key(facts: &SessionFacts) -> String {
     )
 }
 
+/// The model that the project of a session names, else `global`. The host opens
+/// no file in the project of a member.
+async fn project_default(
+    config: &Configuration,
+    root: Option<String>,
+    is_member: bool,
+    global: Option<ModelPin>,
+) -> Result<Option<ModelPin>, ApiError> {
+    if is_member {
+        return Ok(global);
+    }
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let mut paths = config.paths.clone();
+    paths.root = Some(root);
+    let config = Config::read(config.files.clone(), paths, ConfigSources::default())
+        .await
+        .map_err(config_error)?;
+    let chosen: DefaultModel<'_> = foreign::view(config.layer(Tier::Overlay));
+    let Some(model) = chosen.default_model.as_deref() else {
+        return Ok(global);
+    };
+    let (provider, model) = match chosen.default_provider.as_deref() {
+        Some(provider) => (provider, model),
+        None => match model.split_once('/') {
+            Some(pair) => pair,
+            None => match &global {
+                Some(pin) => (pin.provider.as_str(), model),
+                None => return Ok(None),
+            },
+        },
+    };
+    Ok(Some(ModelPin {
+        provider: provider.into(),
+        model: model.into(),
+    }))
+}
+
 struct Hooks {
     config: Configuration,
     owned_root: Option<String>,
@@ -370,35 +409,8 @@ impl HostHooks for Hooks {
         session: &SessionFacts,
         global: Option<ModelPin>,
     ) -> ApiFuture<'_, Option<ModelPin>> {
-        let root = session.root.clone();
-        Box::pin(async move {
-            let Some(root) = root else {
-                return Ok(None);
-            };
-            let mut paths = self.config.paths.clone();
-            paths.root = Some(root);
-            let config = Config::read(self.config.files.clone(), paths, ConfigSources::default())
-                .await
-                .map_err(config_error)?;
-            let chosen: DefaultModel<'_> = foreign::view(config.layer(Tier::Overlay));
-            let Some(model) = chosen.default_model.as_deref() else {
-                return Ok(global);
-            };
-            let (provider, model) = match chosen.default_provider.as_deref() {
-                Some(provider) => (provider, model),
-                None => match model.split_once('/') {
-                    Some(pair) => pair,
-                    None => match &global {
-                        Some(pin) => (pin.provider.as_str(), model),
-                        None => return Ok(None),
-                    },
-                },
-            };
-            Ok(Some(ModelPin {
-                provider: provider.into(),
-                model: model.into(),
-            }))
-        })
+        let (root, is_member) = (session.root.clone(), session.is_member());
+        Box::pin(project_default(&self.config, root, is_member, global))
     }
 
     fn project_key<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<String>> {
@@ -721,6 +733,30 @@ impl Observer for Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_project_of_a_member_names_no_default_model() {
+        let files = vis_config::MemoryConfigFiles::default();
+        let text = "default_provider: p\ndefault_model: m\n";
+        files
+            .values
+            .lock()
+            .text
+            .insert("/work/.vis/config.yml".into(), text.into());
+        let config = Configuration {
+            files: Arc::new(files),
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        for is_member in [false, true] {
+            let root = Some("/work".to_owned());
+            let pin = project_default(&config, root, is_member, None)
+                .await
+                .unwrap();
+            seen.push(pin.map(|pin| pin.model));
+        }
+        assert_eq!(seen, [Some("m".into()), None]);
+    }
 
     #[test]
     fn app_client_replaces_only_the_explicit_registration() {

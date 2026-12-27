@@ -487,22 +487,47 @@ async fn turn_slots_wait_in_order_and_release_cancelled_waiters() {
     assert_eq!(TurnSlots::new(None).limit, 50);
     assert_eq!(TurnSlots::new(Some("0")).limit, 50);
     let slots = TurnSlots::new(Some(" 1 "));
-    let held = slots.try_enter().unwrap();
+    let held = slots.try_enter(false).unwrap();
     let cancelled = vis_engine::driver::Cancel::default();
     let next = vis_engine::driver::Cancel::default();
-    let mut wait_cancelled = std::pin::pin!(slots.enter(&cancelled));
-    let mut wait_next = std::pin::pin!(slots.enter(&next));
+    let mut wait_cancelled = std::pin::pin!(slots.enter(&cancelled, false));
+    let mut wait_next = std::pin::pin!(slots.enter(&next, false));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(wait_cancelled.as_mut().poll(&mut cx).is_pending());
     assert!(wait_next.as_mut().poll(&mut cx).is_pending());
     assert_eq!(slots.waiting.load(Ordering::SeqCst), 2);
-    assert!(slots.try_enter().is_none());
+    assert!(slots.try_enter(false).is_none());
     cancelled.stop();
     assert!(wait_cancelled.await.is_none());
     assert_eq!(slots.waiting.load(Ordering::SeqCst), 1);
     drop(held);
     assert!(wait_next.await.is_some());
     assert_eq!(slots.waiting.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn members_leave_turn_slots_for_the_owner() {
+    let cancel = vis_engine::driver::Cancel::default();
+    let slots = TurnSlots::new(Some("4"));
+    let first = slots.try_enter(true).unwrap();
+    let _second = slots.try_enter(true).unwrap();
+    assert!(slots.try_enter(true).is_none());
+    let _owner = (
+        slots.try_enter(false).unwrap(),
+        slots.try_enter(false).unwrap(),
+    );
+    assert!(slots.try_enter(false).is_none());
+    // A member that waits takes the slot of a member.
+    let mut wait = std::pin::pin!(slots.enter(&cancel, true));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(wait.as_mut().poll(&mut cx).is_pending());
+    drop(first);
+    assert!(wait.await.is_some());
+    // The owner can use each slot, and one slot still serves a member.
+    let slots = TurnSlots::new(Some("2"));
+    let all = (slots.try_enter(false), slots.try_enter(false));
+    assert!(all.0.is_some() && all.1.is_some());
+    assert!(TurnSlots::new(Some("1")).try_enter(true).is_some());
 }
 
 #[tokio::test]

@@ -243,11 +243,19 @@ impl Request {
         self.query_str(name)?.parse().ok()
     }
 
+    fn body_limit(&self) -> usize {
+        if self.member.is_some() {
+            MEMBER_BODY
+        } else {
+            coding::INFLATE_LIMIT
+        }
+    }
+
     pub async fn body_bytes(&self) -> Result<&[u8], ApiError> {
         if matches!(self.body, InputBody::Absent) {
             return if self.gzip {
                 self.decoded
-                    .get_or_init(|| coding::inflate(&[]))
+                    .get_or_init(|| coding::inflate(&[], self.body_limit()))
                     .as_deref()
                     .map_err(Clone::clone)
             } else {
@@ -260,7 +268,7 @@ impl Request {
             }
             return self
                 .decoded
-                .get_or_init(|| coding::inflate(bytes))
+                .get_or_init(|| coding::inflate(bytes, self.body_limit()))
                 .as_deref()
                 .map_err(Clone::clone);
         }
@@ -276,7 +284,16 @@ impl Request {
                 let mut stream = stream.lock().take().ok_or_else(body_taken)?;
                 let mut bytes = Vec::new();
                 while let Some(chunk) = next_chunk(&mut stream).await {
-                    bytes.extend_from_slice(&chunk?);
+                    let chunk = chunk?;
+                    if self.member.is_some() && bytes.len() + chunk.len() > MEMBER_BODY {
+                        let refusal = ApiError::new(
+                            413,
+                            "payload-too-large",
+                            "The request body is too large.",
+                        );
+                        return Err(refusal.closing());
+                    }
+                    bytes.extend_from_slice(&chunk);
                 }
                 Ok(bytes)
             }
@@ -285,7 +302,7 @@ impl Request {
         }
         .and_then(|bytes| {
             if self.gzip {
-                coding::inflate(&bytes)
+                coding::inflate(&bytes, self.body_limit())
             } else {
                 Ok(bytes)
             }
@@ -330,6 +347,9 @@ impl Request {
             .or_else(|| self.json_refusal.get())
     }
 }
+
+/// The largest request body of a member, in bytes.
+const MEMBER_BODY: usize = 2 * 1024 * 1024;
 
 fn body_taken() -> ApiError {
     ApiError::new(

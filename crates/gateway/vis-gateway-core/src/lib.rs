@@ -229,6 +229,12 @@ const MEMBER_ROUTES: &[(Method, &str)] = &[
     (Method::Get, "/v1/sessions"),
     (Method::Post, "/v1/sessions"),
     (Method::Get, "/v1/sessions/:sid"),
+    (Method::Get, "/v1/sessions/:sid/transcript"),
+    (Method::Get, "/v1/sessions/:sid/turns"),
+    (Method::Post, "/v1/sessions/:sid/turns"),
+    (Method::Get, "/v1/sessions/:sid/turns/:tid"),
+    (Method::Post, "/v1/sessions/:sid/turns/:tid/cancel"),
+    (Method::Post, "/v1/sessions/:sid/cancel-current"),
 ];
 
 /// Whether the route answers everybody, also without a credential.

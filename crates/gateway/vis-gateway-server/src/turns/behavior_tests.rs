@@ -2143,6 +2143,224 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
 }
 
 #[cfg(feature = "identity-bootstrap")]
+/// Bob, and a session in his own project at `root`.
+fn member_session(db: &vis_store_sqlite::SqliteStore, root: &str) -> (String, String) {
+    use vis_store::{NavigationStore as _, SessionStore as _};
+    let bob = vis_store_sqlite::ownership::session::provision(db, "bob").unwrap();
+    let project = db
+        .project_create(&vis_store::NewProject {
+            owner_id: Some(bob.clone()),
+            name: "Personal".into(),
+            root: Some(root.into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let sid = db
+        .session_create(&vis_store::NewSession {
+            root: root.into(),
+            owner_id: Some(bob.clone()),
+            claimed: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    db.session_set_project(&sid, Some(&project.id)).unwrap();
+    (bob, sid)
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_member_talks_to_the_agent_only_in_an_own_session() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.reply("Secret plan of Alice.");
+        script.reply("Hello Bob.");
+        script.hold("Slow.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        let db = home.db();
+        let (bob, own) = member_session(&db, &folder.to_string_lossy());
+        let hers = h.session(Some("Alice")).await;
+        let turn = h.submit(&hers, json!({"request":"plan"})).await;
+        let her_turn = turn["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || status(&h, &hers, &her_turn).await == "completed")
+            .await;
+        let ask = async |method: &str, path: String, body: Value| {
+            let mut request =
+                Request::new(method, &path).with_body(serde_json::to_vec(&body).unwrap());
+            request
+                .headers
+                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            let response = h.gateway.handle(request.with_member(&bob)).await;
+            let Body::Bytes(bytes) = response.body else {
+                panic!("no bytes")
+            };
+            let body = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+            (response.status, body)
+        };
+        // The session of Alice looks like one that does not exist.
+        for (method, rest) in [
+            ("GET", "transcript".to_owned()),
+            ("GET", "turns".to_owned()),
+            ("POST", "turns".to_owned()),
+            ("GET", format!("turns/{her_turn}")),
+            ("POST", format!("turns/{her_turn}/cancel")),
+            ("POST", "cancel-current".to_owned()),
+        ] {
+            let asked = json!({"request":"hello"});
+            let path = format!("/v1/sessions/{hers}/{rest}");
+            let (code, body) = ask(method, path, asked).await;
+            assert_eq!(code, 404, "{method} {rest} {body}");
+            assert!(!body.to_string().contains("plan"), "{body}");
+        }
+        // Her turn is not reachable through his session either.
+        let through = format!("/v1/sessions/{own}/turns/{her_turn}");
+        assert_eq!(ask("GET", through.clone(), Value::Null).await.0, 404);
+        assert_eq!(ask("POST", through + "/cancel", Value::Null).await.0, 404);
+
+        // Only text goes to the agent: no choice of a model, no command.
+        let turns = format!("/v1/sessions/{own}/turns");
+        for extra in [
+            json!({"model":"m"}),
+            json!({"provider":"p"}),
+            json!({"extra_body":{}}),
+            json!({"reasoning_default":"high"}),
+            json!({"turn_features":{}}),
+            json!({"attachments":[]}),
+            json!({"comments":[]}),
+            json!({"turn_root":"/"}),
+            json!({"request":"/skill:x"}),
+            json!({"request":" /help"}),
+            json!({"request":"!ls"}),
+            json!({"request":"\u{1f}/help"}),
+            json!({"request":"\u{a0}/help"}),
+            json!({"request":"\u{85}\u{1f} !ls"}),
+        ] {
+            let mut body = json!({"request":"hello"});
+            for (key, value) in extra.as_object().unwrap() {
+                body[key] = value.clone();
+            }
+            let (code, answer) = ask("POST", turns.clone(), body).await;
+            assert_eq!(
+                (code, &answer["error"]["type"]),
+                (403, &json!("member/closed")),
+                "{extra}"
+            );
+        }
+        let long = json!({"request": "a".repeat(256 * 1024 + 1)});
+        let (code, refused) = ask("POST", turns.clone(), long).await;
+        assert_eq!(
+            (code, &refused["error"]["type"]),
+            (413, &json!("member/message-too-long"))
+        );
+        // The gateway stops to read a body that is too large.
+        for path in [turns.clone(), format!("/v1/sessions/{own}/cancel-current")] {
+            let read = Arc::new(AtomicU64::new(0));
+            let count = read.clone();
+            let mut request = Request::new("POST", &path).with_body_chunks(move |_| {
+                let is_open = count.fetch_add(1, Ordering::SeqCst) < 8;
+                std::task::Poll::Ready(is_open.then(|| Ok(vec![b' '; 1024 * 1024])))
+            });
+            request
+                .headers
+                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            let answer = h.gateway.handle(request.with_member(&bob)).await;
+            assert_eq!((answer.status, read.load(Ordering::SeqCst)), (413, 3));
+        }
+        assert_eq!(script.calls.lock().len(), 1);
+
+        let hello = json!({"request":"hello","idempotency_key":"k1"});
+        let (code, sent) = ask("POST", turns.clone(), hello).await;
+        assert_eq!(code, 202, "{sent}");
+        let tid = sent["turn_id"].as_str().unwrap().to_owned();
+        let one = format!("{turns}/{tid}");
+        h.until(async || ask("GET", one.clone(), Value::Null).await.1["status"] == "completed")
+            .await;
+        let page = format!("/v1/sessions/{own}/transcript");
+        let (code, page) = ask("GET", page, Value::Null).await;
+        assert_eq!(code, 200, "{page}");
+        assert!(page.to_string().contains("Hello Bob."), "{page}");
+        for query in ["", "?status=completed&status=queued%20"] {
+            let list = format!("{turns}{query}");
+            assert_eq!(ask("GET", list, Value::Null).await.0, 403, "{query}");
+        }
+        let wait = format!("{turns}/{tid}?owner_wait_ms=1");
+        assert_eq!(ask("GET", wait, Value::Null).await.0, 403);
+
+        // One running turn and a full queue.
+        let (_, slow) = ask("POST", turns.clone(), json!({"request":"slow"})).await;
+        h.until(async || script.calls.lock().len() == 3).await;
+        for n in 0..100 {
+            let body = json!({"request": format!("next {n}")});
+            assert_eq!(ask("POST", turns.clone(), body).await.0, 202, "{n}");
+        }
+        let (code, full) = ask("POST", turns.clone(), json!({"request":"over"})).await;
+        assert_eq!(
+            (code, &full["error"]["type"]),
+            (429, &json!("member/queue-limit"))
+        );
+        let queued = ask("GET", format!("{turns}?status=queued"), Value::Null)
+            .await
+            .1;
+        assert_eq!(queued["turns"].as_array().unwrap().len(), 100);
+        // The owner of the gateway has no such limit.
+        let (code, _) = h.call("POST", &turns, json!({"request":"owner"})).await;
+        assert_eq!(code, 202);
+        let slow = slow["turn_id"].as_str().unwrap();
+        let (code, ended) = ask("POST", format!("{turns}/{slow}/cancel"), Value::Null).await;
+        assert!(matches!(code, 200 | 202), "{code} {ended}");
+        h.until(async || status(&h, &own, slow).await == "cancelled")
+            .await;
+        drop(db);
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_member_does_not_read_the_message_of_a_provider_that_fails() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        let db = home.db();
+        let (_, his) = member_session(&db, &folder.to_string_lossy());
+        let hers = h.session(Some("Alice")).await;
+        // The script is empty, so each call fails with its message.
+        let mut seen = Vec::new();
+        for sid in [&hers, &his] {
+            let sent = h.submit(sid, json!({"request":"hello"})).await;
+            let tid = sent["turn_id"].as_str().unwrap();
+            h.until(async || status(&h, sid, tid).await == "failed")
+                .await;
+            let mut text = String::new();
+            for rest in [format!("turns/{tid}"), "transcript".into()] {
+                let path = format!("/v1/sessions/{sid}/{rest}");
+                text += &h.call("GET", &path, Value::Null).await.1.to_string();
+            }
+            seen.push((
+                text.contains("No scripted reply."),
+                text.contains("The model provider refused or lost the request."),
+            ));
+        }
+        assert_eq!(seen, [(true, false), (false, true)]);
+        drop(db);
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
 #[test]
 fn a_queued_turn_of_a_member_tells_nothing_about_files_of_the_host() {
     run(async {
@@ -2163,28 +2381,7 @@ fn a_queued_turn_of_a_member_tells_nothing_about_files_of_the_host() {
         std::fs::write(folder.join("own.png"), png).unwrap();
         let root = folder.to_string_lossy().into_owned();
         let db = home.db();
-        let bob = vis_store_sqlite::ownership::session::provision(&db, "bob").unwrap();
-        let sid = {
-            use vis_store::{NavigationStore as _, SessionStore as _};
-            let project = db
-                .project_create(&vis_store::NewProject {
-                    owner_id: Some(bob.clone()),
-                    name: "Personal".into(),
-                    root: Some(root.clone()),
-                    ..Default::default()
-                })
-                .unwrap();
-            let sid = db
-                .session_create(&vis_store::NewSession {
-                    root,
-                    owner_id: Some(bob),
-                    claimed: Some(true),
-                    ..Default::default()
-                })
-                .unwrap();
-            db.session_set_project(&sid, Some(&project.id)).unwrap();
-            sid
-        };
+        let (_, sid) = member_session(&db, &root);
         h.submit(&sid, json!({"request":"work"})).await;
         h.until(async || script.calls.lock().len() == 1).await;
         let request = format!(

@@ -634,6 +634,9 @@ impl NativeTurns {
         if let Some(gw) = self.gateway() {
             execution.provider = guard::guarded(execution.provider, Arc::downgrade(&gw), &sid);
         }
+        if facts.is_member() {
+            execution.provider = guard::private(execution.provider);
+        }
         let warmer = self.warmer(&sid);
         warmer.disarm();
         let cancel = Arc::new(Cancel::default());
@@ -873,12 +876,12 @@ impl NativeTurns {
             let slots = &this.0.events.turn_slots;
             let permit = if cancel.stopped() {
                 None
-            } else if let Some(permit) = slots.try_enter() {
+            } else if let Some(permit) = slots.try_enter(facts.is_member()) {
                 Some(permit)
             } else {
                 // A receipt for an admitted turn must not wait for another session.
                 driver::Policy::started(&policy);
-                slots.enter(&cancel).await
+                slots.enter(&cancel, facts.is_member()).await
             };
             // A resumed turn opens its step after the stored ones.
             let prior_steps = match this.0.store.turn_steps(sid.clone(), id.clone()).await {
@@ -1414,6 +1417,9 @@ pub(super) fn with_queue_facts(stored: gateway::Turn, queued: gateway::Turn) -> 
         ..stored
     }
 }
+
+/// How many messages of a member can wait in one session.
+const MEMBER_QUEUE: usize = 100;
 
 /// Previews of the files that the text names. The host reads no file for a member.
 fn named_files(
@@ -2006,6 +2012,15 @@ impl NativeTurns {
                     {
                         return Ok(self.submission_replay(&sid, 200, receipt));
                     }
+                }
+                let is_by_member = session.is_member()
+                    && input.author_person_id.as_deref() == session.session.owner_id.as_deref();
+                if is_by_member && queue.queued().count() >= MEMBER_QUEUE {
+                    return Err(ApiError::new(
+                        429,
+                        "member/queue-limit",
+                        "Too many messages wait in this session. Wait for the agent.",
+                    ));
                 }
                 let turn_id = NativeRandom.uuid().ok_or_else(|| {
                     ApiError::new(500, "internal-error", "Cannot generate a turn ID.")

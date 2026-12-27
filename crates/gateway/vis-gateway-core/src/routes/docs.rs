@@ -61,5 +61,8 @@ fn embedded(compressed: bool) -> Result<Vec<u8>, ApiError> {
 #[test]
 fn gzip_openapi_inflates_to_the_embedded_document() {
     let gzip = embedded(true).unwrap();
-    assert_eq!(embedded(false).unwrap(), coding::inflate(&gzip).unwrap());
+    assert_eq!(
+        embedded(false).unwrap(),
+        coding::inflate(&gzip, coding::INFLATE_LIMIT).unwrap()
+    );
 }

@@ -47,6 +47,13 @@ fn control_goal<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<
 macro_rules! route {
     ($name:ident,$op:ident) => {
         fn $name<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+            // The list of all turns has no pages.
+            if Operation::$op == Operation::List
+                && r.member().is_some()
+                && r.query_raw("status").as_deref() != Some("queued")
+            {
+                return Box::pin(async { Err(crate::member_closed()) });
+            }
             if Operation::$op == Operation::List && !g.services().turns.live_reads() {
                 return super::transcripts::list_turns(g, r, p);
             }
@@ -88,12 +95,50 @@ route!(drain, Drain);
 route!(resume, Resume);
 route!(send_now, SendNow);
 
+/// The fields of a message that a member can send. The project of the member
+/// decides the model, and a command could reach more than the agent.
+const MEMBER_FIELDS: [&str; 3] = ["request", "display_request", "idempotency_key"];
+
+/// The longest text of one message of a member, in bytes.
+const MEMBER_TEXT: usize = 256 * 1024;
+
+fn fits_for_member(body: &Value) -> bool {
+    MEMBER_FIELDS.iter().all(|field| {
+        body.get(*field)
+            .and_then(Value::as_str)
+            .is_none_or(|text| text.len() <= MEMBER_TEXT)
+    })
+}
+
+fn is_open_for_member(body: &Value) -> bool {
+    body.as_object().is_none_or(|fields| {
+        fields
+            .keys()
+            .all(|field| MEMBER_FIELDS.contains(&field.as_str()))
+            && !fields
+                .get("request")
+                .and_then(Value::as_str)
+                .is_some_and(|text| {
+                    // Each parser of commands skips other leading characters.
+                    let skipped = |c: char| {
+                        c.is_whitespace()
+                            || c.is_control()
+                            || crate::prompt::blank(c.encode_utf8(&mut [0; 4]))
+                    };
+                    text.trim_start_matches(skipped).starts_with(['/', '!'])
+                })
+    })
+}
+
 async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<Response, ApiError> {
     let sid = path_id(p.clone(), "sid");
     let tid = path_id(p, "tid");
     let owner_wait = r
         .query_raw("owner_wait_ms")
         .filter(|_| op == Operation::Get);
+    if owner_wait.is_some() && r.member().is_some() {
+        return Err(crate::member_closed());
+    }
     if owner_wait.is_some() && !g.has_named_lease(r) {
         return Err(ApiError::new(
             403,
@@ -106,6 +151,16 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
         Operation::CancelCurrent => r.body_json().await?,
         _ => Value::Null,
     };
+    if r.member().is_some() && op == Operation::Submit && !is_open_for_member(&body) {
+        return Err(crate::member_closed());
+    }
+    if r.member().is_some() && op == Operation::Submit && !fits_for_member(&body) {
+        return Err(ApiError::new(
+            413,
+            "member/message-too-long",
+            "The message is too long.",
+        ));
+    }
     let session = if valid_uuid(&sid) {
         g.services()
             .store

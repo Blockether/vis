@@ -92,7 +92,8 @@ fn header(input: &[u8]) -> Result<usize, ApiError> {
     Ok(pos)
 }
 
-pub(crate) fn inflate(mut input: &[u8]) -> Result<Vec<u8>, ApiError> {
+/// Inflate at most `limit` bytes.
+pub(crate) fn inflate(mut input: &[u8], limit: usize) -> Result<Vec<u8>, ApiError> {
     let mut output = Vec::new();
     while !input.is_empty() {
         input = input.get(header(input)?..).ok_or_else(truncated)?;
@@ -102,8 +103,8 @@ pub(crate) fn inflate(mut input: &[u8]) -> Result<Vec<u8>, ApiError> {
         loop {
             let result = inflate_chunk(&mut state, input, &mut chunk, MZFlush::None);
             input = input.get(result.bytes_consumed..).ok_or_else(invalid)?;
-            if output.len() + result.bytes_written > INFLATE_LIMIT {
-                return Err(ApiError::new(413, "payload-too-large", "The gzip request body inflates above 67108864 bytes. Send it without Content-Encoding.").closing());
+            if output.len() + result.bytes_written > limit {
+                return Err(ApiError::new(413, "payload-too-large", format!("The gzip request body inflates above {limit} bytes. Send it without Content-Encoding.")).closing());
             }
             output.extend_from_slice(chunk.get(..result.bytes_written).ok_or_else(invalid)?);
             match result.status {
@@ -259,13 +260,16 @@ mod tests {
         let data = vis_codec::wire::parse_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
         assert_eq!(data["status"]["client_replacements_total"], 1);
         let concatenated = [gzip(b"hello").as_slice(), &gzip(b" world")].concat();
-        assert_eq!(inflate(&concatenated).unwrap(), b"hello world");
+        assert_eq!(
+            inflate(&concatenated, INFLATE_LIMIT).unwrap(),
+            b"hello world"
+        );
         // Independent gzip stream, with a filename and a stored DEFLATE block.
         const EXTERNAL: &[u8] = &[
             31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 120, 0, 1, 3, 0, 252, 255, 97, 98, 99, 194, 65, 36,
             53, 3, 0, 0, 0,
         ];
-        assert_eq!(inflate(EXTERNAL).unwrap(), b"abc");
+        assert_eq!(inflate(EXTERNAL, INFLATE_LIMIT).unwrap(), b"abc");
     }
 
     #[test]
@@ -316,8 +320,11 @@ mod tests {
         let at_limit = gzip(&large[..INFLATE_LIMIT]);
         let above = gzip(&large);
         drop(large);
-        assert_eq!(inflate(&at_limit).unwrap().len(), INFLATE_LIMIT);
-        assert_eq!(inflate(&above).unwrap_err().status, 413);
+        assert_eq!(
+            inflate(&at_limit, INFLATE_LIMIT).unwrap().len(),
+            INFLATE_LIMIT
+        );
+        assert_eq!(inflate(&above, INFLATE_LIMIT).unwrap_err().status, 413);
     }
 
     #[test]
@@ -353,7 +360,7 @@ mod tests {
                     let Body::Bytes(bytes) = response.body else {
                         unreachable!()
                     };
-                    assert_eq!(inflate(&bytes).unwrap(), original);
+                    assert_eq!(inflate(&bytes, INFLATE_LIMIT).unwrap(), original);
                 }
             }
         }

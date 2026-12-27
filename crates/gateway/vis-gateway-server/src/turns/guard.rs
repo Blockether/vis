@@ -3,13 +3,16 @@
 //! a value stored after it reached the transcript, a session title or an MCP sampling
 //! request. Markers stay as they are.
 
+use std::pin::Pin;
 use std::sync::{Arc, Weak};
+use std::task::{Context, Poll};
 
 use serde_json::Value;
-use vis_engine::driver::{CallRequest, Provider, ProviderStream};
+use vis_engine::driver::{CallRequest, InputObserver, Provider, ProviderFrame, ProviderStream};
+use vis_engine::provider_failure::Failure;
 use vis_gateway_core::Gateway;
 use vis_gateway_core::secrets::{Origin, SecretRow, Secrets};
-use vis_llm_providers::canonical::{CanonicalRequest, Content, StreamFailure};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, StreamEvent, StreamFailure};
 use vis_llm_providers::ports::BoxFuture;
 
 /// A provider whose requests are masked with the secrets of one session.
@@ -69,6 +72,81 @@ impl Provider for Guarded {
                 .await?;
             self.inner.request(call).await
         })
+    }
+}
+
+/// A provider of the gateway owner that a member uses. Its messages can name the
+/// account, so only their kind goes on.
+struct Private(Arc<dyn Provider>);
+
+pub(crate) fn private(provider: Arc<dyn Provider>) -> Arc<dyn Provider> {
+    Arc::new(Private(provider))
+}
+
+const FAILED: &str = "The model provider refused or lost the request.";
+
+type Stream = Pin<Box<dyn ProviderStream>>;
+
+impl Provider for Private {
+    fn request(&self, call: CallRequest) -> BoxFuture<'_, Result<Stream, StreamFailure>> {
+        Box::pin(async move {
+            let source = match self.0.request(call).await {
+                Ok(stream) => Quiet::Open(stream),
+                Err(failure) => Quiet::Failed(Some(failure)),
+            };
+            Ok(Box::pin(source) as Stream)
+        })
+    }
+}
+
+enum Quiet {
+    Open(Stream),
+    Failed(Option<StreamFailure>),
+}
+
+impl ProviderStream for Quiet {
+    fn observe_input(self: Pin<&mut Self>, observer: InputObserver) {
+        if let Self::Open(stream) = self.get_mut() {
+            stream.as_mut().observe_input(observer);
+        }
+    }
+
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        let frame = match self.get_mut() {
+            Self::Open(stream) => std::task::ready!(stream.as_mut().poll_frame(cx)),
+            Self::Failed(failure) => failure.take().map(ProviderFrame::Failure),
+        };
+        Poll::Ready(frame.map(quiet))
+    }
+}
+
+fn quiet(frame: ProviderFrame) -> ProviderFrame {
+    let hide = |mut failure: Box<Failure>| {
+        glog!("A provider failed for a member: {}", failure.stream.message);
+        failure.stream.message = FAILED.into();
+        failure.classification.request_id = None;
+        failure.classification.error_type = None;
+        failure.classification.filter = None;
+        ProviderFrame::Classified(failure)
+    };
+    match frame {
+        // The message still decides the kind of the failure.
+        ProviderFrame::Failure(failure) | ProviderFrame::Event(StreamEvent::Error { failure }) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| time.as_millis() as u64);
+            hide(Box::new(Failure::from_stream(failure, now)))
+        }
+        ProviderFrame::Classified(failure) => hide(failure),
+        ProviderFrame::Retry(mut retry) => {
+            retry.message = FAILED.into();
+            ProviderFrame::Retry(retry)
+        }
+        ProviderFrame::Reply(mut reply) => {
+            reply.continuation.routing_trace.clear();
+            ProviderFrame::Reply(reply)
+        }
+        ProviderFrame::Event(_) | ProviderFrame::Cache(_) => frame,
     }
 }
 

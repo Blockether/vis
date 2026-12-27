@@ -60,6 +60,8 @@ type QueueSnapshot = (Vec<Turn>, Option<vis_engine::queue::Hold>);
 
 pub(crate) struct TurnSlots {
     permits: Semaphore,
+    /// All members together get half of the slots. The owner can use each one.
+    members: Semaphore,
     limit: usize,
     waiting: AtomicUsize,
 }
@@ -74,19 +76,27 @@ impl TurnSlots {
             });
         Self {
             permits: Semaphore::new(limit),
+            members: Semaphore::new((limit / 2).max(1)),
             limit,
             waiting: AtomicUsize::new(0),
         }
     }
 
-    pub(crate) fn try_enter(&self) -> Option<SemaphorePermit<'_>> {
-        self.permits.try_acquire().ok()
+    pub(crate) fn try_enter(&self, is_member: bool) -> Option<TurnSlot<'_>> {
+        let member = if is_member {
+            Some(self.members.try_acquire().ok()?)
+        } else {
+            None
+        };
+        let slot = self.permits.try_acquire().ok()?;
+        Some(TurnSlot(slot, member))
     }
 
     pub(crate) async fn enter(
         &self,
         cancel: &vis_engine::driver::Cancel,
-    ) -> Option<SemaphorePermit<'_>> {
+        is_member: bool,
+    ) -> Option<TurnSlot<'_>> {
         struct Wait<'a>(&'a AtomicUsize);
         impl Drop for Wait<'_> {
             fn drop(&mut self) {
@@ -95,9 +105,22 @@ impl TurnSlots {
         }
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let _wait = Wait(&self.waiting);
-        cancel.race(self.permits.acquire()).await?.ok()
+        // A member waits here first, and holds no slot of the owner meanwhile.
+        let member = if is_member {
+            Some(cancel.race(self.members.acquire()).await?.ok()?)
+        } else {
+            None
+        };
+        let slot = cancel.race(self.permits.acquire()).await?.ok()?;
+        Some(TurnSlot(slot, member))
     }
 }
+
+/// One running turn, and the share of the members that it uses.
+pub(crate) struct TurnSlot<'a>(
+    #[expect(dead_code, reason = "held until the turn ends")] SemaphorePermit<'a>,
+    #[expect(dead_code, reason = "held until the turn ends")] Option<SemaphorePermit<'a>>,
+);
 
 pub(crate) trait EventStore: Store {
     /// The sessions of `ids` that the store has. It reads nothing else of them.

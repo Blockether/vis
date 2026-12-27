@@ -120,6 +120,9 @@ fn keep_steps(steps: &[Step], limit: Option<usize>) -> Vec<Value> {
     kept
 }
 
+/// The most turns of one page for a member. A limit also bounds the bytes.
+const MEMBER_PAGE: i64 = 50;
+
 fn transcript<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
@@ -295,7 +298,11 @@ pub(super) fn transcript_window(
             .map(|s| s.trim().parse::<i64>().map_err(|_| bad()))
             .transpose()
     };
-    let limit = parse("limit")?.or(default_limit);
+    let mut limit = parse("limit")?.or(default_limit);
+    // A negative limit means all turns.
+    if req.member().is_some() && !limit.is_some_and(|n| (0..=MEMBER_PAGE).contains(&n)) {
+        limit = Some(MEMBER_PAGE);
+    }
     let offset = parse("offset")?;
     let iteration_limit = parse("iteration_limit")?;
     if iteration_limit.is_some_and(|n| n <= 0) {
@@ -799,5 +806,27 @@ fn duration(ms: u64) -> String {
         format!("{:.1}s", ms as f64 / 1000.0)
     } else {
         format!("{}m {}s", ms / 60_000, ms / 1000 % 60)
+    }
+}
+
+#[cfg(test)]
+mod member_tests {
+    use super::*;
+
+    #[test]
+    fn a_member_gets_no_transcript_without_an_end() {
+        let limit = |query: &str, is_member: bool| {
+            let mut request = Request::new("GET", &format!("/v1/sessions/s/transcript{query}"));
+            if is_member {
+                request = request.with_member("bob");
+            }
+            transcript_window(&request, None).unwrap().0.limit
+        };
+        for query in ["", "?limit=-1", "?limit=51", "?limit=9223372036854775807"] {
+            assert_eq!(limit(query, true), Some(MEMBER_PAGE), "{query}");
+        }
+        assert_eq!(limit("?limit=10", true), Some(10));
+        assert_eq!(limit("", false), None);
+        assert_eq!(limit("?limit=-1", false), Some(-1));
     }
 }
