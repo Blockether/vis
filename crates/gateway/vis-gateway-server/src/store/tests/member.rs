@@ -1237,7 +1237,7 @@ async fn a_member_creates_a_session_only_in_an_own_project() {
         ("extensions", json!(["any"])),
         ("client_extensions", json!({})),
         ("external_id", json!("other")),
-        ("runtime_id", json!("python")),
+        ("runtime_id", json!("rt-test")),
         ("space_ids", json!([missing])),
         ("channel", json!("telegram")),
     ] {

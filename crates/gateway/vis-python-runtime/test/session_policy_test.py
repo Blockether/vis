@@ -42,7 +42,7 @@ for found in (Path().iterdir(), Path().glob("*")):
     for same in (entry, copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
         assert str(same) == "~" and same.absolute() == Path.cwd() / "~"
 assert (literal / "notes.txt").parent == literal
-assert str(Path("~other/x")) == "~other/x"
+assert str(Path("~other/x")) == os.path.join("~other", "x")
 assert os.listdir("~") == ["notes.txt"]
 try:
     list(Path.cwd().parent.rglob("*.txt"))

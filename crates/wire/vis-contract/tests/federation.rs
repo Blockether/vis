@@ -157,8 +157,8 @@ impl Admission<'_> {
         if self.origin.map_or(self.peer, |p| p.sender.as_str()) != self.origin_peer {
             return false;
         }
-        if let Some(origin) = self.origin {
-            if self.peer != self.host
+        if let Some(origin) = self.origin
+            && (self.peer != self.host
                 || origin.audience != self.host
                 || origin.host != self.host
                 || origin.sender == self.host
@@ -168,10 +168,9 @@ impl Admission<'_> {
                 || origin.message_id != e.message_id
                 || origin.conversation_id != e.conversation_id
                 || origin.body != e.body
-                || matches!(e.body, Operation::Receipt { .. })
-            {
-                return false;
-            }
+                || matches!(e.body, Operation::Receipt { .. }))
+        {
+            return false;
         }
         match &e.body {
             Operation::Chat { .. } => true,

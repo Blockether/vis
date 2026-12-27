@@ -2014,7 +2014,7 @@ fn unnamed_failure(failure: ToolResult) -> ToolResult {
 
 #[test]
 fn a_member_reads_no_path_of_the_host_when_a_worker_does_not_start() {
-    let cause = failed("Looked for python at: /Users/alice/bin/python.".into());
+    let cause = failed("Looked for rt-test at: /Users/alice/bin/rt-test.".into());
     let shown = unnamed_failure(ToolResult {
         fatal: true,
         ..cause
