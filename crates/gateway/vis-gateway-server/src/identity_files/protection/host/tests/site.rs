@@ -908,7 +908,8 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
         enters(&unknown, None).await,
         enters("Bearer token", None).await,
     ];
-    let (alices, bobs) = (Some(Entrant::Owner), Some(Entrant::Member));
+    let (alices, bobs) = (Some(Entrant::Owner), seen[2]);
+    assert!(matches!(bobs, Some(Entrant::Member(_))));
     assert_eq!(seen, [alices, alices, bobs, None, None, None]);
 
     let remove = |key: &Key| json!({"human": hex(key.id.as_bytes())});
@@ -952,6 +953,135 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
         assert!(login(&tablet).await.is_none());
         assert!(store().is_file());
     }
+}
+
+/// Start the portal on the main store of this host, as a gateway start does.
+async fn open_main(
+    host: &Host,
+    gateway: IdentityId,
+) -> (
+    crate::store::project_admin::ProjectStore,
+    std::thread::JoinHandle<()>,
+) {
+    use crate::client_proof::site::projects::Projects;
+    use crate::store::{backend::Backend, project_admin::ProjectAdmin};
+    let main = Backend::Sqlite(host.home.join("main").to_str().unwrap().into());
+    let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
+        .await
+        .unwrap();
+    serve(host, Projects::start(store.clone(), admin).await.unwrap());
+    (store, worker)
+}
+
+/// The row that an ordinary request with this login gets.
+async fn seat(login: &str) -> Option<String> {
+    let mut headers = hyper::HeaderMap::new();
+    headers.insert("host", "gateway".parse().unwrap());
+    headers.insert("authorization", login.parse().unwrap());
+    let login = crate::server::identity::Login::read(&headers)?;
+    login.seat().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_keeps_one_own_row_in_the_main_store() {
+    let _turn = crate::server::identity::alone().await;
+    use crate::host::runtime::member;
+    use serde_json::json;
+    use vis_store_sqlite::{SqliteStore, ownership::session::Binding};
+    let (host, secret, gateway) = remote("site-seat");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    let create = |name: &str| {
+        let path = host.home.join(name);
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    };
+    create("council");
+    create("main");
+    let (store, worker) = open_main(&host, gateway).await;
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+
+    // Two first requests at once get one row. The owner needs none.
+    let member = login(&laptop).await.unwrap();
+    let (one, two) = tokio::join!(seat(&member), seat(&member));
+    let row = one.unwrap();
+    assert_eq!(two.as_ref(), Some(&row));
+    assert_eq!(seat(&owner).await, None);
+    let label = crate::client_proof::session::label(gateway, bob.id);
+    let binding = Binding {
+        row: row.clone(),
+        subject: label.clone(),
+    };
+    let open = |name: &str| SqliteStore::open(host.home.join(name)).unwrap();
+    binding.verify(&open("main")).unwrap();
+
+    // The folder of the member belongs to that row alone.
+    let files = fs::read_dir(&host.root)
+        .unwrap()
+        .map(|e| {
+            e.unwrap()
+                .path()
+                .join("personal")
+                .join(&label)
+                .join("files")
+        })
+        .find(|p| p.is_dir())
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    assert!(member::bind(&files, "another").is_err());
+    member::bind(&files, &row).unwrap();
+
+    // A restart keeps the row. Another database never gets a new one.
+    let stop = |store, worker: std::thread::JoinHandle<()>| {
+        crate::server::identity::close();
+        drop(store);
+        worker.join().unwrap();
+    };
+    stop(store, worker);
+    let rename = |from: &str, to: &str| {
+        fs::rename(host.home.join(from), host.home.join(to)).unwrap();
+    };
+    for is_other in [false, true, false] {
+        if is_other {
+            rename("main", "kept");
+            create("main");
+        }
+        let (store, worker) = open_main(&host, gateway).await;
+        let member = login(&laptop).await.unwrap();
+        let expected = (!is_other).then(|| row.clone());
+        assert_eq!(seat(&member).await, expected, "another store: {is_other}");
+        if is_other {
+            stop(store, worker);
+            rename("main", "replaced");
+            rename("kept", "main");
+            continue;
+        }
+        stop(store, worker);
+    }
+
+    // A removed person has no row, also when it was read a moment ago.
+    let (store, worker) = open_main(&host, gateway).await;
+    let (owner, member) = (login(&phone).await.unwrap(), login(&laptop).await.unwrap());
+    assert_eq!(seat(&member).await, Some(row));
+    let auth = [("authorization", owner.as_str())];
+    let remove = json!({"human": hex(bob.id.as_bytes())});
+    post("people/remove", &auth, remove).await.unwrap();
+    assert_eq!(seat(&member).await, None);
+    stop(store, worker);
 }
 
 #[tokio::test(flavor = "current_thread")]

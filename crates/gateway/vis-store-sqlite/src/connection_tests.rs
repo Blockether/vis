@@ -3465,3 +3465,18 @@ fn generation_48_preserves_attachment_fields_in_metadata() {
         assert_eq!(info.transcription_segments, row.transcription_segments);
     }
 }
+
+#[test]
+fn a_durable_write_reaches_the_disk_and_later_writes_stay_fast() {
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let mode = |db: &Connection| {
+        let read = |name| db.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
+        Ok((read("synchronous")?, read("fullfsync")?))
+    };
+    assert_eq!(store.write_durable(mode).unwrap(), (2, 1));
+    assert_eq!(store.write(mode).unwrap(), (1, 0));
+    let failed = store.write_durable(|_| Err::<(), _>(Error::Invalid("stop")));
+    assert!(failed.is_err());
+    assert_eq!(store.write(mode).unwrap(), (1, 0));
+}

@@ -4,6 +4,7 @@ pub(crate) mod council;
 pub(crate) mod people;
 pub(crate) mod personal;
 pub(crate) mod projects;
+pub(crate) mod seats;
 use super::{
     History, IdentityId, Invalid, Journal, Kind,
     authority::Authority,
@@ -100,6 +101,7 @@ pub(crate) struct Site<I> {
     /// Present once the main store is open.
     pub(super) projects: Option<projects::Projects>,
     pub(super) council: Option<council::Council>,
+    pub(super) seats: Option<seats::Seats>,
     pub(super) addresses: Vec<String>,
 }
 
@@ -142,6 +144,7 @@ impl<I: Installation> Site<I> {
             desk: None,
             projects: None,
             council: None,
+            seats: None,
             addresses: Vec::new(),
         };
         if let Some(owner) = site.installation.owner()? {

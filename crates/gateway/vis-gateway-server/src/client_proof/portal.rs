@@ -11,6 +11,7 @@ use super::{
         council::{Council, Places},
         people::Person,
         projects::{Caller, FileQuery, FileReply, Projects},
+        seats::{Seats, Taking},
     },
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -73,7 +74,8 @@ pub(crate) enum Reply {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Entrant {
     Owner,
-    Member,
+    /// One admission of one person.
+    Member([u8; 32]),
 }
 
 pub(crate) trait Portal: Send {
@@ -93,6 +95,9 @@ pub(crate) trait Portal: Send {
 
     /// Check the login of one ordinary request.
     fn enter(&self, bearer: &Bearer) -> Result<Entrant, Invalid>;
+
+    /// The row of a member in the main store. Await it without the portal.
+    fn seat(&self, bearer: &Bearer) -> Result<Taking, Invalid>;
 }
 
 #[derive(Deserialize)]
@@ -274,12 +279,14 @@ impl<I: Installation + Send> Portal for Site<I> {
     }
 
     fn attach(&mut self, projects: Projects, places: Places) -> Result<(), Invalid> {
+        self.seats = Some(Seats::new(&projects, places.main.clone()));
         self.council = Some(Council::new(projects.clone(), places));
         self.projects = Some(projects);
         let pruned = self.prune_shares();
         if pruned.is_err() {
             self.council = None;
             self.projects = None;
+            self.seats = None;
         }
         pruned
     }
@@ -295,8 +302,13 @@ impl<I: Installation + Send> Portal for Site<I> {
             .registry(|roster| roster.person(target.human))?;
         Ok(match person.role {
             Role::Owner => Entrant::Owner,
-            _ => Entrant::Member,
+            _ => Entrant::Member(person.admission),
         })
+    }
+
+    fn seat(&self, bearer: &Bearer) -> Result<Taking, Invalid> {
+        let (_, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
+        Site::seat(self, target, &credential)
     }
 }
 

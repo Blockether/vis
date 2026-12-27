@@ -15,7 +15,7 @@ use std::{
     ffi::CString,
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use vis_codec::etag::sha256;
 use vis_crypto::{IdentityId, jws::Invalid};
@@ -148,7 +148,61 @@ pub(crate) struct Files {
     base: (u64, u64),
 }
 
+/// The place of one admitted person in the main store.
+pub(crate) struct MainPin {
+    base: PathBuf,
+    label: String,
+    admission: [u8; 32],
+}
+
+impl MainPin {
+    pub(crate) fn admission(&self) -> [u8; 32] {
+        self.admission
+    }
+
+    /// The real path of the project files.
+    pub(crate) fn files(&self) -> Result<PathBuf, Invalid> {
+        let base = fs::canonicalize(&self.base).map_err(|_| Invalid)?;
+        Ok(base.join(&self.label).join("files"))
+    }
+
+    /// The first call makes the row and pins it. A stop between both leaves a row
+    /// that nobody owns. A pin without its row is an error, never a new start.
+    /// Call it only on the store thread, which runs one call at a time.
+    pub(crate) fn row(&self, store: &SqliteStore) -> Result<String, Invalid> {
+        let pins = directory(&self.base)?;
+        let name = CString::new(format!("{}.main", self.label)).map_err(|_| Invalid)?;
+        let row = match read_record(&pins.dir, &name).map_err(|_| Invalid)? {
+            Some(record) if record.len() == 68 && record[..32] == self.admission => {
+                text(&record[32..])?.to_owned()
+            }
+            Some(_) => return Err(Invalid),
+            None => {
+                let row = vis_store_sqlite::ownership::session::provision(store, &self.label)
+                    .map_err(|_| Invalid)?;
+                pins.install(&name, &[&self.admission, row.as_bytes()])
+                    .map_err(|_| Invalid)?;
+                row
+            }
+        };
+        let binding = Binding {
+            row: row.clone(),
+            subject: self.label.clone(),
+        };
+        binding.verify(store).map_err(|_| Invalid)?;
+        Ok(row)
+    }
+}
+
 impl Files {
+    pub(crate) fn main_pin(&self, base: &Path) -> MainPin {
+        MainPin {
+            base: base.to_owned(),
+            label: session::label(self.gateway, self.human),
+            admission: self.membership.admission,
+        }
+    }
+
     /// The row of this person in the own store.
     pub(crate) fn owner_pin(&self) -> String {
         self.owner.clone()

@@ -12,6 +12,7 @@ use crate::{
     identity_files::bootstrap::personal::{Membership, Personal, Policy},
 };
 use std::path::Path;
+use vis_gateway_core::membership::Role;
 use vis_store_sqlite::ownership::session::{HistoryMessage, browse::Page};
 
 /// Limits the disk that one person can fill with empty sessions.
@@ -130,6 +131,32 @@ impl<I: Installation> Site<I> {
                 .join(session::label(target.gateway, target.human)),
             base: policy.base.to_owned(),
         })
+    }
+
+    /// The row of a member in the main store. The first entry creates Personal too.
+    pub(crate) fn seat(
+        &self,
+        target: Target,
+        credential: &Credential,
+    ) -> Result<super::seats::Taking, Invalid> {
+        let entry = self.entry(target, credential)?;
+        let policy = &entry.policy;
+        if policy.person.role == Role::Owner {
+            return Err(Invalid);
+        }
+        let seats = self.seats.as_ref().ok_or(Invalid)?;
+        if let Some(row) = seats.held(&policy.person.admission) {
+            return Ok(Box::pin(std::future::ready(Ok(row))));
+        }
+        let files = Personal::enter_files(
+            &entry.state.authority,
+            credential,
+            target,
+            &entry.parties,
+            policy.base,
+            policy,
+        )?;
+        Ok(seats.take(files.main_pin(policy.base)))
     }
 
     /// The first entry creates Personal. Later entries return the same one.

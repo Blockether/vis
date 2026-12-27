@@ -1,0 +1,48 @@
+//! The row of each member in the main store. The row is pinned outside the
+//! database, so nobody becomes its owner through a name in the database.
+use super::{Invalid, projects::Projects};
+use crate::{identity_files::bootstrap::personal::MainPin, store::project_admin::ProjectStore};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use vis_codec::{future::BoxFuture, lock::Lock};
+use vis_store_sqlite::SqliteStore;
+
+pub(crate) type Taking = BoxFuture<'static, Result<String, Invalid>>;
+
+pub(crate) struct Seats {
+    store: ProjectStore,
+    /// The directory of the main store.
+    main: PathBuf,
+    /// The checked row of each admission in this gateway run.
+    held: Arc<Lock<HashMap<[u8; 32], String>>>,
+}
+
+impl Seats {
+    pub(crate) fn new(projects: &Projects, main: PathBuf) -> Self {
+        Self {
+            store: projects.store.clone(),
+            main,
+            held: Arc::default(),
+        }
+    }
+
+    pub(super) fn held(&self, admission: &[u8; 32]) -> Option<String> {
+        self.held.lock().get(admission).cloned()
+    }
+
+    /// The store thread runs one job at a time, so two first requests of one
+    /// person get the same row.
+    pub(super) fn take(&self, pin: MainPin) -> Taking {
+        let (store, main, held) = (self.store.clone(), self.main.clone(), self.held.clone());
+        Box::pin(async move {
+            let taken = store.call(move |_| {
+                let closed = |_| vis_store::Error::Closed;
+                let row = pin.row(&SqliteStore::open(&main)?).map_err(closed)?;
+                let files = pin.files().map_err(closed)?;
+                crate::host::runtime::member::bind(&files, &row)?;
+                held.lock().insert(pin.admission(), row.clone());
+                Ok(row)
+            });
+            taken.await.map_err(|_| Invalid)
+        })
+    }
+}

@@ -441,6 +441,37 @@ impl SqliteStore {
         self.write_scoped(|conn| Ok((f(conn)?, None)))
     }
 
+    #[cfg(any(test, feature = "authority"))]
+    /// Like `write`, but the disk holds the change before this returns. A record
+    /// outside the database can then name it.
+    pub(crate) fn write_durable<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T>,
+    ) -> vis_store::Result<T> {
+        Ok(self.write_durable_local(f)?)
+    }
+
+    #[cfg(any(test, feature = "authority"))]
+    fn write_durable_local<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        if self.own.is_some() {
+            return Err(Error::Invalid("A store reader cannot write."));
+        }
+        let pool = self.pool()?;
+        let mut conn = pool
+            .writer
+            .lock()
+            .map_err(|_| Error::Invalid("Cannot lock the store writer."))?;
+        let before = conn.total_changes();
+        // On macOS only `fullfsync` empties the cache of the disk too.
+        conn.pragma_update(None, "fullfsync", true)?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let value = transaction(&mut conn, f);
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "fullfsync", false)?;
+        pool.account(None, before, conn.total_changes());
+        value
+    }
+
     /// Only for metadata owned by this session alone.
     pub(crate) fn write_session_metadata<T>(
         &self,

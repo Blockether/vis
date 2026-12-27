@@ -41,7 +41,7 @@ pub const MAIN_OWNER: &str = "local";
 /// The host pins the returned random row ID to the verified subject outside
 /// the session DB. Never discover a binding by scanning existing owner names.
 pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String> {
-    store.write(|db| {
+    store.write_durable(|db| {
         let id = new_id(db)?;
         db.execute(
             "INSERT INTO owner(id,name,created_at) VALUES(?1,?2,?3)",

@@ -250,3 +250,19 @@ fn a_route_that_reads_the_body_stops_when_the_login_ends_meanwhile() {
     assert!(readers > 5, "only {readers} routes read the body");
     assert_eq!(passed, Vec::<String>::new());
 }
+
+/// The host knows the person, but could not read the row of this person.
+#[test]
+fn a_member_without_a_row_is_refused_everywhere() {
+    let gateway = open_gateway();
+    let mut passed = Vec::new();
+    for route in ROUTES {
+        let mut request = Request::new(route.method.as_str(), &filled(route.path));
+        request.headers.insert("x-vis-protocol", "26");
+        let status = ready(gateway.handle(request.with_member(""))).status;
+        if status != 401 {
+            passed.push(format!("{status} {} {}", route.method.as_str(), route.path));
+        }
+    }
+    assert_eq!(passed, Vec::<String>::new());
+}

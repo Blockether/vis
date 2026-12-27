@@ -166,18 +166,33 @@ impl Login {
     }
 
     /// No answer in time counts as a login that ended.
-    pub(crate) async fn is_owner(self) -> bool {
-        let entrant = tokio::time::timeout(ANSWER, self.entrant()).await;
-        entrant == Ok(Some(Entrant::Owner))
+    pub(crate) async fn checked(&self) -> Option<Entrant> {
+        tokio::time::timeout(ANSWER, self.entrant()).await.ok()?
     }
 
-    /// End an open answer when the login of the owner ends.
+    /// Whether the login still belongs to the same admission.
+    pub(crate) async fn is_still(self, entrant: Entrant) -> bool {
+        self.checked().await == Some(entrant)
+    }
+
+    /// The row of a member in the main store.
+    pub(crate) async fn seat(&self) -> Option<String> {
+        let bearer = self.0.clone();
+        let work = async {
+            let taking =
+                crate::host::spawn_blocking(move || PORTAL.lock().as_ref()?.seat(&bearer).ok());
+            taking.await.ok()??.await.ok()
+        };
+        tokio::time::timeout(ANSWER, work).await.ok()?
+    }
+
+    /// End an open answer when the login ends.
     /// `since` is the start of its last good check.
-    pub(crate) fn guard(self, body: Body, since: std::time::Instant) -> Body {
+    pub(crate) fn guard(self, entrant: Entrant, body: Body, since: std::time::Instant) -> Body {
         let Body::Stream(mut stream) = body else {
             return body;
         };
-        let check = move || self.clone().is_owner();
+        let check = move || self.clone().is_still(entrant);
         let next = move |cx: &mut Context<'_>| stream.as_mut().poll_next(cx);
         watched(next, since, CHECK, CHECK + ANSWER, check)
     }
@@ -321,6 +336,7 @@ pub(crate) async fn probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client_proof::site::seats::Taking;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -350,6 +366,11 @@ mod tests {
                 return Err(Invalid);
             }
             (*ENTRANT.lock()).ok_or(Invalid)
+        }
+
+        fn seat(&self, _: &Bearer) -> Result<Taking, Invalid> {
+            let row = "00000000-0000-4000-8000-000000000066";
+            Ok(Box::pin(std::future::ready(Ok(row.into()))))
         }
     }
 
@@ -530,7 +551,7 @@ mod tests {
             if entry != "ordinary" {
                 *ENTRANT.lock() = match entry.as_str() {
                     "owner" => Some(Entrant::Owner),
-                    "member" => Some(Entrant::Member),
+                    "member" => Some(Entrant::Member([1; 32])),
                     _ => None,
                 };
                 *GATEWAY.lock() = Some(vis_crypto::IdentityId::from_genesis(b"{}").unwrap());
@@ -604,7 +625,8 @@ mod tests {
         let expected = [
             (401, 200, 401),
             (401, 200, 200),
-            (401, 200, 401),
+            // The host knows the member, and no route is open for members.
+            (401, 200, 403),
             (200, 200, 401),
         ];
         assert_eq!(statuses, expected);

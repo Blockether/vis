@@ -1354,7 +1354,7 @@ async fn answer(
     );
     request.peer = peer;
     copy_headers(&parts.headers, &mut request);
-    // A member stays without a mark, so the core refuses the request.
+    // Without a mark the core refuses a request that names a person.
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
@@ -1364,16 +1364,25 @@ async fn answer(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let owner = match identity::Login::read(&parts.headers).filter(|_| !peer.jailed) {
-        Some(login) if login.clone().is_owner().await => Some(login),
-        _ => None,
-    };
+    let mut login = None;
     #[cfg(all(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    if owner.is_some() {
-        request = request.with_owner_login();
+    if !peer.jailed
+        && let Some(sent) = identity::Login::read(&parts.headers)
+        && let Some(entrant) = sent.checked().await
+    {
+        use crate::client_proof::portal::Entrant;
+        match entrant {
+            Entrant::Owner => request = request.with_owner_login(),
+            Entrant::Member(_) => {
+                // Without a row the core refuses each route, also the open ones.
+                let row = sent.seat().await.unwrap_or_default();
+                request = request.with_member(&row);
+            }
+        }
+        login = Some((sent, entrant));
     }
     // The login can end while the body arrives.
     let mut recheck: Option<Pin<Box<dyn Future<Output = bool> + Send>>> = None;
@@ -1381,8 +1390,8 @@ async fn answer(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    if let Some(login) = owner.clone() {
-        recheck = Some(Box::pin(login.is_owner()));
+    if let Some((login, entrant)) = login.clone() {
+        recheck = Some(Box::pin(login.is_still(entrant)));
     }
     let heal = parts.method == hyper::Method::GET
         && matches!(request.path.as_str(), "/healthz" | "/readyz")
@@ -1406,9 +1415,9 @@ async fn answer(
                 }
                 None => {
                     if let Some(check) = recheck.as_mut() {
-                        let is_owner = std::task::ready!(check.as_mut().poll(cx));
+                        let is_live = std::task::ready!(check.as_mut().poll(cx));
                         recheck = None;
-                        if !is_owner {
+                        if !is_live {
                             return Poll::Ready(Some(Err(vis_gateway_core::ApiError::new(
                                 401,
                                 "unauthorized",
@@ -1427,9 +1436,9 @@ async fn answer(
         feature = "identity-bootstrap",
         any(target_os = "macos", target_os = "linux")
     ))]
-    let response = match owner {
-        Some(login) => vis_gateway_core::Response {
-            body: login.guard(response.body, since),
+    let response = match login {
+        Some((login, entrant)) => vis_gateway_core::Response {
+            body: login.guard(entrant, response.body, since),
             ..response
         },
         None => response,
