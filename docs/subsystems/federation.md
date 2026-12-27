@@ -40,6 +40,26 @@ Production must establish all of the following before acting:
    outbox drain, before start and before result release. Suppress unauthorized
    results. Private local work can continue. No transfer of the owner's rights.
 
+## Endpoint resolution
+
+Pin the gateway's genesis ID independently of its address. Only local policy
+may set or change an address. The route stores a host and an explicit port,
+not a URL, identity document, profile, alias or credentials. Accept IPv4,
+bracketed IPv6 and ASCII DNS names. Use an absolute DNS name for lookup, with
+no search suffix. Do not select a transport from an address or follow redirects.
+Do not discover routes from peer messages or publish the local routing table.
+
+Resolve only against the pinned gateway's current verified history and journal.
+Return a local dial plan containing the address and the expected identity,
+epoch and public keys. A DNS result, open socket or certificate name never
+replaces this authority. Treat the dial plan as a snapshot, not authentication.
+FED-03 must authenticate both sides before releasing any profile or application
+data, and recheck current route and authority before admitting the channel.
+Serialize this final check with local route and identity updates. A route
+change cannot change the pin or confer new rights. Profiles remain separate,
+under their existing recipient checks. There is no discovery, dialing,
+route persistence, or peer-facing endpoint exchange in FED-02.
+
 ## Payload
 
 Require canonical UTF-8 JSON (Vis RFC 8785 profile, safe integers only).

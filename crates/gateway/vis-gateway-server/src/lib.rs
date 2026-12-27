@@ -38,6 +38,15 @@ mod compat;
 pub mod config;
 mod discovery;
 mod events;
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "FED-03 supplies the authenticated transport caller"
+    )
+)]
+mod federation;
 mod host;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod identity_files;
