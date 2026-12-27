@@ -9,7 +9,7 @@ use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     ports::{
         DecisionInput, DecisionQuestion, DecisionRefusal as Refusal, LocalDecision, Precision,
-        QuestionKind, Residency, ResidencyState,
+        QuestionKind, Residency,
     },
     services::ApiFuture,
 };
@@ -18,10 +18,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use vis_contract::{
     foreign,
-    gateway::{
-        DecisionModel, DecisionModelResidency, DecisionModelVariants, DecisionModelVariantsInt8,
-        DecisionModels,
-    },
+    gateway::{DecisionModel, DecisionModelVariants, DecisionModelVariantsInt8, DecisionModels},
 };
 
 pub(super) const ROUTES: super::Area = &[
@@ -44,11 +41,6 @@ async fn residency(g: &Gateway, model: &str) -> Result<Residency, ApiError> {
 
 async fn local_row(g: &Gateway, name: &str, revision: &str) -> Result<DecisionModel, ApiError> {
     let Residency { installed, state } = residency(g, name).await?;
-    let state = match state {
-        ResidencyState::Cold => DecisionModelResidency::Cold,
-        ResidencyState::Loading => DecisionModelResidency::Loading,
-        ResidencyState::Ready => DecisionModelResidency::Ready,
-    };
     let int8 = DecisionModelVariantsInt8 {
         installed,
         residency: state,

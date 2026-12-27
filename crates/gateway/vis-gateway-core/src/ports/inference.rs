@@ -5,7 +5,10 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::pin::Pin;
-use vis_contract::voice::{SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit};
+use vis_contract::{
+    gateway::DecisionModelResidency,
+    voice::{SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -81,15 +84,7 @@ pub type JobUpdates = Pin<Box<dyn Stream<Item = SpeechJob> + Send>>;
 #[derive(Clone, Debug, Default)]
 pub struct Residency {
     pub installed: bool,
-    pub state: ResidencyState,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ResidencyState {
-    #[default]
-    Cold,
-    Loading,
-    Ready,
+    pub state: DecisionModelResidency,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

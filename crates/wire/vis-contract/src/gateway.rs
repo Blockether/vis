@@ -34,6 +34,13 @@ impl Default for RequestKind {
     }
 }
 
+/// A model is not in memory until something loads it.
+impl Default for DecisionModelResidency {
+    fn default() -> Self {
+        Self::Cold
+    }
+}
+
 /// A queued message waits for its own turn, unless its sender asks for the next step.
 impl Default for TurnDelivery {
     fn default() -> Self {

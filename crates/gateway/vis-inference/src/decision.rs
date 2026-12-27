@@ -10,9 +10,8 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vis_gateway_core::ports::{
-    DecisionRefusal, LocalDecision, Precision, Residency, ResidencyState,
-};
+use vis_contract::gateway::DecisionModelResidency;
+use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, Precision, Residency};
 
 enum Runner {
     Edge(edge::Runner),
@@ -40,7 +39,7 @@ struct Loaded {
 pub(crate) struct Store {
     root: PathBuf,
     resident: Mutex<Option<Loaded>>,
-    state: Mutex<Option<(&'static str, ResidencyState)>>,
+    state: Mutex<Option<(&'static str, DecisionModelResidency)>>,
 }
 
 impl fmt::Debug for Store {
@@ -87,7 +86,7 @@ impl Store {
         }
         // Queries do not wait for the model to load or finish a prediction.
         let state = if self.resident.is_poisoned() {
-            ResidencyState::Cold
+            DecisionModelResidency::Cold
         } else {
             self.state
                 .lock()
@@ -179,11 +178,16 @@ impl Store {
             resident
         });
         if resident.as_ref().is_none_or(|loaded| loaded.id != id) {
-            self.set_state(Some((id, ResidencyState::Loading)));
+            self.set_state(Some((id, DecisionModelResidency::Loading)));
             // Drop the former model before allocating the next one.
             *resident = None;
             let runner = Runner::open(id, &self.path(model));
-            self.set_state(runner.as_ref().ok().map(|_| (id, ResidencyState::Ready)));
+            self.set_state(
+                runner
+                    .as_ref()
+                    .ok()
+                    .map(|_| (id, DecisionModelResidency::Ready)),
+            );
             *resident = Some(Loaded {
                 id,
                 runner: runner?,
@@ -205,7 +209,7 @@ impl Store {
         result
     }
 
-    fn set_state(&self, value: Option<(&'static str, ResidencyState)>) {
+    fn set_state(&self, value: Option<(&'static str, DecisionModelResidency)>) {
         *lock(&self.state) = value;
     }
 }
