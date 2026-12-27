@@ -551,16 +551,16 @@ function EditorGlyph({ icon: Icon, span, center = 12, middle = center, className
 const PREVIEW_GLYPHS = {
   comment: { icon: MessageSquarePlus, span: 22, middle: 12.5 },
   select: { icon: SquareDashedMousePointer, span: 21, center: 12.5 },
-  previous: { icon: ChevronLeft, span: 13.3 },
-  next: { icon: ChevronRight, span: 13.3 },
-  choose: { icon: ChevronDown, span: 13.3 },
+  previous: { icon: ChevronLeft, span: 20 },
+  next: { icon: ChevronRight, span: 20 },
+  choose: { icon: ChevronDown, span: 20 },
   reset: { icon: Undo2, span: 19.5, center: 11.75, middle: 11.5 },
   settings: { icon: SlidersHorizontal, span: 20 },
   expand: { icon: Maximize2, span: 20 },
   collapse: { icon: Minimize2, span: 20 },
 };
 
-/** The marks of the bar under a visualization. Their ink has one size, the arrows too. */
+/** The marks of the bar under a visualization. Their ink has one size. The arrows are as large as elsewhere in the app. */
 export function PreviewBarIcon({ name }: { name: keyof typeof PREVIEW_GLYPHS }) {
   return <EditorGlyph {...PREVIEW_GLYPHS[name]} className="size-(--vis-icon-action) shrink-0" />;
 }

@@ -136,7 +136,7 @@ it('counts every quick click before the frame answers', () => {
   expect(edit).toHaveBeenLastCalledWith({variant: 2});
 });
 
-// User report: the arrows looked smaller than the other icons, and full screen had another bar.
+// User report: the arrows were larger than elsewhere in the app, and full screen had another bar.
 it('draws the bar at one icon size and leaves full screen from the place that opened it', () => {
   const close = vi.fn();
   const bar = {view: {variants: ['A', 'B'], active: 0, groups: []}, edit: vi.fn(), prepare: vi.fn(),
@@ -144,10 +144,10 @@ it('draws the bar at one icon size and leaves full screen from the place that op
   const {container, rerender} = render(<VisualizationControls {...bar} expand={vi.fn()} />);
   const glyphs = () => [...container.querySelectorAll('button svg')];
   const count = glyphs().length;
-  // A tighter view box draws the small Lucide chevron as large as its neighbours.
+  // The plain view box of Lucide, as in every other chevron.
   const width = (name: string) => Number(screen.getByRole('button', {name}).querySelector('svg')!.getAttribute('viewBox')!.split(' ')[2]);
-  expect(width('Next variant')).toBe(width('Previous variant'));
-  expect(12 / width('Next variant')).toBeCloseTo(18 / width('Expand visualization'), 1);
+  expect(width('Next variant')).toBe(24);
+  expect(width('Previous variant')).toBe(24);
   rerender(<VisualizationControls {...bar} collapse={close} />);
   expect(glyphs()).toHaveLength(count);
   fireEvent.click(screen.getByRole('button', {name: 'Exit full screen'}));
