@@ -55,6 +55,8 @@ mod settings;
 mod snapshot;
 mod snapshot_plan;
 pub mod spaces;
+#[cfg(feature = "authority")]
+pub mod steering;
 mod steps;
 mod tasks;
 mod turns;

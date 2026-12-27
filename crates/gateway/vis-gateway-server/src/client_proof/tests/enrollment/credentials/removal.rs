@@ -223,6 +223,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             },
         ],
         [&alice_id, &bob_id],
+        &dir,
         &policy,
         &generation,
         &publish,

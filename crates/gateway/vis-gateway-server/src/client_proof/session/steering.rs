@@ -1,20 +1,47 @@
-//! One private, host-owned admission ledger per live session. Drop on restart.
+//! One private, host-owned admission ledger per session. Never replay a send on open.
 //! No worker, model, event or transcript access is granted by this module.
 use super::{Approved, IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
-use std::{collections::HashMap, num::NonZeroU64};
-use vis_codec::id::SharedSpaceId;
+use std::num::NonZeroU64;
+use vis_codec::{etag::Sha256, id::SharedSpaceId};
+pub(crate) use vis_store_sqlite::steering::Right;
+use vis_store_sqlite::steering::{Grant, Ledger, Phase, Receipt, State};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Right {
-    Send,
-    Read,
-    Observe,
-    Interrupt,
-    Approve,
+// A full ledger denies new sends, never retries, withdrawals or revocations.
+const SESSION_LIMIT: usize = 4096;
+const PERSON_LIMIT: usize = 256;
+const PENDING_LIMIT: usize = 16;
+const GRANT_LIMIT: usize = 1024;
+
+/// Private host state, not a delivery receipt for a peer. Only a fresh start
+/// transition can claim work, even after an interrupted release.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Admission {
+    New,
+    Retry(Phase),
 }
-impl Right {
-    pub(crate) const SHARED: [Self; 3] = [Self::Send, Self::Read, Self::Observe];
+
+/// One private directory and independent host anchor for this exact assignment.
+/// Never provision a missing anchor during a reopen.
+pub(crate) fn scope_key(
+    owner: Target,
+    id: &str,
+    personal: Option<session::PersonalPin<'_>>,
+) -> [u8; 32] {
+    let mut hash = Sha256::new()
+        .chain_update(b"vis:steering-session\0")
+        .chain_update(owner.gateway.as_bytes())
+        .chain_update(owner.human.as_bytes());
+    let mut field = |value: &str| {
+        hash.update((value.len() as u64).to_be_bytes());
+        hash.update(value.as_bytes());
+    };
+    field(id);
+    if let Some(pin) = personal {
+        field(pin.project);
+        field(pin.root);
+    }
+    hash.finalize()
 }
 
 /// The host derives this from the verified delivery channel, not message text.
@@ -60,36 +87,26 @@ pub(crate) struct Current {
     pub publish: Option<Publication>,
 }
 type Policy<'a> = dyn Fn(Scope<'_>) -> Option<Current> + 'a;
-struct Grant {
-    person: IdentityId,
-    origin: Origin,
-    rights: Vec<Right>,
-    epoch: NonZeroU64,
-    revision: u64,
-}
-#[derive(PartialEq, Eq)]
-enum Phase {
-    Pending,
-    Started,
-    Released,
-    Withdrawn,
-}
-struct Receipt {
-    person: IdentityId,
-    revision: u64,
-    digest: String,
-    phase: Phase,
+impl Origin {
+    fn space(&self) -> Option<&str> {
+        match self {
+            Self::Direct => None,
+            Self::Space(id) => Some(id.as_str()),
+        }
+    }
 }
 
-pub(crate) struct Desk<'a, R> {
+struct Access<'a, R> {
     sessions: &'a Sessions<'a, R>,
     owner: Target,
     id: String,
     personal: Option<session::PersonalPin<'a>>,
     policy: &'a Policy<'a>,
-    revision: u64,
-    grants: Vec<Grant>,
-    receipts: HashMap<[u8; 32], Receipt>,
+}
+
+pub(crate) struct Desk<'a, R> {
+    access: Access<'a, R>,
+    ledger: Ledger,
 }
 
 impl<'a, R: Approved> Desk<'a, R> {
@@ -99,30 +116,35 @@ impl<'a, R: Approved> Desk<'a, R> {
         id: &str,
         personal: Option<session::PersonalPin<'a>>,
         policy: &'a Policy<'a>,
+        ledger: Ledger,
     ) -> Result<Self, Invalid> {
+        if ledger.scope() != scope_key(owner.target, id, personal) {
+            return Err(Invalid);
+        }
         let mut desk = Self {
-            sessions,
-            owner: owner.target,
-            id: id.into(),
-            personal,
-            policy,
-            revision: 0,
-            grants: Vec::new(),
-            receipts: HashMap::new(),
+            access: Access {
+                sessions,
+                owner: owner.target,
+                id: id.into(),
+                personal,
+                policy,
+            },
+            ledger,
         };
-        desk.live(owner, |_, _| Ok(()))?;
+        desk.live(owner, |_, _, _| Ok(()))?;
         Ok(desk)
     }
 
     fn live<T>(
         &mut self,
         client: &Client<'_, R>,
-        commit: impl FnOnce(&mut Self, IdentityId) -> Result<T, Invalid>,
+        commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
-        let sessions = self.sessions;
+        let access = &self.access;
+        let sessions = access.sessions;
         let target = client.target;
         if !std::ptr::eq(sessions.authority, client.authority)
-            || target.gateway != self.owner.gateway
+            || target.gateway != access.owner.gateway
         {
             return Err(Invalid);
         }
@@ -130,13 +152,13 @@ impl<'a, R: Approved> Desk<'a, R> {
             .authority
             .interactive(client.credential, target, client.parties, |proof| {
                 sessions.binding(target)?;
-                let binding = sessions.binding(self.owner)?;
-                if let Some(pin) = self.personal {
+                let binding = sessions.binding(access.owner)?;
+                if let Some(pin) = access.personal {
                     binding
-                        .personal_title(sessions.store, pin.project, pin.root, &self.id)
+                        .personal_title(sessions.store, pin.project, pin.root, &access.id)
                         .map_err(|_| Invalid)?;
                 } else if binding
-                    .resume(sessions.store, &self.id)
+                    .resume(sessions.store, &access.id)
                     .map_err(|_| Invalid)?
                     .is_none_or(|s| s.archived_at.is_some())
                 {
@@ -145,19 +167,15 @@ impl<'a, R: Approved> Desk<'a, R> {
                 if !proof.current() {
                     return Err(Invalid);
                 }
-                commit(self, target.human)
+                self.ledger
+                    .update(
+                        || proof.current(),
+                        |state| commit(access, state, target.human).ok(),
+                    )
+                    .map_err(|_| Invalid)
             })?
     }
 
-    fn current(&self, person: IdentityId, origin: &Origin) -> Result<Current, Invalid> {
-        (self.policy)(Scope {
-            owner: self.owner.human,
-            sender: person,
-            session: &self.id,
-            origin,
-        })
-        .ok_or(Invalid)
-    }
     pub(crate) fn grant(
         &mut self,
         client: &Client<'_, R>,
@@ -165,7 +183,7 @@ impl<'a, R: Approved> Desk<'a, R> {
         origin: Origin,
         rights: &[Right],
     ) -> Result<(), Invalid> {
-        self.live(client, |desk, actor| {
+        self.live(client, |desk, state, actor| {
             if actor != desk.owner.human
                 || actor == person
                 || rights.is_empty()
@@ -180,21 +198,34 @@ impl<'a, R: Approved> Desk<'a, R> {
             }
             desk.sessions.members.owner(desk.owner.gateway, person)?;
             let epoch = desk.current(person, &origin)?.epoch;
-            desk.revision = desk.revision.checked_add(1).ok_or(Invalid)?;
-            desk.remove(person, &origin);
-            desk.grants.push(Grant {
-                person,
-                origin,
+            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
+            Self::remove(state, person, &origin);
+            if state.grants.len() >= GRANT_LIMIT {
+                return Err(Invalid);
+            }
+            state.grants.push(Grant {
+                person: *person.as_bytes(),
+                space: origin.space().map(str::to_owned),
                 rights: rights.to_vec(),
                 epoch,
-                revision: desk.revision,
+                revision: state.revision,
             });
             Ok(())
         })
     }
-    fn remove(&mut self, person: IdentityId, origin: &Origin) {
-        self.grants
-            .retain(|g| g.person != person || g.origin != *origin);
+    fn remove(state: &mut State, person: IdentityId, origin: &Origin) {
+        if let Some(index) = state
+            .grants
+            .iter()
+            .position(|g| g.person == *person.as_bytes() && g.space.as_deref() == origin.space())
+        {
+            let removed = state.grants.swap_remove(index);
+            for receipt in state.receipts.values_mut() {
+                if receipt.revision == removed.revision && receipt.phase == Phase::Pending {
+                    receipt.phase = Phase::Withdrawn;
+                }
+            }
+        }
     }
     pub(crate) fn revoke(
         &mut self,
@@ -202,34 +233,13 @@ impl<'a, R: Approved> Desk<'a, R> {
         person: IdentityId,
         origin: &Origin,
     ) -> Result<(), Invalid> {
-        self.live(client, |desk, actor| {
+        self.live(client, |desk, state, actor| {
             if actor != desk.owner.human {
                 return Err(Invalid);
             }
-            desk.remove(person, origin);
+            Self::remove(state, person, origin);
             Ok(())
         })
-    }
-    fn require(
-        &self,
-        person: IdentityId,
-        id: &str,
-        origin: &Origin,
-        right: Right,
-    ) -> Result<(u64, Current), Invalid> {
-        if self.id != id {
-            return Err(Invalid);
-        }
-        let grant = self
-            .grants
-            .iter()
-            .find(|g| g.person == person && g.origin == *origin && g.rights.contains(&right))
-            .ok_or(Invalid)?;
-        let current = self.current(person, origin)?;
-        if grant.epoch != current.epoch {
-            return Err(Invalid);
-        }
-        Ok((grant.revision, current))
     }
     pub(crate) fn check(
         &mut self,
@@ -238,44 +248,51 @@ impl<'a, R: Approved> Desk<'a, R> {
         origin: &Origin,
         right: Right,
     ) -> Result<(), Invalid> {
-        self.live(client, |desk, person| {
-            desk.require(person, id, origin, right).map(|_| ())
+        self.live(client, |desk, state, person| {
+            desk.require(state, person, id, origin, right).map(|_| ())
         })
     }
     pub(crate) fn accept(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
-    ) -> Result<(), Invalid> {
-        self.live(client, |desk, person| {
+    ) -> Result<Admission, Invalid> {
+        self.live(client, |desk, state, person| {
             let (revision, _) =
-                desk.require(person, request.session, request.origin, Right::Send)?;
+                desk.require(state, person, request.session, request.origin, Right::Send)?;
             if request.operation == [0; 32] || request.text.trim().is_empty() {
                 return Err(Invalid);
             }
-            let digest = vis_codec::etag::sha256_hex(request.text.as_bytes());
-            if let Some(saved) = desk.receipts.get(&request.operation) {
-                return (saved.person == person
+            let digest = Sha256::digest(request.text.as_bytes());
+            if let Some(saved) = state.receipts.get(&request.operation) {
+                return (saved.person == *person.as_bytes()
                     && saved.revision == revision
                     && saved.digest == digest
                     && saved.phase != Phase::Withdrawn)
-                    .then_some(())
+                    .then_some(Admission::Retry(saved.phase))
                     .ok_or(Invalid);
             }
             // Never evict a live deduplication key to admit another operation.
-            if desk.receipts.len() >= 4096 {
+            let own = state
+                .receipts
+                .values()
+                .filter(|r| r.person == *person.as_bytes());
+            if state.receipts.len() >= SESSION_LIMIT
+                || own.clone().count() >= PERSON_LIMIT
+                || own.filter(|r| r.phase == Phase::Pending).count() >= PENDING_LIMIT
+            {
                 return Err(Invalid);
             }
-            desk.receipts.insert(
+            state.receipts.insert(
                 request.operation,
                 Receipt {
-                    person,
+                    person: *person.as_bytes(),
                     revision,
                     digest,
                     phase: Phase::Pending,
                 },
             );
-            Ok(())
+            Ok(Admission::New)
         })
     }
     fn advance(
@@ -286,13 +303,13 @@ impl<'a, R: Approved> Desk<'a, R> {
         to: Phase,
         reply: Option<&str>,
     ) -> Result<(), Invalid> {
-        self.live(client, |desk, person| {
+        self.live(client, |desk, state, person| {
             let (revision, current) =
-                desk.require(person, request.session, request.origin, Right::Send)?;
-            let saved = desk.receipts.get_mut(&request.operation).ok_or(Invalid)?;
-            if saved.person != person
+                desk.require(state, person, request.session, request.origin, Right::Send)?;
+            let saved = state.receipts.get_mut(&request.operation).ok_or(Invalid)?;
+            if saved.person != *person.as_bytes()
                 || saved.revision != revision
-                || saved.digest != vis_codec::etag::sha256_hex(request.text.as_bytes())
+                || saved.digest != Sha256::digest(request.text.as_bytes())
                 || saved.phase != from
             {
                 return Err(Invalid);
@@ -336,5 +353,42 @@ impl<'a, R: Approved> Desk<'a, R> {
             Some(reply),
         )?;
         Ok((request.origin.clone(), reply))
+    }
+}
+impl<R> Access<'_, R> {
+    fn current(&self, person: IdentityId, origin: &Origin) -> Result<Current, Invalid> {
+        (self.policy)(Scope {
+            owner: self.owner.human,
+            sender: person,
+            session: &self.id,
+            origin,
+        })
+        .ok_or(Invalid)
+    }
+    fn require(
+        &self,
+        state: &State,
+        person: IdentityId,
+        id: &str,
+        origin: &Origin,
+        right: Right,
+    ) -> Result<(u64, Current), Invalid> {
+        if self.id != id {
+            return Err(Invalid);
+        }
+        let grant = state
+            .grants
+            .iter()
+            .find(|g| {
+                g.person == *person.as_bytes()
+                    && g.space.as_deref() == origin.space()
+                    && g.rights.contains(&right)
+            })
+            .ok_or(Invalid)?;
+        let current = self.current(person, origin)?;
+        if grant.epoch != current.epoch {
+            return Err(Invalid);
+        }
+        Ok((grant.revision, current))
     }
 }
