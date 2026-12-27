@@ -193,6 +193,78 @@ fn read(ledger: &mut Ledger) -> crate::Result<State> {
 }
 
 #[test]
+fn frequent_restarts_bound_receipts_and_deny_old_ids() {
+    let mut state = State::default();
+    state.enter_executor(NonZeroU64::MIN).unwrap();
+    let unused = state.operation([1; 16]).unwrap();
+    for n in 2..=400 {
+        let id = state.operation([2; 16]).unwrap();
+        state.admit(id, pending()).unwrap();
+        state.receipts.get_mut(&id).unwrap().phase = Phase::Released;
+        state.enter_executor(NonZeroU64::new(n).unwrap()).unwrap();
+        assert_eq!(state.receipts.len(), 1);
+        assert!(state.admit(unused, pending()).is_none());
+    }
+}
+
+#[test]
+fn executor_fence_is_atomic_and_handles_unmarked_snapshots() {
+    let (dir, slot, mut ledger) = fixture();
+    let first = NonZeroU64::MIN;
+    let next = NonZeroU64::new(2).unwrap();
+    ledger
+        .update(
+            || true,
+            |s| {
+                s.revision = 1;
+                s.grants.push(Grant {
+                    person: [2; 32],
+                    space: Some("space-1".into()),
+                    rights: vec![Right::Send],
+                    epoch: NonZeroU64::MIN,
+                    revision: 1,
+                });
+                s.receipts.insert(
+                    [1; 32],
+                    Receipt {
+                        phase: Phase::Started,
+                        ..pending()
+                    },
+                );
+                s.receipts.insert([2; 32], pending());
+                Some(())
+            },
+        )
+        .unwrap();
+    ledger
+        .update(
+            || true,
+            |s| {
+                s.enter_executor(first)?;
+                assert_eq!(s.receipts[&[1; 32]].phase, Phase::OutcomeUnknown);
+                assert_eq!(s.receipts[&[2; 32]].phase, Phase::Withdrawn);
+                Some(())
+            },
+        )
+        .unwrap();
+    let before = read(&mut ledger).unwrap();
+    slot.0.lock().unwrap().reject = true;
+    assert!(ledger.update(|| true, |s| s.enter_executor(next)).is_err());
+    drop(ledger);
+    slot.0.lock().unwrap().reject = false;
+    let mut reopened = Ledger::open(&dir.0, SCOPE, slot).unwrap();
+    assert_eq!(read(&mut reopened).unwrap(), before);
+    reopened
+        .update(|| true, |s| s.enter_executor(next))
+        .unwrap();
+    assert!(
+        reopened
+            .update(|| true, |s| s.enter_executor(first))
+            .is_err()
+    );
+}
+
+#[test]
 fn round_trip_and_read_without_advancing() {
     let (dir, slot, mut ledger) = fixture();
     assert_eq!(ledger.scope(), SCOPE);
@@ -200,6 +272,7 @@ fn round_trip_and_read_without_advancing() {
     assert_eq!(slot.advances(), 0);
     let expected = State {
         window: None,
+        executor: None,
         revision: u64::MAX,
         grants: vec![
             Grant {

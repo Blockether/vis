@@ -107,9 +107,12 @@ struct Access<'a, R> {
 pub(crate) struct Desk<'a, R> {
     access: Access<'a, R>,
     ledger: Ledger,
+    executor: NonZeroU64,
 }
 
 impl<'a, R: Approved> Desk<'a, R> {
+    /// Reuse the trusted host generation across handles. Advance it only after
+    /// fencing the old executor, before accepting any new worker traffic.
     pub(crate) fn open(
         sessions: &'a Sessions<'a, R>,
         owner: &Client<'_, R>,
@@ -117,6 +120,7 @@ impl<'a, R: Approved> Desk<'a, R> {
         personal: Option<session::PersonalPin<'a>>,
         policy: &'a Policy<'a>,
         ledger: Ledger,
+        executor: NonZeroU64,
     ) -> Result<Self, Invalid> {
         if ledger.scope() != scope_key(owner.target, id, personal) {
             return Err(Invalid);
@@ -130,6 +134,7 @@ impl<'a, R: Approved> Desk<'a, R> {
                 policy,
             },
             ledger,
+            executor,
         };
         desk.live(owner, |_, _, _| Ok(()))?;
         Ok(desk)
@@ -170,7 +175,10 @@ impl<'a, R: Approved> Desk<'a, R> {
                 self.ledger
                     .update(
                         || proof.current(),
-                        |state| commit(access, state, target.human).ok(),
+                        |state| {
+                            state.enter_executor(self.executor)?;
+                            commit(access, state, target.human).ok()
+                        },
                     )
                     .map_err(|_| Invalid)
             })?

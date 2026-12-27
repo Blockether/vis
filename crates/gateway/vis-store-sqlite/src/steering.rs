@@ -31,6 +31,8 @@ pub struct State {
     pub receipts: BTreeMap<[u8; 32], Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window: Option<Window>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    executor: Option<NonZeroU64>,
 }
 
 // A host-issued ID consists of a namespace, a non-repeating admission window
@@ -54,6 +56,60 @@ impl Window {
 }
 
 impl State {
+    /// The host fences the previous worker before advancing this generation.
+    /// A reconnect reuses the same generation. Never infer one from a clock,
+    /// a peer, or a reopened database. Unmarked snapshots predate fencing.
+    pub fn enter_executor(&mut self, generation: NonZeroU64) -> Option<()> {
+        if self.executor == Some(generation) {
+            return Some(());
+        }
+        if self.executor.is_some_and(|old| old > generation) {
+            return None;
+        }
+        // Close unused IDs. Compact before retiring active work so even old
+        // starts retain their unknown outcome through this transition.
+        if self.executor.is_some() || self.window.is_some() || !self.receipts.is_empty() {
+            let mut window = self.current_window()?;
+            window.number = window.number.checked_add(1)?;
+            self.compact(window);
+            self.window = Some(window);
+        }
+        let direct: std::collections::BTreeSet<_> = self
+            .grants
+            .iter()
+            .filter(|g| g.space.is_none())
+            .map(|g| g.revision)
+            .collect();
+        for receipt in self.receipts.values_mut() {
+            match receipt.phase {
+                Phase::Started => receipt.phase = Phase::OutcomeUnknown,
+                Phase::Pending if !direct.contains(&receipt.revision) => {
+                    receipt.phase = Phase::Withdrawn
+                }
+                _ => {}
+            }
+        }
+        self.executor = Some(generation);
+        Some(())
+    }
+
+    fn compact(&mut self, window: Window) {
+        let active = window.prefix();
+        let previous = Window {
+            number: window.number - 1,
+            ..window
+        }
+        .prefix();
+        let revisions: std::collections::BTreeSet<_> =
+            self.grants.iter().map(|g| g.revision).collect();
+        self.receipts.retain(|key, r| {
+            key.starts_with(&active)
+                || key.starts_with(&previous)
+                || (matches!(r.phase, Phase::Pending | Phase::Started)
+                    && revisions.contains(&r.revision))
+        });
+    }
+
     fn current_window(&self) -> Option<Window> {
         if let Some(window) = self.window {
             return Some(window);
@@ -106,20 +162,7 @@ impl State {
             window.number = window.number.checked_add(1)?;
         }
         if rotate || self.window.is_none() {
-            let active = window.prefix();
-            let previous = Window {
-                number: window.number - 1,
-                ..window
-            }
-            .prefix();
-            let revisions: std::collections::BTreeSet<_> =
-                self.grants.iter().map(|g| g.revision).collect();
-            self.receipts.retain(|key, r| {
-                key.starts_with(&active)
-                    || key.starts_with(&previous)
-                    || (matches!(r.phase, Phase::Pending | Phase::Started)
-                        && revisions.contains(&r.revision))
-            });
+            self.compact(window);
         }
         self.window = Some(window);
         self.receipts.insert(id, receipt);
@@ -164,6 +207,7 @@ pub enum Phase {
     Started,
     Released,
     Withdrawn,
+    OutcomeUnknown,
 }
 
 // Array keys are encoded as a sorted list, not as JSON object keys.

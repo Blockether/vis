@@ -24,10 +24,13 @@ pub(super) fn exercise<'a>(
     let slot = dir.join("steering-slot");
     std::fs::write(&slot, empty_seal(key)).unwrap();
     let ledger = || Ledger::open(dir, key, Slot(slot.clone())).unwrap();
-    let reopen = || Desk::open(sessions, &owner, id, None, policy, ledger()).unwrap();
+    let first = std::num::NonZeroU64::MIN;
+    let executor = Cell::new(first);
+    let open = |epoch| Desk::open(sessions, &owner, id, None, policy, ledger(), epoch);
+    let reopen = || open(executor.get()).unwrap();
     let mut desk = reopen();
-    assert!(Desk::open(sessions, &user, id, None, policy, ledger()).is_err());
-    assert!(Desk::open(sessions, &owner, other, None, policy, ledger()).is_err());
+    assert!(Desk::open(sessions, &user, id, None, policy, ledger(), first).is_err());
+    assert!(Desk::open(sessions, &owner, other, None, policy, ledger(), first).is_err());
     assert_ne!(
         key,
         scope_key(
@@ -235,6 +238,46 @@ pub(super) fn exercise<'a>(
         desk.release(&user, done, "private").unwrap(),
         (direct.clone(), "private")
     );
+    // A restart is not a reconnect. Only direct pending work may survive.
+    let orphan = Send {
+        operation: desk.operation(&user, &space, [31; 16]).unwrap(),
+        ..mention
+    };
+    let waiting = Send {
+        operation: desk.operation(&user, &space, [32; 16]).unwrap(),
+        ..mention
+    };
+    let unused = Send {
+        operation: desk.operation(&user, &space, [33; 16]).unwrap(),
+        ..mention
+    };
+    let queued = Send {
+        operation: desk.operation(&user, &direct, [34; 16]).unwrap(),
+        ..request
+    };
+    desk.accept(&user, orphan).unwrap();
+    desk.start(&user, orphan).unwrap();
+    desk.accept(&user, waiting).unwrap();
+    desk.accept(&user, queued).unwrap();
+    publish.set(Some(orphan.operation));
+    let mut stale = desk;
+    executor.set(std::num::NonZeroU64::new(2).unwrap());
+    let mut desk = reopen();
+    assert!(open(first).is_err());
+    assert!(stale.check(&user, id, &direct, Right::Read).is_err());
+    assert_eq!(
+        desk.accept(&phone, orphan).unwrap(),
+        Admission::Retry(Phase::OutcomeUnknown)
+    );
+    assert!(desk.accept(&phone, waiting).is_err());
+    drop(desk);
+    let mut desk = reopen();
+    assert!(stale.release(&user, orphan, "approved").is_err());
+    assert!(desk.start(&phone, waiting).is_err());
+    assert!(desk.accept(&phone, unused).is_err());
+    assert!(desk.release(&user, orphan, "approved").is_err());
+    assert!(desk.start(&user, orphan).is_err());
+    desk.withdraw(&phone, queued).unwrap();
     // A single sender cannot consume the whole session's pending budget.
     let ids: Vec<_> = (10..=27)
         .map(|n| desk.operation(&user, &direct, [n; 16]).unwrap())
@@ -253,6 +296,11 @@ pub(super) fn exercise<'a>(
     desk.withdraw(&phone, pending(10)).unwrap();
     desk.accept(&user, pending(26)).unwrap();
     desk.withdraw(&phone, pending(11)).unwrap();
+    assert!(desk.accept(&user, last).is_err());
+    let last = Send {
+        operation: desk.operation(&user, &direct, [35; 16]).unwrap(),
+        ..request
+    };
     desk.accept(&user, last).unwrap();
     desk.revoke(&owner, person, &direct).unwrap();
     drop(desk);
