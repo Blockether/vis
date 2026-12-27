@@ -69,6 +69,13 @@ pub(crate) enum Reply {
     Later(Later),
 }
 
+/// Who a checked login belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Entrant {
+    Owner,
+    Member,
+}
+
 pub(crate) trait Portal: Send {
     fn call(
         &mut self,
@@ -83,6 +90,9 @@ pub(crate) trait Portal: Send {
 
     /// Addresses for browser links, best first.
     fn reach(&mut self, addresses: Vec<String>);
+
+    /// Check the login of one ordinary request.
+    fn enter(&self, bearer: &Bearer) -> Result<Entrant, Invalid>;
 }
 
 #[derive(Deserialize)]
@@ -276,6 +286,17 @@ impl<I: Installation + Send> Portal for Site<I> {
 
     fn reach(&mut self, addresses: Vec<String>) {
         self.addresses = addresses;
+    }
+
+    fn enter(&self, bearer: &Bearer) -> Result<Entrant, Invalid> {
+        let (state, target, _) = self.resume(&bearer.client, &bearer.ticket)?;
+        let person = state
+            .authority
+            .registry(|roster| roster.person(target.human))?;
+        Ok(match person.role {
+            Role::Owner => Entrant::Owner,
+            _ => Entrant::Member,
+        })
     }
 }
 

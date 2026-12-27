@@ -1,7 +1,7 @@
 //! HTTP entry of an activated gateway. An ordinary installation never installs
 //! a portal, so these paths stay unknown there.
 use super::{Body, HttpRequest, HttpResponse, WireBody};
-use crate::client_proof::portal::{Bearer, Portal, Reply};
+use crate::client_proof::portal::{Bearer, Entrant, Portal, Reply};
 use crate::{
     client_proof::site::{council::Places, projects::Projects},
     store::{NativeStore, project_admin::Prepared},
@@ -10,6 +10,7 @@ use http_body_util::{BodyExt, Limited};
 use std::{
     io,
     path::{Path, PathBuf},
+    task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
 
@@ -131,6 +132,102 @@ fn same_origin(headers: &hyper::HeaderMap) -> bool {
     }
 }
 
+/// Who sent an ordinary request with an identity login. Nobody when the login
+/// does not count now or when a foreign page sent it.
+#[derive(Clone)]
+pub(crate) struct Login(std::sync::Arc<Bearer>);
+
+/// How long an open answer can outlive its login.
+const CHECK: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+
+/// How long one check of a login may take.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Login {
+    /// The only login of a request from the same origin. It is not checked yet.
+    pub(crate) fn read(headers: &hyper::HeaderMap) -> Option<Self> {
+        let mut logins = headers.get_all("authorization").iter();
+        let (Some(login), None) = (logins.next(), logins.next()) else {
+            return None;
+        };
+        let bearer = Bearer::parse(login.to_str().ok()?)?;
+        if !same_origin(headers) {
+            return None;
+        }
+        Some(Self(std::sync::Arc::new(bearer)))
+    }
+
+    /// Who signed in. The check reads files, so it leaves the server thread.
+    pub(crate) async fn entrant(&self) -> Option<Entrant> {
+        let bearer = self.0.clone();
+        crate::host::spawn_blocking(move || PORTAL.lock().as_ref()?.enter(&bearer).ok())
+            .await
+            .ok()?
+    }
+
+    /// No answer in time counts as a login that ended.
+    pub(crate) async fn is_owner(self) -> bool {
+        let entrant = tokio::time::timeout(ANSWER, self.entrant()).await;
+        entrant == Ok(Some(Entrant::Owner))
+    }
+
+    /// End an open answer when the login of the owner ends.
+    /// `since` is the start of its last good check.
+    pub(crate) fn guard(self, body: Body, since: std::time::Instant) -> Body {
+        let Body::Stream(mut stream) = body else {
+            return body;
+        };
+        let check = move || self.clone().is_owner();
+        let next = move |cx: &mut Context<'_>| stream.as_mut().poll_next(cx);
+        watched(next, since, CHECK, CHECK + ANSWER, check)
+    }
+}
+
+/// Ask `check` again after each `every`. Nothing leaves when the last good
+/// check started more than `limit` ago.
+fn watched<F>(
+    mut next: impl FnMut(&mut Context<'_>) -> Poll<Option<Vec<u8>>> + Send + Unpin + 'static,
+    mut confirmed: std::time::Instant,
+    every: std::time::Duration,
+    limit: std::time::Duration,
+    check: impl Fn() -> F + Send + Unpin + 'static,
+) -> Body
+where
+    F: Future<Output = bool> + Send + 'static,
+{
+    use std::time::Instant;
+    let after = move |last: Instant| {
+        // It starts only when the wait is over.
+        let answer = check();
+        Box::pin(async move {
+            tokio::time::sleep(every.saturating_sub(last.elapsed())).await;
+            let started = Instant::now();
+            answer.await.then_some(started)
+        })
+    };
+    let mut next_check = after(confirmed);
+    let mut has_ended = false;
+    Body::from_poll(move |cx| {
+        while !has_ended {
+            match next_check.as_mut().poll(cx) {
+                Poll::Ready(Some(started)) => {
+                    confirmed = started;
+                    next_check = after(started);
+                }
+                Poll::Ready(None) => has_ended = true,
+                // A slow reader pauses the checks too.
+                Poll::Pending if confirmed.elapsed() > limit => return Poll::Pending,
+                Poll::Pending => {
+                    let chunk = std::task::ready!(next(cx));
+                    has_ended = chunk.is_none();
+                    return Poll::Ready(chunk);
+                }
+            }
+        }
+        Poll::Ready(None)
+    })
+}
+
 pub(super) async fn answer<B: hyper::body::Body>(request: HttpRequest<B>) -> HttpResponse<WireBody>
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
@@ -246,6 +343,14 @@ mod tests {
         }
 
         fn reach(&mut self, _: Vec<String>) {}
+
+        fn enter(&self, _: &Bearer) -> Result<Entrant, Invalid> {
+            // The test process ends its login with this file.
+            if Path::new("ended").exists() {
+                return Err(Invalid);
+            }
+            (*ENTRANT.lock()).ok_or(Invalid)
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -275,6 +380,8 @@ mod tests {
 
     /// The gateway of a test process that has no installation.
     pub(super) static GATEWAY: Lock<Option<vis_crypto::IdentityId>> = Lock::new(None);
+    /// Who every login belongs to in a test process. Nobody by default.
+    static ENTRANT: Lock<Option<Entrant>> = Lock::new(None);
     const ENTRY: &str = "VIS_TEST_IDENTITY_ENTRY";
 
     /// Kills the test gateway and removes its folder.
@@ -287,10 +394,113 @@ mod tests {
         }
     }
 
-    /// The status of an owner route. Waits until the store is open.
-    fn owner_status(port: u16, token: Option<&str>) -> u16 {
+    /// A reader that paused past the end of the login gets nothing more.
+    #[test]
+    fn a_paused_reader_gets_nothing_after_the_login_ended() {
+        use std::{future::poll_fn, time::Duration};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let source = |_: &mut Context<'_>| Poll::Ready(Some(vec![1]));
+            let (every, limit) = (Duration::from_millis(100), Duration::from_millis(200));
+            let Body::Stream(mut answer) =
+                watched(source, std::time::Instant::now(), every, limit, || async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    false
+                })
+            else {
+                panic!("no stream");
+            };
+            assert!(poll_fn(|cx| answer.as_mut().poll_next(cx)).await.is_some());
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(poll_fn(|cx| answer.as_mut().poll_next(cx)).await, None);
+
+            // The same when the answer took long to start.
+            let since = std::time::Instant::now();
+            std::thread::sleep(Duration::from_millis(300));
+            let Body::Stream(mut answer) = watched(source, since, every, limit, || async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                false
+            }) else {
+                panic!("no stream");
+            };
+            assert_eq!(poll_fn(|cx| answer.as_mut().poll_next(cx)).await, None);
+        });
+    }
+
+    /// End the login while an event stream is open and a body is half sent. Gives the
+    /// status of the stream, whether it ended, and the status of the other request.
+    fn after_the_login(port: u16, login: &str, ended: &Path) -> (u16, bool, u16) {
         use std::io::{Read, Write};
-        let login = token.map_or_else(String::new, |t| format!("authorization: Bearer {t}\r\n"));
+        use std::time::{Duration, Instant};
+        let open = |request: &str| {
+            let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            let head = format!(
+                "{request} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nx-vis-protocol: 26\r\nauthorization: {login}\r\n"
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+            socket
+        };
+        // Read until the end of the answer, `enough` or the deadline.
+        let read = |socket: &mut std::net::TcpStream, enough: &str| {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let (mut text, mut chunk) = (String::new(), [0; 4096]);
+            while Instant::now() < deadline {
+                match socket.read(&mut chunk) {
+                    Ok(0) => return (text, true),
+                    Ok(size) => text.push_str(&String::from_utf8_lossy(&chunk[..size])),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => return (text, true),
+                }
+                if !enough.is_empty() && text.contains(enough) {
+                    break;
+                }
+            }
+            (text, false)
+        };
+        let status = |text: &str| -> u16 {
+            text.split(' ')
+                .nth(1)
+                .and_then(|code| code.parse().ok())
+                .unwrap_or_default()
+        };
+        let id = std::fs::read_to_string(ended.with_file_name("session")).unwrap();
+        let mut events = open(&format!("GET /v1/events?sids={id}:0"));
+        events
+            .write_all(b"accept: text/event-stream\r\nconnection: close\r\n\r\n")
+            .unwrap();
+        let (head, _) = read(&mut events, "\r\n\r\n");
+        let body = r#"{"root":"/no-such-folder"}"#;
+        let (first, rest) = body.split_at(5);
+        let mut post = open("POST /v1/sessions/actions/archive");
+        let length = body.len();
+        write!(
+            post,
+            "content-type: application/json\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{first}"
+        )
+        .unwrap();
+        // The gateway checks the login of the head before it ends.
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(ended, "").unwrap();
+        post.write_all(rest.as_bytes()).unwrap();
+        let (answer, _) = read(&mut post, "");
+        let (_, is_over) = read(&mut events, "");
+        (status(&head), is_over, status(&answer))
+    }
+
+    /// The status of an owner route. Waits until the store is open.
+    fn owner_status(port: u16, login: Option<&str>) -> u16 {
+        use std::io::{Read, Write};
+        let login = login.map_or_else(String::new, |l| format!("authorization: {l}\r\n"));
         for _ in 0..200 {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             let wait = Some(std::time::Duration::from_secs(20));
@@ -317,7 +527,12 @@ mod tests {
         use std::io::BufRead;
         use std::process::{Command, Stdio};
         if let Ok(entry) = std::env::var(ENTRY) {
-            if entry == "identity" {
+            if entry != "ordinary" {
+                *ENTRANT.lock() = match entry.as_str() {
+                    "owner" => Some(Entrant::Owner),
+                    "member" => Some(Entrant::Member),
+                    _ => None,
+                };
                 *GATEWAY.lock() = Some(vis_crypto::IdentityId::from_genesis(b"{}").unwrap());
                 install(Box::new(Slow(Arc::default())));
             }
@@ -326,12 +541,26 @@ mod tests {
             assert!(!options.force_token);
             options.port = 0;
             options.host = "127.0.0.1".into();
+            {
+                use vis_store::SessionStore as _;
+                let home = std::env::current_dir().unwrap();
+                let db = vis_store_sqlite::SqliteStore::open(home.join("vis.mdb")).unwrap();
+                let id = db
+                    .session_create(&vis_store::NewSession {
+                        root: home.to_string_lossy().into_owned(),
+                        claimed: Some(true),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                std::fs::write("session", id).unwrap();
+            }
             let runtime = crate::gateway_runtime().unwrap();
             runtime.block_on(crate::server::serve(options)).unwrap();
             return;
         }
         let mut statuses = Vec::new();
-        for entry in ["identity", "ordinary"] {
+        let login = format!("Vis-Identity {}.{}", "1".repeat(64), "2".repeat(128));
+        for entry in ["identity", "owner", "member", "ordinary"] {
             let (_, dir) = crate::host::runtime::scratch::create("vis-entry-").unwrap();
             let dir = dir.canonicalize().unwrap();
             let name = "server::identity::tests::a_gateway_with_identity_gives_nobody_the_rights_of_the_owner_without_a_login";
@@ -361,11 +590,23 @@ mod tests {
             let token = std::fs::read_to_string(child.1.join("gateway.token")).unwrap();
             statuses.push((
                 owner_status(port, None),
-                owner_status(port, Some(token.trim())),
+                owner_status(port, Some(&format!("Bearer {}", token.trim()))),
+                owner_status(port, Some(&login)),
             ));
+            if entry == "owner" {
+                let after = after_the_login(port, &login, &Path::new(&child.1).join("ended"));
+                assert_eq!(after, (200, true, 401));
+            }
             drop(child);
             reader.join().unwrap();
         }
-        assert_eq!(statuses, [(401, 200), (200, 200)]);
+        // Without a login, with the token, with an identity login.
+        let expected = [
+            (401, 200, 401),
+            (401, 200, 200),
+            (401, 200, 401),
+            (200, 200, 401),
+        ];
+        assert_eq!(statuses, expected);
     }
 }

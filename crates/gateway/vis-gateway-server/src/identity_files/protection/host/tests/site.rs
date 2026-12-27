@@ -887,6 +887,30 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
     };
     assert!(store().is_file());
 
+    // The same login on an ordinary request.
+    use crate::client_proof::portal::Entrant;
+    let enters = |login: &str, origin: Option<&str>| {
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("host", "gateway".parse().unwrap());
+        headers.insert("authorization", login.parse().unwrap());
+        if let Some(origin) = origin {
+            headers.insert("origin", origin.parse().unwrap());
+        }
+        let login = crate::server::identity::Login::read(&headers);
+        async move { login?.entrant().await }
+    };
+    let unknown = format!("{}.{}", owner.split_once('.').unwrap().0, "0".repeat(128));
+    let seen = [
+        enters(&owner, None).await,
+        enters(&owner, Some("https://gateway")).await,
+        enters(&member, None).await,
+        enters(&owner, Some("https://elsewhere")).await,
+        enters(&unknown, None).await,
+        enters("Bearer token", None).await,
+    ];
+    let (alices, bobs) = (Some(Entrant::Owner), Some(Entrant::Member));
+    assert_eq!(seen, [alices, alices, bobs, None, None, None]);
+
     let remove = |key: &Key| json!({"human": hex(key.id.as_bytes())});
     // A member removes nobody, and the owner cannot remove the owner.
     for person in [&alice, &bob] {
@@ -909,7 +933,9 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
         assert!(post("session", &bob_auth, json!({})).await.is_none());
         assert!(post("personal", &bob_auth, first.clone()).await.is_none());
         assert!(login(&laptop).await.is_none());
+        assert_eq!(enters(&member, None).await, None);
         let owner = login(&phone).await.unwrap();
+        assert_eq!(enters(&owner, None).await, alices);
         let auth = [("authorization", owner.as_str())];
         let people = post("people", &auth, json!({})).await.unwrap();
         assert_eq!(people["people"].as_array().unwrap().len(), 1);

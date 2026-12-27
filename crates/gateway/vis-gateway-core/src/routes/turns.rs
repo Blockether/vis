@@ -103,7 +103,7 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Operation) -> Result<R
     }
     let mut body = match op {
         Operation::Submit | Operation::Edit => r.body_json().await?,
-        Operation::CancelCurrent => r.body_json().await.unwrap_or(Value::Null),
+        Operation::CancelCurrent => r.body_json().await?,
         _ => Value::Null,
     };
     let session = if valid_uuid(&sid) {

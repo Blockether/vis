@@ -93,8 +93,7 @@ fn redeem<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         let code = req
             .body_json()
             .await
-            .ok()
-            .and_then(|body| fields::<Redeemed>(body).code.into_value());
+            .map(|body| fields::<Redeemed>(body).code.into_value())?;
         let now = g.ports.clock.wall_ms();
         if !code.is_some_and(|code| g.web.lock().redeem(code.trim(), now)) {
             return Err(ApiError::new(

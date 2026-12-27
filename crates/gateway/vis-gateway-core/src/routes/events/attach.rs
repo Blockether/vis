@@ -195,7 +195,13 @@ async fn control_body(request: &Request) -> Result<(Vec<AttachRequest>, Vec<Stri
     let body = request
         .body_prefix(ATTACH_CONTROL_BODY_BYTES + 1)
         .await
-        .map_err(|_| bad_body())?;
+        .map_err(|refusal| {
+            if refusal.status == 401 {
+                refusal
+            } else {
+                bad_body()
+            }
+        })?;
     if body.len() > ATTACH_CONTROL_BODY_BYTES {
         return Err(ApiError::new(
             413,

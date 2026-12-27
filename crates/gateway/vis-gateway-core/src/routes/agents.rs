@@ -154,7 +154,7 @@ fn publish<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let sid = path_id(params, "sid");
-        let Value::Object(mut opts) = request.body_json().await.unwrap_or_default() else {
+        let Value::Object(mut opts) = request.body_json().await? else {
             return Err(council::invalid("Expected a Council JSON object"));
         };
         for field in ["after", "thread_id", "limit"] {
@@ -192,7 +192,7 @@ fn changed<'a>(
         {
             return Err(not_found("session", &sid));
         }
-        let Value::Object(opts) = request.body_json().await.unwrap_or_default() else {
+        let Value::Object(opts) = request.body_json().await? else {
             return Err(council::invalid("Expected a Council cursor object"));
         };
         if opts.keys().any(|key| key != "after") {

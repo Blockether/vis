@@ -1354,6 +1354,36 @@ async fn answer(
     );
     request.peer = peer;
     copy_headers(&parts.headers, &mut request);
+    // A member stays without a mark, so the core refuses the request.
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let since = std::time::Instant::now();
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let owner = match identity::Login::read(&parts.headers).filter(|_| !peer.jailed) {
+        Some(login) if login.clone().is_owner().await => Some(login),
+        _ => None,
+    };
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    if owner.is_some() {
+        request = request.with_owner_login();
+    }
+    // The login can end while the body arrives.
+    let mut recheck: Option<Pin<Box<dyn Future<Output = bool> + Send>>> = None;
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    if let Some(login) = owner.clone() {
+        recheck = Some(Box::pin(login.is_owner()));
+    }
     let heal = parts.method == hyper::Method::GET
         && matches!(request.path.as_str(), "/healthz" | "/readyz")
         && request.headers.get("x-vis-suppress-registry-recovery") != Some("true");
@@ -1374,11 +1404,36 @@ async fn answer(
                     )
                     .closing())));
                 }
-                None => return Poll::Ready(None),
+                None => {
+                    if let Some(check) = recheck.as_mut() {
+                        let is_owner = std::task::ready!(check.as_mut().poll(cx));
+                        recheck = None;
+                        if !is_owner {
+                            return Poll::Ready(Some(Err(vis_gateway_core::ApiError::new(
+                                401,
+                                "unauthorized",
+                                "The login has ended.",
+                            )
+                            .closing())));
+                        }
+                    }
+                    return Poll::Ready(None);
+                }
             }
         }
     });
     let response = gateway.handle(request).await;
+    #[cfg(all(
+        feature = "identity-bootstrap",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    let response = match owner {
+        Some(login) => vis_gateway_core::Response {
+            body: login.guard(response.body, since),
+            ..response
+        },
+        None => response,
+    };
     if stopping && response.status == 200 {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(25)).await;

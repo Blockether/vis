@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use vis_contract::routes::ROUTES;
 use vis_gateway_core::{
-    Body, Config, Gateway, Ports, Request,
+    ApiError, Body, Config, Gateway, Ports, Request,
     ports::Readiness,
     services::Services,
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
@@ -174,4 +174,79 @@ fn a_checked_member_reaches_no_route_that_is_not_opened_for_members() {
             route.path
         );
     }
+}
+
+/// The owner who signs in has the rights of the owner, but not the token.
+#[test]
+fn a_checked_owner_needs_no_token_and_gets_none() {
+    let token = "gateway-token";
+    let gateway = Gateway::with_services(
+        Config {
+            token: token.into(),
+            force_token: true,
+            ..Config::default()
+        },
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services::default(),
+    );
+    let request = |method: &str, path: &str| {
+        let mut request = Request::new(method, path);
+        request.headers.insert("x-vis-protocol", "26");
+        request
+            .headers
+            .insert("authorization", "Vis-Identity aa.bb");
+        request
+    };
+    let ask = |request: Request| ready(gateway.handle(request)).status;
+    let settings = || request("GET", "/v1/settings");
+    let mut with_token = settings().with_owner_login();
+    with_token.headers.insert("x-vis-gateway-secret", token);
+    let answers = [
+        ask(settings()),
+        ask(settings().with_owner_login()),
+        // Only the token itself can give the token to another browser.
+        ask(request("POST", "/v1/web/launches").with_owner_login()),
+        ask(with_token),
+        // A member never becomes the owner.
+        ask(settings().with_owner_login().with_member("bob-row")),
+    ];
+    assert_eq!(answers, [401, 200, 401, 401, 403]);
+}
+
+#[test]
+fn a_route_that_reads_the_body_stops_when_the_login_ends_meanwhile() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gateway = open_gateway();
+    let (mut readers, mut passed) = (0, Vec::new());
+    for route in ROUTES
+        .iter()
+        .filter(|r| !OPEN.contains(&(r.method.as_str(), r.path)))
+    {
+        let was_read = Arc::new(AtomicBool::new(false));
+        let seen = was_read.clone();
+        let mut request = Request::new(route.method.as_str(), &filled(route.path));
+        request.headers.insert("x-vis-protocol", "26");
+        request.headers.insert("content-type", "application/json");
+        let request =
+            request.with_owner_login().with_body_chunks(move |_| {
+                let is_first = !seen.swap(true, Ordering::Relaxed);
+                std::task::Poll::Ready(is_first.then(|| {
+                    Err(ApiError::new(401, "unauthorized", "The login has ended.").closing())
+                }))
+            });
+        let status = ready(gateway.handle(request)).status;
+        if was_read.load(Ordering::Relaxed) {
+            readers += 1;
+            if status != 401 {
+                passed.push(format!("{status} {} {}", route.method.as_str(), route.path));
+            }
+        }
+    }
+    assert!(readers > 5, "only {readers} routes read the body");
+    assert_eq!(passed, Vec::<String>::new());
 }

@@ -207,7 +207,7 @@ fn resolve<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 fn accept<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        let b: Asked = foreign::view(req.body_json().await.unwrap_or_default());
+        let b: Asked = foreign::view(req.body_json().await?);
         let doc = audit::baseline(&audit.variants, now(g), &b.note);
         g.services()
             .audit
@@ -275,7 +275,7 @@ fn auditor<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let audit = load(g, req, &path_id(p, "sid")).await?;
-        let b: Asked = foreign::view(req.body_json().await.unwrap_or_default());
+        let b: Asked = foreign::view(req.body_json().await?);
         let is_asked = |id: &String| b.ids.as_ref().is_none_or(|ids| ids.contains(id));
         let decided = audit.decided().into_iter();
         let open = decided.filter(|row| row.resolved.is_none() && is_asked(&row.id));

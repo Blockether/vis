@@ -85,6 +85,7 @@ pub struct Request {
     owned_stdio: bool,
     agent_session: Option<String>,
     member: Option<String>,
+    is_owner_login: bool,
     pub(super) admission: Option<crate::Admission>,
     body: InputBody,
     gzip: bool,
@@ -116,6 +117,7 @@ impl Request {
             owned_stdio: false,
             agent_session: None,
             member: None,
+            is_owner_login: false,
             admission: None,
             body: InputBody::Absent,
             gzip: false,
@@ -154,6 +156,17 @@ impl Request {
 
     pub(crate) fn is_owned_stdio(&self) -> bool {
         self.owned_stdio
+    }
+
+    /// The host checked that this login belongs to the owner of the gateway.
+    /// Never set it from a header.
+    pub fn with_owner_login(mut self) -> Self {
+        self.is_owner_login = true;
+        self
+    }
+
+    pub(crate) fn is_owner_login(&self) -> bool {
+        self.is_owner_login
     }
 
     pub(super) fn can_use_lease(&self) -> bool {

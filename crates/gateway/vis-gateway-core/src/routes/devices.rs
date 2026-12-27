@@ -68,7 +68,7 @@ fn is_machine_id(id: &str) -> bool {
 
 fn order<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let body: Machines = fields(req.body_json().await.unwrap_or_default());
+        let body: Machines = fields(req.body_json().await?);
         let ids = body.machine_ids.into_value();
         let ids = ids
             .filter(|ids| ids.len() <= 256 && ids.iter().all(|id| is_machine_id(id)))

@@ -441,7 +441,8 @@ impl Gateway {
             .to_ascii_lowercase();
         // Without this a gateway that asks for no token would take a person for its owner.
         // It comes first, so such a request uses up no ticket.
-        let is_unchecked = names_person(&request) && request.member().is_none();
+        let is_unchecked =
+            names_person(&request) && request.member().is_none() && !request.is_owner_login();
         let mut response = match coding.as_str() {
             _ if is_unchecked && !is_open(&request) => unauthorized().response(),
             "" | "identity" => self.admit(&mut request).await,
@@ -484,6 +485,13 @@ impl Gateway {
         #[cfg(test)]
         if let Some(verify) = self.verify_actor {
             return verify(request).map(Admission::Actor);
+        }
+        if request.is_owner_login() {
+            // The rights of the owner without the token, which such a login never gives.
+            return match proof {
+                None => Ok(Admission::Private),
+                Some(_) => Err(unauthorized()),
+            };
         }
         if let Some(exact) = proof {
             Ok(Admission::Gateway { exact })
