@@ -5,15 +5,17 @@
 //! over a parameter, and a parameter wins over a rest segment.
 
 pub use crate::routes_gen::ROUTES;
+use serde::{Deserialize, Serialize};
 
-/// HTTP method of a gateway route.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// HTTP method of a gateway route. The contract writes it in lower case.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "lowercase")]
 pub enum Method {
+    Delete,
     Get,
+    Patch,
     Post,
     Put,
-    Patch,
-    Delete,
 }
 
 impl Method {
@@ -41,7 +43,8 @@ impl Method {
 }
 
 /// Who a route is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Audience {
     Sdk,
     Public,
@@ -49,7 +52,8 @@ pub enum Audience {
 }
 
 /// What a request carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum RequestBody {
     None,
     Json,
@@ -57,7 +61,8 @@ pub enum RequestBody {
 }
 
 /// What a response carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum ResponseKind {
     Json,
     Binary,
@@ -71,8 +76,10 @@ pub enum ResponseKind {
 }
 
 /// How a route checks the caller. `Gateway` is the default bearer check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum Security {
+    #[default]
     Gateway,
     GatewayOptional,
     ContentTicket,

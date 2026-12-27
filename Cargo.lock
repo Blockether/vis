@@ -3728,6 +3728,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vis-codec",
+ "vis-contract",
  "zstd",
 ]
 

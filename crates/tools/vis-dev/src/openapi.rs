@@ -6,12 +6,13 @@
     reason = "The generator must stop on a contract it cannot read"
 )]
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+use vis_contract::routes::{Audience, Method, RequestBody, ResponseKind, Security};
 
 /// One path of `x-vis-routes` in `gateway.json`.
 #[derive(Debug, Deserialize)]
@@ -61,75 +62,11 @@ struct Status {
     headers: Vec<String>,
 }
 
-// The names of the variants are the names in `vis_contract::routes`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-pub enum Method {
-    Delete,
-    Get,
-    Patch,
-    Post,
-    Put,
-}
-
-impl Method {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Delete => "delete",
-            Self::Get => "get",
-            Self::Patch => "patch",
-            Self::Post => "post",
-            Self::Put => "put",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    Sdk,
-    Public,
-    Administration,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Tag {
     Mutation,
     Observation,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RequestBody {
-    None,
-    Json,
-    Binary,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ResponseKind {
-    Json,
-    Binary,
-    Sse,
-    Empty,
-    Resource,
-    Negotiated,
-    Html,
-    Markdown,
-    Websocket,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Security {
-    #[default]
-    Gateway,
-    GatewayOptional,
-    ContentTicket,
-    GatewayOrContentTicket,
-    Public,
 }
 
 /// The routes of the gateway schema.
@@ -294,7 +231,8 @@ fn responses(operation: &Operation) -> Value {
 }
 
 fn operation(path: &str, method: Method, audience: Audience, op: &Operation) -> Value {
-    let id = std::iter::once(method.name())
+    let method = method.as_str().to_lowercase();
+    let id = std::iter::once(method.as_str())
         .chain(
             path.split(|ch: char| !ch.is_ascii_alphanumeric())
                 .filter(|s| !s.is_empty()),
@@ -411,7 +349,7 @@ pub fn generate(root: &Path, schema: &Value) -> String {
         let mut item: Map<String, Value> = operations
             .map(|(method, op)| {
                 let row = operation(&path, *method, route.audience, op);
-                (method.name().into(), row)
+                (method.as_str().to_lowercase(), row)
             })
             .collect();
         if !params.is_empty() {

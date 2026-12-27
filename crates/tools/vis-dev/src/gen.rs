@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
-use vis_dev::openapi::{self, Audience, Method, Operation, Protocol, Tag};
+use vis_contract::routes::{Audience, Method};
+use vis_dev::openapi::{self, Operation, Protocol, Tag};
 
 mod attach;
 mod config_schema;
