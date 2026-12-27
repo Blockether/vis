@@ -1,6 +1,7 @@
 """Run the real session worker against a loopback provider after tools/test-env stage."""
 
 import json
+import re
 import shutil
 import unittest
 from http.client import HTTPConnection
@@ -30,13 +31,23 @@ PROGRESS = "Checking the lexer next."
 SUGGESTION = "This is an app-generated request for a suggested next user message."
 
 
+METER = re.compile(r"(ctx \S+ tok · )?\$\d+\.\d\d · \d+m\d\ds")
+
+
+def without_meter(messages):
+    """The history of a request: its last message is the context, price and time of now."""
+    *history, meter = messages
+    assert meter["role"] == "user" and METER.fullmatch(meter["content"]), meter
+    return history
+
+
 def script(requests, blocks, progress=None, *, tool="py3"):
     def chat(body):
         # Ignore the title request and the request for a suggested next message.
         if not body.get("tools") or SUGGESTION in str(body["messages"][-1]["content"]):
             return None
         index = len(requests)
-        requests.append(body["messages"])
+        requests.append(without_meter(body["messages"]))
         if index >= len(blocks) or blocks[index] is None:
             return {"content": "Done."}, "stop"
         call = {

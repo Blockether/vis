@@ -139,7 +139,10 @@ async fn installed_packages_keep_their_own_state_in_shared_and_dedicated_workers
     let runtime = Arc::new(crate::host::runtime::interpreter::bind(package, &Value::Null).unwrap());
     async {
         prove(runtime.clone(), &resources, false, shared).await;
-        prove(runtime, &resources, true, false).await;
+        // Without user namespaces the Linux jail refuses the programs of an extension.
+        if cfg!(not(target_os = "linux")) || vis_guest::jail::userns::proxy_available() {
+            prove(runtime, &resources, true, false).await;
+        }
         crate::server::stop_detached().await;
     }
     .await;
