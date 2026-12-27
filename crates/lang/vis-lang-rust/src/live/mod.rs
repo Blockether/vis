@@ -233,6 +233,8 @@ fn parse(code: &str) -> Cell {
 struct Engine {
     history: String,
     search: BTreeSet<PathBuf>,
+    /// The files of the library with the dependencies, as Cargo names them.
+    library: Vec<String>,
     dir: PathBuf,
     child: Option<Child>,
     types: BTreeMap<String, String>,
@@ -399,17 +401,22 @@ impl Engine {
             ));
         }
         let mut search = BTreeSet::new();
+        let mut library = Vec::new();
         for row in String::from_utf8_lossy(&out.stdout).lines() {
             let Ok(event) = cargo_json::line::<Event>(row) else {
                 continue;
             };
-            for file in event.filenames {
-                if let Some(dir) = Path::new(&file).parent() {
+            for file in &event.filenames {
+                if let Some(dir) = Path::new(file).parent() {
                     search.insert(dir.to_path_buf());
                 }
             }
+            if event.target.name == "live_deps" {
+                library = event.filenames;
+            }
         }
         self.search = search;
+        self.library = library;
         self.compiled.clear();
         self.deps = next;
         Ok(Reply::default())
@@ -520,6 +527,7 @@ impl Engine {
             self.halt();
             self.definitions.clear();
             self.search.clear();
+            self.library.clear();
             // The directory belongs solely to this engine, including loaded
             // libraries. Terminate the process before deleting them on Windows.
             fs::remove_dir_all(&self.dir)?;
@@ -578,13 +586,8 @@ impl Engine {
             for dir in &self.search {
                 cmd.arg("-L").arg(format!("dependency={}", dir.display()));
             }
-            if !self.deps.is_empty() {
-                cmd.args([
-                    "--extern",
-                    "live_deps=target/debug/liblive_deps.rlib",
-                    "-L",
-                    "dependency=target/debug/deps",
-                ]);
+            for file in &self.library {
+                cmd.arg("--extern").arg(format!("live_deps={file}"));
             }
             // The first cell and the private worker only share a directory.
             let out = if self.child.is_none() {

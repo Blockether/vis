@@ -47,6 +47,8 @@ pub(crate) enum Reason {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct BuiltTarget {
+    #[serde(deserialize_with = "or_default")]
+    pub name: String,
     #[serde(deserialize_with = "rows")]
     pub kind: Vec<TargetKind>,
 }
