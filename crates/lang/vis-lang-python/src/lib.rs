@@ -85,7 +85,7 @@ fn metadata() -> Value {
 /// Python tools with the shared language prompt.
 pub fn extension() -> Extension {
     Extension::new()
-        .prompt(vis_lang::GUIDE)
+        .prompt(vis_lang::PROMPT)
         .tool(FormatTool)
         .tool(CheckTool)
         .tool(RunTestsTool)

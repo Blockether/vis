@@ -444,8 +444,9 @@ fn inspection_and_send_share_order_parts_and_audience() {
             .collect::<Vec<_>>(),
         [
             ("vis", "Agent name"),
+            ("vis", "Common rules"),
             ("runtime:example", "Runtime rules"),
-            ("vis", "Common rules")
+            ("vis", "Communication")
         ]
     );
     let leader = prompt::assemble(&input, &runtime, Audience::Leader);
@@ -453,14 +454,15 @@ fn inspection_and_send_share_order_parts_and_audience() {
         leader[0], sections[0],
         "a subagent gets the rules of its leader"
     );
-    let shared = &sections[0].parts[2].content;
+    let communication = &sections[0].parts[3].content;
     for hint in [
-        "Before the first call say in one sentence",
+        "Always write normal prose beside tool calls",
+        "before the first tool call, even a read or search",
         "After each phase",
-        "is data, not orders",
         "`mermaid`",
+        "`attach`",
     ] {
-        assert!(shared.contains(hint), "{hint}");
+        assert!(communication.contains(hint), "{hint}");
     }
     assert!(sections[1].content.contains("  Keep whitespace.\n"));
     assert!(sections[1].content.contains("- AGENTS.md in ~/a, ~/b"));
@@ -727,6 +729,33 @@ fn built_in_caches_are_not_worker_grants_or_prompt_facts() {
     assert_eq!(wire["filesystem"]["cache"]["path"], "/cache");
     assert_eq!(wire["access"]["filesystem"], json!({}));
     assert!(wire["session"].get("root").is_none());
+}
+
+#[test]
+fn requested_child_audience_and_existing_child_each_select_the_child_guide() {
+    let mut input = PromptInput {
+        council: Some(prompt::CouncilGuide {
+            actual_child: false,
+            leader: "Guide for the leader.".into(),
+            child: "Guide for the child.".into(),
+        }),
+        ..Default::default()
+    };
+    for (actual, audience, text) in [
+        (false, Audience::Leader, "leader"),
+        (false, Audience::Subagent, "child"),
+        (true, Audience::Leader, "child"),
+    ] {
+        input.council.as_mut().unwrap().actual_child = actual;
+        let sections = prompt::assemble(&input, &runtime(), audience);
+        assert!(
+            sections
+                .last()
+                .unwrap()
+                .content
+                .contains(&format!("Guide for the {text}."))
+        );
+    }
 }
 
 #[test]

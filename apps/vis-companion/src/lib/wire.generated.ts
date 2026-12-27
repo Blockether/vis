@@ -7007,7 +7007,6 @@ export interface RuntimePackageSession {
       };
   presentation?: RuntimePackageSessionPresentation;
   prompts: {
-    /** Rules of the runtime as a template with the same facts as capabilities. */
     core: CommonNonBlankString;
     /** Sandbox rules as a Mustache template: variables, sections and inverted sections. */
     capabilities: CommonNonBlankString;

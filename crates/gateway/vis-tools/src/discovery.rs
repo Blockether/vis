@@ -103,21 +103,11 @@ fn text(facts: &Value, key: &str, name: &str) -> String {
 }
 
 /// The tools of the session, then the guides and skills that the host reads.
-/// A tool name wins over a guide or a skill with the same name. The page of a
-/// tool goes after the text of that tool; the page of a group is an entry.
+/// A tool name wins over a guide or a skill with the same name.
 fn corpus(facts: &Value, guides: Vec<Guide>) -> Vec<Entry> {
     let mut entries = tools(facts);
     for guide in guides {
-        let of_tool = guide.kind == Guide::TOOL;
-        if let Some(entry) = entries
-            .iter_mut()
-            .find(|entry| spelling(&entry.name) == spelling(&guide.name))
-        {
-            if of_tool {
-                entry.text = format!("{}\n\n{}", entry.text, guide.text)
-                    .trim_start()
-                    .to_owned();
-            }
+        if entries.iter().any(|entry| entry.name == guide.name) {
             continue;
         }
         entries.push(Entry {
@@ -125,37 +115,10 @@ fn corpus(facts: &Value, guides: Vec<Guide>) -> Vec<Entry> {
             kind: guide.kind.to_owned(),
             text: guide.text,
             call: None,
-            guide: (!of_tool).then_some((guide.summary, guide.search)),
+            guide: Some((guide.summary, guide.search)),
         });
     }
     entries
-}
-
-/// Runtimes spell one name in their own way: `read_session` or `read-session`,
-/// `council.run` or `council/run`.
-fn spelling(name: &str) -> String {
-    name.to_lowercase().replace('-', "_").replace('/', ".")
-}
-
-/// Where a tool such as `council.run` has its examples: on the page of its group.
-fn group_hint(entries: &[Entry], tool: &Entry) -> Option<String> {
-    let name = spelling(&tool.name);
-    let (group, _) = name.split_once('.')?;
-    let page = entries
-        .iter()
-        .find(|entry| spelling(&entry.name) == group)?;
-    (page.kind == Guide::TOOL).then(|| format!("Examples: doc {:?}.", page.name))
-}
-
-/// The tools of a group such as `council` or `rs`, one on each line.
-fn members(entries: &[Entry], group: &str) -> Option<String> {
-    let prefix = format!("{}.", spelling(group));
-    let rows: Vec<String> = entries
-        .iter()
-        .filter(|entry| visible(entry) && spelling(&entry.name).starts_with(&prefix))
-        .map(|entry| format!("  {} — {}", entry.name, entry.summary()))
-        .collect();
-    (!rows.is_empty()).then(|| format!("Tools:\n{}", rows.join("\n")))
 }
 
 fn tools(facts: &Value) -> Vec<Entry> {
@@ -305,30 +268,21 @@ pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>)
     if target.is_empty() {
         return json!(index(&entries));
     }
+    let lower = target.to_lowercase();
     let found = entries
         .iter()
         .find(|entry| entry.name == target)
         .or_else(|| {
             entries
                 .iter()
-                .find(|entry| spelling(&entry.name) == spelling(target))
+                .find(|entry| entry.name.to_lowercase() == lower)
         });
     if let Some(entry) = found.filter(|entry| entry.guide.is_some()) {
         return json!(entry.text);
     }
-    let members = members(&entries, target);
     if let Some(entry) = found.filter(|entry| !entry.text.is_empty()) {
         let head = entry.call.clone().unwrap_or_else(|| entry.name.clone());
-        let parts = [
-            Some(head),
-            Some(entry.text.clone()),
-            members,
-            group_hint(&entries, entry),
-        ];
-        return json!(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"));
-    }
-    if let Some(members) = members {
-        return json!(format!("{target}\n\n{members}"));
+        return json!(format!("{head}\n\n{}", entry.text));
     }
     if let Some(prose) = live
         .get("doc")
@@ -347,10 +301,6 @@ pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>)
             entry.call.clone().unwrap_or_else(|| entry.name.clone()),
             entry.name
         ));
-    }
-    // A verb of the runtime itself, such as `gather`, is not in its facts.
-    if let Some(text) = builtin(target) {
-        return json!(format!("{target}\n\n{text}"));
     }
     json!(format!(
         "doc: no entry for {target:?}. Call `apropos` with {:?} to search.",
@@ -423,59 +373,6 @@ mod tests {
                 .unwrap()
                 .starts_with("doc: no entry")
         );
-    }
-
-    #[test]
-    fn a_group_and_a_tool_have_the_page_that_the_prompt_does_not_have() {
-        let facts = json!({
-            "names": ["bash", "read-session", "council.run", "council.publish", "mcp/linear/list"],
-            "docs": {"bash": "Start a command.", "read-session": "Read history.",
-                "council.run": "Start children.", "council.publish": "Post or reply."},
-            "sigs": {"bash": "(command)"},
-        });
-        let pages = || {
-            vec![
-                Guide::tool("bash", "Long output: print a slice of r.stdout."),
-                Guide::tool("read_session", "A turn has blocks."),
-                Guide::tool("council", "Subagents: start them and read their results."),
-            ]
-        };
-        let page = |name: &str| doc(&facts, name, &Value::Null, pages());
-        assert_eq!(
-            page("bash"),
-            "bash(command)\n\nStart a command.\n\nLong output: print a slice of r.stdout."
-        );
-        assert_eq!(
-            page("read_session"),
-            "read-session\n\nRead history.\n\nA turn has blocks."
-        );
-        assert_eq!(
-            page("council"),
-            "council\n\nSubagents: start them and read their results.\n\nTools:\n  \
-             council.run — Start children.\n  council.publish — Post or reply."
-        );
-        assert_eq!(
-            page("council/run"),
-            "council.run\n\nStart children.\n\nExamples: doc \"council\"."
-        );
-        // A group without a page still lists its tools, and a runtime verb has its line.
-        assert_eq!(page("mcp"), "mcp\n\nTools:\n  mcp/linear/list — ");
-        assert!(
-            page("gather")
-                .as_str()
-                .unwrap()
-                .contains("at the same time")
-        );
-        assert!(page("nope").as_str().unwrap().starts_with("doc: no entry"));
-        let found = |pattern: &str| {
-            let reply = apropos(&facts, pattern, pages()).unwrap();
-            reply["__vis_display__"].as_str().unwrap().to_owned()
-        };
-        assert_eq!(
-            found("subagent"),
-            "tool council — Subagents: start them and read their results."
-        );
-        assert_eq!(found("slice"), "tool bash — Start a command.");
     }
 
     #[test]

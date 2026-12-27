@@ -11,8 +11,8 @@
 - `vis-gateway-server` supplies sockets, files, clocks and processes to `vis-gateway-core` and `vis-contract` via ports.
 - Python runtime and SDK: `crates/gateway/vis-python-runtime`. Runtimes run blocks, keep state, show
   values, bind tools and interrupt. Gateway owns supervision, tasks, shells, checkpoints and validation.
-- All languages have the same tool calls: `vis_lang::CALLS`. One text (`vis_lang::GUIDE`) is on the `doc` page of each
-  language, and a test checks each language. Other arguments are only in the `doc` of a tool.
+- All languages have the same tool calls: `vis_lang::CALLS`. The prompt describes them once
+  (`vis_lang::GUIDE`), and a test checks each language. Other arguments are only in the `doc` of a tool.
 - Shared types live in `crates/wire/vis-contract`, generated from `contract/schema/`. No other types crate.
   Known shapes are structs and enums. Never read them as `row["status"]`. Translate a database row in one place.
 - One interface. Drop the old one at cutover. No version names or compatibility shims.

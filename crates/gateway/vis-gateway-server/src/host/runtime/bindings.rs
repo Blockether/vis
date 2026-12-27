@@ -14,6 +14,31 @@ pub(in crate::host) fn with_session_services(
     declarations
 }
 
+/// Show the always-bound verbs before a worker or its live catalog exists.
+/// The package supplies examples in its language; the gateway owns the service list.
+pub(super) fn core_rules(runtime: &str) -> String {
+    static GUIDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut guide = String::from(
+            "## Built-in tools\nUse built-ins for files. Prefer the project language tools over the shell for tests, checks, lint, formatting, builds and REPLs, \
+             even if earlier turns used shell commands. They run the project's own toolchain and return typed results. \
+             One `check` call covers types and lint together, and its first line names what ran. \
+             Use the shell for git, for commands that no tool covers, when a language tool cannot start, or when the user asks for it. Report only failing checks and relevant lines. Do not reuse tool names for variables or helpers. \
+             Match your runtime's spelling for multiword names. Use `doc` for full arguments.",
+        );
+        for binding in with_session_services(Vec::new(), false) {
+            let Some(name) = binding.tool.strip_prefix("session.") else {
+                continue;
+            };
+            guide.push_str("\n- `");
+            guide.push_str(name);
+            guide.push_str("`: ");
+            guide.push_str(binding.summary.lines().next().unwrap_or_default());
+        }
+        guide
+    });
+    format!("{}\n\n{}", runtime.trim_end(), *GUIDE)
+}
+
 /// Additional service doors used only by session peers.
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(in crate::host) fn session_services(subagents: bool) -> Vec<ToolBinding> {

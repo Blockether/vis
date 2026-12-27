@@ -7,7 +7,6 @@ import io
 import json
 import os
 import queue
-import re
 import struct
 import subprocess
 import sys
@@ -522,16 +521,9 @@ print(*result)
                 part for part in text.split("`")[1::2] if part.startswith(prefix)
             )
 
-        # The gateway fills the template. Here the shell is off.
-        rules = session["prompts"]["core"].replace("{{^shell_on}}", "")
-        rules = re.sub(r"{{#shell_on}}.*?{{/shell_on}}", "", rules, flags=re.DOTALL)
-        rules = rules.replace("{{/shell_on}}", "")
-        gathered = re.search(r"a, b = await gather\(.*?\)\)", rules).group()
-        search = re.search(r'grep\("text".*?\)', rules).group()
-
         code = "\n".join(
             [
-                gathered,
+                recipe(session["prompts"]["core"], "tree, hits ="),
                 recipe(guides["history"], "s = await read_session"),
                 "x = s.turns[0].answer",
                 "text = " + recipe(guides["history"], "await x.read()"),
@@ -539,21 +531,22 @@ print(*result)
                 recipe(guides["council_lead"], "watch ="),
                 recipe(guides["council_lead"], "batch ="),
                 recipe(guides["council_lead"], "await task.operation"),
-                "hits = await " + search,
-                "print(a, b, hits, s.turns[0].position, text, batch['done'])",
+                recipe(session["prompts"]["core"], "files = await grep("),
+                recipe(session["prompts"]["core"], "hits = await grep("),
+                recipe(session["prompts"]["core"], 'print("\\n".join(line for line in'),
+                "print(tree, hits, s.turns[0].position, text, batch['done'])",
             ]
         )
         host = self.host()
         calls = [
-            ("session.show", ["path"], "version"),
-            ("session.ls", ["paths"], "files"),
+            ("session.ls", ["paths", "options"], "files"),
+            ("session.grep", ["query"], "hits"),
             ("session.read_session", [], HISTORY),
             ("session.read_text", ["ref", "from"], {"text": "hello", "next": None}),
             ("council.run", ["tasks"], [{"id": "child"}]),
             ("council.changed", [], {"id": "watch"}),
             ("session.task_wait", ["handles", "mode"], {"done": [0]}),
             ("session.task_operation", ["handle", "operation"], True),
-            ("session.grep", ["query"], "hits"),
         ]
         tools = [
             {
@@ -574,19 +567,41 @@ print(*result)
             assert request is not None
             self.assertEqual(request.get("tool"), name, request)
             if name == "session.ls":
-                self.assertEqual(request["args"], {"paths": "src"})
+                self.assertEqual(
+                    request["args"], {"paths": "src", "options": {"depth": 2}}
+                )
             if name == "session.grep":
-                self.assertEqual(request["args"], {"query": "text", "paths": ["src"]})
+                self.assertEqual(
+                    request["args"],
+                    {
+                        "query": "TODO",
+                        "paths": ["src"],
+                        "include": ["*.py"],
+                        "context": 0,
+                        "limit": 30,
+                    },
+                )
             if name == "session.task_wait":
                 self.assertEqual(
                     request["args"],
                     {"handles": [{"id": "child"}, {"id": "watch"}], "mode": "first"},
                 )
             host.send({"id": request["id"], "value": reply})
-        result, output = self.terminal(host, 5)
+        counts = host.read()
+        assert counts is not None
+        self.assertEqual(counts["tool"], "session.grep")
+        self.assertEqual(
+            counts["args"], {"query": ["TODO", "FIXME"], "is_files_only": True}
+        )
+        host.send({"id": counts["id"], "value": "counts"})
+        outputs: list[str] = []
+        kept = self.read_past_output(host, 5, outputs)
+        self.assertEqual(kept["args"], {"query": "timeout", "paths": ["src"]})
+        host.send({"id": kept["id"], "value": "a hit\na test hit\nb hit"})
+        result, output = self.terminal(host, 5, outputs)
         self.assertEqual(
             output,
-            "version files hits 1 hello [0]\n",
+            "a hit\nb hit\nfiles a hit\na test hit\nb hit 1 hello [0]\n",
             result,
         )
 
@@ -648,19 +663,29 @@ print(*result)
             facts["sigs"]["imcp.messages_fetch"], "(chat, *, limit=None, **extra)"
         )
 
-    def test_the_shell_page_shows_how_to_read_and_steer_a_task(self):
+    def test_prompt_teaches_public_file_shell_and_async_calls(self):
         descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
-        page = descriptor["session"]["presentation"]["guides"]["shell"]
+        prompts = descriptor["session"]["prompts"]
+        for example in ("await show(", "await edit(", "(await doc(", "import once"):
+            self.assertIn(example, prompts["core"])
+        self.assertIn("print(sorted(globals()))", prompts["core"])
+        self.assertIn("`print(inspect.signature(helper))`", prompts["core"])
+        self.assertIn('ctx["filesystem"]', prompts["core"])
+        self.assertIn('Path("~/file").expanduser()', prompts["core"])
+        self.assertIn("files -> `grep`, `show`, `ls`", prompts["core"])
+        self.assertIn("in a variable. Print only the lines", prompts["core"])
         for example in (
-            "r = await {{shell}}(command)",
-            "print(r)",
-            "in r.stdout.splitlines()",
-            "r.stdout[start:start+8000]",
+            'await gather({{shell}}("git status"), grep("TODO"))',
+            "await {{shell}}(",
             "await r.wait()",
-            "{{shell}}.wait([a, b], timeout=30)",
+            "{{shell}}.wait([a,b], timeout=30)",
             "{{shell}}.list()",
         ):
-            self.assertIn(example, page)
+            self.assertIn(example, prompts["capabilities"])
+        self.assertIn(
+            "r = await {{shell}}(command)`. `print(r)`", prompts["capabilities"]
+        )
+        self.assertIn("in r.stdout.splitlines()", prompts["capabilities"])
 
     def named_roots(self, names=("project", "library", "other")):
         """Named directories outside the scratch, each with one readable file."""

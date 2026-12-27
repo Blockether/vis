@@ -15,7 +15,6 @@ fn a_template_keeps_the_section_for_the_shell_setting() {
         Facts {
             shell_on: true,
             session_root: "",
-            languages: "",
         },
     );
     assert_eq!(on, format!("Runtime rules.\nPrefer `{verb}`.\n"));
@@ -24,7 +23,6 @@ fn a_template_keeps_the_section_for_the_shell_setting() {
         Facts {
             shell_on: false,
             session_root: "",
-            languages: "",
         },
     );
     assert_eq!(
@@ -40,7 +38,6 @@ fn the_session_root_shows_only_when_known() {
     let facts = |session_root| Facts {
         shell_on: true,
         session_root,
-        languages: "",
     };
     assert_eq!(
         render(template, facts("~/vis")),
@@ -50,26 +47,10 @@ fn the_session_root_shows_only_when_known() {
 }
 
 #[test]
-fn the_line_of_the_project_tools_names_only_the_tools_that_exist() {
-    let template = "- Files\n{{#languages}}\n- {{languages}}: check\n{{/languages}}\n- Shell";
-    let facts = |languages| Facts {
-        shell_on: true,
-        session_root: "",
-        languages,
-    };
-    assert_eq!(
-        render(template, facts("js, rs")),
-        "- Files\n- js, rs: check\n- Shell"
-    );
-    assert_eq!(render(template, facts("")), "- Files\n- Shell");
-}
-
-#[test]
 fn plain_text_and_malformed_tags_stay_as_written() {
     let facts = Facts {
         shell_on: true,
         session_root: "",
-        languages: "",
     };
     assert_eq!(render("No tags {here}.", facts), "No tags {here}.");
     assert_eq!(

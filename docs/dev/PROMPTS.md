@@ -1,11 +1,13 @@
 # Agents, prompts and tools
 
 ## Rules
-- The system prompt is short on purpose: each session pays for it in each step. It names the fast tools and how to find
-  the rest (`apropos`, `doc`). A test limits its size.
-- Help on a tool goes on its `doc` page: the `guides` of the runtime package, or the summary of the tool. Then check
-  that `apropos` finds it by the words that a user would say.
-- Measure a prompt change on real models before and after: `tests/local/shell-habits/`.
+- Keep the full prompt. In one benchmark round with `gpt-6.2-sol` it passed 11 of 11 tasks and a prompt of a quarter of
+  its size passed 9, at the same cost. With the short one the model wrote files through the shell and lost steps to
+  syntax errors.
+- The rules of a runtime are in its package (`prompts` and `guides` of `vis-runtime.json`). Other arguments of a tool are
+  only in its `doc`.
+- Measure a prompt change on real models before it goes to `main`: `tests/local/shell-habits/`, then one benchmark round
+  against the old prompt.
 - Never change the texts or limits of folds and working memory without asking the user.
 - One set of communication rules for every session: leader, subagent, API, CLI and automation
   (`contract/engine/prompts/common.txt`). Never make prose depend on whether a session is interactive.

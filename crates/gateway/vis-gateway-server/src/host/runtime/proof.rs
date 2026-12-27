@@ -857,7 +857,7 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
     disable_compiler_workers(&home, &[]);
     fs::create_dir_all(&sources).unwrap();
     let guard = sources.join("guard.py");
-    let tool = package_tool(runtime.descriptor(), true, None, "")
+    let tool = package_tool(runtime.descriptor(), true, None)
         .unwrap()
         .0
         .name;

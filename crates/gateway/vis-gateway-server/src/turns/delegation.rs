@@ -144,7 +144,8 @@ fn project_rule(mut message: Message) -> Message {
 
 fn inherited_text(part: &Part) -> bool {
     matches!(&part.content, Content::Text { text }
-        if !text.starts_with(vis_engine::context::SHELL_UPDATE_HEADER))
+        if !text.starts_with("## Council: lead")
+            && !text.starts_with(vis_engine::context::SHELL_UPDATE_HEADER))
 }
 
 /// Keep shared project guidance and the child's own runtime, tools and session snapshot.

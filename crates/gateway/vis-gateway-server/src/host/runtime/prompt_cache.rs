@@ -328,11 +328,13 @@ impl Installed {
     async fn build_base(&self, facts: &SessionFacts) -> Result<Base, ApiError> {
         let sources = self.prompt_sources(facts).await?;
         let gateway = self.gateway.lock().clone();
-        let (guides, skills, guidance) = tokio::join!(
+        let (mut guides, listing, guidance) = tokio::join!(
             BuiltinGuides::read(&gateway, facts),
-            self.skill_view(facts),
+            self.skill_listing(facts),
             self.prompt_guidance(facts, sources),
         );
+        let (listing, skills) = listing.unzip();
+        guides.skills = listing.flatten();
         let (input, files) = guidance?;
         let watched = self.watch_inputs(facts, skills.as_ref());
         Ok(Base {

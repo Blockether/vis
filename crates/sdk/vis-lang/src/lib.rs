@@ -47,8 +47,11 @@ pub use repl::{abbreviate_home, tail_lines};
 pub use results::*;
 pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run, said};
 
+/// Shared guidance for the built-in project tools.
+pub const PROMPT: &str = "Project tools.";
+
 /// The calls that each language has, with the arguments that each language takes. All of them
-/// take `cwd` too. `doc` shows this table on the page of each language. The other arguments are
+/// take `cwd` too. The prompt shows this table once, for all languages. The other arguments are
 /// only in the `doc` of a tool.
 pub const CALLS: [(&str, &[&str]); 7] = [
     ("check", &[]),

@@ -2084,9 +2084,7 @@ impl Extensions {
         }
         self.hooks.extend(declared_hooks(decl, &bound, index));
         let context = decl.context.is_some() && bound.bound.iter().any(|id| id == "context");
-        // The prompt of a language is its page in `doc`.
-        let is_language = !loose && built_in::reserved(&decl.name);
-        if let Some(text) = extension_prompt(decl, context).filter(|_| !is_language) {
+        if let Some(text) = extension_prompt(decl, context) {
             self.prompts.push(Prompt {
                 worker: context.then_some(index),
                 text,
@@ -2114,36 +2112,24 @@ impl Extensions {
         })
     }
 
-    /// The project tools of each language: `rs` of rust, and so on.
-    fn project_groups(&self) -> BTreeMap<String, &str> {
-        self.tools
-            .iter()
-            .filter(|(_, export)| !export.declaration.hidden)
-            .filter_map(|(name, _)| {
-                let language = self.project_language(name)?;
-                let (group, _) = name.split_once(['.', '/'])?;
-                Some((group.to_owned(), language))
-            })
-            .collect()
-    }
-
-    /// The names of the project tools for the prompt, as in `js, rs`.
-    pub(in crate::host) fn languages(&self) -> String {
-        let groups: Vec<_> = self.project_groups().into_keys().collect();
-        groups.join(", ")
-    }
-
-    /// The page of `doc("rs")` and of each other language.
-    pub(in crate::host) fn language_pages(
+    pub(in crate::host) fn add_project_guide(
         &self,
         runtime: Option<&vis_engine::prompt::ProjectGuide>,
-    ) -> Vec<vis_tools::Guide> {
-        self.project_groups()
-            .into_iter()
-            .map(|(group, language)| {
-                vis_tools::Guide::tool(&group, &language_page(&group, language, runtime))
-            })
-            .collect()
+        prompts: &mut [vis_engine::prompt::Extension],
+    ) {
+        let Some(row) = prompts
+            .iter_mut()
+            .find(|p| p.name == "vis-lang" && p.builtin)
+        else {
+            return;
+        };
+        let tools = self.declarations().filter_map(|tool| {
+            let language = self.project_language(&tool.tool)?;
+            (!self.export(&tool.tool)?.declaration.hidden).then_some((language, tool))
+        });
+        row.common
+            .get_or_insert_default()
+            .push_str(&project_guide(runtime, tools));
     }
 
     pub(in crate::host) fn description(
@@ -2251,7 +2237,7 @@ impl Extensions {
     }
 
     pub(in crate::host) fn static_prompts(&self) -> Vec<vis_engine::prompt::Extension> {
-        self.prompts.iter().map(|row| row.text.clone()).collect()
+        project_prompts(self.prompts.iter().map(|row| row.text.clone()))
     }
 
     pub(in crate::host) async fn prompts(
@@ -2293,7 +2279,7 @@ impl Extensions {
             }
             result.push(text);
         }
-        result
+        project_prompts(result)
     }
 
     async fn facts_callbacks(
@@ -2460,30 +2446,76 @@ fn extension_name(name: &str, runtime: Option<&vis_engine::prompt::ProjectGuide>
     )
 }
 
-/// The help on the project tools of one language. Each language has the same calls.
-fn language_page(
-    group: &str,
-    language: &str,
+/// One guide for all languages, because each of them has the same calls. It names the calls
+/// that some languages do not have apart.
+fn project_guide<'a>(
     runtime: Option<&vis_engine::prompt::ProjectGuide>,
+    tools: impl Iterator<Item = (&'a str, ToolBinding)>,
 ) -> String {
-    let separator = runtime.map_or(".", |guide| guide.separator.as_str());
-    let example = runtime.map_or_else(String::new, |guide| {
-        let call = format!("{group}{separator}check");
-        format!(
-            "{} {}\n\n",
-            guide.example.replace("{name}", &call),
-            guide.usage
-        )
-    });
-    let package = if group == "rs" {
-        " Each call takes package too."
-    } else {
-        ""
+    use std::fmt::Write as _;
+    let sep = runtime.map_or(".", |g| g.separator.as_str());
+    let mut languages = BTreeMap::new();
+    let mut own = BTreeSet::new();
+    for (language, tool) in tools {
+        let Some((alias, method)) = tool.tool.split_once(['.', '/']) else {
+            continue;
+        };
+        languages.insert(alias.to_owned(), language);
+        if !vis_lang::CALLS.iter().any(|(name, _)| *name == method) {
+            own.insert(format!("{alias}{sep}{method}"));
+        }
+    }
+    let Some(first) = languages.keys().next() else {
+        return String::new();
     };
-    format!(
-        "The project tools of {language}: types, lint, tests, format and a REPL.\n\n{example}{}{package}",
-        vis_lang::GUIDE
-    )
+    let mut text = String::from(" Each language has the same calls:");
+    for (name, language) in &languages {
+        let _ = write!(text, " {name}={language}");
+    }
+    text.push_str(".\n");
+    if let Some(g) = runtime {
+        let example = g.example.replace("{name}", &format!("{first}{sep}check"));
+        let _ = writeln!(text, "{example} {}", g.usage);
+    }
+    text.push_str(vis_lang::GUIDE);
+    if languages.contains_key("rs") {
+        text.push_str(" The calls of rs also take package.");
+    }
+    if !own.is_empty() {
+        let own = own.into_iter().collect::<Vec<_>>().join(", ");
+        let _ = write!(text, "\nNot in each language: {own}.");
+    }
+    text
+}
+
+/// Keep dynamic per-worker context together with the shared language guide.
+fn project_prompts(
+    rows: impl IntoIterator<Item = vis_engine::prompt::Extension>,
+) -> Vec<vis_engine::prompt::Extension> {
+    let mut result = Vec::new();
+    let mut project: Option<vis_engine::prompt::Extension> = None;
+    for mut row in rows {
+        if !built_in::reserved(&row.name) {
+            result.push(row);
+            continue;
+        }
+        if let Some(shared) = &mut project {
+            if let Some(context) = row
+                .common
+                .as_deref()
+                .and_then(|text| text.strip_prefix(vis_lang::PROMPT))
+            {
+                shared.common.get_or_insert_default().push_str(context);
+            }
+        } else {
+            row.name = "vis-lang".into();
+            row.alias = None;
+            row.builtin = true;
+            project = Some(row);
+        }
+    }
+    result.extend(project);
+    result
 }
 
 /// The prompt of one extension: the fixed manifest text, and a slot for its context.
@@ -2613,22 +2645,65 @@ mod tests {
     }
 
     #[test]
-    fn a_language_page_has_the_shared_calls_in_the_syntax_of_the_runtime() {
-        let plain = language_page("py", "python", None);
-        assert!(plain.starts_with("The project tools of python:"));
-        assert!(plain.ends_with(vis_lang::GUIDE) && !plain.contains("await"));
+    fn the_guide_is_the_same_for_each_language_and_follows_the_runtime() {
+        use vis_guest::runtime::services::binding;
+        let guide = |runtime, names: &[(&'static str, &str)]| {
+            let tools = names
+                .iter()
+                .map(|(language, name)| (*language, binding(name, &[], &[], "")));
+            project_guide(runtime, tools)
+        };
+        assert!(guide(None, &[]).is_empty());
+        let names = [
+            ("python", "py.check"),
+            ("rust", "rs.check"),
+            ("rust", "rs.workspace"),
+        ];
+        let plain = guide(None, &names);
+        assert!(plain.starts_with(" Each language has the same calls: py=python rs=rust.\n"));
+        assert!(plain.contains(vis_lang::GUIDE) && !plain.contains("await"));
+        assert!(plain.ends_with("Not in each language: rs.workspace."));
+        assert!(guide(None, &names[..1]).ends_with(vis_lang::GUIDE));
         let syntax = vis_engine::prompt::ProjectGuide {
             separator: "::".into(),
             example: "run {name} here".into(),
             usage: "Run a task.".into(),
         };
-        for name in ["images.render", "images/render"] {
-            assert_eq!(extension_name(name, Some(&syntax)), "images::render");
-        }
+        assert_eq!(
+            extension_name("images.render", Some(&syntax)),
+            "images::render"
+        );
+        assert_eq!(
+            extension_name("images/render", Some(&syntax)),
+            "images::render"
+        );
         assert_eq!(extension_name("images.render", None), "images.render");
-        let toy = language_page("rs", "rust", Some(&syntax));
-        assert!(toy.contains("\n\nrun rs::check here Run a task.\n\n"));
-        assert!(toy.ends_with("Each call takes package too."));
+        let toy = guide(Some(&syntax), &names);
+        assert!(toy.contains("run py::check here Run a task.\n"));
+        assert!(toy.ends_with("Not in each language: rs::workspace."));
+    }
+
+    #[test]
+    fn project_prompts_keep_one_guide_and_each_live_context() {
+        let prompt = |name: &str, body: &str| {
+            let row = Declaration::read(json!({"name":name, "prompt":body}));
+            extension_prompt(&row.unwrap(), false).unwrap()
+        };
+        let shared = vis_lang::PROMPT;
+        let prompts = project_prompts([
+            prompt("vis-lang-clojure", shared),
+            prompt("vis-lang-python", &format!("{shared}\n\nPython ready")),
+            prompt("other", "Other guide"),
+            prompt("vis-lang-rust", &format!("{shared}\n\nRust ready")),
+            prompt("vis-lang-javascript", shared),
+        ]);
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[0].common.as_deref(), Some("Other guide"));
+        assert!(prompts[1].alias.is_none());
+        assert_eq!(
+            prompts[1].common,
+            Some(format!("{shared}\n\nPython ready\n\nRust ready"))
+        );
     }
 
     #[tokio::test]

@@ -367,7 +367,7 @@ impl Inference for Words {
 }
 
 /// With this limit the third turn gets full after its first request.
-const FULL_IN_NEXT_TURN: u64 = 2_460;
+const FULL_IN_NEXT_TURN: u64 = 2_720;
 const SUMMARY: &str = "summary";
 const WARNINGS: [&str; 3] = ["FOLD SOON: ", "FOLD NOW: ", "ACTION REQUIRED: "];
 const RULES: &str = "rules";

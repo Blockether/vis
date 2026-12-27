@@ -77,16 +77,35 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
         vec![PromptPart::new("custom", "Custom system prompt", text)]
     } else {
         let name = if name.is_empty() { "Vis" } else { name };
+        let (communication, block) = common
+            .split_once("\n\n")
+            .filter(|(first, _)| first.starts_with("## Communication\n"))
+            .unwrap_or(("", common));
         let intro = format!("You are {name}.");
-        let mut defaults = vec![PromptPart::new("vis", "Agent name", intro)];
-        if !blank(rules) {
+        let mut defaults = Vec::new();
+        let mut communication = (!communication.is_empty())
+            .then(|| PromptPart::new("vis", "Communication", communication.into()));
+        let mut body = rules;
+        if let Some(at) = rules.find("\n\n## Built-in tools\n") {
+            let (instructions, tools) = rules.split_at(at);
+            body = instructions;
+            defaults.push(PromptPart::new(
+                "vis",
+                "Built-in tools",
+                tools.trim_start().into(),
+            ));
+            defaults.extend(communication.take());
+        }
+        defaults.insert(0, PromptPart::new("vis", "Agent name", intro));
+        defaults.push(PromptPart::new("vis", "Common rules", block.into()));
+        if !blank(body) {
             defaults.push(PromptPart::new(
                 format!("runtime:{runtime_id}"),
                 "Runtime rules",
-                rules.into(),
+                body.into(),
             ));
         }
-        defaults.push(PromptPart::new("vis", "Common rules", common.into()));
+        defaults.extend(communication);
         defaults
     };
     for (owner, label, text) in [
@@ -205,6 +224,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn any_runtime_lists_tools_before_communication_and_block_rules() {
+        let runtime = ("toy", "Toy rules.\n\n## Built-in tools\n- show");
+        for common in ["## Communication\nSpeak.\n\n## Block", "## Block"] {
+            let section = system_section(&Overrides::default(), "", common, runtime);
+            assert_eq!(
+                section.content,
+                format!(
+                    ";; -- SYSTEM-PROMPT --\nYou are Vis.\n\n## Built-in tools\n- show\n\n{common}\n\nToy rules.\n"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn system_parts_are_named_and_in_send_order() {
         let mut overrides = Overrides {
             config: Some("Config text".into()),
@@ -217,21 +250,21 @@ mod tests {
         let section = render(&overrides);
         assert_eq!(
             section.content,
-            ";; -- SYSTEM-PROMPT --\nYou are Fixture.\n\nRuntime text\n\nShared rules\n\nConfig text\n\nGlobal text\n\nProject text\n"
+            ";; -- SYSTEM-PROMPT --\nYou are Fixture.\n\nShared rules\n\nRuntime text\n\nConfig text\n\nGlobal text\n\nProject text\n"
         );
         let labels: Vec<_> = section.parts.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(
             labels,
             [
                 "Agent name",
-                "Runtime rules",
                 "Common rules",
+                "Runtime rules",
                 "Config system_prompt",
                 "APPEND_SYSTEM.md",
                 "APPEND_SYSTEM.md"
             ]
         );
-        assert_eq!(section.parts[1].owner, "runtime:other");
+        assert_eq!(section.parts[2].owner, "runtime:other");
 
         overrides.config_replaces = true;
         overrides.global_replace = Some("Global replacement".into());

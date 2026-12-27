@@ -1,4 +1,4 @@
-//! The prompt texts of a runtime package are small templates, so each runtime keeps
+//! The sandbox rules of a runtime package are a small template, so each runtime keeps
 //! its own text and the host only gives facts.
 //!
 //! The syntax is the Mustache subset of variables, sections and inverted sections. The
@@ -8,20 +8,17 @@
 //! Mustache. Unlike Mustache, nothing is HTML-escaped, and an unknown name or a malformed
 //! tag stays as written, so prompt inspection shows it. Facts: `shell` (the shell verb),
 //! `shell_setting` (the label of its setting), `session_root` (the directory where
-//! commands start, empty when unknown), `languages` (the project tools, such as `rs, js`,
-//! empty when there are none), `shell_on` and `windows`.
+//! commands start, empty when unknown), `shell_on` and `windows`.
 
 use std::borrow::Cow;
 
-/// The host facts that a template can use.
+/// The host facts that a sandbox rules template can use.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Facts<'a> {
     /// Whether the session lets the model run shell commands.
     pub shell_on: bool,
     /// The session root as the prompt shows it, or empty when the session has none.
     pub session_root: &'a str,
-    /// The names of the project tools, as in `rs, js`, or empty without one.
-    pub languages: &'a str,
 }
 
 /// The value of one name in a template.
@@ -44,7 +41,6 @@ impl<'a> Facts<'a> {
                 .into(),
             ),
             "session_root" => Fact::Text(self.session_root.into()),
-            "languages" => Fact::Text(self.languages.into()),
             "shell_on" => Fact::Flag(self.shell_on),
             "windows" => Fact::Flag(cfg!(windows)),
             _ => Fact::Unknown,

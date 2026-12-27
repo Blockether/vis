@@ -62,7 +62,7 @@ pub fn extension() -> Extension {
         .fold(Extension::new(), |extension, row| {
             extension.tool(CljTool { row })
         })
-        .prompt(vis_lang::GUIDE)
+        .prompt(vis_lang::PROMPT)
 }
 
 #[expect(

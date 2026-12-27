@@ -57,16 +57,13 @@ pub fn manual_dir() -> Option<PathBuf> {
 
 /// What the host knows about the skills of a session: the configuration tiers
 /// that it reads, the skill folders of its extension packages and the skills
-/// that a switch turns off. It also holds the pages of the session tools. The
-/// host changes it before each turn.
+/// that a switch turns off. The host changes it before each turn.
 #[derive(Clone, Debug)]
 pub struct SkillView {
     pub global: bool,
     pub project: bool,
     pub packages: Vec<PackageDir>,
     pub disabled: BTreeSet<String>,
-    /// How to use the shell, the subagents and the other tools of this session.
-    pub pages: Arc<[Guide]>,
 }
 
 impl Default for SkillView {
@@ -76,7 +73,6 @@ impl Default for SkillView {
             project: true,
             packages: Vec::new(),
             disabled: BTreeSet::new(),
-            pages: Arc::default(),
         }
     }
 }
@@ -105,7 +101,6 @@ impl Library for NativeLibrary {
                     .clone()
             })
             .unwrap_or_default();
-        out.extend(view.pages.iter().cloned());
         for skill in discover(Some(&self.root), &self.home, &view) {
             if view.disabled.contains(&skill.name) {
                 continue;

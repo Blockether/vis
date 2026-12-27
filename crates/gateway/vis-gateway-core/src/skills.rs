@@ -255,6 +255,28 @@ pub fn request_text(skill: &Skill, task: &str, root: Option<&str>) -> String {
     text
 }
 
+/// List names and project paths. `apropos` searches the descriptions.
+pub fn listing(skills: &[Skill], root: Option<&str>) -> Option<String> {
+    if skills.is_empty() {
+        return None;
+    }
+    let mut text = String::from(
+        "Skills: use `apropos` for descriptions. Read SKILL.md with `doc` by name (read-only). For `[project]` skills, work in the named directory.",
+    );
+    for skill in skills {
+        text.push_str("\n  ");
+        text.push_str(&skill.name);
+        if let Some(owner) = owner(skill, root) {
+            let label = root
+                .and_then(|root| owner.strip_prefix(root.trim_end_matches('/')))
+                .and_then(|rest| rest.strip_prefix('/'))
+                .unwrap_or(owner);
+            text.push_str(&format!(" [{label}]"));
+        }
+    }
+    Some(text)
+}
+
 /// The project that owns a skill, when it is not the session root.
 fn owner<'a>(skill: &'a Skill, root: Option<&str>) -> Option<&'a str> {
     skill.project.as_deref().filter(|owner| {
@@ -319,17 +341,26 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_removes_a_skill() {
+    fn the_listing_tags_a_nested_project_and_a_switch_removes_a_skill() {
         let skills = vec![
             skill("own", Some("/repo")),
             skill("web", Some("/repo/apps/web")),
         ];
+        assert_eq!(
+            listing(&skills, Some("/repo"))
+                .unwrap()
+                .lines()
+                .skip(1)
+                .collect::<Vec<_>>(),
+            ["  own", "  web [apps/web]"]
+        );
         let off = BTreeMap::from([(setting_id("own"), Value::Bool(false))]);
         let left = enabled(skills, &off);
         assert_eq!(
             left.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
             ["web"]
         );
+        assert!(listing(&[], None).is_none());
         assert_eq!(setting_id("local-tool").len(), SETTING_PREFIX.len() + 64);
     }
 }

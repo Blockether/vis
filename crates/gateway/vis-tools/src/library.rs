@@ -8,7 +8,7 @@
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guide {
     pub name: String,
-    /// `guide`, `skill` or `tool`.
+    /// `guide` or `skill`.
     pub kind: &'static str,
     /// The first line of `apropos`.
     pub summary: String,
@@ -24,21 +24,6 @@ pub trait Library {
 }
 
 impl Guide {
-    /// How to use a tool or a group of tools, such as `bash` or `council`. `doc` adds it to the
-    /// page of the tool. The first line is its summary.
-    pub fn tool(name: &str, text: &str) -> Self {
-        let text = text.trim();
-        Self {
-            name: name.to_owned(),
-            kind: Self::TOOL,
-            summary: text.lines().next().unwrap_or_default().to_owned(),
-            search: text.to_owned(),
-            text: text.to_owned(),
-        }
-    }
-
-    pub(crate) const TOOL: &str = "tool";
-
     /// A manual page from its Markdown.
     pub fn page(name: &str, title: &str, markdown: &str) -> Self {
         let outline = Outline::read(markdown);

@@ -1490,24 +1490,25 @@ async fn cancel_by_id(gw: &Gateway, actor: &str, args: Value) -> Result<AgentCan
     cancel_child(gw, row).await
 }
 
-/// The rules of a subagent. A runtime can add call examples in its language.
-pub const CHILD_GUIDE: &str = "\
-## Council: child
+/// Stable role guidance. An adapter may add runtime-specific call examples.
+pub fn role_guide(child: bool) -> &'static str {
+    if child {
+        "## Council: child
 - Do only your task, solo. Parent history gives context, not permission.
 - For gaps, read the parent's requests and answers by turn or keywords.
 - Ask only the parent, once: council.ask(question). Report unanswered blockers.
 - The prose beside your tool calls is your note. The parent and the user read it in the team. Say what you start, what you found and what comes next.
-- Lead with the result. Follow the requested format or give checks and evidence.";
-
-/// How to lead subagents: a part of the page `doc("council")`.
-pub const LEAD_GUIDE: &str = "\
-## Council: lead
+- Lead with the result. Follow the requested format or give checks and evidence."
+    } else {
+        "## Council: lead
 - Delegate only on user request or for 2+ large independent tasks. Keep coupled and critical work.
 - Assign research, implement or verify. Provide facts, paths and success criteria. Children inherit rules and recent dialogue, not tool output. Let reviewers judge the work independently.
 - Work in parallel. Wait on a single child by its handle. For several, wait for the first child or council.changed. Keep the watch across child completions; cancel when done.
 - Stop one with council.cancel(task) by task or session ID.
 - Check files and tests. Rerun reported failures.
-- Resume any ended child with council.publish(content, ping=[session_id]). Wait on the returned handle in `tasks` to reuse its context.";
+- Resume any ended child with council.publish(content, ping=[session_id]). Wait on the returned handle in `tasks` to reuse its context."
+    }
+}
 
 /// A finished child keeps no extension workers, MCP clients or sandbox. A
 /// resumed child starts them again. The release can wait for another scope to
