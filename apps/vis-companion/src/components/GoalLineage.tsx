@@ -46,7 +46,7 @@ export function GoalLineage({ goals, ...details }: Details & { goals: readonly S
   return (
     <ol className="face-app type-trace-copy">
       {[...goals].reverse().map((goal, index) => (
-        <GoalNode key={goal.id} goal={goal} isPresent={index === 0} isLast={index === goals.length - 1} {...details} />
+        <GoalNode key={goal.id} goal={goal} isPresent={index === 0} {...details} />
       ))}
     </ol>
   );
@@ -56,12 +56,12 @@ export function GoalLineage({ goals, ...details }: Details & { goals: readonly S
 const columns = 'grid grid-cols-[var(--layout-md)_3ch_minmax(0,1fr)] gap-x-(--layout-sm)';
 const RAIL = 'left-[calc(var(--layout-md)+var(--layout-xs))]';
 
-/** The part of the line beside one row. The rows touch, so the parts read as one line. */
-function Rail({ isTop, isLast }: { isTop: boolean; isLast: boolean }) {
+/** The part of the line beside one row. The rows touch, so the parts read as one line from the bottom of the list to its arrow. */
+function Rail({ isTop }: { isTop: boolean }) {
   return (
     <>
       <span aria-hidden="true" data-goal-link
-        className={`absolute w-px bg-dialog-hint ${RAIL} ${isTop ? 'top-(--layout-xs)' : 'top-0'} ${isLast ? 'bottom-[calc(100%-var(--layout-sm)-0.5lh)]' : 'bottom-0'}`} />
+        className={`absolute bottom-0 w-px bg-dialog-hint ${RAIL} ${isTop ? 'top-(--layout-xs)' : 'top-0'}`} />
       {isTop && (
         <svg aria-hidden="true" data-goal-arrow viewBox="0 0 8 6" className={`absolute top-0 h-1.5 w-2 -translate-x-[3.5px] fill-current text-dialog-hint ${RAIL}`}>
           <path d="M4 0 8 6H0Z" />
@@ -75,8 +75,8 @@ const Branch = () => (
   <span aria-hidden="true" className="flex h-lh items-center pl-(--layout-xs)"><span className="h-px w-full bg-dialog-hint" /></span>
 );
 
-function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
-  goal: SessionGoal; isPresent: boolean; isLast: boolean;
+function GoalNode({ goal, isPresent, now, jump, excerpt }: Details & {
+  goal: SessionGoal; isPresent: boolean;
 }) {
   const [open, setOpen] = useState(isPresent);
   const body = useId();
@@ -93,7 +93,7 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
   const goToGoal = open && turn && jump ? () => jump(turn) : undefined;
   return (
     <li className="relative px-(--layout-md)">
-      <Rail isTop={isPresent} isLast={isLast} />
+      <Rail isTop={isPresent} />
       <div className={columns}>
         <span className="py-(--layout-sm)"><Branch /></span>
         <span className="flex flex-col items-center py-(--layout-sm)">
