@@ -17,7 +17,9 @@ class SessionPathsTest(unittest.TestCase):
     def test_native_paths_and_access_diagnostics(self):
         sources = str(ROOT / "resources/vis-python")
         script = """
+import copy
 import os
+import pickle
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -28,7 +30,19 @@ platform.policy.scan_boundary(True)
 with open("~/notes.txt") as stream:
     assert stream.read() == "literal"
 assert Path("~/notes.txt").expanduser().read_text() == "home"
-assert list(Path("~").rglob("*.txt")) == [Path("~/notes.txt")]
+assert Path("~/notes.txt").read_text() == "home"
+assert list(Path("~").glob("*.txt")) == [Path.home() / "notes.txt"]
+assert Path("~", "notes.txt") == Path.home() / "notes.txt"
+# A name on disk is not the shorthand. Else a cleanup loop could reach the home.
+literal = Path("./~")
+assert literal.joinpath("notes.txt").read_text() == "literal"
+assert list(literal.rglob("*.txt")) == [literal / "notes.txt"]
+for found in (Path().iterdir(), Path().glob("*")):
+    entry = next(path for path in found if path.name == "~")
+    for same in (entry, copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
+        assert str(same) == "~" and same.absolute() == Path.cwd() / "~"
+assert (literal / "notes.txt").parent == literal
+assert str(Path("~other/x")) == "~other/x"
 assert os.listdir("~") == ["notes.txt"]
 try:
     list(Path.cwd().parent.rglob("*.txt"))
@@ -72,7 +86,7 @@ assert len(list(Path().glob("**/*"))) == 10_002
 print("complete")
 session_policy.SCAN_CAP = 5
 platform.policy.scan_boundary(True)
-assert len(list(Path().glob("**/*"))) <= 5
+assert len(list(os.scandir("node_modules"))) == 5
 """
         with tempfile.TemporaryDirectory() as root:
             Path(root, "node_modules").mkdir()
