@@ -4,11 +4,32 @@
 //! hide a provider.
 
 use crate::{
-    foreign::{count, number, object, rows},
+    foreign::{count, number, object, rows, word},
     provider::{Pricing, PricingTier},
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use std::borrow::Cow;
+
+/// The models that Vis takes when nobody names one: the default, and the one after an outage.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Tags {
+    #[serde(deserialize_with = "string")]
+    pub default_provider: Option<String>,
+    /// The name of a model, or `provider/model`.
+    #[serde(deserialize_with = "string")]
+    pub default_model: Option<String>,
+    #[serde(deserialize_with = "string")]
+    pub fallback_provider: Option<String>,
+    /// The name of a model, or `provider/model`.
+    #[serde(deserialize_with = "string")]
+    pub fallback_model: Option<String>,
+}
+
+fn string<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(word(from)?.map(Cow::into_owned))
+}
 
 /// The timeouts of a `network` map. An absent one keeps its value.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]

@@ -10,6 +10,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
+    config::Tags,
     event::{Kind, Payload},
     gateway::TurnSettledStatus as Status,
     provider::{AuthState, AuthStatus},
@@ -23,7 +24,6 @@ use vis_engine::{
     transcript::{ToolResult, text_message},
 };
 use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
-use vis_llm::TagsOwned;
 use vis_llm::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, ModelOptions, NativeOptions,
     ProviderConfig, ProviderOptions, native_providers,
@@ -119,14 +119,14 @@ impl Script {
         let mut providers = vec![cfg("scripted", base.into())];
         let tags = if let Some(mode) = failure {
             providers.insert(0, cfg("unavailable", format!("{root}/{mode}/v1")));
-            TagsOwned {
+            Tags {
                 default_provider: Some("unavailable".into()),
                 default_model: Some("script-chat".into()),
                 fallback_provider: Some("scripted".into()),
                 fallback_model: Some("script-chat".into()),
             }
         } else {
-            TagsOwned::default()
+            Tags::default()
         };
         let mut options = NativeOptions::new(self.home.clone());
         options.retry.delays_ms = vec![10];
@@ -310,10 +310,10 @@ async fn anthropic_thread_miss_replays_full_history_after_a_tool() {
                 }],
                 ..ConfiguredProvider::default()
             }],
-            tags: TagsOwned {
+            tags: Tags {
                 default_provider: Some("anthropic".into()),
                 default_model: Some("script-chat".into()),
-                ..TagsOwned::default()
+                ..Tags::default()
             },
             suppressed: PRESETS
                 .iter()
@@ -399,7 +399,7 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
                     }],
                     ..Default::default()
                 }],
-                tags: TagsOwned {
+                tags: Tags {
                     default_provider: Some("anthropic".into()),
                     default_model: Some("script-chat".into()),
                     ..Default::default()
@@ -639,10 +639,10 @@ async fn rejected_refresh_fails_the_step_with_the_recorded_error() {
                 }],
                 ..ConfiguredProvider::default()
             }],
-            tags: TagsOwned {
+            tags: Tags {
                 default_provider: Some(id.into()),
                 default_model: Some(model.into()),
-                ..TagsOwned::default()
+                ..Tags::default()
             },
             suppressed: PRESETS
                 .iter()

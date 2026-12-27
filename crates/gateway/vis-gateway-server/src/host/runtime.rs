@@ -482,7 +482,9 @@ impl Installed {
                 || package.descriptor().discovery.is_some()
                     && input.model.is_none()
                     && input.model_pref.is_none()
-                    && default_needs_extensions(config.providers().default_provider.as_deref()))
+                    && default_needs_extensions(
+                        config.providers().tags.default_provider.as_deref(),
+                    ))
         {
             let (installed, extensions, _) = super::extensions::Installed::load_report(
                 self.home.clone(),
@@ -507,7 +509,7 @@ impl Installed {
             }
             if input.model.is_none() && input.model_pref.is_none() {
                 let config = config.providers();
-                let provider = config.default_provider.as_deref().or_else(|| {
+                let provider = config.tags.default_provider.as_deref().or_else(|| {
                     installed.provider_ids().find(|id| {
                         installed
                             .provider(id)
@@ -518,6 +520,7 @@ impl Installed {
                 if let Some(provider) = provider
                     && let Some(row) = installed.provider(provider)
                     && let Some(model) = config
+                        .tags
                         .default_model
                         .clone()
                         .or_else(|| Offer::read(row).preset.default_models.into_iter().next())

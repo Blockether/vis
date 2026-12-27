@@ -23,7 +23,5 @@ pub use driver::thread::{ThreadCursor, ThreadCursors};
 pub use driver::{
     CalibrationStore, ModelDriver, ModelDriverBuilder, Observer, RetryPolicy, Timeouts,
 };
-pub use fleet::{
-    Account, Configured, CredentialError, Credentials, Definition, Resolved, TagsOwned,
-};
+pub use fleet::{Account, Configured, CredentialError, Credentials, Definition, Resolved};
 pub use transport::json_request;

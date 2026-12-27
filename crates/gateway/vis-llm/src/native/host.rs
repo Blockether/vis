@@ -4,7 +4,7 @@ use crate::native::{
     credentials::NativeCredentials,
     routes::Routes,
 };
-use crate::{Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts};
+use crate::{Configured, Definition, ModelDriver, Observer, RetryPolicy, Timeouts};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::net::TcpListener;
 use vis_contract::{
-    config::{NetworkTimeouts, configured_rates},
+    config::{NetworkTimeouts, Tags, configured_rates},
     foreign::{flag, object, trimmed, word},
     provider::{AuthStatus, LimitsReport, Pricing, PricingSource},
 };
@@ -36,7 +36,7 @@ use vis_llm_providers::{
 #[derive(Clone, Debug, Default)]
 pub struct ProviderConfig {
     pub providers: Vec<ConfiguredProvider>,
-    pub tags: TagsOwned,
+    pub tags: Tags,
     pub suppressed: Vec<String>,
     /// `provider_accounts` from `state.yml`: account order and labels.
     pub accounts: crate::native::accounts::AccountOrder,

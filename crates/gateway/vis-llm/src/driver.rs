@@ -1438,7 +1438,7 @@ impl ModelDriver {
         let chosen = pin.as_ref().filter(|_| features.chosen(call).is_some());
         let order = router::candidates(
             &fleet,
-            config.tags.view(),
+            &config.tags,
             &RoutePolicy {
                 pin: pin.as_ref(),
                 chosen,

@@ -6,7 +6,7 @@ use std::{borrow::Cow, collections::BTreeMap, io, path::PathBuf, sync::Arc};
 const REMOVED: &str = "removed_providers";
 use vis_config::{Config, ConfigError, ConfigSources, Tier};
 use vis_contract::{
-    config::NetworkTimeouts,
+    config::{NetworkTimeouts, Tags},
     foreign::{self, trimmed, word},
 };
 use vis_engine::driver::Run;
@@ -15,12 +15,12 @@ use vis_gateway_core::{
     services::{ApiFuture, Configuration, Routing},
     store::{ModelPin, SessionFacts, Store as _},
 };
+use vis_llm::Observer;
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
     ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, ModelOptions, NativeOptions,
     NativeProviders, OAuthClient, ProviderConfig, native_providers_with_http,
 };
-use vis_llm::{Observer, TagsOwned};
 use vis_llm_providers::ports::HttpPort;
 
 #[cfg(any(
@@ -293,7 +293,7 @@ async fn project_default(
     let config = Config::read(config.files.clone(), paths, ConfigSources::default())
         .await
         .map_err(config_error)?;
-    let chosen: DefaultModel<'_> = foreign::view(config.layer(Tier::Overlay));
+    let chosen: Tags = foreign::view(config.layer(Tier::Overlay));
     let Some(model) = chosen.default_model.as_deref() else {
         return Ok(global);
     };
@@ -353,12 +353,7 @@ impl Hooks {
             .retain(|entry| !suppressed.contains(&entry.id));
         Ok(ProviderConfig {
             providers: file.providers.into_iter().map(convert).collect(),
-            tags: TagsOwned {
-                default_provider: file.default_provider,
-                default_model: file.default_model,
-                fallback_provider: file.fallback_provider,
-                fallback_model: file.fallback_model,
-            },
+            tags: file.tags,
             suppressed,
             accounts: account_order(&config.global_raw()),
         })
@@ -479,16 +474,6 @@ fn config_error(err: ConfigError) -> ApiError {
 
 const ACCOUNTS: &str = "provider_accounts";
 
-/// The model that the settings of a project choose.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct DefaultModel<'a> {
-    #[serde(borrow, deserialize_with = "word")]
-    default_model: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "word")]
-    default_provider: Option<Cow<'a, str>>,
-}
-
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct SavedAccount {
@@ -543,7 +528,7 @@ fn update(state: &mut Value, raw: &Value, change: ConfigChange) {
             }));
         }
         ConfigChange::Remove(id) => {
-            if foreign::view::<Fallback<'_>>(&*state).provider(&providers) == Some(&id)
+            if fallback_provider(&foreign::view(&*state), &providers) == Some(&id)
                 && let Some(fields) = state.as_object_mut()
             {
                 fields.remove("fallback_provider");
@@ -625,27 +610,14 @@ struct NewProvider {
     models: Vec<String>,
 }
 
-/// The model that Vis takes when the default does not answer.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Fallback<'a> {
-    /// `provider/model`.
-    #[serde(borrow, deserialize_with = "word")]
-    fallback_model: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "word")]
-    fallback_provider: Option<Cow<'a, str>>,
-}
-
-impl Fallback<'_> {
-    /// The provider of the fallback, when `providers` can name it.
-    fn provider(&self, providers: &[Value]) -> Option<&str> {
-        let model = self.fallback_model.as_deref();
-        model
-            .and_then(|model| model.split_once('/'))
-            .map(|(prefix, _)| prefix.trim())
-            .filter(|prefix| providers.iter().any(|entry| is_provider(entry, prefix)))
-            .or_else(|| self.fallback_provider.as_deref().map(str::trim))
-    }
+/// The provider of the fallback, when `providers` can name it.
+fn fallback_provider<'a>(tags: &'a Tags, providers: &[Value]) -> Option<&'a str> {
+    let model = tags.fallback_model.as_deref();
+    model
+        .and_then(|model| model.split_once('/'))
+        .map(|(prefix, _)| prefix.trim())
+        .filter(|prefix| providers.iter().any(|entry| is_provider(entry, prefix)))
+        .or_else(|| tags.fallback_provider.as_deref().map(str::trim))
 }
 
 #[derive(Default, Deserialize)]

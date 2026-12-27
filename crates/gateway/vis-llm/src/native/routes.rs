@@ -181,7 +181,7 @@ impl Routes {
         })
     }
     fn primary(&self) -> Option<ModelPin> {
-        router::selections(&self.driver.fleet(), self.driver.config().tags.view())
+        router::selections(&self.driver.fleet(), &self.driver.config().tags)
             .0
             .map(pin)
     }
@@ -603,7 +603,7 @@ impl Routes {
         is_removed: Option<bool>,
     ) -> Value {
         let config = self.driver.config();
-        let (primary, fallback) = router::selections(fleet, config.tags.view());
+        let (primary, fallback) = router::selections(fleet, &config.tags);
         let row_of = |row, status, limits| {
             router::fleet_row(row, primary.as_ref(), fallback.as_ref(), status, limits)
         };
@@ -1105,14 +1105,10 @@ impl Routing for Routes {
             needs_tools: true,
             ..Default::default()
         };
-        router::candidates(
-            &self.driver.fleet(),
-            self.driver.config().tags.view(),
-            &policy,
-        )
-        .into_iter()
-        .find(|pick| self.route_available(&pick.provider))
-        .map(pin)
+        router::candidates(&self.driver.fleet(), &self.driver.config().tags, &policy)
+            .into_iter()
+            .find(|pick| self.route_available(&pick.provider))
+            .map(pin)
     }
 
     fn snapshot(&self, probe: Probe) -> ApiFuture<'_, Value> {

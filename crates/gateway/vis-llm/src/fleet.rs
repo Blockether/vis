@@ -1,36 +1,17 @@
 use serde_json::{Map, Value};
-use vis_contract::config::NetworkTimeouts;
+use vis_contract::config::{NetworkTimeouts, Tags};
 use vis_llm_providers::{
     catalog::{Catalog, Model},
     codec::ProviderFacts,
     ports::{BoxFuture, Headers},
     presets::{ApiStyle, AuthKind, Preset, effective_base, preset},
-    router::{Provider, Tags},
+    router::Provider,
 };
-
-#[derive(Clone, Debug, Default)]
-pub struct TagsOwned {
-    pub default_provider: Option<String>,
-    pub default_model: Option<String>,
-    pub fallback_provider: Option<String>,
-    pub fallback_model: Option<String>,
-}
-
-impl TagsOwned {
-    pub fn view(&self) -> Tags<'_> {
-        Tags {
-            default_provider: self.default_provider.as_deref(),
-            default_model: self.default_model.as_deref(),
-            fallback_provider: self.fallback_provider.as_deref(),
-            fallback_model: self.fallback_model.as_deref(),
-        }
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Configured {
     pub providers: Vec<Definition>,
-    pub tags: TagsOwned,
+    pub tags: Tags,
 }
 
 impl Configured {

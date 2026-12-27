@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use std::{borrow::Cow, collections::BTreeMap};
-use vis_contract::foreign;
+use std::collections::BTreeMap;
+use vis_contract::{config::Tags, foreign};
 
 /// The configured fleet, before the router adds built-in provider metadata.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -9,14 +9,8 @@ use vis_contract::foreign;
 pub struct ProviderConfig {
     #[serde(deserialize_with = "providers")]
     pub providers: Vec<ConfiguredProvider>,
-    #[serde(deserialize_with = "word")]
-    pub default_provider: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub default_model: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub fallback_provider: Option<String>,
-    #[serde(deserialize_with = "word")]
-    pub fallback_model: Option<String>,
+    #[serde(flatten)]
+    pub tags: Tags,
 }
 
 /// A file entry. Debug output does not show credentials or request overrides.
@@ -69,12 +63,13 @@ impl ProviderConfig {
     pub(crate) fn reasoning_defaults(&self, provider: Option<&str>) -> [Option<String>; 2] {
         let wanted = provider
             .or_else(|| {
-                self.default_model
+                self.tags
+                    .default_model
                     .as_deref()?
                     .split_once('/')
                     .map(|(p, _)| p)
             })
-            .or(self.default_provider.as_deref());
+            .or(self.tags.default_provider.as_deref());
         wanted
             .and_then(|id| self.providers.iter().find(|p| p.id == id))
             .or_else(|| {
@@ -106,9 +101,6 @@ impl std::fmt::Debug for Command {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str("Command(..)")
     }
-}
-fn word<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    Ok(foreign::word(from)?.map(Cow::into_owned))
 }
 
 /// A bad entry does not hide the rest of the fleet.
@@ -155,9 +147,12 @@ mod tests {
         });
         let typed = serde_json::from_value::<ProviderConfig>(expected.clone()).unwrap();
         assert_eq!(ProviderConfig::read(&expected), typed);
+        assert_eq!(typed.tags.default_model.as_deref(), Some("test/simple"));
+        assert_eq!(typed.tags.fallback_provider, None);
         assert_eq!(typed.providers[0].options["weight"], json!(0.5));
 
         let mut mixed = expected;
+        mixed["fallback_provider"] = json!(5);
         let providers = mixed["providers"].as_array_mut().unwrap();
         for bad in [
             json!({"id":"bad", "models":null}),
