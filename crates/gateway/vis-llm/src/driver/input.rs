@@ -4,11 +4,12 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
+    config::configured_rates,
     foreign::{self, count, fields, flag, number, object, rows, word, words},
     provider::Pricing,
 };
 use vis_engine::driver::CallRequest;
-use vis_llm_providers::{canonical::Route, catalog::configured_rates, router::Pick};
+use vis_llm_providers::{canonical::Route, router::Pick};
 
 /// `router.rate_limit`.
 #[derive(Default, Deserialize)]
@@ -52,40 +53,11 @@ pub(super) struct Budget {
     pub(super) max_cost: Option<f64>,
 }
 
-/// The timeouts of a `network:` block. An absent one keeps its value.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct NetworkTimeouts {
-    #[serde(deserialize_with = "millis")]
-    pub timeout_ms: Option<u64>,
-    #[serde(deserialize_with = "millis")]
-    pub ttft_timeout_ms: Option<u64>,
-    #[serde(deserialize_with = "millis")]
-    pub first_byte_timeout_ms: Option<u64>,
-    #[serde(deserialize_with = "millis")]
-    pub idle_timeout_ms: Option<u64>,
-    #[serde(deserialize_with = "millis")]
-    pub semantic_timeout_ms: Option<u64>,
-}
-
-impl NetworkTimeouts {
-    #[must_use]
-    pub fn read(network: &Value) -> Self {
-        foreign::view(network)
-    }
-}
-
 /// The whole numbers of a list.
 fn counts<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<u64>>, D::Error> {
     let rows = Value::deserialize(from)?;
     let rows = rows.as_array();
     Ok(rows.map(|rows| rows.iter().filter_map(Value::as_u64).collect()))
-}
-
-fn millis<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
-    let value = Value::deserialize(from)?;
-    let fraction = || value.as_f64().filter(|n| *n >= 0.0).map(|n| n as u64);
-    Ok(value.as_u64().or_else(fraction))
 }
 
 fn rates<'de, D: Deserializer<'de>>(

@@ -5,7 +5,10 @@ use std::{borrow::Cow, collections::BTreeMap, io, path::PathBuf, sync::Arc};
 
 const REMOVED: &str = "removed_providers";
 use vis_config::{Config, ConfigError, ConfigSources, Tier};
-use vis_contract::foreign::{self, trimmed, word};
+use vis_contract::{
+    config::NetworkTimeouts,
+    foreign::{self, trimmed, word},
+};
 use vis_engine::driver::Run;
 use vis_gateway_core::{
     ApiError,
@@ -123,8 +126,7 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
     {
         let RouterConfig { router } = foreign::view(config.expanded());
         let limits: RouterLimits = foreign::view(&router);
-        let timeouts = vis_llm::NetworkTimeouts::read(&limits.network);
-        options.timeouts = options.timeouts.overlay(&timeouts);
+        options.timeouts = options.timeouts.overlay(&limits.network);
         options.retry = options.retry.overlay(&limits.rate_limit).router(&router);
     }
     options
@@ -588,7 +590,8 @@ struct RouterConfig {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RouterLimits {
-    network: Value,
+    #[serde(deserialize_with = "foreign::object")]
+    network: NetworkTimeouts,
     rate_limit: Value,
 }
 

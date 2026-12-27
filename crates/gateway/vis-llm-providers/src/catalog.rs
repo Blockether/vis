@@ -12,7 +12,7 @@ use std::{
     sync::LazyLock,
 };
 use vis_contract::{
-    foreign::{count, fields, filled, flag, given, number, object, read, rows, view, word, words},
+    foreign::{count, fields, filled, flag, given, object, read, view, word, words},
     provider::{
         CatalogModel, LimitsReport, Modalities, Pricing, PricingSource, PricingTier, ProviderModels,
     },
@@ -737,66 +737,6 @@ impl LiveModel<'_> {
             CatalogSource::ModelsDev(_) | CatalogSource::Copilot | CatalogSource::Ollama => {}
         }
         model
-    }
-}
-
-/// The rates that a person wrote for a model, or one tier of them.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Rates {
-    #[serde(deserialize_with = "rate")]
-    input: Option<f64>,
-    #[serde(deserialize_with = "rate")]
-    output: Option<f64>,
-    #[serde(deserialize_with = "rate")]
-    cache_read: Option<f64>,
-    #[serde(deserialize_with = "rate")]
-    cache_write: Option<f64>,
-    #[serde(deserialize_with = "rate")]
-    cache_write_5m: Option<f64>,
-    #[serde(deserialize_with = "rate")]
-    cache_write_1h: Option<f64>,
-    #[serde(deserialize_with = "rows")]
-    tiers: Vec<Self>,
-    #[serde(deserialize_with = "count")]
-    above_tokens: Option<u64>,
-}
-
-fn rate<'de, D: Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
-    Ok(number(from)?.filter(|n| *n >= 0.0))
-}
-
-/// The rates in a configuration. `None` without an input and an output rate.
-pub fn configured_rates<'de, D>(from: D) -> Result<Option<Pricing>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    object(from).map(Rates::pricing)
-}
-
-impl Rates {
-    fn pricing(self) -> Option<Pricing> {
-        let rates = self;
-        let tiers = rates.tiers.into_iter().filter_map(|tier| {
-            Some(PricingTier {
-                input: tier.input,
-                output: tier.output,
-                cache_read: tier.cache_read,
-                cache_write: tier.cache_write,
-                cache_write_5m: tier.cache_write_5m,
-                cache_write_1h: tier.cache_write_1h,
-                above_tokens: tier.above_tokens?,
-            })
-        });
-        let tiers: Vec<_> = tiers.collect();
-        Some(Pricing {
-            cache_read: rates.cache_read,
-            cache_write: rates.cache_write,
-            cache_write_5m: rates.cache_write_5m,
-            cache_write_1h: rates.cache_write_1h,
-            tiers: (!tiers.is_empty()).then_some(tiers),
-            ..Pricing::new(rates.input?, rates.output?)
-        })
     }
 }
 

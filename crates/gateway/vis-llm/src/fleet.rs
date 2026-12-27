@@ -1,5 +1,5 @@
-use crate::NetworkTimeouts;
 use serde_json::{Map, Value};
+use vis_contract::config::NetworkTimeouts;
 use vis_llm_providers::{
     catalog::{Catalog, Model},
     codec::ProviderFacts,

@@ -4,10 +4,7 @@ use crate::native::{
     credentials::NativeCredentials,
     routes::Routes,
 };
-use crate::{
-    Configured, Definition, ModelDriver, NetworkTimeouts, Observer, RetryPolicy, TagsOwned,
-    Timeouts,
-};
+use crate::{Configured, Definition, ModelDriver, Observer, RetryPolicy, TagsOwned, Timeouts};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::{
@@ -19,6 +16,7 @@ use std::{
 };
 use tokio::net::TcpListener;
 use vis_contract::{
+    config::{NetworkTimeouts, configured_rates},
     foreign::{flag, object, trimmed, word},
     provider::{AuthStatus, LimitsReport, Pricing, PricingSource},
 };
@@ -29,7 +27,7 @@ use vis_gateway_core::{
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
-    catalog::{Model, configured_rates},
+    catalog::Model,
     ports::{BoxFuture, ClockPort, EntropyPort, HttpPort, PortError, TimerPort},
     presets::{ApiStyle, AuthKind, effective_style, preset},
     router::Provider,

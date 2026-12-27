@@ -14,6 +14,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 use vis_contract::{
+    config::configured_rates,
     foreign::{count, fields, filled, flag, words},
     provider::{Pricing, PricingSource},
 };
@@ -58,7 +59,7 @@ struct Row {
     #[serde(deserialize_with = "filled", skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     #[serde(
-        deserialize_with = "catalog::configured_rates",
+        deserialize_with = "configured_rates",
         skip_serializing_if = "Option::is_none"
     )]
     pricing: Option<Pricing>,

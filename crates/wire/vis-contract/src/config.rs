@@ -7,9 +7,11 @@
 //! unknown key does nothing: the config notices report it.
 
 mod mcp;
+mod provider;
 
 use crate::open::{Object, or_default};
 pub use mcp::{McpAuth, McpClientDocument, McpGrant, McpRemote, McpServer, McpStdio, McpTransport};
+pub use provider::{NetworkTimeouts, configured_rates};
 use serde::{
     Deserialize, Deserializer,
     de::{DeserializeOwned, Error},

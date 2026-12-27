@@ -12,7 +12,6 @@ use crate::{
     Account, Configured, CredentialError, Credentials, Definition, Resolved,
     transport::{Body, before},
 };
-pub use input::NetworkTimeouts;
 use input::{Features, RateLimit, Refusal};
 use serde::Serialize;
 use serde_json::Value;
@@ -28,6 +27,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
+    config::NetworkTimeouts,
     foreign,
     nullable::Nullable,
     provider::{AuthState, AuthStatus, Pricing},
