@@ -1,5 +1,6 @@
 //! One private, host-owned admission ledger per session. Never replay a send on open.
 //! No worker, model, event or transcript access is granted by this module.
+pub(crate) mod invitations;
 use super::{Approved, IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
 use std::num::NonZeroU64;
@@ -116,6 +117,7 @@ pub(crate) struct Desk<'a, R> {
 impl<'a, R: Approved> Desk<'a, R> {
     /// Reuse the trusted host generation across handles. Advance it only after
     /// fencing the old executor, before accepting any new worker traffic.
+    /// A reboot or change of clock domain always requires a fresh generation.
     pub(crate) fn open(
         sessions: &'a Sessions<'a, R>,
         owner: &Client<'_, R>,
@@ -148,6 +150,14 @@ impl<'a, R: Approved> Desk<'a, R> {
         client: &Client<'_, R>,
         commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
+        self.guarded(client, || None, commit)
+    }
+    fn guarded<'i, T>(
+        &mut self,
+        client: &Client<'_, R>,
+        expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
+        commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
         let access = &self.access;
         let sessions = access.sessions;
         let target = client.target;
@@ -176,8 +186,9 @@ impl<'a, R: Approved> Desk<'a, R> {
                     return Err(Invalid);
                 }
                 self.ledger
-                    .update(
+                    .update_guarded(
                         || proof.current(),
+                        expired,
                         |state| {
                             state.enter_executor(self.executor)?;
                             commit(access, state, target.human).ok()
@@ -187,44 +198,14 @@ impl<'a, R: Approved> Desk<'a, R> {
             })?
     }
 
-    pub(crate) fn grant(
-        &mut self,
-        client: &Client<'_, R>,
-        person: IdentityId,
-        origin: Origin,
-        rights: &[Right],
-    ) -> Result<(), Invalid> {
-        self.live(client, |desk, state, actor| {
-            if actor != desk.owner.human
-                || actor == person
-                || rights.is_empty()
-                || rights.len() > 5
-                || rights
-                    .iter()
-                    .enumerate()
-                    .any(|(i, r)| rights[..i].contains(r))
-                || matches!(origin, Origin::Space(_)) && rights != [Right::Send]
-            {
-                return Err(Invalid);
-            }
-            desk.sessions.members.owner(desk.owner.gateway, person)?;
-            let epoch = desk.current(person, &origin)?.epoch;
-            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
-            Self::remove(state, person, Revocation::Origin(&origin));
-            if state.grants.len() >= GRANT_LIMIT {
-                return Err(Invalid);
-            }
-            state.grants.push(Grant {
-                person: *person.as_bytes(),
-                space: origin.space().map(str::to_owned),
-                rights: rights.to_vec(),
-                epoch,
-                revision: state.revision,
-            });
-            Ok(())
-        })
-    }
     fn remove(state: &mut State, person: IdentityId, scope: Revocation<'_>) {
+        state.invitations.retain(|i| {
+            i.proposed.person != *person.as_bytes()
+                || match scope {
+                    Revocation::Session => false,
+                    Revocation::Origin(origin) => i.proposed.space.as_deref() != origin.space(),
+                }
+        });
         let mut removed = std::collections::BTreeSet::new();
         state.grants.retain(|grant| {
             let matches = grant.person == *person.as_bytes()
@@ -250,13 +231,18 @@ impl<'a, R: Approved> Desk<'a, R> {
     pub(crate) fn revoke(
         &mut self,
         client: &Client<'_, R>,
+        version: invitations::Version,
         person: IdentityId,
         scope: Revocation<'_>,
     ) -> Result<(), Invalid> {
+        let key = self.ledger.scope();
+        let executor = self.executor;
         self.live(client, |desk, state, actor| {
+            version.check(state, key, executor)?;
             if actor != desk.owner.human {
                 return Err(Invalid);
             }
+            state.revision = state.revision.checked_add(1).ok_or(Invalid)?;
             Self::remove(state, person, scope);
             Ok(())
         })

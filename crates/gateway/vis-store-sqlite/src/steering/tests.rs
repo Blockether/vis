@@ -273,6 +273,17 @@ fn round_trip_and_read_without_advancing() {
     let expected = State {
         window: None,
         executor: None,
+        invitations: vec![Invitation {
+            issued_at_ms: 1500,
+            issued_ticks_ms: 100,
+            proposed: Grant {
+                person: [7; 32],
+                space: None,
+                rights: Right::SHARED.to_vec(),
+                epoch: NonZeroU64::MIN,
+                revision: 42,
+            },
+        }],
         revision: u64::MAX,
         grants: vec![
             Grant {
@@ -421,6 +432,65 @@ fn read_rechecks_freshness_and_anchor() {
             .is_err()
     );
     assert_eq!(slot.advances(), 0);
+}
+
+#[test]
+fn invitation_deadline_decides_before_anchor_advance_only() {
+    let (dir, slot, mut ledger) = fixture();
+    let offer = Invitation {
+        issued_at_ms: 100,
+        issued_ticks_ms: 10,
+        proposed: Grant {
+            person: [3; 32],
+            space: None,
+            rights: Right::SHARED.to_vec(),
+            epoch: NonZeroU64::MIN,
+            revision: 1,
+        },
+    };
+    ledger
+        .update(
+            || true,
+            |s| {
+                s.revision = 1;
+                s.invitations.push(offer.clone());
+                Some(())
+            },
+        )
+        .unwrap();
+    let valid = Cell::new(true);
+    assert!(
+        ledger
+            .update_guarded(
+                || true,
+                || (!valid.get()).then_some(&offer),
+                |s| {
+                    s.grants.push(s.invitations.pop()?.proposed);
+                    valid.set(false);
+                    Some(())
+                }
+            )
+            .is_err()
+    );
+    valid.set(true);
+    drop(ledger);
+    let mut ledger = Ledger::open(&dir.0, SCOPE, slot.clone()).unwrap();
+    let state = read(&mut ledger).unwrap();
+    assert!(state.invitations.is_empty() && state.grants.is_empty());
+    assert_eq!(state.revision, 2);
+    assert!(ledger.update(|| true, |s| s.invitations.pop()).is_err());
+    // Advancing the anchor crosses the offer deadline, not the login deadline.
+    let count = slot.advances();
+    ledger
+        .update_guarded(
+            || true,
+            || (slot.advances() != count).then_some(&offer),
+            set_revision,
+        )
+        .unwrap();
+    drop(ledger);
+    let mut reopened = Ledger::open(&dir.0, SCOPE, slot).unwrap();
+    assert_eq!(read(&mut reopened).unwrap().revision, 42);
 }
 
 #[test]

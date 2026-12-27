@@ -10,6 +10,37 @@ use vis_codec::id::SharedSpaceId;
 use vis_store_sqlite::steering::Phase;
 use vis_store_sqlite::steering::{Ledger, empty_seal};
 
+use crate::client_proof::session::steering::invitations::{Decision, Offer};
+fn propose(
+    desk: &mut Desk<'_, Host>,
+    owner: &Client<'_, Host>,
+    person: IdentityId,
+    origin: Origin,
+    rights: &[Right],
+) -> Offer {
+    let version = desk.review(owner).unwrap().version;
+    desk.invite(owner, version, person, origin, rights).unwrap()
+}
+pub(super) fn share(
+    desk: &mut Desk<'_, Host>,
+    owner: &Client<'_, Host>,
+    user: &Client<'_, Host>,
+    origin: Origin,
+    rights: &[Right],
+) {
+    let offer = propose(desk, owner, user.target.human, origin, rights);
+    desk.respond(user, &offer, Decision::Accept).unwrap();
+}
+fn revoke(
+    desk: &mut Desk<'_, Host>,
+    owner: &Client<'_, Host>,
+    person: IdentityId,
+    scope: Revocation<'_>,
+) -> Result<(), Invalid> {
+    let version = desk.review(owner)?.version;
+    desk.revoke(owner, version, person, scope)
+}
+
 pub(super) fn exercise<'a>(
     sessions: &'a Sessions<'a, Host>,
     [owner, user, phone]: [Client<'_, Host>; 3],
@@ -53,10 +84,86 @@ pub(super) fn exercise<'a>(
         text: "review",
     };
     assert!(desk.accept(&user, request).is_err());
+    let version = desk.review(&owner).unwrap().version;
+    assert!(desk.review(&user).is_err());
     assert!(
-        desk.grant(&user, person, direct.clone(), &[Right::Send])
+        desk.invite(&user, version, person, direct.clone(), &[Right::Send])
             .is_err()
     );
+    assert!(
+        desk.invite(
+            &owner,
+            version,
+            person,
+            direct.clone(),
+            &[Right::Send, Right::Send]
+        )
+        .is_err()
+    );
+    let offer = desk
+        .invite(&owner, version, person, direct.clone(), &Right::SHARED)
+        .unwrap();
+    assert!(desk.check(&phone, id, &direct, Right::Read).is_err());
+    assert!(desk.inbox(&owner).unwrap().is_empty());
+    assert!(desk.respond(&owner, &offer, Decision::Accept).is_err());
+    assert!(
+        desk.revoke(&owner, version, person, Revocation::Session)
+            .is_err()
+    );
+    assert!(
+        desk.invite(&owner, version, person, direct.clone(), &[Right::Approve])
+            .is_err()
+    );
+    let mut other_connection = reopen();
+    let pending = other_connection.inbox(&phone).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0] == offer);
+    assert_eq!(offer.terms().rights, Right::SHARED);
+    assert!(offer.expires_at_ms() > 0);
+    let review = desk.review(&owner).unwrap();
+    assert!(review.grants.is_empty());
+    assert!(review.pending == pending);
+    assert!(desk.cancel(&user, review.version, &offer).is_err());
+    other_connection
+        .respond(&phone, &offer, Decision::Decline)
+        .unwrap();
+    assert!(desk.respond(&user, &offer, Decision::Accept).is_err());
+    let cancelled = propose(&mut desk, &owner, person, direct.clone(), &Right::SHARED);
+    let version = desk.review(&owner).unwrap().version;
+    desk.cancel(&owner, version, &cancelled).unwrap();
+    assert!(
+        other_connection
+            .respond(&phone, &cancelled, Decision::Accept)
+            .is_err()
+    );
+    let replaced = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
+    let latest = propose(&mut desk, &owner, person, direct.clone(), &[Right::Read]);
+    assert!(desk.respond(&user, &replaced, Decision::Accept).is_err());
+    let fail = dir.join("fail-advance");
+    std::fs::write(&fail, []).unwrap();
+    assert!(desk.respond(&user, &latest, Decision::Accept).is_err());
+    std::fs::remove_file(fail).unwrap();
+    assert!(desk.check(&user, id, &direct, Right::Read).is_err());
+    other_connection
+        .respond(&phone, &latest, Decision::Accept)
+        .unwrap();
+    assert!(desk.respond(&user, &latest, Decision::Accept).is_err());
+    desk.check(&user, id, &direct, Right::Read).unwrap();
+    let change = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
+    desk.check(&user, id, &direct, Right::Read).unwrap();
+    assert!(desk.check(&user, id, &direct, Right::Approve).is_err());
+    revoke(&mut desk, &owner, person, Revocation::Origin(&direct)).unwrap();
+    assert!(
+        other_connection
+            .respond(&phone, &change, Decision::Accept)
+            .is_err()
+    );
+    let stale = propose(&mut desk, &owner, person, space.clone(), &[Right::Send]);
+    generation.set(2);
+    assert!(desk.inbox(&user).unwrap().is_empty());
+    assert!(desk.respond(&user, &stale, Decision::Accept).is_err());
+    generation.set(3);
+    drop(other_connection);
     for right in [
         Right::Send,
         Right::Read,
@@ -64,8 +171,7 @@ pub(super) fn exercise<'a>(
         Right::Interrupt,
         Right::Approve,
     ] {
-        desk.grant(&owner, person, direct.clone(), &[right])
-            .unwrap();
+        share(&mut desk, &owner, &user, direct.clone(), &[right]);
         for action in [
             Right::Send,
             Right::Read,
@@ -79,8 +185,7 @@ pub(super) fn exercise<'a>(
             );
         }
     }
-    desk.grant(&owner, person, direct.clone(), &Right::SHARED)
-        .unwrap();
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
     assert!(
         desk.accept(
             &user,
@@ -134,24 +239,28 @@ pub(super) fn exercise<'a>(
     };
     desk.accept(&user, request).unwrap();
     let mut other_connection = reopen();
-    desk.revoke(&owner, person, Revocation::Origin(&direct))
-        .unwrap();
+    revoke(&mut desk, &owner, person, Revocation::Origin(&direct)).unwrap();
     assert!(other_connection.start(&user, request).is_err());
     drop(other_connection);
     drop(desk);
     desk = reopen();
     assert!(desk.check(&phone, id, &direct, Right::Read).is_err());
     assert!(desk.start(&phone, request).is_err());
-    desk.grant(&owner, person, direct.clone(), &Right::SHARED)
-        .unwrap();
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
     assert!(desk.start(&user, request).is_err());
     assert!(desk.accept(&user, request).is_err());
+    let invalid_version = desk.review(&owner).unwrap().version;
     assert!(
-        desk.grant(&owner, person, space.clone(), &Right::SHARED)
-            .is_err()
+        desk.invite(
+            &owner,
+            invalid_version,
+            person,
+            space.clone(),
+            &Right::SHARED
+        )
+        .is_err()
     );
-    desk.grant(&owner, person, space.clone(), &[Right::Send])
-        .unwrap();
+    share(&mut desk, &owner, &user, space.clone(), &[Right::Send]);
     let mention = Send {
         operation: desk.operation(&user, &space, [2; 16]).unwrap(),
         ..mention
@@ -263,10 +372,19 @@ pub(super) fn exercise<'a>(
                 },
             )
             .unwrap();
-        let ledger = Ledger::open(&second_dir, scope, Slot(slot)).unwrap();
+        let mut ledger = Ledger::open(&second_dir, scope, Slot(slot)).unwrap();
+        ledger
+            .update(
+                || true,
+                |s| {
+                    s.revision = revision.checked_sub(2)?;
+                    Some(())
+                },
+            )
+            .unwrap();
         let second_policy = |_: Scope<'_>| {
             Some(Current {
-                epoch: first,
+                epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
                 publish: publish.borrow().clone(),
             })
         };
@@ -280,12 +398,17 @@ pub(super) fn exercise<'a>(
             first,
         )
         .unwrap();
-        let origin = space.clone();
-        for _ in 0..revision {
+        let foreign = propose(&mut desk, &owner, person, direct.clone(), &[Right::Read]);
+        assert!(second.respond(&user, &foreign, Decision::Accept).is_err());
+        let snapshot = desk.review(&owner).unwrap();
+        assert!(
             second
-                .grant(&owner, person, origin.clone(), &[Right::Send])
-                .unwrap();
-        }
+                .revoke(&owner, snapshot.version, person, Revocation::Session)
+                .is_err()
+        );
+        desk.cancel(&owner, snapshot.version, &foreign).unwrap();
+        let origin = space.clone();
+        share(&mut second, &owner, &user, origin.clone(), &[Right::Send]);
         let copy = Send {
             session: &second_id,
             origin: &origin,
@@ -393,10 +516,15 @@ pub(super) fn exercise<'a>(
         desk.approve_publication(&owner, person, orphan, "approved")
             .unwrap(),
     ));
+    let restart_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     let mut stale = desk;
     executor.set(std::num::NonZeroU64::new(2).unwrap());
     let mut desk = reopen();
     assert!(open(first).is_err());
+    assert!(
+        desk.respond(&phone, &restart_offer, Decision::Accept)
+            .is_err()
+    );
     assert!(stale.check(&user, id, &direct, Right::Read).is_err());
     assert_eq!(
         desk.accept(&phone, orphan).unwrap(),
@@ -420,8 +548,7 @@ pub(super) fn exercise<'a>(
     assert!(desk.start(&user, orphan).is_err());
     desk.withdraw(&phone, queued).unwrap();
     // Removing access to the session must cover every path to it.
-    desk.grant(&owner, person, wrong.clone(), &[Right::Send])
-        .unwrap();
+    share(&mut desk, &owner, &user, wrong.clone(), &[Right::Send]);
     let in_space = Send {
         operation: desk.operation(&user, &space, [41; 16]).unwrap(),
         ..mention
@@ -443,11 +570,12 @@ pub(super) fn exercise<'a>(
         desk.approve_publication(&owner, person, in_space, "approved")
             .unwrap(),
     ));
+    let pending_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     let mut connected = reopen();
-    assert!(desk.revoke(&user, person, Revocation::Session).is_err());
+    assert!(revoke(&mut desk, &user, person, Revocation::Session).is_err());
     let fail = dir.join("fail-advance");
     std::fs::write(&fail, []).unwrap();
-    assert!(desk.revoke(&owner, person, Revocation::Session).is_err());
+    assert!(revoke(&mut desk, &owner, person, Revocation::Session).is_err());
     std::fs::remove_file(fail).unwrap();
     for send in [in_space, other_space, in_session] {
         assert!(
@@ -456,8 +584,8 @@ pub(super) fn exercise<'a>(
                 .is_ok()
         );
     }
-    desk.revoke(&owner, person, Revocation::Session).unwrap();
-    desk.revoke(&owner, person, Revocation::Session).unwrap();
+    revoke(&mut desk, &owner, person, Revocation::Session).unwrap();
+    revoke(&mut desk, &owner, person, Revocation::Session).unwrap();
     for send in [in_space, other_space, in_session] {
         assert!(
             connected
@@ -465,6 +593,11 @@ pub(super) fn exercise<'a>(
                 .is_err()
         );
     }
+    assert!(
+        connected
+            .respond(&phone, &pending_offer, Decision::Accept)
+            .is_err()
+    );
     assert!(connected.release(&phone, in_space, "approved").is_err());
     drop(connected);
     drop(desk);
@@ -473,11 +606,9 @@ pub(super) fn exercise<'a>(
         assert!(desk.check(&user, id, origin, Right::Send).is_err());
     }
     for origin in [&space, &wrong] {
-        desk.grant(&owner, person, origin.clone(), &[Right::Send])
-            .unwrap();
+        share(&mut desk, &owner, &user, origin.clone(), &[Right::Send]);
     }
-    desk.grant(&owner, person, direct.clone(), &Right::SHARED)
-        .unwrap();
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
     for send in [in_space, other_space, in_session] {
         assert!(desk.status(&user, send.origin, send.operation).is_err());
     }
@@ -509,17 +640,15 @@ pub(super) fn exercise<'a>(
         ..request
     };
     desk.accept(&user, last).unwrap();
-    desk.revoke(&owner, person, Revocation::Origin(&direct))
-        .unwrap();
+    revoke(&mut desk, &owner, person, Revocation::Origin(&direct)).unwrap();
     desk.check(&phone, id, &space, Right::Send).unwrap();
     drop(desk);
     desk = reopen();
-    desk.grant(&owner, person, direct.clone(), &Right::SHARED)
-        .unwrap();
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
     assert!(desk.accept(&user, last).is_err());
     let last = pending(27);
     assert_eq!(desk.accept(&user, last).unwrap(), Admission::New);
-    generation.set(2);
+    generation.set(4);
     assert!(desk.start(&user, last).is_err());
     desk
 }

@@ -27,6 +27,8 @@ const ROOT: [u8; 32] = [0; 32];
 pub struct State {
     pub revision: u64,
     pub grants: Vec<Grant>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invitations: Vec<Invitation>,
     #[serde(with = "receipt_rows")]
     pub receipts: BTreeMap<[u8; 32], Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +91,8 @@ impl State {
                 _ => {}
             }
         }
+        // Monotonic invitation deadlines are local to one executor.
+        self.invitations.clear();
         self.executor = Some(generation);
         Some(())
     }
@@ -168,6 +172,14 @@ impl State {
         self.receipts.insert(id, receipt);
         Some(())
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invitation {
+    pub proposed: Grant,
+    pub issued_at_ms: u64,
+    pub issued_ticks_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +389,17 @@ impl Ledger {
         current: impl Fn() -> bool,
         change: impl FnOnce(&mut State) -> Option<T>,
     ) -> Result<T> {
+        self.update_guarded(current, || None, change)
+    }
+
+    /// Check a one-shot decision deadline immediately before the irreversible
+    /// advance. Only live authority, not the offer, must survive the advance.
+    pub fn update_guarded<'i, T>(
+        &mut self,
+        current: impl Fn() -> bool,
+        expired: impl FnOnce() -> Option<&'i Invitation>,
+        change: impl FnOnce(&mut State) -> Option<T>,
+    ) -> Result<T> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -388,26 +411,49 @@ impl Ledger {
         let mut after = Snapshot::default();
         serde_json::to_writer(&mut after, &state)?;
         if before == after.0 {
-            if !current() || !self.anchor.current(prior) {
+            if !current() || !self.anchor.current(prior) || expired().is_some() {
                 return Err(denied());
             }
             tx.rollback()?;
             return Ok(output);
         }
-        // Chain each write to the previous seal, even if a later mutation
-        // returns the logical state to an earlier value.
-        let next = seal(self.scope, prior, &after.0);
-        if tx.execute(
-            "UPDATE main.steering SET previous=?1,snapshot=?2 WHERE id=1",
-            params![prior, after.0],
-        )? != 1
-            || !current()
-            || !self.anchor.advance(prior, next)
-            || !current()
-        {
+        let stage = |snapshot: &[u8]| -> Result<[u8; 32]> {
+            let next = seal(self.scope, prior, snapshot);
+            if tx.execute(
+                "UPDATE main.steering SET previous=?1,snapshot=?2 WHERE id=1",
+                params![prior, snapshot],
+            )? != 1
+                || !current()
+            {
+                return Err(denied());
+            }
+            Ok(next)
+        };
+        let mut next = stage(&after.0)?;
+        let late = expired();
+        if let Some(offer) = late {
+            // Discard the proposed grant and all its side effects. Consume only
+            // the expired invitation in the original verified state, even if
+            // wall time subsequently moves backwards.
+            let mut original: State = serde_json::from_slice(&before)?;
+            let pos = original
+                .invitations
+                .iter()
+                .position(|i| i == offer)
+                .ok_or_else(denied)?;
+            original.invitations.swap_remove(pos);
+            original.revision = original.revision.checked_add(1).ok_or_else(denied)?;
+            after.0.clear();
+            serde_json::to_writer(&mut after, &original)?;
+            next = stage(&after.0)?;
+        }
+        if !self.anchor.advance(prior, next) || !current() {
             return Err(denied());
         }
         tx.commit()?;
+        if late.is_some() {
+            return Err(denied());
+        }
         Ok(output)
     }
 }
