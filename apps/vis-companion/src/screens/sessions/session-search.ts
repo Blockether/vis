@@ -145,7 +145,8 @@ export function useSearch(
     // unreached — dropping them silently would make the search look complete when part
     // of the fleet was never read (see `searchFanout`).
     const fanout = searchFanout(
-      connsRef.current,
+      // A gateway does not search for a guest.
+      connsRef.current.filter((conn) => !clientFor(conn).isMember),
       machinesRef.current,
       searchFilter.machine,
       searchSilentRef.current,

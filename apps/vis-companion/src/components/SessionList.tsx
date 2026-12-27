@@ -105,6 +105,8 @@ export type SessionRowCommands = {
    * has nothing of its own to put away, so the band that paints it passes no verb.
    */
   archive?: (session: Session, conn: GatewayConn, away: boolean) => Promise<Session>;
+  /** Whether this person is a guest on that gateway and cannot change a session. */
+  isReadOnly?: (conn: GatewayConn) => boolean;
   /** Open the Spaces of the machine for this session, when available. */
   chooseSpaces?: (session: Session, conn: GatewayConn, anchor: HTMLElement, onBack?: () => void) => void;
   open: (conn: GatewayConn, sid: string, fresh?: boolean) => void | Promise<void>;
@@ -1393,7 +1395,7 @@ function useRowActions({
   archiving: SwipeAction[];
   requestDelete: () => void;
 }) {
-  const actions = useMemo<SwipeAction[]>(() => onPick ? [] : [
+  const all = useMemo<SwipeAction[]>(() => onPick ? [] : [
       {
         key: 'favorite',
         label: isStarred ? 'Unpin' : 'Pin',
@@ -1451,6 +1453,8 @@ function useRowActions({
     onPick, isStarred, toggleFavorite, beginRename, commands, forkBusy, forkSession,
     session, conn, copySessionId, filing, archiving, requestDelete,
   ]);
+  // The gateway gives a guest no verb of a session. Its id needs no gateway.
+  const actions = commands.isReadOnly?.(conn) ? all.filter((action) => action.key === 'copy-id') : all;
   return { actions };
 }
 

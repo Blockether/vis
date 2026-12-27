@@ -55,7 +55,7 @@ function useStoredRows({
           feedPosition={earlierRemaining + renderStart + index + 1}
           feedSize={earlierRemaining + paintableTurns.length + Number(!!runningTurnId)}
           agentName={sessionAgentName}
-          onFork={turn.turn_id ? () => void forkThrough(turn.turn_id) : undefined}
+          onFork={turn.turn_id && !client.isMember ? () => void forkThrough(turn.turn_id) : undefined}
           isForking={forkingTurnId === turn.turn_id}
           settled={turnsSettled || hasRunningTurn || index < visibleTurns.length - 1}
           // The row that just replaced the running-turn bubble inherits a trace the

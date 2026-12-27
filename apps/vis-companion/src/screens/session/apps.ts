@@ -203,12 +203,13 @@ export function useAppPicker({
 }
 
 export function useReviewPanel({
+  route: { client },
   conversation: { session },
   readStatus: { isActive },
   appViews: { panelViews, docksPanel, sideTab, setSideTab, panelChoice, setPanelChoice },
   appPicker: { setPickedAppId, pickedApp },
-}: Pick<SessionParts, 'conversation' | 'readStatus' | 'appViews' | 'appPicker'>) {
-  const reviewAvailable = !!session && session.agent?.role !== 'subagent';
+}: Pick<SessionParts, 'route' | 'conversation' | 'readStatus' | 'appViews' | 'appPicker'>) {
+  const reviewAvailable = !client.isMember && !!session && session.agent?.role !== 'subagent';
   const isPanelOpen = (panelChoice ?? (docksPanel && panelViews.length > 0)) && pickedApp?.slot !== 'sidebar';
   const selectedTab = panelChoice === null && panelViews.length > 0 ? 'live' : sideTab;
   const [reviewTarget, setReviewTarget] = useState<{ path: string; handled: () => void }>();

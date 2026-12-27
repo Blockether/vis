@@ -12,6 +12,7 @@ import { getAppearance, watchAppearance, watchThemePref } from './lib/storage';
 import { followSystemTheme, paintAppearance, paintStoredTheme, paintThemePref } from './lib/theme';
 import { attachToSession, loadSigner } from './lib/identity-attach';
 import { IDENTITY_HASH, takeIdentityLink } from './lib/identity-link';
+import { READER, ROLE } from './lib/identity-transport';
 import { takeWebLaunch } from './lib/web-launch';
 import './index.css';
 
@@ -53,6 +54,10 @@ const launch = typeof window === 'undefined' ? null : takeWebLaunch();
 // An owner link or an invitation leaves the address bar the same way.
 const invite = typeof window === 'undefined' ? null : takeIdentityLink();
 if (typeof window !== 'undefined') {
+  // Another tab changed the person of this browser or the role of that person. This tab must not go on as the old one.
+  window.addEventListener('storage', ({ key }) => {
+    if (key === READER || key === ROLE) location.reload();
+  });
   // A link opened in this tab changes only the fragment. Load again, before the router reads it.
   window.addEventListener('hashchange', (event) => {
     if (!location.hash.startsWith(`${IDENTITY_HASH}?`)) return;

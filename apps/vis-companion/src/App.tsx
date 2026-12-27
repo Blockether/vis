@@ -425,8 +425,8 @@ function sessionNavigation(
           aria-label="Search sessions"
           aria-keyshortcuts="/"
           title="Search sessions"
-          disabled={!sessionsMounted}
-          onClick={openSearch}
+          disabled={!sessionsMounted || !openSearch}
+          onClick={openSearch ?? undefined}
         >
           <SearchIcon className="size-(--vis-icon-action)" />
         </Button>
@@ -723,7 +723,7 @@ function AppShell(state: ShellState) {
           )}
           <SessionDocks state={state} shellView={shellView} stack={stack} />
           <SessionWorkspace {...{ state, layout, stack }} />
-          {(canSplit || shellView === 'sessions') && client && sessionConn && (
+          {(canSplit || shellView === 'sessions') && client && !client.isMember && sessionConn && (
             <UsageBar
               compact={!canSplit}
               key={JSON.stringify([client.base, visibleSid])}

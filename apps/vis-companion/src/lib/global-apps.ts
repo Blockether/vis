@@ -103,7 +103,7 @@ export function useGlobalApps(client: GatewayClient | null, hub: SessionSubscrip
   }, []);
 
   useEffect(() => {
-    if (!client) return;
+    if (!client || client.isMember) return;
     let controller: AbortController | undefined;
     let fallback: number | undefined;
     const read = () => {

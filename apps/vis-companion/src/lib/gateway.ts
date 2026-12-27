@@ -8,7 +8,7 @@
 import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
-import { identityLogin, readerAt, scopeAt, signedFetch, within } from './identity-transport';
+import { identityLogin, isMemberAt, readerAt, scopeAt, signedFetch, within } from './identity-transport';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
 import { activityProjectionFromWire } from './activity';
 import taskSchema from '../../../../contract/schema/task.json';
@@ -668,6 +668,10 @@ export interface AttachControlResult {
   missing: string[];
 }
 
+/** What a session holds in the sections that stay closed for a member. */
+const CLOSED_SECTIONS = {
+  live_views: { views: [] }, input_views: { requests: [] }, model_settings: { model: null, default: null },
+};
 const ATTACH_PATH = '/v1/attach';
 const ATTACH_QUERY = 'fleet=true&app_patches=elided&app_opens=summary';
 /**
@@ -2402,6 +2406,8 @@ export class GatewayClient {
   private headWall: SpacePage | null = null;
   /** Whether this browser signs in here with its own keys. A token goes first. */
   private readonly isSignedIn: boolean;
+  /** Whether this person is a guest. The host, its models and its settings stay closed for a guest. */
+  readonly isMember: boolean;
   /** Names the saved copies of this gateway. A signed-in person has own ones. */
   private readonly scope: string;
   constructor(conn: GatewayConn) {
@@ -2409,6 +2415,7 @@ export class GatewayClient {
     this.token = conn.token;
     const reader = this.token?.trim() ? null : readerAt(this.base);
     this.isSignedIn = reader !== null;
+    this.isMember = reader !== null && isMemberAt(this.base);
     this.scope = reader === null ? this.base : scopeAt(this.base);
     this.overview = this.cachedProjectsOverview();
     registerMemoryOwner('gateway client', this, (client) => client.memoryCells());
@@ -3614,6 +3621,7 @@ export class GatewayClient {
 
   /** Register paired identities with the primary; its durable order is authoritative. */
   async machineOrder(ids: string[], signal?: AbortSignal): Promise<string[]> {
+    if (this.isMember) return ids;
     const response = await this.request<{ machine_ids: string[] }>(
       'POST',
       '/v1/machines/order',
@@ -3992,6 +4000,7 @@ export class GatewayClient {
 
   /** The proxy of this gateway for private links, or null when the app opens links as before. */
   async privateLinkRoute(signal?: AbortSignal): Promise<PrivateLinkRoute | null> {
+    if (this.isMember) return null;
     const answer = await this.request<ProxyAnswer>('GET', '/v1/proxy', undefined, signal);
     return privateLinkRoute(answer, this.base, this.token);
   }
@@ -4311,6 +4320,8 @@ export class GatewayClient {
    * model at once and this answer only ever corrects it.
    */
   async defaultModel(signal?: AbortSignal, sid?: string): Promise<SessionModelPair> {
+    // A guest gets no model settings, so these reads have nothing to ask.
+    if (this.isMember) return null;
     if (sid) {
       const own = await this.readSessionModel(sid, signal).then(
         (response) => response?.default,
@@ -4676,6 +4687,7 @@ export class GatewayClient {
   // (fff) behind the TUI `@` picker and the grep tool. Returns ranked
   // relative paths with size/age/git-status meta.
   async suggestFiles(sid: string, query: string, signal?: AbortSignal, limit?: number, hidden = false, folder?: string): Promise<FileSuggestion[]> {
+    if (this.isMember) return [];
     const rows = await this.request<FileSuggestion[]>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/suggest?kind=file&q=${encodeURIComponent(query)}${limit ? `&limit=${limit}` : ''}${hidden ? '&is_hidden=true' : ''}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}`,
@@ -4984,6 +4996,7 @@ export class GatewayClient {
     afterPending = false,
     includeUnstoredMedia = false,
   ): Promise<HeldAttachment[]> {
+    if (this.isMember) return [];
     if (!tid) return [];
     const cached = this.cachedSentAttachments(sid, tid);
     if (!metadataOnly && cached?.length && cached.every((row) => !!row.base64)) return cached;
@@ -5688,6 +5701,14 @@ export class GatewayClient {
     runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
+    if (this.isMember) {
+      // The gateway puts the session into the own project of the member.
+      return this.request<SessionCreated>('POST', '/v1/sessions', {
+        title: opts.title,
+        channel: 'web',
+        idempotency_key: opts.idempotencyKey,
+      } satisfies Partial<Record<keyof SessionCreateFields, unknown>>);
+    }
     const session = await this.request<SessionCreated & {
       model_settings: SessionModel;
       response_controls?: CreationControls;
@@ -5926,7 +5947,7 @@ export class GatewayClient {
 
   private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
     const archivedAt = this.cachedSession(sid)?.archived_at;
-    const sections = 'queued,transcript,live_views,input_views,model';
+    const sections = this.isMember ? 'queued,transcript' : 'queued,transcript,live_views,input_views,model';
     const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=${TURN_STEP_LIMIT}&attachments=descriptors&summary=true`;
     const since = this.sessionTranscript(sid).state.seq;
     const { data } = await this.requestFull<Session & SessionViewsAnswer & {
@@ -5935,7 +5956,8 @@ export class GatewayClient {
       model_settings: SessionModel;
     }>('GET', path, undefined, signal, undefined, true, 0, undefined, undefined, OPEN_BODY_GAP_MS);
     signal.throwIfAborted();
-    const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } = data!;
+    const { attach, queued_turns, queue_paused, transcript, live_views, input_views, model_settings, ...row } =
+      this.isMember ? { ...data!, ...CLOSED_SECTIONS } : data!;
     if (typeof attach?.epoch !== 'string' || !Number.isSafeInteger(attach.cursor) ||
         !Array.isArray(queued_turns) || !Array.isArray(transcript?.turns) ||
         !Array.isArray(live_views?.views) || !Array.isArray(input_views?.requests) || !model_settings) {
@@ -6789,6 +6811,7 @@ export class GatewayClient {
   }
 
   async sessionArtifacts(sid: string, signal?: AbortSignal): Promise<SessionArtifactRow[]> {
+    if (this.isMember) return [];
     const response = await this.request<{ artifacts?: SessionArtifactRow[] }>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/artifacts`,
@@ -7484,9 +7507,10 @@ export class GatewayClient {
     attachments: UploadedAttachment[],
   ): Promise<Turn> {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/turns`;
-    const submitted = await this.request<Turn>('POST', path, {
-      request,
-      display_request: options.displayRequest,
+    const text = { request, display_request: options.displayRequest };
+    // A member sends only text. The model and the features are a choice of the owner.
+    const submitted = await this.request<Turn>('POST', path, this.isMember ? { ...text, idempotency_key: clientId } : {
+      ...text,
       model: options.model,
       attachments,
       extra_body: options.extraBody,
@@ -7706,6 +7730,8 @@ export class GatewayClient {
   }
 
   async sessionAppLaunchers(sid: string, signal?: AbortSignal): Promise<SessionAppLauncher[]> {
+    // The gateway starts no app for a guest.
+    if (this.isMember) return [];
     const response = await this.request<{ apps: SessionAppLauncher[] }>(
       'GET', `/v1/sessions/${encodeURIComponent(sid)}/app-launchers`, undefined, signal,
     );

@@ -1049,15 +1049,65 @@ async fn a_member_reads_only_own_projects_and_sessions() {
     assert_eq!((foreign.0, foreign.1.replace(&alice, missing)), absent);
     let upper = ask("GET", &open(&alice.to_uppercase()), true).await;
     assert_eq!(upper.0, 404);
-    // Every extra section stays closed.
+    // A member opens the history and the queue together with the place in the stream.
+    let sections = "include=queued,transcript";
+    let (status, text) = ask("GET", &format!("{}?{sections}", open(&bobs_session)), true).await;
+    assert_eq!(status, 200, "{text}");
+    for part in ["\"queued_turns\":", "\"transcript\":", "\"epoch\":"] {
+        assert!(text.contains(part), "{part} {text}");
+    }
+    check("member", "", &text, &hers);
+    assert_eq!(
+        ask("GET", &format!("{}?{sections}", open(&alice)), true)
+            .await
+            .0,
+        404
+    );
+    // The steps of a turn open only through the own session that holds the turn.
+    let both = [bobs_session.clone(), alice.clone()];
+    let turns = store
+        .call(move |w| {
+            both.into_iter()
+                .map(|session_id| {
+                    let turn = w.db.turn_create(&db::NewTurn {
+                        session_id,
+                        user_request: Some("Stored question".into()),
+                        ..Default::default()
+                    })?;
+                    w.db.iteration_append(&db::NewIteration {
+                        turn_id: turn.clone(),
+                        ..Default::default()
+                    })?;
+                    Ok::<_, db::Error>(turn)
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    for (session, turn) in [
+        (&bobs_session, &turns[0]),
+        (&bobs_session, &turns[1]),
+        (&alice, &turns[1]),
+        (&alice, &turns[0]),
+    ] {
+        let path = format!("{}/turns/{turn}/steps", open(session));
+        let (status, text) = ask("GET", &path, true).await;
+        seen.push((status, text.contains("\"position\":1")));
+    }
+    let closed = (404, false);
+    assert_eq!(seen, [(200, true), closed, closed, closed]);
+    let (_, text) = ask("GET", &format!("{}?{sections}", open(&bobs_session)), true).await;
+    assert!(text.contains("Stored question"), "{text}");
+    // Every other section stays closed.
     for section in [
-        "queued",
         "resume",
         "model",
         "slashes",
         "keybindings",
-        "transcript",
         "live_views",
+        "input_views",
+        "queued,transcript,model",
     ] {
         let path = format!("{}?include={section}", open(&bobs_session));
         assert_eq!(ask("GET", &path, true).await.0, 403, "{section}");

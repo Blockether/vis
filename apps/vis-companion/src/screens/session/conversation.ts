@@ -171,7 +171,7 @@ export function useReadStatus({
   // A screen in the background is not read: it is marked when it comes to the front.
   const isActive = useSessionActive();
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || client.isMember) return;
     if (!markedOpenRef.current) {
       markedOpenRef.current = true;
       void client.markSessionRead(sid);

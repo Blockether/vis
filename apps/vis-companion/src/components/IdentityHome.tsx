@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { isPersonInvitation, type EnrollmentPrompt } from '../lib/enrollment';
-import { type Call, claimGateway, joinGateway, pinnedGateway, Refused, signIn } from '../lib/identity-client';
+import { type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '../lib/identity-client';
 import type { Attach } from '../lib/identity-council';
 import { identityLink } from '../lib/identity-link';
 import { people } from '../lib/identity-people';
@@ -22,12 +22,14 @@ async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
   const call = await signIn(await signer(), signal);
   try {
     await people(call);
+    saveRole('owner');
     return { phase: 'owner', call };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
   }
   // The same refusal also means a dead login. Only a live one is a member.
   await call('session', {});
+  saveRole('member');
   return { phase: 'member', call };
 }
 

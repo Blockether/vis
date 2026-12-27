@@ -22,6 +22,14 @@ export function readerAt(base: string): string | null {
   return pin && `${pin}.${localStorage.getItem(READER) ?? ''}`;
 }
 
+/** How this browser joined: as the `owner` or as a `member`. */
+export const ROLE = 'vis.identity.role';
+
+/** Whether the person who signs in at `base` is a guest there. The gateway decides about the rights. */
+export function isMemberAt(base: string): boolean {
+  return readerAt(base) !== null && localStorage.getItem(ROLE) === 'member';
+}
+
 /** Names the saved copies of the person that signs in at `base`. */
 export function scopeAt(base: string): string {
   const reader = readerAt(base);

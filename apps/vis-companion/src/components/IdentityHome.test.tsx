@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const client = vi.hoisted(() => ({
-  claimGateway: vi.fn(), joinGateway: vi.fn(), pinnedGateway: vi.fn(), signIn: vi.fn(),
+  claimGateway: vi.fn(), joinGateway: vi.fn(), pinnedGateway: vi.fn(), saveRole: vi.fn(), signIn: vi.fn(),
   Refused: class Refused extends Error {},
 }));
 vi.mock('../lib/identity-client', () => client);
@@ -29,6 +29,7 @@ it('opens the owner page only when the gateway lists people', async () => {
   show();
   expect(await screen.findByText('Owner page')).toBeVisible();
   expect(screen.queryByText('Member page')).toBeNull();
+  expect(client.saveRole.mock.calls).toEqual([['owner']]);
 });
 
 it('opens the member page after a refusal with a live login', async () => {
@@ -39,6 +40,7 @@ it('opens the member page after a refusal with a live login', async () => {
   show();
   expect(await screen.findByText('Member page')).toBeVisible();
   expect(call).toHaveBeenCalledWith('session', {});
+  expect(client.saveRole.mock.calls).toEqual([['member']]);
 });
 
 it.each([

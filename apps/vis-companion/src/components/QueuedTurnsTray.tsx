@@ -56,7 +56,7 @@ function canSendNow(item: QueuedTurn): boolean {
 export function SteerAll({ client, sid, queued, running, onError, isShown = true, className }:
   Pick<QueuedTurnsTrayProps, 'client' | 'sid' | 'queued' | 'running' | 'onError'> & { isShown?: boolean; className?: string }) {
   const [isSending, setSending] = useState(false);
-  const markable = running ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
+  const markable = running && !client.isMember ? queued.filter((item) => !item.sending && canSendNow(item)) : [];
   const canSend = !isSending && markable.some((item) => item.deliver !== 'next_iteration');
   const send = () => {
     setSending(true);
@@ -123,12 +123,14 @@ export function QueuedTurnsTray({
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [resuming, setResuming] = useState(false);
   const [editError, setEditError] = useState<{ turnId: string; message: string } | null>(null);
-  const canMove = queued.length > 1;
+  // A guest sees the queue but cannot change it.
+  const isReadOnly = client.isMember;
+  const canMove = !isReadOnly && queued.length > 1;
   const list = useRef<HTMLDivElement>(null);
   const { row, rowKeys } = useListReorder(list, queued.map(item => item.turnId),
-    (from, to) => onMove(queued[from], to + 1), !open || moving || busyIds.size > 0 || queued.some(item => !!item.sending));
+    (from, to) => onMove(queued[from], to + 1), !canMove || !open || moving || busyIds.size > 0 || queued.some(item => !!item.sending));
   useCommands({
-    'queue-edit': queued.length > 0 && (() => {
+    'queue-edit': !isReadOnly && queued.length > 0 && (() => {
       setOpen(true);
       requestAnimationFrame(() => list.current?.focus());
     }),
@@ -162,7 +164,7 @@ export function QueuedTurnsTray({
               <ListPlus aria-hidden="true" className="size-(--vis-icon-row) text-white" />
               <span className={`${FOOTER_TITLE} text-code-duration`}>Queued</span>
             </CollapsibleTrigger>
-            {paused && (
+            {paused && !isReadOnly && (
               <Button
                 variant="ghost" size="icon"
                 aria-label="Continue queue"
@@ -197,6 +199,7 @@ export function QueuedTurnsTray({
                 const sendNow = running && canSendNow(item);
                 const rich = hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length > 0);
                 const editId = `${listId}-edit-${index}`;
+                const label = plainMarkdown(item.preview) || item.attachments.map(file => file.filename).join(', ') || '(empty)';
                 return (
                   <li
                     key={item.turnId}
@@ -205,7 +208,7 @@ export function QueuedTurnsTray({
                     className={`${reorderRowClass} flex min-h-[calc(var(--layout-field)-var(--layout-pixel))] items-center gap-(--layout-gap) edge-inner hover:bg-hover/60 transition-[opacity,background-color] duration-150 motion-reduce:transition-none${canMove ? ' cursor-grab data-dragging:cursor-grabbing' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
                     <div className="min-w-0 flex-1 face-app type-trace-copy has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-edge">
-                      <Button
+                      {isReadOnly ? !rich && <span className="block truncate text-white">{label}</span> : <Button
                         {...(canMove && rowKeys(index))}
                         id={editId}
                         aria-label={`Edit queued message ${index + 1}`}
@@ -229,17 +232,17 @@ export function QueuedTurnsTray({
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        {!rich && (plainMarkdown(item.preview) || item.attachments.map(file => file.filename).join(', ') || '(empty)')}
-                      </Button>
+                        {!rich && label}
+                      </Button>}
                       {/* Preview chips keep their own buttons outside the edit button. */}
                       {rich && (
-                        <label htmlFor={editId} className="block cursor-pointer truncate text-white [&_*]:select-none">
+                        <label htmlFor={isReadOnly ? undefined : editId} className="block cursor-pointer truncate text-white [&_*]:select-none">
                           <QueuedPreview item={item} client={client} sid={sid} />
                         </label>
                       )}
                     </div>
                     {/* User decision: rows as low as the running line, with its icon size. */}
-                    <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-lg)">
+                    {!isReadOnly && <div data-reorder-ignore className="flex shrink-0 items-center gap-(--layout-lg)">
                       {sendNow ? (
                         <Button
                           variant="plain"
@@ -279,7 +282,7 @@ export function QueuedTurnsTray({
                       >
                         <TrashIcon className="size-(--vis-icon-row)" />
                       </Button>
-                    </div>
+                    </div>}
                   </li>
                 );
               })}

@@ -157,6 +157,12 @@ export function useSessionSubmission({
       return;
     }
 
+    // The gateway refuses a command of a guest, so keep the text here.
+    if (client.isMember && /^[/!]/.test(authoredRequest.trimStart()) && command !== '/new-session') {
+      setError('Commands are not available to guests of this gateway.');
+      return;
+    }
+
     const control = command === '/goal' && args.toLowerCase();
     if (control === 'pause' || control === 'clear') {
       setPrompt('');

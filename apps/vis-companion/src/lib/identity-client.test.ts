@@ -60,7 +60,7 @@ it('claims with the host link and pins that gateway', async () => {
 it('refuses another link shape and a second gateway before it sends a claim proof', async () => {
   await expect(claimGateway(module, `https://owner/${gateway}#${secret}`, signal())).rejects.toThrow('Invalid owner link');
   expect(request).not.toHaveBeenCalled();
-  pinGateway(new Uint8Array(32).fill(1));
+  pinGateway(new Uint8Array(32).fill(1), 'owner');
   await expect(claimGateway(module, `vis://owner/${gateway}#${secret}`, signal())).rejects.toThrow('another gateway');
   expect(request.mock.calls.map(([path]) => path)).toEqual(['/v1/identity/status', '/v1/identity/claim/begin']);
 });
@@ -79,7 +79,7 @@ it('never sends the owner secret to a gateway that the link does not name', asyn
 it('logs in only to the pinned gateway and keeps the ticket out of storage', async () => {
   await expect(signIn(module, signal())).rejects.toThrow('has not joined');
   expect(request).not.toHaveBeenCalled();
-  pinGateway(new Uint8Array(32).fill(0xab));
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
   const call = await signIn(module, signal());
   expect(join.browserLogin.mock.calls[0][1].gatewayId).toEqual(new Uint8Array(32).fill(0xab));
   expect(await call('people', {})).toEqual({ people: [] });
@@ -91,7 +91,7 @@ it('logs in only to the pinned gateway and keeps the ticket out of storage', asy
 });
 
 it('stops every call when the login ends', async () => {
-  pinGateway(new Uint8Array(32).fill(0xab));
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
   const session = new AbortController();
   const call = await signIn(module, session.signal);
   session.abort();
@@ -117,13 +117,13 @@ it('never opens an invitation of another gateway or a changed key epoch', async 
   replies['join/begin'] = { attempt: id, document: 'join', epoch: 1, expires_at: 1 };
   await expect(joinGateway(module, 'scan', signal())).rejects.toThrow('Invalid reply');
   channel.connectBrowser.mockClear();
-  pinGateway(new Uint8Array(32).fill(1));
+  pinGateway(new Uint8Array(32).fill(1), 'owner');
   await expect(joinGateway(module, 'scan', signal())).rejects.toThrow('another gateway');
   expect(channel.connectBrowser).not.toHaveBeenCalled();
 });
 
 it('tells a refusal from a broken gateway', async () => {
-  pinGateway(new Uint8Array(32).fill(0xab));
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
   const call = await signIn(module, signal());
   await expect(call('projects', {})).rejects.toBeInstanceOf(Refused);
   request.mockResolvedValueOnce(new Response(null, { status: 502 }));
@@ -134,7 +134,7 @@ it('renews an old login once and tries again after a failed renewal', async () =
   const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
   const logins = () => request.mock.calls.filter(([path]) => path.endsWith('login/begin')).length;
   try {
-    pinGateway(new Uint8Array(32).fill(0xab));
+    pinGateway(new Uint8Array(32).fill(0xab), 'owner');
     const call = await signIn(module, signal());
     await call('people', {});
     expect(logins()).toBe(1);
@@ -157,7 +157,7 @@ it('replaces a login that the gateway forgot, but keeps it after an ordinary ref
   const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
   const logins = () => request.mock.calls.filter(([path]) => path.endsWith('login/begin')).length;
   try {
-    pinGateway(new Uint8Array(32).fill(0xab));
+    pinGateway(new Uint8Array(32).fill(0xab), 'owner');
     const call = await signIn(module, signal());
     now.mockReturnValue(1_000_000 + 60_000);
     await expect(call('projects', {})).rejects.toBeInstanceOf(Refused);
@@ -170,4 +170,19 @@ it('replaces a login that the gateway forgot, but keeps it after an ordinary ref
   } finally {
     now.mockRestore();
   }
+});
+
+it('keeps the role of an owner until the gateway accepts the join', async () => {
+  pinGateway(new Uint8Array(32).fill(0xab), 'owner');
+  const role = () => localStorage.getItem('vis.identity.role');
+  channel.connectBrowser.mockImplementation(async (_scan: string, port: BrowserPort) => {
+    await port.begin('scan', 'human', 'client', id);
+    await port.apply('human-proof', 'client-proof', 'Bob', 'signed-name');
+  });
+  delete replies['join/finish'];
+  await expect(joinGateway(module, 'scan', signal())).rejects.toThrow();
+  expect(role()).toBe('owner');
+  replies['join/finish'] = { receipt: id };
+  await joinGateway(module, 'scan', signal());
+  expect(role()).toBe('member');
 });

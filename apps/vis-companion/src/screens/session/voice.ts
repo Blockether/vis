@@ -126,6 +126,7 @@ export function useVoiceCapabilities({
   // fresh answer (and one in-flight read) across every composer; reconnecting only
   // gives this mounted screen a chance to consume a refresh from the fleet cache.
   useEffect(() => {
+    if (client.isMember) return;
     const controller = new AbortController();
     let active = true;
     // Probe the live answer first, then a voice-model answer, then the cache.

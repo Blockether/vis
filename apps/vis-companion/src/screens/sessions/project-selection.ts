@@ -160,6 +160,8 @@ export function useSelectionEvents(
   }: ReturnType<typeof getRowSelection>,
 ) {
   const latestDeleteSelection = useRef<() => boolean>(() => false);
+  // Every batch action changes sessions, and a guest changes none.
+  const isReadOnly = rowActions.commands.isReadOnly?.(conn) ?? false;
   // Command (Control off Apple) or Shift on a row starts the same select mode as the
   // menu, in that row's own Space or in the loose sessions.
   const onSelectionClick = (id: string, event: MouseEvent<HTMLButtonElement>): boolean => {
@@ -167,7 +169,7 @@ export function useSelectionEvents(
     const isApple = isIosAppOnMac() || /Mac|iP(ad|hone|od)/.test(navigator.platform || navigator.userAgent);
     const isPointer = hasHardwarePointer();
     if (isPointer && isApple && event.ctrlKey) return true;
-    if (!isPointer || !((isApple ? event.metaKey : event.ctrlKey) || event.shiftKey)) {
+    if (isReadOnly || !isPointer || !((isApple ? event.metaKey : event.ctrlKey) || event.shiftKey)) {
       markAnchor(id);
       if (selecting === undefined) setSelection(null);
       return previews(id);

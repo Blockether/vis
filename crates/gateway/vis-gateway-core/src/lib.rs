@@ -235,6 +235,7 @@ const MEMBER_ROUTES: &[(Method, &str)] = &[
     (Method::Get, "/v1/sessions/:sid/turns"),
     (Method::Post, "/v1/sessions/:sid/turns"),
     (Method::Get, "/v1/sessions/:sid/turns/:tid"),
+    (Method::Get, "/v1/sessions/:sid/turns/:tid/steps"),
     (Method::Post, "/v1/sessions/:sid/turns/:tid/cancel"),
     (Method::Post, "/v1/sessions/:sid/cancel-current"),
 ];

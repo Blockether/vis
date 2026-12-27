@@ -129,6 +129,8 @@ export function renderSessionScreen({
   const nothing = () => null;
   const known: Fake = {
     base: 'http://gateway.example.com',
+    // The proxy below answers every other name with a function, which is true.
+    isMember: false,
     // Everything the screen reads from its cache on the first render.
     cachedSession: () => session,
     cachedCapabilities: () => attachmentCapabilities,

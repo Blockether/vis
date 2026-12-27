@@ -197,6 +197,8 @@ export function useResponseSettings({
   // A failed read is not a model capability. Retry the control data on reconnect,
   // wake and session/picker changes, without clearing the last successful values.
   useEffect(() => {
+    // A guest talks to the default model of the project and cannot read the controls.
+    if (client.isMember) return;
     activeSettingsTarget.current = settingsTarget;
     let controller: AbortController | undefined;
     // A complete creation snapshot needs no settings read until the first refresh.

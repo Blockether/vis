@@ -169,7 +169,7 @@ export function useTranscriptJump({
     const next = index + step;
     const id = paintableTurns[next]?.turn_id ?? (next === paintableTurns.length ? runningTurnId : null);
     if (!id) {
-      if (next !== -1 || earlierRemaining <= 0) return;
+      if (next !== -1 || earlierRemaining <= 0 || client.isMember) return;
       event.preventDefault();
       const position = earlierRemaining - 1;
       const signal = transcriptProofSignal.current;

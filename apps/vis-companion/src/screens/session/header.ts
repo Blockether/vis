@@ -102,7 +102,7 @@ export function useHeaderActions({
     sessionExport.open(client, { id: sid, title: session?.title?.trim() ?? '' }, anchor ?? header ?? top ?? null, onBack);
   };
   // A session without turns has nothing to export.
-  const canExport = turns.length > 0;
+  const canExport = turns.length > 0 && !client.isMember;
   const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealTranscriptHit(hit));
   const shownSearchTarget = useRef<TranscriptSearchTarget | undefined>(undefined);
   useEffect(() => {
@@ -111,7 +111,12 @@ export function useHeaderActions({
     revealSearchTarget(searchTarget);
   }, [isActive, loading, searchTarget]);
   const spaces = useSessionSpaces(client, sid, session, setSession, isArchived || isSubagent, onBack, setError);
-  const headerCommands: SessionHeaderCommands = {
+  const toggleArtifacts = () => {
+    setLinkedAttachmentId(null);
+    setArtifactsOpen((was) => !was);
+  };
+  // The gateway gives a guest no verb of a session.
+  const headerCommands: SessionHeaderCommands = client.isMember ? {} : {
     goals: () => client.sessionGoals(sid),
     jumpToGoalTurn: (id) => {
       if (turns.some((row) => row.turn_id === id)) return jumpToTurn(id, 0);
@@ -148,17 +153,14 @@ export function useHeaderActions({
       removeInBackground(client.base, [sid], (id) => client.deleteSession(id), session?.title);
       onBack();
     },
-    toggleArtifacts: () => {
-      setLinkedAttachmentId(null);
-      setArtifactsOpen((was) => !was);
-    },
+    toggleArtifacts,
   };
 
   return { askExport, canExport, headerCommands };
 }
 
 export function useSessionShortcuts({
-  route: { sid, onOpenSession, onOpenParent, onManageProviders },
+  route: { client, sid, onOpenSession, onOpenParent, onManageProviders },
   conversation: { session },
   readStatus: { isActive },
   responseSettings: { setSettingsOpen },
@@ -197,10 +199,10 @@ export function useSessionShortcuts({
     recenter: () => scrollToEnd('smooth'),
     'live-panel': panelViews.length > 0 && (() => { setSideTab('live'); setPickedAppId(null); setPanelChoice(!(isPanelOpen && selectedTab === 'live')); }),
     'session-apps': menuApps.length > 0 && askApps,
-    providers: onManageProviders && (() => onManageProviders()),
+    providers: !client.isMember && onManageProviders && (() => onManageProviders()),
     'toggle-voice-recording': voiceSupported && (() => void toggleVoice()),
     'toggle-voice-conversation': voiceSupported && (() => void switchVoiceMode()),
-    'session-settings': () => setSettingsOpen(true),
+    'session-settings': !client.isMember && (() => setSettingsOpen(true)),
     'export-session': canExport && (() => askExport()),
     'agent-parent': !!parentId && (() => onOpenSession(parentId)),
   });

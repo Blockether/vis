@@ -1,7 +1,7 @@
 // Client of the private identity endpoints of the gateway that serves this page.
 // The ticket stays in memory. A new login needs the local keys.
 import { connectBrowser } from './browser-channel';
-import { PIN, READER, within } from './identity-transport';
+import { PIN, READER, ROLE, within } from './identity-transport';
 import { browserLogin, enrollOwner, localClientId, signOwnerClaim } from './browser-join';
 
 /** Keys of a private gateway never rotate, so its epoch stays at zero. */
@@ -52,12 +52,18 @@ export function pinnedGateway(): Uint8Array | null {
   return pin && /^[0-9a-f]{64}$/.test(pin) ? fromHex(pin) : null;
 }
 
-export function pinGateway(gateway: Uint8Array): void {
+export function pinGateway(gateway: Uint8Array, role: 'owner' | 'member'): void {
   const pin = toHex(gateway);
   const current = localStorage.getItem(PIN);
   if (pin.length !== 64 || (current && current !== pin)) throw new Error('This browser belongs to another gateway');
   localStorage.setItem(PIN, pin);
+  localStorage.setItem(ROLE, role);
   localStorage.setItem(READER, toHex(crypto.getRandomValues(new Uint8Array(16))));
+}
+
+/** The role as the gateway answers it now. An older pin has no role. */
+export function saveRole(role: 'owner' | 'member'): void {
+  localStorage.setItem(ROLE, role);
 }
 
 /** The gateway behind this page, by its own word. Compare it with a link or a pin. */
@@ -91,7 +97,7 @@ export async function claimGateway(module: WebAssembly.Module, link: string, sig
       }
       const owner = await signOwnerClaim(module, encode.encode(human), gatewayId, secret);
       // Pin first. A lost reply after the claim must not lose the gateway.
-      pinGateway(gatewayId);
+      pinGateway(gatewayId, 'owner');
       await send('claim/finish', {
         attempt: pending, owner: new TextDecoder().decode(owner), human: args[0], client: args[1],
       }, signal);
@@ -127,10 +133,13 @@ export async function joinGateway(module: WebAssembly.Module, scan: string, sign
       return { document: next.document, expiresAt: expires_at };
     },
     async apply(human, client, name, profile) {
-      // Pin first, as in a claim: the reply can get lost.
-      pinGateway(gatewayId);
+      // Pin first, as in a claim: the reply can get lost. A browser with a pin keeps
+      // its role until the gateway accepts.
+      const isPinned = pinnedGateway() !== null;
+      if (!isPinned) pinGateway(gatewayId, 'member');
       const { receipt } = record(await send('join/finish', { attempt: pending, human, client, name, profile }, signal));
       if (!Array.isArray(receipt)) throw new Error('Invalid receipt');
+      if (isPinned) pinGateway(gatewayId, 'member');
       return receipt as number[];
     },
   }, module);

@@ -7,6 +7,9 @@ import { MemberHome } from './MemberHome';
 const shareArtifact = vi.hoisted(() => vi.fn(async (..._: unknown[]) => 'File downloaded.'));
 vi.mock('../lib/artifact-share', () => ({ artifactShareVerb: () => 'Save', shareArtifact }));
 
+const openSessions = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('../lib/identity-attach', () => ({ openSessions }));
+
 afterEach(cleanup);
 
 type Reply = unknown | ((body: Record<string, unknown>) => unknown);
@@ -314,4 +317,14 @@ it('shows no data when the gateway refuses the login', async () => {
   render(<MemberHome call={gateway({ personal: undefined })} />);
   await screen.findByText('Workspace unavailable');
   expect(screen.queryByRole('navigation')).toBeNull();
+});
+
+it('opens the own sessions and says when it cannot', async () => {
+  openSessions.mockRejectedValueOnce(new Error('/private/path'));
+  render(<MemberHome call={gateway()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open sessions' }));
+  await screen.findByText('Could not open sessions. Try again.');
+  press('Open sessions');
+  await waitFor(() => expect(screen.queryByText('Could not open sessions. Try again.')).toBeNull());
+  expect(openSessions).toHaveBeenCalledTimes(2);
 });

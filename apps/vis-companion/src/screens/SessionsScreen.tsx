@@ -475,7 +475,7 @@ function useLayout(
   // ONE VERB, ONE PLACE: the Projects header over the list it adds to. It adds to the
   // machine the switch has picked.
   const projectsVerb =
-    scopeMachine && !scopeMachine.error ? (
+    scopeMachine && !scopeMachine.error && !clientFor(scopeMachine.conn).isMember ? (
       <MachineProjectsButton
         machine={machineLabel(scopeMachine.conn)}
         onPress={(anchor) => openProjectFolder(scopeMachine, anchor)}
@@ -552,10 +552,10 @@ function ProjectsList({ view }: { view: SessionsView }) {
           one verb a person opens this list for: start a session, no menu in the way. */}
       {newSessionAtTop && newSessionRow}
       {/* On a desk the search is the glass beside the app's name over the list. */}
-      {!isDesk && <SearchRow onPress={onSearch} />}
+      {!isDesk && onSearch && <SearchRow onPress={onSearch} />}
       {/* Starred sessions stand over every project, under the verb that starts one. */}
       {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
-      {sessions !== null && sections.map(({ machine, groups, reading }) => (
+      {sessions !== null && sections.filter(({ machine }) => !clientFor(machine.conn).isMember).map(({ machine, groups, reading }) => (
         <MachineSpaces
           key={machineKey(machine.conn)}
           machine={machine}

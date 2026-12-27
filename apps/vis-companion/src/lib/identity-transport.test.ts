@@ -242,3 +242,45 @@ it('remembers a refusal that comes after a newer login', async () => {
   other.onmessage = () => other.postMessage({ bearer: login('a'), since: Date.now() });
   expect(await sharedLogin(signer)).not.toBe(login('a'));
 });
+
+it('asks as a member only for what the gateway gives a member', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const urls: string[] = [];
+  gateway.mockImplementation(async (input: string, init: RequestInit = {}) => {
+    const path = input.replace(location.origin, '');
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (path === '/v1/identity/signer') return new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+    if (path.endsWith('/begin')) return json({ attempt: id, document: 'login' });
+    if (path.endsWith('/finish')) return json({ ticket: '1'.repeat(128) });
+    urls.push(path);
+    if (init.method === 'POST') bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    if (path.endsWith('/turns')) return json({ turn_id: 't' }, 202);
+    if (init.method === 'POST') return json({ id: 's', root: '/bob' }, 201);
+    return json({
+      id: 's', attach: { epoch: 'e', cursor: 3 }, queued_turns: [], queue_paused: null,
+      transcript: { turns: [], total: 0, offset: 0, has_more: false },
+    });
+  });
+  localStorage.setItem('vis.identity.role', 'member');
+  const client = (await openTab())();
+  expect(client.isMember).toBe(true);
+  await client.createSession({ title: 'Mine', root: '/bob', extensions: ['x'], idempotencyKey: 'k' });
+  await client.submitTurn('s', 'Hello', { model: 'm', displayRequest: 'Hello', idempotencyKey: 'k2' });
+  expect(bodies).toEqual([
+    { title: 'Mine', channel: 'web', idempotency_key: 'k' },
+    { request: 'Hello', display_request: 'Hello', idempotency_key: 'k2' },
+  ]);
+  const opened = await client.openSession('s', new AbortController().signal);
+  expect(opened).toMatchObject({ attach: { epoch: 'e', cursor: 3 }, model: { model: null }, liveViews: [] });
+  expect(urls.at(-1)).toContain('?include=queued,transcript&');
+  // A closed read answers empty and asks nothing.
+  const count = urls.length;
+  expect(await Promise.all([
+    client.defaultModel(), client.fetchTurnAttachments('s', 't'), client.sessionArtifacts('s'),
+    client.privateLinkRoute(), client.suggestFiles('s', 'a'), client.machineOrder(['b', 'a']),
+    client.sessionAppLaunchers('s'),
+  ])).toEqual([null, [], [], null, [], ['b', 'a'], []]);
+  expect(urls).toHaveLength(count);
+  // A token acts for the owner.
+  expect((await openTab())({ token: 'secret' }).isMember).toBe(false);
+});

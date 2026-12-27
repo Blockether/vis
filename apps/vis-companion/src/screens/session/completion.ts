@@ -24,6 +24,8 @@ const FALLBACK_SLASHES: SlashCommand[] = [
   },
 ];
 
+const NO_SLASHES: SlashCommand[] = [];
+
 function mergeSlashCommands(remote: SlashCommand[]): SlashCommand[] {
   const byName = new Map<string, SlashCommand>();
   for (const command of [...FALLBACK_SLASHES, ...remote]) {
@@ -75,7 +77,7 @@ export function useCompletionState({
   readStatus: { isActive },
 }: Pick<SessionParts, 'route' | 'conversation' | 'draft' | 'turnState' | 'readStatus'>) {
   const [catalog, setCatalog] = useState<{ sid: string; commands: SlashCommand[] } | null>(null);
-  const slashCommands = catalog?.sid === sid ? catalog.commands : FALLBACK_SLASHES;
+  const slashCommands = catalog?.sid === sid ? catalog.commands : client.isMember ? NO_SLASHES : FALLBACK_SLASHES;
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
   // Earlier prompts for ↑/↓ recall, and the current recall position (#372).
@@ -103,6 +105,7 @@ export function useCompletionState({
   const slashRead = useRef<AbortController | null>(null);
   const refreshSlashCommands = useCallback(() => {
     slashRead.current?.abort();
+    if (client.isMember) return;
     const controller = new AbortController();
     slashRead.current = controller;
     void client.slashes(sid, controller.signal).then((commands) => {

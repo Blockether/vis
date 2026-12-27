@@ -114,7 +114,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
         subscriptions={subscriptions}
         sid={sid}
         views={sessionLiveViews}
-        enabled={!!subscriptions && isActive && !artifactsOpen && !isSubagent}
+        enabled={!client.isMember && !!subscriptions && isActive && !artifactsOpen && !isSubagent}
         open={isPanelOpen && selectedTab === 'processes'}
         onClose={() => setPanelChoice(false)}
         onOpen={() => {
@@ -185,7 +185,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
         navigation={navigation}
         model={headerModel}
         commands={headerCommands}
-        panel={{ isOpen: isPanelOpen, onToggle: togglePanel }}
+        panel={client.isMember ? undefined : { isOpen: isPanelOpen, onToggle: togglePanel }}
         apps={
           menuApps.length > 0
             ? {

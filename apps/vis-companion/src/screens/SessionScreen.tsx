@@ -137,7 +137,7 @@ export function SessionScreen({ fresh: isMade = false, ...props }: SessionScreen
   const sessionTeam = useSessionTeam({ route, conversation, turnState, visibleTurns });
   const appViews = useAppViews({ route, conversation, readStatus, sessionSurfaces });
   const appPicker = useAppPicker({ route, draftAttachments, sessionSurfaces, appViews });
-  const reviewPanel = useReviewPanel({ conversation, readStatus, appViews, appPicker });
+  const reviewPanel = useReviewPanel({ route, conversation, readStatus, appViews, appPicker });
   const recordingUpdates = useRecordingUpdates({
     route, conversation, turnState, voiceCapabilities, visibleTurns, appViews,
   });

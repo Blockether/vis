@@ -363,15 +363,17 @@ export function useSessionCommands(
     [openImport, onOpen, load],
   );
   const onlySpace = onlySpaceOf(row);
+  // A guest creates sessions, but the gateway refuses every other verb.
+  const canChange = !!openSession && !clientFor(openSession.conn).isMember;
   useCommands({
     'new-session':
       !!openSession && !!openRoot && (() => createSession(openSession.conn, openRoot, onlySpace)),
     'import-session':
-      !!openSession && !!openRoot && (() => importSnapshot(openSession.conn, openRoot, onlySpace)),
-    'fork-session': !!openSession && !!row && row.turn_count > 0 && (() => forkSession(row, openSession.conn)),
-    'archive-session': !!openSession && !!row && (() => archiveSession(row, openSession.conn, !row.archived_at)),
+      canChange && !!openRoot && (() => importSnapshot(openSession.conn, openRoot, onlySpace)),
+    'fork-session': canChange && !!row && row.turn_count > 0 && (() => forkSession(row, openSession.conn)),
+    'archive-session': canChange && !!row && (() => archiveSession(row, openSession.conn, !row.archived_at)),
     // The delete is confirmed in the row, so it needs the list on screen.
-    'delete-session': isVisible && !!openSession && !!row && (() => startDelete(row, openSession.conn)),
+    'delete-session': isVisible && canChange && !!row && (() => startDelete(row, openSession.conn)),
   });
   // The export of a row: the formats under the row action, then a toast with the result.
   const sessionExport = useSessionExport(notices);
@@ -389,6 +391,7 @@ export function useSessionCommands(
       fork: forkSession,
       exportSession: exportRow,
       archive: archiveSession,
+      isReadOnly: (conn: GatewayConn) => clientFor(conn).isMember,
       requestDelete: startDelete,
       toggleStar,
     }),

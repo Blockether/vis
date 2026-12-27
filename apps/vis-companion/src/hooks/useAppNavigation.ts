@@ -348,7 +348,13 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
     openTarget ? paneKey(openTarget.conn, openTarget.sid) : undefined,
   );
   // Stable, so a render of the shell that leaves the list alone skips it (`SessionsList`).
-  const openSearch = useCallback(() => setSearching(true), []);
+  const startSearch = useCallback(() => setSearching(true), []);
+  // A guest has no search. It opens when one gateway belongs to this person.
+  const canSearch = useMemo(
+    () => gateways.conns.length === 0 || gateways.conns.some((conn) => !new GatewayClient(conn).isMember),
+    [gateways.conns],
+  );
+  const openSearch = canSearch ? startSearch : null;
   // Dismiss overlays on entry, including async creation and external links.
   // Leaving a session must keep the machine settings that initiated the change.
   const closeOverlays = useCallback(() => {

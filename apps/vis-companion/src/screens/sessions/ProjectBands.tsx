@@ -490,7 +490,9 @@ function SpaceBand({
 
 export function ProjectHeader({ view }: { view: ProjectView }) {
   const { group, projectActions } = view.props;
-  const { project, root, conn, creating, onNewSession, base } = view.projectSource;
+  const { project, root, conn, creating, onNewSession, base, getClient } = view.projectSource;
+  // A guest cannot rename, move or delete a project.
+  const isGuest = getClient(conn).isMember;
   const { fold, isShowing } = view.disclosure;
   const { menu, isRenamingProject, setIsRenamingProject, openMenu } = view.spaceActionsMenu;
   const { isPicked, onPickClick } = view.projectPicks;
@@ -500,7 +502,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
       isExpanded={isShowing}
       isSelected={isPicked}
       onContextMenu={(event) => {
-        if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
+        if (isGuest || !hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
         openMenu(event.currentTarget, { kind: 'project' }, { x: event.clientX, y: event.clientY });
       }}
@@ -525,7 +527,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           disclosure={{
             isOpen: isShowing,
             onToggle: (event) => {
-              if (!onPickClick(event)) fold(!isShowing);
+              if (isGuest || !onPickClick(event)) fold(!isShowing);
             },
             label: `${isShowing ? 'Collapse' : 'Expand'} ${project}`,
           }}
@@ -544,7 +546,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
             ? <LoadingIcon className="size-(--vis-icon-action)" />
             : <NewSessionIcon className="size-(--vis-icon-action)" />}
         </Button>
-        <Button
+        {!isGuest && <Button
           size="icon"
           className={CONTEXT_TRIGGER}
           aria-label={`Actions for ${project}`}
@@ -554,7 +556,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           onClick={(event) => openMenu(event.currentTarget, { kind: 'project' })}
         >
           <DotsIcon className="size-(--vis-icon-action)" />
-        </Button>
+        </Button>}
       </span>
     </SectionHeader>
   );

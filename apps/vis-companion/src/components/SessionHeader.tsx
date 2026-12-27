@@ -114,7 +114,7 @@ export type SessionHeaderModel = Readonly<{
 }>;
 
 export type SessionHeaderCommands = Readonly<{
-  toggleArtifacts: () => void;
+  toggleArtifacts?: () => void;
   /** The goals of the session, oldest first. */
   goals?: () => Promise<SessionGoal[]>;
   jumpToGoalTurn?: (id: string) => void;
@@ -416,7 +416,7 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
 }) {
   return (
     <>
-      {(model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
+      {commands.toggleArtifacts && (model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
         <DropdownMenuItem
           size="sm"
           // The row NAMES what pressing it does, and the count rides that name
@@ -426,7 +426,7 @@ function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, c
           icon={<ClipIcon className="size-(--vis-icon-row)" />}
           onSelect={() => {
             closeMenu();
-            commands.toggleArtifacts();
+            commands.toggleArtifacts?.();
           }}
         />
       )}

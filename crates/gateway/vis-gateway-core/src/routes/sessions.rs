@@ -314,8 +314,8 @@ impl Drop for BlockHold<'_> {
 fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let include = OpenSections::parse(req)?;
-        // The sections show models, accounts, queued files and extensions of the host.
-        if req.member().is_some() && !include.0.is_empty() {
+        // The other sections show models, accounts and extensions of the host.
+        if req.member().is_some() && !include.fits_member() {
             return Err(crate::member_closed());
         }
         let id = path_id(p, "sid");
@@ -363,6 +363,13 @@ impl OpenSections {
 
     fn has(&self, key: &str) -> bool {
         self.0.contains(key)
+    }
+
+    /// A member can read these two also with routes of their own.
+    fn fits_member(&self) -> bool {
+        self.0
+            .iter()
+            .all(|key| matches!(key.as_str(), "queued" | "transcript"))
     }
 }
 

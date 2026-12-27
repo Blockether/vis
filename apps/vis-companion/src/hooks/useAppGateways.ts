@@ -86,8 +86,10 @@ async function recoverGatewayAddress(
   let advertised: string[] = [];
   let activeResponded = false;
   try {
-    const { addresses } = await new GatewayClient(creds).capabilities(signal, { force: true });
-    if (addresses != null) advertised = addresses;
+    const client = new GatewayClient(creds);
+    // A guest gets no list of addresses, only the sign that the gateway answers.
+    if (client.isMember) await client.health(signal);
+    else advertised = (await client.capabilities(signal, { force: true })).addresses ?? [];
     activeResponded = true;
   } catch {
     // An address can disappear while the device remains online (for example,
