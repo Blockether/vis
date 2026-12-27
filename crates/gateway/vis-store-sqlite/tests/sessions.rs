@@ -307,3 +307,22 @@ fn read_marks_settings_and_archive_are_durable() {
     );
     assert!(store.session_read_marks("reader").unwrap().is_empty());
 }
+
+/// A session that cannot be read still has an owner, so it looks like a missing one.
+#[test]
+fn the_owner_check_reads_nothing_else_of_a_session() {
+    let dir = std::env::temp_dir().join(format!("vis-owner-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = SqliteStore::open(&dir).unwrap();
+    let id = session(&store, "api", true);
+    let raw = rusqlite::Connection::open(store.path().unwrap()).unwrap();
+    raw.execute("UPDATE session_soul SET created_at='broken'", [])
+        .unwrap();
+    assert!(store.session_get(&id).is_err());
+    assert!(!store.session_is_owned(&id, "another").unwrap());
+    raw.execute("UPDATE session_soul SET owner_id='local'", [])
+        .unwrap();
+    assert!(store.session_is_owned(&id, "local").unwrap());
+    drop((raw, store));
+    std::fs::remove_dir_all(dir).unwrap();
+}

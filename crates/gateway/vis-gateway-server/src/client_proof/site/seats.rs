@@ -34,11 +34,13 @@ impl Seats {
     pub(super) fn take(&self, pin: MainPin) -> Taking {
         let (store, main, held) = (self.store.clone(), self.main.clone(), self.held.clone());
         Box::pin(async move {
-            let taken = store.call(move |_| {
+            let taken = store.call(move |requests| {
                 let closed = |_| vis_store::Error::Closed;
                 let row = pin.row(&SqliteStore::open(&main)?).map_err(closed)?;
                 let files = pin.files().map_err(closed)?;
                 crate::host::runtime::member::bind(&files, &row)?;
+                let root = files.to_str().ok_or(vis_store::Error::Closed)?;
+                requests.personal(&row, root)?;
                 held.lock().insert(pin.admission(), row.clone());
                 Ok(row)
             });

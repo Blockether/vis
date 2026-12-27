@@ -83,6 +83,21 @@ impl Requests<'_> {
             .ok_or(vis_store::Error::Closed)
     }
 
+    /// The one project of a member. A closed one stays closed.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn personal(&self, owner: &str, root: &str) -> vis_store::Result<()> {
+        self.0.keep_apart(owner, Some(root))?;
+        if self.0.db.project_get_by_root(Some(owner), root)?.is_none() {
+            self.0.db.project_create(&vis_store::NewProject {
+                name: "Personal".into(),
+                owner_id: Some(owner.into()),
+                root: Some(root.into()),
+                ..Default::default()
+            })?;
+        }
+        Ok(())
+    }
+
     /// Active projects of the main store: id and name.
     pub(crate) fn projects(&self) -> vis_store::Result<Vec<(String, String)>> {
         let rows = self

@@ -909,3 +909,184 @@ async fn a_repeated_request_opens_no_folder_that_became_a_members() {
     drop(store);
     worker.join().unwrap();
 }
+
+/// The first routes that are open for a member. No parameter reaches another owner.
+#[tokio::test]
+async fn a_member_reads_only_own_projects_and_sessions() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let folder = |name: &str| {
+        let folder = home.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let roots = [folder("hers"), folder("his")];
+    let [hers, his] = roots.clone();
+    let ([alices, alice], [bobs, bobs_session], space) = store
+        .call({
+            let bob = bob.clone();
+            move |w| {
+                let add = |owner: &str, name: &str, root: String| {
+                    let project = w.db.project_create(&db::NewProject {
+                        owner_id: Some(owner.into()),
+                        name: format!("{name} project"),
+                        root: Some(root.clone()),
+                        ..Default::default()
+                    })?;
+                    let id = w.db.session_create(&db::NewSession {
+                        root,
+                        owner_id: Some(owner.into()),
+                        title: Some(format!("{name} session")),
+                        claimed: Some(true),
+                        ..Default::default()
+                    })?;
+                    w.db.session_set_project(&id, Some(&project.id))?;
+                    // The owner of the gateway can pin an own account anywhere.
+                    w.db.session_set_model_pref(
+                        &id,
+                        Some("provider"),
+                        Some("model"),
+                        Some("alices-account"),
+                    )?;
+                    Ok::<_, db::Error>([project.id, id])
+                };
+                let (alices, bobs) = (add("local", "Alice", hers)?, add(&bob, "Bob", his)?);
+                let space = w.db.space_create(None, "Alice space", None)?;
+                w.db.space_add_session(&space.id, &alices[1])?;
+                Ok((alices, bobs, space.id))
+            }
+        })
+        .await
+        .unwrap();
+    let store = Arc::new(store);
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            routing: Arc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let ask = async |method: &str, path: &str, is_member: bool| {
+        let mut request = request(method, path, Value::Null);
+        if is_member {
+            request = request.with_member(&bob);
+        }
+        let reply = g.handle(request).await;
+        let vis_gateway_core::Body::Bytes(body) = reply.body else {
+            return (reply.status, String::new());
+        };
+        (
+            reply.status,
+            String::from_utf8(body).unwrap().replace("\\/", "/"),
+        )
+    };
+    let account = "alices-account".to_owned();
+    let hers = [&alices, &alice, &space, &roots[0], &account].map(String::as_str);
+    let mut leaks = Vec::new();
+    let mut check = |who: &str, path: &str, text: &str, foreign: &[&str]| {
+        for secret in foreign {
+            // An id that the caller sent can come back, for example in `root`.
+            if text.contains(secret) && !path.contains(secret) {
+                leaks.push(format!("{who} {path}: {secret}"));
+            }
+        }
+    };
+    let sessions = "/v1/sessions?include_empty=true&archived=include";
+    let root = &roots[0];
+    for path in [
+        "/v1/projects".to_owned(),
+        "/v1/projects?owner=local&archived=include&include=spaces".to_owned(),
+        "/v1/sessions".to_owned(),
+        sessions.to_owned(),
+        format!("{sessions}&spaces=aside"),
+        format!("{sessions}&spaces=aside&space_limit=5&shelf_limit=0"),
+        format!("{sessions}&ids={alice}"),
+        format!("{sessions}&id_prefix={}", &alice[..4]),
+        format!("{sessions}&project_id={alices}"),
+        format!("{sessions}&space_id={space}"),
+        format!("{sessions}&root={root}"),
+        format!("{sessions}&owner=local"),
+        format!("{sessions}&dirty={alice}"),
+    ] {
+        let (status, text) = ask("GET", &path, true).await;
+        assert_eq!(status, 200, "{path} {text}");
+        check("member", &path, &text, &hers);
+        check("member", "", &text, &["Alice"]);
+        if !path.contains(&alice[..4]) && !path.contains(&alices) && !path.contains(&space) {
+            let is_all = path.contains("projects") || !path.contains("root=");
+            let own = if path.contains("projects") {
+                &bobs
+            } else {
+                &bobs_session
+            };
+            assert!(!is_all || text.contains(own.as_str()), "{path} {text}");
+        }
+    }
+    // One session: the own one opens, another one looks like a missing one.
+    let missing = "00000000-0000-4000-8000-000000000000";
+    let open = |id: &str| format!("/v1/sessions/{id}");
+    let (status, text) = ask("GET", &open(&bobs_session), true).await;
+    assert_eq!(
+        (status, text.contains("Bob session")),
+        (200, true),
+        "{text}"
+    );
+    assert!(!text.contains(&account), "{text}");
+    let absent = ask("GET", &open(missing), true).await;
+    let foreign = ask("GET", &open(&alice), true).await;
+    assert_eq!(absent.0, 404);
+    assert_eq!((foreign.0, foreign.1.replace(&alice, missing)), absent);
+    let upper = ask("GET", &open(&alice.to_uppercase()), true).await;
+    assert_eq!(upper.0, 404);
+    // Every extra section stays closed.
+    for section in [
+        "queued",
+        "resume",
+        "model",
+        "slashes",
+        "keybindings",
+        "transcript",
+        "live_views",
+    ] {
+        let path = format!("{}?include={section}", open(&bobs_session));
+        assert_eq!(ask("GET", &path, true).await.0, 403, "{section}");
+    }
+    for (method, path) in [
+        ("POST", "/v1/sessions".to_owned()),
+        ("POST", "/v1/projects".to_owned()),
+        ("GET", "/v1/projects/overview".to_owned()),
+        ("PATCH", open(&bobs_session)),
+        ("DELETE", open(&bobs_session)),
+    ] {
+        assert_eq!(ask(method, &path, true).await.0, 403, "{method} {path}");
+    }
+
+    // The lists of the gateway owner hold no work of a member.
+    let his = [&bobs, &bobs_session, &roots[1]].map(String::as_str);
+    for path in [
+        "/v1/projects",
+        sessions,
+        "/v1/projects/overview",
+        "/v1/sessions/actions/search?q=session",
+        "/v1/sessions/actions/search?q=",
+    ] {
+        let (status, text) = ask("GET", path, false).await;
+        assert_eq!(status, 200, "{path} {text}");
+        check("owner", path, &text, &his);
+        check("owner", "", &text, &["Bob"]);
+    }
+    assert_eq!(leaks, Vec::<String>::new());
+    drop((g, store));
+    worker.join().unwrap();
+}

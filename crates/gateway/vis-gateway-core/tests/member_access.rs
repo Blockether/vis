@@ -115,6 +115,14 @@ fn an_unchecked_login_is_refused_before_anything_else() {
     }
 }
 
+/// The routes that are open for a member. Each one has an own test with the data of
+/// two owners before it comes here.
+const MEMBER: [(&str, &str); 3] = [
+    ("GET", "/v1/projects"),
+    ("GET", "/v1/sessions"),
+    ("GET", "/v1/sessions/:sid"),
+];
+
 #[test]
 fn a_checked_member_reaches_no_route_that_is_not_opened_for_members() {
     let token = "gateway-token";
@@ -150,7 +158,8 @@ fn a_checked_member_reaches_no_route_that_is_not_opened_for_members() {
     for gateway in &gateways {
         for route in ROUTES {
             let status = ask(gateway, route, "bob-row", false);
-            if status != 403 {
+            let is_open = MEMBER.contains(&(route.method.as_str(), route.path));
+            if (status != 403) != is_open {
                 passed.push(format!("{status} {} {}", route.method.as_str(), route.path));
             }
             // The row of the gateway owner is no member.

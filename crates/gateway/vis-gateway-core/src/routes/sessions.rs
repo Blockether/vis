@@ -79,6 +79,26 @@ pub(super) async fn record(g: &Gateway, id: &str) -> Result<Option<SessionFacts>
         .await?)
 }
 
+/// A session of another owner looks like a missing one.
+pub(crate) async fn check_owner(
+    g: &Gateway,
+    params: Params<'_>,
+    owner: &str,
+) -> Result<(), ApiError> {
+    let id = path_id(params, "sid");
+    let store = &g.services().store;
+    // Only the owner of the row is read. The facts of a foreign session stay unread.
+    let is_own = valid_uuid(&id)
+        && store
+            .session_is_owned(id.to_ascii_lowercase(), owner.into())
+            .await?;
+    if is_own {
+        Ok(())
+    } else {
+        Err(not_found("session", &id))
+    }
+}
+
 /// The fields of a body. A body that is no object has none.
 fn fields<T: Default + DeserializeOwned>(body: Value) -> T {
     if body.is_object() {
@@ -294,6 +314,10 @@ impl Drop for BlockHold<'_> {
 fn get<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let include = OpenSections::parse(req)?;
+        // The sections show models, accounts, queued files and extensions of the host.
+        if req.member().is_some() && !include.0.is_empty() {
+            return Err(crate::member_closed());
+        }
         let id = path_id(p, "sid");
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
@@ -837,6 +861,7 @@ fn shelf_counts(
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let archive = archived(req)?;
+        let owner = req.member().map(str::to_owned);
         let empty = req
             .query_str("include_empty")
             .map(|s| s.to_ascii_lowercase());
@@ -882,11 +907,15 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             if raw.is_empty() {
                 None
             } else {
-                let root = g.services().sessions.canonical_root(raw.clone()).await?;
+                // A member asks nothing about the disk of the gateway.
+                let root = match &owner {
+                    Some(_) => raw.clone(),
+                    None => g.services().sessions.canonical_root(raw.clone()).await?,
+                };
                 Some(
                     g.services()
                         .store
-                        .project_id_by_root(None, root)
+                        .project_id_by_root(owner.clone(), root)
                         .await?
                         .unwrap_or_default(),
                 )
@@ -897,7 +926,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
         let space_limit = req.query_str("space_limit").and_then(|s| s.parse().ok());
         let space_offset = req.query_str("space_offset").and_then(|s| s.parse().ok());
         let wall = if aside && (space_limit.is_some() || after.is_none()) {
-            Some(spaces::page(g, None, archive, space_limit, space_offset).await?)
+            Some(spaces::page(g, owner.clone(), archive, space_limit, space_offset).await?)
         } else {
             None
         };
@@ -906,13 +935,22 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 .then_some(20)
         });
         limit = limit.map(|n| n.max(0));
-        let all = g.services().store.session_list(Default::default()).await?;
+        let lookup = SessionLookup {
+            owner: owner.clone(),
+            ..Default::default()
+        };
+        let all = g.services().store.session_list(lookup).await?;
+        let reader = owner.as_deref().unwrap_or("local");
         let archived_spaces: BTreeSet<_> = if archive != Archive::Include || shelf.is_some() {
-            archive_spaces(g).await?
+            archive_spaces(g, owner.as_deref()).await?
         } else {
             BTreeSet::new()
         };
-        let order = order(g).await;
+        // The order is a setting of the gateway owner.
+        let order = match &owner {
+            Some(_) => SessionOrder::Recent,
+            None => order(g).await,
+        };
         let mut ranked: Vec<_> = all
             .iter()
             .filter(|s| {
@@ -990,11 +1028,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .filter(|_| more)
             .map(|(rank, _)| cursor_text(rank));
         let candidates: Vec<_> = ranked.into_iter().map(|(_, s)| s).collect();
-        let marks = g
-            .services()
-            .store
-            .session_read_marks("local".into())
-            .await?;
+        let marks = g.services().store.session_read_marks(reader.into()).await?;
         let is_head = after.is_none();
         let mut page = SessionPage {
             sessions: rows(g, &candidates, &marks),
@@ -1017,7 +1051,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 page.space_sessions = Some(rows(g, &shelved, &marks));
                 page.space_sessions_rest = shelf_counts(g, &unshelved, &marks, &archived_spaces);
             }
-            page.overview = Some(projects::overview(g, &all, &dirty).await?);
+            page.overview = Some(projects::overview(g, owner.as_deref(), &all, &dirty).await?);
             if !project_cut
                 && space.is_none()
                 && wanted.is_empty()
@@ -1025,7 +1059,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
                 && archive == Archive::Exclude
             {
                 let store = &g.services().store;
-                page.spaces = Some(store.space_list(None, Archive::Exclude).await?);
+                page.spaces = Some(store.space_list(owner.clone(), Archive::Exclude).await?);
             }
             page.space_page = wall;
         }
@@ -1035,7 +1069,7 @@ fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Re
             .chain(shelved.iter().filter(|_| is_head))
             .chain(&unshelved)
             .copied();
-        seed_first_sight(g, visible, &marks).await;
+        seed_first_sight(g, reader, visible, &marks).await;
         let payload = json!(page);
         Ok(validated(req, &payload, &json!(page.without_times())))
     })
@@ -1082,10 +1116,14 @@ fn matches_root(
     }
 }
 
-pub(super) async fn archive_spaces(g: &Gateway) -> Result<BTreeSet<String>, ApiError> {
+/// Without `owner` the Spaces of everybody.
+pub(super) async fn archive_spaces(
+    g: &Gateway,
+    owner: Option<&str>,
+) -> Result<BTreeSet<String>, ApiError> {
     Ok(g.services()
         .store
-        .space_list(None, Archive::Only)
+        .space_list(owner.map(str::to_owned), Archive::Only)
         .await?
         .into_iter()
         .map(|space| space.id)
@@ -1103,7 +1141,7 @@ pub(super) async fn is_shelved(g: &Gateway, s: &SessionFacts) -> Result<bool, Ap
     if s.session.archived_at.is_some() || s.session.space_ids.is_empty() {
         return Ok(s.session.archived_at.is_some());
     }
-    Ok(is_archived(s, &archive_spaces(g).await?))
+    Ok(is_archived(s, &archive_spaces(g, None).await?))
 }
 
 fn recent(s: &SessionFacts, order: SessionOrder) -> Rank<'_> {
@@ -1144,12 +1182,13 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             .store
             .session_list(SessionLookup {
                 channel: channel.clone(),
+                ..Default::default()
             })
             .await?;
         let archived_spaces = if archive == Archive::Include {
             BTreeSet::new()
         } else {
-            archive_spaces(g).await?
+            archive_spaces(g, None).await?
         };
         let mut candidates: Vec<_> = all
             .iter()
@@ -1209,7 +1248,7 @@ fn search<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 row.found = Some(hits.remove(&facts.session.id).unwrap_or_default());
             }
         }
-        seed_first_sight(g, candidates, &marks).await;
+        seed_first_sight(g, "local", candidates, &marks).await;
         answer(
             200,
             json!({"query":query,"sessions":listed,
@@ -1258,7 +1297,7 @@ fn bulk_archive<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFutur
             ));
         }
         let roots = project_roots(g, root).await?;
-        let archived_spaces = archive_spaces(g).await?;
+        let archived_spaces = archive_spaces(g, None).await?;
         let all = g.services().store.session_list(Default::default()).await?;
         let dirty = BTreeSet::new();
         let mut active: Vec<_> = all
@@ -1316,6 +1355,7 @@ async fn archive_idle(
 
 async fn seed_first_sight<'a>(
     g: &Gateway,
+    reader: &str,
     rows: impl IntoIterator<Item = &'a SessionFacts>,
     marks: &BTreeMap<String, i64>,
 ) {
@@ -1328,7 +1368,7 @@ async fn seed_first_sight<'a>(
         let _ = g
             .services()
             .store
-            .session_seed_read_marks("local".into(), fresh)
+            .session_seed_read_marks(reader.into(), fresh)
             .await;
     }
 }

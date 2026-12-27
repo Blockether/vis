@@ -51,13 +51,17 @@ pub trait SessionStore {
     ) -> Result<TranscriptSearchPage>;
     fn session_create(&self, input: &NewSession) -> Result<String>;
     fn session_get(&self, id: &str) -> Result<Option<Session>>;
+    /// Whether `owner` has the session. It reads nothing else of the session.
+    fn session_is_owned(&self, id: &str, owner: &str) -> Result<bool>;
     /// Recent sessions, taking one from each root before taking another from the same root.
     fn recent_root_sessions(&self, limit: u32) -> Result<Vec<String>>;
     /// The sessions of `ids` that the store has.
     fn sessions_known(&self, ids: &[String]) -> Result<BTreeSet<String>>;
     fn session_page_facts(&self, ids: &[String]) -> Result<BTreeMap<String, SessionPageFacts>>;
     fn session_resolve_id(&self, selector: &str) -> Result<Option<String>>;
+    /// The sessions of the gateway owner.
     fn session_list(&self, channel: Option<&str>) -> Result<Vec<SessionListRow>>;
+    fn session_list_filtered(&self, filter: &SessionListFilter) -> Result<Vec<SessionListRow>>;
     fn session_update_title(&self, id: &str, title: Option<&str>) -> Result<bool>;
     fn session_delete_scope(&self, roots: &[String]) -> Result<Vec<String>>;
     fn session_delete_tree(&self, id: &str) -> Result<DeletedSessionTree>;

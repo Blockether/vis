@@ -88,14 +88,18 @@ fn ensure<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 
 fn list<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
+        // A member never names another owner.
+        let owner = req
+            .member()
+            .map(str::to_owned)
+            .or_else(|| req.query_str("owner"));
         let projects = g
             .services()
             .store
-            .project_list(req.query_str("owner"), archived(req)?)
+            .project_list(owner.clone(), archived(req)?)
             .await?;
         let spaces = if req.query_raw("include").as_deref() == Some("spaces") {
             let store = &g.services().store;
-            let owner = req.query_str("owner");
             Some(store.space_list(owner, Archive::Include).await?)
         } else {
             None
@@ -246,19 +250,20 @@ fn reorder<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
 
 pub(super) async fn overview(
     g: &Gateway,
+    owner: Option<&str>,
     facts: &[SessionFacts],
     dirty: &BTreeSet<String>,
 ) -> Result<ProjectOverview, ApiError> {
     let mut projects = g
         .services()
         .store
-        .project_list(None, Archive::Exclude)
+        .project_list(owner.map(str::to_owned), Archive::Exclude)
         .await?;
-    let archived_spaces = sessions::archive_spaces(g).await?;
+    let archived_spaces = sessions::archive_spaces(g, owner).await?;
     let marks = g
         .services()
         .store
-        .session_read_marks("local".into())
+        .session_read_marks(owner.unwrap_or("local").into())
         .await?;
     let mut rows = Vec::new();
     let mut totals = [0_i64; 5];
@@ -347,7 +352,7 @@ fn overview_handler<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = g.services().store.session_list(Default::default()).await?;
-        let mut overview = overview(g, &facts, &sessions::ids(req, "dirty")).await?;
+        let mut overview = overview(g, None, &facts, &sessions::ids(req, "dirty")).await?;
         let payload = json!(overview);
         // The clock alone gives no new answer.
         overview.server_time_ms = 0;

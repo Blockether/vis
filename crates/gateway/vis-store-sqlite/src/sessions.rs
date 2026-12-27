@@ -88,47 +88,6 @@ pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<Session>> 
 }
 
 impl SqliteStore {
-    pub fn session_list_filtered(
-        &self,
-        f: &SessionListFilter,
-    ) -> vis_store::Result<Vec<SessionListRow>> {
-        self.read(|db| {
-            rows(
-                db,
-                &sql::session_list(),
-                params![
-                    f.channel,
-                    f.project_id,
-                    f.space_id,
-                    f.archived,
-                    f.limit.map_or(-1, i64::from),
-                    f.offset
-                ],
-                |r| {
-                    Ok(SessionListRow {
-                        id: r.get("id")?,
-                        channel: r.get("channel")?,
-                        external_id: r.get("external_id")?,
-                        title: r.get("title")?,
-                        goal: row_goal(r)?,
-                        version: r.get("version")?,
-                        fork_count: r.get("fork_count")?,
-                        created_at: r.get("created_at")?,
-                        runtime_id: r.get("runtime_id")?,
-                        claimed_at: r.get("claimed_at")?,
-                        owner_id: r.get("owner_id")?,
-                        project_id: r.get("project_id")?,
-                        project_position: r.get("project_position")?,
-                        project_name: r.get("project_name")?,
-                        space_ids: id_list(r, "space_ids")?,
-                        favorite_rank: r.get("favorite_rank")?,
-                        archived_at: r.get("archived_at")?,
-                    })
-                },
-            )
-        })
-    }
-
     pub fn session_claim(&self, id: &str) -> vis_store::Result<bool> {
         self.write_session_metadata(id, |db| {
             Ok(db.execute(
@@ -348,6 +307,58 @@ impl SessionStore for SqliteStore {
         } else {
             Ok(is_uuid(selector).then(|| selector.to_ascii_lowercase()))
         }
+    }
+
+    fn session_list_filtered(
+        &self,
+        f: &SessionListFilter,
+    ) -> vis_store::Result<Vec<SessionListRow>> {
+        self.read(|db| {
+            rows(
+                db,
+                &sql::session_list(),
+                params![
+                    f.channel,
+                    f.project_id,
+                    f.space_id,
+                    f.archived,
+                    f.limit.map_or(-1, i64::from),
+                    f.offset,
+                    f.owner_id
+                ],
+                |r| {
+                    Ok(SessionListRow {
+                        id: r.get("id")?,
+                        channel: r.get("channel")?,
+                        external_id: r.get("external_id")?,
+                        title: r.get("title")?,
+                        goal: row_goal(r)?,
+                        version: r.get("version")?,
+                        fork_count: r.get("fork_count")?,
+                        created_at: r.get("created_at")?,
+                        runtime_id: r.get("runtime_id")?,
+                        claimed_at: r.get("claimed_at")?,
+                        owner_id: r.get("owner_id")?,
+                        project_id: r.get("project_id")?,
+                        project_position: r.get("project_position")?,
+                        project_name: r.get("project_name")?,
+                        space_ids: id_list(r, "space_ids")?,
+                        favorite_rank: r.get("favorite_rank")?,
+                        archived_at: r.get("archived_at")?,
+                    })
+                },
+            )
+        })
+    }
+
+    fn session_is_owned(&self, id: &str, owner: &str) -> vis_store::Result<bool> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2)",
+                params![id, owner],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     fn session_list(&self, channel: Option<&str>) -> vis_store::Result<Vec<SessionListRow>> {

@@ -987,6 +987,7 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     let _turn = crate::server::identity::alone().await;
     use crate::host::runtime::member;
     use serde_json::json;
+    use vis_store::NavigationStore as _;
     use vis_store_sqlite::{SqliteStore, ownership::session::Binding};
     let (host, secret, gateway) = remote("site-seat");
     let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
@@ -1044,6 +1045,15 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         .unwrap();
     assert!(member::bind(&files, "another").is_err());
     member::bind(&files, &row).unwrap();
+    // The owner of the gateway does not see the project of the member.
+    let projects = |owner: Option<&str>| {
+        let found = open("main").project_list(owner, vis_store::ArchiveFilter::Include);
+        let found = found.unwrap().into_iter().map(|p| (p.name, p.root));
+        found.collect::<Vec<_>>()
+    };
+    let personal = ("Personal".to_owned(), files.to_str().map(str::to_owned));
+    assert_eq!(projects(Some(&row)), [personal.clone()]);
+    assert_eq!(projects(None), []);
 
     // A restart keeps the row. Another database never gets a new one.
     let stop = |store, worker: std::thread::JoinHandle<()>| {
@@ -1064,6 +1074,9 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         let member = login(&laptop).await.unwrap();
         let expected = (!is_other).then(|| row.clone());
         assert_eq!(seat(&member).await, expected, "another store: {is_other}");
+        if !is_other {
+            assert_eq!(projects(Some(&row)), [personal.clone()]);
+        }
         if is_other {
             stop(store, worker);
             rename("main", "replaced");

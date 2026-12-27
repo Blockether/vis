@@ -168,7 +168,7 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
 /// A working member refuses the archive.
 async fn idle_members(g: &Gateway, id: &str) -> Result<Vec<String>, ApiError> {
     let store = &g.services().store;
-    let mut closed = sessions::archive_spaces(g).await?;
+    let mut closed = sessions::archive_spaces(g, None).await?;
     closed.insert(id.to_owned());
     let mut members = Vec::new();
     for sid in store.space_members(id.to_owned()).await? {

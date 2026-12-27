@@ -114,6 +114,8 @@ pub struct SessionListRow {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct SessionListFilter {
+    /// `None` is the owner of the gateway. No list mixes owners.
+    pub owner_id: Option<String>,
     pub channel: Option<String>,
     pub project_id: Option<String>,
     pub space_id: Option<String>,

@@ -65,7 +65,13 @@ pub(in crate::routes) struct SessionView {
 }
 
 pub(in crate::routes) fn soul(g: &Gateway, facts: &SessionFacts) -> SessionView {
-    let session = facts.session.clone();
+    let mut session = facts.session.clone();
+    // An account belongs to the owner of the gateway.
+    if facts.is_member()
+        && let Some(pin) = &mut session.model_pref
+    {
+        pin.account = None;
+    }
     let sid = &session.id;
     let events = &g.services().events;
     let current = events.current_turn(sid);

@@ -1426,12 +1426,19 @@ impl Store for NativeStore {
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.session(id, |_, page| open_session(page, |page| scope(page, true)))
     }
+    fn session_is_owned(&self, id: String, owner: String) -> StoreFuture<'_, bool> {
+        self.read(move |r| r.db.session_is_owned(&id, &owner))
+    }
     fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.session(id, |_, page| scope(page, true))
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
         self.read(move |r| {
-            let list = r.db.session_list(filter.channel.as_deref())?;
+            let list = r.db.session_list_filtered(&db::SessionListFilter {
+                owner_id: filter.owner,
+                channel: filter.channel,
+                ..Default::default()
+            })?;
             let ids = list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
             let mut pages = r.db.session_page_facts(&ids)?;
             let turns = r.db.sessions_turn_summary(&ids)?;

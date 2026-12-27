@@ -224,6 +224,8 @@ pub enum SessionPatch {
 
 #[derive(Clone, Debug, Default)]
 pub struct SessionLookup {
+    /// The owner row of a member. `None` is the owner of the gateway.
+    pub owner: Option<String>,
     pub channel: Option<String>,
 }
 
@@ -341,6 +343,15 @@ pub trait Store: Send + Sync {
     /// Look up session and root facts without transcript statistics.
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.session_get(id)
+    }
+
+    /// Whether the session belongs to this member. A host reads only the owner for it.
+    fn session_is_owned(&self, id: String, owner: String) -> StoreFuture<'_, bool> {
+        let record = self.session_record(id);
+        Box::pin(async move {
+            let owned = |facts: SessionFacts| facts.session.owner_id == Some(owner);
+            Ok(record.await?.is_some_and(owned))
+        })
     }
 
     /// The row of a session that is only put away or listed, never opened. A host that

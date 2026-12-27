@@ -224,7 +224,11 @@ enum Admission {
 
 /// The routes that a member can use. Each one checks who owns what it touches.
 /// Every other route is closed, also a new one.
-const MEMBER_ROUTES: &[(Method, &str)] = &[];
+const MEMBER_ROUTES: &[(Method, &str)] = &[
+    (Method::Get, "/v1/projects"),
+    (Method::Get, "/v1/sessions"),
+    (Method::Get, "/v1/sessions/:sid"),
+];
 
 /// Whether the route answers everybody, also without a credential.
 fn is_open(request: &Request) -> bool {
@@ -246,6 +250,14 @@ fn names_person(request: &Request) -> bool {
         .get("authorization")
         .and_then(|value| value.split_whitespace().next())
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("vis-identity"))
+}
+
+fn member_closed() -> ApiError {
+    ApiError::new(
+        403,
+        "member/closed",
+        "This part of the gateway is only for its owner.",
+    )
 }
 
 fn unauthorized() -> ApiError {
@@ -598,11 +610,12 @@ impl Gateway {
                     .iter()
                     .any(|(open, path)| Some(*open) == method && *path == pattern)
             {
-                return Err(ApiError::new(
-                    403,
-                    "member/closed",
-                    "This part of the gateway is only for its owner.",
-                ));
+                return Err(member_closed());
+            }
+            if let Some(owner) = request.member()
+                && params.get("sid").is_some()
+            {
+                routes::sessions::check_owner(self, params.clone(), owner).await?;
             }
             let route = ROUTES
                 .iter()

@@ -182,7 +182,7 @@ pub(crate) fn session_list() -> String {
             s.created_at,s.runtime_id,s.claimed_at,s.owner_id,s.project_id,s.project_position,p.name project_name,s.favorite_rank,s.archived_at
             FROM session_soul s JOIN session_state st ON st.id=(SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
             LEFT JOIN project p ON p.id=s.project_id
-            WHERE s.parent_state_id IS NULL AND s.claimed_at IS NOT NULL
+            WHERE s.parent_state_id IS NULL AND s.claimed_at IS NOT NULL AND coalesce(s.owner_id,'local')=coalesce(?7,'local')
             AND (?1 IS NULL OR ?1='all' OR s.channel=?1) AND (?2 IS NULL OR s.project_id=?2)
             AND (?3 IS NULL OR EXISTS(SELECT 1 FROM space_member m WHERE m.session_id=s.id AND m.space_id=?3)) AND (?4 IS NULL OR (s.archived_at IS NOT NULL)=?4)
             ORDER BY s.project_position ASC,s.created_at DESC LIMIT ?5 OFFSET ?6")
