@@ -3,6 +3,7 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vis_testkit::schedules::{Outcome, REVOCATION, Step};
 
+mod allowlist;
 mod decisions;
 
 fn target() -> dispatch::Target<'static> {
@@ -291,6 +292,7 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
         drop(pending);
         assert!(queue().is_ok());
     }
+    allowlist::exercise(resources, probe, &raw).await;
     decisions::exercise(resources, probe, pid).await;
     reject_other_bindings(resources, probe, &raw);
     reject_extra_reply(resources, probe, &raw).await;

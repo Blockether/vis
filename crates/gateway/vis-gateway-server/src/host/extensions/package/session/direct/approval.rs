@@ -189,6 +189,31 @@ impl Current {
     }
 }
 
+pub(super) struct LocalSession<'a> {
+    pub permit: &'a Permit,
+    pub subject: &'a str,
+    pub resource: &'a Resource,
+    pub expires_at: u64,
+}
+
+impl Current {
+    pub(super) fn local_session(&self) -> io::Result<LocalSession<'_>> {
+        let binding = &self.binding;
+        if !matches!(binding.resource, Resource::Session(_))
+            || binding.permit.boundary == Boundary::Federated
+            || binding.permit.isolation != Isolation::Jailed
+        {
+            return Err(denied());
+        }
+        Ok(LocalSession {
+            permit: &binding.permit,
+            subject: &binding.subject,
+            resource: &binding.resource,
+            expires_at: binding.expires_at,
+        })
+    }
+}
+
 /// Read the live principal, grant intersection, policy, export and clock again.
 /// Reads run under the decision lock. They must not call back into the cache.
 /// Serialize changes with dispatch; never revoke while holding a row lock.
@@ -299,6 +324,12 @@ impl Cache {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             decision.revoked.send_replace(true);
         }
+    }
+
+    pub(super) fn live(&self, review: &Review) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|decision| decision.guard(review).is_ok())
     }
 
     pub(in super::super) fn queue(&self, review: Review) -> io::Result<Queued> {

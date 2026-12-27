@@ -3,6 +3,7 @@
 //! bind. This also excludes shell, host programs, MCP, jobs and nested tools.
 use super::*;
 
+mod allowlist;
 pub(super) mod approval;
 pub(super) mod audit;
 pub(super) mod dispatch;

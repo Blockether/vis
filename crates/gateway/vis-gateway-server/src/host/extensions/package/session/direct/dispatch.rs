@@ -39,14 +39,20 @@ pub(in super::super) struct Completion {
     value: Value,
 }
 
-pub(in super::super) fn queue<'a>(
+/// Authorized and budgeted before the host prepares a fresh snapshot.
+pub(super) struct Ready {
+    attempt: Attempt,
+    queued: Queued,
+    reservation: Reservation,
+    arguments: Map<String, Value>,
+}
+
+pub(super) fn admit(
     target: Target<'_>,
     cache: &Cache,
     review: Review,
-    snapshot: &'a Snapshot,
-    resources: &'a Path,
     raw: &[u8],
-) -> io::Result<Pending<'a>> {
+) -> io::Result<Ready> {
     let attempt = Attempt::begin(&target)?;
     let queued = cache.queue(review).map_err(|_| denied())?;
     let permit = queued.permit();
@@ -59,38 +65,27 @@ pub(in super::super) fn queue<'a>(
         || permit.provider.0 != target.gateway
         || permit.provider.1 != target.owner
         || permit.export != target.export
-        || snapshot.name() != permit.package.name
-        || snapshot.native_entry.is_none()
-        || match &permit.package.scope {
-            Scope::Global => snapshot.project,
-            Scope::Project(root) => {
-                !snapshot.project || snapshot.session_root.as_deref() != Some(Path::new(root))
-            }
-        }
     {
         return Err(denied());
     }
-    Pending::prepare(attempt, queued, snapshot, resources, raw)
+    Ready::new(attempt, queued, raw)
 }
 
-impl<'a> Pending<'a> {
-    pub(super) fn prepare(
-        attempt: Attempt,
-        queued: Queued,
-        snapshot: &'a Snapshot,
-        resources: &'a Path,
-        raw: &[u8],
-    ) -> io::Result<Self> {
+#[cfg(test)]
+pub(super) fn queue<'a>(
+    target: Target<'_>,
+    cache: &Cache,
+    review: Review,
+    snapshot: &'a Snapshot,
+    resources: &'a Path,
+    raw: &[u8],
+) -> io::Result<Pending<'a>> {
+    admit(target, cache, review, raw)?.attach(snapshot, resources)
+}
+
+impl Ready {
+    fn new(attempt: Attempt, queued: Queued, raw: &[u8]) -> io::Result<Self> {
         let permit = queued.permit();
-        // The SDK binds its entire registry. Only a single standalone tool
-        // can bind without also exposing a private method or callback.
-        let manifest = &snapshot.declaration;
-        let single = manifest.tools.as_deref();
-        if !matches!(single, Some([tool]) if tool.id == permit.operation)
-            || !manifest.has_only_tools()
-        {
-            return Err(denied());
-        }
         // A local unjailed worker can detach descendants outside this budget.
         if permit.isolation != super::Isolation::Jailed {
             return Err(denied());
@@ -104,16 +99,59 @@ impl<'a> Pending<'a> {
             queued.token(),
         )
         .ok_or_else(denied)?;
-        let reservation = Arc::new(queued.reserve()?);
-        attempt.admit(queued.deadline);
+        let reservation = queued.reserve()?;
         Ok(Self {
             attempt,
+            queued,
             reservation,
-            queued: Arc::new(queued),
-            snapshot,
-            resources,
             arguments,
         })
+    }
+
+    pub(super) fn attach<'a>(
+        self,
+        snapshot: &'a Snapshot,
+        resources: &'a Path,
+    ) -> io::Result<Pending<'a>> {
+        let permit = self.queued.permit();
+        // The SDK binds its entire registry. Only a single standalone tool
+        // can bind without also exposing a private method or callback.
+        let manifest = &snapshot.declaration;
+        if !matches!(manifest.tools.as_deref(), Some([tool]) if tool.id == permit.operation)
+            || !manifest.has_only_tools()
+            || snapshot.name() != permit.package.name
+            || snapshot.native_entry.is_none()
+            || match &permit.package.scope {
+                Scope::Global => snapshot.project,
+                Scope::Project(root) => {
+                    !snapshot.project || snapshot.session_root.as_deref() != Some(Path::new(root))
+                }
+            }
+        {
+            return Err(denied());
+        }
+        self.attempt.admit(self.queued.deadline);
+        Ok(Pending {
+            attempt: self.attempt,
+            reservation: Arc::new(self.reservation),
+            queued: Arc::new(self.queued),
+            snapshot,
+            resources,
+            arguments: self.arguments,
+        })
+    }
+}
+
+impl<'a> Pending<'a> {
+    #[cfg(test)]
+    pub(super) fn prepare(
+        attempt: Attempt,
+        queued: Queued,
+        snapshot: &'a Snapshot,
+        resources: &'a Path,
+        raw: &[u8],
+    ) -> io::Result<Self> {
+        Ready::new(attempt, queued, raw)?.attach(snapshot, resources)
     }
 
     #[cfg(test)]
