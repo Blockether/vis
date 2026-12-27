@@ -127,16 +127,9 @@ struct Token {
     llm_headers: Option<Map<String, Value>>,
 }
 
-fn style(name: &str) -> Option<ApiStyle> {
-    match name {
-        "openai" | "chat" | "openai-compatible-chat" => Some(ApiStyle::Chat),
-        "anthropic" | "messages" => Some(ApiStyle::Messages),
-        "openai-responses" | "responses" | "openai-compatible-responses" => {
-            Some(ApiStyle::Responses)
-        }
-        "gemini" => Some(ApiStyle::Gemini),
-        _ => None,
-    }
+/// The API that an extension names. Only a built-in provider uses Cloud Code.
+fn style(word: &str) -> Option<ApiStyle> {
+    ApiStyle::from_word(word).filter(|style| *style != ApiStyle::CloudCode)
 }
 
 fn endpoint(url: &str) -> Option<&str> {

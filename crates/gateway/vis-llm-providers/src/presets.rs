@@ -120,6 +120,24 @@ impl ApiStyle {
             Self::CloudCode => "cloud-code",
         }
     }
+
+    /// The API that a person names in a configuration. `config.json` `/$defs/apiStyle` has the
+    /// words. Cloud Code is not in it, because only a built-in provider uses that API.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Some(match word.to_ascii_lowercase().replace('_', "-").as_str() {
+            "openai"
+            | "openai-chat"
+            | "openai-compatible"
+            | "openai-compatible-chat"
+            | "chat"
+            | "chat-completions" => Self::Chat,
+            "openai-responses" | "openai-compatible-responses" | "responses" => Self::Responses,
+            "anthropic" | "anthropic-messages" | "claude" | "messages" => Self::Messages,
+            "gemini" | "google" | "google-gemini" => Self::Gemini,
+            "cloud-code" => Self::CloudCode,
+            _ => return None,
+        })
+    }
 }
 
 pub fn effective_style(

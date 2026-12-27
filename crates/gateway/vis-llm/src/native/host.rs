@@ -427,15 +427,8 @@ impl EntropyPort for NativeTime {
     }
 }
 
-fn style(value: Option<&str>) -> Option<ApiStyle> {
-    Some(match value? {
-        "openai-compatible-chat" | "chat" | "openai" => ApiStyle::Chat,
-        "openai-compatible-responses" | "responses" => ApiStyle::Responses,
-        "anthropic" | "messages" => ApiStyle::Messages,
-        "gemini" => ApiStyle::Gemini,
-        "cloud-code" | "cloud_code" => ApiStyle::CloudCode,
-        _ => return None,
-    })
+fn style(word: Option<&str>) -> Option<ApiStyle> {
+    word.and_then(ApiStyle::from_word)
 }
 
 impl ConfiguredProvider {
@@ -516,6 +509,30 @@ pub(crate) fn sdk_error(code: &'static str, text: &str) -> ApiError {
 mod tests {
     use super::*;
     use vis_contract::foreign;
+
+    #[test]
+    fn a_documented_format_name_selects_the_api() {
+        for (word, style) in [
+            ("openai-responses", ApiStyle::Responses),
+            ("chat-completions", ApiStyle::Chat),
+            ("claude", ApiStyle::Messages),
+            ("google", ApiStyle::Gemini),
+        ] {
+            let provider = ConfiguredProvider {
+                id: "example".into(),
+                compatibility: Some(word.into()),
+                models: vec![ConfiguredModel {
+                    name: "example".into(),
+                    api_style: Some(word.into()),
+                    ..ConfiguredModel::default()
+                }],
+                ..ConfiguredProvider::default()
+            };
+            let provider = provider.definition();
+            assert_eq!(provider.style, Some(style), "{word}");
+            assert_eq!(provider.models[0].style, Some(style), "{word}");
+        }
+    }
 
     #[test]
     fn uses_valid_config_model_capability_keys() {

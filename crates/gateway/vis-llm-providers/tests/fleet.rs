@@ -16,6 +16,25 @@ use vis_llm_providers::{
 use vis_testkit::assert_schema;
 
 #[test]
+fn every_format_word_of_the_config_schema_names_an_api() {
+    let root = vis_testkit::current_workspace().unwrap();
+    let text = std::fs::read(root.join("contract/schema/config.json")).unwrap();
+    let schema: serde_json::Value = serde_json::from_slice(&text).unwrap();
+    let formats = schema["$defs"]["apiStyle"]["oneOf"].as_array().unwrap();
+    assert_eq!(formats.len(), 4);
+    for format in formats {
+        for word in format["enum"].as_array().unwrap() {
+            let word = word.as_str().unwrap();
+            for word in [word.to_owned(), word.to_uppercase()] {
+                let style = ApiStyle::from_word(&word).map(ApiStyle::wire);
+                assert_eq!(style, format["x-vis-runtime"].as_str(), "{word}");
+            }
+        }
+    }
+    assert_eq!(ApiStyle::from_word("other"), None);
+}
+
+#[test]
 fn picker_and_model_metadata_have_contract_shape() {
     assert_eq!(PRESETS.len(), 37);
     let rows = json!(picker(&["openai", "github-copilot"]));
