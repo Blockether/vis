@@ -55,7 +55,7 @@ function audit(overrides: Partial<PromptAudit> = {}): PromptAudit {
     decisions: [
       {
         id: 'd-1',
-        at: 1_700_000_000,
+        at: 1_700_000_000_000,
         by: 'human',
         key: 'vis | Rules',
         variant: 'orca/leader/interactive',
@@ -192,10 +192,18 @@ describe('Prompt audit', () => {
     expect(await screen.findByText('Sent 1 change to the session.')).toBeVisible();
   });
 
+  it('shows the day of a decision in the ledger', async () => {
+    await openAudit({ promptAudit: async () => audit() });
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Ledger (1)' }));
+
+    expect(await screen.findByText('14/11/2023')).toBeVisible();
+  });
+
   it('closes a decision with its note', async () => {
     const promptAuditResolve = vi.fn(async () => ({
       id: 'd-1',
-      at: 1_700_000_000,
+      at: 1_700_000_000_000,
       by: 'human',
       key: 'vis | Rules',
       variant: 'orca/leader/interactive',

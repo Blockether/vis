@@ -53,19 +53,16 @@ export function formatTokens(tokens: number): string {
   return tokens.toLocaleString('en-US');
 }
 
-/**
- * The day of a ledger row. The gateway writes Unix SECONDS (the format that the old
- * extension wrote), so a millisecond value would land in the year 58917 here.
- */
+/** The day of a time of the wire, which is in Unix milliseconds. */
 export function day(at: number): string {
-  return new Date(at * 1000).toLocaleDateString('en-GB');
+  return new Date(at).toLocaleDateString('en-GB');
 }
 
 /** A part is audited once a person accepted the variant it belongs to. */
 export function auditedLabel(variant: PromptAuditVariant): string {
   return variant.baseline_at === null
     ? 'not audited'
-    : `audited ${new Date(variant.baseline_at).toLocaleDateString('en-GB')}`;
+    : `audited ${day(variant.baseline_at)}`;
 }
 
 /**

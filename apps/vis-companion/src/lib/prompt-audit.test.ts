@@ -195,12 +195,12 @@ describe('the gateway schema', () => {
 });
 
 describe('ledger dates', () => {
-  // The gateway writes Unix seconds, the format that the extension wrote before it.
-  it('reads a decision time as seconds', () => {
-    expect(day(1_700_000_000)).toBe('14/11/2023');
+  // The ledger file holds Unix seconds. The gateway sends each time in milliseconds.
+  it('reads a decision time as milliseconds', () => {
+    expect(day(1_700_000_000_000)).toBe('14/11/2023');
   });
 
-  it('reads the accepted baseline as seconds', () => {
+  it('reads the accepted baseline as milliseconds', () => {
     expect(auditedLabel(variant({ baseline_at: 1_700_000_000_000 }))).toBe('audited 14/11/2023');
   });
 });
