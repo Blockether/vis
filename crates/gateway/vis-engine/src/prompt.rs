@@ -4,10 +4,13 @@ use crate::{queue::blank, transcript::text_message};
 use serde::Serialize;
 use serde_json::Value;
 use vis_codec::etag::sha256_hex;
-use vis_contract::gateway::{self, PromptMessage, PromptRuntime, PromptTokenSource, SessionPrompt};
-pub use vis_gateway_core::prompt::{Audience, Overrides, PromptPart, Section, normalize};
-use vis_gateway_core::prompt::{
-    add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap,
+use vis_contract::gateway::{
+    self, PromptMessage, PromptRuntime, PromptTokenSource, SessionPrompt, SessionRole,
+};
+pub use vis_gateway_core::prompt::{Overrides, PromptPart, Section, normalize};
+use vis_gateway_core::{
+    prompt::{add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap},
+    services::PromptOptions,
 };
 
 use vis_llm_providers::canonical::{CacheTtl, Message, MessageKind, Role, place_cache_breakpoints};
@@ -142,7 +145,7 @@ pub struct CouncilGuide {
 }
 
 /// Assemble the exact independent messages in provider send order.
-pub fn assemble(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Vec<Section> {
+pub fn assemble(input: &PromptInput, runtime: &Runtime, audience: SessionRole) -> Vec<Section> {
     [
         Some(system_section(
             &input.overrides,
@@ -234,78 +237,9 @@ pub fn mark_cache(messages: &mut [Message], ttl: CacheTtl, standing: Option<&str
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Query {
-    pub runtime: Option<String>,
-    pub audience: Option<String>,
-    pub interactive: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptError {
     pub code: &'static str,
     pub message: String,
-}
-
-impl Query {
-    pub fn parse(
-        runtime: Option<&str>,
-        audience: Option<&str>,
-        interactive: Option<&str>,
-    ) -> Result<Self, PromptError> {
-        let interactive = match interactive {
-            Some("true") => Some(true),
-            Some("false") => Some(false),
-            None => None,
-            Some(_) => {
-                return Err(PromptError {
-                    code: "invalid-query",
-                    message: "interactive must be true or false".into(),
-                });
-            }
-        };
-        Ok(Self {
-            runtime: runtime.filter(|s| !s.is_empty()).map(str::to_owned),
-            audience: audience.filter(|s| !s.is_empty()).map(str::to_owned),
-            interactive,
-        })
-    }
-}
-
-/// The data supplied by the session store and prompt environment for the read route.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SavedPrompt {
-    pub own_runtime: String,
-    pub default_interactive: bool,
-    pub variants: Vec<(Runtime, PromptInput)>,
-}
-
-/// The session route supplies the resolved environment, or no value for an unknown session.
-/// Interactive syntax is checked before the prompt environment lookup result.
-pub fn handle_session_prompt(
-    _session_id: &str,
-    runtime: Option<&str>,
-    audience: Option<&str>,
-    interactive: Option<&str>,
-    saved: impl FnOnce() -> Option<SavedPrompt>,
-) -> Result<SessionPrompt, (u16, PromptError)> {
-    let query = Query::parse(runtime, audience, interactive).map_err(|error| (400, error))?;
-    let saved = saved().ok_or_else(|| {
-        (
-            404,
-            PromptError {
-                code: "session-not-found",
-                message: "unknown session".into(),
-            },
-        )
-    })?;
-    session_prompt(
-        &query,
-        &saved.own_runtime,
-        saved.default_interactive,
-        &saved.variants,
-    )
-    .map(|(document, _)| document)
-    .map_err(|error| (400, error))
 }
 
 /// GET /v1/sessions/:sid/prompt after resolving the saved session. Pass one input
@@ -313,12 +247,12 @@ pub fn handle_session_prompt(
 /// Returns the document with byte estimates and the whole prompt text, for an
 /// exact count by the provider.
 pub fn session_prompt(
-    query: &Query,
+    options: &PromptOptions,
     own_runtime: &str,
     default_interactive: bool,
     variants: &[(Runtime, PromptInput)],
 ) -> Result<(SessionPrompt, String), PromptError> {
-    let id = query.runtime.as_deref().unwrap_or(own_runtime);
+    let id = options.runtime.as_deref().unwrap_or(own_runtime);
     let (runtime, input) = variants
         .iter()
         .find(|(runtime, _)| runtime.id == id)
@@ -326,8 +260,8 @@ pub fn session_prompt(
             code: "runtime-unavailable",
             message: format!("Session runtime is not available: {id}"),
         })?;
-    let audience = inspect_audience(query.audience.as_deref())?;
-    let interactive = query.interactive.unwrap_or(default_interactive);
+    let audience = options.audience.unwrap_or(SessionRole::Leader);
+    let interactive = options.interactive.unwrap_or(default_interactive);
     let sections = assemble(input, runtime, audience);
     let document = inspect_sections(
         &sections,
@@ -365,23 +299,12 @@ pub fn apply_count(document: &mut SessionPrompt, tokens: u64) {
     document.token_source = PromptTokenSource::Provider;
 }
 
-pub fn inspect_audience(requested: Option<&str>) -> Result<Audience, PromptError> {
-    match requested.unwrap_or("leader") {
-        "leader" => Ok(Audience::Leader),
-        "subagent" => Ok(Audience::Subagent),
-        other => Err(PromptError {
-            code: "invalid-audience",
-            message: format!("Unknown prompt audience: {other}"),
-        }),
-    }
-}
-
 /// Report exact counts and digests for a host's actual persistent system sections.
 pub fn inspect_sections<'a>(
     sections: &[Section],
     runtime: &Runtime,
     mut runtimes: impl Iterator<Item = &'a str>,
-    audience: Audience,
+    audience: SessionRole,
     interactive: bool,
 ) -> SessionPrompt {
     prompt_document(sections, runtime, &mut runtimes, audience, interactive)
@@ -392,7 +315,7 @@ fn prompt_document(
     sections: &[Section],
     runtime: &Runtime,
     runtimes: &mut dyn Iterator<Item = &str>,
-    audience: Audience,
+    audience: SessionRole,
     interactive: bool,
 ) -> SessionPrompt {
     let stats = TextStats::of(&whole(sections));
@@ -407,7 +330,7 @@ fn prompt_document(
             tool_name: runtime.tool_name.clone(),
         },
         runtimes: runtimes.map(str::to_owned).collect(),
-        audience: audience.into(),
+        audience,
         interactive,
         messages: sections.iter().map(prompt_message).collect(),
         token_source: PromptTokenSource::Estimate,
@@ -428,7 +351,7 @@ fn prompt_message(section: &Section) -> PromptMessage {
             label: part.label.clone(),
             content: part.content.clone(),
             path: part.path.clone(),
-            audience: part.audience.map(Into::into),
+            audience: part.audience,
         }
     });
     let stats = TextStats::of(&section.content);
@@ -548,7 +471,7 @@ fn index(entries: &[GuidanceIndex]) -> String {
         .join("\n")
 }
 
-fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Section {
+fn turn_system(input: &PromptInput, runtime: &Runtime, audience: SessionRole) -> Section {
     let mut parts = Vec::new();
     for ext in input
         .extensions
@@ -558,8 +481,8 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Se
     {
         let alias = ext.alias.as_deref().unwrap_or(&ext.name);
         let scoped = match audience {
-            Audience::Leader => &ext.leader,
-            Audience::Subagent => &ext.subagent,
+            SessionRole::Leader => &ext.leader,
+            SessionRole::Subagent => &ext.subagent,
         };
         for (text, scope) in [(&ext.common, None), (scoped, Some(audience))] {
             let Some(text) = normalized(text.as_deref()) else {
@@ -571,7 +494,7 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Se
                 format!("Extension: {alias}")
             };
             if let Some(scope) = scope {
-                label.push_str(&format!(" ({})", scope.as_str()));
+                label.push_str(&format!(" ({})", scope.wire()));
             }
             let body = if ext.builtin {
                 format!("{text}\n")
@@ -584,7 +507,7 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Se
         }
     }
     if let Some(guide) = &input.council {
-        let child = guide.actual_child || audience == Audience::Subagent;
+        let child = guide.actual_child || audience == SessionRole::Subagent;
         let text = if child { &guide.child } else { &guide.leader };
         if let Some(text) = normalized(Some(text)) {
             let guide = PromptPart::new(
@@ -639,7 +562,7 @@ mod tests {
         let mut runtime = Runtime::default();
         for template in [None, Some("fold({scope})".into())] {
             runtime.presentation.fold_call = template;
-            for audience in [Audience::Leader, Audience::Subagent] {
+            for audience in [SessionRole::Leader, SessionRole::Subagent] {
                 let prompt = assemble(&PromptInput::default(), &runtime, audience);
                 assert_eq!(whole(&prompt).matches("Working memory").count(), 1);
             }
@@ -650,7 +573,7 @@ mod tests {
     fn turn_rules_are_after_the_base_and_before_the_config() {
         let mut input = PromptInput::default();
         input.overrides.config = Some("Configured rules.".into());
-        let base = assemble(&input, &Runtime::default(), Audience::Leader);
+        let base = assemble(&input, &Runtime::default(), SessionRole::Leader);
         let mut request = messages(&base);
         let section = project_turn_rules(&mut request, &base, "Speak in short sentences.");
         let labels = section.unwrap().parts.into_iter().map(|part| part.label);

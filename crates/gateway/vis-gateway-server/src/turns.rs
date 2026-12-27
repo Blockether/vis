@@ -10,7 +10,7 @@ use vis_contract::{
     event::{GoalUpdated, Payload, TurnEnded, TurnFile},
     foreign,
     gateway::{
-        self, IterationAttachment, StepRevision, StepUserInput, TurnCost, TurnList,
+        self, IterationAttachment, SessionRole, StepRevision, StepUserInput, TurnCost, TurnList,
         TurnSettledStatus as Settled,
     },
     nullable::Nullable,
@@ -808,9 +808,9 @@ impl NativeTurns {
                 standing = prompt.input.standing_context.clone();
                 roots.clone_from(&prompt.input.root_inventory);
                 let audience = if child.is_some() {
-                    prompt::Audience::Subagent
+                    SessionRole::Subagent
                 } else {
-                    prompt::Audience::Leader
+                    SessionRole::Leader
                 };
                 // Keep the messages already sent with this turn. A lazy worker can
                 // update the prompt inspector without rewriting the model prefix.
@@ -2715,7 +2715,7 @@ impl NativeTurns {
     }
 }
 impl RuntimePrompt {
-    fn render(&self, audience: prompt::Audience) -> Vec<prompt::Section> {
+    fn render(&self, audience: SessionRole) -> Vec<prompt::Section> {
         let override_runtime = self.live.lock().as_ref().map(|body| {
             let mut runtime = self.runtime.clone();
             runtime.add_catalog(body);
@@ -3994,7 +3994,7 @@ mod tests {
 
     #[test]
     fn runtime_prompt_renders_with_the_capabilities_at_turn_start() {
-        use vis_engine::prompt::{Audience, PromptInput, Runtime};
+        use vis_engine::prompt::{PromptInput, Runtime};
         let live = Arc::new(Lock::new(None));
         let prompt = RuntimePrompt {
             runtime: Runtime {
@@ -4011,16 +4011,16 @@ mod tests {
             audit: Arc::default(),
             folds: Arc::default(),
         };
-        let initial = prompt.render(Audience::Leader);
+        let initial = prompt.render(SessionRole::Leader);
         live.replace(Some("Live tool rules".into()));
-        let current = prompt.render(Audience::Leader);
+        let current = prompt.render(SessionRole::Leader);
         let initial = serde_json::to_string(&prompt::messages(&initial)).unwrap();
         let current = serde_json::to_string(&prompt::messages(&current)).unwrap();
         assert!(initial.contains("Fixed runtime rules") && initial.contains("Static tool rules"));
         assert!(current.contains("Fixed runtime rules") && current.contains("Live tool rules"));
         assert!(!initial.contains("Live tool rules"));
         assert!(current.contains("Static tool rules"));
-        let child = prompt.render(Audience::Subagent);
+        let child = prompt.render(SessionRole::Subagent);
         let child = serde_json::to_string(&prompt::messages(&child)).unwrap();
         assert!(child.contains("Static tool rules") && child.contains("Live tool rules"));
     }

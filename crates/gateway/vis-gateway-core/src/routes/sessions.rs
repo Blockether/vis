@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use vis_contract::{
     gateway::{
         AttachCursor, ProjectOverview, SessionArchive, SessionBlock, SessionOrder, SessionRead,
-        ShelfRest,
+        SessionRole, ShelfRest,
     },
     nullable::Nullable,
     open::or_default,
@@ -601,9 +601,15 @@ fn prompt<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         let s = lookup(g, &id)
             .await?
             .ok_or_else(|| not_found("session", &id))?;
+        let audience = req.query_str("audience").map(|word| {
+            SessionRole::from_wire(&word).ok_or_else(|| {
+                let message = format!("Unknown prompt audience: {word}");
+                ApiError::new(400, "invalid-audience", &message).public(message)
+            })
+        });
         let opts = PromptOptions {
             runtime: req.query_str("runtime"),
-            audience: req.query_str("audience"),
+            audience: audience.transpose()?,
             interactive,
         };
         let reply = g

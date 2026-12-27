@@ -14,7 +14,7 @@ use vis_contract::{
     config::Sandbox,
     event::Payload,
     foreign,
-    gateway::{QueuePaused, Turn},
+    gateway::{QueuePaused, SessionRole, Turn},
     open::or_default,
     provider::AuthStatus,
     settings::{SettingScope, SettingsExtension},
@@ -310,10 +310,11 @@ impl Events for vis_events::Hub {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+/// What a reader of the session prompt asks for. Without a value the session decides.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PromptOptions {
     pub runtime: Option<String>,
-    pub audience: Option<String>,
+    pub audience: Option<SessionRole>,
     pub interactive: Option<bool>,
 }
 

@@ -20,6 +20,7 @@ use vis_config::ConfigSources;
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
     ApiError,
+    services::PromptOptions,
     store::{SessionFacts, Store},
 };
 use vis_tools::native::SkillView;
@@ -84,7 +85,7 @@ struct Entry {
     used: Instant,
     /// At most two parts: the session root and the root of a nested project turn.
     slots: Vec<(Key, Slot)>,
-    /// The last rendered prompt of each inspection query.
+    /// The last rendered prompt of each set of options.
     rendered: Vec<(Arc<Rendered>, Shown)>,
 }
 
@@ -102,7 +103,7 @@ const COUNTS: usize = 16;
 /// The inputs of a rendered prompt. Equal inputs give equal bytes.
 #[derive(PartialEq)]
 pub(super) struct Rendered {
-    pub(super) query: prompt::Query,
+    pub(super) options: PromptOptions,
     pub(super) own: String,
     pub(super) interactive: bool,
     pub(super) variants: Vec<(prompt::Runtime, prompt::PromptInput)>,
@@ -216,7 +217,7 @@ impl Cache {
         if let Some(entry) = self.sessions.lock().get_mut(sid) {
             entry
                 .rendered
-                .retain(|(kept, _)| kept.query != inputs.query);
+                .retain(|(kept, _)| kept.options != inputs.options);
             entry.rendered.truncate(3);
             entry.rendered.push((Arc::new(inputs), shown));
         }

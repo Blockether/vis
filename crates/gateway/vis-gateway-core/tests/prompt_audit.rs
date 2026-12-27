@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_codec::lock::Lock;
+use vis_contract::gateway::SessionRole;
 use vis_gateway_core::{
     ApiError, Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
@@ -91,7 +92,7 @@ impl World {
 
     fn document(&self, opts: &PromptOptions) -> Value {
         let runtime = opts.runtime.as_deref().unwrap_or("alpha").to_owned();
-        let audience = opts.audience.as_deref().unwrap_or("leader").to_owned();
+        let audience = opts.audience.unwrap_or(SessionRole::Leader);
         let interactive = opts.interactive.unwrap_or(true);
         let rules = self.rules.lock().clone();
         json!({
@@ -320,6 +321,31 @@ async fn call(
     }
     let reply = g.handle(request).await;
     Ok((reply.status, body(&reply)))
+}
+
+#[test]
+fn the_prompt_of_a_session_refuses_a_wrong_option() {
+    let world = World::with_rules("rules");
+    let g = gateway(&world);
+    let read = |query: &str| {
+        let path = format!("/v1/sessions/{LEADER}/prompt{query}");
+        vis_gateway_core::testing::ready(call(&g, "GET", &path, None, None)).unwrap()
+    };
+    for (query, code) in [
+        ("?interactive=TRUE", "invalid-query"),
+        ("?audience=Leader", "invalid-audience"),
+    ] {
+        let (status, answer) = read(query);
+        assert_eq!(status, 400, "{answer}");
+        assert_eq!(answer["error"]["type"], code);
+    }
+    let (status, prompt) = read("?runtime=beta&audience=subagent&interactive=false");
+    assert_eq!(status, 200, "{prompt}");
+    assert_eq!(prompt["runtime"]["id"], "beta");
+    assert_eq!(prompt["audience"], "subagent");
+    assert_eq!(prompt["interactive"], false);
+    let (_, prompt) = read("?audience=");
+    assert_eq!(prompt["audience"], "leader");
 }
 
 fn variant<'a>(audit: &'a Value, name: &str) -> &'a Value {

@@ -12,7 +12,10 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
-use vis_contract::{foreign, gateway::SessionPrompt};
+use vis_contract::{
+    foreign,
+    gateway::{SessionPrompt, SessionRole},
+};
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
     ApiError,
@@ -161,14 +164,6 @@ impl Installed {
             let message = format!("Session runtime is not available: {requested}");
             return Err(ApiError::new(400, "runtime-unavailable", &message).public(message));
         }
-        let audience = opts.audience.filter(|s| !s.is_empty());
-        if let Some(other) = audience
-            .as_deref()
-            .filter(|s| !matches!(*s, "leader" | "subagent"))
-        {
-            let message = format!("Unknown prompt audience: {other}");
-            return Err(ApiError::new(400, "invalid-audience", &message).public(message));
-        }
         let base = self.prompt_base(&facts).await?;
         let root = facts.root.as_deref().map(Path::new);
         let catalog = packages
@@ -195,14 +190,16 @@ impl Installed {
             .get(&id)
             .and_then(|entry| entry.upgrade().and_then(|entry| entry.lock().clone()))
             .or_else(|| self.retained.prompt(&facts));
-        let audience = audience.or_else(|| is_subagent(&standing).then(|| "subagent".into()));
+        let is_child = is_subagent(&standing);
         let shell_on = self.shell_on(&id).await;
-        let query = prompt::Query {
+        let options = PromptOptions {
             runtime: opts.runtime.filter(|s| !s.is_empty()),
-            audience,
+            audience: opts
+                .audience
+                .or_else(|| is_child.then_some(SessionRole::Subagent)),
             interactive: opts.interactive,
         };
-        let subagent = query.audience.as_deref() == Some("subagent") || is_subagent(&standing);
+        let subagent = is_child || options.audience == Some(SessionRole::Subagent);
         let default_interactive =
             vis_gateway_core::store::context::interactive(&facts.session.channel, subagent);
         let mut variants: Vec<_> = packages
@@ -230,7 +227,7 @@ impl Installed {
             .collect();
         variants.sort_unstable_by(|(a, _), (b, _)| a.id.cmp(&b.id));
         let inputs = prompt_cache::Rendered {
-            query,
+            options,
             own,
             interactive: default_interactive,
             variants,
@@ -240,7 +237,7 @@ impl Installed {
         } else {
             let (inputs, shown) = crate::host::spawn_blocking(move || {
                 let shown = prompt::session_prompt(
-                    &inputs.query,
+                    &inputs.options,
                     &inputs.own,
                     inputs.interactive,
                     &inputs.variants,

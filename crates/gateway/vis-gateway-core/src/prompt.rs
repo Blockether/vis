@@ -1,33 +1,6 @@
 //! Parts and exact text of the common system prompt. Hosts supply runtime text.
 
-use serde::Serialize;
 use vis_contract::gateway::SessionRole;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    #[default]
-    Leader,
-    Subagent,
-}
-
-impl Audience {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Leader => "leader",
-            Self::Subagent => "subagent",
-        }
-    }
-}
-
-impl From<Audience> for SessionRole {
-    fn from(audience: Audience) -> Self {
-        match audience {
-            Audience::Leader => Self::Leader,
-            Audience::Subagent => Self::Subagent,
-        }
-    }
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
@@ -44,7 +17,7 @@ pub struct PromptPart {
     pub owner: String,
     pub label: String,
     pub path: Option<String>,
-    pub audience: Option<Audience>,
+    pub audience: Option<SessionRole>,
     pub content: String,
 }
 

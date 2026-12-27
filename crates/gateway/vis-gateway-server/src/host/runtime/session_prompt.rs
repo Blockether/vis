@@ -48,7 +48,8 @@ fn live_catalog_keeps_domain_tools_and_hides_internal_service_ids() {
 #[cfg(test)]
 #[test]
 fn first_system_message_teaches_bound_verbs_before_worker_start() {
-    use vis_engine::prompt::{Audience, PromptInput, assemble};
+    use vis_contract::gateway::SessionRole;
+    use vis_engine::prompt::{PromptInput, assemble};
     let desc = serde_json::from_value(serde_json::json!({
         "descriptor_version":1,"id":"fixture","display_name":"Fixture","language":"Fixture",
         "roles":["session"],"version":"1.0.0","session":{
@@ -59,7 +60,7 @@ fn first_system_message_teaches_bound_verbs_before_worker_start() {
     }))
     .unwrap();
     let (_, _, _, runtime) = super::package_tool(&desc, false, None).unwrap();
-    for audience in [Audience::Leader, Audience::Subagent] {
+    for audience in [SessionRole::Leader, SessionRole::Subagent] {
         let sections = assemble(&PromptInput::default(), &runtime, audience);
         let body = &sections.first().unwrap().content;
         assert!(body.contains("Use the runtime."));

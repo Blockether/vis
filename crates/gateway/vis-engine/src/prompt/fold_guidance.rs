@@ -8,7 +8,7 @@ const REVISED: &str = include_str!("fold_guidance/revised.txt");
 
 #[test]
 fn fold_guidance_changes_only_the_fold_part() {
-    for audience in [Audience::Leader, Audience::Subagent] {
+    for audience in [SessionRole::Leader, SessionRole::Subagent] {
         let mut runtime = Runtime::default();
         let render = |r: &Runtime| assemble(&PromptInput::default(), r, audience);
         let plain = render(&runtime);

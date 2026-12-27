@@ -381,7 +381,7 @@ async fn variants(
             }
             let options = PromptOptions {
                 runtime: Some(runtime.clone()),
-                audience: Some(audience.wire().into()),
+                audience: Some(audience),
                 interactive: Some(first.interactive),
             };
             let prompt = rendered(g, facts, options).await?;

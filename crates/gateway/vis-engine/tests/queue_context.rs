@@ -2,18 +2,20 @@ mod sent;
 
 use sent::Sent;
 use serde_json::json;
-use vis_contract::{event::Payload, gateway::AttachmentPreview};
+use vis_contract::{
+    event::Payload,
+    gateway::{AttachmentPreview, SessionRole},
+};
 use vis_engine::{
     context::{self, Limits},
     fold::{self, Scope, Universe},
-    prompt::{
-        self, Audience, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime,
-    },
+    prompt::{self, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime},
     queue::{
         Admission, Deliver, EDIT_HOLD_MS, Landing, Previews, QueueEdit, QueueError, SessionQueue,
         Status, validate_submission,
     },
 };
+use vis_gateway_core::services::PromptOptions;
 use vis_llm_providers::canonical::{CacheTtl, Role};
 use vis_testkit::assert_schema;
 
@@ -420,7 +422,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
         standing_context: Some(standing),
         ..PromptInput::default()
     };
-    let sections = prompt::assemble(&input, &runtime, Audience::Subagent);
+    let sections = prompt::assemble(&input, &runtime, SessionRole::Subagent);
     assert_eq!(
         sections.iter().map(|s| s.tag).collect::<Vec<_>>(),
         [
@@ -444,7 +446,7 @@ fn inspection_and_send_share_order_parts_and_audience() {
             ("vis", "Communication")
         ]
     );
-    let leader = prompt::assemble(&input, &runtime, Audience::Leader);
+    let leader = prompt::assemble(&input, &runtime, SessionRole::Leader);
     assert_eq!(
         leader[0], sections[0],
         "a subagent gets the rules of its leader"
@@ -465,15 +467,14 @@ fn inspection_and_send_share_order_parts_and_audience() {
     assert!(sections[2].content.contains("child only"));
     assert!(!sections[2].content.contains("leader only"));
     assert_eq!(sections[3].content, "Context: ~/p");
-    let wire = prompt::handle_session_prompt("s", None, Some("subagent"), Some("false"), || {
-        Some(prompt::SavedPrompt {
-            own_runtime: "example".into(),
-            default_interactive: true,
-            variants: vec![(runtime, input)],
-        })
-    })
-    .unwrap();
-    let wire = json!(wire);
+    let options = PromptOptions {
+        audience: Some(SessionRole::Subagent),
+        interactive: Some(false),
+        ..Default::default()
+    };
+    let (document, _) =
+        prompt::session_prompt(&options, "example", true, &[(runtime, input)]).unwrap();
+    let wire = json!(document);
     assert_schema("gateway", "session_prompt", &wire);
     assert_eq!(wire["token_source"], "estimate");
     assert_eq!(wire["audience"], "subagent");
@@ -492,12 +493,6 @@ fn inspection_and_send_share_order_parts_and_audience() {
             .collect::<Vec<_>>(),
         [false, false, true, false, true]
     );
-    assert_eq!(
-        prompt::Query::parse(None, None, Some("TRUE"))
-            .unwrap_err()
-            .code,
-        "invalid-query"
-    );
 }
 
 #[test]
@@ -514,7 +509,7 @@ fn custom_prompt_precedence_preserves_source_attribution() {
         },
         ..PromptInput::default()
     };
-    let sections = prompt::assemble(&input, &runtime(), Audience::Leader);
+    let sections = prompt::assemble(&input, &runtime(), SessionRole::Leader);
     assert_eq!(
         sections[0].content,
         ";; -- SYSTEM-PROMPT --\nWORK\n\nEND\n\nappend A\n\nappend B\n"
@@ -737,9 +732,9 @@ fn requested_child_audience_and_existing_child_each_select_the_child_guide() {
         ..Default::default()
     };
     for (actual, audience, text) in [
-        (false, Audience::Leader, "leader"),
-        (false, Audience::Subagent, "child"),
-        (true, Audience::Leader, "child"),
+        (false, SessionRole::Leader, "leader"),
+        (false, SessionRole::Subagent, "child"),
+        (true, SessionRole::Leader, "child"),
     ] {
         input.council.as_mut().unwrap().actual_child = actual;
         let sections = prompt::assemble(&input, &runtime(), audience);
