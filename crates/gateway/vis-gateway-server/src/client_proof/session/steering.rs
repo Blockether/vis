@@ -7,9 +7,9 @@ use vis_codec::{etag::Sha256, id::SharedSpaceId};
 pub(crate) use vis_store_sqlite::steering::Right;
 use vis_store_sqlite::steering::{Grant, Ledger, Phase, Receipt, State};
 
-// A full ledger denies new sends, never retries, withdrawals or revocations.
-const SESSION_LIMIT: usize = 4096;
-const PERSON_LIMIT: usize = 256;
+// Only in-flight work consumes capacity. Terminal retries do not.
+const ACTIVE_SESSION: usize = 4096;
+const ACTIVE_PERSON: usize = 256;
 const PENDING_LIMIT: usize = 16;
 const GRANT_LIMIT: usize = 1024;
 
@@ -252,6 +252,18 @@ impl<'a, R: Approved> Desk<'a, R> {
             desk.require(state, person, id, origin, right).map(|_| ())
         })
     }
+    /// Only for a new send. Retrying or reconnecting must use the original ID.
+    pub(crate) fn operation(
+        &mut self,
+        client: &Client<'_, R>,
+        origin: &Origin,
+        nonce: [u8; 16],
+    ) -> Result<[u8; 32], Invalid> {
+        self.live(client, |desk, state, person| {
+            desk.require(state, person, &desk.id, origin, Right::Send)?;
+            state.operation(nonce).ok_or(Invalid)
+        })
+    }
     pub(crate) fn accept(
         &mut self,
         client: &Client<'_, R>,
@@ -272,26 +284,38 @@ impl<'a, R: Approved> Desk<'a, R> {
                     .then_some(Admission::Retry(saved.phase))
                     .ok_or(Invalid);
             }
-            // Never evict a live deduplication key to admit another operation.
-            let own = state
-                .receipts
-                .values()
-                .filter(|r| r.person == *person.as_bytes());
-            if state.receipts.len() >= SESSION_LIMIT
-                || own.clone().count() >= PERSON_LIMIT
-                || own.filter(|r| r.phase == Phase::Pending).count() >= PENDING_LIMIT
-            {
+            // Bound concurrent work, never lifetime throughput. Revoked starts
+            // cannot be released and must not consume the next grant's slots.
+            let mut pending = 0;
+            let mut active = 0;
+            let mut own = 0;
+            let revisions: std::collections::BTreeSet<_> =
+                state.grants.iter().map(|g| g.revision).collect();
+            for receipt in state.receipts.values() {
+                if matches!(receipt.phase, Phase::Pending | Phase::Started)
+                    && revisions.contains(&receipt.revision)
+                {
+                    active += 1;
+                    if receipt.person == *person.as_bytes() {
+                        own += 1;
+                        pending += usize::from(receipt.phase == Phase::Pending);
+                    }
+                }
+            }
+            if active >= ACTIVE_SESSION || own >= ACTIVE_PERSON || pending >= PENDING_LIMIT {
                 return Err(Invalid);
             }
-            state.receipts.insert(
-                request.operation,
-                Receipt {
-                    person: *person.as_bytes(),
-                    revision,
-                    digest,
-                    phase: Phase::Pending,
-                },
-            );
+            state
+                .admit(
+                    request.operation,
+                    Receipt {
+                        person: *person.as_bytes(),
+                        revision,
+                        digest,
+                        phase: Phase::Pending,
+                    },
+                )
+                .ok_or(Invalid)?;
             Ok(Admission::New)
         })
     }

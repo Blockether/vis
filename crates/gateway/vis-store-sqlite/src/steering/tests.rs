@@ -8,6 +8,135 @@ use std::{
 
 const SCOPE: [u8; 32] = [1; 32];
 
+fn pending() -> Receipt {
+    Receipt {
+        person: [2; 32],
+        revision: 1,
+        digest: [3; 32],
+        phase: Phase::Pending,
+    }
+}
+
+#[test]
+fn rolling_windows_survive_restart_and_never_reopen_retired_ids() {
+    let (dir, slot, mut ledger) = fixture();
+    let (first, withdrawn, waiting, running, last, unused) = ledger
+        .update(
+            || true,
+            |state| {
+                state.revision = 1;
+                state.grants.push(Grant {
+                    person: [2; 32],
+                    space: None,
+                    rights: vec![Right::Send],
+                    epoch: NonZeroU64::MIN,
+                    revision: 1,
+                });
+                let first = state.operation(1u128.to_be_bytes())?;
+                let withdrawn = state.operation(2u128.to_be_bytes())?;
+                let waiting = state.operation(3u128.to_be_bytes())?;
+                let running = state.operation(4u128.to_be_bytes())?;
+                let unused = state.operation([9; 16])?;
+                let mut last = first;
+                for n in 1..=4353u128 {
+                    last = state.operation(n.to_be_bytes())?;
+                    state.admit(last, pending())?;
+                    state.receipts.get_mut(&last)?.phase = match n {
+                        2 => Phase::Withdrawn,
+                        3 => Phase::Pending,
+                        4 => Phase::Started,
+                        _ => Phase::Released,
+                    };
+                    assert!(state.receipts.len() <= 2 * WINDOW_SIZE + 2);
+                }
+                Some((first, withdrawn, waiting, running, last, unused))
+            },
+        )
+        .unwrap();
+    drop(ledger);
+    let mut reopened = Ledger::open(&dir.0, SCOPE, slot).unwrap();
+    reopened
+        .update(
+            || true,
+            |state| {
+                for id in [first, withdrawn, unused] {
+                    assert!(!state.receipts.contains_key(&id));
+                    assert!(state.admit(id, pending()).is_none());
+                }
+                assert_eq!(state.receipts[&waiting].phase, Phase::Pending);
+                assert_eq!(state.receipts[&running].phase, Phase::Started);
+                assert_eq!(state.receipts[&last].phase, Phase::Released);
+                assert!(state.admit(last, pending()).is_none());
+                let fresh = state.operation([7; 16])?;
+                state.admit(fresh, pending())
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn failed_rotation_preserves_the_previous_window_until_retry() {
+    let (dir, slot, mut ledger) = fixture();
+    let (first, next) = ledger
+        .update(
+            || true,
+            |state| {
+                let first = state.operation(1u128.to_be_bytes())?;
+                for n in 1..(WINDOW_SIZE * 2) {
+                    let id = state.operation((n as u128).to_be_bytes())?;
+                    state.admit(id, pending())?;
+                    state.receipts.get_mut(&id)?.phase = Phase::Released;
+                }
+                Some((first, state.operation([9; 16])?))
+            },
+        )
+        .unwrap();
+    slot.0.lock().unwrap().reject = true;
+    assert!(
+        ledger
+            .update(|| true, |s| s.admit(next, pending()))
+            .is_err()
+    );
+    drop(ledger);
+    slot.0.lock().unwrap().reject = false;
+    let mut reopened = Ledger::open(&dir.0, SCOPE, slot).unwrap();
+    reopened
+        .update(
+            || true,
+            |s| {
+                assert_eq!(s.receipts[&first].phase, Phase::Released);
+                assert!(!s.receipts.contains_key(&next));
+                s.admit(next, pending())?;
+                assert!(!s.receipts.contains_key(&first));
+                assert!(s.admit(first, pending()).is_none());
+                Some(())
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn old_opaque_ids_cannot_collide_with_future_windows() {
+    let mut state = State::default();
+    for namespace in 1..=4u64 {
+        let mut id = [8; 32];
+        id[..8].copy_from_slice(&namespace.to_be_bytes());
+        id[8..16].copy_from_slice(&77u64.to_be_bytes());
+        state.receipts.insert(
+            id,
+            Receipt {
+                phase: Phase::Released,
+                ..pending()
+            },
+        );
+    }
+    let fresh = state.operation([8; 16]).unwrap();
+    assert!(fresh.starts_with(&5u64.to_be_bytes()));
+    state.admit(fresh, pending()).unwrap();
+    assert_eq!(state.receipts.len(), 1);
+    assert!(state.operation([0; 16]).is_none());
+}
+
 #[derive(Clone)]
 struct Slot(Arc<Mutex<SlotState>>);
 
@@ -70,6 +199,7 @@ fn round_trip_and_read_without_advancing() {
     assert_eq!(read(&mut ledger).unwrap(), State::default());
     assert_eq!(slot.advances(), 0);
     let expected = State {
+        window: None,
         revision: u64::MAX,
         grants: vec![
             Grant {

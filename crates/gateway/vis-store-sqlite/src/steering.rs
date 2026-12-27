@@ -29,6 +29,102 @@ pub struct State {
     pub grants: Vec<Grant>,
     #[serde(with = "receipt_rows")]
     pub receipts: BTreeMap<[u8; 32], Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<Window>,
+}
+
+// A host-issued ID consists of a namespace, a non-repeating admission window
+// and a fresh caller nonce. Persist the entire ID before dispatch; never stamp
+// a retry again. No wall clock or remote counter can advance the window.
+const WINDOW_SIZE: usize = 128;
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Window {
+    namespace: u64,
+    number: u64,
+}
+
+impl Window {
+    fn prefix(self) -> [u8; 16] {
+        let mut prefix = [0; 16];
+        prefix[..8].copy_from_slice(&self.namespace.to_be_bytes());
+        prefix[8..].copy_from_slice(&self.number.to_be_bytes());
+        prefix
+    }
+}
+
+impl State {
+    fn current_window(&self) -> Option<Window> {
+        if let Some(window) = self.window {
+            return Some(window);
+        }
+        // Previous snapshots used opaque IDs. Select a namespace absent from
+        // every old receipt before pruning any, including withdrawn records.
+        let mut namespace = 1u64;
+        for id in self.receipts.keys() {
+            if id.starts_with(&namespace.to_be_bytes()) {
+                namespace = namespace.checked_add(1)?;
+            }
+        }
+        Some(Window {
+            namespace,
+            number: 1,
+        })
+    }
+
+    /// For fresh sends only. A stale ID is not a request for a new ID.
+    pub fn operation(&self, nonce: [u8; 16]) -> Option<[u8; 32]> {
+        if nonce == [0; 16] {
+            return None;
+        }
+        let mut id = [0; 32];
+        id[..16].copy_from_slice(&self.current_window()?.prefix());
+        id[16..].copy_from_slice(&nonce);
+        Some(id)
+    }
+
+    /// Called only after checking existing receipts and live admission policy.
+    /// A closed window never accepts an unknown ID, even after compaction.
+    pub fn admit(&mut self, id: [u8; 32], receipt: Receipt) -> Option<()> {
+        let mut window = self.current_window()?;
+        let prefix = window.prefix();
+        if !id.starts_with(&prefix)
+            || id[16..] == [0; 16]
+            || receipt.phase != Phase::Pending
+            || self.receipts.contains_key(&id)
+        {
+            return None;
+        }
+        let rotate = self
+            .receipts
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .count()
+            + 1
+            >= WINDOW_SIZE;
+        if rotate {
+            window.number = window.number.checked_add(1)?;
+        }
+        if rotate || self.window.is_none() {
+            let active = window.prefix();
+            let previous = Window {
+                number: window.number - 1,
+                ..window
+            }
+            .prefix();
+            let revisions: std::collections::BTreeSet<_> =
+                self.grants.iter().map(|g| g.revision).collect();
+            self.receipts.retain(|key, r| {
+                key.starts_with(&active)
+                    || key.starts_with(&previous)
+                    || (matches!(r.phase, Phase::Pending | Phase::Started)
+                        && revisions.contains(&r.revision))
+            });
+        }
+        self.window = Some(window);
+        self.receipts.insert(id, receipt);
+        Some(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

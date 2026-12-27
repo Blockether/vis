@@ -91,6 +91,41 @@ pub(super) fn exercise<'a>(
         ..request
     };
     assert!(desk.accept(&user, mention).is_err());
+    // A pre-retention snapshot at both old limits must still accept new work.
+    let mut existing = ledger();
+    existing
+        .update(
+            || true,
+            |state| {
+                let revision = state
+                    .grants
+                    .iter()
+                    .find(|g| g.space.is_none())
+                    .unwrap()
+                    .revision;
+                for n in 1..=4096u64 {
+                    let mut operation = [0; 32];
+                    operation[24..].copy_from_slice(&n.to_be_bytes());
+
+                    state.receipts.insert(
+                        operation,
+                        vis_store_sqlite::steering::Receipt {
+                            person: *person.as_bytes(),
+                            revision,
+                            digest: [3; 32],
+                            phase: Phase::Released,
+                        },
+                    );
+                }
+                Some(())
+            },
+        )
+        .unwrap();
+    drop(existing);
+    let request = Send {
+        operation: desk.operation(&user, &direct, [1; 16]).unwrap(),
+        ..request
+    };
     desk.accept(&user, request).unwrap();
     let mut other_connection = reopen();
     desk.revoke(&owner, person, &direct).unwrap();
@@ -110,6 +145,10 @@ pub(super) fn exercise<'a>(
     );
     desk.grant(&owner, person, space.clone(), &[Right::Send])
         .unwrap();
+    let mention = Send {
+        operation: desk.operation(&user, &space, [2; 16]).unwrap(),
+        ..mention
+    };
     assert_eq!(desk.accept(&user, mention).unwrap(), Admission::New);
     assert_eq!(
         desk.accept(&phone, mention).unwrap(),
@@ -163,7 +202,7 @@ pub(super) fn exercise<'a>(
     assert!(desk.start(&phone, mention).is_err());
     assert!(desk.release(&phone, mention, "approved").is_err());
     let cancelled = Send {
-        operation: [4; 32],
+        operation: desk.operation(&user, &direct, [4; 16]).unwrap(),
         ..request
     };
     desk.accept(&user, cancelled).unwrap();
@@ -182,11 +221,11 @@ pub(super) fn exercise<'a>(
         .is_err()
     );
     let last = Send {
-        operation: [3; 32],
+        operation: desk.operation(&user, &direct, [3; 16]).unwrap(),
         ..request
     };
     let done = Send {
-        operation: [5; 32],
+        operation: desk.operation(&user, &direct, [5; 16]).unwrap(),
         ..request
     };
     desk.accept(&user, done).unwrap();
@@ -197,8 +236,11 @@ pub(super) fn exercise<'a>(
         (direct.clone(), "private")
     );
     // A single sender cannot consume the whole session's pending budget.
-    let pending = |n| Send {
-        operation: [n; 32],
+    let ids: Vec<_> = (10..=27)
+        .map(|n| desk.operation(&user, &direct, [n; 16]).unwrap())
+        .collect();
+    let pending = |n: usize| Send {
+        operation: ids[n - 10],
         ..request
     };
     for n in 10..26 {
