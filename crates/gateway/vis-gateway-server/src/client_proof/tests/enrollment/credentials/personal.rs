@@ -307,6 +307,91 @@ fn concurrent_entry_and_restart() {
 }
 
 #[tokio::test]
+async fn restart_binds_existing_member_files_before_the_first_request() {
+    use crate::{
+        client_proof::site::{projects::Projects, seats::Seats},
+        host::runtime::member,
+        store::{backend::Backend, project_admin::ProjectAdmin},
+    };
+    let (_, dir) = crate::host::runtime::scratch::create("vis-seat-").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let base = dir.join("personal");
+    let main = dir.join("main");
+    private(&base);
+    private(&main);
+    private(&dir.join("council"));
+    member::reserve(&base).unwrap();
+    let mut setup = None;
+    council::with_clients(|clients| {
+        let c = clients.client(1);
+        let files =
+            Personal::enter_files(c.authority, c.credential, c.target, c.parties, &base, &LIVE)
+                .unwrap();
+        let pin = files.main_pin(&base);
+        let row = pin.row(&SqliteStore::open(&main).unwrap()).unwrap();
+        setup = Some((c.target, pin.files().unwrap(), row));
+    });
+    let (target, files, row) = setup.unwrap();
+    let (store, admin, worker) =
+        ProjectAdmin::fixture(Backend::SqliteMemory, dir.clone(), target.gateway)
+            .await
+            .unwrap();
+    let projects = Projects::start(store, admin).await.unwrap();
+    let db = SqliteStore::open(&main).unwrap();
+    let live = LIVE.active(target.gateway, target.human).unwrap();
+    let existing = |membership| {
+        crate::identity_files::bootstrap::personal::MainPin::existing(
+            &base,
+            target.gateway,
+            target.human,
+            membership,
+            &db,
+        )
+    };
+    assert!(existing(live).is_err());
+    db.project_create(&vis_store::NewProject {
+        owner_id: Some(row.clone()),
+        root: Some(files.to_str().unwrap().into()),
+        name: "Personal".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        existing(Membership {
+            admission: [2; 32],
+            ..live
+        })
+        .is_err()
+    );
+    assert!(
+        existing(Membership {
+            role: Role::Guest,
+            ..live
+        })
+        .is_err()
+    );
+    let swapped = files.with_file_name("original");
+    fs::rename(&files, &swapped).unwrap();
+    private(&files);
+    assert!(existing(live).is_err());
+    fs::remove_dir(&files).unwrap();
+    fs::rename(&swapped, &files).unwrap();
+    drop(db);
+    let seats = Seats::new(&projects, main);
+    seats
+        .restore(&base, target.gateway, vec![(target.human, live)])
+        .unwrap();
+    assert!(
+        member::bind(&files, "different-row").is_err(),
+        "missing binding at startup"
+    );
+    member::bind(&files, &row).unwrap();
+    drop((seats, projects));
+    worker.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn changed_personal_note_cannot_publish_after_review() {
     use crate::store::{
         backend::Backend,

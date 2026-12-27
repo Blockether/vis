@@ -308,7 +308,9 @@ impl<I: Installation + Send> Portal for Site<I> {
     }
 
     fn attach(&mut self, projects: Projects, places: Places) -> Result<(), Invalid> {
-        self.seats = Some(Seats::new(&projects, places.main.clone()));
+        let seats = Seats::new(&projects, places.main.clone());
+        self.restore_seats(&seats)?;
+        self.seats = Some(seats);
         self.council = Some(Council::new(projects.clone(), places));
         self.projects = Some(projects);
         let pruned = self.prune_shares();

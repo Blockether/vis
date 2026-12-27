@@ -1222,13 +1222,16 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
         fs::rename(host.home.join(from), host.home.join(to)).unwrap();
     };
     for is_other in [false, true, false] {
+        member::forget_test_binding(&files);
         if is_other {
             rename("main", "kept");
             create("main");
         }
         let (store, worker) = open_main(&host, gateway).await;
-        let member = login(&laptop).await.unwrap();
         let expected = (!is_other).then(|| row.clone());
+        // Before login, as when the driver recovers unattended turns.
+        assert_eq!(member::forget_test_binding(&files), expected);
+        let member = login(&laptop).await.unwrap();
         assert_eq!(seat(&member).await, expected, "another store: {is_other}");
         if !is_other {
             assert_eq!(projects(Some(&row)), [personal.clone()]);
@@ -1250,6 +1253,10 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
     let remove = json!({"human": hex(bob.id.as_bytes())});
     post("people/remove", &auth, remove).await.unwrap();
     assert_eq!(seat(&member).await, None);
+    stop(store, worker);
+    member::forget_test_binding(&files);
+    let (store, worker) = open_main(&host, gateway).await;
+    assert!(member::forget_test_binding(&files).is_none());
     stop(store, worker);
 }
 

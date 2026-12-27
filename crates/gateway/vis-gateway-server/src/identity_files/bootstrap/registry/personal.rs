@@ -156,6 +156,73 @@ pub(crate) struct MainPin {
 }
 
 impl MainPin {
+    /// Recover only an existing assignment. Unlike first login this must not
+    /// create a member, a directory, a project or a replacement pin.
+    pub(crate) fn existing(
+        base: &Path,
+        gateway: IdentityId,
+        human: IdentityId,
+        membership: Membership,
+        store: &SqliteStore,
+    ) -> Result<(PathBuf, String), Invalid> {
+        if !matches!(membership.role, Role::Admin | Role::Member) || membership.admission == [0; 32]
+        {
+            return Err(Invalid);
+        }
+        let pins = directory(base)?;
+        pins.dir.try_lock().map_err(|_| Invalid)?;
+        let label = session::label(gateway, human);
+        let read = |suffix: &str| {
+            let name = CString::new(format!("{label}.{suffix}")).map_err(|_| Invalid)?;
+            read_record(&pins.dir, &name)
+                .map_err(|_| Invalid)?
+                .ok_or(Invalid)
+        };
+        let admission = membership.admission;
+        let main = read("main")?;
+        if main.len() != 68 || main[..32] != admission || read("intent")? != admission {
+            return Err(Invalid);
+        }
+        let row = text(&main[32..])?.to_owned();
+        let record = read("pin")?;
+        if record.len() != 104 {
+            return Err(Invalid);
+        }
+        let (seal, _files) = fingerprint(
+            &base.join(&label),
+            &admission,
+            text(&record[..36])?,
+            text(&record[36..72])?,
+        )?;
+        if record[72..] != seal {
+            return Err(Invalid);
+        }
+        let pin = Self {
+            base: base.to_owned(),
+            label,
+            admission,
+        };
+        let files = pin.files()?;
+        Binding {
+            row: row.clone(),
+            subject: pin.label,
+        }
+        .verify(store)
+        .map_err(|_| Invalid)?;
+        let root = files.to_str().ok_or(Invalid)?;
+        let project = store
+            .project_get_by_root(Some(&row), root)
+            .map_err(|_| Invalid)?
+            .ok_or(Invalid)?;
+        if project.archived_at.is_some()
+            || project.owner_id != row
+            || project.root.as_deref() != Some(root)
+        {
+            return Err(Invalid);
+        }
+        Ok((files, row))
+    }
+
     pub(crate) fn admission(&self) -> [u8; 32] {
         self.admission
     }

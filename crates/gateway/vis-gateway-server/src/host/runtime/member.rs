@@ -49,6 +49,11 @@ pub(crate) fn reserve(area: &Path) -> io::Result<()> {
 /// The one owner of each member project. A session of another owner gets nothing there.
 static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
 
+#[cfg(test)]
+pub(crate) fn forget_test_binding(root: &Path) -> Option<String> {
+    PLACES.lock().remove(root)
+}
+
 /// Give the project at `root` to the store row `owner`. The host calls this after it
 /// checked the person. The path must be real and inside a reserved directory.
 #[cfg_attr(
