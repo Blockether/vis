@@ -73,7 +73,7 @@ fn settled_turn(turn: u64, messages: &[Message]) -> bool {
                 Content::ToolCall(call)
                     if message.role == Role::Assistant
                         && call.id.starts_with(&prefix)
-                        && wire_id(&call.id, Style::Chat) == call.id
+                        && wire_id(&call.id, ApiStyle::Chat) == call.id
                         && seen.insert(call.id.as_str())
                         && ids.insert(call.id.as_str()) => {}
                 Content::ToolResult { id, .. }
@@ -122,7 +122,7 @@ impl HistorySpan {
                 };
                 // Settled IDs use their canonical turn number. A later turn
                 // cannot alias a settled ID, even after wire normalization.
-                wire_id(id, Style::Chat)
+                wire_id(id, ApiStyle::Chat)
                     .strip_prefix("vis_t")
                     .is_some_and(|id| {
                         id.split_once('_')
@@ -167,7 +167,7 @@ impl Split<'_> {
         out: &mut Vec<u8>,
         comma: &mut bool,
     ) -> serde_json::Result<()> {
-        let messages = replay_slice(messages, &self.request.model, facts, Style::Chat);
+        let messages = replay_slice(messages, &self.request.model, facts, ApiStyle::Chat);
         let wire = render(&messages, facts.disable_reasoning_echo, &facts.provider);
         write_values(out, comma, &wire)
     }

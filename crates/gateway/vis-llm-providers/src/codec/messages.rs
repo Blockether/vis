@@ -174,7 +174,7 @@ fn blocks(role: Role, parts: &[Part], preserve: bool) -> Vec<MarkedBlock<'_>> {
                     name,
                     media_type,
                     data,
-                } if accepts_input(crate::presets::ApiStyle::Messages, role, &p.content) => {
+                } if accepts_input(ApiStyle::Messages, role, &p.content) => {
                     leading = false;
                     WireBlock::Document {
                         title: name,
@@ -297,7 +297,7 @@ fn fit_thinking(body: &mut Object, effort: Option<&str>) {
 
 fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
     let preserve = preserves_thinking(&facts.provider, &request.model);
-    let mut messages = replay(request, facts, Style::Messages);
+    let mut messages = replay(request, facts, ApiStyle::Messages);
     let signed_history = preserve && messages.iter().any(|m| m.role == Role::Assistant && m.parts.iter().any(|p| matches!(&p.content, Content::Thinking { signature: Some(s), .. } if !s.trim().is_empty())));
     // A session owns its rolling markers. Direct calls mark the last system block by default.
     if (facts.anthropic_auto_cache || request.cache_key.is_none())
@@ -395,7 +395,7 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
     tools(
         request,
         &mut body,
-        Style::Messages,
+        ApiStyle::Messages,
         facts.strip_additional_properties,
     );
     if !system.is_empty() {

@@ -12,6 +12,7 @@ pub mod responses;
 use crate::{
     canonical::*,
     ports::{Headers, HttpRequest, Method, header},
+    presets::ApiStyle,
     sse::{Error, Event},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -204,13 +205,13 @@ fn chat_audio_format(media_type: &str) -> Option<&'static str> {
 
 /// Check a typed binary part before selecting a route. Do not fetch a URL or read a file.
 #[must_use]
-pub fn accepts_input(style: crate::presets::ApiStyle, role: Role, content: &Content) -> bool {
+pub fn accepts_input(style: ApiStyle, role: Role, content: &Content) -> bool {
     accepts_provider_input(style, "", role, content)
 }
 
 /// The same gate drives the composer, routing and the wire encoder.
-pub fn accepts_recording(style: crate::presets::ApiStyle, provider: &str, mime: &str) -> bool {
-    use crate::presets::ApiStyle::*;
+pub fn accepts_recording(style: ApiStyle, provider: &str, mime: &str) -> bool {
+    use ApiStyle::*;
     match style {
         Chat => {
             chat_audio_format(mime).is_some() || (provider == "openrouter" && mime == "video/mp4")
@@ -239,7 +240,7 @@ pub fn accepts_recording(style: crate::presets::ApiStyle, provider: &str, mime: 
 }
 
 pub fn accepts_provider_input(
-    style: crate::presets::ApiStyle,
+    style: ApiStyle,
     provider: &str,
     role: Role,
     content: &Content,
@@ -385,14 +386,6 @@ fn strip_schema(v: &mut Value, strip_additional: bool, names: bool) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Style {
-    Chat,
-    Responses,
-    Messages,
-    Gemini,
-}
-
 /// The field order is the order on the wire. Chat puts this in `function`.
 #[derive(Serialize)]
 struct Tool<'a> {
@@ -418,14 +411,14 @@ fn tool_schema(tool: &ToolDefinition, strip_additional: bool) -> Value {
     schema
 }
 
-fn tools(request: &CanonicalRequest, body: &mut Object, style: Style, strip_additional: bool) {
+fn tools(request: &CanonicalRequest, body: &mut Object, style: ApiStyle, strip_additional: bool) {
     // Gemini builds its own function declarations.
-    if request.tools.is_empty() || style == Style::Gemini {
+    if request.tools.is_empty() || style == ApiStyle::Gemini {
         return;
     }
     let tools = request.tools.iter().map(|tool| {
         let schema = tool_schema(tool, strip_additional);
-        let (input_schema, parameters) = if style == Style::Messages {
+        let (input_schema, parameters) = if style == ApiStyle::Messages {
             (Some(schema), None)
         } else {
             (None, Some(schema))
@@ -435,9 +428,9 @@ fn tools(request: &CanonicalRequest, body: &mut Object, style: Style, strip_addi
             description: tool.description.as_deref(),
             input_schema,
             parameters,
-            kind: (style == Style::Responses).then_some("function"),
+            kind: (style == ApiStyle::Responses).then_some("function"),
         };
-        if style == Style::Chat {
+        if style == ApiStyle::Chat {
             json!({"type":"function","function":tool})
         } else {
             json!(tool)
@@ -445,13 +438,13 @@ fn tools(request: &CanonicalRequest, body: &mut Object, style: Style, strip_addi
     });
     body.insert("tools".into(), tools.collect());
     let choice = match (&request.tool_choice, style) {
-        (ToolChoice::Named(name), Style::Messages) => json!({"type":"tool","name":name}),
-        (ToolChoice::Named(name), Style::Responses) => json!({"type":"function","name":name}),
-        (ToolChoice::Named(name), Style::Chat | Style::Gemini) => {
+        (ToolChoice::Named(name), ApiStyle::Messages) => json!({"type":"tool","name":name}),
+        (ToolChoice::Named(name), ApiStyle::Responses) => json!({"type":"function","name":name}),
+        (ToolChoice::Named(name), ApiStyle::Chat | ApiStyle::Gemini | ApiStyle::CloudCode) => {
             json!({"type":"function","function":{"name":name}})
         }
-        (ToolChoice::Required, Style::Messages) => json!({"type":"any"}),
-        (_, Style::Messages) => json!({"type":"auto"}),
+        (ToolChoice::Required, ApiStyle::Messages) => json!({"type":"any"}),
+        (_, ApiStyle::Messages) => json!({"type":"auto"}),
         (ToolChoice::Required, _) => json!("required"),
         (ToolChoice::None, _) => json!("none"),
         (ToolChoice::Auto, _) => json!("auto"),
@@ -532,8 +525,8 @@ fn normal_id(id: &str) -> String {
     }
 }
 
-fn wire_id(id: &str, style: Style) -> String {
-    if style == Style::Responses
+fn wire_id(id: &str, style: ApiStyle) -> String {
+    if style == ApiStyle::Responses
         && let Some((call, item)) = id.split_once('|')
     {
         let item = if item.starts_with("fc_") {
@@ -546,7 +539,7 @@ fn wire_id(id: &str, style: Style) -> String {
     normal_id(id)
 }
 
-fn replay(request: &CanonicalRequest, facts: &ProviderFacts, style: Style) -> Vec<Message> {
+fn replay(request: &CanonicalRequest, facts: &ProviderFacts, style: ApiStyle) -> Vec<Message> {
     replay_slice(&request.messages, &request.model, facts, style)
 }
 
@@ -554,7 +547,7 @@ fn replay_slice(
     input: &[Message],
     model: &str,
     facts: &ProviderFacts,
-    style: Style,
+    style: ApiStyle,
 ) -> Vec<Message> {
     let mut messages: Vec<_> = input
         .iter()
@@ -596,7 +589,7 @@ fn replay_slice(
         for p in &mut m.parts {
             if let Content::ToolCall(call) = &mut p.content {
                 let original = core::mem::take(&mut call.id);
-                let target = if foreign && style == Style::Responses {
+                let target = if foreign && style == ApiStyle::Responses {
                     original
                         .split_once('|')
                         .map_or(original.as_str(), |(call, _)| call)
@@ -630,7 +623,7 @@ fn replay_slice(
             true
         });
     }
-    if style == Style::Gemini {
+    if style == ApiStyle::Gemini {
         return messages;
     }
     let mut out = Vec::new();

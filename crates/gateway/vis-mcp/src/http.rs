@@ -550,7 +550,7 @@ impl HttpRpc {
     ) -> Result<HttpResponse, ApiError> {
         if let Some(prover) = &self.prover {
             let nonce = self.nonce.lock().clone();
-            let proof = prover(method_name(method), url, nonce.as_deref()).ok_or_else(transport)?;
+            let proof = prover(method.as_str(), url, nonce.as_deref()).ok_or_else(transport)?;
             headers.insert("dpop".into(), proof);
         }
         let response = self
@@ -967,16 +967,6 @@ fn missing_scope(status: u16, headers: &Headers) -> Option<String> {
         || "enough access".into(),
         |scope| format!("the scope '{scope}'"),
     ))
-}
-
-fn method_name(method: Method) -> &'static str {
-    match method {
-        Method::Get => "GET",
-        Method::Post => "POST",
-        Method::Delete => "DELETE",
-        Method::Put => "PUT",
-        Method::Patch => "PATCH",
-    }
 }
 
 /// The same request can work later: the connection failed, or the server is busy.

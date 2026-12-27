@@ -325,13 +325,7 @@ fn encode(
     absolute: bool,
     proxy_auth: Option<&HeaderValue>,
 ) -> Result<Vec<u8>, PortError> {
-    let method = match request.method {
-        Method::Get => "GET",
-        Method::Post => "POST",
-        Method::Delete => "DELETE",
-        Method::Put => "PUT",
-        Method::Patch => "PATCH",
-    };
+    let method = request.method.as_str();
     let mut head = String::new();
     let _ = write!(head, "{method} ");
     if absolute {

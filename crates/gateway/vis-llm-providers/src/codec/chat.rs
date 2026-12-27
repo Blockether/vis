@@ -144,7 +144,7 @@ fn render<'a>(
 
 /// `None` when the host does not take this content.
 fn wire_part<'a>(content: &'a Content, role: Role, provider: &str) -> Option<WirePart<'a>> {
-    let style = crate::presets::ApiStyle::Chat;
+    let style = ApiStyle::Chat;
     Some(match content {
         Content::Text { text } => WirePart::Text { text },
         Content::Image { url, detail } => WirePart::ImageUrl {
@@ -202,7 +202,7 @@ pub fn build_request_with_history(
     let history = history.and_then(|history| history.split(request, facts));
     let render_messages = || {
         json!(render(
-            &replay(request, facts, Style::Chat),
+            &replay(request, facts, ApiStyle::Chat),
             facts.disable_reasoning_echo,
             &facts.provider
         ))
@@ -242,7 +242,7 @@ pub fn build_request_with_history(
     tools(
         request,
         &mut body,
-        Style::Chat,
+        ApiStyle::Chat,
         facts.strip_additional_properties,
     );
     let body = match history.map(|history| history.encode(&body, facts)) {

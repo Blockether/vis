@@ -195,7 +195,7 @@ fn request_parts(
         || path.contains("/codex/responses");
     let model_version = version(&request.model);
     let explicit = !codex && !facts.disable_explicit_cache && model_version >= (5, 6);
-    let mut messages = tail.unwrap_or_else(|| replay(request, facts, Style::Responses));
+    let mut messages = tail.unwrap_or_else(|| replay(request, facts, ApiStyle::Responses));
     if explicit
         && let Some(message) = messages
             .iter_mut()
@@ -249,7 +249,7 @@ fn request_parts(
                     ref media_type,
                     ref data,
                 } if accepts_provider_input(
-                    crate::presets::ApiStyle::Responses,
+                    ApiStyle::Responses,
                     if codex { "openai-codex" } else { "" },
                     role,
                     &p.content,
@@ -263,12 +263,10 @@ fn request_parts(
                     ref name,
                     ref media_type,
                     ref data,
-                } if accepts_input(crate::presets::ApiStyle::Responses, role, &p.content) => {
-                    WirePart::InputFile {
-                        filename: name.clone(),
-                        file_data: format!("data:{media_type};base64,{data}"),
-                    }
-                }
+                } if accepts_input(ApiStyle::Responses, role, &p.content) => WirePart::InputFile {
+                    filename: name.clone(),
+                    file_data: format!("data:{media_type};base64,{data}"),
+                },
                 Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
                     continue;
                 }
@@ -381,7 +379,7 @@ fn request_parts(
     tools(
         request,
         &mut body,
-        Style::Responses,
+        ApiStyle::Responses,
         codex || facts.strip_additional_properties,
     );
     // The ChatGPT backend keys cache affinity on `session-id`, not on `prompt_cache_key`.
@@ -543,7 +541,7 @@ impl CodexSocketRequest {
         if !pending.is_empty() {
             return None;
         }
-        let mut messages = replay_slice(tail, &request.model, facts, Style::Responses);
+        let mut messages = replay_slice(tail, &request.model, facts, ApiStyle::Responses);
         if messages.first()?.role != Role::Assistant {
             return None;
         }

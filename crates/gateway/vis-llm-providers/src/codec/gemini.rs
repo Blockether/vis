@@ -78,7 +78,7 @@ fn wire_part<'a>(
         | Content::Audio { media_type, data }
         | Content::Document {
             media_type, data, ..
-        } if accepts_input(crate::presets::ApiStyle::Gemini, role, content) => {
+        } if accepts_input(ApiStyle::Gemini, role, content) => {
             part.inline_data = Some(Blob {
                 mime_type: media_type,
                 data,
@@ -195,7 +195,7 @@ pub(crate) fn request_body(
     facts: &ProviderFacts,
     cloud_code: bool,
 ) -> Value {
-    let messages = replay(request, facts, Style::Gemini);
+    let messages = replay(request, facts, ApiStyle::Gemini);
     let names: BTreeMap<_, _> = messages
         .iter()
         .flat_map(|m| &m.parts)
