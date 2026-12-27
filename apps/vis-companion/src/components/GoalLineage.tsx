@@ -80,41 +80,56 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
 }) {
   const [open, setOpen] = useState(isPresent);
   const body = useId();
-  const { state, ink, words } = GOAL_MARKS[goal.status];
+  const mark = GOAL_MARKS[goal.status];
   const history = goal.history ?? [];
   const end = history.at(-1);
   // The last change of a replaced goal can name the turn of the next goal, so go to the first one.
   const turn = history.find(({ turn_id }) => turn_id)?.turn_id;
   const objective = goal.objective.trim();
-  const note = end && ((end.turn_id && end.actor === 'model' ? excerpt?.(end.turn_id) : undefined) ?? STOPS[end.reason]);
+  const answer = end?.actor === 'model' ? end.turn_id : undefined;
+  const words = answer && excerpt?.(answer);
+  const reason = end && STOPS[end.reason];
+  const toggle = () => setOpen((value) => !value);
+  const goToGoal = open && turn && jump ? () => jump(turn) : undefined;
   return (
     <li className="relative px-(--layout-md)">
       <Rail isTop={isPresent} isLast={isLast} />
-      <Button variant="agent-row" aria-expanded={open} aria-controls={body} data-disclosure-toggle onClick={() => setOpen((value) => !value)}
-        className={`${columns} w-full min-w-0 items-start py-(--layout-sm) enabled:hover:bg-transparent!`}>
-        <Branch />
-        <span className="flex flex-col items-center">
-          <span role="img" aria-label={words} className={`flex h-lh items-center ${ink}`}><StateIcon state={state} /></span>
+      <div className={columns}>
+        <span className="py-(--layout-sm)"><Branch /></span>
+        <span className="flex flex-col items-center py-(--layout-sm)">
+          <span role="img" aria-label={mark.words} className={`flex h-lh items-center ${mark.ink}`}><StateIcon state={mark.state} /></span>
           {/* `3h 05m` breaks into two lines, so the column stays as narrow as one part. */}
           <TimeLabel inheritTypography className="w-min whitespace-normal text-center text-dialog-hint">{formatDuration(goalTime(goal, now))}</TimeLabel>
         </span>
-        <span className="min-w-0">
-          <span className="flex items-start gap-(--layout-sm)">
-            <span title={objective} className={`min-w-0 flex-1 text-white group-hover:underline ${open ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{objective}</span>
-            <span className="flex h-lh shrink-0 items-center"><ChevronIcon open={open} className={`${iconSize.mark} text-dialog-hint group-hover:text-accent-ink`} /></span>
+        <div className="flex min-w-0 items-start gap-(--layout-sm) self-stretch">
+          {/* A closed goal opens. The text of an open goal goes to the message that set it. */}
+          <Button variant="plain" title={goToGoal ? 'Go to message' : objective} aria-expanded={goToGoal ? undefined : open}
+            onClick={goToGoal ?? toggle} className="flex min-w-0 flex-1 items-start self-stretch py-(--layout-sm) text-left text-white hover:underline">
+            <span className={`min-w-0 flex-1 ${open ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{objective}</span>
+          </Button>
+          <span className="flex shrink-0 py-(--layout-sm)">
+            <span className="flex h-lh items-center">
+              <Button variant="ghost" size="icon" aria-label={open ? 'Hide goal' : 'Show goal'} aria-expanded={open} aria-controls={body}
+                data-disclosure-toggle className="text-dialog-hint" onClick={toggle}>
+                <ChevronIcon open={open} className={iconSize.mark} />
+              </Button>
+            </span>
           </span>
-        </span>
-      </Button>
-      <CollapsibleContent isInstant id={body} open={open}>
-        <div className={columns}>
-          <div className="col-start-3 min-w-0 mouse:pb-(--layout-sm)">
-            {note && <TraceProse className="pb-(--layout-sm) type-trace-copy! text-white"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
-            {turn && jump && (
-              <Button variant="plain" aria-label={`Open message · ${objective.slice(0, 80)}`} onClick={() => jump(turn)}
-                className="min-h-(--layout-touch) text-left text-accent-ink hover:underline mouse:min-h-6">Open message</Button>
-            )}
-          </div>
         </div>
+      </div>
+      <CollapsibleContent isInstant id={body} open={open}>
+        {(words || reason) && (
+          <div className={columns}>
+            <div className="col-start-3 min-w-0 pb-(--layout-sm)">
+              {answer && words ? (
+                <Button variant="plain" disabled={!jump} title="Go to message" onClick={() => jump?.(answer)}
+                  className="block w-full text-left text-dialog-hint hover:underline disabled:opacity-100">
+                  <TraceProse as="span" className="block type-trace-copy!"><InlineMarkdown>{words}</InlineMarkdown></TraceProse>
+                </Button>
+              ) : <p className="m-0 text-dialog-hint">{reason}</p>}
+            </div>
+          </div>
+        )}
       </CollapsibleContent>
     </li>
   );

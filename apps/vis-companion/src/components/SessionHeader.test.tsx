@@ -235,7 +235,7 @@ describe('SessionHeader', () => {
         { status: 'active', changed_at: 1000, actor: 'user', reason: 'goal_set', turn_id: 't1' },
         { status, changed_at: 4000, actor, reason, turn_id: 't3' },
       ] });
-    const commands = { toggleArtifacts: vi.fn(), goalExcerpt: vi.fn(() => 'Missing test data.') };
+    const commands = { toggleArtifacts: vi.fn(), jumpToGoalTurn: vi.fn(), goalExcerpt: vi.fn(() => 'Missing test data.') };
     const { rerender } = render(<SessionHeader model={{ ...model, goal: stop('model', 'model_blocked', 'blocked') }} commands={commands} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
     // The icon and the time say the rest: no list of changes.
@@ -246,6 +246,9 @@ describe('SessionHeader', () => {
     expect(commands.goalExcerpt).toHaveBeenCalledWith('t3');
     rerender(<SessionHeader model={{ ...model, goal: stop('gateway', 'turn_failed', 'paused') }} commands={commands} />);
     expect(screen.getByText('Turn failed')).toBeInTheDocument();
+    rerender(<SessionHeader model={{ ...model, goal: stop('model', 'model_blocked', 'blocked') }} commands={commands} />);
+    fireEvent.click(screen.getByText('Missing test data.'));
+    expect(commands.jumpToGoalTurn).toHaveBeenCalledWith('t3');
   });
   const past = (id: string, status: SessionGoal['status'] = 'complete'): SessionGoal => ({
     ...STORY_GOAL, id, objective: `Objective ${id}`, status,
@@ -264,15 +267,15 @@ describe('SessionHeader', () => {
     await waitFor(() => expect(chain()).toHaveLength(3));
     fireEvent.click(screen.getByTitle(/^Goal:/));
     expect(rows().slice(1)).toEqual([expect.stringMatching(/^32sObjective two/), expect.stringMatching(/^32sObjective one/)]);
-    const toggle = screen.getByRole('button', { name: /Objective one/, expanded: false });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    // The icon says the status. No word or date repeats it.
-    expect(toggle).toHaveTextContent(/^32sObjective one$/);
-    // The time stands in the column of the icon, not below the words.
-    expect(within(toggle).getByText('32s').parentElement).toContainElement(within(toggle).getByLabelText('Goal achieved'));
-    expect(within(toggle).getByLabelText('Goal achieved')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open message · Objective one' }));
+    const row = within(screen.getByTitle('Objective one').closest('li')!);
+    // The time stands below the icon of the state.
+    expect(row.getByText('32s').parentElement).toContainElement(row.getByLabelText('Goal achieved'));
+    fireEvent.click(row.getByRole('button', { name: 'Objective one', expanded: false }));
+    fireEvent.click(row.getByRole('button', { name: 'Hide goal', expanded: true }));
+    expect(jump).not.toHaveBeenCalled();
+    fireEvent.click(row.getByRole('button', { name: 'Show goal' }));
+    expect(screen.queryByText('Open message')).toBeNull();
+    fireEvent.click(row.getByRole('button', { name: 'Objective one' }));
     expect(jump).toHaveBeenCalledWith('turn-one');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -291,8 +294,8 @@ describe('SessionHeader', () => {
     const jump = showGoals([replaced]);
     await waitFor(() => expect(chain()).toHaveLength(2));
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    fireEvent.click(screen.getByRole('button', { name: /Objective one/, expanded: false }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open message · Objective one' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Objective one', expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Objective one' }));
     expect(jump).toHaveBeenCalledWith('set');
   });
   it('points one arrow up to the newest goal', async () => {
