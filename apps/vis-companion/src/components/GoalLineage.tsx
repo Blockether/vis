@@ -50,12 +50,10 @@ type Details = Readonly<{
 
 /** The goals of a session, newest first. They branch from one line that points up to the present. */
 export function GoalLineage({ goals, ...details }: Details & { goals: readonly SessionGoal[] }) {
-  const hasEnded = isEnded(goals.at(-1));
   return (
-    <ol className="face-app type-team">
-      {hasEnded && <NoGoalNow />}
+    <ol className="face-app type-trace-copy">
       {[...goals].reverse().map((goal, index) => (
-        <GoalNode key={goal.id} goal={goal} isPresent={index === 0} isTop={index === 0 && !hasEnded} isLast={index === goals.length - 1} {...details} />
+        <GoalNode key={goal.id} goal={goal} isPresent={index === 0} isLast={index === goals.length - 1} {...details} />
       ))}
     </ol>
   );
@@ -89,25 +87,11 @@ const Branch = () => (
 const ENDED: readonly string[] = ['complete', 'cleared', 'budget_limited'];
 const isEnded = (goal?: SessionGoal) => !!goal && ENDED.includes(goal.status);
 
-/** The present of a session whose last goal ended. */
-function NoGoalNow() {
-  return (
-    <li className="relative px-(--layout-md) pb-(--layout-xs)">
-      <Rail isTop isLast={false} />
-      <div className={columns}>
-        <span className="col-span-2 col-start-2 flex gap-(--layout-sm)">
-          <span className="text-accent-ink emphasis-heading">Now</span>
-          <span className="text-dialog-hint">No active goal</span>
-        </span>
-      </div>
-    </li>
-  );
-}
-
-function GoalNode({ goal, isPresent, isTop, isLast, now, jump, excerpt }: Details & {
-  goal: SessionGoal; isPresent: boolean; isTop: boolean; isLast: boolean;
+function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
+  goal: SessionGoal; isPresent: boolean; isLast: boolean;
 }) {
   const [open, setOpen] = useState(isPresent);
+  const isNow = isPresent && !isEnded(goal);
   const body = useId();
   const { state, ink, words } = GOAL_MARKS[goal.status];
   const history = goal.history ?? [];
@@ -118,28 +102,28 @@ function GoalNode({ goal, isPresent, isTop, isLast, now, jump, excerpt }: Detail
   const note = end && modelNote(end, excerpt);
   return (
     <li className="relative px-(--layout-md)">
-      <Rail isTop={isTop} isLast={isLast} />
+      <Rail isTop={isPresent} isLast={isLast} />
       <Button variant="agent-row" aria-expanded={open} aria-controls={body} data-disclosure-toggle onClick={() => setOpen((value) => !value)}
         className={`${columns} w-full min-w-0 items-start py-(--layout-sm) enabled:hover:bg-transparent!`}>
         <Branch />
         <span aria-hidden="true" className={`flex h-lh items-center ${ink}`}><StateIcon state={state} /></span>
         <span className="min-w-0">
           <span className="flex items-start gap-(--layout-sm)">
-            <span title={objective} className={`min-w-0 flex-1 text-white group-hover:underline ${isPresent ? 'emphasis-heading' : ''} ${open ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{objective}</span>
+            <span title={objective} className={`min-w-0 flex-1 text-white group-hover:underline ${open ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{objective}</span>
             <span className="flex h-lh shrink-0 items-center"><ChevronIcon open={open} className={`${iconSize.mark} text-dialog-hint group-hover:text-accent-ink`} /></span>
           </span>
           <span className="flex flex-wrap gap-x-(--layout-md) text-dialog-hint">
-            {isTop && <span className="text-accent-ink emphasis-heading">Now</span>}
+            {isNow && <span className="text-accent-ink">Now</span>}
             <span className={ink}>{words}</span>
             <TimeLabel inheritTypography>{formatDuration(goalTime(goal, now))}</TimeLabel>
-            {open && !isTop && end && <span className="figures-table">{stamp.format(end.changed_at)}</span>}
+            {open && !isNow && end && <span className="figures-table">{stamp.format(end.changed_at)}</span>}
           </span>
         </span>
       </Button>
       <CollapsibleContent isInstant id={body} open={open}>
         <div className={columns}>
           <div className="col-start-3 min-w-0 mouse:pb-(--layout-sm)">
-            {note && <TraceProse className="pb-(--layout-sm) type-team! text-white"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
+            {note && <TraceProse className="pb-(--layout-sm) type-trace-copy! text-white"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
             {history.length > 0 && (
               <ol aria-label="Changes of the goal">
                 {history.map((entry, index) => (
@@ -176,7 +160,7 @@ function GoalChange({ entry, until, jump, excerpt }: Omit<Details, 'now'> & { en
         <span className="min-w-0 flex-1 truncate group-enabled:group-hover:underline">{reasons[entry.reason]}</span>
         {!ENDED.includes(entry.status) && <TimeLabel inheritTypography>{formatDuration(Math.max(0, until - entry.changed_at))}</TimeLabel>}
       </Button>
-      {note && <TraceProse className="pb-(--layout-xs) type-team! text-dialog-hint"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
+      {note && <TraceProse className="pb-(--layout-xs) type-trace-copy! text-dialog-hint"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
     </li>
   );
 }

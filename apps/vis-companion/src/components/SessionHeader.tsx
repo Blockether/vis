@@ -83,7 +83,7 @@ function GoalMark({ goal, commands }: {
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="rows" at={panel?.at ?? null}
           className="overflow-x-hidden overflow-y-auto overscroll-contain py-(--layout-xs) outline-none">
           <GoalLineage goals={line} now={now} excerpt={commands.goalExcerpt} jump={jump} />
-          {goals === 'failed' && <p className="px-(--layout-md) py-(--layout-compact) face-app type-team text-dialog-hint">Earlier goals unavailable</p>}
+          {goals === 'failed' && <p className="px-(--layout-md) py-(--layout-compact) face-app type-trace-copy text-dialog-hint">Earlier goals unavailable</p>}
         </PopoverContent>
       </Popover>
     </div>
@@ -99,7 +99,7 @@ function GoalTrigger({ ref, goals, goal, now, isOpen, onClick }: {
   return (
     <Button ref={ref} variant="plain" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-md) px-(--layout-sm) face-app type-team text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
+      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-md) px-(--layout-sm) face-app type-trace-copy text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
       {/* A phone has no room for the words. The width stays while the goals load. */}
       {!isCleared && <span className="min-w-0 flex-1 truncate text-right group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>}
       <GoalChain goals={goals} />

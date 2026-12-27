@@ -302,11 +302,19 @@ describe('SessionHeader', () => {
     expect(screen.queryByText('No active goal')).toBeNull();
     expect(screen.getByRole('dialog').querySelectorAll('[data-goal-arrow]')).toHaveLength(1);
   });
-  it('puts the present above the last goal when that one ended', () => {
+  it('marks no goal as the present when the last one ended', () => {
     showGoals([], past('one'));
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(rows()[0]).toBe('NowNo active goal');
-    expect(screen.getAllByText('Now')).toHaveLength(1);
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByText('Now')).toBeNull();
+    expect(screen.getByRole('dialog').querySelectorAll('[data-goal-arrow]')).toHaveLength(1);
+  });
+  it('uses the type of the Team list in the header and in the panel', () => {
+    showGoals([]);
+    const trigger = screen.getByTitle(/^Goal:/);
+    expect(trigger).toHaveClass('face-app', 'type-trace-copy');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog').querySelector('ol')).toHaveClass('face-app', 'type-trace-copy');
   });
   it('leaves only the line for a cleared goal', () => {
     showGoals([], { ...STORY_GOAL, status: 'cleared' });
