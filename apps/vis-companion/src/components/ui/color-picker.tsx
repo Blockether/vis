@@ -227,7 +227,7 @@ export function ColorPicker({ color, onColor, label, presets, onPick, inline = f
   return (
     <>
       <div className={cn('flex min-w-0 items-center gap-(--layout-md)', presets && 'min-h-(--layout-menu-row) flex-1')}>
-        {!presets && <span className="face-app type-control-caption casing-heading">{color}</span>}
+        {!presets && <span className="face-app type-control-detail casing-heading">{color}</span>}
         <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="size-5 shrink-0 border border-edge-strong aria-expanded:outline aria-expanded:outline-1 aria-expanded:outline-offset-2 aria-expanded:outline-white"

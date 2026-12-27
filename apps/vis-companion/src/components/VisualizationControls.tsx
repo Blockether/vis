@@ -8,7 +8,6 @@ import { DropdownMenu } from './ui/dropdown-menu';
 import { ColorPicker } from './ui/color-picker';
 import { RangeSlider } from './ui/range-slider';
 import { Switch } from './ui/switch';
-import { Text } from './ui/text';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 
 function Choices({ label, value, options, change }: {
@@ -41,7 +40,7 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
         <div className="flex w-40 max-w-full items-center gap-(--layout-gap)">
           <RangeSlider aria-label={field.label} min={field.min} max={field.max} step={field.step}
             value={field.value} className="min-h-7! flex-1" onChange={event => change(event.currentTarget.valueAsNumber)} />
-          <Text variant="meta" size="compact" className="figures-table">{field.value}{field.unit}</Text>
+          <span className="face-app type-control-detail figures-table text-dialog-hint">{field.value}{field.unit}</span>
         </div>
       );
   }
@@ -194,16 +193,16 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
         <ViewActions view={view} edit={edit} expand={expand} collapse={collapse} open={open} toggle={() => setOpen(!open)} />
       </div>
       {open && view.groups.map(group => (
-        <SettingsItemList key={group.id} className="border-t border-edge">
+        <SettingsItemList key={group.id} className="border-t border-edge px-(--layout-edge) py-(--layout-sm)">
           {!single && (
-            <div className="flex items-center justify-between pl-(--layout-md)">
-              <Text variant="label" size="compact" className="min-w-0 truncate">{group.label || 'Design settings'}</Text>
+            <div className="flex min-h-8 items-center justify-between gap-x-(--layout-gap)">
+              <span className="min-w-0 truncate face-app type-control-detail text-dialog-hint">{group.label || 'Design settings'}</span>
               <ResetButton reset={() => edit({ group: group.id, reset: true })} />
             </div>
           )}
           {group.fields.map(field => (
-            <div key={field.id} className="flex min-h-7 flex-wrap items-center justify-between gap-x-(--layout-gap) px-(--layout-md)">
-              <Text variant="meta" ink="inherit" size="compact" className="min-w-0 break-words">{field.label}</Text>
+            <div key={field.id} className="flex min-h-8 flex-wrap items-center justify-between gap-x-(--layout-lg) gap-y-(--layout-xs) py-(--layout-xs)">
+              <span className="min-w-0 break-words face-app type-control-detail emphasis-heading text-white">{field.label}</span>
               <Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />
             </div>
           ))}

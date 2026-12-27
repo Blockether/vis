@@ -103,6 +103,20 @@ it('lets a preview bring its own font and nothing from the network', () => {
   expect(policy).toContain('font-src data:');
 });
 
+it('gives the settings bold names, one text size and choices that wrap', () => {
+  const options = ['light', 'dark'].map(value => ({ value, label: value }));
+  const view = { variants: ['One'], active: 0, groups: [{ id: 0, label: '', fields: [
+    { id: 0, type: 'select', label: 'Theme', value: 'dark', options },
+    { id: 1, type: 'range', label: 'Size', value: 24, min: 12, max: 36, step: 1, unit: 'px' },
+  ] }] };
+  render(<VisualizationControls view={view as never} edit={vi.fn()} picking={false} picks={[]} togglePicking={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design settings' }));
+  expect(screen.getByText('Theme')).toHaveClass('emphasis-heading', 'type-control-detail');
+  expect(screen.getByRole('radio', { name: 'dark' })).toHaveClass('type-control-detail');
+  expect(screen.getByText('24px')).toHaveClass('type-control-detail');
+  expect(screen.getByRole('radiogroup', { name: 'Theme' })).toHaveClass('flex-wrap');
+});
+
 it('counts every quick click before the frame answers', () => {
   const edit = vi.fn();
   const bar = (active: number) => <VisualizationControls view={{variants: ['A', 'B', 'C', 'D'], active, groups: []}}
