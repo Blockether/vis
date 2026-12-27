@@ -845,3 +845,26 @@ async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
         assert!(page.events[0]["tasks_seq"].as_u64() < native.hub.head(&sid));
     }
 }
+
+#[tokio::test]
+async fn the_fleet_of_the_owner_hears_no_new_session_of_a_member() {
+    let (native, facts, _home) = setup().await;
+    let mut fleet = open_fleet(&native);
+    let mut members = facts.clone();
+    members.session.owner_id = Some("bob-row".into());
+    let mut heard = Vec::new();
+    for facts in [&members, &facts] {
+        native.created(facts);
+        let mut is_heard = false;
+        while let Poll::Ready(Some(frame)) = fleet
+            .as_mut()
+            .poll_next(&mut Context::from_waker(Waker::noop()))
+        {
+            is_heard |= String::from_utf8(frame)
+                .unwrap()
+                .contains("session.created");
+        }
+        heard.push(is_heard);
+    }
+    assert_eq!(heard, [false, true]);
+}

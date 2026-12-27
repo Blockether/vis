@@ -572,6 +572,10 @@ impl Events for NativeEvents {
 
     fn created(&self, facts: &SessionFacts) {
         self.hub.create_session(&facts.session.id);
+        // The fleet stream belongs to the owner of the gateway.
+        if facts.is_member() {
+            return;
+        }
         let session = &facts.session;
         let created = Payload::SessionCreated(SessionCreated {
             root: facts.root.clone(),

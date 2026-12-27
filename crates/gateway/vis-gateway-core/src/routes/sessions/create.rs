@@ -8,7 +8,7 @@ use crate::{
     ApiError, Gateway, Params, Request, Response,
     extensions::{Names, client},
     services::ApiFuture,
-    store::{ModelPin, NewSession, SessionCreation},
+    store::{Archive, ModelPin, NewSession, SessionCreation},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,6 +48,8 @@ struct Body {
 
 /// A request whose fields are right on their own.
 struct CreateRequest {
+    /// The owner row of a member. `None` is the owner of the gateway.
+    owner: Option<String>,
     project_id: Option<String>,
     space_ids: Vec<String>,
     sources: Option<Vec<String>>,
@@ -105,6 +107,7 @@ impl CreateRequest {
             return Err(create_error("client_extensions cannot use idempotency_key"));
         }
         Ok(Self {
+            owner: None,
             project_id,
             space_ids: space_ids.unwrap_or_default(),
             sources,
@@ -123,6 +126,47 @@ impl CreateRequest {
             title: body.title,
             external_id: body.external_id,
         })
+    }
+
+    /// The request of a member. It names an own project and a title, nothing that
+    /// reaches the machine, the accounts or the extensions of the gateway owner.
+    async fn of_member(mut self, g: &Gateway, owner: &str) -> Result<Self, ApiError> {
+        let is_plain = self.root.is_none()
+            && self.pin.is_none()
+            && self.sources.is_none()
+            && self.extensions.is_none()
+            && self.client_extensions.is_none()
+            && self.external_id.is_none()
+            && self.runtime_id.is_null()
+            && self.space_ids.is_empty()
+            && matches!(self.channel.as_str(), "api" | "web");
+        if !is_plain {
+            return Err(crate::member_closed());
+        }
+        if self
+            .title
+            .as_ref()
+            .is_some_and(|title| title.encode_utf16().count() > 200)
+        {
+            return Err(create_error("title must have at most 200 characters"));
+        }
+        let mut own = g
+            .services()
+            .store
+            .project_list(Some(owner.to_owned()), Archive::Exclude)
+            .await?;
+        if let Some(id) = &self.project_id {
+            own.retain(|project| project.id == *id);
+            if own.is_empty() {
+                return Err(not_found("project", id));
+            }
+        }
+        let [project] = own.as_slice() else {
+            return Err(create_error("project_id must name one of your projects"));
+        };
+        self.project_id = Some(project.id.clone());
+        self.owner = Some(owner.to_owned());
+        Ok(self)
     }
 
     /// Check that the project and the Spaces exist.
@@ -159,6 +203,7 @@ impl CreateRequest {
             None => None,
         };
         let new = NewSession {
+            owner: self.owner,
             model_pref: self.pin,
             root,
             project_id: self.project_id,
@@ -173,12 +218,25 @@ impl CreateRequest {
             client_extensions: self.client_extensions,
             ..NewSession::default()
         };
-        let mut new = g.services().sessions.prepare(new).await?;
+        let is_member = new.is_member();
+        // The cause can name files and settings of the gateway owner. The host logs it.
+        let prepared = g.services().sessions.prepare(new).await;
+        let mut new = prepared.map_err(|error| {
+            if is_member {
+                ApiError::new(
+                    503,
+                    "session-unavailable",
+                    "The gateway cannot start a session now. Ask its owner.",
+                )
+            } else {
+                error
+            }
+        })?;
         if new.model.is_none() {
             // Without a reachable provider the first turn picks the model.
             new.model = match g.services().routing.default_model().await {
                 Ok(model) => Some(model),
-                Err(error) if error.is_no_provider() => None,
+                Err(error) if is_member || error.is_no_provider() => None,
                 Err(error) => return Err(error),
             };
         }
@@ -308,12 +366,22 @@ pub(super) fn create<'a>(
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let include = OpenSections::parse(req)?;
+        if req.member().is_some() && !include.0.is_empty() {
+            return Err(crate::member_closed());
+        }
         check_sections(req, &include)?;
         let mut input = CreateRequest::read(req.body_json().await?)?;
+        if let Some(owner) = req.member() {
+            input = input.of_member(g, owner).await?;
+        }
         let store = &g.services().store;
         // The session of a repeated request can have left its first project.
         let replay = match &input.key {
-            Some(key) => store.session_create_replay(None, key.clone()).await?,
+            Some(key) => {
+                store
+                    .session_create_replay(input.owner.clone(), key.clone())
+                    .await?
+            }
             None => None,
         };
         if replay.is_none() {
@@ -390,7 +458,10 @@ async fn start(
         warn_names(g, sid, warnings).await?;
     }
     services.events.created(facts);
-    services.sessions.warm_prompt(facts);
-    prewarm(g, facts);
+    // The host reads nothing ahead in the folder of a member.
+    if !facts.is_member() {
+        services.sessions.warm_prompt(facts);
+        prewarm(g, facts);
+    }
     Ok(())
 }

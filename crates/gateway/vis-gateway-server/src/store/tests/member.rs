@@ -1063,7 +1063,6 @@ async fn a_member_reads_only_own_projects_and_sessions() {
         assert_eq!(ask("GET", &path, true).await.0, 403, "{section}");
     }
     for (method, path) in [
-        ("POST", "/v1/sessions".to_owned()),
         ("POST", "/v1/projects".to_owned()),
         ("GET", "/v1/projects/overview".to_owned()),
         ("PATCH", open(&bobs_session)),
@@ -1087,6 +1086,178 @@ async fn a_member_reads_only_own_projects_and_sessions() {
         check("owner", "", &text, &["Bob"]);
     }
     assert_eq!(leaks, Vec::<String>::new());
+    drop((g, store));
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_member_creates_a_session_only_in_an_own_project() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let folder = |name: &str| {
+        let folder = home.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let (hers, his, second) = (folder("hers"), folder("his"), folder("second"));
+    let add = async |owner: &str, root: &str| {
+        let new = db::NewProject {
+            owner_id: Some(owner.into()),
+            name: "Project".into(),
+            root: Some(root.into()),
+            ..Default::default()
+        };
+        let made = store.call(move |w| w.db.project_create(&new)).await;
+        made.unwrap().id
+    };
+    let (alices, bobs) = (add("local", &hers).await, add(&bob, &his).await);
+    /// A host whose configuration is wrong for the title "broken".
+    struct Broken;
+    impl vis_gateway_core::services::SessionHost for Broken {
+        fn prepare(&self, input: NewSession) -> ApiFuture<'_, NewSession> {
+            Box::pin(async move {
+                if input.title.as_deref() != Some("broken") {
+                    return Ok(input);
+                }
+                let secret = "/Users/alice/.vis/config.yml";
+                Err(
+                    vis_gateway_core::ApiError::new(400, "invalid-config", "Bad file")
+                        .public(secret)
+                        .extra("path", secret),
+                )
+            })
+        }
+    }
+    let shared: Arc<dyn vis_gateway_core::store::Store> = Arc::new(store.clone());
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: shared,
+            routing: Arc::new(TestRouting),
+            sessions: Arc::new(Broken),
+            ..Default::default()
+        },
+    );
+    let ask = async |path: &str, body: Value, is_member: bool| {
+        let mut request = request("POST", path, body);
+        if is_member {
+            request = request.with_member(&bob);
+        }
+        let reply = g.handle(request).await;
+        let vis_gateway_core::Body::Bytes(body) = reply.body else {
+            panic!("no body");
+        };
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        (reply.status, body)
+    };
+    let sessions = "/v1/sessions";
+    // The sessions of both people, also the empty ones.
+    let count = async || {
+        let mut rows = 0;
+        for is_member in [false, true] {
+            let mut request = request("GET", "/v1/sessions?include_empty=true", Value::Null);
+            if is_member {
+                request = request.with_member(&bob);
+            }
+            let vis_gateway_core::Body::Bytes(body) = g.handle(request).await.body else {
+                panic!("no body");
+            };
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            rows += body["sessions"].as_array().unwrap().len();
+        }
+        rows
+    };
+
+    // Every choice that reaches the machine or an account of the owner is closed.
+    let missing = "00000000-0000-4000-8000-000000000000";
+    for (field, value) in [
+        ("root", json!(hers)),
+        ("root", json!(his)),
+        ("sources", json!(["global"])),
+        ("extensions", json!(["any"])),
+        ("client_extensions", json!({})),
+        ("external_id", json!("other")),
+        ("runtime_id", json!("python")),
+        ("space_ids", json!([missing])),
+        ("channel", json!("telegram")),
+    ] {
+        let body = json!({"project_id": bobs, field: value});
+        let (status, body) = ask(sessions, body, true).await;
+        assert_eq!(
+            (status, &body["error"]["type"]),
+            (403, &json!("member/closed")),
+            "{field}"
+        );
+    }
+    let pinned = json!({"provider": "offline", "model": "any", "account": "alices"});
+    assert_eq!(ask(sessions, pinned, true).await.0, 403);
+    assert_eq!(
+        ask("/v1/sessions?include=model", json!({}), true).await.0,
+        403
+    );
+    let long = json!({"title": "x".repeat(201)});
+    assert_eq!(ask(sessions, long, true).await.0, 400);
+    // The project of another person looks like a missing one.
+    let foreign = ask(sessions, json!({"project_id": alices}), true).await;
+    let absent = ask(sessions, json!({"project_id": missing}), true).await;
+    assert_eq!(foreign.0, 404);
+    assert_eq!(
+        foreign.1.to_string().replace(&alices, missing),
+        absent.1.to_string()
+    );
+    assert_eq!(count().await, 0);
+
+    // An error in the settings of the owner tells only the owner about them.
+    let broken = |project: &str| json!({"title": "broken", "project_id": project});
+    let (status, text) = ask(sessions, broken(&bobs), true).await;
+    assert_eq!(
+        (status, text.to_string().contains("alice")),
+        (503, false),
+        "{text}"
+    );
+    let (status, text) = ask(sessions, broken(&alices), false).await;
+    assert_eq!(
+        (status, text.to_string().contains("alice")),
+        (400, true),
+        "{text}"
+    );
+    assert_eq!(count().await, 0);
+
+    // The same key of the owner and of the member makes two sessions.
+    let keyed = |project: Option<&String>| json!({"title": "Mine", "channel": "web", "idempotency_key": "same", "project_id": project});
+    let (status, alice) = ask(sessions, keyed(Some(&alices)), false).await;
+    assert_eq!(status, 201, "{alice}");
+    let (status, made) = ask(sessions, keyed(None), true).await;
+    assert_eq!((status, &made["project_id"]), (201, &json!(bobs)), "{made}");
+    assert_ne!(made["id"], alice["id"]);
+    let (_, again) = ask(sessions, keyed(None), true).await;
+    assert_eq!(again["id"], made["id"]);
+    let facts = store
+        .session_scope(made["id"].as_str().unwrap().into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(facts.session.owner_id.as_ref(), Some(&bob));
+    assert_eq!(facts.root.as_ref(), Some(&his));
+
+    // With two own projects the member names one.
+    add(&bob, &second).await;
+    assert_eq!(ask(sessions, json!({}), true).await.0, 400);
+    assert_eq!(
+        ask(sessions, json!({"project_id": bobs}), true).await.0,
+        201
+    );
+    assert_eq!(count().await, 3);
     drop((g, store));
     worker.join().unwrap();
 }

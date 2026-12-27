@@ -479,6 +479,11 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    /// The fixed name of the error, without any detail.
+    pub fn kind(&self) -> &'static str {
+        self.kind
+    }
+
     pub fn new(status: u16, kind: &'static str, message: impl Into<String>) -> Self {
         Self::with_message(status, kind, message.into())
     }

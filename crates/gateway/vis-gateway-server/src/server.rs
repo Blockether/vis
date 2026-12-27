@@ -385,7 +385,17 @@ impl SessionHost for NativeSessionHost {
     ) -> ApiFuture<'_, vis_gateway_core::store::NewSession> {
         Box::pin(async move {
             if let Some(host) = &self.runtime {
-                host.prepare_session(input).await
+                let is_member = input.is_member();
+                let prepared = host.prepare_session(input).await;
+                if let (true, Err(error)) = (is_member, &prepared) {
+                    // The member gets no cause. The text can hold settings, so only its kind is here.
+                    glog!(
+                        "Cannot prepare the session of a member: {} {}",
+                        error.status,
+                        error.kind()
+                    );
+                }
+                prepared
             } else {
                 Ok(input)
             }

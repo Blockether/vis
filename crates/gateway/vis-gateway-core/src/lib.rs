@@ -227,6 +227,7 @@ enum Admission {
 const MEMBER_ROUTES: &[(Method, &str)] = &[
     (Method::Get, "/v1/projects"),
     (Method::Get, "/v1/sessions"),
+    (Method::Post, "/v1/sessions"),
     (Method::Get, "/v1/sessions/:sid"),
 ];
 
