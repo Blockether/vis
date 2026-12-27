@@ -2,12 +2,15 @@
 //! Use trusted, persistent storage. Rollback and replacement are out of scope.
 //! The host authenticates the hop, checks attribution and grants before admission,
 //! and must check current authority again before dispatch. Never replay a signature
-//! as authorization. Serialize consumers per queue; reads do not lease work.
+//! as authorization. Reads do not lease work. Use apply_once before any inbox effect.
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use vis_codec::etag::Sha256;
+
+mod effects;
+pub use effects::{Decision, Outcome, Request};
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +128,12 @@ fn invalid() -> Error {
     Error::Invalid("Invalid federation delivery")
 }
 
+fn valid_parts(parts: &[String]) -> bool {
+    (1..=16).contains(&parts.len())
+        && !parts.iter().any(String::is_empty)
+        && parts.iter().map(String::len).sum::<usize>() <= 32768
+}
+
 impl Record {
     fn encode(&self, local: [u8; 32], queue: Queue) -> Result<Vec<u8>> {
         let peer = queue.peer();
@@ -134,9 +143,7 @@ impl Record {
         if peer == local
             || (host != local && host != peer)
             || (matches!(self.intent.content, Content::Result { .. }) && host != destination)
-            || !(1..=16).contains(&parts.len())
-            || parts.iter().any(String::is_empty)
-            || parts.iter().map(String::len).sum::<usize>() > 32768
+            || !valid_parts(parts)
             || (queue.incoming() && self.evidence.is_none())
             || self
                 .evidence
@@ -159,6 +166,7 @@ impl Spool {
         // DELETE journals: sync the directory after removing the journal, before receipt.
         db.pragma_update(None, "synchronous", "EXTRA")?;
         db.execute_batch(SCHEMA)?;
+        db.execute_batch(effects::SCHEMA)?;
         Ok(Self { db, local })
     }
 
@@ -188,16 +196,6 @@ impl Spool {
             return Err(invalid());
         }
         self.finish(Queue::Outbox(peer), receipt.space, receipt.received)
-    }
-
-    /// Host only, after durable local application. This never emits a receipt.
-    pub fn applied(
-        &mut self,
-        peer: [u8; 32],
-        space: [u8; 16],
-        operation: [u8; 16],
-    ) -> Result<bool> {
-        self.finish(Queue::Inbox(peer), space, operation)
     }
 
     fn persist(&mut self, queue: Queue, record: &Record) -> Result<Admission<Committed>> {

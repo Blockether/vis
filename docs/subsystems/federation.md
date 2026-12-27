@@ -105,6 +105,15 @@ application. A full window refuses new IDs without eviction or ACK. It still
 accepts matching retries. Each gateway allows 64 pending records per peer in
 each direction. This limits pending work, not the space used by tombstones.
 
+The private spool reserves `(local gateway, authenticated peer, operation ID)`
+before invoking an admission or application callback. Live requests and durable
+inbox entries share that key. Live requests leave a fingerprint, not queued text.
+Only the callback may start work or charge. A returned decision can be a replay.
+Reauthorize each attempt and serialize the actual effect with revocation.
+A crash after reservation can leave an unknown outcome even if nothing ran.
+Do not release the reservation on timeout. Reconcile before advancing uncertain
+inbox work. The spool does not guarantee completion or survive database rollback.
+
 The host holds a mention pending until live acceptance. Only then publish the
 question once. A busy agent may hold accepted work locally. Serialize start
 against withdrawal. `accepted` may become `running`, `canceled` or `failed`.

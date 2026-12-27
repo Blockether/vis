@@ -1,4 +1,14 @@
 use super::*;
+mod effects;
+
+fn apply(store: &mut Spool, peer: [u8; 32], item: &Record) {
+    assert_eq!(
+        store
+            .apply_once(peer, item, |_| Ok(Decision::Applied))
+            .unwrap(),
+        Outcome::Recorded(Decision::Applied)
+    );
+}
 use crate::private::tests::Directory;
 use std::{
     env,
@@ -70,16 +80,21 @@ fn queues_are_scoped_and_reads_do_not_consume() {
     }
     let mut isolated = Spool::open(&dir.0, OTHER).unwrap();
     assert!(isolated.next_pending(IN).unwrap().is_none());
-    assert!(!isolated.applied(PEER, item.space, item.operation).unwrap());
-    assert!(!store.applied(PEER, [0; 16], item.operation).unwrap());
+    assert!(isolated.apply_once(PEER, &item, |_| panic!()).is_err());
+    let mut wrong = record(1);
+    wrong.space = [0; 16];
+    assert!(store.apply_once(PEER, &wrong, |_| panic!()).is_err());
     for _ in 0..2 {
         let row = open(&dir).next_pending(IN).unwrap().unwrap();
         assert_eq!(row.operation, item.operation);
         assert!(row.intent == item.intent);
         assert_eq!(row.evidence, item.evidence);
     }
-    assert!(store.applied(PEER, item.space, item.operation).unwrap());
-    assert!(!store.applied(PEER, item.space, item.operation).unwrap());
+    apply(&mut store, PEER, &item);
+    assert_eq!(
+        store.apply_once(PEER, &item, |_| panic!()).unwrap(),
+        Outcome::Recorded(Decision::Applied)
+    );
     assert_eq!(
         open(&dir).next_pending(IN).unwrap().unwrap().operation,
         [2; 16]
@@ -116,7 +131,7 @@ fn retries_cannot_replace_or_reopen_work() {
     changed = record(1);
     changed.intent.parts.push("different".into());
     assert!(store.persist(IN, &changed).is_err());
-    store.applied(PEER, item.space, item.operation).unwrap();
+    apply(&mut store, PEER, &item);
     assert!(store.persist(IN, &changed).is_err());
     assert_eq!(
         open(&dir).persist(IN, &item).unwrap(),
@@ -217,11 +232,7 @@ fn lost_and_reordered_receipts_do_not_complete_execution() {
     let mut sender = open(&source);
     let retry = sender.next_pending(OUT).unwrap().unwrap();
     assert_eq!(retry.operation, first.operation);
-    assert!(
-        receiver
-            .applied(LOCAL, first.space, first.operation)
-            .unwrap()
-    );
+    apply(&mut receiver, LOCAL, &first);
     drop(receiver);
     let mut receiver = Spool::open(&destination.0, PEER).unwrap();
     let replacement = stored(receiver.receive(LOCAL, &retry).unwrap());
@@ -335,7 +346,7 @@ fn pressure_survives_restart_but_does_not_block_retries_or_other_queues() {
         stored(store.enqueue(PEER, &first).unwrap()),
         Committed::Pending
     );
-    assert!(store.applied(PEER, first.space, first.operation).unwrap());
+    apply(&mut store, PEER, &first);
     stored(store.receive(PEER, &overflow).unwrap());
     assert_eq!(
         store.enqueue(PEER, &overflow).unwrap(),
