@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const join = vi.hoisted(() => ({
-  browserLogin: vi.fn(), enrollOwner: vi.fn(), localClientId: vi.fn(), signOwnerClaim: vi.fn(),
+  browserLogin: vi.fn(), enrollDevice: vi.fn(), forgetDevice: vi.fn(async () => {}), enrollOwner: vi.fn(), localClientId: vi.fn(), signOwnerClaim: vi.fn(),
 }));
 const channel = vi.hoisted(() => ({ connectBrowser: vi.fn() }));
 vi.mock('./browser-join', () => join);
@@ -10,6 +10,7 @@ import type { BrowserPort } from './browser-channel';
 
 type Client = typeof import('./identity-client');
 let claimGateway: Client['claimGateway'], joinGateway: Client['joinGateway'], pinGateway: Client['pinGateway'];
+let addDevice: Client['addDevice'];
 let pinnedGateway: Client['pinnedGateway'], Refused: Client['Refused'], signIn: Client['signIn'];
 
 const module = {} as WebAssembly.Module;
@@ -28,7 +29,7 @@ const body = (index: number) => JSON.parse(String(request.mock.calls[index][1].b
 beforeEach(async () => {
   // The login lives as long as the module.
   vi.resetModules();
-  ({ claimGateway, joinGateway, pinGateway, pinnedGateway, Refused, signIn } = await import('./identity-client'));
+  ({ addDevice, claimGateway, joinGateway, pinGateway, pinnedGateway, Refused, signIn } = await import('./identity-client'));
   localStorage.clear();
   vi.stubGlobal('BroadcastChannel', undefined);
   vi.stubGlobal('fetch', request);
@@ -185,4 +186,85 @@ it('keeps the role of an owner until the gateway accepts the join', async () => 
   replies['join/finish'] = { receipt: id };
   await joinGateway(module, 'scan', signal());
   expect(role()).toBe('member');
+});
+
+function deviceReplies(human: number[]) {
+  replies['device/begin'] = { attempt: id, document: 'device' };
+  replies['device/finish'] = { number: '012345' };
+  join.enrollDevice.mockImplementation(async (_module, _channel, begin) => {
+    expect(await begin('client', id)).toBe('device');
+    return { human, proof: 'device-proof' };
+  });
+}
+
+it('adds a device without a key of the person and logs in after the approval', async () => {
+  vi.useFakeTimers();
+  try {
+    deviceReplies(Array(32).fill(7));
+    delete replies['login/begin'];
+    const added = await addDevice(module, secret, signal());
+    expect(added.number).toBe('012345');
+    expect(body(1)).toEqual({ secret, client: 'client', nonce: id });
+    expect(body(2)).toEqual({ attempt: id, proof: 'device-proof' });
+    expect(pinnedGateway()).toEqual(new Uint8Array(32).fill(0xab));
+    const done = vi.fn();
+    const approved = added.approved().then(done);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(done).not.toHaveBeenCalled();
+    replies['login/begin'] = { attempt: id, document: 'login' };
+    await vi.advanceTimersByTimeAsync(2_000);
+    await approved;
+    expect(join.browserLogin.mock.calls[0][1].owner).toEqual(new Uint8Array(32).fill(7));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('stops waiting when nobody approves the device in time', async () => {
+  vi.useFakeTimers();
+  try {
+    deviceReplies(Array(32).fill(7));
+    delete replies['login/begin'];
+    const { approved } = await addDevice(module, secret, signal());
+    const refused = approved().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(63_000);
+    expect(await refused).toBeInstanceOf(Refused);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('never moves a device to another person or gateway', async () => {
+  deviceReplies(Array(32).fill(7));
+  await (await addDevice(module, secret, signal())).approved();
+  deviceReplies(Array(32).fill(8));
+  await expect(addDevice(module, secret, signal())).rejects.toThrow('another person');
+  replies.status = { gateway: Array(32).fill(1), claimed: true };
+  request.mockClear();
+  await expect(addDevice(module, secret, signal())).rejects.toThrow('another gateway');
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/v1/identity/status']);
+});
+
+it('forgets the key and the gateway of a device that nobody approved', async () => {
+  deviceReplies(Array(32).fill(7));
+  delete replies['device/begin'];
+  await expect(addDevice(module, secret, signal())).rejects.toBeInstanceOf(Refused);
+  expect(join.forgetDevice).toHaveBeenCalledTimes(1);
+  expect(localStorage).toHaveLength(0);
+  // A finished request whose page was closed leaves the way free for a claim.
+  deviceReplies(Array(32).fill(7));
+  await addDevice(module, secret, signal());
+  expect(pinnedGateway()).not.toBeNull();
+  replies['claim/finish'] = { claimed: true };
+  await claimGateway(module, `vis://owner/${gateway}#${secret}`, signal());
+  expect(join.forgetDevice).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem('vis.identity.owner')).toBeNull();
+});
+
+it('never forgets an approved device', async () => {
+  deviceReplies(Array(32).fill(7));
+  await (await addDevice(module, secret, signal())).approved();
+  await expect(addDevice(module, secret, new AbortController().signal).then(() => { throw new Error('added twice'); })).rejects.toThrow('added twice');
+  expect(join.forgetDevice).not.toHaveBeenCalled();
+  expect(localStorage.getItem('vis.identity.owner')).toBe('07'.repeat(32));
 });

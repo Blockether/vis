@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const client = vi.hoisted(() => ({
+  addDevice: vi.fn(),
   claimGateway: vi.fn(), joinGateway: vi.fn(), pinnedGateway: vi.fn(), saveRole: vi.fn(), signIn: vi.fn(),
   Refused: class Refused extends Error {},
 }));
@@ -98,4 +99,47 @@ it('claims with an owner link from the address only after Continue', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
   expect(await screen.findByText('Owner page')).toBeVisible();
   expect(client.claimGateway.mock.calls.map(args => args[1])).toEqual([link]);
+});
+
+const deviceLink = `https://gateway.example/#/identity?device=${'ab'.repeat(32)}`;
+
+it('adds this device only after a click and shows the number until the approval', async () => {
+  client.pinnedGateway.mockReturnValue(null);
+  let approve = () => {};
+  const approved = () => new Promise<void>(resolve => { approve = resolve; });
+  client.addDevice.mockImplementation(async () => {
+    // The real client pins the gateway before it asks.
+    client.pinnedGateway.mockReturnValue(new Uint8Array(32));
+    return { number: '042137', endsAt: 0, approved };
+  });
+  render(<IdentityHome signer={signer} attach={attach} invite={deviceLink} />);
+  const add = await screen.findByRole('button', { name: 'Add this device' });
+  expect(client.addDevice).not.toHaveBeenCalled();
+  expect(client.signIn).not.toHaveBeenCalled();
+  fireEvent.click(add);
+  expect(await screen.findByLabelText('Number')).toHaveTextContent('042137');
+  expect(client.addDevice.mock.calls[0][1]).toBe('ab'.repeat(32));
+  expect(screen.queryByText('Owner page')).toBeNull();
+  approve();
+  expect(await screen.findByText('Owner page')).toBeVisible();
+});
+
+it('opens nothing when the owner does not approve the device', async () => {
+  client.pinnedGateway.mockReturnValue(null);
+  client.addDevice.mockResolvedValue({ number: '042137', endsAt: 0, approved: async () => { throw new client.Refused(); } });
+  render(<IdentityHome signer={signer} attach={attach} invite={deviceLink} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Add this device' }));
+  expect(await screen.findByText('Could not use this link. Ask for a new one.')).toBeVisible();
+  expect(client.signIn).not.toHaveBeenCalled();
+  expect(screen.queryByText('Owner page')).toBeNull();
+});
+
+it('sends no code of another address to this gateway', async () => {
+  client.pinnedGateway.mockReturnValue(null);
+  render(<IdentityHome signer={signer} attach={attach} />);
+  const field = await screen.findByLabelText('Owner link or invitation');
+  fireEvent.change(field, { target: { value: deviceLink } });
+  fireEvent.submit(field);
+  expect(await screen.findByText(/opens another address/)).toBeVisible();
+  expect(client.addDevice).not.toHaveBeenCalled();
 });

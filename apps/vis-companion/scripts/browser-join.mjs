@@ -130,6 +130,72 @@ async function exerciseClaim(human, view) {
     .then(proof => new TextDecoder().decode(proof), () => null);
 }
 
+// A new device of the owner has no key of the person.
+async function exerciseDevice({ change, human }) {
+  const [{ enrollDevice, browserLogin, signDeviceApproval }, response] = await Promise.all([import('/browser-join'), fetch('/join.wasm')]);
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  const lease = new AbortController();
+  const gatewayId = new Uint8Array(32).fill(5);
+  const channel = { gatewayId, gatewayEpoch: 1, closed: lease.signal };
+  const id = async evidence => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(`vis:identity:genesis\0${JSON.parse(evidence)[0]}`))));
+  const owner = await id(human);
+  let client, document;
+  const result = await enrollDevice(module, channel, async (evidence, nonce) => {
+    client = evidence;
+    const issued_at = Date.now() - (change === 'expired' ? 61000 : 0);
+    const enrollment = { client_nonce: nonce, client_purpose: 'interactive', gateway_epoch: 1,
+      human: owner, human_epoch: 0, surface: 'browser' };
+    const body = { action: 'enroll', client: await id(evidence), enrollment,
+      epoch: 0, expires_at: issued_at + 60000, gateway: [...gatewayId], issued_at, nonce: Array(32).fill(3) };
+    if (change === 'nonce') enrollment.client_nonce = nonce.map(n => n ^ 1);
+    if (change === 'human') enrollment.human = body.client;
+    if (change === 'short') enrollment.human = [1];
+    if (change === 'client') body.client = owner;
+    if (change === 'gateway') body.gateway[0] ^= 1;
+    if (change === 'invitation') body.client_invitation = { enrollment };
+    if (change === 'closed') lease.abort();
+    document = JSON.stringify(body);
+    return document;
+  }).catch(() => null);
+  if (!result) return { ok: false, client };
+  const device = await id(client);
+  const login = pinned => {
+    const issued_at = Date.now();
+    return browserLogin(module, { ...channel, owner: pinned && new Uint8Array(pinned) }, JSON.stringify({
+      action: 'authenticate', client: device,
+      credential: { client_purpose: 'interactive', epochs: [1, 0, 0], generation: 0, human: owner, refresh: false, surface: 'browser' },
+      epoch: 0, expires_at: issued_at + 60000, gateway: [...gatewayId], issued_at, nonce: Array(32).fill(4),
+    })).then(() => true, () => false);
+  };
+  return { ok: true, client, device, document, proof: result.proof, isOwner: String(result.human) === String(owner),
+    logins: [await login(owner), await login(device), await login(undefined)],
+    approves: await signDeviceApproval(module, { gatewayId, gatewayEpoch: 1 }, document, new Uint8Array(device)).then(() => true, () => false) };
+}
+
+// The browser with the key of the person decides about devices.
+async function exerciseApproval({ document, client }) {
+  const [{ signDeviceApproval, signDeviceRemoval, enrollDevice }, response] = await Promise.all([import('/browser-join'), fetch('/join.wasm')]);
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  const gatewayId = new Uint8Array(32).fill(5);
+  const channel = { gatewayId, gatewayEpoch: 1 };
+  const text = proof => new TextDecoder().decode(proof);
+  const refused = promise => promise.then(() => false, () => true);
+  const id = new Uint8Array(client);
+  let asked = false;
+  return {
+    approval: text(await signDeviceApproval(module, channel, document, id)),
+    removal: text(await signDeviceRemoval(module, gatewayId, id)),
+    refusals: [
+      await refused(signDeviceApproval(module, channel, document, gatewayId)),
+      await refused(signDeviceApproval(module, { gatewayId: id, gatewayEpoch: 1 }, document, id)),
+      await refused(signDeviceApproval(module, channel, `${document} `, id)),
+      await refused(enrollDevice(module, { ...channel, closed: new AbortController().signal }, async () => { asked = true; return ''; })),
+      !asked,
+    ],
+  };
+}
+
 function ownerChallenge() {
   const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
   const gateway = Buffer.alloc(32, 5);
@@ -140,8 +206,9 @@ function ownerChallenge() {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    const page = await browser.newPage({ serviceWorkers: 'block' });
     const unexpected = [];
+    const open = async () => {
+    const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
     await page.route('**/*', route => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin === 'https://join.invalid') {
@@ -153,6 +220,9 @@ for (const engine of [chromium, webkit]) {
       return route.abort();
     });
     await page.goto('https://join.invalid/');
+    return page;
+    };
+    const page = await open();
     assert.equal((await page.evaluate(exercise, 'consent')).client, undefined);
     const first = await page.evaluate(exercise, 'valid');
     assert(first.ok);
@@ -180,6 +250,31 @@ for (const engine of [chromium, webkit]) {
     const claim = await page.evaluate(({ run, human }) => (0, eval)(`(${run})`)(human, true), { run: exerciseClaim.toString(), human: owner.human });
     check(owner.human, claim, ownerChallenge(), 'vis-installation-owner+jws');
     assert.equal(await page.evaluate(({ run, human }) => (0, eval)(`(${run})`)(human, false), { run: exerciseClaim.toString(), human: owner.human }), null);
+    const phone = await open();
+    const added = await phone.evaluate(exerciseDevice, { change: 'valid', human: owner.human });
+    assert(added.ok && added.isOwner);
+    check(added.client, added.proof, added.document, 'vis-client-proof+jws');
+    assert.deepEqual(added.logins, [true, false, false]);
+    assert.equal(added.approves, false);
+    await phone.reload();
+    for (const change of ['nonce', 'human', 'short', 'client', 'gateway', 'invitation', 'expired', 'closed']) {
+      const result = await phone.evaluate(exerciseDevice, { change, human: owner.human });
+      assert.equal(result.ok, false, change);
+      assert.equal(result.client, added.client, change);
+    }
+    const decided = await page.evaluate(exerciseApproval, { document: added.document, client: added.device });
+    check(owner.human, decided.approval, added.document, 'vis-client-enrollment+jws');
+    const hex = bytes => Buffer.from(bytes).toString('hex');
+    check(owner.human, decided.removal, JSON.stringify({ action: 'remove-device', client: hex(added.device), gateway: hex(Buffer.alloc(32, 5)) }), 'vis-revocation+jws');
+    assert.deepEqual(decided.refusals, [true, true, true, true, true]);
+    // Only a device without a person can forget its key.
+    const forget = async () => (await import('/browser-join')).forgetDevice();
+    await phone.evaluate(forget);
+    const fresh = await phone.evaluate(exerciseDevice, { change: 'valid', human: owner.human });
+    assert(fresh.ok && fresh.client !== added.client);
+    await page.evaluate(forget);
+    const again = await page.evaluate(exerciseApproval, { document: added.document, client: added.device });
+    check(owner.human, again.approval, added.document, 'vis-client-enrollment+jws');
     assert.deepEqual(unexpected, []);
     console.log(`${engine.name()}: both hybrid signatures, reload and refusal checks passed`);
   } finally {

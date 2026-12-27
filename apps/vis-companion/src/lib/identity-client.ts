@@ -2,10 +2,14 @@
 // The ticket stays in memory. A new login needs the local keys.
 import { connectBrowser } from './browser-channel';
 import { PIN, READER, ROLE, within } from './identity-transport';
-import { browserLogin, enrollOwner, localClientId, signOwnerClaim } from './browser-join';
+import { browserLogin, enrollDevice, enrollOwner, forgetDevice, localClientId, signOwnerClaim } from './browser-join';
 
+/** The person of a device that has no key of the person. */
+const OWNER = 'vis.identity.owner';
+/** Set while this browser waits to become a device. Until then its key and pins count for nothing. */
+const ADDING = 'vis.identity.adding';
 /** Keys of a private gateway never rotate, so its epoch stays at zero. */
-const EPOCH = 0;
+export const EPOCH = 0;
 const ownerLink = /^vis:\/\/owner\/([0-9a-f]{64})#([0-9a-f]{64})$/;
 
 export type Call = (operation: string, body: object) => Promise<unknown>;
@@ -61,6 +65,26 @@ export function pinGateway(gateway: Uint8Array, role: 'owner' | 'member'): void 
   localStorage.setItem(READER, toHex(crypto.getRandomValues(new Uint8Array(16))));
 }
 
+/** A device without a key of the person saves whom it belongs to. It never changes. */
+function pinOwner(human: ArrayLike<number>): void {
+  const pin = toHex(human);
+  const current = localStorage.getItem(OWNER);
+  if (pin.length !== 64 || (current && current !== pin)) throw new Error('This browser belongs to another person');
+  localStorage.setItem(OWNER, pin);
+}
+
+function pinnedOwner(): Uint8Array | undefined {
+  const pin = localStorage.getItem(OWNER);
+  return pin && /^[0-9a-f]{64}$/.test(pin) ? fromHex(pin) : undefined;
+}
+
+/** Undo a request that nobody approved. `own` leaves the newer request of another tab alone. */
+async function forgetRequest(own = localStorage.getItem(ADDING)): Promise<void> {
+  if (!own || localStorage.getItem(ADDING) !== own) return;
+  await forgetDevice();
+  for (const name of [PIN, ROLE, READER, OWNER, ADDING]) localStorage.removeItem(name);
+}
+
 /** The role as the gateway answers it now. An older pin has no role. */
 export function saveRole(role: 'owner' | 'member'): void {
   localStorage.setItem(ROLE, role);
@@ -81,6 +105,7 @@ export async function claimGateway(module: WebAssembly.Module, link: string, sig
   const gatewayId = fromHex(match[1]);
   // A link opened at the wrong address must not hand its secret to that gateway.
   if (toHex(await currentGateway(signal)) !== match[1]) throw new Error('This link belongs to another gateway');
+  await forgetRequest();
   const secret = fromHex(match[2]);
   const encode = new TextEncoder();
   let human = '';
@@ -115,6 +140,7 @@ export async function claimGateway(module: WebAssembly.Module, link: string, sig
  */
 export async function joinGateway(module: WebAssembly.Module, scan: string, signal: AbortSignal) {
   const gatewayId = await currentGateway(signal);
+  await forgetRequest();
   const pin = pinnedGateway();
   if (pin && toHex(pin) !== toHex(gatewayId)) throw new Error('This browser belongs to another gateway');
   let pending: unknown;
@@ -143,6 +169,61 @@ export async function joinGateway(module: WebAssembly.Module, scan: string, sign
       return receipt as number[];
     },
   }, module);
+}
+
+/** The gateway forgets an unanswered request of a device after this time. */
+const APPROVAL_MS = 60_000;
+
+/**
+ * Ask to add this browser as a device of the owner. It makes only its own key. The owner
+ * compares `number` and approves where the key of the person is. `approved` then logs in.
+ */
+export async function addDevice(module: WebAssembly.Module, secret: string, signal: AbortSignal):
+  Promise<{ number: string; endsAt: number; approved: () => Promise<void> }> {
+  if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error('Invalid device link');
+  const gatewayId = await currentGateway(signal);
+  await forgetRequest();
+  const pin = pinnedGateway();
+  if (pin && toHex(pin) !== toHex(gatewayId)) throw new Error('This browser belongs to another gateway');
+  const own = pin ? null : toHex(crypto.getRandomValues(new Uint8Array(16)));
+  if (own) localStorage.setItem(ADDING, own);
+  let pending: unknown;
+  let endsAt = 0;
+  let number: unknown;
+  try {
+    const { human, proof } = await enrollDevice(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal }, async (client, nonce) => {
+      endsAt = Date.now() + APPROVAL_MS;
+      const reply = attempt(await send('device/begin', { secret, client, nonce }, signal));
+      pending = reply.attempt;
+      return reply.document;
+    });
+    pinOwner(human);
+    pinGateway(gatewayId, 'owner');
+    ({ number } = record(await send('device/finish', { attempt: pending, proof }, signal)));
+    if (typeof number !== 'string' || !/^\d{6}$/.test(number)) throw new Error('Invalid reply');
+  } catch (error) {
+    if (own) await forgetRequest(own);
+    throw error;
+  }
+  return {
+    number, endsAt,
+    async approved() {
+      for (;;) {
+        signal.throwIfAborted();
+        try {
+          await sharedLogin(module);
+          return;
+        } catch (error) {
+          if (Date.now() >= endsAt) {
+            // A lost connection does not say that the owner refused.
+            if (own && error instanceof Refused) await forgetRequest(own);
+            throw error;
+          }
+        }
+        await within(new Promise(resolve => { setTimeout(resolve, 2_000); }), signal);
+      }
+    },
+  };
 }
 
 /** The gateway accepts a ticket for five minutes. Log in again before that. */
@@ -203,6 +284,8 @@ async function renew(module: WebAssembly.Module, dead: string | null): Promise<s
   const since = Date.now();
   const end = AbortSignal.timeout(LOGIN_MS);
   const bearer = await within(prove(module, end), end);
+  // The gateway knows this device now.
+  localStorage.removeItem(ADDING);
   held = { bearer, since };
   tabs?.postMessage(held);
   return bearer;
@@ -262,7 +345,7 @@ async function prove(module: WebAssembly.Module, signal: AbortSignal): Promise<s
   if (!gatewayId || !client) throw new Error('This browser has not joined a gateway');
   const { attempt: pending, document } = attempt(await send('login/begin', { client }, signal));
   // The proof names the pinned gateway. Another gateway cannot use it.
-  const proof = await browserLogin(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal }, document);
+  const proof = await browserLogin(module, { gatewayId, gatewayEpoch: EPOCH, closed: signal, owner: pinnedOwner() }, document);
   const { ticket } = record(await send('login/finish', {
     attempt: pending, proof: new TextDecoder().decode(proof),
   }, signal));

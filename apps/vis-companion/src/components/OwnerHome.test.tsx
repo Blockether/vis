@@ -8,6 +8,7 @@ import { Refused } from '../lib/identity-client';
 import { OwnerHome } from './OwnerHome';
 
 afterEach(cleanup);
+const signer = vi.fn(async () => ({}) as WebAssembly.Module);
 const bob = 'b'.repeat(64);
 const eve = 'e'.repeat(64);
 
@@ -30,7 +31,7 @@ function gateway(replies: Record<string, unknown> = {}) {
 
 it('shows shares and Council links only at the member they belong to', async () => {
   const call = gateway();
-  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} signer={signer} />);
   const first = within(await screen.findByRole('region', { name: 'Bob' }));
   const second = within(screen.getByRole('region', { name: `Member ${eve.slice(0, 8)}` }));
   expect(first.getByText('Growth · Read-only')).toBeVisible();
@@ -49,7 +50,7 @@ it('keeps a joined Council link and its file after a refresh', async () => {
       file: { name: 'note.md', media_type: 'text/markdown', version: 1, text: 'Account activations: 42' },
     },
   });
-  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} signer={signer} />);
   await screen.findByRole('region', { name: 'Bob' });
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Shared Space Council' }));
@@ -61,7 +62,7 @@ it('keeps a joined Council link and its file after a refresh', async () => {
 
 it('removes exactly the confirmed person', async () => {
   const call = gateway();
-  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} signer={signer} />);
   const row = within(await screen.findByRole('region', { name: 'Bob' }));
   fireEvent.click(row.getByRole('button', { name: 'Remove access' }));
   expect(call).not.toHaveBeenCalledWith('people/remove', expect.anything());
@@ -73,7 +74,7 @@ it('removes exactly the confirmed person', async () => {
 it('shows no people after a refused load and can try again', async () => {
   const call = gateway();
   call.mockRejectedValueOnce(new Error('/private/path'));
-  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} />);
+  render(<OwnerHome call={call} machine="gateway" attach={vi.fn()} signer={signer} />);
   await screen.findByText('Could not load people. Try Refresh.');
   expect(screen.queryByText(/private/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -82,7 +83,7 @@ it('shows no people after a refused load and can try again', async () => {
 
 it('opens the sessions of this gateway and says when it cannot', async () => {
   openSessions.mockRejectedValueOnce(new Error('/private/path')).mockResolvedValueOnce(undefined);
-  render(<OwnerHome call={gateway()} machine="gateway" attach={vi.fn()} />);
+  render(<OwnerHome call={gateway()} machine="gateway" attach={vi.fn()} signer={signer} />);
   await screen.findByRole('region', { name: 'Bob' });
   fireEvent.click(screen.getByRole('button', { name: 'Open sessions' }));
   await screen.findByText('Could not open sessions. Try again.');

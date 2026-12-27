@@ -86,7 +86,30 @@ mod browser {
         Ok(())
     }
 
-    fn sign_owner(len: usize, size: usize) -> Result<(), Invalid> {
+    /// Exactly the text that the gateway shows for the removal of one device.
+    fn device_removal(document: &[u8]) -> Result<(), Invalid> {
+        let text = std::str::from_utf8(document).map_err(|_| Invalid)?;
+        let (client, gateway) = text
+            .strip_prefix("{\"action\":\"remove-device\",\"client\":\"")
+            .and_then(|rest| rest.strip_suffix("\"}"))
+            .and_then(|rest| rest.split_once("\",\"gateway\":\""))
+            .ok_or(Invalid)?;
+        let is_id =
+            |id: &str| id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if is_id(client) && is_id(gateway) {
+            Ok(())
+        } else {
+            Err(Invalid)
+        }
+    }
+
+    /// `check` admits only the text that belongs to `purpose`.
+    fn sign_text(
+        len: usize,
+        size: usize,
+        purpose: Purpose,
+        check: fn(&[u8]) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
         if len == 0 || size > 512 {
             return Err(Invalid);
         }
@@ -96,11 +119,11 @@ mod browser {
         if unsafe { read_document(document.as_mut_ptr(), size) } != 1 {
             return Err(Invalid);
         }
-        owner_challenge(&document)?;
+        check(&document)?;
         let context = Context {
             signer: genesis.id(),
             epoch: 0,
-            purpose: Purpose::InstallationOwner,
+            purpose,
         };
         let proof = pair.sign(context, &document)?;
         // SAFETY: only the public proof is copied synchronously.
@@ -112,7 +135,12 @@ mod browser {
 
     #[unsafe(no_mangle)]
     pub extern "C" fn installation_owner(len: usize, size: usize) -> bool {
-        sign_owner(len, size).is_ok()
+        sign_text(len, size, Purpose::InstallationOwner, owner_challenge).is_ok()
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn remove_device(len: usize, size: usize) -> bool {
+        sign_text(len, size, Purpose::Revocation, device_removal).is_ok()
     }
 
     fn apply(human: bool, len: usize, size: usize) -> Result<(), Invalid> {

@@ -1,8 +1,8 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { isPersonInvitation, type EnrollmentPrompt } from '../lib/enrollment';
-import { type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '../lib/identity-client';
+import { addDevice, type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '../lib/identity-client';
 import type { Attach } from '../lib/identity-council';
-import { identityLink } from '../lib/identity-link';
+import { deviceSecret, identityLink, isElsewhere } from '../lib/identity-link';
 import { people } from '../lib/identity-people';
 import { Enrollment } from './Enrollment';
 import { MemberHome } from './MemberHome';
@@ -12,7 +12,9 @@ import { Input } from './ui/input';
 
 type Signer = () => Promise<WebAssembly.Module>;
 type View =
-  | { phase: 'busy' | 'link' | 'refused' | 'failed' }
+  | { phase: 'busy' | 'link' | 'refused' | 'failed' | 'elsewhere' }
+  | { phase: 'add'; secret: string }
+  | { phase: 'waiting'; number: string }
   | { phase: 'invited'; prompt: EnrollmentPrompt }
   | { phase: 'owner' | 'member'; call: Call };
 
@@ -45,24 +47,38 @@ async function follow(link: string, signer: Signer, signal: AbortSignal): Promis
 
 /** The signed-in page of one activated gateway. It never opens the paired fleet. */
 export function IdentityHome({ signer, attach, invite = null }: { signer: Signer; attach: Attach; invite?: string | null }) {
-  const [view, setView] = useState<View>({ phase: 'busy' });
+  const secret = invite && deviceSecret(invite);
+  // A page must not join a device to a gateway before the person says so.
+  const [view, setView] = useState<View>(secret ? { phase: 'add', secret } : { phase: 'busy' });
   const [round, setRound] = useState(0);
   // An owner link works once, so it waits in the field for the person.
-  const [link, setLink] = useState(invite && !isPersonInvitation(invite) ? invite : '');
+  const [link, setLink] = useState(invite && !secret && !isPersonInvitation(invite) ? invite : '');
   const lease = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     lease.current = controller;
+    if (round === 0 && secret) return () => controller.abort();
     const invited = round === 0 && invite && isPersonInvitation(invite) ? invite : null;
     (invited ? follow(invited, signer, controller.signal) : enter(signer, controller.signal))
       .then(next => { if (!controller.signal.aborted) setView(next); })
       .catch(() => { if (!controller.signal.aborted) setView({ phase: invited ? 'failed' : 'refused' }); });
     return () => controller.abort();
-  }, [signer, round, invite]);
+  }, [signer, round, invite, secret]);
 
   function retry() {
     setView({ phase: 'busy' });
     setRound(round + 1);
+  }
+  function add(code: string) {
+    const signal = lease.current?.signal;
+    if (!signal) return;
+    setView({ phase: 'busy' });
+    void (async (): Promise<View> => {
+      const { number, approved } = await addDevice(await signer(), code, signal);
+      if (!signal.aborted) setView({ phase: 'waiting', number });
+      await approved();
+      return enter(signer, signal);
+    })().catch((): View => ({ phase: 'failed' })).then(next => { if (!signal.aborted) setView(next); });
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -70,16 +86,37 @@ export function IdentityHome({ signer, attach, invite = null }: { signer: Signer
     const text = link.trim();
     if (!signal || !text) return;
     setLink('');
+    const code = deviceSecret(text);
+    if (code) {
+      if (isElsewhere(text, location.origin)) setView({ phase: 'elsewhere' });
+      else add(code);
+      return;
+    }
     setView({ phase: 'busy' });
     void follow(identityLink(text) ?? text, signer, signal).catch((): View => ({ phase: 'failed' }))
       .then(next => { if (!signal.aborted) setView(next); });
   }
 
   if (view.phase === 'owner' && 'call' in view) {
-    return <OwnerHome call={view.call} machine={location.host} attach={attach} />;
+    return <OwnerHome call={view.call} machine={location.host} attach={attach} signer={signer} />;
   }
   if (view.phase === 'member' && 'call' in view) return <MemberHome call={view.call} />;
   if ('prompt' in view) return <Enrollment prompt={view.prompt} onClose={retry} />;
+  if ('secret' in view) {
+    return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
+      <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
+      <p>Add this device to your gateway? You approve it in the browser that shows the code.</p>
+      <Button nativeClick className="self-start" onClick={() => add(view.secret)}>Add this device</Button>
+    </main>;
+  }
+  if ('number' in view) {
+    return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
+      <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
+      <p>Compare this number with the browser that shows the code. Approve there within one minute.</p>
+      <output aria-label="Number" className="type-navigation-title">{view.number}</output>
+      <output>Waiting for the approval…</output>
+    </main>;
+  }
   if (view.phase === 'busy') return <output>Connecting…</output>;
   return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">
     <h1 className="type-navigation-title"><bdi>{location.host}</bdi></h1>
@@ -87,6 +124,7 @@ export function IdentityHome({ signer, attach, invite = null }: { signer: Signer
       <output>Could not sign in. The owner may not have approved this browser yet.</output>
       <Button nativeClick variant="outline" onClick={retry}>Try again</Button>
     </>}
+    {view.phase === 'elsewhere' && <output>This link opens another address. Open it in the browser instead.</output>}
     {view.phase === 'failed' && <output>Could not use this link. Ask for a new one.</output>}
     <form className="flex flex-col gap-(--layout-gap)" onSubmit={submit}>
       <label htmlFor="identity-link">Owner link or invitation</label>

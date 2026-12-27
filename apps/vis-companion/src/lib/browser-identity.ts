@@ -95,6 +95,41 @@ export async function loadClient(backend: ClientBackend): Promise<Uint8Array | n
   return row === undefined ? null : useKey(row, 'client', backend, (_, evidence) => evidence);
 }
 
+/** The key of a device that belongs to a person elsewhere. Never touch a local person. */
+export async function deviceClient(backend: ClientBackend): Promise<void> {
+  const row = await access();
+  if ((row as { human?: Wrapped } | undefined)?.human) throw new Error('This browser already belongs to a person');
+  if (row === undefined) await enrollClient(backend);
+}
+
+/** Drop the key of a device that nobody approved. A row with a person always stays. */
+export function forgetDevice(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(database, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(table);
+    request.onerror = () => reject(new Error('Client storage unavailable'));
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(table, 'readwrite');
+      const store = tx.objectStore(table);
+      const found = store.get(slot);
+      found.onsuccess = () => {
+        const row = found.result as { human?: Wrapped } | undefined;
+        if (row && !row.human) store.delete(slot);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(new Error('Client storage transaction failed'));
+      db.close();
+    };
+  });
+}
+
+/** The public evidence of the local person, or null without one. */
+export async function loadPerson(backend: ClientBackend): Promise<Uint8Array | null> {
+  const person = (await access() as { human?: Wrapped } | undefined)?.human;
+  return person ? useKey(person, 'human', backend, (_, evidence) => evidence.slice()) : null;
+}
+
 export interface LocalSigner extends ClientBackend {
   sign(seeds: Uint8Array, evidence: Uint8Array, document: Uint8Array): Uint8Array;
 }
@@ -111,19 +146,23 @@ export async function signLocalView(backend: LocalSigner, expected: Uint8Array, 
 }
 
 // Authentication never creates or repairs a pair, and never signs with the human key.
+// The challenge gets null for the person when this device has only its own key.
 export async function storedClientProof(client: LocalSigner, human: LocalSigner,
-  challenge: (client: Uint8Array, human: Uint8Array) => Promise<Uint8Array>) {
+  challenge: (client: Uint8Array, human: Uint8Array | null) => Promise<Uint8Array>) {
   const row = await access();
-  const owner = (row as { human?: Wrapped } | undefined)?.human;
-  if (!owner) throw new Error('Missing local person');
-  const { humanEvidence, clientEvidence } = await useKey(owner, 'human', human, (_, evidence) => evidence.slice())
-    .then(humanEvidence => useKey(row, 'client', client, (_, evidence) => ({ humanEvidence, clientEvidence: evidence.slice() })));
+  if (row === undefined) throw new Error('Missing local client');
+  const owner = (row as { human?: Wrapped }).human;
+  const humanEvidence = owner ? await useKey(owner, 'human', human, (_, evidence) => evidence.slice()) : null;
+  const clientEvidence = await useKey(row, 'client', client, (_, evidence) => evidence.slice());
   // Reopen only after checking the challenge, in case another tab cleared the pair.
   const { document, current } = await challenge(clientEvidence, humanEvidence)
     .then(async document => ({ document, current: await access() }));
   const person = (current as { human?: Wrapped } | undefined)?.human;
-  if (!person || !(person.evidence instanceof Uint8Array) || humanEvidence.length !== person.evidence.length ||
-      humanEvidence.some((x, i) => person.evidence[i] !== x)) throw new Error('Local person changed');
+  const isSame = humanEvidence && person
+    ? person.evidence instanceof Uint8Array && humanEvidence.length === person.evidence.length &&
+      humanEvidence.every((x, i) => person.evidence[i] === x)
+    : !humanEvidence && !person;
+  if (current === undefined || !isSame) throw new Error('Local person changed');
   return useKey(current, 'client', client, (seeds, evidence) => {
     if (clientEvidence.length !== evidence.length || clientEvidence.some((x, i) => evidence[i] !== x)) throw new Error('Device changed');
     return client.sign(seeds, evidence, document);

@@ -7,17 +7,17 @@ export type Person = { human: string; name: string | null; role: string };
 type Row = { id: string; title: string | null };
 type Message = { turn_id: string; question: string; answer: string | null };
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid reply');
   return value as Record<string, unknown>;
 }
 
-function list(value: unknown): Record<string, unknown>[] {
+export function list(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error('Invalid reply');
   return value.map(record);
 }
 
-function text(value: unknown): string {
+export function text(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error('Invalid reply');
   return value;
 }
@@ -27,7 +27,7 @@ function optional(value: unknown): string | null {
   throw new Error('Invalid reply');
 }
 
-function key(value: unknown): string {
+export function key(value: unknown): string {
   const id = text(value);
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid reply');
   return id;
@@ -54,6 +54,18 @@ export async function people(call: Call): Promise<Person[]> {
     .map(({ human, name, role }) => ({ human: key(human), name: optional(name), role: text(role) }));
 }
 
+/** The addresses of a one-time code, each with its link and QR code. */
+export function codePages(pages: unknown) {
+  return list(pages).map(({ address, link, modules }) => {
+    // Without HTTPS the address has no link.
+    if (link === null) return { address: text(address), link, modules: [] };
+    if (!Array.isArray(modules) || !modules.length || !modules.every(dark => typeof dark === 'boolean')) {
+      throw new Error('Invalid reply');
+    }
+    return { address: text(address), link: text(link), modules: modules as boolean[] };
+  });
+}
+
 export function invitations(call: Call, machine: string) {
   return {
     machine,
@@ -61,14 +73,7 @@ export function invitations(call: Call, machine: string) {
       const { pages, expires_at } = record(await call('invite', { page: location.origin }));
       return {
         expiresAt: count(expires_at),
-        pages: list(pages).map(({ address, link, modules }) => {
-          // Without HTTPS the address has no link.
-          if (link === null) return { address: text(address), link, modules: [] };
-          if (!Array.isArray(modules) || !modules.length || !modules.every(dark => typeof dark === 'boolean')) {
-            throw new Error('Invalid reply');
-          }
-          return { address: text(address), link: text(link), modules: modules as boolean[] };
-        }),
+        pages: codePages(pages),
       };
     },
     async scan(code: string) {

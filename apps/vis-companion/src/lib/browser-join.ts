@@ -1,6 +1,7 @@
 // Private, fresh browser enrollment only. The host supplies the audited local
 // module and a pinned channel. Neither comes from the invitation or the peer.
-import { loadClient, localPair, signLocalView, storedClientProof, type LocalSigner } from './browser-identity';
+import { deviceClient, loadClient, loadPerson, localPair, signLocalView, storedClientProof, type LocalSigner } from './browser-identity';
+export { forgetDevice } from './browser-identity';
 import { prepareEnrollment, type VerifiedOffer } from './enrollment';
 
 type Evidence = { client: Uint8Array; human: Uint8Array; clientNonce: Uint8Array };
@@ -14,7 +15,7 @@ export interface PersonChannel extends Omit<VerifiedOffer, 'begin'> {
   submit(proofs: Signed): Promise<void>;
 }
 
-type LocalView = 'application_profile' | 'installation_owner';
+type LocalView = 'application_profile' | 'installation_owner' | 'remove_device';
 
 function signer(module: WebAssembly.Module, human: boolean, view?: LocalView): LocalSigner {
   function call(seeds: Uint8Array, evidence: Uint8Array, document = new Uint8Array()) {
@@ -158,9 +159,81 @@ export async function enrollOwner(module: WebAssembly.Module, channel: {
   if (receipt !== 'ok') throw new Error('Owner enrollment rejected');
 }
 
-// Only a host-pinned connection may request this proof. No refresh or rotation.
-export async function browserLogin(module: WebAssembly.Module, channel: {
+function enrollmentTerms(raw: string): { human: number[]; client_nonce: number[] } {
+  const parsed: unknown = JSON.parse(raw);
+  const terms = parsed && typeof parsed === 'object' && 'enrollment' in parsed ? parsed.enrollment : null;
+  if (!terms || typeof terms !== 'object' || !('human' in terms) || !('client_nonce' in terms)) throw new Error('Invalid challenge');
+  const bytes = (value: unknown): value is number[] => Array.isArray(value) && value.length === 32 &&
+    value.every(n => Number.isInteger(n) && n >= 0 && n <= 255);
+  const { human, client_nonce } = terms;
+  if (!bytes(human) || !bytes(client_nonce)) throw new Error('Invalid challenge');
+  return { human, client_nonce };
+}
+
+function deviceTerms(human: number[], client_nonce: number[], gatewayEpoch: number) {
+  return { enrollment: {
+    client_nonce, client_purpose: 'interactive', gateway_epoch: gatewayEpoch, human, human_epoch: 0, surface: 'browser',
+  } };
+}
+
+/**
+ * Ask to become one more device of the owner, with the key of this device alone. The
+ * gateway names the owner. Keep that id: later logins must name the same person.
+ */
+export async function enrollDevice(module: WebAssembly.Module, channel: {
   gatewayId: Uint8Array; gatewayEpoch: number; closed: AbortSignal;
+}, begin: (client: string, nonce: number[]) => Promise<string>): Promise<{ human: number[]; proof: string }> {
+  const { closed, gatewayEpoch } = channel;
+  const gateway = Array.from(channel.gatewayId);
+  if (closed.aborted || gateway.length !== 32) throw new Error('Invalid enrollment channel');
+  await deviceClient(signer(module, false));
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)));
+  const decode = new TextDecoder('utf-8', { fatal: true });
+  let owner: number[] = [];
+  const proof = await storedClientProof(signer(module, false), signer(module, true), async (device, person) => {
+    if (person) throw new Error('This browser already belongs to a person');
+    const client = await identity(device);
+    const raw = await begin(decode.decode(device), nonce.slice());
+    if (closed.aborted || typeof raw !== 'string' || raw.length > 4096) throw new Error('Invalid challenge');
+    owner = enrollmentTerms(raw).human;
+    if ([client, gateway].some(id => String(id) === String(owner))) throw new Error('Invalid owner');
+    return checkedDocument(new TextEncoder().encode(raw), deviceTerms(owner, nonce, gatewayEpoch), gateway, client, Date.now());
+  });
+  if (closed.aborted) throw new Error('Inactive enrollment');
+  return { human: owner, proof: decode.decode(proof) };
+}
+
+/** Approve the shown device with the key of the person. It works only where that key is. */
+export async function signDeviceApproval(module: WebAssembly.Module, channel: {
+  gatewayId: Uint8Array; gatewayEpoch: number;
+}, raw: string, client: Uint8Array): Promise<Uint8Array> {
+  const person = await loadPerson(signer(module, true));
+  if (!person) throw new Error('Missing local person');
+  const { human, client_nonce } = enrollmentTerms(raw);
+  if (String(human) !== String(await identity(person))) throw new Error('Wrong person');
+  const document = checkedDocument(new TextEncoder().encode(raw), deviceTerms(human, client_nonce, channel.gatewayEpoch),
+    Array.from(channel.gatewayId), Array.from(client), Date.now());
+  return signLocalView(signer(module, true), person, document);
+}
+
+/** End one device of the person. The text is fixed here and never comes from the gateway. */
+export async function signDeviceRemoval(module: WebAssembly.Module, gatewayId: Uint8Array, client: Uint8Array): Promise<Uint8Array> {
+  const person = await loadPerson(signer(module, true));
+  if (!person) throw new Error('Missing local person');
+  const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+  const text = JSON.stringify({ action: 'remove-device', client: hex(client), gateway: hex(gatewayId) });
+  return signLocalView(signer(module, true, 'remove_device'), person, new TextEncoder().encode(text));
+}
+
+/** Does this browser hold the key of the person? Only then it can add or end devices. */
+export async function hasLocalPerson(module: WebAssembly.Module): Promise<boolean> {
+  return await loadPerson(signer(module, true)) !== null;
+}
+
+// Only a host-pinned connection may request this proof. No refresh or rotation. A
+// device without a local person needs the owner that it saved at its enrollment.
+export async function browserLogin(module: WebAssembly.Module, channel: {
+  gatewayId: Uint8Array; gatewayEpoch: number; closed: AbortSignal; owner?: Uint8Array;
 }, raw: string) {
   const { closed, gatewayEpoch } = channel;
   const gateway = Array.from(channel.gatewayId);
@@ -186,7 +259,9 @@ export async function browserLogin(module: WebAssembly.Module, channel: {
       !nonce.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid login');
   check();
   const proof = await storedClientProof(signer(module, false), signer(module, true), async (device, person) => {
-    const [client, human] = await Promise.all([identity(device), identity(person)]);
+    const client = await identity(device);
+    const human = person ? await identity(person) : Array.from(channel.owner ?? []);
+    if (human.length !== 32) throw new Error('Missing local person');
     const expected = JSON.stringify({
       action: 'authenticate', client,
       credential: { client_purpose: 'interactive', epochs: [gatewayEpoch, 0, 0], generation, human, refresh: false, surface: 'browser' },
