@@ -20,6 +20,11 @@ use vis_extension::{
 use vis_lang::{ReplResult, ReplSession};
 use vis_lang::{fs::PathExt as _, json::or_default};
 
+/// The oldest Node of a REPL: its driver needs `module.stripTypeScriptTypes`.
+const MIN_NODE: (u32, u32, u32) = (22, 18, 0);
+/// The oldest Bun of a REPL: its driver needs `replMode` of the transpiler.
+const MIN_BUN: (u32, u32, u32) = (1, 4, 5);
+
 /// The driver writes it when it can evaluate.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -457,11 +462,7 @@ async fn finish_start(
                 if ready.runtime != selected {
                     return Err(Error::InvalidResult);
                 }
-                let min = if selected == "bun" {
-                    runtime::MIN_BUN
-                } else {
-                    runtime::MIN_NODE
-                };
+                let min = if selected == "bun" { MIN_BUN } else { MIN_NODE };
                 let version = ready.version.as_str();
                 let mut numbers = version
                     .trim_start_matches('v')

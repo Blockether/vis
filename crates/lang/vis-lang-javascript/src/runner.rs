@@ -23,8 +23,21 @@ use crate::{Args, fault, json::Manifest, runtime};
 
 /// How much of the runner's own output the result keeps.
 const OUTPUT_TAIL: usize = 20_000;
-/// What node:test looks for inside a directory.
-const NODE_TEST_FILES: &str = "**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts}";
+/// What node:test runs of a directory.
+const NODE_TEST_FILES: [&str; 12] = [
+    ".test.js",
+    ".test.mjs",
+    ".test.cjs",
+    ".test.ts",
+    ".test.mts",
+    ".test.cts",
+    ".spec.js",
+    ".spec.mjs",
+    ".spec.cjs",
+    ".spec.ts",
+    ".spec.mts",
+    ".spec.cts",
+];
 /// The runners that `package.json` can declare, in the order they win.
 const DECLARED: [&str; 2] = ["vitest", "jest"];
 /// Why a declared runner cannot run on Bun.
@@ -96,6 +109,9 @@ pub async fn tests(
             .map_err(|error| fault(format!("{name} wrote invalid JSON: {error}\n{}", details())))?;
         json_result(parsed, root, &output, duration_ms)
     };
+    if name == "bun" {
+        explain(&mut counted.failures, &printed, root);
+    }
     if !ran.is_ok() && counted.failed == 0 {
         counted.is_passed = false;
         counted.output = format!("{}\n{}", details(), counted.output);
@@ -198,12 +214,12 @@ fn argv(root: &Path, name: &str, options: &Options, report: &Path) -> Result<Vec
         "vitest" => vitest_argv(root, options, report)?,
         "jest" => jest_argv(root, options, report)?,
         "bun" => bun_argv(options, report),
-        _ => node_argv(root, options, report),
+        _ => node_argv(root, options, report)?,
     })
 }
 
 /// node:test has no failure limit, so it runs every test.
-fn node_argv(root: &Path, options: &Options, report: &Path) -> Vec<String> {
+fn node_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String>> {
     let mut argv: Vec<String> = [
         "node",
         "--test",
@@ -218,8 +234,8 @@ fn node_argv(root: &Path, options: &Options, report: &Path) -> Vec<String> {
     if !options.keyword.is_empty() {
         argv.push(format!("--test-name-pattern={}", options.keyword));
     }
-    argv.extend(node_paths(root, &options.paths));
-    argv
+    argv.extend(node_paths(root, &options.paths)?);
+    Ok(argv)
 }
 
 fn bun_argv(options: &Options, report: &Path) -> Vec<String> {
@@ -282,19 +298,28 @@ fn vitest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<Stri
     Ok(argv)
 }
 
-/// node:test reads a directory as a file, so a directory becomes a glob.
-fn node_paths(root: &Path, paths: &[String]) -> Vec<String> {
-    paths
-        .iter()
-        .map(|path| {
-            let named = path.trim_end_matches('/');
-            if root.join(named).dir_exists() {
-                format!("{named}/{NODE_TEST_FILES}")
-            } else {
-                path.clone()
-            }
-        })
-        .collect()
+/// Only a newer node:test reads a glob, so a directory becomes its test files.
+fn node_paths(root: &Path, paths: &[String]) -> Result<Vec<String>> {
+    let mut named = Vec::new();
+    for path in paths {
+        let directory = root.join(path);
+        if !directory.dir_exists() {
+            named.push(path.clone());
+            continue;
+        }
+        let files = vis_lang::source_files(&[directory], &NODE_TEST_FILES, usize::MAX)?;
+        if files.is_empty() {
+            return Err(fault(format!(
+                "{path} has no test files; node:test runs *.test.* and *.spec.* files"
+            )));
+        }
+        named.extend(
+            files
+                .iter()
+                .map(|file| relative(&file.to_string_lossy(), root)),
+        );
+    }
+    Ok(named)
 }
 
 /// A file path as the result spells it: relative to the project when it is inside.
@@ -533,6 +558,50 @@ fn unloaded(output: &str, root: &Path) -> Vec<TestFailure> {
     rows
 }
 
+/// Gives each failure without a reason the one that bun test printed.
+///
+/// Bun before 1.4 reports only the kind of an error. Its output has the error
+/// above the `(fail)` line of the test, in the order of the report.
+fn explain(failures: &mut [TestFailure], printed: &str, root: &Path) {
+    let mut told = printed_failures(printed).into_iter();
+    for row in failures.iter_mut().filter(|row| row.message.is_empty()) {
+        let Some((title, reason)) = told.find(|(title, _)| title.ends_with(&row.test)) else {
+            continue;
+        };
+        row.test = title;
+        row.line = line_in(&reason, &row.path);
+        row.message = readable(&reason, root, &row.path, row.line);
+    }
+}
+
+/// The title and the error of each `(fail)` line that bun test printed.
+fn printed_failures(printed: &str) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    let mut above = Vec::new();
+    for line in printed.lines() {
+        if let Some(title) = line.strip_prefix("(fail) ") {
+            // A caret line ends the source excerpt; the error follows it.
+            let mut error = above.iter().copied();
+            error.by_ref().find(|line: &&str| line.trim() == "^");
+            let error = error.collect::<Vec<_>>();
+            // The time is there only when the test took some.
+            let title = title
+                .strip_suffix("ms]")
+                .and_then(|timed| timed.rsplit_once(" ["))
+                .map_or(title, |(title, _)| title);
+            rows.push((title.replace(" > ", " › "), error.join("\n")));
+        } else if !["(pass) ", "(skip) ", "(todo) "]
+            .iter()
+            .any(|mark| line.starts_with(mark))
+        {
+            above.push(line);
+            continue;
+        }
+        above.clear();
+    }
+    rows
+}
+
 /// The file a `bun test` output line names, with the `::group::` a CI adds.
 fn unloaded_file(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("::group::").unwrap_or(line);
@@ -596,10 +665,14 @@ impl JUnit<'_> {
     fn walk(&mut self, parent: vis_lang::junit::Node, titles: &[String]) {
         for child in parent.children().filter(|child| child.is_element()) {
             match child.tag_name().name() {
-                // bun test wraps each file in a suite named after the file.
+                // bun test wraps each file in a suite named after the file. Before 1.3
+                // only its cases name that file.
                 "testsuite" => {
                     let name = child.attribute("name").unwrap_or_default();
-                    if name == child.attribute("file").unwrap_or_default() {
+                    let file = child
+                        .attribute("file")
+                        .or_else(|| child.children().find_map(|case| case.attribute("file")));
+                    if name == file.unwrap_or_default() {
                         self.walk(child, titles);
                     } else {
                         let mut nested = titles.to_vec();
@@ -1106,6 +1179,75 @@ Error [ERR_TEST_FAILURE]: 2 == 3
         assert_eq!(failure.message.matches("Expected: 3").count(), 1);
     }
     #[test]
+    fn a_bun_that_reports_no_reason_is_read_from_its_output() {
+        // What bun 1.2.15 writes: the report names only the kind of the error.
+        let xml = r#"<testsuites name="bun test" tests="4" failures="3">
+  <testsuite name="a.test.ts" tests="4" failures="3">
+    <testcase name="good" classname="group" time="0" file="a.test.ts" assertions="0" />
+    <testcase name="bad" classname="group" time="0" file="a.test.ts" assertions="1">
+      <failure type="AssertionError" />
+    </testcase>
+    <testcase name="thrown" classname="group" time="0" file="a.test.ts" assertions="0">
+      <failure type="AssertionError" />
+    </testcase>
+    <testcase name="late" classname="" time="0" file="a.test.ts" assertions="0">
+      <failure type="AssertionError" />
+    </testcase>
+  </testsuite>
+</testsuites>"#;
+        let printed = "bun test v1.2.15 (df017990)
+
+a.test.ts:
+(pass) group > good
+noise
+2 | function helper() { throw new TypeError('boom'); }
+3 |   test('bad', () => { expect(1).toBe(2); });
+                                    ^
+error: expect(received).toBe(expected)
+
+Expected: 2
+Received: 1
+
+      at <anonymous> (/project/a.test.ts:3:33)
+(fail) group > bad [1.85ms]
+2 | function helper() { throw new TypeError('boom'); }
+                              ^
+TypeError: boom
+      at helper (/project/src/helper.ts:2:27)
+      at <anonymous> (/project/a.test.ts:4:26)
+(fail) group > thrown [0.07ms]
+(fail) late
+
+ 1 pass
+ 3 fail
+";
+        let root = Path::new("/project");
+        let mut counted = junit_result(xml, root, "", 8, Vec::new()).expect("a report");
+        explain(&mut counted.failures, printed, root);
+        let rows: Vec<_> = counted
+            .failures
+            .iter()
+            .map(|row| (row.test.as_str(), row.line, row.message.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "group › bad",
+                    3,
+                    "error: expect(received).toBe(expected)\n\nExpected: 2\nReceived: 1\n\n      at <anonymous> (a.test.ts:3:33)"
+                ),
+                (
+                    "group › thrown",
+                    4,
+                    "TypeError: boom\n      at helper (src/helper.ts:2:27)"
+                ),
+                ("late", 0, ""),
+            ]
+        );
+    }
+
+    #[test]
     fn a_node_case_without_a_file_is_located_by_its_stack() {
         let xml = r#"<testsuites>
             <testsuite name="plain">
@@ -1315,17 +1457,32 @@ Error [ERR_TEST_FAILURE]: 2 == 3
     }
 
     #[test]
-    fn node_takes_a_directory_as_a_glob() {
+    fn node_gets_the_test_files_of_a_directory_by_name() {
+        // Node before 21 knows no glob, and it runs every file of a directory.
         let project = Project::new("{}");
-        std::fs::create_dir_all(project.path().join("test")).expect("a directory");
-        let named = node_paths(
-            project.path(),
-            &["test/".to_owned(), "a.test.js".to_owned()],
-        );
+        let root = project.path();
+        for name in [
+            "test/a.test.js",
+            "test/deep/b.spec.ts",
+            "test/helper.js",
+            "test/node_modules/x/c.test.js",
+            "docs/readme.md",
+        ] {
+            let file = root.join(name);
+            std::fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+            std::fs::write(file, "").expect("a file");
+        }
         assert_eq!(
-            named,
-            vec![format!("test/{NODE_TEST_FILES}"), "a.test.js".to_owned()]
+            node_paths(root, &["test/".to_owned(), "one.test.js".to_owned()]).expect("files"),
+            [
+                Path::new("test").join("a.test.js"),
+                Path::new("test").join("deep").join("b.spec.ts"),
+                PathBuf::from("one.test.js"),
+            ]
+            .map(|path| path.to_string_lossy().into_owned())
         );
+        let refused = message(node_paths(root, &["docs".to_owned()]).expect_err("a refusal"));
+        assert!(refused.contains("docs has no test files"), "{refused}");
     }
 
     #[test]

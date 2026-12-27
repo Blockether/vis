@@ -16,11 +16,6 @@ use vis_lang::fs::PathExt as _;
 use vis_lang::json::or_default;
 use vis_lang::{RunError, run as run_tool};
 
-/// The oldest Node that the tools run on: it strips TypeScript types by default.
-pub const MIN_NODE: (u32, u32, u32) = (22, 18, 0);
-/// The oldest Bun that the tools run on.
-pub const MIN_BUN: (u32, u32, u32) = (1, 4, 5);
-
 /// How long `--version` of a runtime may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Names a dotenv file does not set: they would load other code into a REPL.
@@ -86,7 +81,10 @@ impl Launch {
     }
 }
 
-/// The runtime `selected`, ready to run in `root`, with its version checked once.
+/// The runtime `selected`, ready to run in `root`, asked once whether it is one.
+///
+/// Any release fits: a project's tests and checks run on the release that the
+/// project uses, and a runner that is too old for an option says so itself.
 ///
 /// The answer carries the directory to put first on `PATH`, so that Jest,
 /// Vitest and the project's own scripts run on the same Node. A Node or Bun
@@ -102,14 +100,14 @@ pub async fn launch(cx: &CallContext, root: &Path, selected: &str) -> Result<Lau
                 path: String::new(),
             });
         };
-        verify(cx, root, &check("Bun", "PATH", &bun, MIN_BUN, false)).await?;
+        verify(cx, root, &check("Bun", "PATH", &bun, false)).await?;
         return Ok(Launch {
             binary: bun.to_string_lossy().into_owned(),
             path: String::new(),
         });
     }
     let (binary, source) = pinned(root, &nvm_home(), &current)?;
-    verify(cx, root, &check("Node", &source, &binary, MIN_NODE, true)).await?;
+    verify(cx, root, &check("Node", &source, &binary, true)).await?;
     let path = binary
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -126,7 +124,7 @@ pub async fn launch(cx: &CallContext, root: &Path, selected: &str) -> Result<Lau
 /// The command word of a REPL's runtime, without checking its version.
 ///
 /// A REPL reads the version from its driver handshake; a test run uses
-/// [`launch`], which refuses a runtime that is too old.
+/// [`launch`], which asks the runtime for it.
 pub fn program(root: &Path, selected: &str) -> Result<String> {
     if selected != "node" {
         return Ok(selected.into());
@@ -386,56 +384,36 @@ fn prefix_parts(spec: &str) -> Option<Vec<u32>> {
     (1..=3).contains(&parts.len()).then_some(parts)
 }
 
-/// One version check: what to run, what it is and the oldest release that fits.
+/// One version check: what to run and what it is.
 struct Check<'a> {
     label: &'a str,
     source: &'a str,
     binary: &'a Path,
-    minimum: (u32, u32, u32),
     /// Whether the runtime names its versions with a `v`, as Node does.
     asked_for_v: bool,
 }
 
 /// A check of `binary`, which `source` named.
-fn check<'a>(
-    label: &'a str,
-    source: &'a str,
-    binary: &'a Path,
-    minimum: (u32, u32, u32),
-    asked_for_v: bool,
-) -> Check<'a> {
+fn check<'a>(label: &'a str, source: &'a str, binary: &'a Path, asked_for_v: bool) -> Check<'a> {
     Check {
         label,
         source,
         binary,
-        minimum,
         asked_for_v,
     }
 }
 
-/// Why the `--version` answer of a runtime is unusable, or `None` when it fits.
+/// Why the `--version` answer of a runtime is unusable, or `None` when it names a release.
 fn version_problem(answer: &str, check: &Check<'_>) -> Option<String> {
     let version = answer.trim();
-    let location = format!("{} ({})", check.binary.display(), check.source);
-    if release_parts(version).is_none() || (check.asked_for_v && !version.starts_with('v')) {
-        return Some(format!(
-            "{location} did not report a {} version.",
-            check.label
-        ));
-    }
-    let numbers = release_parts(version).unwrap_or_default();
-    let minimum = check.minimum;
-    let wanted = vec![minimum.0, minimum.1, minimum.2];
-    (numbers < wanted).then(|| {
+    let is_release =
+        release_parts(version).is_some() && (!check.asked_for_v || version.starts_with('v'));
+    (!is_release).then(|| {
         format!(
-            "{} {version} from {} ({}) is too old. Use {} {}.{}.{} or newer.",
-            check.label,
-            check.source,
+            "{} ({}) did not report a {} version.",
             check.binary.display(),
-            check.label,
-            minimum.0,
-            minimum.1,
-            minimum.2
+            check.source,
+            check.label
         )
     })
 }
@@ -471,8 +449,7 @@ fn remember(check: &Check<'_>, version: &str) {
     seen.insert(key, (stamp, version.to_owned()));
 }
 
-/// The `--version` answer of `check`, refused when the runtime is missing, old
-/// or wrong. A success is remembered, so a shell starts once per binary.
+/// The `--version` answer of `check`, refused when the runtime is missing or wrong. A success is remembered, so a shell starts once per binary.
 async fn verify(cx: &CallContext, root: &Path, check: &Check<'_>) -> Result<()> {
     if remembered(check).is_some() {
         return Ok(());
@@ -1118,27 +1095,18 @@ mod tests {
 
     /// The check of one Node, for a `--version` answer.
     fn node_check() -> Check<'static> {
-        check(
-            "Node",
-            ".nvmrc",
-            Path::new("/nvm/v24.11.0/bin/node"),
-            MIN_NODE,
-            true,
-        )
+        check("Node", ".nvmrc", Path::new("/nvm/v24.11.0/bin/node"), true)
     }
 
     #[test]
-    fn a_release_that_is_old_enough_fits() {
-        assert_eq!(version_problem("v24.11.0\n", &node_check()), None);
-        assert_eq!(version_problem(" v22.18.0 ", &node_check()), None);
-    }
-
-    #[test]
-    fn an_old_release_is_refused_by_name() {
-        let refused = version_problem("v22.17.0", &node_check()).expect("a refusal");
-        assert!(refused.contains("Node v22.17.0 from .nvmrc"), "{refused}");
-        assert!(refused.contains("/nvm/v24.11.0/bin/node"), "{refused}");
-        assert!(refused.contains("Use Node 22.18.0 or newer"), "{refused}");
+    fn a_project_runs_on_its_own_release_however_old() {
+        for answer in ["v24.11.0\n", " v22.18.0 ", "v20.20.2", "v18.20.8"] {
+            assert_eq!(version_problem(answer, &node_check()), None, "{answer}");
+        }
+        let bun = check("Bun", "PATH", Path::new("/usr/bin/bun"), false);
+        for answer in ["1.4.5", "1.2.15"] {
+            assert_eq!(version_problem(answer, &bun), None, "{answer}");
+        }
     }
 
     #[test]
@@ -1150,13 +1118,6 @@ mod tests {
                 "{refused}"
             );
         }
-        let bun = check("Bun", "PATH", Path::new("/usr/bin/bun"), MIN_BUN, false);
-        assert_eq!(version_problem("1.4.5", &bun), None);
-        assert!(
-            version_problem("1.4.4", &bun)
-                .expect("a refusal")
-                .contains("Use Bun 1.4.5 or newer")
-        );
     }
 
     #[test]
@@ -1183,7 +1144,7 @@ mod tests {
     fn a_version_that_a_binary_already_answered_is_not_asked_again() {
         let tree = Tree::new("version-cache");
         let binary = tool(&tree.sub("bin"), node_name());
-        let check = check("Node", "PATH", &binary, MIN_NODE, true);
+        let check = check("Node", "PATH", &binary, true);
         assert_eq!(remembered(&check), None, "the first run asks");
         remember(&check, "v24.11.0");
         assert_eq!(remembered(&check).as_deref(), Some("v24.11.0"));
