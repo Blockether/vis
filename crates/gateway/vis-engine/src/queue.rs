@@ -722,6 +722,7 @@ impl Delivery {
             queued_turn_id: self.turn_id.as_str().into(),
             request: shown.request.clone(),
             display_request: shown.display_request.clone(),
+            author: None,
             attachment_previews: Some(previews).filter(|rows| !rows.is_empty()),
         }
     }

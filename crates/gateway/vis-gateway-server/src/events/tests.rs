@@ -762,6 +762,38 @@ fn turn(sid: &str, id: &str) -> Turn {
 }
 
 #[tokio::test]
+async fn live_start_carries_only_the_running_turns_author() {
+    use vis_contract::gateway::MessageAuthor;
+
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    let mut running = turn(sid, "task");
+    let author = vis_store::MessageAuthors::member(sid, "private-member-principal");
+    running.author = Some(author.clone());
+    native.set_running_turn(sid, running);
+    native
+        .publish(
+            sid,
+            payload(
+                Kind::TurnStarted,
+                json!({"turn_id":"task", "request_kind":"user", "author":MessageAuthor::Unknown}),
+            ),
+            true,
+        )
+        .await
+        .unwrap();
+    let cursor = native.hub.turn_start_seq(sid, "task").unwrap() - 1;
+    let mut stream = native
+        .hub
+        .subscribe_raw((sid.clone(), cursor as i64), 900, None);
+    assert_eq!(next(&mut stream)["type"], "subscription.ready");
+    let frame = next(&mut stream);
+    assert_schema("gateway", "session_event", &frame);
+    let start: vis_contract::event::TurnStarted = serde_json::from_value(frame).unwrap();
+    assert_eq!(start.author, Some(author));
+}
+
+#[tokio::test]
 async fn live_council_start_carries_the_sending_session_title() {
     let (native, facts, _home) = setup().await;
     let sid = &facts.session.id;

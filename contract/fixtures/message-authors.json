@@ -1,0 +1,45 @@
+{
+  "start": {
+    "turn_id": "t",
+    "request": "Review the build.",
+    "author": {
+      "kind": "member",
+      "label": "3d5056438e110e3c2b525cdb"
+    }
+  },
+  "step": {
+    "id": "t:1",
+    "position": 1,
+    "revision": 1,
+    "status": "running",
+    "blocks": [],
+    "user_input": [
+      {
+        "queued_turn_id": "q1",
+        "request": "Check the logs too.",
+        "author": {
+          "kind": "member",
+          "label": "3d5056438e110e3c2b525cdb"
+        }
+      },
+      {
+        "queued_turn_id": "q2",
+        "request": "Include warnings.",
+        "author": {
+          "kind": "unknown"
+        }
+      }
+    ]
+  },
+  "council_entry": {
+    "entry_id": 2,
+    "thread_id": 1,
+    "author_session_id": "existing-council-sender",
+    "source": "council",
+    "content": "The checks passed.",
+    "author": {
+      "kind": "agent",
+      "label": "0a4afeb490a416cb2fe66463"
+    }
+  }
+}

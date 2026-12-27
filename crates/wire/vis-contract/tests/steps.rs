@@ -67,6 +67,16 @@ fn is_projection(value: &Value) -> bool {
 }
 
 #[test]
+fn recorded_message_authors_round_trip() {
+    use vis_contract::{event::TurnStarted, gateway::TurnCouncilEntry};
+
+    let file = fixture("message-authors.json");
+    same::<TurnStarted>(&file["start"]);
+    same::<Step>(&file["step"]);
+    same::<TurnCouncilEntry>(&file["council_entry"]);
+}
+
+#[test]
 fn each_recorded_step_keeps_its_fields() {
     for name in ["transcript-steps.json", "attach-stream.json"] {
         let file = fixture(name);

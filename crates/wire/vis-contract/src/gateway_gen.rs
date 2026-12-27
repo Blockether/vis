@@ -676,6 +676,70 @@ pub struct McpTokenStatus {
     pub scope: Option<String>,
 }
 
+/// The verified author of a delivered message. Known authors carry opaque labels scoped to this
+/// session, not identity or session lookup keys. An older or unverified message has an unknown
+/// author.
+/// `gateway.json` `/$defs/message_author`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", try_from = "MessageAuthorFields")]
+pub enum MessageAuthor {
+    #[serde(rename = "member")]
+    Member {
+        /// Bounds: `pattern` `^[0-9a-f]{24}$`.
+        label: String,
+    },
+    #[serde(rename = "agent")]
+    Agent {
+        /// Bounds: `pattern` `^[0-9a-f]{24}$`.
+        label: String,
+    },
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(serde::Deserialize)]
+enum MessageAuthorWord {
+    #[serde(rename = "member")]
+    Member,
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+/// The fields of each `MessageAuthor`.
+#[derive(serde::Deserialize)]
+struct MessageAuthorFields {
+    kind: MessageAuthorWord,
+    label: Option<String>,
+}
+
+impl MessageAuthorFields {
+    fn into_member(self) -> Result<MessageAuthor, String> {
+        Ok(MessageAuthor::Member {
+            label: crate::open::needed(self.label, "label")?,
+        })
+    }
+
+    fn into_agent(self) -> Result<MessageAuthor, String> {
+        Ok(MessageAuthor::Agent {
+            label: crate::open::needed(self.label, "label")?,
+        })
+    }
+}
+
+impl TryFrom<MessageAuthorFields> for MessageAuthor {
+    type Error = String;
+
+    fn try_from(fields: MessageAuthorFields) -> Result<Self, String> {
+        match fields.kind {
+            MessageAuthorWord::Member => fields.into_member(),
+            MessageAuthorWord::Agent => fields.into_agent(),
+            MessageAuthorWord::Unknown => Ok(Self::Unknown),
+        }
+    }
+}
+
 /// `gateway.json` `/$defs/session/properties/model_pref/anyOf/1`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelPref {
@@ -1409,6 +1473,8 @@ pub struct StepRevision {
 pub struct StepUserInput {
     /// Bounds: `minLength` 1.
     pub queued_turn_id: crate::ids::TurnId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<MessageAuthor>,
     pub request: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_request: Option<String>,
@@ -1422,6 +1488,7 @@ impl StepUserInput {
     pub const fn new(queued_turn_id: crate::ids::TurnId, request: String) -> Self {
         Self {
             queued_turn_id,
+            author: None,
             request,
             display_request: None,
             attachment_previews: None,
@@ -1468,6 +1535,8 @@ pub struct Turn {
     pub status: TurnStatus,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub request: crate::nullable::Nullable<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<MessageAuthor>,
     pub request_kind: RequestKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<TurnRole>,
@@ -1569,6 +1638,7 @@ impl Turn {
             session_id,
             status,
             request: crate::nullable::Nullable::Absent,
+            author: None,
             request_kind,
             role: None,
             content: None,
@@ -1773,6 +1843,8 @@ pub struct TurnCouncilEntry {
     pub entry_id: u64,
     /// Bounds: `minimum` 1.
     pub thread_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<MessageAuthor>,
     /// Bounds: `minLength` 1, `maxLength` 1024.
     pub author_session_id: crate::ids::SessionId,
     /// The current title of the author's session, for display. Absent when that session has no
@@ -1809,6 +1881,7 @@ impl TurnCouncilEntry {
         Self {
             entry_id,
             thread_id,
+            author: None,
             author_session_id,
             author_title: None,
             source,

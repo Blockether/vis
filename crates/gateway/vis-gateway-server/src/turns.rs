@@ -754,6 +754,7 @@ impl NativeTurns {
                 let pos = base.messages.iter().take_while(|m| m.role == Role::System).count();
                 base.messages.insert(pos, text_message(Role::System, agents::role_guide(child.is_some())).with_kind(MessageKind::SystemInstruction));
             }
+            let authors = this.0.store.turn_author(sid.clone(), id.clone()).await.unwrap_or_default();
             let task_entry = turn.council_entry_id;
             let voice = turn.input.live_voice();
             if let Some(prior) = &mut prior {
@@ -769,7 +770,7 @@ impl NativeTurns {
             }
             if task_entry.is_none() {
                 base.messages
-                    .push(vis_engine::goal::request_message(&turn.input.request));
+                    .push(crate::store::turns::authors::initial(&authors.initial, &turn.input.request));
             }
             let attachment_descriptors: Vec<TurnFile> = if let Some(user) = base.messages.last_mut() {
                 attach_files(user, &mut turn.input.attachments, &*execution.accepts_audio);
@@ -860,6 +861,10 @@ impl NativeTurns {
             {
                 running.council = row.council.into();
             }
+            if let Nullable::Value(council) = &mut running.council {
+                crate::store::council_authors(council, &authors);
+            }
+            running.author = Some(authors.initial);
             this.0.events.set_running_turn(&sid, running);
             // A slash command, a Council turn and a resumed turn get no title.
             let model_turn = turn.council_entry_id.is_none()
@@ -3345,22 +3350,40 @@ impl driver::Policy for TurnPolicy {
         state.queue = queue;
         state.keep_committed_receipts();
         // Save the same ordered, byte-free rows that the live step shows.
-        let rows: Vec<_> = delivery.iter().map(queue::Delivery::user_input).collect();
+        let rows: Vec<_> = delivery
+            .iter()
+            .map(|message| {
+                let mut row = message.user_input();
+                row.author = Some(
+                    message
+                        .input
+                        .author_person_id
+                        .as_deref()
+                        .map_or(gateway::MessageAuthor::Unknown, |person| {
+                            vis_store::MessageAuthors::member(&run.session_id, person)
+                        }),
+                );
+                row
+            })
+            .collect();
         state
             .observations
             .entry(run.turn_id.clone())
             .or_default()
             .user_input = Some(rows.clone());
-        self.delivered.replace((index, rows));
+        self.delivered.replace((index, rows.clone()));
         let _ = self.host.effects(&run.session_id, events).await;
         drop(state);
-        for row in delivery {
+        for (row, shown) in delivery.into_iter().zip(rows) {
             input.push(
                 self.host
                     .sent_message(
                         run,
                         &row.turn_id,
-                        &row.input.request,
+                        &crate::store::turns::authors::framed(
+                            shown.author.as_ref(),
+                            &row.input.request,
+                        ),
                         row.input.attachments,
                         &*self.accepts_audio,
                     )

@@ -1,7 +1,7 @@
 // Wire shapes served by the vis gateway (see `contract/schema/`). Only the fields the
 // companion reads are typed; unknown fields are preserved but ignored.
 
-import type { AttachTranscript, ProtocolInfo, RequestKind, Step, StepBlock, StepRevision, StepStatus, TranscriptTurn, Turn, TurnAttachment, TurnCouncil, TurnProgressPayload, TurnQueuedPayload } from './wire.generated';
+import type { AttachTranscript, MessageAuthor, ProtocolInfo, RequestKind, Step, StepBlock, StepRevision, StepStatus, TranscriptTurn, Turn, TurnAttachment, TurnCouncil, TurnProgressPayload, TurnQueuedPayload } from './wire.generated';
 import type gatewayAnswers from '../../../../contract/fixtures/gateway-answers.json';
 
 export interface GatewayConn {
@@ -1099,6 +1099,8 @@ export interface SseEvent {
   extension_wait?: NonNullable<TurnProgressPayload['extension_wait']>;
   transcription?: NonNullable<TurnProgressPayload['transcription']>;
   type: string;
+  /** Verified author on `turn.started`. */
+  author?: MessageAuthor;
   request_kind?: RequestKind;
   council?: TurnCouncil;
   sid?: string;

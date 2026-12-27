@@ -69,6 +69,45 @@ def follow(held, case, start, stop, lost=()):
                 assert held.read(reply(case, case["states"][index], stale)) == ()
 
 
+def test_message_authors_survive_stream_and_transcript_reads():
+    fixture = json.loads(
+        (Path(_contracts._DATA) / "fixtures/message-authors.json").read_text("utf-8")
+    )
+    start, step, entry = (fixture[key] for key in ("start", "step", "council_entry"))
+    for key, row in (
+        ("turn_started_payload", start),
+        ("step", step),
+        ("turn_council_entry", entry),
+    ):
+        assert _contracts.problems("gateway", key, row) == []
+    held = TurnTranscript(start["turn_id"])
+    held.apply({"type": "turn.started", **start})
+    held.apply({"type": "step.updated", "turn_id": start["turn_id"], "step": step})
+    restored = TurnTranscript(start["turn_id"])
+    assert restored.attach(
+        {"turn_id": start["turn_id"], "start": start, "steps": revisions([step])}
+    ) == (1,)
+    assert (
+        restored.read(
+            {
+                "turn_id": start["turn_id"],
+                "revisions": revisions([step]),
+                "steps": [step],
+            }
+        )
+        == ()
+    )
+    for transcript in (held, restored):
+        assert transcript.start["author"] == start["author"]
+        assert [row["author"] for row in transcript.steps[0]["user_input"]] == [
+            start["author"],
+            {"kind": "unknown"},
+        ]
+    assert _contracts.problems(
+        "gateway", "message_author", {"kind": "member", "label": "unscoped-id"}
+    )
+
+
 @CASES
 def test_each_event_gives_the_state_of_a_read(case):
     held = TurnTranscript(turn_id(case))

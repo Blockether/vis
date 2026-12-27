@@ -10,6 +10,8 @@ import type { SseEvent, HeldTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
 import { StoredTurnRow } from './TranscriptRows';
 import { storyTrace } from '../dev/story-steps';
+import type { TurnCouncilEntry } from '../lib/wire.generated';
+import authorFixture from '../../../../contract/fixtures/message-authors.json';
 
 const turn = {
   turn_id: 't', ...storyTrace(),
@@ -20,6 +22,29 @@ const turn = {
 } as unknown as HeldTurn;
 
 describe('Council reply', () => {
+  it.each([false, true])('shows each Council sender alias at phone width %s', (phone) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: phone && query === '(width < 40rem)',
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const entry = authorFixture.council_entry as TurnCouncilEntry;
+    const council = { ...turn.council!, author_title: 'Private session title', entries: [
+      entry,
+      { ...entry, entry_id: 3, content: 'No verified sender.', author: { kind: 'unknown' } as const },
+    ] };
+    try {
+      render(<AssistantMessage turn={{ ...turn, council, author: entry.author }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Agent 0a4afeb4' }));
+      const preview = screen.getByRole('dialog');
+      expect([...preview.querySelectorAll('[data-message-author]')].map(node => node.textContent)).toEqual([
+        'Agent 0a4afeb4', 'Unknown author',
+      ]);
+      expect(document.body).not.toHaveTextContent('Private session title');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('justifies each authored Council line independently', () => {
     const council = { ...turn.council!, content: 'First line.\nSecond line.' };
     render(<AssistantMessage turn={{ ...turn, council }} />);

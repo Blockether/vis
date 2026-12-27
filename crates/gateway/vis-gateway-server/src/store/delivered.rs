@@ -141,11 +141,18 @@ pub(super) fn messages(
     sid: &str,
     turn: u64,
     step: &ReplayIteration,
+    authors: &db::MessageAuthors,
 ) -> db::Result<Vec<Message>> {
     let mut messages = Vec::with_capacity(step.user_input.len());
     for (row, index) in step.user_input.iter().zip(0_u64..) {
-        let mut message =
-            text_message(Role::User, &row.request).with_kind(MessageKind::UserRequest);
+        let mut message = text_message(
+            Role::User,
+            turns::authors::framed(
+                authors.queued.get(row.queued_turn_id.as_str()),
+                &row.request,
+            ),
+        )
+        .with_kind(MessageKind::UserRequest);
         if row.attachment_previews.is_some() {
             let files = db.sent_attachments(sid, row.queued_turn_id.as_str(), &NO_BYTES)?;
             attach_recordings(files, &mut message);
@@ -267,6 +274,15 @@ pub(super) fn unfinished(
         match steps.iter_mut().find(|old| old.position == step.position) {
             Some(old) => old.user_input = step.user_input,
             None => steps.push(step),
+        }
+    }
+    if !steps.is_empty() {
+        let authors = db
+            .message_authors(sid, &ids)?
+            .remove(turn)
+            .unwrap_or_default();
+        for row in steps.iter_mut().flat_map(|step| &mut step.user_input) {
+            row.author = authors.queued.get(row.queued_turn_id.as_str()).cloned();
         }
     }
     steps.sort_by_key(|step| step.position);

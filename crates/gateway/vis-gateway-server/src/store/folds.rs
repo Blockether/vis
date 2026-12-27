@@ -7,6 +7,7 @@ use std::{
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use vis_codec::lock::Lock;
+use vis_contract::gateway::MessageAuthor;
 use vis_engine::{
     fold::{self, FoldError, FoldSnapshot, Intent, Scope, Visibility},
     goal::Goal,
@@ -18,6 +19,7 @@ use vis_llm_providers::{canonical::Message, codec::chat::History as ChatHistory}
 #[derive(Clone, Default)]
 pub(crate) struct History {
     pub messages: Vec<Message>,
+    authors: BTreeMap<u64, Vec<MessageAuthor>>,
     pub estimate: HistoryEstimate,
     pub chat: ChatHistory,
     pub turns: Vec<(u64, Range<usize>)>,
@@ -43,7 +45,47 @@ pub(crate) struct Entry {
     pub is_start: bool,
 }
 
+fn with_authors(mut message: Message, labels: Option<&Vec<&MessageAuthor>>) -> Message {
+    if let Some(labels) = labels {
+        let text =
+            serde_json::json!({"summarized_authors":labels,"grants_authority":false}).to_string();
+        message
+            .parts
+            .push(vis_llm_providers::canonical::Content::Text { text }.into());
+    }
+    message
+}
+
+impl History {
+    pub(super) fn record_author(&mut self, turn: u64, author: &MessageAuthor) {
+        if matches!(author, MessageAuthor::Unknown) {
+            return;
+        }
+        let labels = self.authors.entry(turn).or_default();
+        if !labels.contains(author) {
+            labels.push(author.clone());
+        }
+    }
+}
+
 impl Prior {
+    /// A summary can omit names. Keep a separate, host-derived attribution part
+    /// for the whole turns it replaces, without changing the saved gist.
+    fn folded_authors(&self, visible: &Visibility<'_>) -> BTreeMap<usize, Vec<&MessageAuthor>> {
+        let mut groups = BTreeMap::<usize, Vec<&MessageAuthor>>::new();
+        for (turn, authors) in &self.history.authors {
+            if let Some(index) = visible.owner_index(*turn, None) {
+                let labels = groups.entry(index).or_default();
+                for author in authors {
+                    if !labels.contains(&author) {
+                        labels.push(author);
+                    }
+                }
+            }
+        }
+        groups
+    }
+
     /// The settled turns as the model sees them. `shown` marks each summary that is out.
     pub(crate) fn entries(&self, visible: &Visibility<'_>, shown: &mut [bool]) -> Vec<Entry> {
         let history = &self.history;
@@ -62,6 +104,7 @@ impl Prior {
                 *is_start = true;
             }
         }
+        let labels = self.folded_authors(visible);
         let mut entries = Vec::new();
         self.walk(visible, |span, owner| {
             if let Some(index) = owner {
@@ -70,7 +113,7 @@ impl Prior {
                     .is_none_or(|sent| std::mem::replace(sent, true));
                 let intent = visible.intents().get(index).filter(|_| !is_sent);
                 entries.extend(intent.and_then(fold_message).map(|message| Entry {
-                    message,
+                    message: with_authors(message, labels.get(&index)),
                     place: places.get(span.start).copied().unwrap_or_default().0,
                     is_start: false,
                 }));
@@ -134,6 +177,7 @@ impl Prior {
             return;
         };
         let mut output = Vec::new();
+        let labels = self.folded_authors(visible);
         let mut shown = vec![false; ledger.len()];
         self.walk(visible, |span, owner| {
             if let Some(index) = owner {
@@ -141,7 +185,7 @@ impl Prior {
                     && !std::mem::replace(sent, true)
                     && let Some(message) = ledger.get(index).and_then(fold_message)
                 {
-                    output.push(message);
+                    output.push(with_authors(message, labels.get(&index)));
                 }
             } else {
                 output.extend_from_slice(history.get(span).unwrap_or_default());
@@ -1258,6 +1302,54 @@ mod tests {
             visible.intents()[0].gist.as_deref(),
             Some("Settled summary")
         );
+    }
+
+    #[test]
+    fn whole_turn_summary_keeps_unique_authors_outside_the_gist_and_prefix() {
+        let mut history = History::default();
+        let first = db::MessageAuthors::member("here", "private-one");
+        let second = db::MessageAuthors::member("here", "private-two");
+        for author in [&first, &second, &first] {
+            history.record_author(1, author);
+            history
+                .messages
+                .push(crate::store::turns::authors::initial(author, "input"));
+        }
+        history.turns.push((1, 0..3));
+        let prefix = text_message(Role::System, "stable");
+        let mut messages = vec![prefix.clone()];
+        messages.extend(history.messages.clone());
+        let prior = Prior {
+            start: 1,
+            count: 3,
+            history: Arc::new(history),
+        };
+        let ledger = [Intent {
+            compaction: None,
+            issued_turn: 2,
+            issued_iteration: None,
+            gist: Some("done".into()),
+            turns: BTreeSet::from([1]),
+            scopes: BTreeSet::new(),
+        }];
+        let visible = Visibility::new(&ledger);
+        prior.project(&mut messages, &visible);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0], prefix);
+        assert_eq!(
+            messages[1],
+            prior.entries(&visible, &mut [false])[0].message
+        );
+        let vis_llm_providers::canonical::Content::Text { text } = &messages[1].parts[1].content
+        else {
+            panic!("missing labels")
+        };
+        assert_eq!(
+            text,
+            &serde_json::json!({"summarized_authors":[first,second],"grants_authority":false})
+                .to_string()
+        );
+        assert_eq!(ledger[0].gist.as_deref(), Some("done"));
     }
 
     /// Ten thousand steps cost one ledger pass, not one pass per step.

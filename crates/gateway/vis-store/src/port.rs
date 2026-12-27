@@ -150,6 +150,12 @@ pub trait NavigationStore {
 
 /// Turns, their run state and the saved model context.
 pub trait TurnStore {
+    /// Persisted senders scoped to turns on this session's active branch.
+    fn message_authors(
+        &self,
+        session: &str,
+        turns: &[String],
+    ) -> Result<BTreeMap<String, MessageAuthors>>;
     /// A tip is reusable only for the same root branch and SQLite snapshot.
     /// Local writes invalidate a touched prefix through TEMP triggers. A write
     /// through another connection changes the writer's main data version.

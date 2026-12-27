@@ -238,6 +238,7 @@ pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<TurnCounc
 
 fn council_entry(r: &Row<'_>) -> rusqlite::Result<TurnCouncilEntry> {
     Ok(TurnCouncilEntry {
+        author: None,
         entry_id: r.get(0)?,
         thread_id: r.get(1)?,
         content: r.get(2)?,
@@ -502,6 +503,48 @@ impl SqliteStore {
 }
 
 impl TurnStore for SqliteStore {
+    fn message_authors(
+        &self,
+        session: &str,
+        turns: &[String],
+    ) -> vis_store::Result<BTreeMap<String, MessageAuthors>> {
+        if turns.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        self.read(|db| {
+            let sql = format!(
+                "{CHAIN} SELECT m.turn_id,m.position,m.queued_turn_id,m.council_entry_id,
+                    m.author_person_id,m.author_session_id
+                FROM json_each(?2) ids JOIN session_turn_soul q ON q.id=ids.value
+                JOIN chain c ON c.id=q.session_state_id JOIN session_message m ON m.turn_id=q.id"
+            );
+            let mut query = db.prepare_cached(&sql)?;
+            let mut rows = query.query(params![session, serde_json::to_string(turns)?])?;
+            let mut result = BTreeMap::<String, MessageAuthors>::new();
+            while let Some(row) = rows.next()? {
+                let authors = result.entry(row.get(0)?).or_default();
+                let author = match (
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ) {
+                    (Some(id), None) => MessageAuthors::member(session, &id),
+                    (None, Some(id)) => MessageAuthors::agent(session, &id),
+                    _ => vis_contract::gateway::MessageAuthor::Unknown,
+                };
+                if row.get::<_, i64>(1)? == 1 {
+                    authors.initial = author.clone();
+                }
+                if let Some(entry) = row.get(3)? {
+                    authors.council.insert(entry, author.clone());
+                }
+                if let Some(queued) = row.get(2)? {
+                    authors.queued.insert(queued, author);
+                }
+            }
+            Ok(result)
+        })
+    }
+
     fn model_history_slice(
         &self,
         sid: &str,

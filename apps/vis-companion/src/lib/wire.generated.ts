@@ -186,6 +186,7 @@ export interface Step {
   presentation_content?: ContentContent;
   user_input?: {
     queued_turn_id: string;
+    author?: MessageAuthor;
     request: string;
     display_request?: string;
     attachment_previews?: AttachmentPreview[];
@@ -2204,6 +2205,20 @@ export type TurnExecutionTerminalStatus = 'completed' | 'failed' | 'cancelled' |
 /** A turn status that ends a wait. */
 export type TurnSettledStatus = TurnExecutionTerminalStatus | 'suspended' | 'sent';
 
+/** The verified author of a delivered message. */
+export type MessageAuthor =
+  | {
+      kind: 'member';
+      label: string;
+    }
+  | {
+      kind: 'agent';
+      label: string;
+    }
+  | {
+      kind: 'unknown';
+    };
+
 /** The Council entry that started the turn. */
 export interface TurnCouncil {
   entry_id: number;
@@ -2224,6 +2239,7 @@ export interface TurnCouncil {
 export interface TurnCouncilEntry {
   entry_id: number;
   thread_id: number;
+  author?: MessageAuthor;
   author_session_id: string;
   /** The current title of the author's session, for display. */
   author_title?: string;
@@ -2288,6 +2304,7 @@ export interface Turn {
   session_id: string;
   status: TurnStatus;
   request?: string | null;
+  author?: MessageAuthor;
   request_kind: RequestKind;
   role?: 'assistant';
   content?: ContentContent;
@@ -2411,6 +2428,7 @@ export interface TranscriptTurn {
   request: string | null;
   /** Paste-folded text to show instead of the request. */
   display_request?: string;
+  author?: MessageAuthor;
   request_kind: RequestKind;
   council?: TurnCouncil;
   content: ContentContent;
@@ -3909,6 +3927,7 @@ export interface TurnStartedPayload {
   created_at?: number;
   request?: string | null;
   display_request?: string | null;
+  author?: MessageAuthor;
   request_kind?: RequestKind;
   council?: TurnCouncil | null;
   started_at?: number;

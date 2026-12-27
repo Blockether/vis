@@ -11,7 +11,9 @@ use std::{
 use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
-    gateway::{self, IterationAttachment, Step, StepBlock, StepRevision, StepStatus},
+    gateway::{
+        self, IterationAttachment, MessageAuthor, Step, StepBlock, StepRevision, StepStatus,
+    },
     ids::{BlockId, StepId},
     nullable::Nullable,
 };
@@ -64,6 +66,7 @@ pub(super) fn load(
     db: &dyn db::Store,
     sid: &str,
     turns: &BTreeMap<String, db::Turn>,
+    authors: &BTreeMap<String, db::MessageAuthors>,
     newest: Option<usize>,
 ) -> db::Result<BTreeMap<String, TurnSteps>> {
     let ids: Vec<_> = turns.keys().cloned().collect();
@@ -123,6 +126,19 @@ pub(super) fn load(
                 step.attachments = Some(rows);
             }
             result.push(step);
+        }
+        let authors = authors.get(id);
+        for message in result
+            .steps
+            .iter_mut()
+            .flat_map(|step| step.user_input.iter_mut().flatten())
+        {
+            message.author = Some(
+                authors
+                    .and_then(|authors| authors.queued.get(message.queued_turn_id.as_str()))
+                    .cloned()
+                    .unwrap_or(MessageAuthor::Unknown),
+            );
         }
         found.insert(id.clone(), result);
     }
@@ -419,7 +435,9 @@ mod tests {
                     let turn = w.db.session_turn(&sid, &id)?.unwrap();
                     let turns = BTreeMap::from([(id.clone(), turn)]);
                     let read = |newest| -> db::Result<TurnSteps> {
-                        Ok(load(&*w.db, &sid, &turns, newest)?.remove(&id).unwrap())
+                        Ok(load(&*w.db, &sid, &turns, &BTreeMap::new(), newest)?
+                            .remove(&id)
+                            .unwrap())
                     };
                     let whole = read(None)?;
                     assert_eq!(whole.steps.len(), 8);

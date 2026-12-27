@@ -5,7 +5,8 @@ use vis_contract::{
     agents::{Agent, TeamClock},
     gateway::{
         AttachmentAudience, AttachmentOrigin, IterationAttachment, IterationAttachmentStorage,
-        TranscriptionStatus, TurnAttachment, TurnAttachmentSource, TurnStatus,
+        MessageAuthor, TranscriptionStatus, TurnAttachment, TurnAttachmentSource, TurnCouncil,
+        TurnStatus,
     },
     nullable::Nullable,
     view::LiveOwner,
@@ -85,7 +86,8 @@ pub(super) fn load(
     let page = db.session_turn_window(sid, query.limit.unwrap_or(i64::MAX), query.offset)?;
     let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
     let mut turns = db.session_read_turns(sid, &ids)?;
-    let mut steps = steps::load(db, sid, &turns, query.step_limit)?;
+    let mut authors = db.message_authors(sid, &ids)?;
+    let mut steps = steps::load(db, sid, &turns, &authors, query.step_limit)?;
     // The routing trace of a fallback call is only in the logs.
     let fallbacks = steps
         .values()
@@ -143,9 +145,10 @@ pub(super) fn load(
                 team_clock: clocks.remove(&id).filter(|_| agents.is_some()),
                 agents,
             };
+            let fields = turn_fields(turn, authors.remove(&id).unwrap_or_default(), extra);
             Some(TranscriptTurn {
                 id,
-                fields: turn_fields(turn, extra),
+                fields,
                 revisions: found.revisions,
                 steps: found.steps,
                 calls: found.calls,
@@ -183,12 +186,29 @@ struct Shown<T> {
     turn: db::Turn,
     /// `display_request` stays when it is set: the request with each paste folded.
     request: Option<String>,
+    author: MessageAuthor,
     #[serde(flatten)]
     more: T,
 }
 
+/// Project only verified, session-scoped authors onto the stored Council batch.
+pub(crate) fn council_authors(council: &mut TurnCouncil, authors: &db::MessageAuthors) {
+    for entry in council.entries.iter_mut().flatten() {
+        entry.author = Some(
+            authors
+                .council
+                .get(&entry.entry_id)
+                .cloned()
+                .unwrap_or(MessageAuthor::Unknown),
+        );
+    }
+}
+
 /// The stored turn, with the status that every other read gives.
-fn turn_fields(mut turn: db::Turn, more: impl Serialize) -> Value {
+fn turn_fields(mut turn: db::Turn, authors: db::MessageAuthors, more: impl Serialize) -> Value {
+    if let Some(council) = &mut turn.council {
+        council_authors(council, &authors);
+    }
     let is_cancelled = turn.is_cancelled();
     if turn.meta.status == db::TurnStatus::Interrupted && !is_cancelled {
         // An old row of a stopped gateway also names a cancel.
@@ -198,6 +218,7 @@ fn turn_fields(mut turn: db::Turn, more: impl Serialize) -> Value {
     let mut fields = json!(Shown {
         turn,
         request,
+        author: authors.initial,
         more
     });
     // The store has no such status: it keeps a cancelled turn as an interrupted one.
@@ -220,8 +241,9 @@ pub(super) fn history(
     let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
     let mut turns = db.session_read_turns(sid, &ids)?;
     let mut counts = db.turns_block_counts(&ids)?;
+    let mut authors = db.message_authors(sid, &ids)?;
     let mut steps = if with_steps {
-        steps::load(db, sid, &turns, None)?
+        steps::load(db, sid, &turns, &authors, None)?
     } else {
         BTreeMap::new()
     };
@@ -235,9 +257,10 @@ pub(super) fn history(
                 block_count: count.blocks,
                 failed_block_count: count.failed,
             };
+            let fields = turn_fields(turn, authors.remove(&id).unwrap_or_default(), counts);
             Some(TranscriptTurn {
                 id,
-                fields: turn_fields(turn, counts),
+                fields,
                 revisions: found.revisions,
                 steps: found.steps,
                 calls: found.calls,

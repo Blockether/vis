@@ -4125,6 +4125,80 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
 }
 
 #[tokio::test]
+async fn turn_reads_publish_scoped_authors_without_identity_details() {
+    use vis_contract::gateway::MessageAuthor;
+
+    #[derive(serde::Deserialize)]
+    struct TurnFields {
+        author: MessageAuthor,
+    }
+
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let principal = "private-member-principal";
+    let (first, second) = store
+        .call(move |w| {
+            let mut ids = Vec::new();
+            for _ in 0..2 {
+                let session_id = w.db.session_create(&db::NewSession {
+                    root: "/author-fixture".into(),
+                    ..Default::default()
+                })?;
+                let known = w.db.turn_create(&db::NewTurn {
+                    session_id: session_id.clone(),
+                    user_request: Some("Review the build.".into()),
+                    author_person_id: Some(principal.into()),
+                    ..Default::default()
+                })?;
+                w.db.turn_create(&db::NewTurn {
+                    session_id: session_id.clone(),
+                    user_request: Some("Check the logs.".into()),
+                    ..Default::default()
+                })?;
+                ids.push((session_id, known));
+            }
+            Ok((ids.remove(0), ids.remove(0)))
+        })
+        .await
+        .unwrap();
+    let mut scoped = Vec::new();
+    for (sid, turn) in [first, second] {
+        let reads = store.session_turns(sid.clone()).await.unwrap();
+        let direct = store
+            .session_turn(sid.clone(), turn)
+            .await
+            .unwrap()
+            .unwrap();
+        let page = store
+            .transcript(sid, TranscriptQuery::default())
+            .await
+            .unwrap();
+        let author = direct.author.unwrap();
+        let fields = |index: usize| {
+            serde_json::from_value::<TurnFields>(page.rows[index].fields.clone()).unwrap()
+        };
+        assert_eq!(reads[0].author.as_ref(), Some(&author));
+        assert_eq!(fields(0).author, author);
+        assert_eq!(fields(1).author, MessageAuthor::Unknown);
+        let MessageAuthor::Member { label } = &author else {
+            panic!("expected a known member");
+        };
+        assert_eq!(label.len(), 24);
+        assert!(
+            label
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        );
+        assert!(!page.rows[0].fields.to_string().contains(principal));
+        scoped.push(author);
+    }
+    assert_ne!(scoped[0], scoped[1]);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn transcript_search_wire_is_scoped_and_paginated() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();

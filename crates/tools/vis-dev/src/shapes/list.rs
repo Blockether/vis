@@ -392,6 +392,10 @@ pub(super) const SHAPES: &[Shape] = &[
     shape("gateway", "/$defs/queued_turn_edit_hold", "TurnEditHold"),
     shape("gateway", "/$defs/queue_paused_marker", "QueuePaused"),
     shape("gateway", "/$defs/queue_pause_reason", "QueuePauseReason"),
+    Shape {
+        derives: &["Eq"],
+        ..shape("gateway", "/$defs/message_author", "MessageAuthor")
+    },
     shape("gateway", "/$defs/turn_council", "TurnCouncil"),
     shape("gateway", "/$defs/turn_council_entry", "TurnCouncilEntry"),
     shape("gateway", "/$defs/request_kind", "RequestKind"),

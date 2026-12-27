@@ -364,7 +364,9 @@ it('claims no end for a turn whose end it did not read', async () => {
   await tick(5_000);
   const row = document.querySelector<HTMLElement>(`[data-turn-id="${tid}"]:not([data-live])`)!;
   expect(row).toHaveTextContent('Some work.');
-  expect(row.textContent).not.toMatch(/unknown|completed|done|no response/i);
+  const answer = row.querySelector('article[data-search-side="reply"]');
+  expect(answer).toHaveTextContent('Some work.');
+  expect(answer?.textContent).not.toMatch(/unknown|completed|done|no response/i);
   // The footer belongs to a finished answer.
   expect(row.querySelector('footer, [data-message-actions] [aria-label="Fork from this turn"]')).toBeNull();
   // Only a turn with an end goes to the stored copy.

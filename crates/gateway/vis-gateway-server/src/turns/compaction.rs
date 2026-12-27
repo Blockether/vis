@@ -771,6 +771,21 @@ mod tests {
     }
 
     #[test]
+    fn compaction_receives_the_author_with_the_words_not_in_the_system_prefix() {
+        let author = vis_store::MessageAuthors::member("session", "person");
+        let mut row = entry(1, 0, MessageKind::UserRequest, 10);
+        row.message = crate::store::turns::authors::initial(&author, "request");
+        let rendered = conversation(&[row]);
+        assert_eq!(
+            rendered,
+            format!(
+                "[User]: {}",
+                crate::store::turns::authors::framed(Some(&author), "request")
+            )
+        );
+    }
+
+    #[test]
     fn the_conversation_is_plain_text_with_short_results() {
         let mut entries = vec![entry(1, 0, MessageKind::ProactiveSummary, 10)];
         entries.push(entry(1, 0, MessageKind::ContextUpdate, 10));

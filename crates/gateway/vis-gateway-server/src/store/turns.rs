@@ -1,4 +1,6 @@
 use super::{restart, *};
+#[path = "authors.rs"]
+pub(crate) mod authors;
 use serde::{Deserialize, Serialize};
 use vis_contract::{
     calls::StoredCall,
@@ -599,19 +601,22 @@ impl NativeStore {
                 .filter(|row| !row.is_local_command)
                 .map(|row| row.session_turn_id.clone())
                 .collect();
+            let mut labels = r.db.message_authors(&sid, &ids)?;
             delivered::complete(r.db, &sid, &ids, &mut steps)?;
             let mut files = r.db.turns_attachments(&ids, &delivered::NO_BYTES)?;
             for row in slice.rows {
                 // The previous turn can still hold this snapshot.
                 let history = std::sync::Arc::make_mut(&mut history);
                 let start = history.messages.len();
+                let authors = labels.remove(&row.session_turn_id).unwrap_or_default();
                 let request = sent_request(&row, duty.as_ref());
                 let turn = row.turn_pos as u64 + 1;
                 let reply = reply_text(&row);
+                history.record_author(turn, &authors.initial);
                 let from_council =
                     |text| text_message(Role::User, text).with_kind(MessageKind::CouncilMessage);
                 let mut input = match row.request_kind {
-                    RequestKind::User => vis_engine::goal::request_message(&request),
+                    RequestKind::User => authors::initial(&authors.initial, &request),
                     RequestKind::Council => from_council(request),
                 };
                 if input.parts.kind() == Some(MessageKind::UserRequest) {
@@ -638,7 +643,12 @@ impl NativeStore {
                     {
                         step.assistant_prose = None;
                     }
-                    let input = delivered::messages(r.db, &sid, turn, &step)?;
+                    for row in &step.user_input {
+                        if let Some(author) = authors.queued.get(row.queued_turn_id.as_str()) {
+                            history.record_author(turn, author);
+                        }
+                    }
+                    let input = delivered::messages(r.db, &sid, turn, &step, &authors)?;
                     // A fold of the step replaces its calls, not the words of the user.
                     let start = history.messages.len() + input.len();
                     history.messages.extend(

@@ -6,6 +6,26 @@ import { StepTrace, UserMessage } from './ChatContent';
 import type { GatewayClient } from '../lib/gateway';
 import { storySteps, type StoryStep } from '../dev/story-steps';
 import { attachmentPreview } from '../test-wire';
+import type { MessageAuthor, Step } from '../lib/wire.generated';
+import authorFixture from '../../../../contract/fixtures/message-authors.json';
+
+it.each([false, true])('labels stored and delivered authors at phone width %s', (phone) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: phone && query === '(width < 40rem)',
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  try {
+    const { container } = render(<>
+      <UserMessage author={authorFixture.start.author as MessageAuthor}>{authorFixture.start.request}</UserMessage>
+      <StepTrace whole steps={[authorFixture.step as Step]} />
+    </>);
+    expect(Array.from(container.querySelectorAll('[data-message-author]'), node => node.textContent)).toEqual([
+      'Member 3d505643', 'Member 3d505643', 'Unknown author',
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 
 it('renders a leading command beside a paste without changing the text', () => {
@@ -74,7 +94,8 @@ describe('a queued message delivered into the turn', () => {
     // User report: the band said `step N`; the transcript counts iterations, so it says `iter N`.
     // User report: `You` sat on its own row below `Queued`; it now leads the header row.
     expect(band).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
-    expect(band?.firstElementChild).toHaveTextContent(/^You/);
+    expect(band?.firstElementChild).toHaveTextContent(/^Queued/);
+    expect(band?.querySelector('[data-message-author]')).toHaveTextContent('Unknown author');
     expect(band?.querySelector('.ml-auto, .text-right')).toBeNull();
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');

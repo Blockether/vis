@@ -337,12 +337,15 @@ impl NativeEvents {
         mut payload: Payload,
         is_kept: bool,
     ) -> Result<(), SequenceError> {
-        if let Payload::TurnStarted(start) = &mut payload
-            && start.request_kind == Some(RequestKind::Council)
-            && let Some(turn) = self.running_turn(sid, start.turn_id.as_str())
-            && !turn.council.is_absent()
-        {
-            start.council = turn.council;
+        if let Payload::TurnStarted(start) = &mut payload {
+            let running = self.running_turn(sid, start.turn_id.as_str());
+            start.author = running.as_ref().and_then(|turn| turn.author.clone());
+            if start.request_kind == Some(RequestKind::Council)
+                && let Some(turn) = running
+                && !turn.council.is_absent()
+            {
+                start.council = turn.council;
+            }
         }
         let gateway = self.push.lock().upgrade();
         let progress = gateway

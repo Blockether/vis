@@ -2626,11 +2626,31 @@ class AgentsModelPair(TypedDict):
 RequestKind: TypeAlias = Literal["user", "council"]
 
 
+class MessageAuthorVariant1(TypedDict):
+    kind: Literal["member"]
+    label: str
+
+
+class MessageAuthorVariant2(TypedDict):
+    kind: Literal["agent"]
+    label: str
+
+
+class MessageAuthorVariant3(TypedDict):
+    kind: Literal["unknown"]
+
+
+MessageAuthor: TypeAlias = (
+    MessageAuthorVariant1 | MessageAuthorVariant2 | MessageAuthorVariant3
+)
+
+
 class TurnCouncilEntry(TypedDict):
     """One Council entry that a turn took."""
 
     entry_id: int
     thread_id: int
+    author: NotRequired[MessageAuthor]
     author_session_id: str
     author_title: NotRequired[str]
     source: str
@@ -2923,6 +2943,7 @@ class TurnRecord(TypedDict):
     session_id: str
     status: TurnStatus
     request: NotRequired[str | None]
+    author: NotRequired[MessageAuthor]
     request_kind: RequestKind
     role: NotRequired[Literal["assistant"]]
     content: NotRequired[ContentContent]
@@ -3093,6 +3114,7 @@ class StepRevision(TypedDict):
 
 class StepUserInputItem(TypedDict):
     queued_turn_id: str
+    author: NotRequired[MessageAuthor]
     request: str
     display_request: NotRequired[str]
     attachment_previews: NotRequired[list[AttachmentPreview]]
@@ -3533,6 +3555,7 @@ class TranscriptTurn(TypedDict):
     prior_outcome: NotRequired[str]
     request: str | None
     display_request: NotRequired[str]
+    author: NotRequired[MessageAuthor]
     request_kind: RequestKind
     council: NotRequired[TurnCouncil]
     content: ContentContent
@@ -6165,6 +6188,7 @@ class TurnStartedPayload(TypedDict):
     created_at: NotRequired[int]
     request: NotRequired[str | None]
     display_request: NotRequired[str | None]
+    author: NotRequired[MessageAuthor]
     request_kind: NotRequired[RequestKind]
     council: NotRequired[TurnCouncil | None]
     started_at: NotRequired[int]
@@ -6693,6 +6717,7 @@ class TurnStartedData(TypedDict):
     created_at: NotRequired[int]
     request: NotRequired[str | None]
     display_request: NotRequired[str | None]
+    author: NotRequired[MessageAuthor]
     request_kind: NotRequired[RequestKind]
     council: NotRequired[TurnCouncil | None]
     started_at: NotRequired[int]

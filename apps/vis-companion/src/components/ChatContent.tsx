@@ -122,6 +122,7 @@ import type {
   ContentBlock,
   IterationAttachment,
   JsonValue,
+  MessageAuthor,
   Step,
   TranscriptionSegment,
   TurnCouncil,
@@ -2398,6 +2399,12 @@ export function QueuedPreview({ item, client, sid }: { item: QueuedTurn; client:
   return <UserMessageParts isPlain parts={parseUserMessage(item.preview)} pictures={deliveredPictures(previews, fetched)} />;
 }
 
+/** Never paint identity metadata or text supplied as an author name. */
+function authorLabel(author?: MessageAuthor): string {
+  if (!author || (author.kind !== 'member' && author.kind !== 'agent') || !/^[0-9a-f]{24}$/.test(author.label)) return 'Unknown author';
+  return `${author.kind === 'member' ? 'Member' : 'Agent'} ${author.label.slice(0, 8)}`;
+}
+
 /** One delivered message: its text, its stored pictures once read, else its chips. */
 function DeliveredMessage({
   message,
@@ -2420,6 +2427,7 @@ function DeliveredMessage({
     <div
       className={`min-w-0 break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
     >
+      <div className="face-app type-turn-meta emphasis-strong text-code-syntax-number" data-message-author>{authorLabel(message.author)}</div>
       {/* The person already saw these pictures: each is a chip in the line, like a paste. */}
       <UserMessageParts
         parts={parseUserMessage(deliveredText(message))}
@@ -2455,7 +2463,6 @@ function DeliveredUserInputBand({
   return (
     <div className={`${requestBand} mb-(--layout-xs)`} data-search-side="request" data-transcript-user-input>
       <div className="mb-(--layout-hairline) flex min-h-6 items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
-        <span className="text-code-syntax-number">You</span>
         <span className="text-accent-ink">Queued</span>
         <span className="emphasis-regular text-dialog-hint"> · sent now · iter {step}</span>
       </div>
@@ -5147,7 +5154,8 @@ function CouncilPreview({ turn }: { turn: HeldTurn }) {
 function CouncilReply({ turn, client, compact }: { turn: HeldTurn; client?: GatewayClient; compact: boolean }) {
   const { council } = turn;
   const openSession = useOpenSession();
-  const sender = councilSender(council) ?? { short: 'Council', full: 'Council' };
+  const label = turn.author && authorLabel(turn.author);
+  const sender = label ? { short: label, full: label } : councilSender(council) ?? { short: 'Council', full: 'Council' };
   const sid = council?.author_session_id;
   const linked = openSession && sid;
   return (
@@ -5751,7 +5759,8 @@ function UserMediaAttachments({
   );
 }
 
-function UserMessageHeading({ position, createdAt, parts }: {
+function UserMessageHeading({ position, createdAt, parts, author }: {
+  author?: MessageAuthor;
   position?: number;
   createdAt?: number;
   parts: UserMessagePart[];
@@ -5759,7 +5768,7 @@ function UserMessageHeading({ position, createdAt, parts }: {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div className="mb-(--layout-hairline) flex min-h-6 flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number">
-      <span>You</span>
+      <span data-message-author>{authorLabel(author)}</span>
       <MessageActions text={userCopyText(parts)} />
       <div className="ml-auto">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
@@ -5781,6 +5790,7 @@ function UserCouncilMessageBody({ council, content }: { council?: TurnCouncil; c
     <>
       {council.entries.map((entry, index) => (
         <div key={entry.entry_id} className={index ? 'mt-(--layout-sm)' : undefined}>
+          {entry.author && <div className="face-app type-turn-meta emphasis-strong text-dialog-hint" data-message-author>{authorLabel(entry.author)}</div>}
           <CouncilRequestBody>{entry.content}</CouncilRequestBody>
         </div>
       ))}
@@ -5790,6 +5800,7 @@ function UserCouncilMessageBody({ council, content }: { council?: TurnCouncil; c
 
 type UserMessageProps = {
   children: string;
+  author?: MessageAuthor;
   attachments?: HeldAttachment[];
   position?: number;
   createdAt?: number;
@@ -5815,14 +5826,14 @@ function RequestText({ parts, children }: { parts: UserMessagePart[]; children: 
  */
 export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
 
-  const { children, attachments, position, createdAt, sid, turnId } = props;
+  const { children, attachments, position, createdAt, sid, turnId, author } = props;
   const hasUserAttachments = attachments?.some((a) => (a.source ?? 'user') === 'user') ?? false;
   if (hasUserAttachments) return <RichUserMessage {...props} />;
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
     <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={author} />
       <RequestText parts={parts}>
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </RequestText>
@@ -5832,6 +5843,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
 
 function RichUserMessage({
   children,
+  author,
   attachments,
   position,
   createdAt,
@@ -5848,7 +5860,7 @@ function RichUserMessage({
   );
   return (
     <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={author} />
       <RichMessageBody parts={parts} attachments={userAttachments} client={client} sid={sid} turnId={turnId} />
     </article>
   );

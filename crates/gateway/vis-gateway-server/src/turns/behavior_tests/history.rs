@@ -72,6 +72,65 @@ async fn cancel(h: &Harness, sid: &str, tid: &str) {
 }
 
 #[test]
+fn verified_sender_matches_live_and_replayed_initial_and_steered_input() {
+    run(async {
+        #[derive(serde::Deserialize)]
+        struct Submitted {
+            turn_id: String,
+        }
+        async fn send(h: &Harness, sid: &str, request: &str) -> String {
+            let mut req = Request::new("POST", &format!("/v1/sessions/{sid}/turns"))
+                .with_owner_login()
+                .with_body(serde_json::to_vec(&json!({"request":request})).unwrap());
+            req.headers
+                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            let response = h.gateway.handle(req).await;
+            assert!(matches!(response.status, 200 | 202));
+            let Body::Bytes(bytes) = response.body else {
+                panic!("expected a turn")
+            };
+            serde_json::from_slice::<Submitted>(&bytes).unwrap().turn_id
+        }
+        let home = Home::on_disk();
+        let script = Arc::new(Script {
+            tool_output: Some("read".into()),
+            ..Default::default()
+        });
+        script.hold("First.");
+        script.reply("Done.");
+        script.reply("Next.");
+        let h = harness(&home, script.clone()).await;
+        let sid = h.session(Some("Authorship")).await;
+        let first = send(&h, &sid, "initial words").await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        let next = send(&h, &sid, "later words").await;
+        let (code, _) = h
+            .call(
+                "PATCH",
+                &format!("/v1/sessions/{sid}/turns/{next}"),
+                json!({"deliver":"next_iteration"}),
+            )
+            .await;
+        assert_eq!(code, 200);
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, &first).await == "completed")
+            .await;
+        h.stop().await;
+        let h = harness(&home, script.clone()).await;
+        submit_and_finish(&h, &sid, "continue").await;
+        let author = vis_store::MessageAuthors::member(&sid, "local");
+        for (index, body) in [(0, "initial words"), (1, "later words")] {
+            let expected = crate::store::turns::authors::framed(Some(&author), body);
+            for call in [index, 2] {
+                let lines = request(&script, call);
+                assert!(lines[only(&lines, body)].contains(&expected));
+            }
+        }
+        h.stop().await;
+    });
+}
+
+#[test]
 fn a_message_sent_into_a_turn_stays_in_every_later_request() {
     run(async {
         let home = Home::on_disk();

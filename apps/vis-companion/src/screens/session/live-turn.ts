@@ -4,7 +4,7 @@
  */
 import { progressFromEvent, type TurnProgress } from '../../lib/turn-progress';
 import { eventString } from '../../lib/session-stream';
-import type { AttachTranscript, RequestKind, TurnCouncil } from '../../lib/wire.generated';
+import type { AttachTranscript, MessageAuthor, RequestKind, TurnCouncil } from '../../lib/wire.generated';
 import type {
   GatewayAttachment,
   SseEvent,
@@ -20,6 +20,7 @@ export interface RunningTurn {
   /** Canonical wall-clock timestamp, distinct from the device's elapsed clock. */
   createdAt?: number;
   request: string;
+  author?: MessageAuthor;
   requestKind?: RequestKind;
   council?: TurnCouncil;
   /** The gateway cut the start, and the whole request was not read yet. */
@@ -61,6 +62,7 @@ export function reduceLiveTurn(turn: RunningTurn | null, event: SseEvent): Runni
       position: typeof event.position === 'number' ? event.position : own?.position,
       createdAt: typeof event.created_at === 'number' ? event.created_at : own?.createdAt,
       request: eventString(event, 'request'),
+      author: event.author ?? own?.author,
       requestKind: event.request_kind,
       council: event.council,
       resumed: event.resumed === true || undefined,
@@ -134,6 +136,7 @@ export function attachedLiveTurn(
     position: start.position ?? own?.position,
     createdAt: start.created_at ?? own?.createdAt,
     request: known?.request ?? start.display_request ?? start.request ?? own?.request ?? '',
+    author: start.author ?? own?.author,
     requestKind: known?.requestKind ?? start.request_kind ?? own?.requestKind,
     council: known?.council ?? start.council ?? own?.council,
     isStartCut: (isCut && !known) || undefined,
@@ -150,10 +153,11 @@ export function attachedLiveTurn(
 }
 
 /** The bubble with the whole request of its turn, in place of a cut start. */
-export function withWholeRequest(turn: RunningTurn, row: Pick<HeldTurn, 'request' | 'request_kind' | 'council'>): RunningTurn {
+export function withWholeRequest(turn: RunningTurn, row: Pick<HeldTurn, 'request' | 'request_kind' | 'council' | 'author'>): RunningTurn {
   return {
     ...turn,
     request: row.request ?? turn.request,
+    author: row.author ?? turn.author,
     requestKind: row.request_kind ?? turn.requestKind,
     council: row.council ?? turn.council,
     isStartCut: undefined,
@@ -170,6 +174,7 @@ export function liveTranscriptTurn(
     position: turn.position,
     created_at: turn.createdAt ?? turn.startedAt,
     request: turn.request,
+    author: turn.author,
     request_kind: turn.requestKind,
     council: turn.council,
     status: turn.status,

@@ -27,6 +27,7 @@ fn two_people_keep_their_own_messages_across_delivery_restart_and_fork() {
         .unwrap();
     let input = StepUserInput {
         queued_turn_id: "queued".into(),
+        author: Some(MessageAuthors::member(&sid, "forged")),
         request: "steer".into(),
         display_request: None,
         attachment_previews: None,
@@ -57,6 +58,20 @@ fn two_people_keep_their_own_messages_across_delivery_restart_and_fork() {
         ("person".into(), Some("second".into()), false),
     ];
     assert_eq!(authors(&store, &turn), expected);
+    let saved = |session: &str| {
+        store
+            .message_authors(session, std::slice::from_ref(&turn))
+            .unwrap()
+    };
+    let labels = saved(&sid).remove(&turn).unwrap();
+    assert_eq!(labels.initial, MessageAuthors::member(&sid, "first"));
+    assert_eq!(
+        labels.queued["queued"],
+        MessageAuthors::member(&sid, "second")
+    );
+    assert_ne!(labels.initial, labels.queued["queued"]);
+    assert_ne!(labels.initial, MessageAuthors::member("another", "first"));
+    assert!(saved("another").is_empty());
     let indexed = || {
         store.read(|db|Ok(db.query_row("SELECT count(*) FROM transcript_request_fts WHERE transcript_request_fts MATCH 'steer'",[],|r|r.get::<_,usize>(0))?)).unwrap()
     };
@@ -69,6 +84,7 @@ fn two_people_keep_their_own_messages_across_delivery_restart_and_fork() {
         })
         .unwrap();
     assert_eq!(indexed(), 1);
+    assert_eq!(saved(&sid)[&turn], labels);
     expected[1].2 = true;
     assert_eq!(authors(&store, &turn), expected);
     store
@@ -287,6 +303,14 @@ fn answer_sources_are_bound_to_the_session_and_delivered_council_entries() {
         )
         .unwrap();
     assert!(read(&other).is_none());
+    let labels = store
+        .message_authors(&sid, std::slice::from_ref(&turn))
+        .unwrap()
+        .remove(&turn)
+        .unwrap();
+    assert_eq!(labels.initial, MessageAuthors::agent(&sid, &other));
+    assert_eq!(labels.council.len(), 2);
+    assert_eq!(labels.council[&entries[1]], labels.initial);
     let answer_inputs = read(&sid).unwrap();
     assert_eq!(answer_inputs.turn_council_pings, [ping]);
     let sources = answer_inputs.messages;

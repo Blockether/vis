@@ -1170,6 +1170,8 @@ pub struct TurnStarted {
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub display_request: crate::nullable::Nullable<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<crate::gateway::MessageAuthor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub request_kind: Option<crate::gateway::RequestKind>,
     #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
     pub council: crate::nullable::Nullable<crate::gateway::TurnCouncil>,
@@ -1198,6 +1200,7 @@ impl TurnStarted {
             created_at: None,
             request: crate::nullable::Nullable::Absent,
             display_request: crate::nullable::Nullable::Absent,
+            author: None,
             request_kind: None,
             council: crate::nullable::Nullable::Absent,
             started_at: None,

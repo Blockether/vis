@@ -199,8 +199,14 @@ impl NativeTurns {
                         Vec::new()
                     });
                 input.push(
-                    self.sent_message(run, id, &row.request, files, accepts_audio)
-                        .await,
+                    self.sent_message(
+                        run,
+                        id,
+                        &crate::store::turns::authors::framed(row.author.as_ref(), &row.request),
+                        files,
+                        accepts_audio,
+                    )
+                    .await,
                 );
             }
             if step.forms.is_empty() {

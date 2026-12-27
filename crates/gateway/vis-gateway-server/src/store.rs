@@ -69,6 +69,7 @@ mod snapshots;
 mod steps;
 mod tool_output;
 mod transcript;
+pub(crate) use transcript::council_authors;
 pub(crate) mod turns;
 mod voice;
 
@@ -1006,6 +1007,28 @@ pub(crate) fn turn_status(row: &db::Turn) -> Status {
     }
 }
 
+/// The stored author of the initial input and each delivered message.
+impl NativeStore {
+    pub(crate) fn turn_author(
+        &self,
+        sid: String,
+        turn: String,
+    ) -> StoreFuture<'_, db::MessageAuthors> {
+        self.read(move |r| {
+            let mut authors = r.db.message_authors(&sid, std::slice::from_ref(&turn))?;
+            Ok(authors.remove(&turn).unwrap_or_default())
+        })
+    }
+}
+
+fn with_authors(mut turn: Turn, authors: db::MessageAuthors) -> Turn {
+    if let vis_contract::nullable::Nullable::Value(council) = &mut turn.council {
+        council_authors(council, &authors);
+    }
+    turn.author = Some(authors.initial);
+    turn
+}
+
 /// The stored turn as the routes give it.
 pub(crate) fn turn_wire(sid: &str, row: db::Turn) -> Turn {
     let count = |value: i64| u64::try_from(value).unwrap_or_default();
@@ -1533,6 +1556,7 @@ impl Store for NativeStore {
         self.read(move |r| {
             let turns = r.db.session_turns(&id)?;
             let keys = turns.iter().map(|t| t.meta.id.clone()).collect::<Vec<_>>();
+            let mut authors = r.db.message_authors(&id, &keys)?;
             let mut attachments = r.db.turns_attachments(
                 &keys,
                 &db::AttachmentReadOptions {
@@ -1545,24 +1569,38 @@ impl Store for NativeStore {
                 .map(|t| {
                     let files = attachments.remove(&t.meta.id).unwrap_or_default();
                     let files: Vec<_> = files.into_iter().map(transcript::turn_file).collect();
-                    Turn {
-                        attachments: (!files.is_empty()).then_some(files),
-                        ..turn_wire(&id, t)
-                    }
+                    let authors = authors.remove(&t.meta.id).unwrap_or_default();
+                    with_authors(
+                        Turn {
+                            attachments: (!files.is_empty()).then_some(files),
+                            ..turn_wire(&id, t)
+                        },
+                        authors,
+                    )
                 })
                 .collect())
         })
     }
     fn session_turn(&self, id: String, turn: String) -> StoreFuture<'_, Option<Turn>> {
-        self.read(move |r| Ok(r.db.session_turn(&id, &turn)?.map(|t| turn_wire(&id, t))))
+        self.read(move |r| {
+            let Some(row) = r.db.session_turn(&id, &turn)? else {
+                return Ok(None);
+            };
+            let mut authors = r.db.message_authors(&id, std::slice::from_ref(&turn))?;
+            Ok(Some(with_authors(
+                turn_wire(&id, row),
+                authors.remove(&turn).unwrap_or_default(),
+            )))
+        })
     }
     fn turn_steps(&self, id: String, turn: String) -> StoreFuture<'_, Option<Vec<Step>>> {
         self.read(move |r| {
             let Some(row) = r.db.session_turn(&id, &turn)? else {
                 return Ok(None);
             };
+            let authors = r.db.message_authors(&id, std::slice::from_ref(&turn))?;
             let row = BTreeMap::from([(turn.clone(), row)]);
-            let mut found = steps::load(r.db, &id, &row, None)?;
+            let mut found = steps::load(r.db, &id, &row, &authors, None)?;
             Ok(Some(found.remove(&turn).unwrap_or_default().steps))
         })
     }

@@ -9596,6 +9596,9 @@
                 "type": "string",
                 "minLength": 1
               },
+              "author": {
+                "$ref": "#/$defs/message_author"
+              },
               "request": {
                 "type": "string"
               },
@@ -16738,6 +16741,37 @@
         }
       ]
     },
+    "message_author": {
+      "description": "The verified author of a delivered message. Known authors carry opaque labels scoped to this session, not identity or session lookup keys. An older or unverified message has an unknown author.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "member"},
+            "label": {"type": "string", "pattern": "^[0-9a-f]{24}$"}
+          },
+          "required": ["kind", "label"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "agent"},
+            "label": {"type": "string", "pattern": "^[0-9a-f]{24}$"}
+          },
+          "required": ["kind", "label"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "unknown"}
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "turn_council": {
       "description": "The Council entry that started the turn. The note is plain text for display; content is the full entry.",
       "type": "object",
@@ -16815,6 +16849,9 @@
         "thread_id": {
           "type": "integer",
           "minimum": 1
+        },
+        "author": {
+          "$ref": "#/$defs/message_author"
         },
         "author_session_id": {
           "type": "string",
@@ -17020,6 +17057,9 @@
               "type": "null"
             }
           ]
+        },
+        "author": {
+          "$ref": "#/$defs/message_author"
         },
         "request_kind": {
           "$ref": "#/$defs/request_kind"
@@ -17521,6 +17561,9 @@
         "display_request": {
           "type": "string",
           "description": "Paste-folded text to show instead of the request. Absent when it is the same."
+        },
+        "author": {
+          "$ref": "#/$defs/message_author"
         },
         "request_kind": {
           "$ref": "#/$defs/request_kind"
@@ -23046,6 +23089,9 @@
             "string",
             "null"
           ]
+        },
+        "author": {
+          "$ref": "#/$defs/message_author"
         },
         "request_kind": {
           "$ref": "#/$defs/request_kind"

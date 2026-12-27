@@ -1380,13 +1380,21 @@ fn meaning(said: &mut Said, units: &[String]) -> Vec<Arc<str>> {
     lines
 }
 
-async fn play(place: Place, acts: &[Act], is_forgetful: bool) -> Vec<Seen> {
+async fn play(place: Place, acts: &[Act], is_forgetful: bool) -> (Vec<Seen>, Option<String>) {
     let mut world = World::new(place, is_forgetful).await;
     for act in acts {
         world.run(*act).await;
     }
+    let leader = world.leader.as_ref().map(|(id, _)| {
+        let gateway::MessageAuthor::Agent { label } =
+            vis_store::MessageAuthors::agent(&world.sid, id)
+        else {
+            panic!("missing leader")
+        };
+        label
+    });
     world.close().await;
-    world.vendor.seen.lock().clone()
+    (world.vendor.seen.lock().clone(), leader)
 }
 
 /// Run a session twice: with the last request, and from the saved history alone. The model
@@ -1402,10 +1410,19 @@ fn try_acts(place: Place, acts: &[Act]) -> Result<(), String> {
 fn compare(place: Place, acts: &[Act]) -> Result<(), String> {
     let mut answer = Ok(());
     run(async {
-        let seen = play(place, acts, false).await;
+        let (seen, leader) = play(place, acts, false).await;
         let mut said = Said::new();
         answer = check(&seen, &mut said);
-        let plain = play(place, acts, true).await;
+        let (mut plain, other) = play(place, acts, true).await;
+        // Independent sessions have distinct aliases. Match just the expected
+        // leader across runs, after checking the exact cache bytes within one.
+        if let (Some(leader), Some(other)) = (leader, other) {
+            for unit in plain.iter_mut().flat_map(|call| &mut call.units) {
+                if unit.contains(&other) {
+                    *unit = unit.replace(&other, &leader);
+                }
+            }
+        }
         // The saved history is a bit smaller, without thinking. A summary can then keep one step
         // more or less, and the two sessions differ from there on.
         for (at, (sent, saved)) in seen.iter().zip(&plain).enumerate() {
@@ -1596,7 +1613,7 @@ fn new_rules_keep_a_long_talk_in_the_cache() {
     run(async {
         for place in places() {
             let acts = [Act::Steps, Act::Steps, Act::Rules, Act::Voice, Act::Restart];
-            let seen = play(
+            let (seen, _) = play(
                 place,
                 &[&acts[..], &[Act::Rules, Act::Text]].concat(),
                 false,

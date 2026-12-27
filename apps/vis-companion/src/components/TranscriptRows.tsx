@@ -34,6 +34,7 @@ export function StoredTurnRow({
         {/* A Council message has no row of its own: the reply names its sender, a chip that opens it. */}
         {turn.request_kind !== 'council' && (request || (turn.attachments?.length ?? 0) > 0) && (
           <UserMessage
+            author={turn.author}
             position={turn.position}
             createdAt={turn.created_at}
             attachments={turn.attachments}

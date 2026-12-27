@@ -147,6 +147,7 @@ function useLiveRows({
           runningTurn.requestKind !== 'council' &&
           (runningTurn.request || (liveAttachments?.length ?? 0) > 0) && (
             <UserMessage
+              author={runningTurn.author}
               position={runningTurn.position}
               createdAt={runningTurn.createdAt ?? runningTurn.startedAt}
               attachments={liveAttachments}
