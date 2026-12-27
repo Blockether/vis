@@ -222,33 +222,6 @@ pub(super) fn slash_channel(r: &Request) -> Result<Channel, ApiError> {
     }
 }
 
-/// The run binding that a person pressed.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeybindingRun {
-    extension: String,
-    key: String,
-    #[serde(default = "default_group")]
-    group: String,
-}
-
-fn default_group() -> String {
-    "Extensions".into()
-}
-
-impl KeybindingRun {
-    fn checked(self) -> Option<Keybinding> {
-        let is_valid = !self.extension.is_empty()
-            && matches!(self.key.as_bytes(), [b'!'..=b'~'])
-            && (1..=24).contains(&self.group.chars().count());
-        is_valid.then_some(Keybinding {
-            extension: self.extension,
-            group: self.group,
-            key: self.key,
-        })
-    }
-}
-
 /// What a reload names. Another scope has no meaning here.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -261,9 +234,9 @@ fn keybindings<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'
     Box::pin(async move {
         let facts = session(g, p).await?;
         let host = &g.services().extensions;
-        let binding = KeybindingRun::deserialize(r.body_json().await?)
+        let binding = Keybinding::deserialize(r.body_json().await?)
             .ok()
-            .and_then(KeybindingRun::checked)
+            .filter(Keybinding::is_valid)
             .ok_or_else(|| {
                 ApiError::new(400, "invalid-request", "Supply a valid keybinding run")
             })?;

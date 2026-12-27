@@ -1,6 +1,7 @@
 //! Runtime-neutral extension contributions supplied by a host.
 
 use crate::{ApiError, automation::AutomationRunner, services::ApiFuture, store::SessionFacts};
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use vis_contract::event::{ExtensionsReloaded, Payload};
@@ -54,11 +55,26 @@ pub enum Channel {
     Tui,
 }
 
-#[derive(Debug)]
+/// The run binding that a person pressed.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Keybinding {
     pub extension: String,
+    #[serde(default = "default_group")]
     pub group: String,
     pub key: String,
+}
+
+fn default_group() -> String {
+    "Extensions".into()
+}
+
+impl Keybinding {
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.extension.is_empty()
+            && matches!(self.key.as_bytes(), [b'!'..=b'~'])
+            && (1..=24).contains(&self.group.chars().count())
+    }
 }
 
 #[derive(Debug, Default)]
