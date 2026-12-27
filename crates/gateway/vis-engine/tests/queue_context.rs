@@ -10,8 +10,8 @@ use vis_engine::{
         self, Audience, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime,
     },
     queue::{
-        Admission, Deliver, EDIT_HOLD_MS, Landing, Previews, QueueEdit, QueueError, RoutePick,
-        SessionQueue, Status, validate_submission,
+        Admission, Deliver, EDIT_HOLD_MS, Landing, Previews, QueueEdit, QueueError, SessionQueue,
+        Status, validate_submission,
     },
 };
 use vis_llm_providers::canonical::{CacheTtl, Role};
@@ -21,10 +21,6 @@ fn admission(id: &str, text: &str, key: &str) -> Admission {
     Admission {
         turn_id: id.into(),
         now: 42,
-        pick: RoutePick {
-            provider: Some("p".into()),
-            model: Some("m".into()),
-        },
         input: validate_submission(json!({"request":text,"idempotency_key":key}), None).unwrap(),
         previews: Previews::default(),
     }
@@ -328,7 +324,6 @@ fn route_is_frozen_and_new_real_input_reopens_failed_queue() {
     assert!(q.is_paused());
     assert_eq!(effects.launch, None);
     let next = q.submit(admission("n", "fresh", "n")).unwrap();
-    assert_eq!(next.turn.input.provider.as_deref(), Some("p"));
     assert_eq!(next.effects.launch.as_deref(), Some("n"));
     assert_eq!(Sent::from(&next.effects.events[0]).payload["is_auto"], true);
     next.effects.events.iter().for_each(wire_event);

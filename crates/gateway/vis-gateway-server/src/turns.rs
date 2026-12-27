@@ -1778,7 +1778,6 @@ impl NativeTurns {
                 Admission {
                     turn_id,
                     now: self.wall_ms(),
-                    pick: Default::default(),
                     previews: Default::default(),
                     input: Submission {
                         request: entry.content,
@@ -2144,7 +2143,6 @@ impl NativeTurns {
                     .submit(Admission {
                         turn_id,
                         now,
-                        pick: Default::default(),
                         input,
                         previews,
                     })
@@ -3903,7 +3901,6 @@ mod tests {
             .submit(Admission {
                 turn_id: "turn".into(),
                 now: 0,
-                pick: Default::default(),
                 previews: Default::default(),
                 input: Submission {
                     request: "question".into(),
@@ -4130,7 +4127,6 @@ mod tests {
             .submit(Admission {
                 turn_id: "turn".into(),
                 now: 10,
-                pick: Default::default(),
                 previews: Default::default(),
                 input: Submission {
                     request: "Hello".into(),

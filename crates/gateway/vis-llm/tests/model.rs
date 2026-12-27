@@ -19,7 +19,7 @@ use vis_engine::{
         CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
         ProviderFrame, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
     },
-    queue::{Admission, Previews, RoutePick, SessionQueue, validate_submission},
+    queue::{Admission, Previews, SessionQueue, validate_submission},
     transcript::{ToolResult, text_message},
 };
 use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
@@ -192,7 +192,6 @@ fn plan(prompt: &str) -> TurnPlan {
         .submit(Admission {
             turn_id: "turn".into(),
             now: 42,
-            pick: RoutePick::default(),
             input: validate_submission(json!({"request":prompt}), None).unwrap(),
             previews: Previews::default(),
         })

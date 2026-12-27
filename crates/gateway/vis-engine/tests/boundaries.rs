@@ -298,7 +298,6 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
     let submit = |id: &str| queue::Admission {
         turn_id: id.into(),
         now: 42,
-        pick: Default::default(),
         previews: Default::default(),
         input: queue::validate_submission(json!({"request":"Hello","idempotency_key":id}), None)
             .unwrap(),

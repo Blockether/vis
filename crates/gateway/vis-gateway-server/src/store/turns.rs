@@ -1456,7 +1456,6 @@ mod tests {
                 .submit(Admission {
                     turn_id: id.into(),
                     now: 1,
-                    pick: Default::default(),
                     previews: Default::default(),
                     input: Submission {
                         author_person_id: Some("verified-member".into()),

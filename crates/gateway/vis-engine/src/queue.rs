@@ -341,18 +341,11 @@ pub struct Previews {
     pub attachments: Vec<AttachmentPreview>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RoutePick {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-}
-
-/// The caller supplies a unique ID, current time and session pick.
+/// The caller supplies a unique ID and the current time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Admission {
     pub turn_id: String,
     pub now: u64,
-    pub pick: RoutePick,
     pub input: Submission,
     pub previews: Previews,
 }
@@ -962,8 +955,7 @@ impl SessionQueue {
         let Admission {
             turn_id,
             now,
-            pick,
-            mut input,
+            input,
             previews,
         } = admission;
         if blank(&input.request) {
@@ -982,10 +974,6 @@ impl SessionQueue {
         }
         if turn_id.is_empty() || self.get(&turn_id).is_some() {
             return Err(invalid("invalid turn id"));
-        }
-        if input.provider.is_none() && input.model.is_none() {
-            input.provider = pick.provider;
-            input.model = pick.model;
         }
         let queued = self.running.is_some() || self.draining;
         let deliver =
@@ -1482,7 +1470,6 @@ mod staged_tests {
                 .submit(Admission {
                     turn_id: id.into(),
                     now: 1,
-                    pick: Default::default(),
                     previews: Default::default(),
                     input: Submission {
                         request: id.into(),
@@ -1590,7 +1577,6 @@ mod staged_tests {
                 .submit(Admission {
                     turn_id: id.clone(),
                     now,
-                    pick: Default::default(),
                     previews: Default::default(),
                     input: Submission {
                         request: "A question".into(),
@@ -1633,7 +1619,6 @@ mod staged_tests {
         let input = |n: u64| Admission {
             turn_id: format!("turn-{n}"),
             now: n,
-            pick: Default::default(),
             previews: Default::default(),
             input: Submission {
                 request: "A question".into(),

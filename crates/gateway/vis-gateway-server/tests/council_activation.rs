@@ -80,7 +80,6 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
                         Admission {
                             turn_id: turn_id.clone(),
                             now: 1,
-                            pick: Default::default(),
                             previews: Default::default(),
                             input: Submission {
                                 request: ping.content.clone(),

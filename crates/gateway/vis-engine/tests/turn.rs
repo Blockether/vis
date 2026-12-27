@@ -26,7 +26,7 @@ use vis_engine::{
         Policy, Ports, Provider, ProviderFrame, ProviderStream, Record, Run, RunError, RunResult,
         Tools, TurnPlan, run_turn,
     },
-    queue::{Admission, Previews, RoutePick, SessionQueue, validate_submission},
+    queue::{Admission, Previews, SessionQueue, validate_submission},
     reducer::AnswerGate,
     transcript::{ToolResult, text_message},
 };
@@ -231,7 +231,6 @@ fn plan_for(body: Value) -> TurnPlan {
         .submit(Admission {
             turn_id: "t".into(),
             now: 42,
-            pick: RoutePick::default(),
             input: validate_submission(body, None).unwrap(),
             previews: Previews::default(),
         })
