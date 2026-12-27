@@ -264,12 +264,14 @@ describe('SessionHeader', () => {
     const jump = showGoals([past('one'), past('two', 'cleared')]);
     await waitFor(() => expect(chain()).toHaveLength(3));
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(rows().slice(1)).toEqual([expect.stringMatching(/^Objective two32s/), expect.stringMatching(/^Objective one32s/)]);
+    expect(rows().slice(1)).toEqual([expect.stringMatching(/^32sObjective two/), expect.stringMatching(/^32sObjective one/)]);
     const toggle = screen.getByRole('button', { name: /Objective one/, expanded: false });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     // The icon says the status. No word or date repeats it.
-    expect(toggle).toHaveTextContent(/^Objective one32s$/);
+    expect(toggle).toHaveTextContent(/^32sObjective one$/);
+    // The time stands in the column of the icon, not below the words.
+    expect(within(toggle).getByText('32s').parentElement).toContainElement(within(toggle).getByLabelText('Goal achieved'));
     expect(within(toggle).getByLabelText('Goal achieved')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open message · Objective one' }));
     expect(jump).toHaveBeenCalledWith('turn-one');

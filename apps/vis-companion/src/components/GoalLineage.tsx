@@ -59,8 +59,8 @@ export function GoalLineage({ goals, ...details }: Details & { goals: readonly S
   );
 }
 
-/** The line with its branch, the state icon and the words. */
-const columns = 'grid grid-cols-[var(--layout-md)_var(--vis-icon-row)_minmax(0,1fr)] gap-x-(--layout-sm)';
+/** The line with its branch, the state icon above its time, and the words. */
+const columns = 'grid grid-cols-[var(--layout-md)_3ch_minmax(0,1fr)] gap-x-(--layout-sm)';
 const RAIL = 'left-[calc(var(--layout-md)+var(--layout-xs))]';
 
 /** The part of the line beside one row. The rows touch, so the parts read as one line. */
@@ -102,14 +102,17 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
       <Button variant="agent-row" aria-expanded={open} aria-controls={body} data-disclosure-toggle onClick={() => setOpen((value) => !value)}
         className={`${columns} w-full min-w-0 items-start py-(--layout-sm) enabled:hover:bg-transparent!`}>
         <Branch />
-        <span role="img" aria-label={words} className={`flex h-lh items-center ${ink}`}><StateIcon state={state} /></span>
+        <span className="flex flex-col items-center">
+          <span role="img" aria-label={words} className={`flex h-lh items-center ${ink}`}><StateIcon state={state} /></span>
+          {/* `3h 05m` breaks into two lines, so the column stays as narrow as one part. */}
+          <TimeLabel inheritTypography className="w-min whitespace-normal text-center text-dialog-hint">{formatDuration(goalTime(goal, now))}</TimeLabel>
+        </span>
         <span className="min-w-0">
           <span className="flex items-start gap-(--layout-sm)">
             <span title={objective} className={`min-w-0 flex-1 text-white group-hover:underline ${open ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{objective}</span>
             <span className="flex h-lh shrink-0 items-center"><ChevronIcon open={open} className={`${iconSize.mark} text-dialog-hint group-hover:text-accent-ink`} /></span>
           </span>
         </span>
-        <TimeLabel inheritTypography className="col-span-2 col-start-2 text-dialog-hint">{formatDuration(goalTime(goal, now))}</TimeLabel>
       </Button>
       <CollapsibleContent isInstant id={body} open={open}>
         <div className={columns}>
