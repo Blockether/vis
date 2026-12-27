@@ -6,20 +6,25 @@ import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
 import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icons';
 import { resolvePriority, type ModelChoice, type ModelPresets } from '@/lib/model-priority';
+import { formatPin } from '@/lib/provider-accounts';
 import type { ModelsValue } from '@/lib/wire.generated';
 
 const modes = [{ id: 'recommended', label: 'Recommended' }, { id: 'custom', label: 'Custom' }];
-export function ModelPriorityEditor({ label, value, presets, available, labels, onChange, onAdd }: {
+export function ModelPriorityEditor({ label, value, presets, available, labels, accounts, onChange, onAdd }: {
   label: string;
   value: ModelsValue;
   presets: ModelPresets;
   available: ModelChoice[];
   labels: Record<string, string>;
+  /** The label of each account by its id. An unknown account shows its id. */
+  accounts: Record<string, string>;
   onChange: (value: ModelsValue) => void;
   onAdd: () => void;
 }) {
   const models = resolvePriority(value, presets, available);
   const editing = value.mode === 'custom';
+  const accountOf = ({ account }: ModelChoice) => account ? accounts[account] || account : null;
+  const nameOf = (entry: ModelChoice) => formatPin({ ...entry, label: accountOf(entry) });
   const update = (custom: ModelChoice[]) => onChange({ ...value, custom });
   function move(index: number, step: number) {
     const next = [...models];
@@ -47,22 +52,22 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
       ) : (
         <>
           <ol aria-label="Model priority">
-            {models.map(({ provider, model }, index) => (
-              <li key={JSON.stringify([provider, model])} className="flex items-center icon-row px-(--layout-gutter) py-(--layout-sm)">
+            {models.map((entry, index) => (
+              <li key={JSON.stringify([entry.provider, entry.model, entry.account])} className="flex items-center icon-row px-(--layout-gutter) py-(--layout-sm)">
                 <Text variant="meta" className="w-5 text-center">{index + 1}</Text>
                 <span className="grid min-w-0 flex-1">
-                  <Text variant="option" className="break-all">{model}</Text>
-                  <Text variant="meta">{labels[provider] ?? provider}</Text>
+                  <Text variant="option" className="break-all">{entry.model}</Text>
+                  <Text variant="meta">{[labels[entry.provider] ?? entry.provider, accountOf(entry)].filter(Boolean).join(' · ')}</Text>
                 </span>
-                <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} up`}
+                <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} up`}
                   disabled={index === 0} onClick={() => move(index, -1)}>
                   <MoveUpIcon className="size-(--vis-icon-action)" />
                 </Button>
-                <Button size="icon" variant="ghost" aria-label={`Move ${provider}/${model} down`}
+                <Button size="icon" variant="ghost" aria-label={`Move ${nameOf(entry)} down`}
                   disabled={index === models.length - 1} onClick={() => move(index, 1)}>
                   <MoveDownIcon className="size-(--vis-icon-action)" />
                 </Button>
-                <Button size="icon" variant="remove" aria-label={`Remove ${provider}/${model}`}
+                <Button size="icon" variant="remove" aria-label={`Remove ${nameOf(entry)}`}
                   onClick={() => update(models.filter((_, at) => at !== index))}>
                   <TrashIcon className="size-(--vis-icon-action)" />
                 </Button>

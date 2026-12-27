@@ -9,10 +9,9 @@ export const DEFAULT_PRIORITY: ModelsValue = { mode: 'recommended', preset: 'bal
 /** One entry of a priority list, or null for an entry that names no model. */
 function choiceOf(value: unknown): ModelChoice | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { provider, model } = value as { provider?: unknown; model?: unknown };
-  return typeof provider === 'string' && provider && typeof model === 'string' && model
-    ? { provider, model }
-    : null;
+  const { provider, model, account } = value as { provider?: unknown; model?: unknown; account?: unknown };
+  if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return null;
+  return typeof account === 'string' && account ? { provider, model, account } : { provider, model };
 }
 
 /** A models setting value as a priority; a value of another shape reads as the default. */
@@ -30,8 +29,13 @@ export function parsePriority(value: unknown): ModelsValue {
   };
 }
 
-export function sameChoice(a: ModelChoice, b: ModelChoice) {
+function sameModel(a: ModelChoice, b: ModelChoice) {
   return a.provider === b.provider && a.model === b.model;
+}
+
+/** Two accounts of one model are two routes. */
+export function sameChoice(a: ModelChoice, b: ModelChoice) {
+  return sameModel(a, b) && a.account === b.account;
 }
 
 /** An omitted provider has no restriction. An empty allowlist hides every model. */
@@ -52,6 +56,6 @@ export function availableChoices(
 export function resolvePriority(value: ModelsValue, presets: ModelPresets, available: ModelChoice[]) {
   const preset = presets[value.preset];
   const order = value.mode === 'custom' ? value.custom ?? preset : preset;
-  return order.filter((entry, index) => available.some((item) => sameChoice(entry, item))
+  return order.filter((entry, index) => available.some((item) => sameModel(entry, item))
     && order.findIndex((item) => sameChoice(entry, item)) === index);
 }

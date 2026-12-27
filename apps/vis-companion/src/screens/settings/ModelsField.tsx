@@ -124,6 +124,7 @@ function PriorityEditor({
   const authed = fleet.filter(isProviderAuthed);
   const available = availableChoices(authed.length > 0 ? authed : fleet, {});
   const labels = Object.fromEntries(fleet.map((provider) => [provider.id, provider.label]));
+  const accounts = Object.fromEntries(fleet.flatMap((provider) => (provider.accounts ?? []).map((row) => [row.account, row.label])));
   const models = resolvePriority(value, PRESETS, available);
   const save = (next: ModelsValue) =>
     isLocked ? Promise.resolve(false) : onSave({ ...next });
@@ -135,6 +136,7 @@ function PriorityEditor({
         presets={PRESETS}
         available={available}
         labels={labels}
+        accounts={accounts}
         onChange={(next) => void save(next)}
         onAdd={() => {
           if (!isLocked) setOpen(true);

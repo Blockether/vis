@@ -28,6 +28,8 @@ const fleet: RouterProvider[] = [
     is_fallback: false,
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
+    accounts: [{ account: 'acct-home', label: 'Home', provider_account: null, is_primary: true,
+      status: { is_authenticated: true, auth_state: 'verified' } }],
   },
   {
     id: chosen[1].provider,
@@ -95,9 +97,9 @@ it('separates provider accounts, routing and behavior in Models', async () => {
   expect(providers).toHaveAttribute('aria-expanded', 'true');
 });
 
-function open(withRouting = false) {
+function open(withRouting = false, value: Setting['value'] = fixture.row.value) {
   const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
-  let row = fixture.row as unknown as Setting;
+  let row = { ...fixture.row, value } as unknown as Setting;
   const response = (): Settings => ({
     revision: 'models-1', scope: 'project', target_id: 'p',
     groups: [{ id: 'providers', title: 'Providers', toggles: withRouting ? [
@@ -179,4 +181,25 @@ it('runs a preset and keeps the edited list for Custom', async () => {
   await user.click(screen.getByRole('tab', { name: 'Custom' }));
   expect(write.mock.calls[2][2]).toEqual({ mode: 'custom', preset: 'cost', custom: chosen });
   expect((await screen.findAllByRole('listitem'))[0]).toHaveTextContent(chosen[0].model);
+});
+
+it('keeps the account of each route when it reads, moves and saves the list', async () => {
+  const user = userEvent.setup();
+  const [first, second] = chosen;
+  const work = { ...first, account: 'acct-work' };
+  const home = { ...first, account: 'acct-home' };
+  const write = open(false, { mode: 'custom', preset: 'balanced', custom: [work, second, home] });
+  await user.click(await screen.findByRole('button', { name: /Subagent models.*Custom · 3/ }));
+
+  const rows = await screen.findAllByRole('listitem');
+  expect(rows.map((row) => row.textContent)).toEqual([
+    `1${first.model}Anthropic · acct-work`, `2${second.model}OpenAI`, `3${first.model}Anthropic · Home`,
+  ]);
+  await user.click(screen.getByRole('button', { name: `Move ${name(second)} up` }));
+  expect(write.mock.calls[0][2]).toEqual(priority([second, work, home]));
+  await user.click(await screen.findByRole('button', { name: `Remove ${first.provider}@Home/${first.model}` }));
+  expect(write.mock.calls[1][2]).toEqual(priority([second, work]));
+
+  await user.click(screen.getByRole('tab', { name: 'Recommended' }));
+  expect(write.mock.calls[2][2]).toEqual(priority([second, work], 'recommended'));
 });

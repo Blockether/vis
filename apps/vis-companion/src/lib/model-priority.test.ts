@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { availableChoices, resolvePriority } from './model-priority';
+import { availableChoices, parsePriority, resolvePriority } from './model-priority';
 import type { ModelsValue } from './wire.generated';
 
 const fleet = [{ id: 'a', models: ['x', 'y'] }, { id: 'b', models: ['x'] }];
@@ -19,4 +19,11 @@ it('only seeds a new custom order, never an intentionally empty one', () => {
   expect(resolvePriority({ ...custom, custom: null }, presets, [x, y])).toEqual([y, x]);
   expect(resolvePriority({ ...custom, custom: [] }, presets, [x, y])).toEqual([]);
   expect(resolvePriority(value, presets, [])).toEqual([]);
+});
+
+it('reads two accounts of one model as two routes', () => {
+  const custom = [{ ...x, account: 'work' }, x, { ...x, account: 'home' }, { ...x, account: 'work' }];
+  const read = parsePriority({ mode: 'custom', preset: 'balanced', custom });
+  expect(read.custom).toEqual(custom);
+  expect(resolvePriority(read, presets, [x])).toEqual(custom.slice(0, 3));
 });
