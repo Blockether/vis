@@ -63,8 +63,6 @@ export function GoalLineage({ goals, ...details }: Details & { goals: readonly S
 const columns = 'grid grid-cols-[var(--layout-md)_var(--vis-icon-row)_minmax(0,1fr)] gap-x-(--layout-sm)';
 const RAIL = 'left-[calc(var(--layout-md)+var(--layout-xs))]';
 
-const stamp = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-
 /** The part of the line beside one row. The rows touch, so the parts read as one line. */
 function Rail({ isTop, isLast }: { isTop: boolean; isLast: boolean }) {
   return (
@@ -85,13 +83,11 @@ const Branch = () => (
 );
 
 const ENDED: readonly string[] = ['complete', 'cleared', 'budget_limited'];
-const isEnded = (goal?: SessionGoal) => !!goal && ENDED.includes(goal.status);
 
 function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
   goal: SessionGoal; isPresent: boolean; isLast: boolean;
 }) {
   const [open, setOpen] = useState(isPresent);
-  const isNow = isPresent && !isEnded(goal);
   const body = useId();
   const { state, ink, words } = GOAL_MARKS[goal.status];
   const history = goal.history ?? [];
@@ -106,19 +102,14 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
       <Button variant="agent-row" aria-expanded={open} aria-controls={body} data-disclosure-toggle onClick={() => setOpen((value) => !value)}
         className={`${columns} w-full min-w-0 items-start py-(--layout-sm) enabled:hover:bg-transparent!`}>
         <Branch />
-        <span aria-hidden="true" className={`flex h-lh items-center ${ink}`}><StateIcon state={state} /></span>
+        <span role="img" aria-label={words} className={`flex h-lh items-center ${ink}`}><StateIcon state={state} /></span>
         <span className="min-w-0">
           <span className="flex items-start gap-(--layout-sm)">
             <span title={objective} className={`min-w-0 flex-1 text-white group-hover:underline ${open ? '[overflow-wrap:anywhere]' : 'truncate'}`}>{objective}</span>
             <span className="flex h-lh shrink-0 items-center"><ChevronIcon open={open} className={`${iconSize.mark} text-dialog-hint group-hover:text-accent-ink`} /></span>
           </span>
-          <span className="flex flex-wrap gap-x-(--layout-md) text-dialog-hint">
-            {isNow && <span className="text-accent-ink">Now</span>}
-            <span className={ink}>{words}</span>
-            <TimeLabel inheritTypography>{formatDuration(goalTime(goal, now))}</TimeLabel>
-            {open && !isNow && end && <span className="figures-table">{stamp.format(end.changed_at)}</span>}
-          </span>
         </span>
+        <TimeLabel inheritTypography className="col-span-2 col-start-2 text-dialog-hint">{formatDuration(goalTime(goal, now))}</TimeLabel>
       </Button>
       <CollapsibleContent isInstant id={body} open={open}>
         <div className={columns}>
