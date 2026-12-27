@@ -952,16 +952,17 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
   const id = text(node.id);
   const type = text(node.type);
   if (id === '') return null;
-  // What every node carries whatever it paints: its address and its heading.
-  const label = optionalText(node.label);
+  // What every node carries whatever it paints: its address, its condition and its bindings.
   const bind = record(node.bind);
-  const base = {
-    id, label,
+  const shared = {
+    id,
     ...('when' in node ? { when: node.when } : {}),
     ...(bind ? { bind } : {}),
     ...(typeof node.hint === 'string' ? { hint: [...node.hint].slice(0, 200).join('') } : {}),
     ...(node.is_growing === true ? { is_growing: true } : {}),
   };
+  const label = optionalText(node.label);
+  const base = { ...shared, label };
   if (isViewContainerType(type) || type === 'menu' || type === 'each' || type === 'tabs') {
     const nested = liveNodesFromWire(node.children);
     const children = type === 'menu' ? nested.filter(isMenuItem) : nested;
@@ -1010,7 +1011,7 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
       variant: node.variant === 'block' ? 'block' : 'text',
     };
     case 'divider':
-      return { id, type: 'divider', ...(base.is_growing ? { is_growing: true } : {}) };
+      return { ...shared, type: 'divider' };
     case 'paragraph':
       return { ...base, type: 'paragraph', text: text(node.text) };
     case 'heading':

@@ -124,6 +124,16 @@ it('keeps the node value when a binding has the wrong type or enum member', () =
   expect(node).not.toHaveProperty('value');
 });
 
+it('shows a divider only while its condition holds, with its hint', () => {
+  render(<LiveViewPanel view={liveViewFromWire({ id: 'rule', title: 'Rule', state: { is_split: false }, nodes: [
+    { id: 'flip', type: 'button', label: 'Flip', on: [{ $toggle: '/is_split' }] },
+    { id: 'rule', type: 'divider', when: { $state: '/is_split' }, hint: 'Next group' },
+  ] })!} />);
+  expect(screen.queryByRole('separator')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Flip' }));
+  expect(screen.getByRole('separator').closest('[title="Next group"]')).not.toBeNull();
+});
+
 it('activates a keyed copy with its item scope and keeps that copy on reorder', () => {
   const a = { id: 'a', name: 'Ada' };
   const b = { id: 'b', name: 'Bob' };
