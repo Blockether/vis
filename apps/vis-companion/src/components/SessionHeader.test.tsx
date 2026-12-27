@@ -194,6 +194,8 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
+    // A rule parts the goal from what stands before it.
+    expect(goalText.previousElementSibling).toHaveAttribute('data-goal-rule');
     // User request: one icon, without words.
     expect(goalText).toHaveTextContent('');
     expect(goalText.querySelectorAll('svg')).toHaveLength(1);

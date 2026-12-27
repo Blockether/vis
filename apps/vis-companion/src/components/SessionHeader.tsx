@@ -77,7 +77,8 @@ function GoalMark({ goal, commands }: {
   // The live goal is newer than its row in the list.
   const line = [...(goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id)), goal];
   return (
-    <div className="flex shrink-0 items-center">
+    <div className="flex shrink-0 items-center gap-(--layout-icon-gap)">
+      <span aria-hidden="true" data-goal-rule className="h-3.5 shrink-0 border-l border-field-edge" />
       <GoalTrigger ref={trigger} goal={goal} now={now} isOpen={!!panel} onClick={open} />
       <Popover open={!!panel} onOpenChange={() => setPanel(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="rows" at={panel?.at ?? null}
