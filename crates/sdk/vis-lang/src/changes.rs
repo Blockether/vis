@@ -8,12 +8,20 @@
     reason = "Myers diagonals stay in 0..=2*(n+m)+2 and every line index is below its side's length; the random test checks both against the quadratic table"
 )]
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 /// Steps, about a quarter second, an exact count may take before anchoring takes over.
 const MOST_STEPS: usize = 2_000_000;
 /// Pairs of equal lines a count past the step budget may follow.
 const MOST_PAIRS: usize = 1_000_000;
+
+/// A file, the text that a formatter read and the text to write.
+#[derive(Debug)]
+pub struct FileEdit {
+    pub path: PathBuf,
+    pub before: String,
+    pub after: String,
+}
 
 /// Lines `after` adds to and removes from `before`, as `(added, removed)`.
 ///
