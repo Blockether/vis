@@ -967,11 +967,16 @@ mod tests {
 
     impl Project {
         fn new(manifest: &str) -> Self {
+            // Tests run at the same time, and two of them can read the same clock value.
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_nanos());
-            let root = std::env::temp_dir()
-                .join(format!("javascript-runner-{}-{nanos}", std::process::id()));
+            let root = std::env::temp_dir().join(format!(
+                "javascript-runner-{}-{nanos}-{number}",
+                std::process::id()
+            ));
             std::fs::create_dir_all(&root).expect("a scratch project");
             if !manifest.is_empty() {
                 std::fs::write(root.join("package.json"), manifest).expect("a manifest");
