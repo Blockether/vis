@@ -1,7 +1,7 @@
 //! The `local` and `project` scopes of `mcp add`, `add-json` and `remove`, as in `claude mcp`.
 //! `local` is `.vis/config.yml` of the current directory and `project` is its `.mcp.json`.
 
-use super::{Auth, Scope, Server, Transport};
+use super::{Auth, Scope, Server};
 use crate::argument;
 use crate::config::NativeConfigFiles;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigPaths, ConfigSources, Tier};
-use vis_contract::open::or_default;
+use vis_contract::{gateway::McpTransportKind, open::or_default};
 
 pub(super) struct Files {
     root: PathBuf,
@@ -89,13 +89,13 @@ impl<'a> From<&'a Server> for Entry<'a> {
             }),
         };
         match server.transport {
-            Transport::Stdio => Self::Stdio {
+            McpTransportKind::Stdio => Self::Stdio {
                 command: &server.command,
                 args: &server.args,
                 env: &server.env,
             },
-            Transport::Sse => Self::Sse(remote()),
-            Transport::StreamableHttp => Self::Http(remote()),
+            McpTransportKind::Sse => Self::Sse(remote()),
+            McpTransportKind::StreamableHttp => Self::Http(remote()),
         }
     }
 }

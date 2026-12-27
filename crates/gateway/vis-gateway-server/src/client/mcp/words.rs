@@ -1,14 +1,14 @@
 //! Parse MCP options before `--`. Pass the words after `--` unchanged.
-use super::Transport;
 use crate::argument;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, io};
+use vis_contract::gateway::McpTransportKind;
 
 /// A server that the gateway starts.
 #[derive(Serialize)]
 struct Stdio<'a> {
-    transport: Transport,
+    transport: McpTransportKind,
     command: &'a str,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     args: &'a [&'a str],
@@ -19,7 +19,7 @@ struct Stdio<'a> {
 /// A server at a URL.
 #[derive(Serialize)]
 struct Remote<'a> {
-    transport: Transport,
+    transport: McpTransportKind,
     url: &'a str,
     #[serde(skip_serializing_if = "Map::is_empty")]
     headers: Map<String, Value>,
@@ -149,9 +149,9 @@ impl<'a> Words<'a> {
             })
             .transpose()?;
         let transport = match word.unwrap_or("stdio") {
-            "stdio" => Transport::Stdio,
-            "http" => Transport::StreamableHttp,
-            "sse" => Transport::Sse,
+            "stdio" => McpTransportKind::Stdio,
+            "http" => McpTransportKind::StreamableHttp,
+            "sse" => McpTransportKind::Sse,
             other => {
                 return Err(argument(&format!(
                     "Invalid transport type: {other}. Must be one of: stdio, sse, http"
@@ -159,7 +159,7 @@ impl<'a> Words<'a> {
             }
         };
         match transport {
-            Transport::Stdio => {
+            McpTransportKind::Stdio => {
                 if !headers.is_empty() {
                     return Err(argument("Headers apply only to --transport http or sse."));
                 }
@@ -177,7 +177,7 @@ impl<'a> Words<'a> {
                     env,
                 }))
             }
-            Transport::StreamableHttp | Transport::Sse => {
+            McpTransportKind::StreamableHttp | McpTransportKind::Sse => {
                 if !args.is_empty() {
                     return Err(argument(&format!(
                         "Unexpected arguments after the URL: {}",

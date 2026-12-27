@@ -9,7 +9,10 @@ use serde::{
 use serde_json::{Map, Value, json};
 use std::io;
 use vis_cli::{Arguments, Globals, Output};
-use vis_contract::gateway::{McpAuthFlow, McpAuthStatus};
+use vis_contract::{
+    gateway::{McpAuthFlow, McpAuthStatus, McpServerRow, McpTransportKind},
+    settings::SettingScope,
+};
 
 mod desktop;
 mod files;
@@ -19,21 +22,11 @@ use words::Words;
 
 const SERVERS: &str = "/v1/mcp/servers";
 
-#[derive(Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Transport {
-    Stdio,
-    Sse,
-    StreamableHttp,
-}
-
-impl Transport {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Stdio => "stdio",
-            Self::Sse => "SSE",
-            Self::StreamableHttp => "HTTP",
-        }
+const fn label(transport: McpTransportKind) -> &'static str {
+    match transport {
+        McpTransportKind::Stdio => "stdio",
+        McpTransportKind::Sse => "SSE",
+        McpTransportKind::StreamableHttp => "HTTP",
     }
 }
 
@@ -41,7 +34,7 @@ impl Transport {
 /// `Debug`.
 #[derive(Deserialize)]
 struct Server {
-    transport: Transport,
+    transport: McpTransportKind,
     #[serde(default)]
     command: String,
     #[serde(default)]
@@ -72,28 +65,7 @@ impl Server {
 /// The servers that the gateway knows.
 #[derive(Deserialize)]
 struct Inventory {
-    servers: Vec<Row>,
-}
-
-/// The part of an inventory row that the commands show.
-#[expect(clippy::struct_excessive_bools, reason = "The contract has them")]
-#[derive(Deserialize)]
-struct Row {
-    name: String,
-    transport: Transport,
-    enabled: bool,
-    is_connected: bool,
-    #[serde(default)]
-    needs_auth: bool,
-    /// The scope that defines the server.
-    #[serde(default)]
-    source: String,
-    #[serde(default)]
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default)]
-    url: String,
+    servers: Vec<McpServerRow>,
 }
 
 /// The part of a connection test that the command shows.
@@ -296,13 +268,13 @@ fn manage(globals: &Globals, op: Manage, args: &Arguments) -> io::Result<Output>
         ));
     }
     let endpoint = attached(globals, &resolved)?;
-    let inventory = || -> io::Result<Vec<Row>> {
+    let inventory = || -> io::Result<Vec<McpServerRow>> {
         let Inventory { servers } = endpoint.get(&list_path)?;
         Ok(servers)
     };
     let canonical = vis_gateway_core::mcp::canonical_name(name);
-    let is_named = |row: &&Row| Some(row.name.as_str()) == canonical.as_deref();
-    let is_own = |row: &&Row| target.is_none() || row.source == scope.name();
+    let is_named = |row: &&McpServerRow| Some(row.name.as_str()) == canonical.as_deref();
+    let is_own = |row: &&McpServerRow| target.is_none() || is_defined_in(row, scope);
     let text = match op {
         Manage::Test => {
             let Tested {
@@ -353,13 +325,13 @@ fn manage(globals: &Globals, op: Manage, args: &Arguments) -> io::Result<Output>
 }
 
 fn added(op: Manage, name: &str, scope: Scope, server: &Server) -> String {
-    let transport = server.transport.label();
+    let transport = label(server.transport);
     if op == Manage::AddJson {
         format!(
             "Added {} MCP server {name} to {scope} config\n",
             transport.to_lowercase()
         )
-    } else if server.transport == Transport::Stdio {
+    } else if server.transport == McpTransportKind::Stdio {
         format!(
             "Added stdio MCP server {name} with command: {} to {scope} config\n",
             command_text(&server.command, &server.args)
@@ -515,14 +487,31 @@ fn json_spec(parsed: &Words<'_>) -> io::Result<Value> {
     let object = spec.as_object_mut().ok_or_else(invalid)?;
     let transport = object.shift_remove("type");
     let transport = match transport.as_ref().and_then(Value::as_str) {
-        None if object.contains_key("command") => Transport::Stdio,
-        Some("stdio") => Transport::Stdio,
-        Some("http" | "streamable_http") => Transport::StreamableHttp,
-        Some("sse") => Transport::Sse,
+        None if object.contains_key("command") => McpTransportKind::Stdio,
+        Some("stdio") => McpTransportKind::Stdio,
+        Some("http" | "streamable_http") => McpTransportKind::StreamableHttp,
+        Some("sse") => McpTransportKind::Sse,
         _ => return Err(invalid()),
     };
     object.insert("transport".into(), json!(transport));
     Ok(spec)
+}
+
+/// Whether `scope` itself defines the server. Only a list of a project or a session tells it.
+fn is_defined_in(row: &McpServerRow, scope: Scope) -> bool {
+    row.source.map(SettingScope::wire) == Some(scope.name())
+}
+
+fn command(row: &McpServerRow) -> &str {
+    row.command.as_deref().unwrap_or_default()
+}
+
+fn arguments(row: &McpServerRow) -> &[String] {
+    row.args.as_deref().unwrap_or_default()
+}
+
+fn url(row: &McpServerRow) -> &str {
+    row.url.as_deref().unwrap_or_default()
 }
 
 fn command_text(command: &str, args: &[String]) -> String {
@@ -532,21 +521,21 @@ fn command_text(command: &str, args: &[String]) -> String {
     words.join(" ")
 }
 
-const fn connected(row: &Row, scoped: bool) -> &'static str {
+const fn connected(row: &McpServerRow, scoped: bool) -> &'static str {
     if row.is_connected {
         "✓ Connected"
     } else if scoped {
         "✗ Not connected"
     } else if !row.enabled {
         "✗ Disabled"
-    } else if row.needs_auth {
+    } else if matches!(row.needs_auth, Some(true)) {
         "! Needs authentication"
     } else {
         "✗ Failed to connect"
     }
 }
 
-fn inventory_text(rows: &[Row], scoped: bool) -> String {
+fn inventory_text(rows: &[McpServerRow], scoped: bool) -> String {
     if rows.is_empty() && !scoped {
         return "No MCP servers configured. Use `vis-agent mcp add` to add a server.\n".into();
     }
@@ -556,35 +545,35 @@ fn inventory_text(rows: &[Row], scoped: bool) -> String {
         "Checking MCP server health...\n\n".into()
     };
     for row in rows {
-        let target = if row.transport == Transport::Stdio {
-            command_text(&row.command, &row.args)
+        let target = if row.transport == McpTransportKind::Stdio {
+            command_text(command(row), arguments(row))
         } else {
-            format!("{} ({})", row.url, row.transport.label())
+            format!("{} ({})", url(row), label(row.transport))
         };
         let line = format!("{}: {target} - {}", row.name, connected(row, scoped));
         out.push_str(&line);
         if scoped {
-            out.push_str(&format!(" ({})", row.source));
+            out.push_str(&format!(" ({})", row.source.map_or("", SettingScope::wire)));
         }
         out.push('\n');
     }
     out
 }
 
-fn describe(name: &str, row: &Row) -> String {
+fn describe(name: &str, row: &McpServerRow) -> String {
     use std::fmt::Write as _;
-    let transport = row.transport.label().to_lowercase();
+    let transport = label(row.transport).to_lowercase();
     let mut out = format!(
         "{name}:\n  Scope: User config (available in all your projects)\n  Status: {}\n  Type: {transport}\n",
         connected(row, false)
     );
-    if row.transport == Transport::Stdio {
-        let args = row.args.join(" ");
-        let _ = writeln!(out, "  Command: {}\n  Args: {args}", row.command);
+    if row.transport == McpTransportKind::Stdio {
+        let args = arguments(row).join(" ");
+        let _ = writeln!(out, "  Command: {}\n  Args: {args}", command(row));
     } else {
-        let _ = writeln!(out, "  URL: {}", row.url);
+        let _ = writeln!(out, "  URL: {}", url(row));
     }
-    if row.needs_auth {
+    if row.needs_auth == Some(true) {
         let _ = writeln!(out, "\nTo sign in, run: vis-agent mcp auth-start {name}");
     }
     let _ = writeln!(
@@ -683,6 +672,31 @@ fn sign_in_state(flow: &McpAuthFlow) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_shows_the_rows_of_the_gateway() {
+        let rows = json!([
+            {"name":"files", "transport":"stdio", "enabled":true, "is_connected":true,
+             "status":"connected", "is_managed":true, "command":"npx", "args":["-y","files"],
+             "source":"session"},
+            {"name":"docs", "transport":"streamable_http", "enabled":true, "is_connected":false,
+             "status":"unhealthy", "is_managed":true, "url":"http://127.0.0.1/mcp",
+             "needs_auth":true, "source":"global"}
+        ]);
+        let rows = Vec::<McpServerRow>::deserialize(rows).unwrap();
+        assert_eq!(
+            inventory_text(&rows, false),
+            "Checking MCP server health...\n\nfiles: npx -y files - ✓ Connected\n\
+             docs: http://127.0.0.1/mcp (HTTP) - ! Needs authentication\n"
+        );
+        assert_eq!(
+            inventory_text(&rows, true),
+            "files: npx -y files - ✓ Connected (session)\n\
+             docs: http://127.0.0.1/mcp (HTTP) - ✗ Not connected (global)\n"
+        );
+        let own = |scope| rows.iter().filter(|row| is_defined_in(row, scope)).count();
+        assert_eq!((own(Scope::Session), own(Scope::Project)), (1, 0));
+    }
 
     #[test]
     fn command_and_scope_words_keep_their_text() {
