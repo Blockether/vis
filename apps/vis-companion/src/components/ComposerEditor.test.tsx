@@ -179,6 +179,23 @@ describe('ComposerEditor', () => {
     expect(document.activeElement).not.toBe(editor);
   });
 
+  // User report: the message box jumped when the picture closed, because focus raised the keyboard again.
+  it.each([['touch', false], ['mouse', true]])('after a picture closes, %s focus on the box is %s', (_, isFine) => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: isFine && query.includes('pointer: fine'), media: query, addEventListener() {}, removeEventListener() {},
+    }) as unknown as MediaQueryList);
+    try {
+      const { editor, getByRole, queryByRole } = mount(image.token);
+      act(() => editor.focus());
+      fireEvent.click(getByRole('button', { name: 'Open image.png full screen' }));
+      fireEvent.click(getByRole('button', { name: 'Close image.png' }));
+      expect(queryByRole('dialog')).toBeNull();
+      expect(document.activeElement === editor).toBe(isFine);
+    } finally {
+      media.mockRestore();
+    }
+  });
+
   // User report: the chip was drawn over the marker's unseen characters, so a long
   // marker left a gap and a wide chip covered the words beside it.
   it('puts the chip in the text in place of its marker', () => {

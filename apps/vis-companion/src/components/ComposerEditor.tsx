@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { pastedPageTitle } from '../lib/page-titles';
+import { returnFocus } from '../lib/keyboard';
 import { useOpenPath } from '../lib/open-path';
 import { LinkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
@@ -159,7 +160,7 @@ export function ComposerEditor({
           onApply={(edited) => commands.editAttachment(viewed.id, edited)}
           onClose={() => {
             setViewing(null);
-            editorRef.current?.focus({ preventScroll: true });
+            returnFocus(editorRef.current);
           }}
         />
       )}

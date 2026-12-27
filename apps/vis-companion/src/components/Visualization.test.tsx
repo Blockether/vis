@@ -362,3 +362,12 @@ it('keeps the editor inside the phone when the sandbox expands the document', ()
     height.mockRestore();
   }
 });
+
+// User report: the message box jumped, because a press on the bar took its focus and closed the keyboard.
+it('keeps the keyboard up when a button of the preview bar is pressed', () => {
+  render(<VisualizationControls view={{ variants: ['One', 'Two'], active: 0, groups: [] }} edit={() => {}} expand={() => {}}
+    prepare={() => {}} picking={false} picks={[]} togglePicking={() => {}} />);
+  expect(screen.getByRole('button', { name: 'Select elements' })).toBeInTheDocument();
+  // `false` says that the press was cancelled, so focus stays in the message box.
+  for (const button of screen.getAllByRole('button')) expect(fireEvent.mouseDown(button)).toBe(false);
+});

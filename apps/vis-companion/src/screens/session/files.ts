@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { fileComment, type FileComment } from '../../lib/file-comments';
+import { returnFocus } from '../../lib/keyboard';
 import { nextActiveFile, type OpenFile, withOpenFile } from '../../lib/open-files';
 import { designAnnotation } from '../../lib/paste';
 import { useVisitState } from '../../lib/review-memory';
@@ -63,7 +64,7 @@ export function useSessionFiles({
   }, []);
   const appendToPrompt = useCallback((text: string) => {
     setPrompt((current) => [current.trimEnd(), text].filter(Boolean).join('\n\n'));
-    requestAnimationFrame(() => composerRef.current?.focus());
+    requestAnimationFrame(() => returnFocus(composerRef.current));
   }, [setPrompt, composerRef]);
   const promptFileComments = useCallback((text: string) => {
     appendToPrompt(text);
@@ -78,7 +79,7 @@ export function useSessionFiles({
     setPastes(current => new Map(current).set(annotation.id, annotation));
     setPrompt(current => current.trim() === text ? annotation.token :
       [current.trimEnd(), annotation.token].filter(Boolean).join(' '));
-    requestAnimationFrame(() => composerRef.current?.focus());
+    requestAnimationFrame(() => returnFocus(composerRef.current));
   }, [closeArtifacts, setPrompt, pasteCounterRef, setPastes, composerRef]);
 
   return {

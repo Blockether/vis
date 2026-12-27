@@ -88,6 +88,14 @@ export function keepKeyboard(event: { preventDefault(): void }): void {
 }
 
 /**
+ * Gives focus back to a field after another control had it. On a touch screen, focus raises the
+ * keyboard and moves the page, so there the next tap on the field does it.
+ */
+export function returnFocus(field: HTMLElement | null): void {
+  if (hasHardwarePointer()) field?.focus({ preventScroll: true });
+}
+
+/**
  * Takes the keyboard down with `element`'s focus and returns the thunk that puts
  * both back. Call the thunk in a `finally`, whether the sheet delivered media or was
  * cancelled. It is a no-op when the keyboard was down to begin with — a user who
