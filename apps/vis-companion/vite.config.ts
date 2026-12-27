@@ -14,20 +14,21 @@ import {
 } from './scripts/dev-gateway.ts';
 import { companionBuildInfo } from './scripts/build-info.ts';
 import { REACT_COMPILER } from './scripts/react-compiler.ts';
-import { brandFault, type Brand } from './src/lib/brand-record.ts';
+import { brandFault } from './src/lib/brand-record.ts';
+import type { WebBrand } from './src/lib/wire.generated.ts';
 
 const buildInfo = companionBuildInfo();
 /**
  * The white label of this build: the JSON file that `VIS_WEB_BRAND` names, with the
  * rules of `web_brand` in the gateway contract. A brand that breaks a rule stops the build.
  */
-function buildBrand(): Brand | null {
+function buildBrand(): WebBrand | null {
   const file = process.env.VIS_WEB_BRAND;
   if (!file) return null;
   const brand: unknown = JSON.parse(readFileSync(resolve(file), 'utf8'));
   const fault = brandFault(brand);
   if (fault) throw new Error(`VIS_WEB_BRAND ${file}: ${fault}`);
-  return brand as Brand;
+  return brand as WebBrand;
 }
 const escapeHtml = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');

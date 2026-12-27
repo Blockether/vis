@@ -15,9 +15,6 @@ import type { WebBrand } from './wire.generated.ts';
 
 const ICONS: readonly string[] = viewSchema.$defs.app_icon.enum;
 
-/** A brand that obeys the rules of the contract. An absent key keeps the Vis default. */
-export type Brand = Readonly<WebBrand>;
-
 interface TextRule {
   minLength?: number;
   maxLength?: number;
@@ -100,6 +97,6 @@ export function brandFault(value: unknown): string | null {
 }
 
 /** `value` as a brand. A value that breaks a rule gives no brand at all, never a part of one. */
-export function brandOf(value: unknown): Brand {
-  return brandFault(value) === null ? (value as Brand) : {};
+export function brandOf(value: unknown): WebBrand {
+  return brandFault(value) === null ? (value as WebBrand) : {};
 }

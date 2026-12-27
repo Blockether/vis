@@ -6,19 +6,20 @@
  * visit already shows it (`index.html` reads the same key for the theme).
  */
 import { useSyncExternalStore } from 'react';
-import { brandOf, type Brand } from './brand-record';
+import { brandOf } from './brand-record';
 import { PROTOCOL_HEADERS } from './compat';
+import type { WebBrand } from './wire.generated';
 
 const BRAND_KEY = 'vis.webBrand';
 export const VIS_NAME = 'Vis';
 export const VIS_LOGO = '/vis-logo.png';
 
 /** The brand of the build: the Vite config writes the `VIS_WEB_BRAND` file into the page. */
-function buildBrand(): Brand {
+function buildBrand(): WebBrand {
   return brandOf(typeof window === 'undefined' ? {} : (window.__VIS_BRAND__ ?? {}));
 }
 
-function savedBrand(): Brand {
+function savedBrand(): WebBrand {
   try {
     return brandOf(JSON.parse(globalThis.localStorage?.getItem(BRAND_KEY) ?? '{}'));
   } catch {
@@ -26,10 +27,10 @@ function savedBrand(): Brand {
   }
 }
 
-let brand: Brand = { ...buildBrand(), ...savedBrand() };
+let brand: WebBrand = { ...buildBrand(), ...savedBrand() };
 const listeners = new Set<() => void>();
 
-export function currentBrand(): Brand {
+export function currentBrand(): WebBrand {
   return brand;
 }
 
@@ -38,12 +39,12 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function useBrand(): Brand {
+export function useBrand(): WebBrand {
   return useSyncExternalStore(subscribe, currentBrand);
 }
 
 /** Give the page title and the tab icon the name and the logo that changed. */
-function paintDocument(next: Brand, shown: Brand): void {
+function paintDocument(next: WebBrand, shown: WebBrand): void {
   if (typeof document === 'undefined') return;
   if (next.name !== shown.name) document.title = next.name ?? VIS_NAME;
   if (next.logo === shown.logo) return;
