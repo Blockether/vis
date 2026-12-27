@@ -850,7 +850,7 @@ fn iteration_attachment_identity_uses_shared_fixture() {
         .unwrap();
     let original = &batch[&iter][1];
     assert_eq!(original.info.id, id);
-    assert_eq!(original.info.source, AttachmentSource::Tool);
+    assert_eq!(original.info.source, TurnAttachmentSource::Tool);
     let fields = serde_json::to_value(&original.info).unwrap();
     for key in [
         "tool_call_id",

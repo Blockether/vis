@@ -3,16 +3,53 @@
 
 include!("activity_gen.rs");
 
+use serde_json::Value;
+
 impl Counts {
-    fn slot(&mut self, state: State) -> Option<&mut u64> {
-        match state {
-            State::Idle => None,
-            State::Running => Some(&mut self.running),
-            State::Succeeded => Some(&mut self.succeeded),
-            State::Failed => Some(&mut self.failed),
-            State::Cancelled => Some(&mut self.cancelled),
+    /// Add `change` rows of `state`. An idle row has no count.
+    pub const fn amount(&mut self, state: State, change: i64) {
+        let rows = match state {
+            State::Idle => return,
+            State::Running => &mut self.running,
+            State::Succeeded => &mut self.succeeded,
+            State::Failed => &mut self.failed,
+            State::Cancelled => &mut self.cancelled,
+        };
+        *rows = rows.saturating_add_signed(change);
+    }
+
+    /// The state of the rows together: the one that needs a reader first.
+    #[must_use]
+    pub const fn state(self) -> State {
+        if self.running > 0 {
+            State::Running
+        } else if self.failed > 0 {
+            State::Failed
+        } else if self.cancelled > 0 {
+            State::Cancelled
+        } else if self.succeeded > 0 {
+            State::Succeeded
+        } else {
+            State::Idle
         }
     }
+}
+
+/// A stored history of rows, without the rows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct History {
+    pub state: State,
+    pub counts: Counts,
+    pub revision: i64,
+}
+
+/// A stored row with the identity and the state of its database columns.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record {
+    pub id: String,
+    pub sequence: i64,
+    pub state: State,
+    pub value: Value,
 }
 
 impl Projection {
@@ -20,22 +57,16 @@ impl Projection {
     /// `None` without rows.
     #[must_use]
     pub fn of(rows: Vec<Row>) -> Option<Self> {
-        let mut counts = Counts {
-            running: 0,
-            succeeded: 0,
-            failed: 0,
-            cancelled: 0,
-        };
+        let mut counts = Counts::default();
         for row in &rows {
-            if let Some(count) = counts.slot(row.state) {
-                *count = count.saturating_add(1);
-            }
+            counts.amount(row.state, 1);
         }
-        // The state that needs a reader first names the whole block.
-        let state = [State::Running, State::Failed, State::Cancelled]
-            .into_iter()
-            .find(|state| rows.iter().any(|row| row.state == *state))
-            .unwrap_or(State::Succeeded);
+        // Rows that never ran show as done.
+        let state = if counts == Counts::default() {
+            State::Succeeded
+        } else {
+            counts.state()
+        };
         (!rows.is_empty()).then(|| Self::new(state, counts, rows))
     }
 }

@@ -1,28 +1,5 @@
-use vis_contract::council::{CouncilEntry, CouncilOrigin, CouncilReplyState, CouncilSource};
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NewCouncilEntry {
-    pub space_id: Option<String>,
-    pub author_session_id: String,
-    pub activation_id: String,
-    pub source: CouncilSource,
-    pub source_ref: Option<CouncilOrigin>,
-    pub thread_id: Option<u64>,
-    pub reply_required: bool,
-    pub reply_to: Option<u64>,
-    pub title: Option<String>,
-    pub content: String,
-    pub created_at: u64,
-    pub idempotency_key: String,
-    pub fingerprint: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct CouncilReplay {
-    pub fingerprint: String,
-    pub entry: CouncilEntry,
-    pub inserted: bool,
-}
+use vis_contract::council::{CouncilOrigin, CouncilReplyState, CouncilSource};
+pub use vis_contract::council::{CouncilReplay, NewCouncilEntry};
 
 /// A ping that no turn of its recipient has shown.
 #[derive(Clone, Debug, PartialEq)]

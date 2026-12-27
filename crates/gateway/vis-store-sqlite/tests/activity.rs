@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use vis_contract::activity::State;
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -33,7 +34,7 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
                 .unwrap()
                 .counts
                 .running,
-            seq
+            seq.cast_unsigned()
         );
         assert!(
             db.activity_apply(&sid, "history", &event, &mut { reducer })
@@ -64,7 +65,7 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
         ..Default::default()
     };
     let counts = db
-        .activity_settle("history", ActivityState::Failed, "owner stopped", &only)
+        .activity_settle("history", State::Failed, "owner stopped", &only)
         .unwrap()
         .unwrap();
     assert_eq!(counts.counts.running, 2);
@@ -75,22 +76,22 @@ fn page_is_owner_scoped_and_settlement_preserves_hidden_receipts() {
         .unwrap()
         .unwrap();
     assert_eq!(page.records[0].id, "a");
-    assert_eq!(page.records[0].state, ActivityState::Failed);
+    assert_eq!(page.records[0].state, State::Failed);
     assert_eq!(
-        db.activity_settle("history", ActivityState::Failed, "repeat", &only)
+        db.activity_settle("history", State::Failed, "repeat", &only)
             .unwrap(),
         Some(counts)
     );
     let end = db
         .activity_settle(
             "history",
-            ActivityState::Cancelled,
+            State::Cancelled,
             "owner stopped",
             &ActivitySelection::default(),
         )
         .unwrap()
         .unwrap();
-    assert_eq!(end.state, ActivityState::Failed);
+    assert_eq!(end.state, State::Failed);
     assert_eq!(end.counts.cancelled, 2);
     assert!(db.activity_running_owners().unwrap().is_empty());
 }

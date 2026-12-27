@@ -758,7 +758,12 @@ mod tests {
     /// The account of the session's last route.
     async fn account(store: &NativeStore, run: &Run) -> Option<String> {
         let sid = run.session_id.clone();
-        store.session_last_route(sid).await.unwrap().unwrap().1
+        store
+            .session_last_route(sid)
+            .await
+            .unwrap()
+            .unwrap()
+            .account
     }
 
     #[tokio::test]

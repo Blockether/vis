@@ -294,15 +294,6 @@ impl TurnHistory {
     }
 }
 
-/// The route of a session's newest turn that started after the last model choice.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TurnRoute {
-    pub provider: String,
-    /// Vis account UUID; None is the primary account of `provider`.
-    pub account: Option<String>,
-    pub model: String,
-}
-
 /// The latest turn's context scope and served model, without a transcript count.
 #[derive(Debug)]
 pub struct ContextTail {

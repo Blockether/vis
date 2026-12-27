@@ -735,7 +735,7 @@ impl TurnStore for SqliteStore {
         })
     }
 
-    fn session_route(&self, sid: &str) -> vis_store::Result<Option<TurnRoute>> {
+    fn session_route(&self, sid: &str) -> vis_store::Result<Option<ModelPref>> {
         self.read(|db| {
             let route = one(
                 db,
@@ -747,7 +747,7 @@ impl TurnStore for SqliteStore {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             Ok(route.and_then(|(provider, account, model): (Option<String>, _, Option<String>)| {
-                Some(TurnRoute {
+                Some(ModelPref {
                     provider: provider?,
                     account,
                     model: model?,

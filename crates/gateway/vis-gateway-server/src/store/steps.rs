@@ -11,9 +11,7 @@ use std::{
 use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
-    gateway::{
-        self, IterationAttachment, MessageAuthor, Step, StepBlock, StepRevision, StepStatus,
-    },
+    gateway::{IterationAttachment, MessageAuthor, Step, StepBlock, StepRevision, StepStatus},
     ids::{BlockId, StepId},
     nullable::Nullable,
 };
@@ -232,13 +230,9 @@ pub(super) fn last_route(
 }
 
 fn route(routing: Option<&db::Routing>) -> CallRoute {
-    let side = |route: &db::ModelRoute| gateway::ModelRoute {
-        provider: route.provider.clone(),
-        model: route.model.clone(),
-    };
     routing.map_or_else(CallRoute::default, |routing| CallRoute {
-        llm_selected: routing.selected.as_ref().map(side),
-        llm_actual: routing.actual.as_ref().map(side),
+        llm_selected: routing.selected.clone(),
+        llm_actual: routing.actual.clone(),
         is_llm_fallback: routing.fallback,
         llm_routing_trace: None,
     })

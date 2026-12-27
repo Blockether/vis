@@ -3544,13 +3544,13 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
     assert_eq!(saved.total_cost, 0.1875);
     assert_eq!(saved.output_tokens, 0);
     // The turn row keeps the account it ran on, so the next turn stays on it.
-    let (last, account) = store
+    let last = store
         .session_last_route(sid.clone())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        (last.model.as_str(), account.as_deref()),
+        (last.model.as_str(), last.account.as_deref()),
         ("test-model", Some("acct-b"))
     );
     let path = format!("/v1/sessions/{sid}");

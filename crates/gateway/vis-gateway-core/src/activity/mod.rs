@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vis_contract::{
     activity::{
-        Counts, Evidence, Fallback, Presentation, Presenter, Projection, ProjectionHistory,
-        Resource, Row, Signal, State, TextFormat,
+        Evidence, Fallback, History, Presentation, Presenter, Projection, ProjectionHistory,
+        Record, Resource, Row, Signal, State, TextFormat,
     },
     open::or_default,
 };
@@ -15,23 +15,6 @@ mod groups;
 const BYTE_TARGET: usize = 1024 * 1024;
 /// `maxItems` of the resources of a row in `contract/schema/activity.json`.
 const RESOURCES: usize = 8;
-
-/// Metadata from the stored Activity history, separate from a filtered page.
-#[derive(Clone, Copy, Debug)]
-pub struct History {
-    pub state: State,
-    pub counts: Counts,
-    pub revision: i64,
-}
-
-/// One row with the identity and state from its database columns.
-#[derive(Debug)]
-pub struct Record {
-    pub id: String,
-    pub sequence: i64,
-    pub state: State,
-    pub value: Value,
-}
 
 /// A row as an older gateway stored it. A field of another shape reads as absent. The database
 /// has the id, the sequence and the state in columns too.

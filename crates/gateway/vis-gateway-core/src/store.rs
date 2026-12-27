@@ -8,8 +8,8 @@ use vis_contract::{
     agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
-    council::{CouncilEntry, CouncilPing, CouncilThread},
-    gateway::{ModelRoute, Step, StepRevision, Turn},
+    council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
+    gateway::{ModelPref, ModelRoute, Step, StepRevision, Turn},
     open::Object,
 };
 
@@ -374,17 +374,14 @@ pub trait Store: Send + Sync {
         council_get(id: u64) -> Option<CouncilEntry>;
         council_page(space: String, thread: Option<u64>, after: u64, limit: u64) -> Vec<CouncilEntry>;
         council_threads(space: String, after: u64, limit: u64) -> Vec<CouncilThread>;
-        council_replay(session: String, key: String) -> Option<crate::council::Replay>;
-        council_insert(input: crate::council::Publication) -> crate::council::Replay;
+        council_replay(session: String, key: String) -> Option<CouncilReplay>;
+        council_insert(entry: NewCouncilEntry, recipients: Vec<String>, infer_reply: bool) -> CouncilReplay;
         settings_read(owner: SettingOwner) -> Settings;
         settings_write(owner: SettingOwner, expected: Settings, changes: SettingChanges) -> Settings;
     }
 
     /// The route and account (None: primary) of the session's last turn since its model pick.
-    fn session_last_route(
-        &self,
-        _sid: String,
-    ) -> StoreFuture<'_, Option<(ModelPin, Option<String>)>> {
+    fn session_last_route(&self, _sid: String) -> StoreFuture<'_, Option<ModelPref>> {
         Box::pin(async { Ok(None) })
     }
 

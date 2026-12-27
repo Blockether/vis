@@ -2,6 +2,7 @@
 
 use crate::prelude::*;
 use vis_contract::{
+    activity::History,
     agents::AgentMoment,
     automations::{
         AutomationOwner, AutomationRecord, CallbackRecord, Definition, DueCallback, Run, RunRecord,
@@ -199,7 +200,9 @@ pub trait TurnStore {
     fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
     /// The route of the newest turn, when that turn started after the last model choice.
-    fn session_route(&self, sid: &str) -> Result<Option<TurnRoute>>;
+    /// The route of the newest turn that started after the last model choice. No account is the
+    /// primary one of the provider.
+    fn session_route(&self, sid: &str) -> Result<Option<ModelPref>>;
     /// The person chose the session's model. A spawn's own model is not a choice.
     fn session_pinned(&self, _sid: &str) -> Result<bool> {
         Ok(false)
@@ -449,7 +452,7 @@ pub trait ActivityStore {
         aid: &str,
         event: &ActivityEdge<'_>,
         reduce: &mut dyn FnMut(Option<&Value>) -> Result<Value>,
-    ) -> Result<ActivityMetadata>;
+    ) -> Result<History>;
     /// The presenter owns search text. The predicate receives a complete row.
     fn activity_records(
         &self,

@@ -115,7 +115,7 @@ fn insert(
         let input = NewAttachment {
             media_type: text(&row, "media_type").ok_or(INVALID)?.into(),
             view_id: text(&row, "view_id").map(str::to_owned),
-            owner: text(&row, "live_invocation_id").map(|id| AttachmentOwner {
+            owner: text(&row, "live_invocation_id").map(|id| LiveOwner {
                 invocation_id: id.into(),
                 activity_id: text(&row, "live_activity_id").map(str::to_owned),
             }),

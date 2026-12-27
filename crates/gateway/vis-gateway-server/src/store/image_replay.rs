@@ -445,7 +445,7 @@ fn replay(
     let discarded: BTreeSet<_> = rows
         .iter()
         .filter(|row| {
-            row.scope.is_none() && row.attachment.info.source == db::AttachmentSource::Tool
+            row.scope.is_none() && row.attachment.info.source == db::TurnAttachmentSource::Tool
         })
         .map(|row| row.attachment.info.id.as_str())
         .collect();

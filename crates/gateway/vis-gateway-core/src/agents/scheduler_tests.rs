@@ -9,7 +9,7 @@ use crate::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vis_contract::{
-    council::CouncilMemberState,
+    council::{CouncilMemberState, CouncilReplay, NewCouncilEntry},
     gateway::{RequestKind, Turn, TurnStatus},
 };
 
@@ -65,7 +65,7 @@ struct Scheduler {
     sequence: AtomicI64,
     admitted: Lock<Vec<String>>,
     pending: Lock<BTreeSet<String>>,
-    entries: Lock<BTreeMap<String, council::Replay>>,
+    entries: Lock<BTreeMap<String, CouncilReplay>>,
     ended: AtomicUsize,
     /// Cancel every agent while a finish stops the shells.
     cancels_at_end: bool,
@@ -259,20 +259,25 @@ impl Store for Scheduler {
         Box::pin(async { Ok(None) })
     }
 
-    fn council_replay(&self, _: String, key: String) -> StoreFuture<'_, Option<council::Replay>> {
+    fn council_replay(&self, _: String, key: String) -> StoreFuture<'_, Option<CouncilReplay>> {
         Box::pin(async move { Ok(self.entries.lock().get(&key).cloned()) })
     }
 
-    fn council_insert(&self, p: council::Publication) -> StoreFuture<'_, council::Replay> {
+    fn council_insert(
+        &self,
+        p: NewCouncilEntry,
+        ping: Vec<String>,
+        _: bool,
+    ) -> StoreFuture<'_, CouncilReplay> {
         Box::pin(async move {
             let mut entries = self.entries.lock();
-            let record = council::Replay {
+            let record = CouncilReplay {
                 fingerprint: p.fingerprint,
                 inserted: true,
                 entry: serde_json::from_value(json!({
                     "entry_id":entries.len()+1, "thread_id":entries.len()+1, "space_id":p.space_id,
                     "author_session_id":p.author_session_id, "content":p.content, "created_at":0,
-                    "source":p.source, "ping":p.recipients,
+                    "source":p.source, "ping":ping,
                 }))
                 .unwrap(),
             };

@@ -1,11 +1,8 @@
 use crate::prelude::*;
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttachmentSource {
-    User,
-    Tool,
-}
+pub use vis_contract::{
+    gateway::{AttachmentOrigin, TurnAttachmentSource},
+    view::LiveOwner,
+};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct NewAttachment {
@@ -24,30 +21,14 @@ pub struct NewAttachment {
     pub transcription_segments: Option<Value>,
     pub transcription_status: Option<String>,
     pub view_id: Option<String>,
-    pub owner: Option<AttachmentOwner>,
+    pub owner: Option<LiveOwner>,
     pub origin: Option<AttachmentOrigin>,
-}
-
-/// Where a copied Council file came from. The sending client supplies it, so
-/// it is a label for the reader and never proof of authorship.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AttachmentOrigin {
-    pub author: String,
-    pub delivery: String,
-    pub version: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AttachmentOwner {
-    pub invocation_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AttachmentInfo {
     pub id: String,
-    pub source: AttachmentSource,
+    pub source: TurnAttachmentSource,
     pub tool_call_id: Option<String>,
     pub position: i64,
     pub kind: String,
@@ -65,7 +46,7 @@ pub struct AttachmentInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub owner: Option<AttachmentOwner>,
+    pub owner: Option<LiveOwner>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

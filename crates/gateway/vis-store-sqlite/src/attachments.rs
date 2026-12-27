@@ -43,9 +43,9 @@ fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
     Ok(AttachmentInfo {
         id: row.get("id")?,
         source: if iteration.is_some() {
-            AttachmentSource::Tool
+            TurnAttachmentSource::Tool
         } else {
-            AttachmentSource::User
+            TurnAttachmentSource::User
         },
         tool_call_id: row.get("tool_call_id")?,
         position: row.get("position")?,
@@ -61,7 +61,7 @@ fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
         size: row.get("size_bytes")?,
         queued_turn_id: row.get("queued_turn_id")?,
         view_id: row.get("view_id")?,
-        owner: owner.map(|invocation_id| AttachmentOwner {
+        owner: owner.map(|invocation_id| LiveOwner {
             invocation_id,
             activity_id,
         }),

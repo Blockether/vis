@@ -1,19 +1,9 @@
-use super::{NativeStore, db};
+use super::NativeStore;
 use vis_contract::council::{
-    CouncilEntry, CouncilOrigin, CouncilPing, CouncilPublication, CouncilSource, CouncilThread,
+    CouncilEntry, CouncilOrigin, CouncilPing, CouncilPublication, CouncilReplay, CouncilSource,
+    CouncilThread, NewCouncilEntry,
 };
-use vis_gateway_core::{
-    council::{Publication, Replay},
-    store::StoreFuture,
-};
-
-fn wire(record: db::CouncilReplay) -> Replay {
-    Replay {
-        entry: record.entry,
-        fingerprint: record.fingerprint,
-        inserted: record.inserted,
-    }
-}
+use vis_gateway_core::store::StoreFuture;
 
 pub(super) fn get(store: &NativeStore, id: u64) -> StoreFuture<'_, Option<CouncilEntry>> {
     store.call(move |w| w.db.council_get(id))
@@ -62,8 +52,8 @@ pub(super) fn replay(
     store: &NativeStore,
     session: String,
     key: String,
-) -> StoreFuture<'_, Option<Replay>> {
-    store.call(move |w| Ok(w.db.council_replay(&session, &key)?.map(wire)))
+) -> StoreFuture<'_, Option<CouncilReplay>> {
+    store.call(move |w| w.db.council_replay(&session, &key))
 }
 
 /// The step of the author that published `entry` from a session block.
@@ -82,33 +72,23 @@ fn publishing_step(entry: &CouncilEntry) -> Option<((String, u64), CouncilPublic
     Some((step, publication))
 }
 
-pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_, Replay> {
+pub(super) fn insert(
+    store: &NativeStore,
+    mut entry: NewCouncilEntry,
+    recipients: Vec<String>,
+    infer_reply: bool,
+) -> StoreFuture<'_, CouncilReplay> {
     store.call(move |w| {
-        let author = entry.author_session_id;
+        let author = entry.author_session_id.as_str();
         // The author names itself, whatever the source says.
         let origin = CouncilOrigin {
-            session_id: author.as_str().into(),
+            session_id: author.into(),
             ..entry
                 .source_ref
-                .unwrap_or_else(|| CouncilOrigin::new(author.as_str().into(), None))
+                .unwrap_or_else(|| CouncilOrigin::new(author.into(), None))
         };
-        let value = db::NewCouncilEntry {
-            space_id: Some(entry.space_id),
-            source_ref: Some(w.db.council_source(origin)?),
-            author_session_id: author,
-            activation_id: entry.activation_id,
-            source: entry.source,
-            thread_id: entry.thread_id,
-            reply_required: entry.reply_required,
-            reply_to: entry.reply_to,
-            title: entry.title,
-            content: entry.content,
-            created_at: entry.created_at,
-            idempotency_key: entry.idempotency_key,
-            fingerprint: entry.fingerprint,
-        };
-        let record =
-            w.db.council_insert(&value, &entry.recipients, entry.infer_reply)?;
+        entry.source_ref = Some(w.db.council_source(origin)?);
+        let record = w.db.council_insert(&entry, &recipients, infer_reply)?;
         if record.inserted
             && let Some((step, publication)) = publishing_step(&record.entry)
         {
@@ -117,6 +97,6 @@ pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_,
                 .or_default()
                 .push(publication);
         }
-        Ok(wire(record))
+        Ok(record)
     })
 }

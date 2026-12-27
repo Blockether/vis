@@ -12,35 +12,10 @@ use vis_contract::{
     agents::{Agent, AgentStatus},
     council::{
         CouncilBinding, CouncilEntry, CouncilEntryPage, CouncilMember, CouncilMemberState,
-        CouncilOrigin, CouncilSource, CouncilTask, CouncilThreadPage,
+        CouncilOrigin, CouncilReplay, CouncilSource, CouncilTask, CouncilThreadPage,
+        NewCouncilEntry,
     },
 };
-
-#[derive(Clone, Debug)]
-pub struct Publication {
-    pub space_id: String,
-    pub author_session_id: String,
-    pub activation_id: String,
-    pub source: CouncilSource,
-    pub source_ref: Option<CouncilOrigin>,
-    pub thread_id: Option<u64>,
-    pub reply_required: bool,
-    pub reply_to: Option<u64>,
-    pub title: Option<String>,
-    pub content: String,
-    pub created_at: u64,
-    pub idempotency_key: String,
-    pub fingerprint: String,
-    pub recipients: Vec<String>,
-    pub infer_reply: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Replay {
-    pub fingerprint: String,
-    pub entry: CouncilEntry,
-    pub inserted: bool,
-}
 
 /// A session with a turn that can read pings now.
 #[derive(Clone, Debug)]
@@ -641,7 +616,7 @@ fn clip(text: &str, n: usize) -> &str {
     text.get(..text.floor_char_boundary(n)).unwrap_or(text)
 }
 
-fn replay(record: Replay, fingerprint: &str) -> Result<CouncilEntry, ApiError> {
+fn replay(record: CouncilReplay, fingerprint: &str) -> Result<CouncilEntry, ApiError> {
     if record.fingerprint != fingerprint {
         return Err(error(
             409,
@@ -1011,23 +986,25 @@ async fn publish_inner(
         given.or_else(|| activation.and_then(|id| turns.council_source(sid, id)))
     };
     let record = store
-        .council_insert(Publication {
-            space_id: gid,
-            author_session_id: sid.into(),
-            activation_id: activation.unwrap_or_default().into(),
-            source: message.source,
-            source_ref,
-            thread_id: thread,
-            reply_required: required,
-            reply_to,
-            title,
-            content: content.into(),
-            created_at: gw.ports().clock.wall_ms(),
-            idempotency_key: key,
-            fingerprint: fingerprint.clone(),
-            recipients: targets,
+        .council_insert(
+            NewCouncilEntry {
+                space_id: Some(gid),
+                author_session_id: sid.into(),
+                activation_id: activation.unwrap_or_default().into(),
+                source: message.source,
+                source_ref,
+                thread_id: thread,
+                reply_required: required,
+                reply_to,
+                title,
+                content: content.into(),
+                created_at: gw.ports().clock.wall_ms(),
+                idempotency_key: key,
+                fingerprint: fingerprint.clone(),
+            },
+            targets,
             infer_reply,
-        })
+        )
         .await?;
     let inserted = record.inserted;
     let mut entry = replay(record, &fingerprint)?;

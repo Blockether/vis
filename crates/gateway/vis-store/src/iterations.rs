@@ -1,16 +1,11 @@
 use crate::prelude::*;
+pub use vis_contract::gateway::ModelRoute;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
     council::CouncilPublication,
     gateway::{Step, StepError, StepRevision, StepUserInput},
 };
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ModelRoute {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Routing {

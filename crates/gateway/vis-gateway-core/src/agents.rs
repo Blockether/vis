@@ -38,7 +38,7 @@ use vis_contract::{
     },
     event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
     foreign,
-    gateway::StepStatus,
+    gateway::{ModelPref, StepStatus},
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
     refs::Ref,
@@ -1169,22 +1169,31 @@ async fn sticky_routes(
     };
     let store = &gw.services().store;
     let mut last = store.session_last_route(sid.into()).await?;
-    if let Some((route, _)) = &last {
+    if let Some(route) = &last {
         keep_first(&mut routes, route);
     } else if let Some(leader) = leader {
         last = store.session_last_route(leader.into()).await?;
     }
     let account = last
-        .filter(|(route, _)| routes.first() == Some(route))
-        .and_then(|(route, account)| {
-            account.filter(|id| gw.services().routing.account_available(&route.provider, id))
+        .filter(|last| {
+            routes
+                .first()
+                .is_some_and(|first| is_same_model(first, last))
+        })
+        .and_then(|last| {
+            let is_free = |id: &String| gw.services().routing.account_available(&last.provider, id);
+            last.account.filter(is_free)
         });
     Ok(Some(Sticky { routes, account }))
 }
 
+fn is_same_model(route: &ModelPin, last: &ModelPref) -> bool {
+    route.provider == last.provider && route.model == last.model
+}
+
 /// Move `last` to the front and keep the order of the rest.
-fn keep_first(routes: &mut [ModelPin], last: &ModelPin) {
-    if let Some(at) = routes.iter().position(|route| route == last)
+fn keep_first(routes: &mut [ModelPin], last: &ModelPref) {
+    if let Some(at) = routes.iter().position(|route| is_same_model(route, last))
         && let Some(prefix) = routes.get_mut(..=at)
     {
         prefix.rotate_right(1);

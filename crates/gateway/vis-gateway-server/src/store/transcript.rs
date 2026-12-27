@@ -5,11 +5,9 @@ use vis_contract::{
     agents::{Agent, TeamClock},
     gateway::{
         AttachmentAudience, AttachmentOrigin, IterationAttachment, IterationAttachmentStorage,
-        MessageAuthor, TranscriptionStatus, TurnAttachment, TurnAttachmentSource, TurnCouncil,
-        TurnStatus,
+        MessageAuthor, TranscriptionStatus, TurnAttachment, TurnCouncil, TurnStatus,
     },
     nullable::Nullable,
-    view::LiveOwner,
 };
 
 impl NativeStore {
@@ -301,7 +299,7 @@ fn descriptor(iteration: &str, index: u64, info: db::AttachmentInfo) -> Iteratio
         duration_ms: info.duration_ms.map(natural),
         peaks: rows(info.peaks),
         view_id: info.view_id,
-        owner: info.owner.map(live_owner),
+        owner: info.owner,
     }
 }
 
@@ -310,10 +308,7 @@ pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
     let info = row.info;
     TurnAttachment {
         id: info.id,
-        source: match info.source {
-            db::AttachmentSource::User => TurnAttachmentSource::User,
-            db::AttachmentSource::Tool => TurnAttachmentSource::Tool,
-        },
+        source: info.source,
         tool_call_id: info.tool_call_id,
         position: natural(info.position),
         kind: info.kind,
@@ -334,19 +329,8 @@ pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
         duration_ms: info.duration_ms.map(natural),
         peaks: rows(info.peaks),
         view_id: info.view_id,
-        owner: info.owner.map(live_owner),
-        origin: info.origin.map(|origin| AttachmentOrigin {
-            author: origin.author,
-            delivery: origin.delivery,
-            version: origin.version,
-        }),
-    }
-}
-
-fn live_owner(owner: db::AttachmentOwner) -> LiveOwner {
-    LiveOwner {
-        invocation_id: owner.invocation_id,
-        activity_id: owner.activity_id,
+        owner: info.owner,
+        origin: info.origin,
     }
 }
 
@@ -384,7 +368,7 @@ struct Artifact {
     #[serde(flatten)]
     file: IterationAttachment,
     #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<db::AttachmentOrigin>,
+    origin: Option<AttachmentOrigin>,
     turn: usize,
     turn_id: String,
 }

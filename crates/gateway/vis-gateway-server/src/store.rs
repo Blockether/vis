@@ -16,8 +16,11 @@ use vis_contract::{
     agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
-    council::{CouncilEntry, CouncilPing, CouncilPublication, CouncilThread},
-    gateway::{Step, Turn, TurnCost, TurnRole, TurnTokens},
+    council::{
+        CouncilEntry, CouncilPing, CouncilPublication, CouncilReplay, CouncilThread,
+        NewCouncilEntry,
+    },
+    gateway::{ModelPref, Step, Turn, TurnCost, TurnRole, TurnTokens},
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;
@@ -1172,14 +1175,16 @@ impl Store for NativeStore {
         &self,
         session: String,
         key: String,
-    ) -> StoreFuture<'_, Option<vis_gateway_core::council::Replay>> {
+    ) -> StoreFuture<'_, Option<CouncilReplay>> {
         council::replay(self, session, key)
     }
     fn council_insert(
         &self,
-        input: vis_gateway_core::council::Publication,
-    ) -> StoreFuture<'_, vis_gateway_core::council::Replay> {
-        council::insert(self, input)
+        entry: NewCouncilEntry,
+        recipients: Vec<String>,
+        infer_reply: bool,
+    ) -> StoreFuture<'_, CouncilReplay> {
+        council::insert(self, entry, recipients, infer_reply)
     }
 
     fn view_get(&self, sid: Option<String>, id: String) -> StoreFuture<'_, Option<ViewRecord>> {
@@ -1344,19 +1349,8 @@ impl Store for NativeStore {
             open_session(page, |page| facts(db, page, true))
         })
     }
-    fn session_last_route(
-        &self,
-        sid: String,
-    ) -> StoreFuture<'_, Option<(ModelPin, Option<String>)>> {
-        self.read(move |r| {
-            Ok(r.db.session_route(&sid)?.map(|route| {
-                let pin = ModelPin {
-                    provider: route.provider,
-                    model: route.model,
-                };
-                (pin, route.account)
-            }))
-        })
+    fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<ModelPref>> {
+        self.read(move |r| r.db.session_route(&sid))
     }
     fn session_pinned(&self, sid: String) -> StoreFuture<'_, bool> {
         self.read(move |r| r.db.session_pinned(&sid))

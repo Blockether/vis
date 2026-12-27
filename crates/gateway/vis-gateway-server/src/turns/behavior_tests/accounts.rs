@@ -317,14 +317,14 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
         // Rule 2: A refuses with quota, the same model runs on B.
         fake.spent.lock().insert(A.into());
         assert_eq!(turn(&h, &fake, &sid, "one").await, [A, B]);
-        let (route, account) = h
+        let route = h
             .store
             .session_last_route(sid.clone())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(
-            (route.model.as_str(), account.as_deref()),
+            (route.model.as_str(), route.account.as_deref()),
             ("first", Some(B))
         );
         // Rule 3: the next turn stays on B.
