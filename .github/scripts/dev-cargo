@@ -2,18 +2,21 @@
 # Use a nightly Cargo with the stable compiler of rust-toolchain.toml in this checkout.
 # Stable Cargo picks the features of the libraries for each set of `-p` anew, and then builds
 # the crates again beside the old ones. A nightly Cargo can use one set for the workspace.
+# Cargo never deletes old builds: `target/` grew to 108 GB in four days. cargo-gc deletes them after
+# each command.
 # CI and releases keep the stable Cargo. `dev-cargo off` goes back to it here too.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$(pwd -P)
 name=vis-dev
-nightly='nightly-2026-10-27'
+nightly='nightly-2026-12-27'
+cargo_gc='0.2.0'
 home=${CARGO_HOME:-$HOME/.cargo}/$name
 
 if [[ ${1-} == off ]]; then
     rustup override unset --path "$root"
     rustup toolchain uninstall "$name"
-    rm -rf "$home"
+    rm -rf "$home" "$home-gc"
     exit
 fi
 
@@ -25,13 +28,25 @@ channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
 stable=$(sysroot "$channel" -c clippy -c rustfmt)
 cargo=$(sysroot "$nightly")/bin/cargo
 
+rustup run "$channel" cargo install cargo-gc --version "$cargo_gc" --locked --root "$home-gc"
+
 rm -rf "$home"
 mkdir -p "$home/bin"
 for path in "$stable"/*; do
     [[ ${path##*/} == bin ]] || ln -s "$path" "$home/"
 done
 ln -s "$stable"/bin/* "$home/bin/"
-rm "$home/bin/cargo"
+rm "$home/bin/"{cargo,rustc,clippy-driver}
+# The parallel front end is still an unstable option, so open the unstable options for it alone:
+# an empty `allow-features` refuses unstable features in the code, as the stable compiler of CI does.
+for tool in rustc clippy-driver; do
+    cat >"$home/bin/$tool" <<END
+#!/bin/sh
+# Written by .github/scripts/dev-cargo.
+RUSTC_BOOTSTRAP=1 exec '$stable/bin/$tool' "\$@" -Zunstable-options -Zallow-features= --jobs-frontend=8
+END
+    chmod +x "$home/bin/$tool"
+done
 cat >"$home/bin/cargo" <<END
 #!/bin/sh
 # Written by .github/scripts/dev-cargo.
@@ -46,6 +61,12 @@ case "\${1-}:\$PWD/" in
 check:'$root'/* | clippy:'$root'/*)
     [ -n "\${CARGO_TARGET_DIR-}\${CARGO_BUILD_BUILD_DIR-}" ] ||
         export CARGO_BUILD_BUILD_DIR='$root/target/checks'
+    ;;
+esac
+# It holds the locks of Cargo while it deletes, so it never disturbs the build of another session.
+case "\${1-}:\$PWD/" in
+build:'$root'/* | check:'$root'/* | clippy:'$root'/* | test:'$root'/* | bench:'$root'/*)
+    CARGO='$cargo' exec '$home-gc/bin/cargo-gc' gc "\$@"
     ;;
 esac
 exec '$cargo' "\$@"

@@ -48,5 +48,8 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
 - On a dev machine run `.github/scripts/dev-cargo` once, and again when `rust-toolchain.toml` changes. It sets a nightly
   Cargo with the stable compiler for this checkout, so each `-p` uses the same library features. Stable Cargo builds all
   crates again for each set of features and keeps the old ones: `target/` grew to 235 GB in a day.
+  The script also puts `cargo-gc` behind `build`, `check`, `clippy`, `test` and `bench`. It deletes builds that no recent
+  command used, so never clean `target/` by hand. It also gives the compiler 8 threads for each crate.
+  If the compiler itself crashes or hangs, run `dev-cargo off` and try again.
 - Share one `target/`. Logs and scratch files go in `/tmp`, never in `~/.cache`.
 - Never commit ad hoc tests. Use `tests/local/` or list exact paths in `.git/info/exclude` if they must live elsewhere.
