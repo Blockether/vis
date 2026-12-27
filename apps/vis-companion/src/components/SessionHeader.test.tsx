@@ -238,10 +238,9 @@ describe('SessionHeader', () => {
     const commands = { toggleArtifacts: vi.fn(), goalExcerpt: vi.fn(() => 'Missing test data.') };
     const { rerender } = render(<SessionHeader model={{ ...model, goal: stop('model', 'model_blocked', 'blocked') }} commands={commands} />);
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    // The changes stand inside the goal, newest first, each with its time.
-    const changes = within(screen.getByRole('list', { name: 'Changes of the goal' })).getAllByRole('listitem');
-    expect(changes).toHaveLength(2);
-    expect(changes[1]).toHaveTextContent('Goal set3s');
+    // The icon and the time say the rest: no list of changes.
+    expect(within(screen.getByRole('dialog')).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.queryByText('Goal set')).toBeNull();
     expect(screen.getByText('Missing test data.')).toHaveClass('text-justify');
     expect(screen.getByText('Missing test data.')).toBeInTheDocument();
     expect(commands.goalExcerpt).toHaveBeenCalledWith('t3');

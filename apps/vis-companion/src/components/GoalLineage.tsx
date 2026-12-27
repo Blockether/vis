@@ -14,15 +14,8 @@ import { InlineMarkdown } from './Markdown';
 /** The goals that the header shows. Its panel has the others. */
 const RECENT = 3;
 
-const reasons: Record<GoalTransition['reason'], string> = {
-  goal_set: 'Goal set',
-  pause_command: 'Pause requested',
-  resume_command: 'Resume requested',
-  clear_command: 'Goal cleared',
-  goal_replaced: 'Next goal set',
-  new_message: 'New message resumed work',
-  model_blocked: 'Blocker reported',
-  model_complete: 'Completion reported',
+/** Why a goal stopped, where neither the user nor the model stopped it. The icon does not say this. */
+const STOPS: Partial<Record<GoalTransition['reason'], string>> = {
   iteration_limit: 'Iteration limit reached',
   turn_failed: 'Turn failed',
   turn_cancelled: 'Turn cancelled',
@@ -82,8 +75,6 @@ const Branch = () => (
   <span aria-hidden="true" className="flex h-lh items-center pl-(--layout-xs)"><span className="h-px w-full bg-dialog-hint" /></span>
 );
 
-const ENDED: readonly string[] = ['complete', 'cleared', 'budget_limited'];
-
 function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
   goal: SessionGoal; isPresent: boolean; isLast: boolean;
 }) {
@@ -95,7 +86,7 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
   // The last change of a replaced goal can name the turn of the next goal, so go to the first one.
   const turn = history.find(({ turn_id }) => turn_id)?.turn_id;
   const objective = goal.objective.trim();
-  const note = end && modelNote(end, excerpt);
+  const note = end && ((end.turn_id && end.actor === 'model' ? excerpt?.(end.turn_id) : undefined) ?? STOPS[end.reason]);
   return (
     <li className="relative px-(--layout-md)">
       <Rail isTop={isPresent} isLast={isLast} />
@@ -118,14 +109,6 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
         <div className={columns}>
           <div className="col-start-3 min-w-0 mouse:pb-(--layout-sm)">
             {note && <TraceProse className="pb-(--layout-sm) type-trace-copy! text-white"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
-            {history.length > 0 && (
-              <ol aria-label="Changes of the goal">
-                {history.map((entry, index) => (
-                  <GoalChange key={`${entry.changed_at}-${entry.reason}`} entry={entry} until={history[index + 1]?.changed_at ?? now}
-                    jump={jump} excerpt={entry === end ? undefined : excerpt} />
-                )).reverse()}
-              </ol>
-            )}
             {turn && jump && (
               <Button variant="plain" aria-label={`Open message · ${objective.slice(0, 80)}`} onClick={() => jump(turn)}
                 className="min-h-(--layout-touch) text-left text-accent-ink hover:underline mouse:min-h-6">Open message</Button>
@@ -133,28 +116,6 @@ function GoalNode({ goal, isPresent, isLast, now, jump, excerpt }: Details & {
           </div>
         </div>
       </CollapsibleContent>
-    </li>
-  );
-}
-
-/** The words of the model at a change that it made. */
-const modelNote = ({ turn_id, actor }: GoalTransition, excerpt: Details['excerpt']) =>
-  turn_id && actor === 'model' ? excerpt?.(turn_id) : undefined;
-
-/** One change inside a goal, with the time until the next change. The row goes to its message. */
-function GoalChange({ entry, until, jump, excerpt }: Omit<Details, 'now'> & { entry: GoalTransition; until: number }) {
-  const { state, ink, words } = GOAL_MARKS[entry.status];
-  const turn = entry.turn_id;
-  const note = modelNote(entry, excerpt);
-  return (
-    <li title={new Date(entry.changed_at).toLocaleString()}>
-      <Button variant="plain" disabled={!turn || !jump} onClick={() => turn && jump?.(turn)}
-        className="group flex w-full min-w-0 items-center gap-(--layout-sm) py-(--layout-xs) text-left text-dialog-hint disabled:opacity-100">
-        <span role="img" aria-label={words} className={`shrink-0 ${ink}`}><StateIcon state={state} isPast /></span>
-        <span className="min-w-0 flex-1 truncate group-enabled:group-hover:underline">{reasons[entry.reason]}</span>
-        {!ENDED.includes(entry.status) && <TimeLabel inheritTypography>{formatDuration(Math.max(0, until - entry.changed_at))}</TimeLabel>}
-      </Button>
-      {note && <TraceProse className="pb-(--layout-xs) type-trace-copy! text-dialog-hint"><InlineMarkdown>{note}</InlineMarkdown></TraceProse>}
     </li>
   );
 }
