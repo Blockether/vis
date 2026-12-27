@@ -3,7 +3,10 @@
 use crate::host::runtime::{interpreter, scratch};
 use serde_json::json;
 use std::{fs, path::PathBuf, process::Command};
-use vis_guest::native::{CommandKind, CommandPaths, Package, Target};
+use vis_guest::{
+    native::{CommandPaths, Package, Target},
+    runtime::package::PackageOperation,
+};
 
 pub(super) struct Toy(PathBuf);
 
@@ -52,7 +55,7 @@ exec "$@" 3>&1 1>&2
         package.review(&store)?;
         let config = json!({"runtime_settings":{"toy":{"interpreter":binary}}});
         let bound = interpreter::bind(package, &config)?;
-        let mut command = bound.command(CommandKind::Session, CommandPaths::default())?;
+        let mut command = bound.command(PackageOperation::Session, CommandPaths::default())?;
         command
             .arg(std::env::current_exe()?)
             .args(["--ignored", "--exact", test]);

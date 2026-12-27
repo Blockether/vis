@@ -22,13 +22,6 @@ use std::{
 
 pub(crate) const NAME: &str = "vis-runtime.json";
 
-#[derive(Clone, Copy, Debug)]
-pub enum CommandKind {
-    Package,
-    Extension,
-    Session,
-}
-
 /// The one-shot command appended to the package tool argv.
 #[derive(Clone, Copy, Debug)]
 pub enum PackageOperation {
@@ -401,12 +394,7 @@ impl Package {
 
     /// Construct argv directly. The caller still selects a confined launcher
     /// and applies its own environment, directory, and grant policy.
-    pub fn command(&self, kind: CommandKind, paths: CommandPaths<'_>) -> io::Result<Command> {
-        let operation = match kind {
-            CommandKind::Package => Operation::Tool,
-            CommandKind::Session => Operation::Session,
-            CommandKind::Extension => Operation::Extension,
-        };
+    pub fn command(&self, operation: Operation, paths: CommandPaths<'_>) -> io::Result<Command> {
         let Some(argv) = self.argv(operation) else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -463,7 +451,7 @@ impl Package {
         operation: PackageOperation,
         paths: CommandPaths<'_>,
     ) -> io::Result<Command> {
-        let mut command = self.command(CommandKind::Package, paths)?;
+        let mut command = self.command(Operation::Tool, paths)?;
         command.current_dir(&self.root).arg(match operation {
             PackageOperation::Inspect => "inspect",
             PackageOperation::Files => "files",

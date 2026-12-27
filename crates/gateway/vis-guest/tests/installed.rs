@@ -5,9 +5,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use vis_guest::native::{
-    CommandKind, CommandPaths, Package, PackageOperation, PythonInterpreter, SystemInterpreter,
-    Target, discover_installed,
+    CommandPaths, Package, PackageOperation, PythonInterpreter, SystemInterpreter, Target,
+    discover_installed,
 };
+use vis_guest::runtime::package::PackageOperation as Operation;
 use vis_testkit::{load_fixture, validate_root_schema};
 
 struct Temp(PathBuf);
@@ -65,19 +66,19 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
     let package = &selected[0];
     assert_eq!(package.descriptor().version, "1.10.0");
     let paths = CommandPaths::default();
-    let command = package.command(CommandKind::Session, paths).unwrap();
+    let command = package.command(Operation::Session, paths).unwrap();
     assert_eq!(
         command.get_program(),
         package.root().join("bin/example.exe")
     );
     assert_eq!(command.get_args().count(), 0);
-    let command = package.command(CommandKind::Extension, paths).unwrap();
+    let command = package.command(Operation::Extension, paths).unwrap();
     assert_eq!(command.get_program(), package.root().join("bin/example"));
     for target in [Target::DarwinArm64, Target::LinuxArm64, Target::LinuxX64] {
         let old = Package::resolve_at(&home.0, "example", "1.9.0", target).unwrap();
         assert_eq!(old.descriptor().version, "1.9.0");
         assert_eq!(
-            old.command(CommandKind::Session, paths)
+            old.command(Operation::Session, paths)
                 .unwrap()
                 .get_program(),
             old.root().join("bin/example")
@@ -86,14 +87,14 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
     // The contract fixture gives Windows arm64 its own executable, as Windows x64.
     let arm = Package::resolve_at(&home.0, "example", "1.9.0", Target::WindowsArm64).unwrap();
     assert_eq!(
-        arm.command(CommandKind::Session, paths)
+        arm.command(Operation::Session, paths)
             .unwrap()
             .get_program(),
         arm.root().join("bin/example.exe")
     );
     let disabled = Package::resolve_at(&home.0, "example", "1.9.0", Target::DarwinX64).unwrap();
-    assert!(disabled.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
-    let error = disabled.command(CommandKind::Session, paths).unwrap_err();
+    assert!(disabled.operation_unavailable(Operation::Session));
+    let error = disabled.command(Operation::Session, paths).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     assert_eq!(
         error.to_string(),
@@ -101,9 +102,7 @@ fn resolves_explicit_and_newest_revisions_and_replaces_only_one_command() {
     );
     let tool = Package::resolve_at(&home.0, "example", "1.9.0", Target::DarwinArm64).unwrap();
     assert_eq!(
-        tool.command(CommandKind::Package, paths)
-            .unwrap_err()
-            .kind(),
+        tool.command(Operation::Tool, paths).unwrap_err().kind(),
         io::ErrorKind::Unsupported
     );
     assert!(Package::resolve_at(&home.0, "../example", "1.9.0", Target::DarwinX64).is_err());
@@ -125,12 +124,10 @@ fn browser_launch_is_not_a_native_command() {
     });
     write_descriptor(&home.0, &value);
     let browser_only = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
-    assert!(
-        browser_only.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session)
-    );
+    assert!(browser_only.operation_unavailable(Operation::Session));
     assert_eq!(
         browser_only
-            .command(CommandKind::Session, CommandPaths::default())
+            .command(Operation::Session, CommandPaths::default())
             .unwrap_err()
             .kind(),
         io::ErrorKind::Unsupported
@@ -140,16 +137,16 @@ fn browser_launch_is_not_a_native_command() {
         serde_json::json!({"linux-arm64":{"commands":{"session":["bin/example"]}}});
     write_descriptor(&home.0, &value);
     let hybrid = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
-    assert!(!hybrid.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
+    assert!(!hybrid.operation_unavailable(Operation::Session));
     assert_eq!(
         hybrid
-            .command(CommandKind::Session, CommandPaths::default())
+            .command(Operation::Session, CommandPaths::default())
             .unwrap()
             .get_program(),
         home.0.join("bin/example")
     );
     let other = Package::read_at(&home.0, Target::LinuxX64).unwrap();
-    assert!(other.operation_unavailable(vis_guest::runtime::package::PackageOperation::Session));
+    assert!(other.operation_unavailable(Operation::Session));
 }
 
 #[test]
@@ -178,7 +175,7 @@ fn windows_arm64_selects_its_override_with_unknown_platforms() {
         (Target::WindowsX64, "bin/example.exe"),
     ] {
         let package = &Package::discover_at(&home.0, target).unwrap()[0];
-        let command = package.command(CommandKind::Session, paths).unwrap();
+        let command = package.command(Operation::Session, paths).unwrap();
         assert_eq!(command.get_program(), package.root().join(program));
     }
 }
@@ -402,7 +399,7 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
     write_descriptor(&home.0, &value);
     let package = Package::read_at(&home.0, Target::LinuxArm64).unwrap();
     let paths = CommandPaths::default();
-    assert!(package.command(CommandKind::Session, paths).is_err());
+    assert!(package.command(Operation::Session, paths).is_err());
     let executable = home.0.join("absolute python");
     let prefix = home.0.join("venv");
     let base_prefix = home.0.join("base python");
@@ -415,7 +412,7 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
         gil: true,
         probe_json: probe_json.into(),
     }));
-    let command = package.command(CommandKind::Session, paths).unwrap();
+    let command = package.command(Operation::Session, paths).unwrap();
     assert_eq!(command.get_program(), package.root().join("bin/example"));
     assert_eq!(command.get_args().next(), Some(executable.as_os_str()));
     let probe_env = |command: &std::process::Command| {
@@ -425,7 +422,7 @@ fn python_commands_use_only_the_interpreter_bound_by_the_host() {
     };
     assert!(probe_env(&command));
     for command in [
-        package.command(CommandKind::Extension, paths),
+        package.command(Operation::Extension, paths),
         package.package_command(PackageOperation::Prepare, paths),
     ] {
         let command = command.unwrap();
@@ -454,7 +451,7 @@ fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     let paths = CommandPaths::default();
     let old = Package::read_at(&home.0, target).unwrap();
     assert_eq!(
-        old.command(CommandKind::Session, paths)
+        old.command(Operation::Session, paths)
             .unwrap()
             .get_program(),
         home.0.join("bin/example")
@@ -468,7 +465,7 @@ fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     assert_eq!(validate_root_schema("runtime-package", &value), Ok(()));
     write_descriptor(&home.0, &value);
     let package = Package::read_at(&home.0, target).unwrap();
-    assert!(package.command(CommandKind::Session, paths).is_err());
+    assert!(package.command(Operation::Session, paths).is_err());
 
     let binary = home.0.join("system toy");
     let package = package.with_interpreter(std::sync::Arc::new(SystemInterpreter::External {
@@ -479,7 +476,7 @@ fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     assert_eq!(package.boot_paths(), [home.0.clone(), binary.clone()]);
     #[cfg(windows)]
     {
-        let session = package.command(CommandKind::Session, paths).unwrap();
+        let session = package.command(Operation::Session, paths).unwrap();
         let script = Path::new(session.get_args().next().unwrap());
         assert!(!script.to_string_lossy().starts_with(r"\\?\"));
         assert_eq!(script.parent().unwrap().canonicalize().unwrap(), home.0);
@@ -490,7 +487,7 @@ fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
     );
     assert_eq!(
         package
-            .command(CommandKind::Session, paths)
+            .command(Operation::Session, paths)
             .unwrap()
             .get_program(),
         &binary
@@ -502,7 +499,7 @@ fn toy_descriptor_can_use_a_system_executable_or_keep_its_bundled_one() {
             .get_program(),
         &binary
     );
-    let extension = package.command(CommandKind::Extension, paths).unwrap();
+    let extension = package.command(Operation::Extension, paths).unwrap();
     assert_eq!(extension.get_args().next(), Some(binary.as_os_str()));
 
     #[cfg(unix)]
@@ -519,7 +516,7 @@ printf 'hello %s' "$name"
         .unwrap();
         fs::write(home.0.join("peer.toy"), "greet Vis\n").unwrap();
         let reply = package
-            .command(CommandKind::Session, paths)
+            .command(Operation::Session, paths)
             .unwrap()
             .output()
             .unwrap();

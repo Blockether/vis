@@ -12,9 +12,7 @@ use writer::Writer;
 
 use crate::native::{
     CallbackCancel, ControlPipes, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio,
-    Launcher, Package, StopScope,
-    package::{CommandKind, CommandPaths},
-    process::Process,
+    Launcher, Package, StopScope, package::CommandPaths, process::Process,
 };
 use crate::{
     CallId, FrameId, HostArguments, HostResult, Namespace,
@@ -23,7 +21,7 @@ use crate::{
         BindOrigin, Bound, CALL_OWNED_BUS, Call, CallKind, Capabilities, DISCOVER, DISCOVER_BYTES,
         Descriptor, FRAME_BYTES, Fault, GATEWAY_STREAM, MAX_PENDING_HOST_CALLS, Operation,
         PROTOCOL_VERSION, Reply, Request, Role, Runtime, RuntimeFuture, RuntimeWorker, VIEW_EVENTS,
-        discovery_entry,
+        discovery_entry, package::PackageOperation,
     },
 };
 use serde_json::Value;
@@ -189,7 +187,7 @@ impl PackageRuntime {
                 check_worker_protocol(role, package.descriptor().protocol_for(role))?;
                 package
                     .command(
-                        CommandKind::Extension,
+                        PackageOperation::Extension,
                         CommandPaths {
                             scratch_dir: Some(&self.scratch),
                             package_dir: Some(package.root()),

@@ -19,7 +19,7 @@ use vis_contract::gateway::FaultDetail;
 use vis_guest::{
     CallId,
     native::{
-        CommandKind, CommandPaths, HostCalls, Launcher,
+        CommandPaths, HostCalls, Launcher,
         session_peer::{
             bulk::Seal,
             supervise::{
@@ -30,7 +30,8 @@ use vis_guest::{
         },
     },
     runtime::{
-        Descriptor, Eval, Evaluation, Fault, Operation, Role, Runtime, RuntimeFuture, RuntimeWorker,
+        Descriptor, Eval, Evaluation, Fault, Operation, Role, Runtime, RuntimeFuture,
+        RuntimeWorker, package::PackageOperation,
     },
 };
 use vis_store::{CheckpointCodec, CheckpointIdentity};
@@ -178,7 +179,7 @@ pub(super) fn session_command(
     scratch: &std::path::Path,
 ) -> io::Result<std::process::Command> {
     let mut command = package.command(
-        CommandKind::Session,
+        PackageOperation::Session,
         CommandPaths {
             scratch_dir: Some(scratch),
             package_dir: Some(package.root()),
