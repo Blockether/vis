@@ -3,20 +3,30 @@ use crate::liquid_prompt::render;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
-use vis_inference_c::d1::{self, Kind, Model, Question};
+use vis_inference_c::{
+    d1::{Model, Question},
+    decision::{Error, Kind},
+};
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
-fn refusal(error: d1::Error) -> DecisionRefusal {
+fn refusal(error: Error) -> DecisionRefusal {
     match error {
-        d1::Error::Library => DecisionRefusal::Unavailable(
+        Error::Library | Error::VisionLibrary => DecisionRefusal::Unavailable(
             "D1 needs matching libllama and libmtmd libraries in VIS_D1_LIB_DIR".into(),
         ),
-        d1::Error::Model => DecisionRefusal::InvalidBundle,
-        d1::Error::Invalid => DecisionRefusal::InvalidRequest,
-        d1::Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
+        Error::Model => DecisionRefusal::InvalidBundle,
+        Error::Invalid => DecisionRefusal::InvalidRequest,
+        Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
             input_tokens,
             max_input_tokens: 16384,
         },
-        d1::Error::Inference => DecisionRefusal::Unavailable("D1 evaluation failed".into()),
+        Error::Inference => DecisionRefusal::Unavailable("D1 evaluation failed".into()),
+    }
+}
+pub(crate) const fn native(kind: QuestionKind) -> Kind {
+    match kind {
+        QuestionKind::Choice => Kind::Choice,
+        QuestionKind::Score => Kind::Score,
+        QuestionKind::Noul => Kind::Noul,
     }
 }
 pub(crate) struct Runner {
@@ -55,11 +65,7 @@ impl Runner {
             .iter()
             .zip(&prompts)
             .map(|(q, prompt)| Question {
-                kind: match q.kind {
-                    QuestionKind::Choice => Kind::Choice,
-                    QuestionKind::Score => Kind::Score,
-                    QuestionKind::Noul => Kind::Noul,
-                },
+                kind: native(q.kind),
                 parts: &prompt.parts,
                 labels: &prompt.labels,
                 count: prompt.keys.len(),

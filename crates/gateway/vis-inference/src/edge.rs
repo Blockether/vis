@@ -3,23 +3,26 @@ use crate::edge_prompt::render;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
-use vis_inference_c::d3::{self, Kind, Model, Question};
-fn refusal(error: d3::Error) -> DecisionRefusal {
+use vis_inference_c::{
+    d3::{Model, Question},
+    decision::Error,
+};
+fn refusal(error: Error) -> DecisionRefusal {
     match error {
-        d3::Error::Library => {
+        Error::Library => {
             DecisionRefusal::Unavailable("D3 needs libllama 1.1.1 in VIS_D3_LIB_DIR".into())
         }
-        d3::Error::VisionLibrary => DecisionRefusal::Unavailable(
+        Error::VisionLibrary => DecisionRefusal::Unavailable(
             "D3 images need libmtmd from the same llama.cpp build as libllama in VIS_D3_LIB_DIR"
                 .into(),
         ),
-        d3::Error::Model => DecisionRefusal::InvalidBundle,
-        d3::Error::Invalid => DecisionRefusal::InvalidRequest,
-        d3::Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
+        Error::Model => DecisionRefusal::InvalidBundle,
+        Error::Invalid => DecisionRefusal::InvalidRequest,
+        Error::TooLong(input_tokens) => DecisionRefusal::InputTooLong {
             input_tokens,
             max_input_tokens: 16384,
         },
-        d3::Error::Inference => DecisionRefusal::Unavailable("D3 evaluation failed".into()),
+        Error::Inference => DecisionRefusal::Unavailable("D3 evaluation failed".into()),
     }
 }
 pub(crate) struct Runner {
@@ -55,11 +58,7 @@ impl Runner {
             .iter()
             .zip(&prompts)
             .map(|(q, prompt)| Question {
-                kind: match q.kind {
-                    QuestionKind::Choice => Kind::Choice,
-                    QuestionKind::Score => Kind::Score,
-                    QuestionKind::Noul => Kind::Noul,
-                },
+                kind: crate::liquid::native(q.kind),
                 parts: &prompt.parts,
                 count: prompt.keys.len(),
             })

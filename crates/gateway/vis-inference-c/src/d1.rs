@@ -1,5 +1,6 @@
 //! In-process D1 inference. Native pointers never escape the owning model.
 pub mod generate;
+use crate::decision::{Error, Kind, Media, Prediction, media, path, pointers, strings, too_long};
 use std::{
     ffi::{CString, c_char, c_int, c_void},
     path::Path,
@@ -7,11 +8,6 @@ use std::{
     sync::OnceLock,
 };
 
-#[repr(C)]
-struct Media {
-    data: *const u8,
-    len: usize,
-}
 #[repr(C)]
 struct Label {
     forms: *const *const c_char,
@@ -43,33 +39,12 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum Error {
-    Library,
-    Model,
-    Invalid,
-    TooLong(u64),
-    Inference,
-}
-#[derive(Debug)]
-#[repr(i32)]
-pub enum Kind {
-    Choice,
-    Score,
-    Noul,
-}
 #[derive(Debug)]
 pub struct Question<'a> {
     pub kind: Kind,
     pub parts: &'a [String],
     pub labels: &'a [Vec<String>],
     pub count: usize,
-}
-#[derive(Debug)]
-pub struct Prediction {
-    pub logits: Vec<f32>,
-    pub tokens: u64,
-    pub temperature: f32,
 }
 #[derive(Debug)]
 pub struct Model {
@@ -83,18 +58,6 @@ impl Drop for Model {
         // SAFETY: this is the only owner of the handle returned by d1_open.
         unsafe { d1_close(self.ptr.as_ptr()) }
     }
-}
-fn path(p: &Path) -> Result<CString, Error> {
-    CString::new(p.to_str().ok_or(Error::Invalid)?).map_err(|_| Error::Invalid)
-}
-fn strings(items: &[String]) -> Result<Vec<CString>, Error> {
-    items
-        .iter()
-        .map(|s| CString::new(s.as_str()).map_err(|_| Error::Invalid))
-        .collect()
-}
-fn pointers(items: &[CString]) -> Vec<*const c_char> {
-    items.iter().map(|s| s.as_ptr()).collect()
 }
 impl Model {
     fn initialize(lib: &Path, generate: bool, media: bool) -> Result<bool, Error> {
@@ -132,22 +95,16 @@ impl Model {
     pub fn eval(
         &mut self,
         questions: &[Question<'_>],
-        media: &[Vec<u8>],
+        files: &[Vec<u8>],
         audio: bool,
     ) -> Result<Vec<Prediction>, Error> {
         if !(1..=16).contains(&questions.len())
-            || media.len() > 4
-            || (audio && (!self.omni || media.len() != 1))
+            || files.len() > 4
+            || (audio && (!self.omni || files.len() != 1))
         {
             return Err(Error::Invalid);
         }
-        let media = media
-            .iter()
-            .map(|v| Media {
-                data: v.as_ptr(),
-                len: v.len(),
-            })
-            .collect::<Vec<_>>();
+        let media = media(files);
         let mut buffers = questions
             .iter()
             .map(|q| Buffers::new(q, self.omni))
@@ -155,7 +112,7 @@ impl Model {
         let mut requests = buffers
             .iter_mut()
             .zip(questions)
-            .map(|(b, q)| b.request(&q.kind))
+            .map(|(b, q)| b.request(q.kind))
             .collect::<Vec<_>>();
         // SAFETY: buffers owns every allocation referenced by requests. Each output is
         // disjoint and has count floats. The synchronous C call retains no pointers.
@@ -176,13 +133,7 @@ impl Model {
                 .map(|(b, r)| Prediction::new(r.tokens, b.logits, r.temperature))
                 .collect(),
             1 => Err(Error::Invalid),
-            2 => Err(Error::TooLong(
-                requests
-                    .iter()
-                    .map(|r| u64::try_from(r.tokens).unwrap_or_default())
-                    .max()
-                    .unwrap_or_default(),
-            )),
+            2 => Err(too_long(requests.iter().map(|r| r.tokens))),
             _ => Err(Error::Inference),
         }
     }
@@ -227,13 +178,9 @@ impl Buffers {
             logits: vec![0.; q.count],
         })
     }
-    fn request(&mut self, kind: &Kind) -> Request {
+    fn request(&mut self, kind: Kind) -> Request {
         Request {
-            kind: match kind {
-                Kind::Choice => 0,
-                Kind::Score => 1,
-                Kind::Noul => 2,
-            },
+            kind: kind.code(),
             parts: self.inputs.as_ptr(),
             n_parts: self.inputs.len(),
             labels: self.labels.as_ptr(),
@@ -242,17 +189,5 @@ impl Buffers {
             tokens: 0,
             temperature: 0.,
         }
-    }
-}
-impl Prediction {
-    fn new(tokens: c_int, logits: Vec<f32>, temperature: f32) -> Result<Self, Error> {
-        if !temperature.is_finite() || temperature <= 0. || !logits.iter().all(|v| v.is_finite()) {
-            return Err(Error::Inference);
-        }
-        Ok(Self {
-            tokens: u64::try_from(tokens).map_err(|_| Error::Inference)?,
-            logits,
-            temperature,
-        })
     }
 }

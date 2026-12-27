@@ -16,9 +16,9 @@ use std::{
 };
 use tokio::sync::Semaphore;
 use vis_gateway_core::{ApiError, ports::LocalGeneration};
-use vis_inference_c::d1::{
-    Error,
-    generate::{Generator, Prompt},
+use vis_inference_c::{
+    d1::generate::{Generator, Prompt},
+    decision::Error,
 };
 
 #[derive(Debug)]
@@ -57,7 +57,7 @@ fn invalid() -> ApiError {
 }
 fn native(err: Error) -> ApiError {
     match err {
-        Error::Library => failure(registry::LLAMA_MISSING),
+        Error::Library | Error::VisionLibrary => failure(registry::LLAMA_MISSING),
         Error::Invalid => {
             ApiError::new(422, "invalid-request", "Unsupported media or chat template")
         }

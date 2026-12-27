@@ -1,5 +1,6 @@
 //! Local GGUF generation. Each call starts with an empty KV cache.
-use super::{Error, Media, Model, path};
+use super::Model;
+use crate::decision::{Error, Media, media, path};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     path::Path,
@@ -107,14 +108,7 @@ impl Generator {
             return Err(Error::Invalid);
         }
         let prompt = CString::new(input.text).map_err(|_| Error::Invalid)?;
-        let media = input
-            .media
-            .iter()
-            .map(|bytes| Media {
-                data: bytes.as_ptr(),
-                len: bytes.len(),
-            })
-            .collect::<Vec<_>>();
+        let media = media(input.media);
         let mut output = vec![0; 1024 * 1024];
         let mut req = Request {
             prompt: prompt.as_ptr(),

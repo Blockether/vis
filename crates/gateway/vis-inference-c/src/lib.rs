@@ -22,6 +22,7 @@
 
 pub mod d1;
 pub mod d3;
+pub mod decision;
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
