@@ -24,6 +24,7 @@ pub(crate) mod note_share;
 pub(crate) mod picker;
 #[path = "project_files.rs"]
 mod project_files;
+pub(crate) use project_files::separate;
 
 #[path = "project_sharing.rs"]
 pub(crate) mod sharing;
@@ -73,13 +74,18 @@ impl SharedMessage {
 }
 
 impl Requests<'_> {
-    /// Only an active project of the main store can be shared.
-    pub(crate) fn shareable(&self, project: &str) -> vis_store::Result<()> {
+    /// Only an active project of the owner in the main store can be shared. Returns its
+    /// folder.
+    pub(crate) fn shareable(&self, project: &str) -> vis_store::Result<Option<String>> {
         self.0
             .db
             .project_get(project)?
-            .filter(|row| row.id == project && row.archived_at.is_none())
-            .map(|_| ())
+            .filter(|row| {
+                row.id == project
+                    && row.archived_at.is_none()
+                    && row.owner_id == crate::store::MAIN_OWNER
+            })
+            .map(|row| row.root)
             .ok_or(vis_store::Error::Closed)
     }
 
@@ -564,12 +570,12 @@ impl ProjectAdmin {
                 let pin = w
                     .project_archive()?
                     .replace_project(human, &project, &rights)?;
-                w.hosted
-                    .as_mut()
-                    .ok_or(vis_store::Error::Closed)?
-                    .roots
-                    .entry(project.to_ascii_lowercase())
-                    .or_insert(None);
+                let hosted = w.hosted.as_mut().ok_or(vis_store::Error::Closed)?;
+                // No folder joins rights that exist. A withdrawal gives none.
+                if !rights.is_empty() {
+                    let slot = hosted.roots.entry(project.to_ascii_lowercase());
+                    slot.or_insert(None);
+                }
                 Ok(pin)
             })
             .await

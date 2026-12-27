@@ -168,7 +168,7 @@ fn contains_dir(parent: &File, child: &File) -> Result<bool> {
     Err(Error::Closed)
 }
 
-fn separate(base: &File, external: &File) -> Result<()> {
+pub(crate) fn separate(base: &File, external: &File) -> Result<()> {
     if contains_dir(base, external)? || contains_dir(external, base)? {
         return Err(Error::Closed);
     }

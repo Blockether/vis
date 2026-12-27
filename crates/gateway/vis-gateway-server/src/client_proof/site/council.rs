@@ -60,7 +60,6 @@ pub(crate) struct Member {
 
 #[derive(Default)]
 struct Members {
-    protected: bool,
     /// A Personal project stays bound until the gateway stops.
     bound: HashMap<IdentityId, String>,
     open: HashMap<IdentityId, Outbox>,
@@ -129,11 +128,7 @@ impl Council {
                 outbox,
             });
         }
-        if !self.members.lock().protected {
-            let base = std::fs::File::open(base).map_err(|_| Invalid)?;
-            admin.protect_personal(base).await.map_err(|_| Invalid)?;
-            self.members.lock().protected = true;
-        }
+        self.projects.protect(&mut admin, &base).await?;
         let bound = self.members.lock().bound.get(&person.id()).cloned();
         let project = match bound {
             Some(project) => project,
@@ -297,6 +292,14 @@ impl<I: Installation> Site<I> {
         let council = self.council.as_ref().ok_or(Invalid)?;
         let state = self.state.as_ref().ok_or(Invalid)?;
         let people = state.authority.registry(|roster| Ok(roster.people()))?;
+        let places = &council.places;
+        let mut closed = vec![
+            self.root.clone(),
+            places.main.clone(),
+            places.council.clone(),
+        ];
+        closed.extend(places.council.parent().map(std::path::Path::to_path_buf));
+        projects.place(&state.personal, closed);
         projects.open(
             || council.spaces(&self.installation.gateway()?),
             |id| {

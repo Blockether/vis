@@ -2,6 +2,7 @@
 //! protected state at startup. Nothing here runs in an ordinary installation.
 pub(crate) mod council;
 pub(crate) mod devices;
+mod folders;
 pub(crate) mod people;
 pub(crate) mod personal;
 pub(crate) mod projects;

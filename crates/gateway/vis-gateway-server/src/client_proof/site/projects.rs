@@ -13,7 +13,10 @@
 //!
 //! While the record of an ended share cannot be deleted, the owner gets an error for the
 //! list and for every change. Other people keep their reads.
-use super::{Authority, Credential, Histories, IdentityId, Invalid, Roster, Target};
+use super::{
+    Authority, Credential, Histories, IdentityId, Invalid, Roster, Target,
+    folders::{Folders, check},
+};
 use crate::client_proof::authority::Client;
 use crate::store::project_admin::{Action, Pin, ProjectAdmin, ProjectStore, Requests, Right};
 use std::{
@@ -69,6 +72,9 @@ pub(crate) struct Projects {
     /// list and can withdraw them again.
     stuck: Arc<Lock<HashSet<(IdentityId, String)>>>,
     saved: Arc<Lock<Option<Saved>>>,
+    pub(super) folders: Arc<Lock<Folders>>,
+    /// One file read of a person at a time, so nobody fills the queue of the store.
+    readers: Arc<Lock<HashMap<IdentityId, Arc<Mutex<()>>>>>,
     /// Projects that were active when this gateway run started.
     at_start: Arc<HashSet<String>>,
 }
@@ -111,6 +117,8 @@ impl Projects {
             shares: Arc::default(),
             stuck: Arc::default(),
             saved: Arc::default(),
+            folders: Arc::default(),
+            readers: Arc::default(),
         })
     }
 
@@ -202,6 +210,12 @@ impl Projects {
             if is_current {
                 if !active.iter().any(|(id, _)| *id == project) {
                     continue;
+                }
+                // The disk can be away. The sessions stay shared, the files need a restart.
+                if self.bind_folder(admin, &project).await.is_err() {
+                    glog!(
+                        "Cannot open the folder of a saved project share. Its files stay closed."
+                    );
                 }
                 self.closing(human, &project);
                 let granted = admin
@@ -310,11 +324,7 @@ impl Projects {
         self.restore(&mut admin, authority).await?;
         // The owner must not get a success while an ended share can still come back.
         self.check_records()?;
-        let id = project.clone();
-        self.store
-            .call(move |requests| requests.shareable(&id))
-            .await
-            .map_err(|_| Invalid)?;
+        self.bind_folder(&mut admin, &project).await?;
         authority.registry(|roster| {
             let people = roster.people();
             if !people.iter().any(|(id, _)| *id == human.id()) {
@@ -445,15 +455,22 @@ impl Projects {
         self.ready(&caller.authority).await?;
         let key = (caller.target.human, project);
         let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
+        let turn = self.readers.lock().entry(key.0).or_default().clone();
+        let turn = turn.lock_owned().await;
         let shares = self.shares.clone();
+        let folders = self.folders.clone();
         self.store
             .call(move |mut requests| {
+                // Also when the request has ended, the next read waits for this one.
+                let _turn = turn;
                 let project = &key.1;
                 // An archived project is closed, as it is for sessions.
-                requests.shareable(project)?;
+                let root = requests.shareable(project)?;
+                check(&folders, project, root.as_deref())?;
                 caller.check(&mut requests, project, &pin)?;
                 let reply = caller.files(&mut requests, project, &pin, &query)?;
-                requests.shareable(project)?;
+                let root = requests.shareable(project)?;
+                check(&folders, project, root.as_deref())?;
                 caller.check(&mut requests, project, &pin)?;
                 is_open(&shares, &key)?;
                 Ok(reply)

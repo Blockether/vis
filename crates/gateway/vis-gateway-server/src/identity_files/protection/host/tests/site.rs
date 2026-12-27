@@ -443,13 +443,11 @@ fn restart(host: &Host) {
 async fn cold_start(
     host: &Host,
     gateway: IdentityId,
-    base: &Path,
-    place: (&str, &Path),
 ) -> (
     crate::store::project_admin::ProjectStore,
     std::thread::JoinHandle<()>,
 ) {
-    let (store, worker, attached) = reopen(host, gateway, base, place).await;
+    let (store, worker, attached) = reopen(host, gateway).await;
     assert!(attached);
     (store, worker)
 }
@@ -459,8 +457,6 @@ async fn cold_start(
 async fn reopen(
     host: &Host,
     gateway: IdentityId,
-    base: &Path,
-    (project, folder): (&str, &Path),
 ) -> (
     crate::store::project_admin::ProjectStore,
     std::thread::JoinHandle<()>,
@@ -469,15 +465,7 @@ async fn reopen(
     use crate::client_proof::site::projects::Projects;
     use crate::store::{backend::Backend, project_admin::ProjectAdmin};
     let main = Backend::Sqlite(host.home.join("main").to_str().unwrap().into());
-    let (store, mut admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
-        .await
-        .unwrap();
-    admin
-        .protect_personal(std::fs::File::open(base).unwrap())
-        .await
-        .unwrap();
-    admin
-        .bind_root(project, std::fs::File::open(folder).unwrap())
+    let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
         .await
         .unwrap();
     restart(host);
@@ -1294,18 +1282,28 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
         .await
         .unwrap();
+    // The shared project has a folder. The private project has none.
+    let disk = std::env::temp_dir().join(format!("vis-share-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&disk);
+    std::fs::create_dir_all(disk.join("shared")).unwrap();
+    let disk = disk.canonicalize().unwrap();
+    let folder = disk.join("shared");
+    std::fs::write(folder.join("report.md"), "Week 1: 42").unwrap();
+    std::fs::write(disk.join("outside.md"), "OUTSIDE").unwrap();
+    let root = folder.to_str().unwrap().to_owned();
     // Two projects. The first has a normal session, a subagent and an audit.
     let (shared, private, chat, child, audit, other) = store
-        .call(|mut requests| {
+        .call(move |mut requests| {
             let db = requests.db();
-            let project = |name: &str| {
+            let project = |name: &str, root: Option<String>| {
                 db.project_create(&NewProject {
                     name: name.into(),
+                    root,
                     ..Default::default()
                 })
                 .map(|row| row.id)
             };
-            let (shared, private) = (project("Analytics")?, project("Payroll")?);
+            let (shared, private) = (project("Analytics", Some(root))?, project("Payroll", None)?);
             let session = |pid: &str, title: &str, external: Option<&str>| {
                 let id = db.session_create(&NewSession {
                     root: "/tmp".into(),
@@ -1415,25 +1413,6 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
             db.session_set_project(&child, Some(&shared))?;
             Ok((shared, private, chat, child, audit, other))
         })
-        .await
-        .unwrap();
-    // The shared project has a folder. The private project has none.
-    let mut admin = admin;
-    let disk = std::env::temp_dir().join(format!("vis-share-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&disk);
-    let (base, folder) = (disk.join("base"), disk.join("shared"));
-    std::fs::create_dir_all(&folder).unwrap();
-    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-        .create(&base)
-        .unwrap();
-    std::fs::write(folder.join("report.md"), "Week 1: 42").unwrap();
-    std::fs::write(disk.join("outside.md"), "OUTSIDE").unwrap();
-    admin
-        .protect_personal(std::fs::File::open(&base).unwrap())
-        .await
-        .unwrap();
-    admin
-        .bind_root(&shared, std::fs::File::open(&folder).unwrap())
         .await
         .unwrap();
     restart(&host);
@@ -1636,7 +1615,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let member = login(&laptop).await.unwrap();
@@ -1692,7 +1671,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let member = login(&laptop).await.unwrap();
@@ -1711,7 +1690,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let member = login(&laptop).await.unwrap();
     let bob_auth = [("authorization", member.as_str())];
     assert_eq!(post("projects", &bob_auth, json!({})).await.unwrap(), none);
@@ -1725,7 +1704,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let member = login(&laptop).await.unwrap();
@@ -1740,7 +1719,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     // The start itself deletes the record. Nobody used a share in this run, so a second
     // restart with the active project must not open it.
     assert_eq!(records().share_records().unwrap(), 0);
@@ -1748,7 +1727,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let member = login(&laptop).await.unwrap();
@@ -1769,13 +1748,13 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker, attached) = reopen(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker, attached) = reopen(&host, gateway).await;
     assert!(!attached, "the start must fail while an old share stays");
     drop(store);
     worker.join().unwrap();
     assert_eq!(records().share_records().unwrap(), 1);
     records().refuse_share_deletes(false).unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     assert_eq!(records().share_records().unwrap(), 0);
     archive(&store, &shared, false).await;
 
@@ -1789,7 +1768,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let member = login(&laptop).await.unwrap();
@@ -1806,15 +1785,31 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     archive(&store, &shared, false).await;
     assert_ne!(post("projects", &bob_auth, json!({})).await.unwrap(), none);
 
-    // The identity of the person cannot be read at the first use: no access in this run.
-    // The record stays, and a start with the project archived still deletes it.
+    // The disk of the folder is away at the start: the sessions stay shared without files.
     post("projects/share", &auth, to(&bob, &shared))
         .await
         .unwrap();
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let away = disk.join("away");
+    std::fs::rename(&folder, &away).unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    let seen = post("projects/sessions", &bob_auth, page.clone()).await;
+    std::fs::rename(&away, &folder).unwrap();
+    assert_eq!(seen, Some(sessions));
+    for (route, body) in &files {
+        assert!(post(route, &bob_auth, body.clone()).await.is_none());
+    }
+
+    // The identity of the person cannot be read at the first use: no access in this run.
+    // The record stays, and a start with the project archived still deletes it.
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let identity = identity_file(&host.root, &bob.id);
@@ -1830,7 +1825,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     assert_eq!(records().share_records().unwrap(), 0);
     archive(&store, &shared, false).await;
     let owner = login(&phone).await.unwrap();
@@ -1846,7 +1841,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     std::fs::rename(&identity, &aside).unwrap();
@@ -1870,7 +1865,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     post("projects/withdraw", &auth, to(&bob, &shared))
@@ -1904,7 +1899,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     archive(&store, &shared, true).await;
@@ -1936,7 +1931,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let member = login(&laptop).await.unwrap();
@@ -1959,7 +1954,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
-    let (store, worker) = cold_start(&host, gateway, &base, (&shared, &folder)).await;
+    let (store, worker) = cold_start(&host, gateway).await;
     let owner = login(&phone).await.unwrap();
     let auth = [("authorization", owner.as_str())];
     let all = post("projects", &auth, json!({})).await.unwrap();
@@ -2003,17 +1998,24 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
         .await
         .unwrap();
+    let disk = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("vis-disk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&disk);
+    fs::create_dir(&disk).unwrap();
+    let place = disk.to_str().unwrap().to_owned();
     let (chat, audit) = store
-        .call(|mut requests| {
+        .call(move |mut requests| {
             let db = requests.db();
             let project = db.project_create(&NewProject {
                 name: "Growth".into(),
-                root: Some("/growth".into()),
+                root: Some(place.clone()),
                 ..Default::default()
             })?;
             let session = |title: &str, external: Option<&str>| {
                 let id = db.session_create(&NewSession {
-                    root: "/growth".into(),
+                    root: place.clone(),
                     title: Some(title.into()),
                     external_id: external.map(str::to_owned),
                     claimed: Some(true),
@@ -2274,6 +2276,7 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
+    fs::remove_dir_all(&disk).unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2374,4 +2377,242 @@ fn saved_evidence_is_synced_again_after_a_failed_sync() {
         assert!(store.save(Kind::Client, &key.raw).is_err());
     }
     assert_eq!(store.save(Kind::Client, &key.raw).unwrap(), key.id);
+}
+
+/// The click on Share never opens a folder of Vis, a link or a project of a member.
+#[tokio::test]
+async fn a_project_is_shared_only_with_a_real_folder_outside_of_vis() {
+    let _turn = crate::server::identity::alone().await;
+    use crate::client_proof::site::projects::Projects;
+    use crate::store::{backend::Backend, project_admin::ProjectAdmin};
+    use serde_json::json;
+    use vis_store::{NewProject, ProjectPatch};
+    use vis_store_sqlite::{SqliteStore, ownership::session::provision};
+    let (host, secret, gateway) = remote("site-folders");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    {
+        let mut site = Site::open(installed(&host), &host.root).unwrap();
+        claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    }
+    for name in ["council", "main"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(host.home.join(name))
+            .unwrap();
+    }
+    let path = host.home.join("main").to_str().unwrap().to_owned();
+    let disk = std::env::temp_dir().join(format!("vis-share-places-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&disk);
+    for name in ["real", "moved", "swapped", "target", "member"] {
+        fs::create_dir_all(disk.join(name)).unwrap();
+    }
+    for name in ["real", "moved", "swapped", "target"] {
+        fs::write(disk.join(name).join("note.md"), "note").unwrap();
+    }
+    let disk = disk.canonicalize().unwrap();
+    std::os::unix::fs::symlink(disk.join("target"), disk.join("link")).unwrap();
+    std::os::unix::fs::symlink(&disk, disk.join("via")).unwrap();
+    let home = host.home.canonicalize().unwrap();
+    let roots = [
+        disk.join("real"),
+        disk.join("moved"),
+        disk.join("swapped"),
+        disk.join("link"),
+        disk.join("via/target"),
+        disk.join("missing"),
+        home.clone(),
+        home.parent().unwrap().to_owned(),
+        home.join("council"),
+        host.root.canonicalize().unwrap(),
+    ]
+    .map(|root| root.to_str().unwrap().to_owned());
+    let hers = disk.join("member").to_str().unwrap().to_owned();
+    let cut = disk.join("cut").to_str().unwrap().to_owned();
+    fs::create_dir(&cut).unwrap();
+    let main = Backend::Sqlite(path.clone());
+    let (store, admin, worker) = ProjectAdmin::fixture(main, host.home.clone(), gateway)
+        .await
+        .unwrap();
+    let row = provision(&SqliteStore::open(Path::new(&path)).unwrap(), "bob").unwrap();
+    let (ids, cut, foreign) = store
+        .call(move |mut requests| {
+            let db = requests.db();
+            let project = |owner_id: Option<String>, root: String| {
+                db.project_create(&NewProject {
+                    owner_id,
+                    name: root.clone(),
+                    root: Some(root),
+                    ..Default::default()
+                })
+                .map(|row| row.id)
+            };
+            let ids = roots.into_iter().map(|root| project(None, root));
+            let ids = ids.collect::<vis_store::Result<Vec<_>>>()?;
+            Ok((ids, project(None, cut)?, project(Some(row), hers)?))
+        })
+        .await
+        .unwrap();
+    restart(&host);
+    let projects = Projects::start(store.clone(), admin).await.unwrap();
+    serve(&host, projects);
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown["request"], "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+
+    let to = |project: &str| json!({"human": hex(bob.id.as_bytes()), "project": project});
+    // A closed connection does not stop a share halfway, so it can be repeated.
+    let mut share = Box::pin(post("projects/share", &auth, to(&cut)));
+    let is_done =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(share.as_mut().poll(cx).is_ready()));
+    assert!(!is_done.await);
+    drop(share);
+    assert!(post("projects/share", &auth, to(&cut)).await.is_some());
+
+    let mut shared = Vec::new();
+    for id in ids.iter().chain([&foreign]) {
+        shared.push(post("projects/share", &auth, to(id)).await.is_some());
+    }
+    let expected = [
+        true, true, true, false, false, false, false, false, false, false, false,
+    ];
+    assert_eq!(shared, expected);
+
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    let reads = async |ids: &[String]| {
+        let mut seen = Vec::new();
+        for id in ids {
+            let body = json!({"project": id, "path": "note.md"});
+            let reply = post("projects/files/download", &bob_auth, body).await;
+            seen.push(reply.is_some());
+        }
+        seen
+    };
+    assert_eq!(reads(&ids[..2]).await, [true, true]);
+    // The store waits, so each request below stands in its queue.
+    let hold = async || {
+        let (free, wait) = std::sync::mpsc::channel::<()>();
+        let (started, is_started) = tokio::sync::oneshot::channel();
+        let store = store.clone();
+        let held = tokio::spawn(async move {
+            let work = store.call(move |_| {
+                let _ = started.send(());
+                let _ = wait.recv();
+                Ok(())
+            });
+            work.await.unwrap();
+        });
+        is_started.await.unwrap();
+        (free, held)
+    };
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(150));
+    let note = |id: &str| json!({"project": id, "path": "note.md"});
+
+    // One person has one file read in the queue, so others wait for one read at most.
+    let (free, held) = hold().await;
+    let order = std::cell::RefCell::new(Vec::new());
+    let download = async || {
+        let reply = post("projects/files/download", &bob_auth, note(&ids[0])).await;
+        assert!(reply.is_some());
+        order.borrow_mut().push("bob");
+    };
+    let other = async {
+        pause().await;
+        let work = store.call(|_| Ok(()));
+        let release = async {
+            pause().await;
+            free.send(()).unwrap();
+        };
+        let (done, ()) = tokio::join!(
+            async {
+                work.await.unwrap();
+                order.borrow_mut().push("other");
+            },
+            release
+        );
+        done
+    };
+    tokio::join!(download(), download(), download(), download(), other);
+    held.await.unwrap();
+    let place = order.borrow().iter().position(|who| *who == "other");
+    assert!(place.unwrap() <= 1, "{order:?}");
+
+    // A share that ends while the read waits gives no file.
+    let (free, held) = hold().await;
+    let (reply, ended, ()) = tokio::join!(
+        post("projects/files/download", &bob_auth, note(&ids[0])),
+        async {
+            pause().await;
+            post("projects/withdraw", &auth, to(&ids[0])).await
+        },
+        async {
+            pause().await;
+            pause().await;
+            free.send(()).unwrap();
+        }
+    );
+    held.await.unwrap();
+    assert!(reply.is_none() && ended.is_some());
+    post("projects/share", &auth, to(&ids[0])).await.unwrap();
+    assert_eq!(reads(&ids[..1]).await, [true]);
+
+    // Another folder in the row, or a new folder with the old name, is not approved.
+    let (moved, target) = (ids[1].clone(), disk.join("target"));
+    store
+        .call(move |mut requests| {
+            requests.db().project_update(
+                &moved,
+                &ProjectPatch {
+                    root: Some(Some(target.to_str().unwrap().into())),
+                    ..Default::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(reads(&ids[..3]).await, [true, false, true]);
+    fs::rename(disk.join("swapped"), disk.join("old")).unwrap();
+    fs::create_dir(disk.join("swapped")).unwrap();
+    fs::write(disk.join("swapped/note.md"), "other").unwrap();
+    // Also the share that is still active closes, and it gives the old folder no more.
+    assert_eq!(reads(&ids[2..3]).await, [false]);
+    let mut again = Vec::new();
+    for id in &ids[..3] {
+        post("projects/withdraw", &auth, to(id)).await.unwrap();
+        again.push(post("projects/share", &auth, to(id)).await.is_some());
+    }
+    assert_eq!(again, [true, false, false]);
+    assert_eq!(reads(&ids[..1]).await, [true]);
+
+    // The same for a person who is removed while the read waits.
+    let (free, held) = hold().await;
+    let (reply, ended, ()) = tokio::join!(
+        post("projects/files/download", &bob_auth, note(&ids[0])),
+        async {
+            pause().await;
+            let gone = json!({"human": hex(bob.id.as_bytes())});
+            post("people/remove", &auth, gone).await
+        },
+        async {
+            pause().await;
+            pause().await;
+            free.send(()).unwrap();
+        }
+    );
+    held.await.unwrap();
+    assert!(reply.is_none() && ended.is_some());
+    assert_eq!(reads(&ids[..1]).await, [false]);
+    drop(store);
+    restart(&host);
+    worker.join().unwrap();
+    fs::remove_dir_all(&disk).unwrap();
 }
