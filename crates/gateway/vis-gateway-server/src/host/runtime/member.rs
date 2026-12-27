@@ -28,6 +28,10 @@ impl Reserved {
 }
 
 /// Reserve `area` for members. It does not have to exist yet, its parent does.
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "the identity server does not run on Windows")
+)]
 pub(crate) fn reserve(area: &Path) -> io::Result<()> {
     let missing = || io::Error::from(io::ErrorKind::InvalidInput);
     let parent = canonicalize(area.parent().ok_or_else(missing)?)?;
@@ -47,6 +51,10 @@ static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
 
 /// Give the project at `root` to the store row `owner`. The host calls this after it
 /// checked the person. The path must be real and inside a reserved directory.
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "the identity server does not run on Windows")
+)]
 pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
     let is_inside = AREAS
         .lock()
@@ -275,6 +283,10 @@ mod tests {
         assert!(opens(package.clone()) && opens(area.at("alice")));
         assert!(!opens(state.clone()) && !opens(council.clone()));
         assert!(!opens(state.parent().unwrap().to_owned()));
+        #[cfg_attr(
+            not(target_os = "macos"),
+            expect(unused_mut, reason = "only macOS adds more paths")
+        )]
         let mut closed = vec![area.at("people"), area.at("people/bob/files")];
         // The second real path of the same folder on macOS.
         #[cfg(target_os = "macos")]

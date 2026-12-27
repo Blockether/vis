@@ -372,8 +372,10 @@ jobs:
               home=$(mktemp -d "$RUNNER_TEMP/vis-temp.XXXXXX")
               log="$home.log"
               VIS_HOME="$home" cargo test --locked -j2 -p vis-gateway-server --lib "$name" -- --ignored --test-threads=1 > "$log" 2>&1 || { cat "$log"; exit 1; }
-              # A filter that finds no test also exits with 0.
-              grep -E "^test .*::$name \.\.\. ok$" "$log" || { cat "$log"; exit 1; }
+              # A filter that finds no test also exits with 0. The log of the gateway can
+              # stand between the name of a test and its "ok", so read the summary.
+              grep -oE "^test .*::$name \.\.\." "$log" && grep -E "^test result: ok\. 1 passed" "$log" ||
+                { cat "$log"; exit 1; }
             done
             echo "Temp files stay private: $setting=$restricted" | tee -a "$GITHUB_STEP_SUMMARY"
           done
