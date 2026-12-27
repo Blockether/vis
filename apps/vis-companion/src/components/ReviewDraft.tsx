@@ -62,6 +62,8 @@ interface DraftEditorProps {
   onSave: (body: string) => Promise<AppActionResult>;
   onClose: () => void;
   onCancel?: () => void;
+  /** Take the focus when the editor opens. On a touch screen this raises the keyboard. */
+  isFocusedOnOpen?: boolean;
 }
 
 /**
@@ -83,6 +85,7 @@ export function DraftEditor({
   onSave,
   onClose,
   onCancel = onClose,
+  isFocusedOnOpen = true,
 }: DraftEditorProps) {
   const [text, setText] = useReviewState(`${memoryId}:text`, saved);
   // A diff mounts an open editor again when it scrolls back: only the first open takes the focus.
@@ -160,7 +163,7 @@ export function DraftEditor({
       {action}
       <Textarea
         ref={field}
-        autoFocus={!wasFocused}
+        autoFocus={isFocusedOnOpen && !wasFocused}
         onFocus={() => setFocused(true)}
         rows={1}
         placeholder={placeholder}

@@ -10,6 +10,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('puts expand in the toolbar and adds only explicit picks from this preview to the draft', async () => {
   vi.stubGlobal('fetch', async () => new Response('<button>Play</button>'));
+  // With a mouse, the comment field takes the focus as it opens.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('pointer: fine') }));
   const user = userEvent.setup();
   const prepare = vi.fn();
   const open = vi.fn();

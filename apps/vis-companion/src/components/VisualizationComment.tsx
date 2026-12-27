@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { MENU_WIDTH } from './ui/menu-sizes';
 import { layoutViewport } from '../lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { hasHardwarePointer } from '../lib/pointer';
 import type { VisualPick } from '../lib/visualization-selection';
 import { TrashIcon } from './icons';
 import { DraftEditor } from './ReviewDraft';
@@ -48,6 +49,8 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
         <DraftEditor
           memoryId={`visualization:${pick.variant}:${pick.path}`}
           label="Element comment"
+          // A tap selects an element. The keyboard waits for a tap on the field.
+          isFocusedOnOpen={hasHardwarePointer()}
           saved={pick.comment}
           submitLabel={pick.comment ? 'Save' : 'Comment'}
           maxLength={2000}
