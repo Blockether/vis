@@ -3,12 +3,12 @@
 use super::*;
 use crate::host::extensions::{
     Installed as Workers, InstalledContext, PackageLayer,
-    package::manifest::{App, Declaration, Placement},
+    package::manifest::{App, Declaration},
 };
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
-use vis_contract::view::SessionSurface;
+use vis_contract::view::{AppScope, SessionSurface};
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -740,7 +740,7 @@ impl Installed {
 fn app_launcher(app: &App, extension: &str, role: &str, workers: &Workers) -> Option<AppLauncher> {
     let surface = app.surfaces.as_ref().and_then(|row| row.session);
     let roles = app.roles.as_ref();
-    if app.placement != Placement::Session
+    if app.placement != AppScope::Session
         || surface == Some(SessionSurface::Off)
         || roles.is_some_and(|roles| !roles.iter().any(|one| one == role))
         || !workers.has_app(extension, &app.key)
