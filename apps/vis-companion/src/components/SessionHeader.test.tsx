@@ -194,8 +194,6 @@ describe('SessionHeader', () => {
     expect(screen.queryByText(/^Goal:/)).toBeNull();
     expect(goalText).toHaveAttribute('title', 'Goal: Blocked - 32s');
     expect(goalText.closest('[data-session-header]')).not.toBeNull();
-    // A rule parts the goal from what stands before it.
-    expect(goalText.previousElementSibling).toHaveAttribute('data-goal-rule');
     // User request: one icon, without words.
     expect(goalText).toHaveTextContent('');
     expect(goalText.querySelectorAll('svg')).toHaveLength(1);
@@ -209,6 +207,17 @@ describe('SessionHeader', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(goalText).toHaveFocus();
+  });
+  it('parts the goal from the sidebar control with a rule', () => {
+    const show = (goal: SessionGoal | null) => (
+      <SessionHeader model={{ ...model, goal }} commands={{ toggleArtifacts: vi.fn() }} panel={{ isOpen: false, onToggle: vi.fn() }} />
+    );
+    const { rerender } = render(show(STORY_GOAL));
+    const rule = document.querySelector('[data-goal-rule]');
+    expect(rule?.previousElementSibling).toContainElement(screen.getByTitle(/^Goal:/));
+    expect(rule?.nextElementSibling).toBe(screen.getByRole('button', { name: 'Right sidebar' }));
+    rerender(show(null));
+    expect(document.querySelector('[data-goal-rule]')).toBeNull();
   });
   it('gives each goal status the icon and ink of Team', () => {
     const show = (status: SessionGoal['status']) => (

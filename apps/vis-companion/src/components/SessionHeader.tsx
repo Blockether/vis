@@ -77,8 +77,7 @@ function GoalMark({ goal, commands }: {
   // The live goal is newer than its row in the list.
   const line = [...(goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id)), goal];
   return (
-    <div className="flex shrink-0 items-center gap-(--layout-icon-gap)">
-      <span aria-hidden="true" data-goal-rule className="h-3.5 shrink-0 border-l border-field-edge" />
+    <div className="flex shrink-0 items-center">
       <GoalTrigger ref={trigger} goal={goal} now={now} isOpen={!!panel} onClick={open} />
       <Popover open={!!panel} onOpenChange={() => setPanel(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="rows" at={panel?.at ?? null}
@@ -337,6 +336,7 @@ export function SessionHeader({
       </div>
       <div className="edge-end flex min-w-0 max-w-1/2 shrink items-center gap-(--layout-icon-gap) self-center pl-(--layout-xs)">
         {model.goal && <GoalMark key={model.sessionId} goal={model.goal} commands={commands} />}
+        {model.goal && panel && <span aria-hidden="true" data-goal-rule className="h-3.5 shrink-0 border-l border-field-edge" />}
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
