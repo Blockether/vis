@@ -981,6 +981,66 @@ print((await reply)[:2])""",
         self.assertEqual(result["fault"]["code"], "syntax")
         self.assertEqual(result["fault"]["span"], {"start": 16, "end": 16})
 
+    def test_a_fault_names_the_failed_code_outside_the_block(self):
+        host = self.host()
+
+        def fault(ident, source):
+            self.evaluate(host, ident, source)
+            result, _ = self.terminal(host, ident)
+            return result.get("fault")
+
+        module = (
+            "def outer(row):\n    return inner(row)\n\n\n"
+            'def inner(row):\n    value = row["price"]\n    return value\n'
+        )
+        helper = "import json\ndef read(row):\n    size = len(row)\n    return row['price'] * size"
+        files = {"helpmod.py": module, "broken.py": "a = 1\nb = = 2\n"}
+        setup = f"for name, text in {files!r}.items():\n    open(name, 'w').write(text)"
+        self.assertIsNone(
+            fault(3, f"{helper}\n{setup}\nimport sys; sys.path.insert(0, '.')")
+        )
+        cases = [
+            # A helper of an earlier block.
+            (
+                'read({"a": 1})',
+                "KeyError: 'price'\nin read: return row['price'] * size",
+            ),
+            # The deepest line of an imported project file, not its caller.
+            (
+                'import helpmod; helpmod.outer({"a": 1})',
+                "KeyError: 'price'\nin inner, helpmod.py:6: value = row[\"price\"]",
+            ),
+            # Source text that is not this block.
+            ("import broken", "SyntaxError: invalid syntax\nin broken.py:2: b = = 2"),
+            (
+                "import ast; ast.parse('a = 1\\nb = = 2')",
+                "SyntaxError: invalid syntax\nin <unknown>:2: b = = 2",
+            ),
+            # The span of the block already names these places.
+            ("1 / 0", "ZeroDivisionError: division by zero"),
+            (
+                "def local():\n    return [][0]\nlocal()",
+                "IndexError: list index out of range",
+            ),
+            # The code of a library says nothing about the mistake.
+            (
+                "json.loads('x')",
+                "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+            ),
+        ]
+        for ident, (source, message) in enumerate(cases, start=4):
+            with self.subTest(source=source):
+                result = fault(ident, source)
+                self.assertEqual(result["message"], message)
+                self.assertIn("span", result)
+
+    def test_a_syntax_error_without_an_end_keeps_its_place(self):
+        # Python gives this error the end offset 0.
+        host = self.host()
+        self.evaluate(host, 3, "a = 1\nx = 1\\n y")
+        result, _ = self.terminal(host, 3)
+        self.assertEqual(result["fault"]["span"], {"start": 12, "end": 12})
+
     def test_eager_gather_order_and_interrupt_reuse(self):
         host = self.host()
         self.evaluate(
@@ -2560,6 +2620,18 @@ class SessionStateRestore(unittest.TestCase):
                 self.evaluate(peer, ident, "print(inspect.getsource(helper).strip())")
                 result, output = self.terminal(peer, ident)
                 self.assertEqual(output, source + "\n", result)
+
+    def test_a_fault_names_the_restored_helper_that_failed(self):
+        host = self.host()
+        source = "def first(x):\n    return x['a']\ndef second(x):\n    return x['b']"
+        self.evaluate(host, 3, source)
+        self.assertEqual(self.terminal(host, 3)[0]["status"], "ok")
+        fresh = self.fresh(self.capture(host, 4)[0])
+        self.evaluate(fresh, 4, "second({})")
+        self.assertEqual(
+            self.terminal(fresh, 4)[0]["fault"]["message"],
+            "KeyError: 'b'\nin second: return x['b']",
+        )
 
     def test_default_imports_are_available_and_do_not_fill_checkpoints(self):
         host = self.host()

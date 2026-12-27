@@ -16,6 +16,7 @@ import types
 import weakref
 from collections import deque
 from itertools import islice
+from pathlib import Path
 
 from session_platform import WakeupPipe
 from session_state import DECLARATIONS, TRACKED, declaration
@@ -291,6 +292,69 @@ CONTINUATION_ADVICE = (
 )
 
 
+MAX_LINE_CHARS = 200
+#: Code that the agent did not write: the standard library and this runtime.
+FOREIGN = tuple(
+    os.path.normcase(os.path.abspath(path)) + os.sep
+    for path in (
+        os.path.dirname(traceback.__file__),
+        os.path.dirname(os.path.dirname(__file__)),
+    )
+)
+INSTALLED = {"site-packages", "dist-packages"}
+
+
+def own_code(filename):
+    """True for an earlier block and for a file of the project."""
+    if filename.startswith("<"):
+        return filename.startswith(("<vis-eval-", "<vis-restore-"))
+    return not os.path.isabs(filename) or (
+        not os.path.normcase(os.path.abspath(filename)).startswith(FOREIGN)
+        and INSTALLED.isdisjoint(Path(filename).parts)
+    )
+
+
+def shown_path(filename):
+    """The path as the agent writes it: from the current directory when it is below it."""
+    if not os.path.isabs(filename):
+        return filename
+    path = os.path.abspath(filename)
+    with contextlib.suppress(OSError, ValueError):
+        return os.path.relpath(path) if Path(path).is_relative_to(Path.cwd()) else path
+    return path
+
+
+def outside_place(error, filename, frames):
+    """The code that failed outside this block, or None.
+
+    The span names only the call in this block. A helper of an earlier block, a
+    project file and parsed text have the mistake somewhere else.
+    """
+    if (
+        isinstance(error, SyntaxError)
+        and type(error.filename) is str
+        and type(error.lineno) is int
+    ):
+        if error.filename == filename:
+            return None
+        where = f"{shown_path(error.filename)}:{error.lineno}"
+        text = error.text if type(error.text) is str else ""
+    else:
+        inside = [at for at, frame in enumerate(frames) if frame.filename == filename]
+        below = frames[inside[-1] + 1 :] if inside else frames
+        frame = next((f for f in reversed(below) if own_code(f.filename)), None)
+        if frame is None:
+            return None
+        # The number of a line in an earlier block names nothing that the agent sees.
+        where = [] if frame.name == "<module>" else [frame.name]
+        if not frame.filename.startswith("<"):
+            where.append(f"{shown_path(frame.filename)}:{frame.lineno}")
+        where = ", ".join(where)
+        text = frame.line
+    text = (text or "").strip()[:MAX_LINE_CHARS]
+    return f"in {where}: {text}" if text else f"in {where}"
+
+
 def fault(error, source, filename, name, maximum, *, restored=False):
     code = getattr(error, "code", None)
     if type(code) is not str or not code or text_prefix(code, 128) != code:
@@ -304,17 +368,15 @@ def fault(error, source, filename, name, maximum, *, restored=False):
             "For a previous helper, redefine it or repeat its import once."
         )
     loc = None
+    frames = traceback.extract_tb(error.__traceback__)
     if isinstance(error, SyntaxError) and error.filename == filename:
-        loc = span(
-            source,
-            error.lineno,
-            error.end_lineno,
-            (error.offset or 0) - 1,
-            (error.end_offset or 0) - 1,
-            characters=True,
-        )
+        start = (error.offset or 0) - 1
+        last, end = error.end_lineno, (error.end_offset or 0) - 1
+        if not last or end < 0:
+            # Some errors have only a start.
+            last, end = error.lineno, start
+        loc = span(source, error.lineno, last, start, end, characters=True)
     else:
-        frames = traceback.extract_tb(error.__traceback__)
         for frame in frames:
             if (
                 frame.filename == filename
@@ -335,10 +397,12 @@ def fault(error, source, filename, name, maximum, *, restored=False):
                 .decode()
                 .removeprefix("assert ")
             )
-    result = {
-        "code": code,
-        "message": text_prefix(f"{type(error).__name__}: {detail}", maximum) or "Error",
-    }
+    message = f"{type(error).__name__}: {detail}"
+    if place := outside_place(error, filename, frames):
+        # A long message must not push its place out.
+        place = "\n" + place
+        message = text_prefix(message, max(0, maximum - len(place.encode()))) + place
+    result = {"code": code, "message": text_prefix(message, maximum) or "Error"}
     if loc is not None:
         result["span"] = loc
         result["frames"] = [{"name": name, "span": loc}]
