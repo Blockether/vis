@@ -1,8 +1,9 @@
 use super::*;
 use crate::client_proof::session::steering::Admission;
+use crate::client_proof::session::steering::Publication;
 use crate::client_proof::session::steering::scope_key;
 use crate::client_proof::session::steering::{Current, Desk, Origin, Right, Scope, Send};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use vis_codec::id::SharedSpaceId;
 use vis_store_sqlite::steering::Phase;
 use vis_store_sqlite::steering::{Ledger, empty_seal};
@@ -14,7 +15,7 @@ pub(super) fn exercise<'a>(
     dir: &std::path::Path,
     policy: &'a dyn Fn(Scope<'_>) -> Option<Current>,
     generation: &Cell<u64>,
-    publish: &Cell<Option<[u8; 32]>>,
+    publish: &RefCell<Option<Publication>>,
 ) -> Desk<'a, Host> {
     let direct = Origin::Direct;
     let space =
@@ -179,6 +180,10 @@ pub(super) fn exercise<'a>(
     );
     drop(desk);
     desk = reopen();
+    assert!(
+        desk.approve_publication(&owner, person, mention, "approved")
+            .is_err()
+    );
     desk.start(&phone, mention).unwrap();
     drop(desk);
     desk = reopen();
@@ -188,9 +193,120 @@ pub(super) fn exercise<'a>(
     );
     assert!(desk.start(&user, mention).is_err());
     assert!(desk.release(&user, mention, "approved").is_err());
-    publish.set(Some([6; 32]));
-    assert!(desk.release(&user, mention, "approved").is_err());
-    publish.set(Some(mention.operation));
+    assert!(
+        desk.approve_publication(&user, person, mention, "approved")
+            .is_err()
+    );
+    assert!(
+        desk.approve_publication(
+            &owner,
+            person,
+            Send {
+                operation: [6; 32],
+                ..mention
+            },
+            "approved"
+        )
+        .is_err()
+    );
+    assert!(
+        desk.approve_publication(
+            &owner,
+            person,
+            Send {
+                text: "other",
+                ..mention
+            },
+            "approved"
+        )
+        .is_err()
+    );
+    let approval = desk
+        .approve_publication(&owner, person, mention, "approved")
+        .unwrap();
+    publish.replace(Some(approval.clone()));
+    // Independent ledgers can issue the same ID. A cached publication for
+    // this mention must not authorize the same text in another audience.
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let second_id = sessions
+            .create(
+                owner.credential,
+                owner.target,
+                owner.parties,
+                &NewSession {
+                    root: "/private".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let second_dir = dir.join("second-ledger");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&second_dir)
+            .unwrap();
+        let scope = scope_key(owner.target, &second_id, None);
+        let slot = second_dir.join("slot");
+        std::fs::write(&slot, empty_seal(scope)).unwrap();
+        // Match even the grant revision so only the session scope differs.
+        let revision = ledger()
+            .update(
+                || true,
+                |state| {
+                    state
+                        .receipts
+                        .get(&mention.operation)
+                        .map(|row| row.revision)
+                },
+            )
+            .unwrap();
+        let ledger = Ledger::open(&second_dir, scope, Slot(slot)).unwrap();
+        let second_policy = |_: Scope<'_>| {
+            Some(Current {
+                epoch: first,
+                publish: publish.borrow().clone(),
+            })
+        };
+        let mut second = Desk::open(
+            sessions,
+            &owner,
+            &second_id,
+            None,
+            &second_policy,
+            ledger,
+            first,
+        )
+        .unwrap();
+        let origin = space.clone();
+        for _ in 0..revision {
+            second
+                .grant(&owner, person, origin.clone(), &[Right::Send])
+                .unwrap();
+        }
+        let copy = Send {
+            session: &second_id,
+            origin: &origin,
+            ..mention
+        };
+        assert_eq!(
+            second.operation(&user, &origin, [2; 16]).unwrap(),
+            copy.operation
+        );
+        second.accept(&user, copy).unwrap();
+        second.start(&user, copy).unwrap();
+        assert!(second.release(&user, copy, "approved").is_err());
+        publish.replace(Some(
+            second
+                .approve_publication(&owner, person, copy, "approved")
+                .unwrap(),
+        ));
+        assert!(desk.release(&user, mention, "approved").is_err());
+        second.release(&user, copy, "approved").unwrap();
+        publish.replace(None);
+        assert!(desk.release(&user, mention, "approved").is_err());
+        publish.replace(Some(approval));
+    }
+
     assert!(desk.release(&user, mention, "changed").is_err());
     assert_eq!(
         desk.release(&user, mention, "approved").unwrap(),
@@ -234,6 +350,10 @@ pub(super) fn exercise<'a>(
     desk.accept(&user, done).unwrap();
     desk.start(&phone, done).unwrap();
     assert!(desk.withdraw(&user, done).is_err());
+    assert!(
+        desk.approve_publication(&owner, person, done, "private")
+            .is_err()
+    );
     assert_eq!(
         desk.release(&user, done, "private").unwrap(),
         (direct.clone(), "private")
@@ -259,7 +379,11 @@ pub(super) fn exercise<'a>(
     desk.start(&user, orphan).unwrap();
     desk.accept(&user, waiting).unwrap();
     desk.accept(&user, queued).unwrap();
-    publish.set(Some(orphan.operation));
+    assert!(desk.release(&user, orphan, "approved").is_err());
+    publish.replace(Some(
+        desk.approve_publication(&owner, person, orphan, "approved")
+            .unwrap(),
+    ));
     let mut stale = desk;
     executor.set(std::num::NonZeroU64::new(2).unwrap());
     let mut desk = reopen();

@@ -197,7 +197,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
     });
     use crate::client_proof::session::steering::{Current, Origin, Publication, Right, Scope};
     let generation = std::cell::Cell::new(1);
-    let publish = std::cell::Cell::new(None);
+    let publish = std::cell::RefCell::new(None::<Publication>);
     let policy = |scope: Scope<'_>| {
         assert_eq!(scope.owner, a.human);
         assert_eq!(scope.sender, b.human);
@@ -206,7 +206,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             epoch: std::num::NonZeroU64::new(generation.get())?,
             publish: match scope.origin {
                 Origin::Direct => None,
-                Origin::Space(_) => publish.get().map(|op| Publication::new(op, "approved")),
+                Origin::Space(_) => publish.borrow().clone(),
             },
         })
     };

@@ -67,19 +67,16 @@ pub(crate) struct Scope<'a> {
     pub session: &'a str,
     pub origin: &'a Origin,
 }
-/// Approval for one exact text result in the current grant scope.
-#[derive(PartialEq, Eq)]
+/// A host policy may retain or withdraw this owner decision. Never reconstruct
+/// it from a peer's operation ID, or from the request being released.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Publication {
+    session_scope: [u8; 32],
+    space: SharedSpaceId,
+    epoch: NonZeroU64,
     operation: [u8; 32],
-    digest: String,
-}
-impl Publication {
-    pub(crate) fn new(operation: [u8; 32], text: &str) -> Self {
-        Self {
-            operation,
-            digest: vis_codec::etag::sha256_hex(text.as_bytes()),
-        }
-    }
+    started: Receipt,
+    reply: [u8; 32],
 }
 
 pub(crate) struct Current {
@@ -327,6 +324,24 @@ impl<'a, R: Approved> Desk<'a, R> {
             Ok(Admission::New)
         })
     }
+    /// Only the session owner can authorize publication. A tool approval or
+    /// send grant does not confer this right. This does not release the text.
+    pub(crate) fn approve_publication(
+        &mut self,
+        client: &Client<'_, R>,
+        sender: IdentityId,
+        request: Send<'_>,
+        reply: &str,
+    ) -> Result<Publication, Invalid> {
+        self.live(client, |desk, state, actor| {
+            if actor != desk.owner.human {
+                return Err(Invalid);
+            }
+            desk.sessions.members.owner(desk.owner.gateway, sender)?;
+            let (saved, current) = desk.receipt(state, sender, request, Phase::Started)?;
+            desk.publication(request, *saved, current.epoch, reply)
+        })
+    }
     fn advance(
         &mut self,
         client: &Client<'_, R>,
@@ -336,20 +351,16 @@ impl<'a, R: Approved> Desk<'a, R> {
         reply: Option<&str>,
     ) -> Result<(), Invalid> {
         self.live(client, |desk, state, person| {
-            let (revision, current) =
-                desk.require(state, person, request.session, request.origin, Right::Send)?;
-            let saved = state.receipts.get_mut(&request.operation).ok_or(Invalid)?;
-            if saved.person != *person.as_bytes()
-                || saved.revision != revision
-                || saved.digest != Sha256::digest(request.text.as_bytes())
-                || saved.phase != from
-            {
-                return Err(Invalid);
-            }
+            let (saved, current) = desk.receipt(state, person, request, from)?;
             if to == Phase::Released
                 && matches!(request.origin, Origin::Space(_))
                 && current.publish
-                    != Some(Publication::new(request.operation, reply.ok_or(Invalid)?))
+                    != Some(desk.publication(
+                        request,
+                        *saved,
+                        current.epoch,
+                        reply.ok_or(Invalid)?,
+                    )?)
             {
                 return Err(Invalid);
             }
@@ -388,6 +399,44 @@ impl<'a, R: Approved> Desk<'a, R> {
     }
 }
 impl<R> Access<'_, R> {
+    fn receipt<'s>(
+        &self,
+        state: &'s mut State,
+        person: IdentityId,
+        request: Send<'_>,
+        from: Phase,
+    ) -> Result<(&'s mut Receipt, Current), Invalid> {
+        let (revision, current) =
+            self.require(state, person, request.session, request.origin, Right::Send)?;
+        let saved = state.receipts.get_mut(&request.operation).ok_or(Invalid)?;
+        if saved.person != *person.as_bytes()
+            || saved.revision != revision
+            || saved.digest != Sha256::digest(request.text.as_bytes())
+            || saved.phase != from
+        {
+            return Err(Invalid);
+        }
+        Ok((saved, current))
+    }
+    fn publication(
+        &self,
+        request: Send<'_>,
+        started: Receipt,
+        epoch: NonZeroU64,
+        reply: &str,
+    ) -> Result<Publication, Invalid> {
+        let Origin::Space(space) = request.origin else {
+            return Err(Invalid);
+        };
+        Ok(Publication {
+            session_scope: scope_key(self.owner, &self.id, self.personal),
+            space: space.clone(),
+            epoch,
+            operation: request.operation,
+            started,
+            reply: Sha256::digest(reply.as_bytes()),
+        })
+    }
     fn current(&self, person: IdentityId, origin: &Origin) -> Result<Current, Invalid> {
         (self.policy)(Scope {
             owner: self.owner.human,
