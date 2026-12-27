@@ -26,6 +26,8 @@ mod connection;
 mod council;
 #[cfg(feature = "authority")]
 pub mod credentials;
+#[cfg(feature = "authority")]
+pub mod federation;
 mod forks;
 mod fts_rebuild;
 mod history;
