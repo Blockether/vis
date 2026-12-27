@@ -36,14 +36,10 @@ export function TraceRow({ agentId, open, toggle, preview, action, onJump, child
 }
 
 /** The control at the end of a row that leaves for its source. */
-export function TraceJump({ action, onJump, isPlain = false, className = '' }: {
-  action: string; onJump: () => void; className?: string;
-  /** No rule before the control. */
-  isPlain?: boolean;
-}) {
+function TraceJump({ action, onJump, className = '' }: { action: string; onJump: () => void; className?: string }) {
   return (
     <span className={`inline-flex items-center gap-(--layout-sm) self-center justify-self-end ${className}`}>
-      {!isPlain && <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />}
+      <span role="separator" aria-orientation="vertical" className="h-3.5 border-l border-field-edge" />
       <Button variant="ghost" size="icon" aria-label={action} title={action}
         className="text-dialog-hint" onClick={onJump}>
         <ArrowUpRight className="size-(--vis-icon-row)" />

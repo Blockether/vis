@@ -241,7 +241,7 @@ describe('SessionHeader', () => {
     // The changes stand inside the goal, newest first, each with its time.
     const changes = within(screen.getByRole('list', { name: 'Changes of the goal' })).getAllByRole('listitem');
     expect(changes).toHaveLength(2);
-    expect(changes[1]).toHaveTextContent('3sGoal set');
+    expect(changes[1]).toHaveTextContent('Goal set3s');
     expect(screen.getByText('Missing test data.')).toHaveClass('text-justify');
     expect(screen.getByText('Missing test data.')).toBeInTheDocument();
     expect(commands.goalExcerpt).toHaveBeenCalledWith('t3');
@@ -264,14 +264,13 @@ describe('SessionHeader', () => {
     const jump = showGoals([past('one'), past('two', 'cleared')]);
     await waitFor(() => expect(chain()).toHaveLength(3));
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    expect(rows().slice(1)).toEqual(['32sObjective two', '32sObjective one']);
-    const toggle = screen.getByRole('button', { name: /Objective one$/, expanded: false });
+    expect(rows().slice(1)).toEqual([expect.stringMatching(/^Objective twoGoal cleared32s/), expect.stringMatching(/^Objective oneGoal achieved32s/)]);
+    const toggle = screen.getByRole('button', { name: /^Objective one/, expanded: false });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     // An open goal keeps its words in place and adds its state.
     expect(toggle).toHaveTextContent(/Objective one.*Goal achieved/);
-    fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: 'Go to goal · Objective one' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open message · Objective one' }));
     expect(jump).toHaveBeenCalledWith('turn-one');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -290,7 +289,8 @@ describe('SessionHeader', () => {
     const jump = showGoals([replaced]);
     await waitFor(() => expect(chain()).toHaveLength(2));
     fireEvent.click(screen.getByTitle(/^Goal:/));
-    fireEvent.click(screen.getByRole('button', { name: 'Go to goal · Objective one' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Objective one/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open message · Objective one' }));
     expect(jump).toHaveBeenCalledWith('set');
   });
   it('says where the present is on a line that points up to it', async () => {
@@ -300,7 +300,7 @@ describe('SessionHeader', () => {
     expect(screen.getAllByText('Now')).toHaveLength(1);
     expect(screen.getByText('Now').closest('li')).toHaveTextContent('Goal active');
     expect(screen.queryByText('No active goal')).toBeNull();
-    expect(screen.getByRole('dialog').querySelectorAll('[data-goal-arrow]').length).toBeGreaterThan(0);
+    expect(screen.getByRole('dialog').querySelectorAll('[data-goal-arrow]')).toHaveLength(1);
   });
   it('puts the present above the last goal when that one ended', () => {
     showGoals([], past('one'));
@@ -314,7 +314,7 @@ describe('SessionHeader', () => {
     const line = screen.getByRole('button', { name: 'Goals of this session' });
     expect(line).toHaveTextContent('');
     fireEvent.click(line);
-    expect(within(screen.getByRole('dialog', { name: 'Goal' })).getByLabelText('Goal cleared')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog', { name: 'Goal' })).getByText('Goal cleared')).toBeInTheDocument();
   });
   it('says when it cannot read the earlier goals', async () => {
     const goals = () => Promise.reject(new Error('offline'));
