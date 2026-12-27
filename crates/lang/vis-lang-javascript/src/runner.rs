@@ -835,6 +835,7 @@ fn json_result(report: JsonReport, root: &Path, output: &str, duration_ms: u64) 
                 line => whole(line),
             };
             let mut names = case.ancestor_titles;
+            names.retain(|name| !name.is_empty());
             names.push(case.title);
             failures.push(TestFailure {
                 test: names.join(" › "),
@@ -1082,6 +1083,22 @@ mod tests {
             ("b.spec.ts", "src/b.spec.ts")
         );
         assert!(second.message.contains("Cannot find module"));
+    }
+
+    #[test]
+    fn a_test_outside_a_group_has_only_its_own_name() {
+        // Vitest 1 gives such a test one group without a name.
+        let report = json!({"numTotalTests": 1, "numFailedTests": 1, "testResults": [{
+        "name": "/project/a.test.ts", "status": "failed", "assertionResults": [
+            {"status": "failed", "ancestorTitles": [""], "title": "adds", "failureMessages": ["boom"]}
+        ]}]});
+        let counted = json_result(
+            serde_json::from_value(report).expect("a report"),
+            Path::new("/project"),
+            "",
+            0,
+        );
+        assert_eq!(counted.failures[0].test, "adds");
     }
 
     #[test]

@@ -37,11 +37,22 @@ pub fn select(root: &Path, requested: &str) -> Result<&'static str> {
         "" | "auto" => (),
         _ => return Err(fault("runtime must be auto, node or bun")),
     }
-    Ok(if detected(root) == "bun" {
+    Ok(selected(root, &nvm_home(), &path_var()))
+}
+
+/// The runtime that the project declares. A project that declares none runs on
+/// Node, or on Bun where only Bun is installed.
+fn selected(root: &Path, home: &Path, path: &str) -> &'static str {
+    let has_node = || {
+        pin_file(root).is_some()
+            || which("node", path).is_some()
+            || nvm_binary(home, "default").is_some()
+    };
+    if detected(root) == "bun" || (which("bun", path).is_some() && !has_node()) {
         "bun"
     } else {
         "node"
-    })
+    }
 }
 
 /// The runtime that `root` or its nearest parent up to the repository root declares.
@@ -1081,6 +1092,24 @@ mod tests {
         let (binary, source) = pinned(tree.path(), &home, "").expect("a Node");
         assert_eq!(binary, wanted.join("bin").join(node_name()));
         assert_eq!(source, "nvm default");
+    }
+
+    #[test]
+    fn a_machine_with_only_bun_runs_an_undeclared_project_on_bun() {
+        let tree = Tree::new("only-bun");
+        let root = tree.sub("project");
+        let home = tree.sub("home");
+        let bin = tree.sub("bin");
+        let path = bin.to_string_lossy().into_owned();
+        assert_eq!(
+            selected(&root, &home, &path),
+            "node",
+            "nothing is installed"
+        );
+        tool(&bin, if cfg!(windows) { "bun.exe" } else { "bun" });
+        assert_eq!(selected(&root, &home, &path), "bun");
+        tool(&bin, node_name());
+        assert_eq!(selected(&root, &home, &path), "node", "Node wins");
     }
 
     #[test]
