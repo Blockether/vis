@@ -124,6 +124,9 @@ pub(crate) struct NativeEvents {
     fleet: Lock<Fleet>,
     /// Hold it from a change of the fleet until its events are out, so that they keep the order.
     fleet_order: Lock<()>,
+    /// Whether a session belongs to a member. The owner row of a session never changes.
+    /// An entry stays until the deletion: a release can happen in the middle of one.
+    members: Lock<HashMap<String, bool>>,
     queues: Lock<HashMap<String, QueueSnapshot>>,
     running_turns: Lock<HashMap<String, Turn>>,
     /// The step builder of each running turn, by session.
@@ -150,6 +153,7 @@ impl NativeEvents {
             locks: Lock::default(),
             fleet: Lock::default(),
             fleet_order: Lock::default(),
+            members: Lock::default(),
             queues: Lock::default(),
             running_turns: Lock::default(),
             steps: Lock::default(),
@@ -322,7 +326,8 @@ impl NativeEvents {
             .as_ref()
             .filter(|gw| gw.team().tracks_progress(sid))
             .and_then(|_| vis_gateway_core::agents::progress(&payload));
-        self.admit(sid, &payload, is_kept)?;
+        let is_member = self.is_member(sid).await;
+        self.admit(sid, &payload, is_kept, is_member)?;
         drop(order);
         if let (Some(gw), Some(progress)) = (gateway, progress)
             && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, progress).await
@@ -332,21 +337,56 @@ impl NativeEvents {
         Ok(())
     }
 
-    /// The caller holds the lock of the session.
-    fn admit(&self, sid: &str, payload: &Payload, is_kept: bool) -> Result<(), SequenceError> {
+    /// Whether the gateway owner stays without news of this session. A session that is
+    /// gone or cannot be read counts as one of a member for this event.
+    async fn is_member(&self, sid: &str) -> bool {
+        if let Some(is_member) = self.members.lock().get(sid) {
+            return *is_member;
+        }
+        match self.store.session_record(sid.into()).await {
+            Ok(Some(facts)) => {
+                let is_member = facts.is_member();
+                self.members.lock().insert(sid.into(), is_member);
+                is_member
+            }
+            Ok(None) => true,
+            Err(error) => {
+                glog!(session = sid; "Cannot read the owner of the session: {error:?}");
+                true
+            }
+        }
+    }
+
+    /// The caller holds the lock of the session. The fleet stream and the phones
+    /// belong to the owner of the gateway, so they get nothing of a member.
+    fn admit(
+        &self,
+        sid: &str,
+        payload: &Payload,
+        is_kept: bool,
+        is_member: bool,
+    ) -> Result<(), SequenceError> {
         let now = self.clock.wall_ms();
+        if is_member {
+            self.hub.publish_private(sid, now, payload, is_kept)?;
+            self.update_fleet(sid, now, payload, true);
+            return Ok(());
+        }
         let event = self.hub.publish(sid, now, payload, is_kept)?;
-        self.update_fleet(sid, now, payload);
+        self.update_fleet(sid, now, payload, false);
         if let Some(gateway) = self.push.lock().upgrade() {
             crate::push::on_event(gateway, &event);
         }
         Ok(())
     }
 
-    fn update_fleet(&self, sid: &str, now: u64, payload: &Payload) {
+    fn update_fleet(&self, sid: &str, now: u64, payload: &Payload, is_member: bool) {
         let _order = self.fleet_order.lock();
         // A client that reads after the event must see the new state.
         let changed = self.fleet.lock().apply(sid, payload);
+        if is_member {
+            return;
+        }
         for (sid, status) in changed {
             let status = Payload::SessionStatus(status);
             let _ = self.hub.publish_fleet(Some(&sid), now, &status);
@@ -360,7 +400,8 @@ impl NativeEvents {
             let lock = self.lock(&sid);
             let _order = lock.lock().await;
             let end = self.dead_turn_end(&sid, &tid).await;
-            if let Err(error) = self.admit(&sid, &end.into(), true) {
+            let is_member = self.is_member(&sid).await;
+            if let Err(error) = self.admit(&sid, &end.into(), true, is_member) {
                 glog!(session = sid; "Cannot publish the end of turn {tid}: {error:?}");
             }
         }
@@ -572,8 +613,12 @@ impl Events for NativeEvents {
 
     fn created(&self, facts: &SessionFacts) {
         self.hub.create_session(&facts.session.id);
+        let is_member = facts.is_member();
+        self.members
+            .lock()
+            .insert(facts.session.id.clone(), is_member);
         // The fleet stream belongs to the owner of the gateway.
-        if facts.is_member() {
+        if is_member {
             return;
         }
         let session = &facts.session;
@@ -594,15 +639,28 @@ impl Events for NativeEvents {
         })
     }
 
+    fn deleting<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            for sid in sessions {
+                // The row is gone when `deleted` asks for the owner.
+                self.is_member(sid).await;
+            }
+        })
+    }
+
     fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let deleted = Payload::SessionDeleted(SessionDeleted {});
             for sid in sessions {
                 let lock = self.lock(sid);
                 let _guard = lock.lock().await;
-                let _ = self.admit(sid, &deleted, false);
-                let now = self.clock.wall_ms();
-                let _ = self.hub.publish_fleet(Some(sid), now, &deleted);
+                let is_member = self.is_member(sid).await;
+                let _ = self.admit(sid, &deleted, false, is_member);
+                if !is_member {
+                    let now = self.clock.wall_ms();
+                    let _ = self.hub.publish_fleet(Some(sid), now, &deleted);
+                }
+                self.members.lock().remove(sid);
                 self.hub.forget(sid);
                 self.queues.lock().remove(sid);
                 self.clear_running_turn(sid);

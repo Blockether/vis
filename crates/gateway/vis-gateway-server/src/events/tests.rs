@@ -868,3 +868,161 @@ async fn the_fleet_of_the_owner_hears_no_new_session_of_a_member() {
     }
     assert_eq!(heard, [false, true]);
 }
+
+/// Counts the alerts that would go to the devices of the owner.
+#[cfg(feature = "identity-bootstrap")]
+#[derive(Default)]
+struct Phones(std::sync::atomic::AtomicUsize);
+#[cfg(feature = "identity-bootstrap")]
+impl vis_gateway_core::devices::Devices for Phones {
+    fn devices(&self) -> ApiFuture<'_, Vec<vis_gateway_core::devices::Device>> {
+        unreachable!()
+    }
+    fn register(
+        &self,
+        _: vis_gateway_core::devices::Device,
+    ) -> ApiFuture<'_, vis_gateway_core::devices::Device> {
+        unreachable!()
+    }
+    fn remove(&self, _: String) -> ApiFuture<'_, bool> {
+        unreachable!()
+    }
+    fn machine_order(&self, _: String, _: Vec<String>) -> ApiFuture<'_, Vec<String>> {
+        unreachable!()
+    }
+    fn status(&self) -> ApiFuture<'_, vis_contract::push::PushStatus> {
+        unreachable!()
+    }
+    fn sender(&self) -> Option<&dyn vis_gateway_core::devices::PushSender> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        None
+    }
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn the_owner_hears_nothing_about_the_work_of_a_member() {
+    use vis_store::{NavigationStore as _, SessionStore as _};
+    let home = Home::new();
+    let path = home.0.join("vis.mdb");
+    let [alices, bobs] = {
+        let db = vis_store_sqlite::SqliteStore::open(&path).unwrap();
+        let bob = vis_store_sqlite::ownership::session::provision(&db, "bob").unwrap();
+        ["local", &bob].map(|owner| {
+            let root = home.0.join(owner).to_string_lossy().into_owned();
+            fs::create_dir(&root).unwrap();
+            let project = db
+                .project_create(&vis_store::NewProject {
+                    owner_id: Some(owner.into()),
+                    name: "Project".into(),
+                    root: Some(root.clone()),
+                    ..Default::default()
+                })
+                .unwrap();
+            let id = db
+                .session_create(&vis_store::NewSession {
+                    root,
+                    owner_id: Some(owner.into()),
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+                .unwrap();
+            db.session_set_project(&id, Some(&project.id)).unwrap();
+            id
+        })
+    };
+    let (store, opened, _worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let store = Arc::new(store);
+    let native = NativeEvents::new(store.clone(), Arc::new(ManualClock::new(900)));
+    let phones = Arc::new(Phones::default());
+    let gateway = Arc::new(vis_gateway_core::Gateway::with_services(
+        vis_gateway_core::Config::default(),
+        vis_gateway_core::Ports {
+            clock: Arc::new(ManualClock::new(900)),
+            random: Arc::new(vis_gateway_core::testing::CountedIds::default()),
+            spawner: Arc::new(vis_gateway_core::testing::InlineSpawner),
+        },
+        vis_gateway_core::ports::Readiness::Ready,
+        vis_gateway_core::services::Services {
+            devices: Some(phones.clone()),
+            ..Default::default()
+        },
+    ));
+    native.attach_push(&gateway);
+    let mut fleet = open_fleet(&native);
+    let mut heard = Vec::new();
+    for sid in [&bobs, &alices] {
+        native.renamed(sid, "Private title").await;
+        native
+            .publish(sid, question(sid, "q1"), true)
+            .await
+            .unwrap();
+        // The session itself still knows that it waits.
+        assert!(native.awaiting(sid));
+        // A gateway that has just started knows nothing about the session yet.
+        native.members.lock().clear();
+        let tree = std::slice::from_ref(sid);
+        native.deleting(tree).await;
+        assert_eq!(store.session_delete(sid.clone()).await.unwrap(), tree);
+        native.deleted(tree).await;
+        assert!(native.members.lock().is_empty());
+        // A question that was on its way when the session went.
+        let _ = native.publish(sid, question(sid, "late"), true).await;
+        let mut frames = String::new();
+        while let Poll::Ready(Some(frame)) = fleet
+            .as_mut()
+            .poll_next(&mut Context::from_waker(Waker::noop()))
+        {
+            frames.push_str(&String::from_utf8(frame).unwrap());
+        }
+        heard.push((
+            frames.contains("Private title"),
+            frames.contains("session.status"),
+            frames.contains("session.deleted"),
+            phones.0.swap(0, Ordering::SeqCst) > 0,
+        ));
+    }
+    assert_eq!(
+        heard,
+        [(false, false, false, false), (true, true, true, true)]
+    );
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[tokio::test]
+async fn a_failed_read_before_a_deletion_is_not_kept() {
+    struct Down;
+    impl vis_gateway_core::store::Store for Down {}
+    impl EventStore for Down {
+        fn sessions_known(&self, _: Vec<String>) -> StoreFuture<'_, BTreeSet<String>> {
+            panic!("no session is asked for");
+        }
+        fn saved_turn(&self, _: String, _: String) -> StoreFuture<'_, Option<vis_store::Turn>> {
+            panic!("no turn is asked for");
+        }
+    }
+    let native = NativeEvents::new(Arc::new(Down), Arc::new(ManualClock::new(900)));
+    native.deleting(&["one".into()]).await;
+    assert!(native.members.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_release_during_a_deletion_keeps_the_news_for_the_owner() {
+    let (native, facts, _home) = setup().await;
+    let mut fleet = open_fleet(&native);
+    let tree = [facts.session.id.clone()];
+    native.deleting(&tree).await;
+    native.release_session(&tree[0]);
+    native.store.session_delete(tree[0].clone()).await.unwrap();
+    native.deleted(&tree).await;
+    let mut heard = String::new();
+    while let Poll::Ready(Some(frame)) = fleet
+        .as_mut()
+        .poll_next(&mut Context::from_waker(Waker::noop()))
+    {
+        heard.push_str(&String::from_utf8(frame).unwrap());
+    }
+    assert!(heard.contains("session.deleted"), "{heard}");
+}

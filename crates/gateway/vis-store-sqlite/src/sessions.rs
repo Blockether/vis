@@ -361,6 +361,18 @@ impl SessionStore for SqliteStore {
         })
     }
 
+    fn session_count(&self, owner: &str) -> vis_store::Result<u64> {
+        self.read(|db| {
+            let count = db.query_row(
+                "SELECT count(*) FROM session_soul s WHERE owner_id=?1 AND NOT EXISTS \
+                 (SELECT 1 FROM session_agent a WHERE a.session_id=s.id)",
+                [owner],
+                |row| row.get::<_, i64>(0),
+            )?;
+            Ok(count.unsigned_abs())
+        })
+    }
+
     fn session_list(&self, channel: Option<&str>) -> vis_store::Result<Vec<SessionListRow>> {
         self.session_list_filtered(&SessionListFilter {
             channel: channel.map(str::to_owned),

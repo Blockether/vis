@@ -1261,3 +1261,162 @@ async fn a_member_creates_a_session_only_in_an_own_project() {
     drop((g, store));
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn a_member_reaches_a_limit_of_sessions_and_the_owner_does_not() {
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let root = home.0.join("bob");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.to_string_lossy().into_owned();
+    let fill = |w: &mut Worker, owner: &str, root: &str, count: usize| {
+        for _ in 0..count {
+            w.db.session_create(&db::NewSession {
+                root: root.into(),
+                owner_id: Some(owner.into()),
+                claimed: Some(true),
+                ..Default::default()
+            })?;
+        }
+        Ok::<_, db::Error>(())
+    };
+    let work = {
+        let (bob, root) = (bob.clone(), root.clone());
+        let hers = home.0.to_string_lossy().into_owned();
+        move |w: &mut Worker| {
+            w.db.project_create(&db::NewProject {
+                owner_id: Some(bob.clone()),
+                name: "Personal".into(),
+                root: Some(root.clone()),
+                ..Default::default()
+            })?;
+            fill(w, "local", &hers, 1000)?;
+            fill(w, &bob, &root, 999)
+        }
+    };
+    store.call(work).await.unwrap();
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Arc::new(store.clone()),
+            routing: Arc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let ask = async |key: &str, is_member: bool| {
+        let mut request = request("POST", "/v1/sessions", json!({"idempotency_key": key}));
+        if is_member {
+            request = request.with_member(&bob);
+        }
+        g.handle(request).await.status
+    };
+    // One place is left. Requests at the same moment take it once, and a repeated
+    // request never hears of the limit that its own session reached.
+    let made = tokio::join!(
+        ask("last", true),
+        ask("last", true),
+        ask("other", true),
+        ask("third", true)
+    );
+    let key = match made {
+        (201, 201, 409, 409) => "last",
+        (409, 409, 201, 409) => "other",
+        (409, 409, 409, 201) => "third",
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(ask("over", true).await, 409);
+    assert_eq!(ask(key, true).await, 201);
+    assert_eq!(ask("over", false).await, 201);
+    drop((g, store));
+    worker.join().unwrap();
+}
+
+/// The host reads the owner of a session before the store deletes it.
+#[tokio::test]
+async fn a_host_hears_of_a_deletion_while_the_session_is_still_there() {
+    struct Order {
+        hub: vis_events::Hub,
+        store: NativeStore,
+        heard: Arc<vis_codec::lock::Lock<Vec<(&'static str, bool)>>>,
+    }
+    impl Order {
+        async fn note(&self, what: &'static str, sessions: &[String]) {
+            for sid in sessions {
+                let is_there = self
+                    .store
+                    .session_record(sid.clone())
+                    .await
+                    .unwrap()
+                    .is_some();
+                self.heard.lock().push((what, is_there));
+            }
+        }
+    }
+    impl Events for Order {
+        fn hub(&self) -> &vis_events::Hub {
+            &self.hub
+        }
+        fn deleting<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
+            Box::pin(self.note("deleting", sessions))
+        }
+        fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
+            Box::pin(self.note("deleted", sessions))
+        }
+    }
+    let home = Shadow::new();
+    let path = home.0.join("vis.mdb").to_string_lossy().into_owned();
+    let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let heard = Arc::<vis_codec::lock::Lock<Vec<_>>>::default();
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: Arc::new(store.clone()),
+            events: Arc::new(Order {
+                hub: vis_events::Hub::default(),
+                store: store.clone(),
+                heard: heard.clone(),
+            }),
+            ..Default::default()
+        },
+    );
+    let root = home.0.to_string_lossy().into_owned();
+    let work = move |w: &mut Worker| {
+        let new = db::NewSession {
+            root,
+            claimed: Some(true),
+            ..Default::default()
+        };
+        let (alone, inside) = (w.db.session_create(&new)?, w.db.session_create(&new)?);
+        let space = w.db.space_create(None, "Space", None)?;
+        w.db.space_add_session(&space.id, &inside)?;
+        Ok([
+            format!("/v1/sessions/{alone}"),
+            format!("/v1/spaces/{}?sessions=delete", space.id),
+        ])
+    };
+    for path in store.call(work).await.unwrap() {
+        let status = g.handle(request("DELETE", &path, Value::Null)).await.status;
+        assert!(status < 300, "{status} {path}");
+        let heard = std::mem::take(&mut *heard.lock());
+        assert_eq!(heard, [("deleting", true), ("deleted", false)], "{path}");
+    }
+    drop((g, store));
+    worker.join().unwrap();
+}

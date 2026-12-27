@@ -53,6 +53,8 @@ pub trait SessionStore {
     fn session_get(&self, id: &str) -> Result<Option<Session>>;
     /// Whether `owner` has the session. It reads nothing else of the session.
     fn session_is_owned(&self, id: &str, owner: &str) -> Result<bool>;
+    /// The number of all sessions of `owner`, also the archived ones. An agent does not count.
+    fn session_count(&self, owner: &str) -> Result<u64>;
     /// Recent sessions, taking one from each root before taking another from the same root.
     fn recent_root_sessions(&self, limit: u32) -> Result<Vec<String>>;
     /// The sessions of `ids` that the store has.

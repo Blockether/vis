@@ -8,7 +8,7 @@ use crate::{
     ApiError, Gateway, Params, Request, Response,
     extensions::{Names, client},
     services::ApiFuture,
-    store::{Archive, ModelPin, NewSession, SessionCreation},
+    store::{Archive, ModelPin, NewSession, SessionCreation, StoreError},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -399,7 +399,18 @@ pub(super) fn create<'a>(
             if registration.is_some() && !g.has_named_lease(req) {
                 return Err(lease_error());
             }
-            store.session_create(new).await?
+            let is_member = new.is_member();
+            match store.session_create(new).await {
+                // The store refuses one more session of a member.
+                Err(StoreError::Conflict) if is_member => {
+                    return Err(ApiError::new(
+                        409,
+                        "member/session-limit",
+                        "You have too many sessions.",
+                    ));
+                }
+                created => created?,
+            }
         };
         if created.is_new {
             start(g, req, &created, registration).await?;

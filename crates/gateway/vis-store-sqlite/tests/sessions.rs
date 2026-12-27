@@ -326,3 +326,26 @@ fn the_owner_check_reads_nothing_else_of_a_session() {
     drop((raw, store));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_count_of_an_owner_leaves_out_the_agents() {
+    let dir = std::env::temp_dir().join(format!("vis-owner-count-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = SqliteStore::open(&dir).unwrap();
+    let leader = session(&store, "api", true);
+    let child = session(&store, "api", true);
+    session(&store, "api", false);
+    assert_eq!(store.session_count("local").unwrap(), 3);
+    let raw = rusqlite::Connection::open(store.path().unwrap()).unwrap();
+    raw.execute(
+        "INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,
+         inherited_turns,spawn_key,spawn_fingerprint,checkpoint,created_at)
+         VALUES(?1,?2,?2,'team','check','Check',1,0,'k','f',X'',1)",
+        [&child, &leader],
+    )
+    .unwrap();
+    assert_eq!(store.session_count("local").unwrap(), 2);
+    assert_eq!(store.session_count("another").unwrap(), 0);
+    drop((raw, store));
+    std::fs::remove_dir_all(dir).unwrap();
+}

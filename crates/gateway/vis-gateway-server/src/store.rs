@@ -281,6 +281,9 @@ impl Worker {
 
 const MAIN_OWNER: &str = "local";
 
+/// How many sessions a member can have.
+const MEMBER_SESSIONS: u64 = 1000;
+
 fn replay_key(owner: Option<&str>, key: &str) -> (String, String) {
     (owner.unwrap_or(MAIN_OWNER).to_owned(), key.to_owned())
 }
@@ -1618,6 +1621,12 @@ impl Store for NativeStore {
                 });
             }
             w.check_place(&input)?;
+            // The store thread makes one session at a time, so nobody passes the limit.
+            if let Some(member) = owner.as_deref().filter(|_| input.is_member())
+                && w.db.session_count(member)? >= MEMBER_SESSIONS
+            {
+                return Err(db::Error::Conflict(vis_store::Conflict::Constraint));
+            }
             let root = input.root.or_else(|| {
                 let project = input.project_id.as_deref()?;
                 w.db.project_get(project).ok()??.root

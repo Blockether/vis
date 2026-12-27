@@ -356,11 +356,7 @@ impl Hub {
         payload: &Payload,
         store: bool,
     ) -> Result<Arc<Event>, SequenceError> {
-        let seq = self
-            .cursor(sid)
-            .checked_add(1)
-            .ok_or(SequenceError::Exhausted)?;
-        let event = self.deliver(Event::new(sid, seq, ts, payload), store)?;
+        let event = self.publish_private(sid, ts, payload, store)?;
         if let Payload::SessionTitleUpdated(title) = payload
             && title.titled_session_id.is_none()
         {
@@ -369,6 +365,22 @@ impl Hub {
         }
         Ok(event)
     }
+
+    /// As `publish`, but the fleet hears nothing of it.
+    pub fn publish_private(
+        &self,
+        sid: &str,
+        ts: u64,
+        payload: &Payload,
+        store: bool,
+    ) -> Result<Arc<Event>, SequenceError> {
+        let seq = self
+            .cursor(sid)
+            .checked_add(1)
+            .ok_or(SequenceError::Exhausted)?;
+        self.deliver(Event::new(sid, seq, ts, payload), store)
+    }
+
     fn deliver(&self, event: Event, store: bool) -> Result<Arc<Event>, SequenceError> {
         // All sessions share the lock, so do the work on the content of the event before it.
         let entry = Entry::new(event, store);

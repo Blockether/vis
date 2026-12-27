@@ -531,6 +531,12 @@ pub(super) async fn delete_tree(g: &Gateway, id: String) -> Result<(), ApiError>
 
 /// The caller holds the delete fence of the tree and tells each leader that stays.
 pub(super) async fn remove_tree(g: &Gateway, id: String) -> Result<(), ApiError> {
+    let tree = g
+        .services()
+        .store
+        .session_delete_scope(vec![id.clone()])
+        .await?;
+    g.services().events.deleting(&tree).await;
     let deleted = g.services().store.session_delete(id).await?;
     g.services().events.deleted(&deleted).await;
     for id in deleted {

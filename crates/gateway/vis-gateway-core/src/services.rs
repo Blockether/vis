@@ -291,6 +291,10 @@ pub trait Events: Send + Sync {
     fn queued(&self, _session: &str) -> Vec<Turn> {
         Vec::new()
     }
+    /// The store deletes these sessions next. A host reads here what `deleted` needs.
+    fn deleting<'a>(&'a self, _sessions: &'a [String]) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
     fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             for session in sessions {

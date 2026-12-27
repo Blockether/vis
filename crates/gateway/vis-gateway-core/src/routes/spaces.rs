@@ -208,6 +208,7 @@ fn delete<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             }
             let tree = store.session_delete_scope(roots).await?;
             let departing = crate::agents::departing(g, &tree).await?;
+            g.services().events.deleting(&tree).await;
             (Some(g.events().attach_delete_fence(&tree)), departing)
         } else {
             (None, Vec::new())
