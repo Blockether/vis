@@ -1,5 +1,6 @@
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
-import { GoalChain, GoalLineage } from './GoalLineage';
+import { GoalList } from './GoalList';
+import { StateIcon } from './StateIcon';
 import { goalDuration, GOAL_MARKS } from './goal-marks';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -38,7 +39,7 @@ const titleTypography = 'type-navigation-copy emphasis-heading';
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
 
-/** The goals of a session as one line, in the header and in its panel. */
+/** The state of the present goal as one icon. Its panel lists the goals of the session. */
 function GoalMark({ goal, commands }: {
   goal: SessionGoal; commands: SessionHeaderCommands;
 }) {
@@ -76,13 +77,12 @@ function GoalMark({ goal, commands }: {
   // The live goal is newer than its row in the list.
   const line = [...(goals === 'failed' ? [] : goals.filter(({ id }) => id !== goal.id)), goal];
   return (
-    // The inset of the tint is not part of the gap to the next icon.
-    <div className="-mr-(--layout-sm) flex min-w-0 items-center">
-      <GoalTrigger ref={trigger} goals={line} goal={goal} now={now} isOpen={!!panel} onClick={open} />
+    <div className="flex shrink-0 items-center">
+      <GoalTrigger ref={trigger} goal={goal} now={now} isOpen={!!panel} onClick={open} />
       <Popover open={!!panel} onOpenChange={() => setPanel(null)}>
         <PopoverContent ref={details} tabIndex={-1} label="Goal" size="rows" at={panel?.at ?? null}
           className="overflow-x-hidden overflow-y-auto overscroll-contain py-(--layout-xs) outline-none">
-          <GoalLineage goals={line} now={now} excerpt={commands.goalExcerpt} jump={jump} />
+          <GoalList goals={line} now={now} jump={jump} />
           {goals === 'failed' && <p className="px-(--layout-md) py-(--layout-compact) face-app type-trace-copy text-dialog-hint">Earlier goals unavailable</p>}
         </PopoverContent>
       </Popover>
@@ -90,19 +90,16 @@ function GoalMark({ goal, commands }: {
   );
 }
 
-function GoalTrigger({ ref, goals, goal, now, isOpen, onClick }: {
-  ref: Ref<HTMLButtonElement>; goals: readonly SessionGoal[]; goal: SessionGoal; now: number; isOpen: boolean;
+function GoalTrigger({ ref, goal, now, isOpen, onClick }: {
+  ref: Ref<HTMLButtonElement>; goal: SessionGoal; now: number; isOpen: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const isCleared = goal.status === 'cleared';
-  const label = isCleared ? 'Goals of this session' : `Goal: ${GOAL_STATUS[goal.status]} - ${goalDuration(goal, now)}`;
+  const { state, ink, tint = '' } = GOAL_MARKS[goal.status];
+  const label = `Goal: ${GOAL_STATUS[goal.status]} - ${goalDuration(goal, now)}`;
   return (
-    <Button ref={ref} variant="plain" title={label} aria-label={label}
-      aria-haspopup="dialog" aria-expanded={isOpen}
-      className={`group flex min-h-6 min-w-0 items-center justify-end gap-(--layout-md) px-(--layout-sm) face-app type-trace-copy text-white ${isCleared ? '' : 'sm:w-80'} ${GOAL_MARKS[goal.status].tint ?? ''}`} onClick={onClick}>
-      {/* A phone has no room for the words. The width stays while the goals load. */}
-      {!isCleared && <span className="min-w-0 flex-1 truncate text-right group-hover:text-accent-ink max-sm:hidden">{goal.objective.trim()}</span>}
-      <GoalChain goals={goals} />
+    <Button ref={ref} size="icon" variant="ghost" title={label} aria-label={label}
+      aria-haspopup="dialog" aria-expanded={isOpen} className={`${ink} ${tint}`} onClick={onClick}>
+      <StateIcon state={state} size="action" />
     </Button>
   );
 }
@@ -120,7 +117,6 @@ export type SessionHeaderCommands = Readonly<{
   toggleArtifacts: () => void;
   /** The goals of the session, oldest first. */
   goals?: () => Promise<SessionGoal[]>;
-  goalExcerpt?: (id: string) => string | undefined;
   jumpToGoalTurn?: (id: string) => void;
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox, onBack: () => void) => void;

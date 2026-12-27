@@ -8,7 +8,6 @@ import { agentHop, arrowsTaken } from '../../components/agent-navigation';
 import type { AnchorBox } from '../../lib/anchored-menu';
 import { useCommands } from '../../lib/command-registry';
 import { isFavorite } from '../../lib/favorites';
-import { goalNote } from '../../lib/goal-note';
 import { sessionSpaces } from '../../lib/fleet';
 import type { TranscriptSearchTarget } from '../../lib/gateway';
 import type { SessionParts } from './model';
@@ -121,11 +120,6 @@ export function useHeaderActions({
         (points) => jumpToTurn(id, Math.max(0, points.findIndex((point) => point.turn_id === id))),
         () => jumpToTurn(id, 0),
       );
-    },
-    goalExcerpt: (id) => {
-      const turn = turns.find(row => row.turn_id === id);
-      const block = turn?.content?.slice().reverse().find(item => item.type === 'prose');
-      return block && goalNote(block.markdown);
     },
     spaces,
     exportSession: canExport ? askExport : undefined,

@@ -11,7 +11,7 @@ export const PANEL_SIZES = {
   menu: { width: 320, className: 'w-[min(20rem,calc(100vw-24px))]' },
   /** A list of folders, which need room for a name and a hint on one line. */
   browse: { width: 384, className: 'w-[min(24rem,calc(100vw-24px))]' },
-  /** Rows with a time, a title and a jump control. */
+  /** Rows with an icon, a title and a time. */
   rows: { width: 480, className: 'w-[min(30rem,calc(100vw-24px))]' },
 } as const;
 
