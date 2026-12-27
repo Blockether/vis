@@ -216,6 +216,9 @@ impl Request {
         if let Some(crate::Admission::Actor(actor)) = &self.admission {
             return Ok(Some(actor.stream_owner()));
         }
+        if let Some(row) = self.member() {
+            return Ok(Some(vis_events::AttachOwner::Member(row.into())));
+        }
         if !self.can_use_lease() {
             return Err(crate::unauthorized());
         }

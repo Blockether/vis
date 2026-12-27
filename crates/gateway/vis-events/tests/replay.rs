@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_contract::event::{SessionCreated, SessionDeleted, TitleUpdated};
-use vis_events::{Hub, Kind, Limits, Payload, Subscription};
+use vis_events::{AttachOwner, AttachRequest, Hub, Kind, Limits, Payload, Subscription};
 use vis_testkit::assert_schema;
 
 const A: &str = "00000000-0000-0000-0000-000000000001";
@@ -66,6 +66,46 @@ fn the_global_ring_budget_evicts_idle_replay_before_live_replay() {
     assert_eq!(hub.retention_counts(), (2, 1));
     assert_eq!(hub.floor(A), Some(0));
     assert_eq!(hub.floor(B), Some(1));
+}
+
+/// A member can watch many sessions, so an open stream must not hold their replay.
+#[test]
+fn a_stream_of_a_member_keeps_no_replay_above_the_budget() {
+    for (is_member, kept) in [(true, 1), (false, 0)] {
+        let owner = || {
+            if is_member {
+                AttachOwner::Member("bob".into())
+            } else {
+                AttachOwner::Lease("alice".into())
+            }
+        };
+        let hub = Hub::new(Limits {
+            total_ring_bytes: 2000,
+            ..Limits::default()
+        });
+        hub.ensure_session(A);
+        let _stream = hub
+            .open_attach("key".into(), "epoch".into(), Some(owner()), false, 0)
+            .unwrap();
+        let handle = hub.attach_handle("key", Some(&owner())).unwrap();
+        let mut control = std::pin::pin!(handle.control());
+        let mut cx = Context::from_waker(Waker::noop());
+        let Poll::Ready(Ok(permit)) = control.as_mut().poll(&mut cx) else {
+            panic!("expected a permit")
+        };
+        let entry = AttachRequest {
+            session_id: A.into(),
+            attach_id: 1,
+            resume: None,
+        };
+        permit.begin(std::slice::from_ref(&entry), &[]).unwrap();
+        assert!(permit.register(&hub, entry, true, false).unwrap());
+        assert!(hub.is_watched(A));
+        assert_eq!(hub.held_sessions().contains(A), !is_member);
+        hub.publish(A, 0, &title(1200), true).unwrap();
+        hub.publish(B, 0, &title(1200), true).unwrap();
+        assert_eq!(hub.floor(A), Some(kept), "is_member {is_member}");
+    }
 }
 
 #[test]

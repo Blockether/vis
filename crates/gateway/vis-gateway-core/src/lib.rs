@@ -225,6 +225,8 @@ enum Admission {
 /// The routes that a member can use. Each one checks who owns what it touches.
 /// Every other route is closed, also a new one.
 const MEMBER_ROUTES: &[(Method, &str)] = &[
+    (Method::Get, "/v1/attach"),
+    (Method::Post, "/v1/attach/:stream_id"),
     (Method::Get, "/v1/projects"),
     (Method::Get, "/v1/sessions"),
     (Method::Post, "/v1/sessions"),

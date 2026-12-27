@@ -2323,6 +2323,168 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
 
 #[cfg(feature = "identity-bootstrap")]
 #[test]
+fn a_member_hears_only_an_own_session_live() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.reply("Secret plan of Alice.");
+        script.reply("Hello Bob.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        let db = home.db();
+        let (bob, own) = member_session(&db, &folder.to_string_lossy());
+        let eve = vis_store_sqlite::ownership::session::provision(&db, "eve").unwrap();
+        let hers = h.session(Some("Alice")).await;
+        let ask = async |who: Option<&str>, method: &str, path: &str, body: Value| {
+            let mut request =
+                Request::new(method, path).with_body(serde_json::to_vec(&body).unwrap());
+            if let Some((_, query)) = path.split_once('?') {
+                request = Request::new(method, path.split('?').next().unwrap());
+                request.raw_query = Some(query.into());
+            }
+            request
+                .headers
+                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            if let Some(row) = who {
+                request = request.with_member(row);
+            }
+            h.gateway.handle(request).await
+        };
+        // Read a stream until it holds `end`.
+        let read = async |body: &mut Body, end: &str| {
+            let Body::Stream(stream) = body else {
+                panic!("no stream")
+            };
+            let mut text = String::new();
+            while !text.contains(end) {
+                let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx));
+                let chunk = tokio::time::timeout(Duration::from_secs(20), next).await;
+                let chunk = chunk.unwrap_or_else(|_| panic!("no {end} in {text}"));
+                text.push_str(&String::from_utf8_lossy(&chunk.expect("the stream ended")));
+            }
+            text
+        };
+        let stream_id = |text: &str| {
+            let rest = text.split("\"stream_id\":\"").nth(1).unwrap();
+            rest.split('"').next().unwrap().to_owned()
+        };
+        let mut streams = Vec::new();
+        for who in [Some(bob.as_str()), None] {
+            let mut open = ask(who, "GET", "/v1/attach?fleet=true", Value::Null).await;
+            assert_eq!(open.status, 200, "{who:?}");
+            let ready = read(&mut open.body, "stream_id").await;
+            streams.push((open.body, format!("/v1/attach/{}", stream_id(&ready))));
+        }
+        let (mut her_live, alices) = streams.pop().unwrap();
+        let (mut live, bobs) = streams.pop().unwrap();
+
+        // A stream belongs to the person who opened it.
+        let mine = json!({"attach":[{"session_id":own,"attach_id":1}]});
+        for (who, path) in [
+            (Some(bob.as_str()), &alices),
+            (Some(eve.as_str()), &bobs),
+            (None, &bobs),
+        ] {
+            assert_eq!(ask(who, "POST", path, mine.clone()).await.status, 404);
+        }
+        // Her stream is open all the time.
+        assert_eq!(ask(None, "POST", &alices, mine.clone()).await.status, 200);
+
+        // The session of Alice looks like one that does not exist.
+        let unknown = "11111111-2222-4333-8444-555555555555";
+        let batch = json!({"attach":[
+            {"session_id":own,"attach_id":1},
+            {"session_id":hers,"attach_id":2},
+            {"session_id":unknown,"attach_id":3},
+        ]});
+        let attached = json!([{"session_id":own,"attach_id":1}]);
+        // The second request is a retry.
+        for (body, missing) in [(batch, json!([hers, unknown])), (mine, json!([]))] {
+            let answer = ask(Some(&bob), "POST", &bobs, body).await;
+            let Body::Bytes(bytes) = answer.body else {
+                panic!("no bytes")
+            };
+            let answer: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(answer["missing"], missing, "{answer}");
+            assert_eq!(answer["attached"], attached, "{answer}");
+        }
+
+        let turn = h.submit(&hers, json!({"request":"plan"})).await;
+        let turn = turn["turn_id"].as_str().unwrap().to_owned();
+        h.until(async || status(&h, &hers, &turn).await == "completed")
+            .await;
+        // The owner pins an account for this session.
+        let pin = vis_contract::event::ModelUpdated {
+            account: vis_contract::nullable::Nullable::Value("alice@example.com".into()),
+            ..vis_contract::event::ModelUpdated::new(Some("p".into()), Some("m-1".into()))
+        };
+        let events = h.gateway.services().events.clone();
+        events
+            .publish_view(Some(&own), 1, Payload::SessionModelUpdated(pin), true)
+            .await
+            .unwrap();
+        for (text, scope) in [("For Alice", "global"), ("For Bob", "session")] {
+            let notice = json!({"text":text,"level":"info","scope":scope});
+            let notice = Payload::Notification(serde_json::from_value(notice).unwrap());
+            events
+                .publish_view(Some(&own), 1, notice, false)
+                .await
+                .unwrap();
+        }
+        let reload = json!({"reload_id":"r-1"});
+        let reload = Payload::ExtensionsReloaded(serde_json::from_value(reload).unwrap());
+        events.publish_view(None, 1, reload, true).await.unwrap();
+        let path = format!("/v1/sessions/{own}/turns");
+        let sent = ask(Some(&bob), "POST", &path, json!({"request":"hello"})).await;
+        assert_eq!(sent.status, 202);
+        let heard = read(&mut live, "Hello Bob.").await;
+        let alice_heard = read(&mut her_live, "Hello Bob.").await;
+        // The owner still sees the account that she chose.
+        assert!(alice_heard.contains("alice@example.com"), "{alice_heard}");
+        assert!(heard.contains("m-1"), "{heard}");
+        assert!(heard.contains("For Bob"), "{heard}");
+        for private in [
+            hers.as_str(),
+            "Secret plan",
+            "alice@example.com",
+            "For Alice",
+            "extensions.reloaded",
+        ] {
+            assert!(!heard.contains(private), "{private} in {heard}");
+        }
+        // One person cannot hold any number of streams, or name any number of sessions.
+        let mut open = Vec::new();
+        while open.len() < 40 {
+            let next = ask(Some(&bob), "GET", "/v1/attach", Value::Null).await;
+            if next.status != 200 {
+                assert_eq!(next.status, 429);
+                break;
+            }
+            open.push(next.body);
+        }
+        assert_eq!(open.len(), 31, "one stream is open already");
+        let other = ask(Some(&eve), "GET", "/v1/attach", Value::Null).await;
+        assert_eq!(other.status, 200);
+        open.clear();
+        let again = ask(Some(&bob), "GET", "/v1/attach", Value::Null).await;
+        assert_eq!(again.status, 200);
+        let rows: Vec<_> = (0..33)
+            .map(|n| json!({"session_id":format!("11111111-2222-4333-8444-{n:012}"),"attach_id":n + 10}))
+            .collect();
+        let many = ask(Some(&bob), "POST", &bobs, json!({"attach":rows})).await;
+        assert_eq!(many.status, 409);
+        drop((live, her_live, events, streams, db, other, again));
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
 fn a_member_does_not_read_the_message_of_a_provider_that_fails() {
     run(async {
         let home = Home::new();

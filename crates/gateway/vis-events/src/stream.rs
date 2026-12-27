@@ -55,6 +55,7 @@ impl Sse {
     pub fn attach(attachment: Attachment, clock: Arc<dyn StreamClock>) -> Sse<AttachSource> {
         Sse::from_source(
             AttachSource {
+                is_of_member: attachment.is_of_member(),
                 attachment,
                 outbound: Outbound::default(),
                 options: StreamOptions::default(),
@@ -101,6 +102,7 @@ impl Source for Subscription {
 
 pub struct AttachSource {
     attachment: Attachment,
+    is_of_member: bool,
     outbound: Outbound,
     options: StreamOptions,
     is_app: IsApp,
@@ -153,7 +155,14 @@ impl Sse<AttachSource> {
         self
     }
 
-    fn project(&mut self, event: Value) -> Value {
+    fn project(&mut self, mut event: Value) -> Value {
+        // An account belongs to the owner of the gateway.
+        if self.source.is_of_member
+            && event.get("type").and_then(Value::as_str) == Some(Kind::SessionModelUpdated.wire())
+            && let Some(model) = event.as_object_mut()
+        {
+            model.remove("account");
+        }
         let is_app = self.source.is_app.clone();
         self.source.outbound.transform(
             event,

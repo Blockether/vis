@@ -394,6 +394,17 @@ impl NativeEvents {
     ) -> Result<(), SequenceError> {
         let now = self.clock.wall_ms();
         if is_member {
+            // News of the whole host is only for its owner.
+            let is_host_news = match payload {
+                Payload::ExtensionsReloaded(_) => true,
+                Payload::Notification(notice) => {
+                    notice.scope == vis_contract::gateway::Reach::Global
+                }
+                _ => false,
+            };
+            if is_host_news {
+                return Ok(());
+            }
             self.hub.publish_private(sid, now, payload, is_kept)?;
             self.update_fleet(sid, now, payload, true);
             return Ok(());

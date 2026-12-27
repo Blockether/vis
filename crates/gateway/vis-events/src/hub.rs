@@ -4,7 +4,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Weak},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
@@ -174,6 +174,7 @@ impl Hub {
         if expiry.is_none() && state.replay_bytes <= self.limits.total_ring_bytes {
             return;
         }
+        let held = Self::held(&state);
         let mut candidates: Vec<_> = state
             .sessions
             .iter()
@@ -182,7 +183,7 @@ impl Hub {
                 if session.ring_bytes() == 0
                     || session.current_turn().is_some()
                     || expiry.is_some_and(|(now, idle)| now.saturating_duration_since(used) < idle)
-                    || Self::watched(&state, sid)
+                    || held.contains(sid)
                 {
                     return None;
                 }
@@ -246,15 +247,35 @@ impl Hub {
     }
 
     fn watched(state: &State, sid: &str) -> bool {
-        Self::has_attach_watcher(state, sid)
-            || state
-                .subscribers
-                .iter()
-                .filter_map(Weak::upgrade)
-                .any(|queue| {
-                    let queue = queue.lock();
-                    !queue.closed && queue.sid == sid
-                })
+        Self::has_attach_watcher(state, sid) || Self::has_subscriber(state, sid)
+    }
+
+    /// The sessions that `is_watched` names, without the streams of members. One member can watch many
+    /// sessions, so such a stream keeps no replay and no idle worker alive.
+    pub fn held_sessions(&self) -> HashSet<String> {
+        Self::held(&self.state.lock())
+    }
+
+    fn held(state: &State) -> HashSet<String> {
+        let mut held = Self::owner_watches(state);
+        for queue in state.subscribers.iter().filter_map(Weak::upgrade) {
+            let queue = queue.lock();
+            if !queue.closed {
+                held.insert(queue.sid.clone());
+            }
+        }
+        held
+    }
+
+    fn has_subscriber(state: &State, sid: &str) -> bool {
+        state
+            .subscribers
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|queue| {
+                let queue = queue.lock();
+                !queue.closed && queue.sid == sid
+            })
     }
 
     pub fn head(&self, sid: &str) -> Option<u64> {

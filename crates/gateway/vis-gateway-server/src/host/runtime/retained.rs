@@ -8,7 +8,7 @@ use serde_json::Value;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs, io,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -38,11 +38,11 @@ fn idle_ttl() -> Option<Duration> {
 #[derive(Default)]
 pub(super) struct Cache(Arc<Lock<State>>);
 
-type Watched = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+type Watched = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
 
 #[derive(Default)]
 struct State {
-    /// Whether a client has this session open.
+    /// The sessions that a client has open.
     watched: Option<Watched>,
     current: BTreeMap<String, Weak<AtomicBool>>,
     idle: BTreeMap<String, Entry>,
@@ -62,9 +62,12 @@ pub(super) struct Lease {
 impl State {
     /// The idle time starts when the last client leaves.
     fn sweep(&mut self, now: Instant, ttl: Option<Duration>) {
-        let watched = self.watched.clone();
+        if self.idle.is_empty() {
+            return;
+        }
+        let watched = self.watched.as_ref().map(|watched| watched());
         self.idle.retain(|id, entry| {
-            if watched.as_ref().is_some_and(|watched| watched(id)) {
+            if watched.as_ref().is_some_and(|watched| watched.contains(id)) {
                 entry.idle_since = now;
             }
             entry.live_at(now, ttl)
@@ -73,7 +76,7 @@ impl State {
 }
 
 impl Cache {
-    pub(super) fn watch(&self, watched: impl Fn(&str) -> bool + Send + Sync + 'static) {
+    pub(super) fn watch(&self, watched: impl Fn() -> HashSet<String> + Send + Sync + 'static) {
         self.0.lock().watched = Some(Arc::new(watched));
     }
 
@@ -517,7 +520,7 @@ mod tests {
             if turn == 4 {
                 assert_eq!(cache.idle(), 2);
                 // An open session keeps its worker. The other one ends on time.
-                cache.watch(|id| id == "session");
+                cache.watch(|| HashSet::from(["session".to_owned()]));
                 let mut state = cache.0.lock();
                 state.sweep(expires, Some(ttl));
                 assert!(state.idle.keys().eq(["session"]));

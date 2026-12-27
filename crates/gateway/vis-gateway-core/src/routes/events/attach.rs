@@ -1,7 +1,13 @@
 use super::*;
 use crate::views::Sent;
 use std::collections::HashSet;
-use vis_events::{ATTACH_CONTROL_BODY_BYTES, ATTACH_MAX_WIRE_INTEGER, AttachError, AttachRequest};
+use vis_events::{
+    ATTACH_CONTROL_BODY_BYTES, ATTACH_MAX_SESSIONS, ATTACH_MAX_WIRE_INTEGER, AttachError,
+    AttachRequest,
+};
+
+/// The open streams that one member can hold.
+const MEMBER_STREAMS: usize = 32;
 
 pub(super) fn open<'a>(
     gw: &'a Gateway,
@@ -16,6 +22,17 @@ pub(super) fn open<'a>(
         let fleet = fleet_param(request)?;
         if fleet && matches!(owner, Some(vis_events::AttachOwner::Bound { .. })) {
             return Err(crate::unauthorized());
+        }
+        // The fleet shows the sessions of the owner. The Companion always asks for it.
+        let fleet = fleet && request.member().is_none();
+        if let Some(member) = owner.as_ref().filter(|_| request.member().is_some())
+            && gw.events().streams_of(member) >= MEMBER_STREAMS
+        {
+            return Err(ApiError::new(
+                429,
+                "member/stream-limit",
+                "Too many open streams. Close one first.",
+            ));
         }
         let key = stream_key(gw)?;
         let epoch = gw.ports().random.uuid().ok_or_else(random_error)?;
@@ -115,8 +132,22 @@ pub(super) fn control<'a>(
             .ok_or_else(|| closed().closing())?;
         let (attach, detach) = control_body(request).await?;
         // Authorize the whole batch before beginning any change to the stream.
-        for sid in attach.iter().map(|row| &row.session_id).chain(&detach) {
-            request.require_session(sid)?;
+        let mut foreign = HashSet::new();
+        if let Some(owner) = request.member() {
+            // Each session costs a read. A detach touches only this stream.
+            if attach.len() > ATTACH_MAX_SESSIONS {
+                return Err(attach_error(AttachError::TooMany));
+            }
+            for row in &attach {
+                let (store, sid) = (&gw.services().store, &row.session_id);
+                if !store.session_is_owned(sid.clone(), owner.into()).await? {
+                    foreign.insert(sid.clone());
+                }
+            }
+        } else {
+            for sid in attach.iter().map(|row| &row.session_id).chain(&detach) {
+                request.require_session(sid)?;
+            }
         }
         let permit = handle.control().await.map_err(attach_error)?;
         let detached = permit.begin(&attach, &detach).map_err(attach_error)?;
@@ -128,7 +159,8 @@ pub(super) fn control<'a>(
             let retry = permit.prepare(&entry).map_err(attach_error)?;
             // It keeps the session loaded until the stream watches it.
             let mut loaded = None;
-            let exists = if hub.attach_fenced(&sid) {
+            // A session of another owner looks like a missing one.
+            let exists = if foreign.contains(&sid) || hub.attach_fenced(&sid) {
                 false
             } else if retry {
                 events.session_exists(&sid).await?

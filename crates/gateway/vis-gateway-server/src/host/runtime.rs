@@ -202,10 +202,11 @@ impl Installed {
     pub(super) fn attach(self: &Arc<Self>, gateway: &Arc<vis_gateway_core::Gateway>) {
         let previous = self.gateway.replace(Arc::downgrade(gateway));
         let watching = Arc::downgrade(gateway);
-        self.retained.watch(move |sid| {
+        self.retained.watch(move || {
             watching
                 .upgrade()
-                .is_some_and(|gateway| gateway.events().is_watched(sid))
+                .map(|gateway| gateway.events().held_sessions())
+                .unwrap_or_default()
         });
         if previous.strong_count() == 0 {
             self.schedule_scope_reaper();
@@ -1502,7 +1503,12 @@ impl LazyWorker {
                 Ok(worker) => *slot = Some(worker),
                 Err(error) => {
                     self.log_start_failure("evaluate", &error);
-                    return Err(Box::new(worker_start_failure(&error)));
+                    let failure = worker_start_failure(&error);
+                    return Err(Box::new(if self.facts.is_member() {
+                        unnamed_failure(failure)
+                    } else {
+                        failure
+                    }));
                 }
             }
         }
@@ -1996,6 +2002,25 @@ fn failed_start(error: &io::Error) -> ToolResult {
         };
     }
     failed("Cannot start the confined session worker.".into())
+}
+
+/// The cause can name paths of this machine, so a member reads only the kind.
+fn unnamed_failure(failure: ToolResult) -> ToolResult {
+    ToolResult {
+        error: Some("Cannot start the confined session worker.".into()),
+        ..failure
+    }
+}
+
+#[test]
+fn a_member_reads_no_path_of_the_host_when_a_worker_does_not_start() {
+    let cause = failed("Looked for python at: /Users/alice/bin/python.".into());
+    let shown = unnamed_failure(ToolResult {
+        fatal: true,
+        ..cause
+    });
+    assert!(shown.fatal, "each later call would fail too");
+    assert!(!shown.replay_text().contains("alice"));
 }
 
 /// End the turn when no later call can start a worker either.

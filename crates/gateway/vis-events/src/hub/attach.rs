@@ -49,6 +49,8 @@ type Waiter = Lock<Option<Waker>>;
 #[derive(PartialEq, Eq)]
 pub enum AttachOwner {
     Lease(String),
+    /// The owner row of a member.
+    Member(String),
     Bound {
         gateway: String,
         subject: String,
@@ -154,6 +156,11 @@ redacted_debug!(
 );
 
 impl Attachment {
+    /// Whether a member reads the stream.
+    pub(crate) fn is_of_member(&self) -> bool {
+        matches!(self.queue.lock().owner, Some(AttachOwner::Member(_)))
+    }
+
     pub(crate) fn hub(&self) -> &Hub {
         &self.hub
     }
@@ -485,6 +492,18 @@ impl Hub {
         })
     }
 
+    /// The number of open streams of `owner`.
+    pub fn streams_of(&self, owner: &AttachOwner) -> usize {
+        let state = self.state.lock();
+        let queues = state.attach.values().filter_map(Weak::upgrade);
+        queues
+            .filter(|queue| {
+                let queue = queue.lock();
+                !queue.closed && queue.owner.as_ref() == Some(owner)
+            })
+            .count()
+    }
+
     pub fn attach_handle(&self, key: &str, owner: Option<&AttachOwner>) -> Option<AttachHandle> {
         let state = self.state.lock();
         let queue = state.attach.get(key)?;
@@ -563,6 +582,18 @@ impl Hub {
             let q = q.lock();
             !q.closed && q.watches.contains_key(sid)
         })
+    }
+
+    /// The sessions on open streams, without the streams of members.
+    pub(super) fn owner_watches(state: &State) -> HashSet<String> {
+        let mut watched = HashSet::new();
+        for queue in state.attach.values().filter_map(Weak::upgrade) {
+            let queue = queue.lock();
+            if !queue.closed && !matches!(queue.owner, Some(AttachOwner::Member(_))) {
+                watched.extend(queue.watches.keys().cloned());
+            }
+        }
+        watched
     }
 
     pub(super) fn attach_count(state: &State) -> usize {

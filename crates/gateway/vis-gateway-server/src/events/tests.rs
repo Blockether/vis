@@ -677,10 +677,19 @@ async fn an_open_question_publishes_the_waiting_status() {
 
 #[tokio::test]
 async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
-    let (native, facts, _home) = setup().await;
+    let (native, facts, home) = setup().await;
     native.created(&facts);
     let sid = &facts.session.id;
-    let idle = "00000000-0000-4000-8000-000000000033";
+    let other = native
+        .store
+        .session_create(NewSession {
+            root: Some(home.0.to_string_lossy().into_owned()),
+            ..NewSession::default()
+        })
+        .await
+        .unwrap()
+        .facts;
+    let idle = other.session.id.as_str();
     native.hub.ensure_session(idle);
     let mut fleet = open_fleet(&native);
     let mut session = native.hub.subscribe_raw((sid.clone(), 0), 900, None);
