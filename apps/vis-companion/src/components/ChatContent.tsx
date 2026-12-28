@@ -2472,14 +2472,14 @@ function DeliveredMessage({
   );
 }
 
-const requestBand = 'min-w-0 rounded-none bg-code bleed-band text-you-message-foreground';
-const requestArticle = `${requestBand} py-(--layout-sm) mt-(--layout-lg)`;
+const requestBand = 'min-w-0 rounded-none bleed-band py-(--layout-sm) text-you-message-foreground';
+const requestArticle = `${requestBand} bg-code mt-(--layout-lg)`;
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
  * start of a step, so they paint above that step's reasoning. They look like the
- * request bubble, under one header: the author, then `(from queue)` and the time that
+ * request bubble on a light tint, under one header: the author, then `(from queue)` and the time that
  * the step began.
  */
 function DeliveredUserInputBand({
@@ -2497,7 +2497,7 @@ function DeliveredUserInputBand({
   const only = authors.every((author) => author === authors[0]) ? authors[0] : undefined;
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className={`${requestBand} striped-ends my-(--layout-sm) py-(--layout-md)`} data-search-side="request" data-transcript-user-input>
+    <div className={`${requestBand} bg-queued-surface queued-gaps`} data-search-side="request" data-transcript-user-input>
       {/* One line high, also with the taller time button of a phone: the space above the header equals the space below the text. */}
       <div className="mb-(--layout-hairline) flex h-[1lh] items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
         {only && <span className="text-code-syntax-number" data-message-author>{only}</span>}

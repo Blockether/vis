@@ -278,17 +278,15 @@
   }
 }
 
-/* Diagonal stripes along the top and the bottom edge of a band. */
-@utility striped-ends {
-  --stripe: var(--stripe-ink, color-mix(in srgb, var(--color-accent-ink) 55%, transparent));
-  background-image:
-    repeating-linear-gradient(135deg, var(--stripe) 0 3px, transparent 3px 6px),
-    repeating-linear-gradient(135deg, var(--stripe) 0 3px, transparent 3px 6px);
-  background-position: top, bottom;
-  background-repeat: no-repeat;
-  background-size: 100% 4px;
-  /* These pages have no third ink. */
-  :where([data-theme='paper'], [data-theme='high-contrast-dark']) & { --stripe-ink: var(--vis-color-fg); }
+/* A message from the queue stands the same 17px from the text above and below it. Prose has no
+   room of its own at the band. A digest row, a file and another band bring some, so the band
+   gives less there. */
+@utility queued-gaps {
+  margin-block: var(--layout-md);
+
+  section:not(:has(> .type-progress:last-child)) + section > & { margin-top: var(--layout-hairline); }
+  section:has(> :is([data-trace-media], [data-transcript-user-input]):last-child) + section > & { margin-top: 0; }
+  &:not(:last-child, :has(+ .type-progress)) { margin-bottom: var(--layout-compact); }
 }
 
 @utility shimmer-text {
