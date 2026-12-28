@@ -160,58 +160,27 @@ impl Pokka {
         let latents = self.voice(&part.voice)?;
         let tokens = self.frontend.encode(language, text, None);
         let expected = expected_samples(language, &self.frontend.normalize(language, text, None));
+        let line = Line {
+            tokens: &tokens,
+            latents: &latents,
+            seed: u64::from(part.seed),
+            max_steps: default_chunk_max_steps(tokens.len()),
+            speed: TEMPO,
+            // A short sentence can miss its end and go on with invented words.
+            silence: short_chunk_silence_samples(text, tokens.len()),
+        };
         self.with_speaker(turns.is_wide, |speaker| {
-            let mut best: Option<(usize, Vec<f32>)> = None;
-            for take in 0..TAKES {
-                let line = Line {
-                    tokens: &tokens,
-                    latents: &latents,
-                    seed: u64::from(part.seed.wrapping_add(take)),
-                    max_steps: default_chunk_max_steps(tokens.len()),
-                    speed: TEMPO,
-                    // A short sentence can miss its end and go on with invented words.
-                    silence: short_chunk_silence_samples(text, tokens.len()),
-                };
-                let mut pcm = Vec::new();
-                let mut sent = 0;
-                let mut turn = turns.next();
-                if turn.is_none() {
-                    return Ok(());
-                }
-                speaker
-                    .say_line(&line, |piece| {
-                        turn = None;
-                        pcm.extend_from_slice(piece);
-                        if is_live && pcm.len() >= *expected.start() {
-                            let ready = pcm.get(sent..).unwrap_or_default();
-                            sent = pcm.len();
-                            // Sound past the longest speech is invented.
-                            if !sink(ready) || sent > *expected.end() {
-                                return false;
-                            }
-                        }
-                        turn = turns.next();
-                        turn.is_some()
-                    })
-                    .map_err(|_| "Pokka cannot speak this text")?;
-                drop(turn);
-                if (turns.cancelled)() || sent > 0 {
-                    return Ok(());
-                }
-                let miss = expected.start().saturating_sub(pcm.len())
-                    + pcm.len().saturating_sub(*expected.end());
-                if best.as_ref().is_none_or(|(least, _)| miss < *least) {
-                    best = Some((miss, pcm));
-                }
-                if miss == 0 {
-                    break;
-                }
-            }
-            if let Some((_, pcm)) = best {
-                sink(&pcm);
-            }
-            Ok(())
+            speak_takes(speaker, line, part.seed, expected, is_live, turns, sink)
         })
+    }
+
+    fn sentence(&self, part: &Part, turns: &Turns<'_>) -> Result<Vec<f32>, String> {
+        let mut sound = Vec::new();
+        self.say(part, false, turns, &mut |pcm| {
+            sound.extend_from_slice(pcm);
+            true
+        })?;
+        Ok(sound)
     }
 
     /// Speak sentences beside each other. `sink` gets each one in order, as soon as it is ready.
@@ -231,18 +200,13 @@ impl Pokka {
         let speak = || {
             let _worker = AheadWorker(&ahead);
             while let Some((at, part)) = ahead.next(parts, &is_over) {
-                let mut sound = Vec::new();
                 let turns = Turns {
                     cores,
                     is_wide,
                     need: &|| need(ahead.is_awaited(at)),
                     cancelled: &is_over,
                 };
-                let said = self.say(part, false, &turns, &mut |pcm| {
-                    sound.extend_from_slice(pcm);
-                    true
-                });
-                ahead.finish(at, said.map(|()| sound));
+                ahead.finish(at, self.sentence(part, &turns));
             }
         };
         std::thread::scope(|scope| {
@@ -250,23 +214,73 @@ impl Pokka {
                 ahead.state().workers += 1;
                 scope.spawn(speak);
             }
-            let mut result = Ok(());
-            for (at, part) in parts.iter().enumerate() {
-                match ahead.wait(at) {
-                    Ok(sound) if !cancelled() && sink(part, &sound) => {}
-                    Ok(_) => break,
-                    Err(_) if cancelled() => break,
-                    Err(message) => {
-                        result = Err(message);
-                        break;
-                    }
-                }
-            }
+            let result = ahead.play(parts, cancelled, sink);
             stopped.store(true, Ordering::Release);
             ahead.wake();
             result
         })
     }
+}
+
+fn send_ready(
+    pcm: &[f32],
+    sent: &mut usize,
+    limit: usize,
+    sink: &mut dyn FnMut(&[f32]) -> bool,
+) -> bool {
+    let ready = pcm.get(*sent..).unwrap_or_default();
+    *sent = pcm.len();
+    // Sound past the longest speech is invented.
+    sink(ready) && *sent <= limit
+}
+
+fn speak_takes(
+    speaker: &mut Speaker,
+    mut line: Line<'_>,
+    seed: u32,
+    expected: std::ops::RangeInclusive<usize>,
+    is_live: bool,
+    turns: &Turns<'_>,
+    sink: &mut dyn FnMut(&[f32]) -> bool,
+) -> Result<(), String> {
+    let mut best: Option<(usize, Vec<f32>)> = None;
+    for take in 0..TAKES {
+        line.seed = u64::from(seed.wrapping_add(take));
+        let mut pcm = Vec::new();
+        let mut sent = 0;
+        let mut turn = turns.next();
+        if turn.is_none() {
+            return Ok(());
+        }
+        speaker
+            .say_line(&line, |piece| {
+                turn = None;
+                pcm.extend_from_slice(piece);
+                let ready = is_live && pcm.len() >= *expected.start();
+                if ready && !send_ready(&pcm, &mut sent, *expected.end(), sink) {
+                    return false;
+                }
+                turn = turns.next();
+                turn.is_some()
+            })
+            .map_err(|_| "Pokka cannot speak this text")?;
+        drop(turn);
+        if (turns.cancelled)() || sent > 0 {
+            return Ok(());
+        }
+        let miss =
+            expected.start().saturating_sub(pcm.len()) + pcm.len().saturating_sub(*expected.end());
+        if best.as_ref().is_none_or(|(least, _)| miss < *least) {
+            best = Some((miss, pcm));
+        }
+        if miss == 0 {
+            break;
+        }
+    }
+    if let Some((_, pcm)) = best {
+        sink(&pcm);
+    }
+    Ok(())
 }
 
 /// How a sentence gets its cores.
@@ -302,6 +316,23 @@ struct AheadState {
 }
 
 impl Ahead {
+    fn play(
+        &self,
+        parts: &[Part],
+        cancelled: &dyn Fn() -> bool,
+        sink: &mut dyn FnMut(&Part, &[f32]) -> bool,
+    ) -> Result<(), String> {
+        for (at, part) in parts.iter().enumerate() {
+            match self.wait(at) {
+                Ok(sound) if !cancelled() && sink(part, &sound) => {}
+                Ok(_) => break,
+                Err(_) if cancelled() => break,
+                Err(message) => return Err(message),
+            }
+        }
+        Ok(())
+    }
+
     fn state(&self) -> MutexGuard<'_, AheadState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -567,6 +598,16 @@ impl Worker {
             .collect()
     }
 
+    fn requested_voice(&self, id: Option<&str>) -> Result<Option<&Voice>, String> {
+        id.map(|id| {
+            self.pokka_presets()
+                .iter()
+                .find(|voice| voice.id == id)
+                .ok_or_else(|| format!("No Pokka voice named {id:?}"))
+        })
+        .transpose()
+    }
+
     /// Speak `text`, one sentence after the other. `sink` gets the sentence, its next sound and
     /// whether the sentence ends there. It returns false to stop. With `is_live` the first
     /// sentence arrives in pieces.
@@ -577,15 +618,7 @@ impl Worker {
         cancelled: &(dyn Fn() -> bool + Sync),
         sink: &mut dyn FnMut(&str, &[f32], bool) -> bool,
     ) -> Result<(), String> {
-        let wanted = match work.voice.as_deref() {
-            Some(id) => Some(
-                self.pokka_presets()
-                    .iter()
-                    .find(|voice| voice.id == id)
-                    .ok_or_else(|| format!("No Pokka voice named {id:?}"))?,
-            ),
-            None => None,
-        };
+        let wanted = self.requested_voice(work.voice.as_deref())?;
         let base = self.main_language(&work.text, work.language.as_deref());
         let seed = work.seed.unwrap_or(SEED);
         let Some(_reading) = self.cores.read(cancelled) else {

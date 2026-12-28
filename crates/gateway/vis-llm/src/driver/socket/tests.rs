@@ -421,7 +421,7 @@ fn measured_context_follows_the_run_not_the_shared_route() {
 fn codex_context_estimate_does_not_reject_an_accepted_request() {
     let mock = Arc::new(Mock::default());
     let driver = driver(mock.clone());
-    driver.0.config.lock().providers[0].models[0].input_limit = Some(272_000);
+    Arc::make_mut(&mut driver.0.config.lock()).providers[0].models[0].input_limit = Some(272_000);
     let input = call(vec![text_message(Role::User, "a".repeat(700_000))]);
     assert!(scripted_frames(&driver, input).is_ok());
     assert_eq!(mock.sent.lock().len(), 1);
@@ -997,7 +997,7 @@ fn provider_network_limits_override_the_driver_defaults() {
             },
         )
         .build();
-    let mut config = driver.config();
+    let mut config = Arc::unwrap_or_clone(driver.config());
     config.providers[0].network = NetworkTimeouts {
         first_byte_timeout_ms: Some(4),
         semantic_timeout_ms: Some(0),

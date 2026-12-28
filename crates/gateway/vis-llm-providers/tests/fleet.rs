@@ -211,8 +211,9 @@ fn custom_models_need_no_capability_declaration_to_offer_tools() {
     Arc::make_mut(&mut custom.models)[1].tool_call = Some(false);
     Arc::make_mut(&mut custom.models)[2].tool_call = Some(true);
     let registered = provider("openai", &["unknown"]);
+    let fleet = [custom, registered];
     let ordered = candidates(
-        &[custom, registered],
+        &fleet,
         &DefaultModels::default(),
         &RoutePolicy {
             needs_tools: true,
@@ -220,7 +221,7 @@ fn custom_models_need_no_capability_declaration_to_offer_tools() {
         },
     );
     assert_eq!(
-        ordered.iter().map(|p| p.model.as_str()).collect::<Vec<_>>(),
+        ordered.iter().map(|p| p.model).collect::<Vec<_>>(),
         ["unknown", "yes"]
     );
     assert!(ordered.iter().all(|p| p.provider == "private-api"));
@@ -750,13 +751,18 @@ fn codex_lists_only_its_three_chat_models() {
     assert_eq!(row["model_details"].as_array().unwrap().len(), 3);
 
     // The chat router must not fall back to a crossed-out Codex model.
-    let routed = candidates(&[fleet], &DefaultModels::default(), &RoutePolicy::default());
+    let providers = [fleet];
+    let routed = candidates(
+        &providers,
+        &DefaultModels::default(),
+        &RoutePolicy::default(),
+    );
     assert_eq!(
         routed,
         ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"].map(|model| Pick {
-            provider: "openai-codex".into(),
+            provider: "openai-codex",
             account: None,
-            model: model.into()
+            model,
         })
     );
 }

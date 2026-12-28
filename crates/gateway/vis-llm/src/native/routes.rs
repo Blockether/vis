@@ -89,10 +89,10 @@ fn unknown(id: &str) -> ApiError {
 fn upstream(code: &'static str, message: &str) -> ApiError {
     ApiError::new(502, code, message)
 }
-fn pin(p: Pick) -> ModelPin {
+fn pin(p: Pick<impl Into<String>>) -> ModelPin {
     ModelPin {
-        provider: p.provider,
-        model: p.model,
+        provider: p.provider.into(),
+        model: p.model.into(),
     }
 }
 fn reauthentication_status() -> AuthStatus {
@@ -155,10 +155,11 @@ impl Routes {
         }
     }
     fn definitions(&self) -> Vec<Definition> {
-        self.driver.config().providers
+        self.driver.config().providers.clone()
     }
     fn lookup(&self, id: &str) -> Option<Definition> {
-        self.definitions().into_iter().find(|p| p.id == id)
+        let config = self.driver.config();
+        config.providers.iter().find(|p| p.id == id).cloned()
     }
     fn definition(&self, id: &str) -> Definition {
         self.lookup(id).unwrap_or_else(|| Definition {
@@ -1053,7 +1054,7 @@ impl Routing for Routes {
             &policy,
         )
         .into_iter()
-        .find(|pick| self.route_available(&pick.provider))
+        .find(|pick| self.route_available(pick.provider))
         .map(pin)
     }
 

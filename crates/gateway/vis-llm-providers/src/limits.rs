@@ -1409,25 +1409,57 @@ pub struct RateWindow {
     pub status: Option<String>,
 }
 
+/// The names of the headers that tell one kind of limit.
+macro_rules! limit_headers {
+    ($kind:literal) => {
+        (
+            $kind,
+            [
+                concat!("anthropic-ratelimit-", $kind, "-limit"),
+                concat!("x-ratelimit-limit-", $kind),
+            ],
+            [
+                concat!("anthropic-ratelimit-", $kind, "-remaining"),
+                concat!("x-ratelimit-remaining-", $kind),
+            ],
+            [
+                concat!("anthropic-ratelimit-", $kind, "-reset"),
+                concat!("x-ratelimit-reset-", $kind),
+            ],
+            concat!("anthropic-ratelimit-", $kind, "-status"),
+        )
+    };
+}
+
+type LimitHeaders = (
+    &'static str,
+    [&'static str; 2],
+    [&'static str; 2],
+    [&'static str; 2],
+    &'static str,
+);
+
+const LIMIT_HEADERS: [LimitHeaders; 3] = [
+    limit_headers!("requests"),
+    limit_headers!("tokens"),
+    limit_headers!("unified"),
+];
+
 pub fn rate_windows(headers: &Headers, now: i64) -> BTreeMap<&'static str, RateWindow> {
     let header = |name: &str| crate::ports::header(headers, name).map(str::trim);
     let mut out = BTreeMap::new();
-    for kind in ["requests", "tokens", "unified"] {
-        let a = |k| header(&format!("anthropic-ratelimit-{kind}-{k}"));
-        let o = |k| header(&format!("x-ratelimit-{k}-{kind}"));
-        let limit = a("limit")
-            .or_else(|| o("limit"))
-            .and_then(|n| n.parse().ok());
-        let remaining = a("remaining")
-            .or_else(|| o("remaining"))
-            .and_then(|n| n.parse().ok());
-        let resets_at = a("reset").and_then(epoch_or_iso_ms).or_else(|| {
-            o("reset")
+    for (kind, limit, remaining, reset, status) in LIMIT_HEADERS {
+        let first = |names: [&str; 2]| names.into_iter().find_map(header);
+        let limit = first(limit).and_then(|n| n.parse().ok());
+        let remaining = first(remaining).and_then(|n| n.parse().ok());
+        let [iso, wait] = reset;
+        let resets_at = header(iso).and_then(epoch_or_iso_ms).or_else(|| {
+            header(wait)
                 .and_then(duration_ms)
                 .and_then(|ms| i64::try_from(ms).ok())
                 .map(|ms| now.saturating_add(ms))
         });
-        let status = a("status").map(str::to_owned);
+        let status = header(status).map(str::to_owned);
         let window = RateWindow {
             limit,
             remaining,

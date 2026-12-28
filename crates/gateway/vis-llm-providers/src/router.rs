@@ -36,22 +36,55 @@ pub struct Provider {
     pub accounts: Vec<String>,
 }
 
-/// One route. `account` None is the primary account of `provider`.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Pick {
-    pub provider: String,
-    pub account: Option<String>,
-    pub model: String,
+/// One route. `account` None is the primary account of `provider`. The list of all routes
+/// borrows its names from the fleet: a request seldom needs more than the first one.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialOrd)]
+pub struct Pick<S = String> {
+    pub provider: S,
+    pub account: Option<S>,
+    pub model: S,
 }
 
-impl Pick {
-    /// The health and quota key of this route's account.
-    pub fn key(&self) -> String {
-        account_key(&self.provider, self.account.as_deref())
+impl<S: PartialEq<T>, T> PartialEq<Pick<T>> for Pick<S> {
+    fn eq(&self, other: &Pick<T>) -> bool {
+        self.same_model(other) && self.same_account(other)
+    }
+}
+
+impl<S> Pick<S> {
+    pub fn same_model<T>(&self, other: &Pick<T>) -> bool
+    where
+        S: PartialEq<T>,
+    {
+        self.provider == other.provider && self.model == other.model
     }
 
-    pub fn same_model(&self, other: &Self) -> bool {
-        self.provider == other.provider && self.model == other.model
+    pub fn same_account<T>(&self, other: &Pick<T>) -> bool
+    where
+        S: PartialEq<T>,
+    {
+        self.provider == other.provider
+            && match (&self.account, &other.account) {
+                (Some(account), Some(other)) => account == other,
+                (None, None) => true,
+                (Some(_), None) | (None, Some(_)) => false,
+            }
+    }
+}
+
+impl<S: AsRef<str>> Pick<S> {
+    pub fn borrowed(&self) -> Pick<&str> {
+        Pick {
+            provider: self.provider.as_ref(),
+            account: self.account.as_ref().map(S::as_ref),
+            model: self.model.as_ref(),
+        }
+    }
+
+    /// The health and quota key of this route's account.
+    pub fn key(&self) -> String {
+        let account = self.account.as_ref().map(S::as_ref);
+        account_key(self.provider.as_ref(), account)
     }
 }
 
@@ -144,16 +177,16 @@ pub enum Accounts {
 }
 
 impl Listed {
-    fn is_for(&self, route: &Pick) -> bool {
+    fn is_for(&self, route: &Pick<&str>) -> bool {
         self.provider == route.provider && self.model == route.model
     }
 
     /// Whether the entry is for the account of `route` alone.
-    fn names(&self, route: &Pick) -> bool {
+    fn names(&self, route: &Pick<&str>) -> bool {
         let is_account = match &self.accounts {
             Accounts::Each => false,
             Accounts::Primary => route.account.is_none(),
-            Accounts::Named(id) => route.account.as_ref() == Some(id),
+            Accounts::Named(id) => route.account == Some(id.as_str()),
         };
         is_account && self.is_for(route)
     }
@@ -166,20 +199,20 @@ pub struct RoutePolicy<'a> {
     pub chosen: Option<&'a Pick>,
     pub fallback: Option<bool>,
     pub prefer_providers: &'a [&'a str],
-    pub scores: BTreeMap<Pick, i32>,
+    pub scores: BTreeMap<Pick<&'a str>, i32>,
     pub excluded_providers: BTreeSet<String>,
-    pub excluded_models: BTreeSet<Pick>,
+    pub excluded_models: BTreeSet<Pick<&'a str>>,
     pub needs_tools: bool,
     pub needs_vision: bool,
     /// Entries in priority order. Not empty: only the pin and the routes that they allow run.
     pub models: &'a [Listed],
 }
 
-pub fn candidates(
-    fleet: &[Provider],
+pub fn candidates<'f>(
+    fleet: &'f [Provider],
     defaults: &DefaultModels,
     policy: &RoutePolicy<'_>,
-) -> Vec<Pick> {
+) -> Vec<Pick<&'f str>> {
     let (primary, fallback) = selections(fleet, defaults);
     let first = policy.pin.or(primary.as_ref());
     let mut ranked = Vec::new();
@@ -189,9 +222,9 @@ pub fn candidates(
         }
         for (mi, m) in p.models.iter().enumerate() {
             let group = Pick {
-                provider: p.id.clone(),
+                provider: p.id.as_str(),
                 account: None,
-                model: m.name.clone(),
+                model: m.name.as_str(),
             };
             let is_chosen = policy.chosen.is_some_and(|pick| pick.same_model(&group));
             // Custom models can omit capability metadata. Only an explicit
@@ -224,7 +257,7 @@ pub fn candidates(
                 .position(|v| *v == p.id)
                 .unwrap_or(usize::MAX);
             for (root, account_rank, pick) in
-                account_routes(&group, &p.accounts, first, fallback.as_ref(), policy)
+                account_routes(group, &p.accounts, first, fallback.as_ref(), policy)
             {
                 ranked.push((
                     (
@@ -245,28 +278,23 @@ pub fn candidates(
 }
 
 /// The routes of one model, one per account, each with its root rank and account rank.
-fn account_routes(
-    group: &Pick,
-    accounts: &[String],
+fn account_routes<'f>(
+    group: Pick<&'f str>,
+    accounts: &'f [String],
     first: Option<&Pick>,
     fallback: Option<&Pick>,
     policy: &RoutePolicy<'_>,
-) -> Vec<(usize, usize, Pick)> {
-    let pinned_model = first.is_some_and(|pin| pin.same_model(group));
-    let pin_account = first.and_then(|pin| pin.account.as_ref());
+) -> impl Iterator<Item = (usize, usize, Pick<&'f str>)> {
+    let pinned_model = first.is_some_and(|pin| pin.same_model(&group));
     // Entries for the pinned model limit it to their accounts too.
     let is_limited = !policy.models.is_empty()
-        && (!pinned_model || policy.models.iter().any(|m| m.is_for(group)));
-    let mut routes = Vec::new();
-    let all = core::iter::once(None).chain(accounts.iter().map(Some));
-    for (ai, account) in all.enumerate() {
-        let pick = Pick {
-            account: account.cloned(),
-            ..group.clone()
-        };
-        let pinned = pinned_model && pick.account.as_ref() == pin_account;
+        && (!pinned_model || policy.models.iter().any(|m| m.is_for(&group)));
+    let all = core::iter::once(None).chain(accounts.iter().map(|id| Some(id.as_str())));
+    all.enumerate().filter_map(move |(ai, account)| {
+        let pick = Pick { account, ..group };
+        let pinned = first.is_some_and(|pin| *pin == pick);
         if policy.fallback == Some(false) && !pinned {
-            continue;
+            return None;
         }
         let named = policy.models.iter().position(|m| m.names(&pick));
         let listed = named.or_else(|| {
@@ -275,7 +303,7 @@ fn account_routes(
         });
         let is_pin = pinned && policy.pin.is_some();
         if is_limited && !is_pin && listed.is_none() {
-            continue;
+            return None;
         }
         let root = if pinned || (pinned_model && named.is_none()) {
             0
@@ -288,9 +316,8 @@ fn account_routes(
         };
         // Rule 2: the same model on the next account before the next model.
         let account_rank = if pinned { 0 } else { ai.saturating_add(1) };
-        routes.push((root, account_rank, pick));
-    }
-    routes
+        Some((root, account_rank, pick))
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -360,7 +360,7 @@ fn fleet_rows_follow_configuration_and_live_models() {
     assert_eq!(names(), ["astra", "opus", "live"]);
     driver.invalidate("p");
     assert_eq!(names(), ["astra", "opus"]);
-    let mut config = driver.config();
+    let mut config = Arc::unwrap_or_clone(driver.config());
     config.providers[0].models.truncate(1);
     driver.configure(config);
     assert_eq!(names(), ["astra"]);
@@ -464,7 +464,7 @@ fn chosen(provider: &str, model: &str) -> CallRequest {
 fn a_chosen_model_that_does_not_exist_is_refused_before_a_request() {
     let accounts = Arc::new(Accounts::default());
     let driver = driver_for(&accounts, "p");
-    let mut config = driver.config();
+    let mut config = Arc::unwrap_or_clone(driver.config());
     config.providers.extend(
         ["anthropic-coding-plan", "opencode-go"].map(|id| Definition {
             id: id.into(),

@@ -81,7 +81,10 @@ impl Descriptions {
     }
 }
 
-fn find_model<'a>(fleet: &'a [router::Provider], pick: &Pick) -> Option<&'a Model> {
+fn find_model<'a, S>(fleet: &'a [router::Provider], pick: &Pick<S>) -> Option<&'a Model>
+where
+    String: PartialEq<S>,
+{
     fleet
         .iter()
         .find(|p| p.id == pick.provider)?
@@ -128,13 +131,13 @@ fn helper_call(image: Content, key: &str, eviction: bool) -> CallRequest {
     }
 }
 
-fn vision_routes(
+fn vision_routes<'f>(
     config: &Configured,
-    fleet: &[router::Provider],
+    fleet: &'f [router::Provider],
     primary: &Pick,
     allowed: &[Listed],
     fallback: bool,
-) -> Vec<Pick> {
+) -> Vec<Pick<&'f str>> {
     let mut helpers = router::candidates(
         fleet,
         &config.default_models,
@@ -145,7 +148,7 @@ fn vision_routes(
         },
     );
     helpers.retain(|p| p.provider == primary.provider || fallback);
-    let cost = |p: &Pick| {
+    let cost = |p: &Pick<&str>| {
         find_model(fleet, p)
             .and_then(|m| m.pricing.as_ref())
             .and_then(|rates| {
@@ -182,7 +185,7 @@ fn images(request: &mut CanonicalRequest) -> impl Iterator<Item = &mut Content> 
         .filter(|c| matches!(c, Content::Image { .. }))
 }
 
-fn image_note(reply: FinalResponse, pick: &Pick) -> Option<String> {
+fn image_note(reply: FinalResponse, pick: &Pick<&str>) -> Option<String> {
     let mut message = Message::new(Role::Assistant, reply.parts);
     message.finish = reply.finish;
     let text = vis_engine::transcript::answer_text(&message)?;
@@ -302,7 +305,7 @@ impl ModelDriver {
                     &input,
                     config,
                     fleet,
-                    std::slice::from_ref(primary),
+                    &[primary.borrowed()],
                     self.now().saturating_add(15000),
                     Some(call),
                 )
@@ -328,7 +331,7 @@ impl ModelDriver {
         input: &CallRequest,
         config: &Configured,
         fleet: &[router::Provider],
-        helpers: &[Pick],
+        helpers: &[Pick<&str>],
         end: u64,
         parent: Option<&CallRequest>,
     ) -> Option<String> {
@@ -337,7 +340,7 @@ impl ModelDriver {
             if self.now() >= end || self.budget_spent().is_some() {
                 break;
             }
-            if !tried.insert(&pick.provider) || !self.route_available(&pick.provider) {
+            if !tried.insert(&pick.provider) || !self.route_available(pick.provider) {
                 continue;
             }
             let def = config.providers.iter().find(|d| d.id == pick.provider)?;
@@ -346,7 +349,7 @@ impl ModelDriver {
             let target = Target {
                 def,
                 model,
-                account: pick.account.as_deref(),
+                account: pick.account,
             };
             let response = Box::pin(self.run_pick(input, &slot, target, true, || {}));
             let until = end.min(self.now().saturating_add(15_000));
@@ -395,8 +398,8 @@ impl ModelDriver {
                     .map(crate::pricing::Breakdown::total);
                 let stats = serde_json::json!(Caption {
                     caption_usage: reply.usage.as_ref(),
-                    caption_model: &pick.model,
-                    caption_provider: &pick.provider,
+                    caption_model: pick.model,
+                    caption_provider: pick.provider,
                     caption_cost_usd: cost,
                 });
                 self.0
@@ -433,9 +436,9 @@ fn descriptions_survive_restart_but_failed_attempts_expire() {
 fn only_complete_image_descriptions_can_be_cached() {
     use vis_llm_providers::canonical::FinishReason;
     let pick = Pick {
-        provider: "anthropic".into(),
+        provider: "anthropic",
         account: None,
-        model: "claude-opus-5-6".into(),
+        model: "claude-opus-5-6",
     };
     let note = |finish| {
         image_note(

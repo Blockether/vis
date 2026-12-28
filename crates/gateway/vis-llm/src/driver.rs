@@ -266,7 +266,8 @@ impl core::fmt::Debug for ModelDriver {
 }
 
 struct Driver {
-    config: Lock<Configured>,
+    /// Each request reads it. A change puts another one in its place.
+    config: Lock<Arc<Configured>>,
     live: Lock<BTreeMap<String, Vec<Model>>>,
     /// Provider rows without accounts. Every change of `config` or `live` clears them.
     rows: Lock<Option<Vec<router::Provider>>>,
@@ -419,7 +420,7 @@ impl ModelDriver {
         credentials: Arc<dyn Credentials>,
     ) -> ModelDriverBuilder {
         ModelDriverBuilder(Driver {
-            config: config.without_duplicate_ids().into(),
+            config: Lock::new(Arc::new(config.without_duplicate_ids())),
             live: Lock::default(),
             rows: Lock::default(),
             health: Arc::default(),
@@ -460,7 +461,7 @@ impl ModelDriver {
             .iter()
             .map(|def| def.id.clone())
             .collect::<BTreeSet<_>>();
-        let mut config = self.config();
+        let mut config = Arc::unwrap_or_clone(self.config());
         config.providers.retain(|def| !ids.contains(&def.id));
         config.providers.extend(definitions);
         let credentials = Arc::new(ScopedCredentials {
@@ -508,11 +509,13 @@ impl ModelDriver {
         }
     }
 
-    pub fn config(&self) -> Configured {
-        self.0.config.lock().clone()
+    pub fn config(&self) -> Arc<Configured> {
+        Arc::clone(&self.0.config.lock())
     }
     pub fn configure(&self, config: Configured) {
-        self.0.config.replace(config.without_duplicate_ids());
+        self.0
+            .config
+            .replace(Arc::new(config.without_duplicate_ids()));
         self.0.rows.replace(None);
     }
     /// The health map of a health key: the project's own for its providers.
@@ -606,8 +609,8 @@ impl ModelDriver {
     }
 
     /// Whether only the model of `pick` is held: its account is open, the model is not.
-    fn model_blocked(&self, pick: &Pick) -> bool {
-        let key = self.health_key(&pick.provider, pick.account.as_deref());
+    fn model_blocked(&self, pick: &Pick<&str>) -> bool {
+        let key = self.health_key(pick.provider, pick.account);
         let health = self.health(&key).lock();
         let now = self.now();
         let open = |key: &str, auth| {
@@ -616,7 +619,7 @@ impl ModelDriver {
                 Admission::Ready | Admission::Trial
             )
         };
-        open(&key, true) && !open(&router::model_key(&key, &pick.model), false)
+        open(&key, true) && !open(&router::model_key(&key, pick.model), false)
     }
 
     /// Fallback account ids of `provider`, in order. The primary is not listed.
@@ -660,17 +663,15 @@ impl ModelDriver {
     }
     /// Match the selected model and transport before skipping local transcription.
     pub fn accepts_audio(&self, route: &Route, mime: &str) -> bool {
-        let config = self.0.config.lock();
+        let config = self.config();
         let Some(def) = config.providers.iter().find(|p| p.id == route.provider) else {
             return false;
         };
-        let live = self.0.live.lock();
-        let models = live.get(&def.id).map(Vec::as_slice).unwrap_or_default();
-        def.row(&self.0.catalog, models).models.iter().any(|model| {
-            model.name == route.model
-                && model.input_modalities.contains("audio")
+        let is_accepted = self.listed(route, |model| {
+            model.input_modalities.contains("audio")
                 && vis_llm_providers::codec::accepts_recording(def.style_for(model), &def.id, mime)
-        })
+        });
+        is_accepted.unwrap_or_default()
     }
 
     /// Keep the models that a provider lists. A list that did not change keeps the rows.
@@ -1010,13 +1011,13 @@ fn is_model_missing(failed: &Failed) -> bool {
 
 /// The provider says that the chosen model does not exist. That is an answer, not an outage:
 /// no other model takes its place.
-fn replaces_missing(chosen: Option<&Pick>, next: &Pick, last: Option<&Failed>) -> bool {
+fn replaces_missing(chosen: Option<&Pick>, next: &Pick<&str>, last: Option<&Failed>) -> bool {
     chosen.is_some_and(|chosen| !chosen.same_model(next)) && last.is_some_and(is_model_missing)
 }
 
 fn fallback_event(
-    from: &Pick,
-    to: &Pick,
+    from: &Pick<&str>,
+    to: &Pick<&str>,
     failed: &Failed,
     now: i64,
     elapsed: u64,
@@ -1041,10 +1042,10 @@ fn fallback_event(
         kind,
         reason,
         status: failed.failure.status.into(),
-        from_provider: &from.provider,
-        from_model: &from.model,
-        to_provider: &to.provider,
-        to_model: &to.model,
+        from_provider: from.provider,
+        from_model: from.model,
+        to_provider: to.provider,
+        to_model: to.model,
         at_ms: now,
         error: &failed.failure.message,
         elapsed_ms: timed.then_some(elapsed),
@@ -1285,13 +1286,14 @@ impl ModelDriver {
 
     /// Whether the kept list of the provider has this model.
     pub fn lists(&self, route: &Route) -> bool {
-        self.listed(route).is_some()
+        self.listed(route, |_| ()).is_some()
     }
 
-    fn listed(&self, route: &Route) -> Option<Model> {
+    /// Read the model of the route in the kept list of its provider.
+    fn listed<R>(&self, route: &Route, read: impl FnOnce(&Model) -> R) -> Option<R> {
         self.with_rows(|rows| {
             let row = rows.iter().find(|row| row.id == route.provider)?;
-            row.models.iter().find(|m| m.name == route.model).cloned()
+            row.models.iter().find(|m| m.name == route.model).map(read)
         })
     }
 
@@ -1307,17 +1309,17 @@ impl ModelDriver {
             ));
         };
         let preset = preset(provider).copied();
-        let found = self.listed(route).or_else(|| {
+        let is_offered = |model: &Model| catalog::offered(preset, model);
+        let found = self.listed(route, is_offered).or_else(|| {
             let known = self.0.catalog.lookup(def.preset_or_custom(), model);
             let is_unknown = known == Model::from_name(model);
             let has_list = || {
                 let live = self.0.live.lock();
                 live.get(provider).is_some_and(|models| !models.is_empty())
             };
-            (!is_unknown || preset.is_none() || !has_list()).then_some(known)
+            (!is_unknown || preset.is_none() || !has_list()).then(|| is_offered(&known))
         });
-        let is_offered = found.is_some_and(|found| catalog::offered(preset, &found));
-        (!is_offered).then(|| format!("{provider} does not offer the model {model}."))
+        (found != Some(true)).then(|| format!("{provider} does not offer the model {model}."))
     }
 
     /// Fail when no turn can run the model that the session names.
@@ -1327,9 +1329,7 @@ impl ModelDriver {
         };
         let message = self.refusal(route).or_else(|| {
             let has_no_tools = !call.request.tools.is_empty()
-                && self
-                    .listed(route)
-                    .is_some_and(|m| m.tool_call == Some(false));
+                && self.listed(route, |model| model.tool_call) == Some(Some(false));
             let Route { provider, model } = route;
             has_no_tools.then(|| format!("The model {model} of {provider} cannot use tools."))
         });
@@ -1475,7 +1475,7 @@ impl ModelDriver {
             let key = pick.key();
             if replaces_missing(chosen, pick, last.as_ref())
                 || tried.contains(&key)
-                || tried.contains(&router::model_key(&key, &pick.model))
+                || tried.contains(&router::model_key(&key, pick.model))
             {
                 continue;
             }
@@ -1489,19 +1489,18 @@ impl ModelDriver {
                 continue;
             };
             let standby = order.get(index + 1..).unwrap_or_default().iter().find(|p| {
-                let other = p.key();
-                other != key
-                    && !tried.contains(&other)
-                    && self.account_available(&p.provider, p.account.as_deref())
+                !p.same_account(pick)
+                    && !tried.contains(&p.key())
+                    && self.account_available(p.provider, p.account)
             });
-            if standby.is_some() && pick.account.is_none() && self.auth_rejected(&pick.provider) {
+            if standby.is_some() && pick.account.is_none() && self.auth_rejected(pick.provider) {
                 tried.insert(key);
                 continue;
             }
             let target = Target {
                 def,
                 model,
-                account: pick.account.as_deref(),
+                account: pick.account,
             };
             let start = self.now();
             let failed =
@@ -1514,15 +1513,15 @@ impl ModelDriver {
                         );
                         // A route the router refused sent nothing, but the switch is still a fallback.
                         let event = event.or_else(|| {
-                            skipped.take().map(|from: &Pick| {
+                            skipped.take().map(|from: &Pick<&str>| {
                                 serde_json::json!(Fallback {
                                     kind: "llm.routing/provider-fallback",
                                     reason: "provider-unavailable",
                                     status: Nullable::Absent,
-                                    from_provider: &from.provider,
-                                    from_model: &from.model,
-                                    to_provider: &pick.provider,
-                                    to_model: &pick.model,
+                                    from_provider: from.provider,
+                                    from_model: from.model,
+                                    to_provider: pick.provider,
+                                    to_model: pick.model,
                                     at_ms: self.0.clock.wall_ms(),
                                     error: "Provider unavailable",
                                     elapsed_ms: None,
@@ -1535,7 +1534,7 @@ impl ModelDriver {
                 {
                     Ok(mut reply) => {
                         reply.continuation.routing_trace = trace;
-                        reply.continuation.account.clone_from(&pick.account);
+                        reply.continuation.account = pick.account.map(Into::into);
                         self.charge_pick(
                             &fleet,
                             target,
@@ -1562,7 +1561,7 @@ impl ModelDriver {
             if !is_model_missing(&failed) {
                 // A block of one model leaves the account's other models (step 5).
                 tried.insert(if self.model_blocked(pick) {
-                    router::model_key(&key, &pick.model)
+                    router::model_key(&key, pick.model)
                 } else {
                     key
                 });
@@ -1599,12 +1598,12 @@ impl ModelDriver {
         }))
     }
 
-    fn media_exclusions(
+    fn media_exclusions<'f>(
         &self,
         call: &CallRequest,
         config: &Configured,
-        fleet: &[router::Provider],
-    ) -> BTreeSet<Pick> {
+        fleet: &'f [router::Provider],
+    ) -> BTreeSet<Pick<&'f str>> {
         let parts: Vec<_> = call
             .request
             .messages
@@ -1634,9 +1633,9 @@ impl ModelDriver {
                             )
                     }) {
                         excluded.insert(Pick {
-                            provider: provider.id.clone(),
+                            provider: provider.id.as_str(),
                             account: None,
-                            model: model.name.clone(),
+                            model: model.name.as_str(),
                         });
                     }
                 }
