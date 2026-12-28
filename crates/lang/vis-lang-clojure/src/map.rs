@@ -4,13 +4,13 @@
 //! and a REPL evaluation the same way.
 
 use crate::answer::{
-    Evaluated, Failure, Finding, FormattedFile, Linted, Measured, ReaderProblem, Repl, ReplStatus,
-    Tested,
+    Evaluated, Failure, Finding, FindingLevel, FormattedFile, Gap, Linted, Measured, ReaderProblem,
+    Repl, ReplStatus, Tested,
 };
 use vis_lang::line_changes;
 use vis_lang::results::{
-    CoverageResult, Diagnostic, FormatResult, Level, LintResult, ReplResult, ReplSession,
-    TestFailure, TestResult,
+    CoverageGap, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind, Level,
+    LintResult, ReplResult, ReplSession, TestFailure, TestResult,
 };
 
 /// The language every result names.
@@ -31,7 +31,11 @@ fn diagnostic(finding: Finding) -> Diagnostic {
         path: finding.file,
         line: finding.row,
         column: finding.col,
-        level: finding.level.unwrap_or(Level::Warning),
+        level: match finding.level {
+            FindingLevel::Error => Level::Error,
+            FindingLevel::Info => Level::Info,
+            FindingLevel::Warning => Level::Warning,
+        },
         message: finding.message,
         rule: or(finding.rule, &finding.provider),
     }
@@ -87,11 +91,30 @@ fn failure(fault: Failure) -> TestFailure {
     }
 }
 
+/// A library coverage gap as a contract gap.
+fn gap(one: Gap) -> CoverageGap {
+    CoverageGap {
+        line: one.line,
+        end_line: one.end_line,
+        kind: one.kind.unwrap_or(GapKind::Expression),
+        detail: one.detail,
+    }
+}
+
 /// A library coverage answer, or why it measured nothing.
 fn coverage(measured: Measured, root: &str) -> Result<CoverageResult, String> {
     if !measured.error.is_empty() {
         return Err(measured.error);
     }
+    let files = measured.files.into_iter().map(|one| FileCoverage {
+        path: one.path,
+        covered: one.covered,
+        total: one.total,
+        branches_covered: one.branches_covered,
+        branches_total: one.branches_total,
+        gaps: one.gaps.into_iter().map(gap).collect(),
+    });
+    let files: Vec<FileCoverage> = files.collect();
     let report = if measured.report.is_empty() {
         String::new()
     } else {
@@ -101,7 +124,7 @@ fn coverage(measured: Measured, root: &str) -> Result<CoverageResult, String> {
             .into_owned()
     };
     let unit = or(measured.unit, "expressions");
-    Ok(CoverageResult::of(LANGUAGE, unit, measured.files, report))
+    Ok(CoverageResult::of(LANGUAGE, unit, files, report))
 }
 
 /// Keep the cause at the start and the runner summary at the end.
