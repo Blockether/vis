@@ -1,5 +1,9 @@
 //! Preset data from the Vis picker and provider table.
-use crate::{canonical::CacheTtl, codec::ProviderFacts, ports::Headers};
+use crate::{
+    canonical::CacheTtl,
+    codec::{ProviderFacts, open},
+    ports::Headers,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use vis_contract::provider::Billing;
@@ -174,6 +178,16 @@ pub fn effective_base<'a>(
         Some(base) if base != preset.base_url => base,
         _ => token.or(explicit).unwrap_or(preset.base_url),
     }
+}
+
+/// How Vis asks LM Studio to choose the words.
+#[derive(Serialize)]
+struct Sampling {
+    temperature: f64,
+    top_p: f64,
+    top_k: u64,
+    min_p: f64,
+    presence_penalty: f64,
 }
 
 /// The preset IDs in the order of the list.
@@ -860,13 +874,13 @@ impl Preset {
             ..ProviderFacts::default()
         };
         if self.id == "lmstudio" {
-            facts.extra_body = Map::from_iter([
-                ("temperature".into(), serde_json::json!(0.6)),
-                ("top_p".into(), serde_json::json!(0.95)),
-                ("top_k".into(), serde_json::json!(20)),
-                ("min_p".into(), serde_json::json!(0.0)),
-                ("presence_penalty".into(), serde_json::json!(1.5)),
-            ]);
+            facts.extra_body = open(Sampling {
+                temperature: 0.6,
+                top_p: 0.95,
+                top_k: 20,
+                min_p: 0.0,
+                presence_penalty: 1.5,
+            });
         }
         facts
     }

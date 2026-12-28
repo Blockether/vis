@@ -65,6 +65,67 @@ enum Phase {
     Commentary,
 }
 
+/// A reasoning item for a text without a signature.
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "reasoning")]
+struct ReasoningItem<'a> {
+    summary: [Summary<'a>; 1],
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "summary_text")]
+struct Summary<'a> {
+    text: &'a str,
+}
+
+/// The fields after the input. The field order is the order on the wire.
+#[derive(Serialize)]
+struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(flatten)]
+    codex: Option<CodexDefaults>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_cache_key: Option<String>,
+}
+
+/// What Vis asks of Codex. The options of the user can replace each field.
+#[derive(Serialize)]
+struct CodexDefaults {
+    store: bool,
+    include: [&'static str; 1],
+    reasoning: ReasoningSummary,
+    text: Verbosity,
+}
+
+#[derive(Serialize)]
+struct ReasoningSummary {
+    summary: &'static str,
+}
+
+#[derive(Serialize)]
+struct Verbosity {
+    verbosity: &'static str,
+}
+
+const CODEX_DEFAULTS: CodexDefaults = CodexDefaults {
+    store: false,
+    include: ["reasoning.encrypted_content"],
+    reasoning: ReasoningSummary { summary: "auto" },
+    text: Verbosity { verbosity: "low" },
+};
+
+/// The fields that make a request body a frame of the socket.
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "response.create")]
+struct Create<'a> {
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_response_id: Option<&'a str>,
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 enum WireOutput {
@@ -153,9 +214,11 @@ fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Opt
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .filter(|item| view::<Item<'_>>(item).kind == "reasoning")
         .or_else(|| {
-            (!text.trim().is_empty()).then(
-                || json!({"type":"reasoning","summary":[{"type":"summary_text","text":text}]}),
-            )
+            (!text.trim().is_empty()).then(|| {
+                json!(ReasoningItem {
+                    summary: [Summary { text }],
+                })
+            })
         })?;
     let known: Item<'_> = view(&item);
     let is_bare = known.summary.is_empty() && known.content.is_empty();
@@ -179,7 +242,7 @@ fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Opt
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
     let (mut http, body) = request_parts(request, facts, None);
-    http.body = encoded(body);
+    http.body = json_bytes(&body);
     http
 }
 
@@ -329,24 +392,13 @@ fn request_parts(
         ("model".to_owned(), json!(request.model)),
         ("input".to_owned(), Value::Array(input)),
     ]);
-    optional(
-        &mut body,
-        "instructions",
-        instructions.filter(|s| !s.trim().is_empty()),
-    );
     let stream = codex || stream_requested(request, facts);
-    if stream {
-        body.insert("stream".into(), true.into());
-    }
-    if codex {
-        body.extend([
-            ("store".into(), json!(false)),
-            ("include".into(), json!(["reasoning.encrypted_content"])),
-            ("reasoning".into(), json!({"summary":"auto"})),
-            ("text".into(), json!({"verbosity":"low"})),
-        ]);
-    }
-    optional(&mut body, "prompt_cache_key", cache_key::cache_key(request));
+    body.extend(open(Settings {
+        instructions: instructions.filter(|s| !s.trim().is_empty()),
+        stream: stream.then_some(true),
+        codex: codex.then_some(CODEX_DEFAULTS),
+        prompt_cache_key: cache_key::cache_key(request),
+    }));
     merge_extra(
         &mut body,
         facts,
@@ -643,24 +695,23 @@ impl CodexSocketRequest {
         cache: &mut FieldCache,
     ) -> Vec<u8> {
         let mut body = self.stable.clone();
-        let mut input = self.input.as_slice();
-        body.insert("type".into(), json!("response.create"));
-        body.insert("stream".into(), json!(true));
-        if let Some((cursor, start)) = continuation
-            && !warmup
-            && cursor.scope == self.scope
-            && cursor.stable == self.stable
-            && let Some(suffix) = self.input.get(start..)
-        {
-            input = suffix;
-            body.insert("previous_response_id".into(), json!(cursor.response_id));
-        }
-        body.insert("input".into(), json!(input));
+        let next = continuation
+            .filter(|(cursor, _)| {
+                !warmup && cursor.scope == self.scope && cursor.stable == self.stable
+            })
+            .and_then(|(cursor, start)| Some((cursor, self.input.get(start..)?)));
+        let input = next.map_or(self.input.as_slice(), |(_, suffix)| suffix);
+        let previous_response_id = next.map(|(cursor, _)| cursor.response_id.as_str());
+        body.extend(open(Create {
+            stream: true,
+            previous_response_id,
+        }));
+        body.insert("input".into(), input.to_vec().into());
         if let Some(turn_state) = turn_state {
             section(&mut body, "client_metadata").insert(TURN_STATE.into(), turn_state.into());
         }
         if warmup {
-            body.insert("generate".into(), json!(false));
+            body.insert("generate".into(), false.into());
         }
         #[expect(
             clippy::expect_used,
@@ -1128,7 +1179,9 @@ impl StreamCodec for Stream {
             }
             "response.refusal.delta" | "response.refusal.done" => {
                 if let Some(text) = frame.refusal {
-                    self.output.data.continuation.stop_details = Some(json!({"reason":text}));
+                    let reason = Some(text);
+                    self.output.data.continuation.stop_details =
+                        Some(json!(StopDetails { reason }));
                 }
             }
             "response.completed" | "response.done" | "response.incomplete" | "response.failed" => {

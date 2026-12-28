@@ -5,6 +5,28 @@ mod history;
 
 pub use history::{History, HistorySpan};
 
+/// The fields after the messages. The field order is the order on the wire.
+#[derive(Serialize)]
+struct Settings<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_cache_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    include_usage: bool,
+}
+
 /// The field order is the order on the wire.
 #[derive(Serialize)]
 struct WireMessage<'a> {
@@ -214,27 +236,18 @@ pub fn build_request_with_history(
         ("model".to_owned(), json!(request.model)),
         ("messages".to_owned(), messages),
     ]);
-    optional(
-        &mut body,
-        "reasoning_effort",
-        request.reasoning_effort.clone(),
-    );
-    optional(
-        &mut body,
-        if facts.completion_token_limit {
-            "max_completion_tokens"
-        } else {
-            "max_tokens"
-        },
-        request.max_tokens,
-    );
-    optional(&mut body, "prompt_cache_key", cache_key::cache_key(request));
-    if stream_requested(request, facts) {
-        body.insert("stream".into(), true.into());
-        if !facts.disable_stream_usage {
-            body.insert("stream_options".into(), json!({"include_usage":true}));
-        }
-    }
+    let is_stream = stream_requested(request, facts);
+    let has_new_limit = facts.completion_token_limit;
+    body.extend(open(Settings {
+        reasoning_effort: request.reasoning_effort.as_deref(),
+        max_completion_tokens: request.max_tokens.filter(|_| has_new_limit),
+        max_tokens: request.max_tokens.filter(|_| !has_new_limit),
+        prompt_cache_key: cache_key::cache_key(request),
+        stream: is_stream.then_some(true),
+        stream_options: (is_stream && !facts.disable_stream_usage).then_some(StreamOptions {
+            include_usage: true,
+        }),
+    }));
     merge_extra(&mut body, facts, &["tools", "tool_choice"]);
     if facts.disable_stream_usage {
         body.remove("stream_options");
@@ -249,16 +262,16 @@ pub fn build_request_with_history(
         Some(Ok(bytes)) => bytes,
         Some(Err(_)) => {
             body.insert("messages".into(), render_messages());
-            encoded(body)
+            json_bytes(&body)
         }
-        None => encoded(body),
+        None => json_bytes(&body),
     };
     inference_post_bytes(
         request,
         facts,
         "/chat/completions",
         body,
-        stream_requested(request, facts),
+        is_stream,
         Headers::new(),
     )
 }
@@ -403,8 +416,8 @@ impl Output {
         if !delta.refusal.is_empty() {
             let details = &mut self.data.continuation.stop_details;
             let earlier: StopDetails<'_> = details.as_ref().map(view).unwrap_or_default();
-            let reason = earlier.reason.unwrap_or_default() + delta.refusal;
-            *details = Some(json!({"reason":reason}));
+            let reason = Some(earlier.reason.unwrap_or_default() + delta.refusal);
+            *details = Some(json!(StopDetails { reason }));
         }
         let mut content = String::new();
         content_text(&delta.content, &mut content);

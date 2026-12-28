@@ -1,12 +1,15 @@
 //! Pure credential adapters. The host owns consent, callbacks, time, and private storage.
-use crate::ports::{EntropyPort, Headers, HttpRequest, Method, PortError};
+use crate::{
+    codec::json_bytes,
+    ports::{EntropyPort, Headers, HttpRequest, Method, PortError},
+};
 use base64::{
     Engine as _,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
 };
 use core::fmt::{self, Write};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use vis_codec::etag::Sha256;
 use vis_contract::foreign::{count, filled, flag, object, read, view, word};
 
@@ -262,8 +265,38 @@ pub(crate) fn post_form(url: String, fields: &[(&str, &str)]) -> HttpRequest {
     )
 }
 
-fn post_json(url: String, body: Value) -> HttpRequest {
-    post(url, "application/json", body.to_string().into_bytes())
+fn post_json(url: String, body: &impl Serialize) -> HttpRequest {
+    post(url, "application/json", json_bytes(body))
+}
+
+/// The question for tokens to Anthropic. The field order is the order on the wire.
+#[derive(Serialize)]
+#[serde(tag = "grant_type", rename_all = "snake_case")]
+enum Grant<'a> {
+    AuthorizationCode {
+        client_id: &'a str,
+        code: &'a str,
+        state: &'a str,
+        redirect_uri: &'a str,
+        code_verifier: &'a str,
+    },
+    RefreshToken {
+        client_id: &'a str,
+        refresh_token: &'a str,
+    },
+}
+
+/// The start of the device flow of Codex.
+#[derive(Serialize)]
+struct DeviceStart<'a> {
+    client_id: &'a str,
+}
+
+/// The question if the person entered the code.
+#[derive(Serialize)]
+struct DeviceAsk<'a> {
+    device_auth_id: &'a str,
+    user_code: &'a str,
 }
 
 fn bearer_get(url: String, token: &str) -> HttpRequest {
@@ -425,7 +458,13 @@ fn exchange(
     if adapter == OAuth::Anthropic {
         return Ok(post_json(
             url,
-            json!({"grant_type":"authorization_code","client_id":client.id,"code":code,"state":state,"redirect_uri":redirect,"code_verifier":verifier}),
+            &Grant::AuthorizationCode {
+                client_id: client.id,
+                code,
+                state,
+                redirect_uri: redirect,
+                code_verifier: verifier,
+            },
         ));
     }
     let mut fields = vec![
@@ -458,7 +497,10 @@ pub fn refresh_request(
     match adapter {
         OAuth::Anthropic => Ok(post_json(
             url,
-            json!({"grant_type":"refresh_token","client_id":client.id,"refresh_token":refresh}),
+            &Grant::RefreshToken {
+                client_id: client.id,
+                refresh_token: refresh,
+            },
         )),
         OAuth::Codex => Ok(post_form(url, &fields)),
         OAuth::Antigravity => {
@@ -731,7 +773,7 @@ pub fn device_start(
     match adapter {
         OAuth::Codex => Ok(post_json(
             format!("{CODEX_DEVICE_ROOT}/usercode"),
-            json!({"client_id":client_id}),
+            &DeviceStart { client_id },
         )),
         OAuth::Copilot => Ok(copilot_headers(post_form(
             github_url(enterprise, "/login/device/code")?,
@@ -805,7 +847,10 @@ impl DeviceCode {
         match adapter {
             OAuth::Codex => Ok(post_json(
                 format!("{CODEX_DEVICE_ROOT}/token"),
-                json!({"device_auth_id":self.device,"user_code":self.user_code}),
+                &DeviceAsk {
+                    device_auth_id: &self.device,
+                    user_code: &self.user_code,
+                },
             )),
             OAuth::Copilot => Ok(copilot_headers(post_form(
                 github_url(enterprise, "/login/oauth/access_token")?,
@@ -1083,6 +1128,23 @@ struct SavedKey {
     old_api_key: Option<String>,
 }
 
+/// A key as Vis saves it. The field order is the order in the file.
+#[derive(Serialize)]
+struct NewKey<'a> {
+    api_key: &'a str,
+    saved_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<&'static str>,
+}
+
+/// The row of a plan in a key book. Vis keeps each field of the other plans.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum BookRow<'a> {
+    Kept(OrderedObject<Value>),
+    New(NewKey<'a>),
+}
+
 impl KeyBook {
     pub fn read(self, bytes: &[u8]) -> Option<String> {
         let book: Value = serde_json::from_slice(bytes).ok()?;
@@ -1110,29 +1172,28 @@ impl KeyBook {
         now: i64,
         from_env: bool,
     ) -> Option<Vec<u8>> {
-        let slice = key.map(str::trim).filter(|s| !s.is_empty()).map(|key| {
-            let mut fields = vec![
-                ("api_key".into(), json!(key)),
-                ("saved_at".into(), json!(now)),
-            ];
-            if from_env {
-                fields.push(("from".into(), json!("env-var")));
-            }
-            OrderedObject(fields)
+        let key = key.map(str::trim).filter(|s| !s.is_empty());
+        let slice = key.map(|api_key| NewKey {
+            api_key,
+            saved_at: now,
+            from: from_env.then_some("env-var"),
         });
         let Some(plan) = self.plan else {
             return slice.as_ref().map(file_json);
         };
-        let mut book: OrderedObject<OrderedObject<Value>> =
+        let saved: OrderedObject<OrderedObject<Value>> =
             serde_json::from_slice(existing).unwrap_or_else(|_| OrderedObject(Vec::new()));
+        let rows = saved.0.into_iter();
+        let rows = rows.map(|(plan, row)| (plan, BookRow::Kept(row)));
+        let mut book = OrderedObject(rows.collect());
         let position = book.0.iter().position(|(key, _)| key == plan);
         match (position, slice) {
             (Some(i), Some(row)) => {
                 if let Some(entry) = book.0.get_mut(i) {
-                    entry.1 = row;
+                    entry.1 = BookRow::New(row);
                 }
             }
-            (None, Some(row)) => book.0.push((plan.into(), row)),
+            (None, Some(row)) => book.0.push((plan.into(), BookRow::New(row))),
             (Some(i), None) => drop(book.0.remove(i)),
             (None, None) => {}
         }

@@ -1,8 +1,61 @@
 //! Resolve reasoning controls after the router selects a model and API style.
-use crate::{catalog::Model, presets::ApiStyle};
-use serde_json::{Map, Value, json};
+use crate::{catalog::Model, codec::open, presets::ApiStyle};
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 const RUNGS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// The fields of a request that control reasoning. The field order is the order on the wire.
+#[derive(Default, Serialize)]
+struct Controls {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Thinking>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<OutputConfig>,
+    #[serde(rename = "thinkingConfig", skip_serializing_if = "Option::is_none")]
+    thinking_config: Option<ThinkingConfig>,
+}
+
+/// How a Claude or GLM model thinks.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Thinking {
+    Adaptive {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display: Option<Display>,
+    },
+    BetweenTools,
+    Disabled,
+    Enabled {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        budget_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clear_thinking: Option<bool>,
+    },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Display {
+    Omitted,
+    Summarized,
+}
+
+#[derive(Serialize)]
+struct OutputConfig {
+    effort: &'static str,
+}
+
+/// How a Gemini model thinks.
+#[derive(Serialize)]
+enum ThinkingConfig {
+    #[serde(rename = "thinkingBudget")]
+    Budget(u64),
+    #[serde(rename = "thinkingLevel")]
+    Level(String),
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Wire {
@@ -125,6 +178,17 @@ pub fn controls(
     if model.reasoning != Some(true) {
         return Map::new();
     }
+    open(resolve(provider, style, model, level, effort, display))
+}
+
+fn resolve(
+    provider: &str,
+    style: ApiStyle,
+    model: &Model,
+    level: Option<&str>,
+    effort: Option<&str>,
+    display: Option<&str>,
+) -> Controls {
     let level = match level
         .map(str::trim)
         .unwrap_or_default()
@@ -142,7 +206,7 @@ pub fn controls(
         .and_then(rank)
         .and_then(|i| RUNGS.get(i).copied())
         .filter(|rung| offered.contains(rung));
-    let mut body = Map::new();
+    let mut body = Controls::default();
     let wire = wire(provider, style, model);
     match wire {
         Wire::Managed => {}
@@ -152,7 +216,7 @@ pub fn controls(
             } else {
                 offered.as_slice()
             };
-            if let Some(value) = exact.or_else(|| {
+            body.reasoning_effort = exact.or_else(|| {
                 level.and_then(|i| {
                     if i == 0 {
                         available.first().copied()
@@ -160,49 +224,43 @@ pub fn controls(
                         at_most(*[0, 2, 3, 6].get(i)?, available)
                     }
                 })
-            }) {
-                body.insert("reasoning_effort".into(), json!(value));
-            }
+            });
         }
         Wire::Claude => {
             let name = model.name.replace('.', "-");
             let always_on = mandatory_thinking(&name);
             if !always_on && name != "claude-opus-5-5" && exact.is_none() && level == Some(0) {
-                let mode = if name == "claude-sonnet-5-5" {
-                    "between_tools"
+                body.thinking = Some(if name == "claude-sonnet-5-5" {
+                    Thinking::BetweenTools
                 } else {
-                    "disabled"
-                };
-                body.insert("thinking".into(), json!({"type":mode}));
+                    Thinking::Disabled
+                });
             } else if adaptive(provider, style, model) {
-                let display = if display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted")) {
-                    "omitted"
-                } else {
-                    "summarized"
-                };
-                body.insert(
-                    "thinking".into(),
-                    json!({"type":"adaptive","display":display}),
-                );
+                let is_omitted = display.is_some_and(|d| d.trim().eq_ignore_ascii_case("omitted"));
+                body.thinking = Some(Thinking::Adaptive {
+                    display: Some(if is_omitted {
+                        Display::Omitted
+                    } else {
+                        Display::Summarized
+                    }),
+                });
                 let available = if offered.is_empty() {
                     &RUNGS[2..]
                 } else {
                     offered.as_slice()
                 };
-                if let Some(value) =
-                    exact.or_else(|| level.and_then(|i| at_most(*[0, 2, 4, 6].get(i)?, available)))
-                {
-                    body.insert("output_config".into(), json!({"effort":value}));
-                }
-            } else if let Some(value) = exact {
-                body.insert("output_config".into(), json!({"effort":value}));
+                body.output_config = exact
+                    .or_else(|| level.and_then(|i| at_most(*[0, 2, 4, 6].get(i)?, available)))
+                    .map(|effort| OutputConfig { effort });
+            } else if let Some(effort) = exact {
+                body.output_config = Some(OutputConfig { effort });
             } else if let Some(i @ 1..=3) = level
                 && let Some(budget) = [0, 1024, 8192, 24000].get(i)
             {
-                body.insert(
-                    "thinking".into(),
-                    json!({"type":"enabled","budget_tokens":budget}),
-                );
+                body.thinking = Some(Thinking::Enabled {
+                    budget_tokens: Some(*budget),
+                    clear_thinking: None,
+                });
             }
         }
         Wire::Glm | Wire::Zai => {
@@ -215,18 +273,18 @@ pub fn controls(
                     _ => None,
                 })
             });
-            if let Some(value) = value {
-                body.insert("reasoning_effort".into(), json!(value));
-            }
+            body.reasoning_effort = value;
             if exact.is_some() || level.is_some() {
                 let enabled = value.is_some() || !is_glm && level.is_some_and(|i| i >= 2);
-                let kind = if enabled { "enabled" } else { "disabled" };
-                let mut thinking = Map::from_iter([("type".to_owned(), json!(kind))]);
-                if is_glm && enabled {
-                    // Vis asks the provider to keep earlier thinking across turns.
-                    thinking.insert("clear_thinking".into(), false.into());
-                }
-                body.insert("thinking".into(), Value::Object(thinking));
+                body.thinking = Some(if enabled {
+                    Thinking::Enabled {
+                        budget_tokens: None,
+                        // Vis asks the provider to keep earlier thinking across turns.
+                        clear_thinking: is_glm.then_some(false),
+                    }
+                } else {
+                    Thinking::Disabled
+                });
             }
         }
         Wire::Gemini => {
@@ -240,19 +298,17 @@ pub fn controls(
                 } else {
                     0
                 };
-                if let Some(budget) = [minimum, 1024, 8192, 24000].get(i) {
-                    body.insert("thinkingConfig".into(), json!({"thinkingBudget":budget}));
-                }
+                body.thinking_config = [minimum, 1024, 8192, 24000]
+                    .get(i)
+                    .map(|budget| ThinkingConfig::Budget(*budget));
             } else if let Some(i) = level.filter(|i| *i != 0)
                 && model.name.starts_with("gemini-3")
             {
                 let offered = listed_rungs(model);
-                if let Some(level) = [0, 2, 3, 4].get(i).and_then(|w| at_most(*w, &offered)) {
-                    body.insert(
-                        "thinkingConfig".into(),
-                        json!({"thinkingLevel":level.to_ascii_uppercase()}),
-                    );
-                }
+                body.thinking_config = [0, 2, 3, 4]
+                    .get(i)
+                    .and_then(|w| at_most(*w, &offered))
+                    .map(|level| ThinkingConfig::Level(level.to_ascii_uppercase()));
             }
         }
     }
@@ -279,6 +335,7 @@ pub fn reserve_thinking(request: &mut crate::canonical::CanonicalRequest) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn claude_56_keeps_adaptive_thinking_at_low_effort_when_off() {

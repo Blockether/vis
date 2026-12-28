@@ -78,11 +78,11 @@ pub trait StreamCodec: Send {
 pub(crate) fn post(
     f: &ProviderFacts,
     path: &str,
-    body: Value,
+    body: &impl Serialize,
     stream: bool,
     defaults: Headers,
 ) -> HttpRequest {
-    post_bytes(f, path, body.to_string().into_bytes(), stream, defaults)
+    post_bytes(f, path, json_bytes(body), stream, defaults)
 }
 
 fn post_bytes(
@@ -324,9 +324,18 @@ impl Extra<'_> {
 fn section<'a>(body: &'a mut Object, key: &str) -> &'a mut Object {
     let value = body.entry(key).or_insert(Value::Null);
     if !value.is_object() {
-        *value = json!({});
+        *value = Object::new().into();
     }
     value.as_object_mut().expect("an object")
+}
+
+/// The fields of a typed part, for the open map of a request body. The options of the user
+/// can replace each of them.
+pub(crate) fn open(fields: impl Serialize) -> Object {
+    match serde_json::to_value(fields) {
+        Ok(Value::Object(fields)) => fields,
+        _ => Object::new(),
+    }
 }
 
 /// Set a field of a request body, when there is a value for it.
@@ -386,6 +395,55 @@ fn strip_schema(v: &mut Value, strip_additional: bool, names: bool) {
     }
 }
 
+/// The tools of a request and the choice of a tool. The field order is the order on the wire.
+#[derive(Serialize)]
+struct ToolFields<'a> {
+    tools: Vec<ToolRow<'a>>,
+    tool_choice: Choice<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ToolRow<'a> {
+    Plain(Tool<'a>),
+    Chat {
+        r#type: &'static str,
+        function: Tool<'a>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Choice<'a> {
+    Word(ChoiceWord),
+    Kind(ChoiceKind<'a>),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ChoiceWord {
+    Auto,
+    None,
+    Required,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ChoiceKind<'a> {
+    Any,
+    Auto,
+    Tool { name: &'a str },
+    Function(ChosenFunction<'a>),
+}
+
+/// Responses has the name beside the type. Chat has it in `function`.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ChosenFunction<'a> {
+    Name(&'a str),
+    Function { name: &'a str },
+}
+
 /// The field order is the order on the wire. Chat puts this in `function`.
 #[derive(Serialize)]
 struct Tool<'a> {
@@ -431,25 +489,37 @@ fn tools(request: &CanonicalRequest, body: &mut Object, style: ApiStyle, strip_a
             kind: (style == ApiStyle::Responses).then_some("function"),
         };
         if style == ApiStyle::Chat {
-            json!({"type":"function","function":tool})
+            ToolRow::Chat {
+                r#type: "function",
+                function: tool,
+            }
         } else {
-            json!(tool)
+            ToolRow::Plain(tool)
         }
     });
-    body.insert("tools".into(), tools.collect());
-    let choice = match (&request.tool_choice, style) {
-        (ToolChoice::Named(name), ApiStyle::Messages) => json!({"type":"tool","name":name}),
-        (ToolChoice::Named(name), ApiStyle::Responses) => json!({"type":"function","name":name}),
-        (ToolChoice::Named(name), ApiStyle::Chat | ApiStyle::Gemini | ApiStyle::CloudCode) => {
-            json!({"type":"function","function":{"name":name}})
+    body.extend(open(ToolFields {
+        tools: tools.collect(),
+        tool_choice: Choice::of(&request.tool_choice, style),
+    }));
+}
+
+impl<'a> Choice<'a> {
+    fn of(choice: &'a ToolChoice, style: ApiStyle) -> Self {
+        match (choice, style) {
+            (ToolChoice::Named(name), ApiStyle::Messages) => Self::Kind(ChoiceKind::Tool { name }),
+            (ToolChoice::Named(name), ApiStyle::Responses) => {
+                Self::Kind(ChoiceKind::Function(ChosenFunction::Name(name)))
+            }
+            (ToolChoice::Named(name), ApiStyle::Chat | ApiStyle::Gemini | ApiStyle::CloudCode) => {
+                Self::Kind(ChoiceKind::Function(ChosenFunction::Function { name }))
+            }
+            (ToolChoice::Required, ApiStyle::Messages) => Self::Kind(ChoiceKind::Any),
+            (_, ApiStyle::Messages) => Self::Kind(ChoiceKind::Auto),
+            (ToolChoice::Required, _) => Self::Word(ChoiceWord::Required),
+            (ToolChoice::None, _) => Self::Word(ChoiceWord::None),
+            (ToolChoice::Auto, _) => Self::Word(ChoiceWord::Auto),
         }
-        (ToolChoice::Required, ApiStyle::Messages) => json!({"type":"any"}),
-        (_, ApiStyle::Messages) => json!({"type":"auto"}),
-        (ToolChoice::Required, _) => json!("required"),
-        (ToolChoice::None, _) => json!("none"),
-        (ToolChoice::Auto, _) => json!("auto"),
-    };
-    body.insert("tool_choice".into(), choice);
+    }
 }
 
 fn merge_extra(body: &mut Object, facts: &ProviderFacts, excluded: &[&str]) {
@@ -462,8 +532,12 @@ fn merge_extra(body: &mut Object, facts: &ProviderFacts, excluded: &[&str]) {
     );
 }
 
-fn encoded(body: Object) -> Vec<u8> {
-    Value::Object(body).to_string().into_bytes()
+#[expect(
+    clippy::expect_used,
+    reason = "a body has only text keys and no failing serializer"
+)]
+pub(crate) fn json_bytes(body: &impl Serialize) -> Vec<u8> {
+    serde_json::to_vec(body).expect("a JSON request body")
 }
 
 fn normal_id(id: &str) -> String {
@@ -750,7 +824,7 @@ fn kind<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Cow<'de, str>>, D::
 }
 
 /// Why a model stopped, in `stop_details`.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct StopDetails<'a> {
     #[serde(borrow, deserialize_with = "word")]

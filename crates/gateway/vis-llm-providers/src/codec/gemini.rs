@@ -162,6 +162,66 @@ fn wire_parts<'a>(
 }
 
 #[derive(Serialize)]
+struct WireContent<'a> {
+    role: Speaker,
+    parts: Vec<WirePart<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Speaker {
+    Model,
+    User,
+}
+
+/// Gemini takes all system texts in one part.
+#[derive(Serialize)]
+struct SystemInstruction {
+    parts: [SystemPart; 1],
+}
+
+#[derive(Serialize)]
+struct SystemPart {
+    text: String,
+}
+
+/// The tools of a request and the choice of a tool.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolFields<'a> {
+    tools: [Functions<'a>; 1],
+    tool_config: ToolConfig<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Functions<'a> {
+    function_declarations: Vec<WireTool<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolConfig<'a> {
+    function_calling_config: FunctionCalling<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FunctionCalling<'a> {
+    mode: CallMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allowed_function_names: Option<[&'a str; 1]>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum CallMode {
+    Any,
+    Auto,
+    None,
+}
+
+#[derive(Serialize)]
 struct WireTool<'a> {
     name: &'a str,
     parameters: Value,
@@ -179,22 +239,30 @@ fn function_tools(request: &CanonicalRequest, body: &mut Object) {
         parameters: tool_schema(tool, false),
         description: tool.description.as_deref(),
     });
-    let tools: Vec<_> = tools.collect();
-    let choice = match &request.tool_choice {
-        ToolChoice::Auto => json!({"mode":"AUTO"}),
-        ToolChoice::None => json!({"mode":"NONE"}),
-        ToolChoice::Required => json!({"mode":"ANY"}),
-        ToolChoice::Named(name) => json!({"mode":"ANY","allowedFunctionNames":[name]}),
+    let (mode, only) = match &request.tool_choice {
+        ToolChoice::Auto => (CallMode::Auto, None),
+        ToolChoice::None => (CallMode::None, None),
+        ToolChoice::Required => (CallMode::Any, None),
+        ToolChoice::Named(name) => (CallMode::Any, Some([name.as_str()])),
     };
-    body.insert("tools".into(), json!([{"functionDeclarations":tools}]));
-    body.insert("toolConfig".into(), json!({"functionCallingConfig":choice}));
+    body.extend(open(ToolFields {
+        tools: [Functions {
+            function_declarations: tools.collect(),
+        }],
+        tool_config: ToolConfig {
+            function_calling_config: FunctionCalling {
+                mode,
+                allowed_function_names: only,
+            },
+        },
+    }));
 }
 
 pub(crate) fn request_body(
     request: &CanonicalRequest,
     facts: &ProviderFacts,
     cloud_code: bool,
-) -> Value {
+) -> Object {
     let messages = replay(request, facts, ApiStyle::Gemini);
     let names: BTreeMap<_, _> = messages
         .iter()
@@ -221,18 +289,20 @@ pub(crate) fn request_body(
         let parts = wire_parts(message, &names, cloud_code);
         if !parts.is_empty() {
             let role = if message.role == Role::Assistant {
-                "model"
+                Speaker::Model
             } else {
-                "user"
+                Speaker::User
             };
-            contents.push(json!({"role":role,"parts":parts}));
+            contents.push(WireContent { role, parts });
         }
     }
-    let mut body = Object::from_iter([("contents".to_owned(), Value::Array(contents))]);
+    let mut body = Object::from_iter([("contents".to_owned(), json!(contents))]);
     if !system.is_empty() {
+        let text = system.join("\n\n");
+        let parts = [SystemPart { text }];
         body.insert(
             "systemInstruction".into(),
-            json!({"parts":[{"text":system.join("\n\n")}]}),
+            json!(SystemInstruction { parts }),
         );
     }
     let extra: Extra<'_> = view(&facts.extra_body);
@@ -266,7 +336,7 @@ pub(crate) fn request_body(
             "prompt_cache_key",
         ],
     );
-    body.into()
+    body
 }
 
 pub(crate) fn encode_component(value: &str) -> String {
@@ -295,7 +365,7 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
     post(
         facts,
         &format!("/models/{}:{suffix}", encode_component(model)),
-        request_body(request, facts, false),
+        &request_body(request, facts, false),
         request.stream,
         Headers::new(),
     )

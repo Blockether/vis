@@ -1,5 +1,6 @@
 //! Anthropic Messages and the exact input count request.
 use super::*;
+use crate::reasoning::Thinking;
 
 pub const COUNT_TIMEOUT_MS: u64 = 10_000;
 /// Messages requires `max_tokens`. This is what a model with an unknown maximum gets.
@@ -261,18 +262,26 @@ struct ThinkingOption<'a> {
     block_binding: Option<Value>,
 }
 
+/// What a provider does with a thinking block when the text before it changed.
+#[derive(Serialize)]
+#[serde(tag = "prefix_mismatch_behavior", rename_all = "snake_case")]
+enum BlockBinding {
+    DropBlock,
+}
+
 /// Vis can fold earlier tool results. Keep matching signatures across folds.
 /// Keep the thread identity stable from the first adaptive request.
 fn bind_thinking(body: &mut Object, signed_history: bool) {
     if signed_history && body.get("thinking").is_none_or(Value::is_null) {
-        body.insert("thinking".into(), json!({"type":"adaptive"}));
+        let thinking = Thinking::Adaptive { display: None };
+        body.insert("thinking".into(), json!(thinking));
     }
     if let Some(Value::Object(thinking)) = body.get_mut("thinking")
         && view::<ThinkingOption<'_>>(&*thinking).kind == "adaptive"
     {
         thinking
             .entry("block_binding")
-            .or_insert_with(|| json!({"prefix_mismatch_behavior":"drop_block"}));
+            .or_insert_with(|| json!(BlockBinding::DropBlock));
     }
 }
 
@@ -293,6 +302,16 @@ fn fit_thinking(body: &mut Object, effort: Option<&str>) {
         }
         _ => {}
     }
+}
+
+/// The fields after the messages. The field order is the order on the wire.
+#[derive(Serialize)]
+struct Settings {
+    max_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Thinking>,
 }
 
 fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
@@ -343,24 +362,20 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
     let mut body = Object::from_iter([
         ("model".to_owned(), json!(request.model)),
         ("messages".to_owned(), Value::Array(content)),
-        (
-            "max_tokens".to_owned(),
-            request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS).into(),
-        ),
     ]);
-    if stream_requested(request, facts) {
-        body.insert("stream".into(), true.into());
-    }
-    if let Some(thinking) = &facts.anthropic_thinking {
-        let thinking = match thinking {
-            AnthropicThinking::Adaptive => json!({"type":"adaptive"}),
-            AnthropicThinking::Budget(budget) => {
-                json!({"type":"enabled","budget_tokens":budget})
-            }
-            AnthropicThinking::Disabled => json!({"type":"disabled"}),
-        };
-        body.insert("thinking".into(), thinking);
-    }
+    let thinking = facts.anthropic_thinking.as_ref();
+    body.extend(open(Settings {
+        max_tokens: request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+        stream: stream_requested(request, facts).then_some(true),
+        thinking: thinking.map(|thinking| match thinking {
+            AnthropicThinking::Adaptive => Thinking::Adaptive { display: None },
+            AnthropicThinking::Budget(budget) => Thinking::Enabled {
+                budget_tokens: Some(*budget),
+                clear_thinking: None,
+            },
+            AnthropicThinking::Disabled => Thinking::Disabled,
+        }),
+    }));
     merge_extra(
         &mut body,
         facts,
@@ -510,12 +525,12 @@ pub fn encode_body(body: &Map<String, Value>, cache: &mut FieldCache) -> Vec<u8>
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
     let (mut wire, body) = build(request, facts, false);
-    wire.body = encoded(body);
+    wire.body = json_bytes(&body);
     wire
 }
 pub fn build_count_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
     let (mut wire, body) = build(request, facts, true);
-    wire.body = encoded(body);
+    wire.body = json_bytes(&body);
     wire
 }
 pub fn parse_count_response(status: u16, body: &[u8]) -> Option<u64> {

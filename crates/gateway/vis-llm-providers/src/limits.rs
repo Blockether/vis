@@ -2,12 +2,12 @@
 use crate::{
     alibaba_console,
     catalog::cloud_model_enabled,
-    codec::ProviderFacts,
+    codec::{ProviderFacts, json_bytes},
     error::{date_ms, duration_ms, epoch_or_iso_ms, iso_ms},
     ports::{Headers, HttpRequest, Method},
 };
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     foreign::{
@@ -937,6 +937,11 @@ pub fn reset_credit_detail(status: u16, body: &str, account_id: &str) -> ResetCr
     }
 }
 
+#[derive(Serialize)]
+struct Redeem<'a> {
+    redeem_request_id: &'a str,
+}
+
 pub fn reset_credit_request(
     facts: &ProviderFacts,
     account_id: &str,
@@ -965,7 +970,9 @@ pub fn reset_credit_request(
         (
             format!("{url}/consume"),
             Method::Post,
-            json!({"redeem_request_id":key}).to_string().into_bytes(),
+            json_bytes(&Redeem {
+                redeem_request_id: key,
+            }),
             10_000,
         )
     } else {

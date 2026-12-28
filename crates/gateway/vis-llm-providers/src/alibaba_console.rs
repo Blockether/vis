@@ -9,8 +9,8 @@ use crate::{
     ports::{Headers, HttpRequest, Method},
 };
 use base64::Engine as _;
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{borrow::Cow, fmt::Write as _};
 use vis_codec::etag::Sha256;
 use vis_contract::{
@@ -257,21 +257,77 @@ pub fn parse_token(status: u16, body: &str, now_ms: i64) -> Option<ConsoleToken>
     })
 }
 
+/// The parameters of a console call. The field order is the order on the wire.
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Params<'a> {
+    api: &'a str,
+    v: &'static str,
+    data: Data,
+}
+
+#[derive(Serialize)]
+struct Data {
+    #[serde(
+        rename = "queryCodingPlanInstanceInfoRequest",
+        skip_serializing_if = "Option::is_none"
+    )]
+    coding: Option<CodingQuery>,
+    #[serde(rename = "cornerstoneParam")]
+    cornerstone: Cornerstone,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CodingQuery {
+    commodity_code: &'static str,
+    only_latest_one: bool,
+}
+
+/// The part of the console that asks.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Cornerstone {
+    protocol: &'static str,
+    console: &'static str,
+    product_code: &'static str,
+    switch_user_type: u8,
+    console_site: &'static str,
+}
+
 /// The console quota call of `provider`, or `None` for another provider.
 pub fn usage_request(provider: &str, site: Site, token: &str) -> Option<HttpRequest> {
-    let cornerstone = json!({"protocol":"V2","console":"ONE_CONSOLE","productCode":"p_efm","switchUserType":3,"consoleSite":"BAILIAN_ALIYUN"});
-    let (api, data) = match provider {
-        "alibaba-coding-plan" => (
-            CODING_API,
-            json!({"queryCodingPlanInstanceInfoRequest":{
-                "commodityCode": if site.international {"sfm_codingplan_public_intl"} else {"sfm_codingplan_public_cn"},
-                "onlyLatestOne": true},
-                "cornerstoneParam": cornerstone}),
-        ),
-        "alibaba-token-plan" => (TOKEN_PLAN_API, json!({"cornerstoneParam": cornerstone})),
+    let (api, coding) = match provider {
+        "alibaba-coding-plan" => {
+            let query = CodingQuery {
+                commodity_code: if site.international {
+                    "sfm_codingplan_public_intl"
+                } else {
+                    "sfm_codingplan_public_cn"
+                },
+                only_latest_one: true,
+            };
+            (CODING_API, Some(query))
+        }
+        "alibaba-token-plan" => (TOKEN_PLAN_API, None),
         _ => return None,
     };
-    let params = json!({"Api":api,"V":"1.0","Data":data}).to_string();
+    let cornerstone = Cornerstone {
+        protocol: "V2",
+        console: "ONE_CONSOLE",
+        product_code: "p_efm",
+        switch_user_type: 3,
+        console_site: "BAILIAN_ALIYUN",
+    };
+    let params = Params {
+        api,
+        v: "1.0",
+        data: Data {
+            coding,
+            cornerstone,
+        },
+    };
+    let params = serde_json::to_string(&params).ok()?;
     let mut url = format!(
         "https://{}/cli/api.json?action={}&product=sfm_bailian&api=",
         site.console_gateway(),

@@ -6,7 +6,51 @@ pub const ONBOARD_ATTEMPTS: u8 = 5;
 pub const ONBOARD_DELAY_MS: u64 = 2000;
 const UA: &str = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
 
-fn request(facts: &ProviderFacts, method: &str, body: Value) -> HttpRequest {
+/// The body of `loadCodeAssist`.
+#[derive(Serialize)]
+struct Load {
+    metadata: Ide,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Ide {
+    ide_type: &'static str,
+}
+
+/// The body of `onboardUser`. Its names are in snake case.
+#[derive(Serialize)]
+struct Onboard<'a> {
+    tier_id: &'a str,
+    metadata: OnboardIde,
+}
+
+#[derive(Serialize)]
+struct OnboardIde {
+    ide_type: &'static str,
+    ide_version: &'static str,
+    ide_name: &'static str,
+}
+
+/// The body of `fetchAvailableModels`.
+#[derive(Serialize)]
+struct Models<'a> {
+    project: &'a str,
+}
+
+/// The envelope of a Gemini request. The field order is the order on the wire.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Envelope<'a> {
+    project: &'a str,
+    model: &'a str,
+    request: Object,
+    request_type: &'static str,
+    user_agent: &'static str,
+    request_id: String,
+}
+
+fn request(facts: &ProviderFacts, method: &str, body: &impl Serialize) -> HttpRequest {
     post(
         facts,
         &format!("/v1internal:{method}"),
@@ -20,7 +64,11 @@ pub fn load_project(facts: &ProviderFacts) -> HttpRequest {
     request(
         facts,
         "loadCodeAssist",
-        json!({"metadata":{"ideType":"ANTIGRAVITY"}}),
+        &Load {
+            metadata: Ide {
+                ide_type: "ANTIGRAVITY",
+            },
+        },
     )
 }
 
@@ -87,7 +135,14 @@ pub fn onboard(facts: &ProviderFacts, tier: &str) -> HttpRequest {
     request(
         facts,
         "onboardUser",
-        json!({"tier_id":tier,"metadata":{"ide_type":"ANTIGRAVITY","ide_version":"2.24.0","ide_name":"antigravity"}}),
+        &Onboard {
+            tier_id: tier,
+            metadata: OnboardIde {
+                ide_type: "ANTIGRAVITY",
+                ide_version: "2.24.0",
+                ide_name: "antigravity",
+            },
+        },
     )
 }
 
@@ -98,7 +153,7 @@ pub fn parse_onboard(body: &str) -> Option<String> {
 }
 
 pub fn fetch_models(facts: &ProviderFacts, project: &str) -> HttpRequest {
-    request(facts, "fetchAvailableModels", json!({"project":project}))
+    request(facts, "fetchAvailableModels", &Models { project })
 }
 
 /// The host supplies a fresh UUID per call.
@@ -111,7 +166,13 @@ pub fn build_request(
     request(
         facts,
         "generateContent",
-        json!({"project":project,"model":input.model,"request":gemini::request_body(input,facts,true),
-      "requestType":"agent","userAgent":"antigravity","requestId":format!("agent-{uuid}")}),
+        &Envelope {
+            project,
+            model: &input.model,
+            request: gemini::request_body(input, facts, true),
+            request_type: "agent",
+            user_agent: "antigravity",
+            request_id: format!("agent-{uuid}"),
+        },
     )
 }
