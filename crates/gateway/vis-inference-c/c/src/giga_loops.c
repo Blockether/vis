@@ -83,18 +83,6 @@ typedef vf vw;
 /* ------------------------------------------------------------------ activations */
 #define SWISH_R 0.683202862739563f, 0.31602001190185547f, 0.012898006476461887f, 0.133248575988922f
 #define SWISH_L 0.639521598815918f, 2.087040662765503f, 0.021007252857089043f, 0.2303316444158554f
-#if defined(__APPLE__)
-/* The expf of macOS rounds 3 arguments in 1000 the other way. That is enough to change a word now and then. */
-static inline float silu1(float x) { return x / (1.f + expf(-x)); }
-static inline float swish1(float x, float a, float b, float c, float d) { return silu1(a * x - b) - c * x + d; }
-static inline float sigmoid1(float x) { return 1.f / (1.f + expf(-x)); }
-static void swish_r(float *x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = swish1(x[i], SWISH_R); }
-static void swish_l(float *x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = swish1(x[i], SWISH_L); }
-static void gate(float *x, const float *g, size_t n) { for (size_t i = 0; i < n; i++) x[i] *= sigmoid1(g[i]); }
-static void swish_gate(float *y, const float *add, const float *g, size_t n) {
-    for (size_t i = 0; i < n; i++) y[i] = swish1((y[i] + add[i]) * sigmoid1(g[i]), SWISH_R);
-}
-#else
 #include "giga_exp.h"
 static inline vw exp_plus_1(vw x) { return vw_add(vw_set1(1.f), vw_exp(vw_sub(vw_set1(0.f), x))); }
 static inline vw sigmoid(vw x) { return vw_div(vw_set1(1.f), exp_plus_1(x)); }
@@ -113,7 +101,6 @@ static void swish_gate(float *y, const float *add, const float *g, size_t n) {
         vw_store(y + i, swish(v, SWISH_R));
     }
 }
-#endif
 
 /* ------------------------------------------------------------------ rows */
 static void scale_add(float *y, const float *x, float s, size_t n) {
