@@ -1,5 +1,6 @@
-import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { selectionHaptic } from '@/lib/host';
+import { useLiquid } from '@/lib/liquid';
 import { cn } from '@/lib/utils';
 
 /** Pull a position toward its nearest level: the edge rests on a level and leaves it with force. */
@@ -10,29 +11,34 @@ function magnet(at: number): number {
 }
 
 /**
- * One value of an ordered list as a whole row that fills with light. Each level owns an equal
+ * One value of an ordered list as a whole row that fills with liquid light. Each level owns an equal
  * share of the row, and the light ends where the share of the level ends. The edge follows the
  * finger, sticks at each level, and saves once, when the finger leaves.
  */
-export function LevelSlider({ label, icon, levels, value, hint, onPick, className }: {
+export function LevelSlider({ label, icon, levels, value, name, hint, onPick, className }: {
   label: string;
   /** The mark before the level. */
   icon?: ReactNode;
   /** Every level, lightest first. */
   levels: readonly string[];
   value: string;
+  /** The word for a level, when it differs from its value. */
+  name?: (level: string) => string;
   /** What a level gives, in two or three words. */
   hint?: (level: string) => string | undefined;
   onPick: (value: string) => void;
   className?: string;
 }) {
+  const row = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const last = levels.length - 1;
   const saved = levels.indexOf(value);
   const level = drag === null ? saved : Math.round(drag);
   const shown = levels[level] ?? value;
+  const word = name?.(shown) ?? shown;
   const isLocked = last < 1;
   const at = ((drag === null ? saved : magnet(drag)) + 1) / levels.length;
+  useLiquid(row, at);
   // The edge must not cross a word. Near the start it pushes the name to its right; near the
   // end the hint moves into the light, to its left.
   const end = (level + 1) / levels.length;
@@ -67,6 +73,7 @@ export function LevelSlider({ label, icon, levels, value, hint, onPick, classNam
 
   return (
     <div
+      ref={row}
       role="slider"
       tabIndex={isLocked ? -1 : 0}
       aria-label={label}
@@ -75,7 +82,7 @@ export function LevelSlider({ label, icon, levels, value, hint, onPick, classNam
       aria-valuemin={0}
       aria-valuemax={Math.max(0, last)}
       aria-valuenow={Math.max(0, level)}
-      aria-valuetext={shown}
+      aria-valuetext={word}
       data-dragging={drag !== null || undefined}
       style={{ '--level-at': at } as CSSProperties}
       className={cn('level-slider app-focus-ring', className)}
@@ -94,20 +101,20 @@ export function LevelSlider({ label, icon, levels, value, hint, onPick, classNam
       onPointerCancel={() => setDrag(null)}
       onLostPointerCapture={() => setDrag(null)}
     >
-      <span aria-hidden="true" className="level-slider-fill" />
+      {[2, 1, 0].map((depth) => <span key={depth} aria-hidden="true" data-liquid={depth} className="level-slider-fill" />)}
       {/* The edge stands on the tick of the chosen level. */}
-      {levels.slice(1).map((name, index) => index !== level && (
+      {levels.slice(1).map((next, index) => index !== level && (
         <span
-          key={name}
+          key={next}
           aria-hidden="true"
           className="level-slider-stop"
           style={{ left: `${((index + 1) / levels.length) * 100}%` }}
         />
       ))}
-      <span aria-hidden="true" className="level-slider-edge" />
+      <span aria-hidden="true" data-liquid="edge" className="level-slider-edge" />
       <span aria-hidden="true" className="level-slider-words">
         {icon}
-        <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-label" style={{ marginLeft: nameShift }}>{shown}</span>
+        <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-label" style={{ marginLeft: nameShift }}>{word}</span>
         <span className="level-slider-word ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
       </span>
     </div>

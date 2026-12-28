@@ -525,6 +525,21 @@ describe('composer response controls', () => {
       expect(levels[0]?.[2]).toEqual(expect.objectContaining({ scope: 'session' }));
     });
 
+    // User request: the lightest mode reads Light. Its saved value stays `quick`.
+    it('shows the quick value as light, and saves quick', async () => {
+      const user = userEvent.setup();
+      const setSetting = vi.fn((id: string) =>
+        Promise.resolve(toggle(id, 'Reasoning effort', 'quick', ['quick', 'balanced', 'deep'])),
+      );
+      renderWithReasoning(true, setSetting);
+
+      await openPicker(user);
+      await slide('Reasoning effort', 'Home');
+      expect(setSetting).toHaveBeenCalledWith('reasoning_level', 'value', 'quick', SESSION_TARGET);
+      await waitFor(() => expect(knobValue('Reasoning effort')).toBe('light'));
+      expect(screen.queryByText(/quick/i)).toBeNull();
+    });
+
     it('picks quick, balanced or deep while simplified thinking modes are on', async () => {
       const user = userEvent.setup();
       const setSetting = vi.fn((id: string) =>

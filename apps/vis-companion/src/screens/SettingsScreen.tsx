@@ -236,7 +236,7 @@ function useThinkingPreferences(
           {
             label: thinkingModes?.label ?? 'Simplified thinking modes',
             description: thinkingModes?.description ??
-              'Offer quick, balanced and deep. Off offers every thinking level of the model.',
+              'Offer light, balanced and deep. Off offers every thinking level of the model.',
             control: thinkingModes ? (
               <Switch
                 label={thinkingModes.label}

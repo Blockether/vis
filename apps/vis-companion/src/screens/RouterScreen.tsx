@@ -29,6 +29,7 @@ import {
 } from '../components/provider-auth';
 import { isQuotaSpent } from '../components/provider-limits';
 import { useClock } from '../lib/clock';
+import { levelName } from '../lib/level-name';
 import { formatPin, pinText, pinnableAccounts } from '../lib/provider-accounts';
 
 interface Props {
@@ -513,6 +514,7 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
               icon={<Icon className="size-(--vis-icon-row) shrink-0" />}
               levels={choices}
               value={value}
+              name={levelName}
               hint={(level) => hints[level]}
               onPick={(picked) => void choose(picked)}
             />

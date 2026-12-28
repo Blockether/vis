@@ -2,6 +2,7 @@ import { modelName } from './model-name';
 import { useEffect, useRef } from 'react';
 
 import { useCommands } from '../lib/command-registry';
+import { levelName } from '../lib/level-name';
 import { keepKeyboard } from '../lib/keyboard';
 import { ButtonBase } from '@/components/ui/button';
 import type { ReactNode } from 'react';
@@ -66,7 +67,8 @@ export function ComposerResponseControls({
   // The logo names the provider, so the pill shows only the model. A thin rule parts
   // the name from the level; a phone keeps the logo and the name and drops the level.
   const name = modelName(model.value.slice(model.value.lastIndexOf('/') + 1));
-  const level = reasoning && reasoning.value[0]!.toUpperCase() + reasoning.value.slice(1);
+  const word = reasoning && levelName(reasoning.value);
+  const level = word && word[0]!.toUpperCase() + word.slice(1);
   return (
     <ButtonBase
       ref={modelButton}

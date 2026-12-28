@@ -321,7 +321,7 @@ vis-agent -p --model glm-5.3 "task"       # on the active provider
 | Companion | **Settings** > provider row actions > **Default thinking** |
 | Terminal | Provider list > **Set Thinking Level...** |
 
-Choose quick, balanced, or deep. With **Simplified thinking modes** off, choose an exact
+Choose light, balanced, or deep. The saved value of light is `quick`. With **Simplified thinking modes** off, choose an exact
 level. **Use the built-in level** clears the provider setting.
 
 ```yaml
@@ -1069,7 +1069,7 @@ terminal. The change applies only to the current session.
 
 ### Thinking modes
 
-**Simplified thinking modes** is on by default. The reasoning slider in the model picker stops at quick,
+**Simplified thinking modes** is on by default. The reasoning slider in the model picker stops at light,
 balanced, and deep. Turn it off to choose an exact model level. Vis saves `reasoning_effort`
 and sends the nearest supported level each turn after a model switch.
 

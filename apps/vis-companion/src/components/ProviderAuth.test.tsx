@@ -487,7 +487,7 @@ describe('ProviderRows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Thinking level' }));
     const menu = within(await screen.findByRole('dialog', { name: 'Thinking on GITHUB-COPILOT' }));
     expect(menu.getByText('in use')).toBeVisible();
-    fireEvent.click(menu.getByRole('button', { name: /quick/ }));
+    fireEvent.click(menu.getByRole('button', { name: /light/ }));
     expect(saved).toEqual([['github-copilot', 'reasoning_level', 'quick']]);
     fireEvent.click(screen.getByRole('button', { name: 'Thinking level' }));
     fireEvent.click(

@@ -24,6 +24,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem 
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { levelName } from '../lib/level-name';
 import {
   providerAuthState, isProviderAuthed, defaultFirstProviders, providerStatusLine,
   type ProviderAuth, presetHint, type ThinkingSetting, providerThinkingChoices,
@@ -430,7 +431,7 @@ function ProviderThinkingMenu({
       {choices.map((choice) => (
         <DropdownMenuItem
           key={choice}
-          title={choice}
+          title={levelName(choice)}
           isCurrent={choice === current}
           badge={choice === current ? 'in use' : undefined}
           icon={<ThinkingLevelIcon className="size-(--vis-icon-row)" />}

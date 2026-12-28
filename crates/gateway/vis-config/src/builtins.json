@@ -2,7 +2,7 @@
   {
     "id": "simplified_thinking_modes",
     "label": "Simplified thinking modes",
-    "description": "Offer quick, balanced and deep. Off offers every thinking level of the model.",
+    "description": "Offer light, balanced and deep. Off offers every thinking level of the model.",
     "group": "provider",
     "scopes": [
       "global"
