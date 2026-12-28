@@ -1,6 +1,6 @@
 use super::{Approved, CallbackCancel, Value};
 use crate::host::extensions::approval::{self, Program};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -12,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::signal::{Signal, first};
-use vis_extension::{ExecOutput, HomeMode};
 use vis_guest::native::{StopScope, WorkerProcess, exit};
 
 const OUTPUT_BYTES: u64 = 512 * 1024;
@@ -32,6 +31,19 @@ struct Request {
     env: BTreeMap<String, String>,
     stdin: Option<String>,
     timeout_ms: Option<u64>,
+}
+
+/// The answer of `host-exec_service` in `extension-host.json`. The SDK reads it as
+/// `ExecOutput`.
+#[derive(Serialize)]
+struct Answer<'a> {
+    path: &'a Path,
+    home_mode: approval::HomeMode,
+    jailed: bool,
+    exit_code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    duration_ms: u64,
 }
 
 fn short(text: &str, max: usize) -> bool {
@@ -363,19 +375,15 @@ fn answer(
     [stdout, stderr]: [String; 2],
     begin: Instant,
 ) -> io::Result<Value> {
-    let output = ExecOutput {
-        path: pin.path.clone(),
-        home_mode: match pin.home {
-            approval::HomeMode::Private => HomeMode::Private,
-            approval::HomeMode::User => HomeMode::User,
-        },
+    Ok(serde_json::to_value(Answer {
+        path: &pin.path,
+        home_mode: pin.home,
         jailed,
         exit_code: status.code(),
         stdout,
         stderr,
         duration_ms: u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX),
-    };
-    Ok(serde_json::to_value(output)?)
+    })?)
 }
 
 #[cfg(target_os = "linux")]

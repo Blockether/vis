@@ -44,18 +44,30 @@ fn runs_an_approved_executable_outside_the_worker() {
         .env("VIS_TEST_CALL", "explicit")
         .stdin("; echo literal")
         .timeout(std::time::Duration::from_secs(60));
-    let answer = call(Some(&approved), json!(request), &CallbackCancel::default());
+    let request = json!(request);
+    let answer = call(Some(&approved), request.clone(), &CallbackCancel::default());
     let HostResult::Value { value } = answer else {
         panic!("{answer:?}")
     };
-    assert_eq!(
-        value["stdout"],
-        "file outside the worker jail; echo literal"
+    // The schema owns the answer. The SDK must read each key of it.
+    vis_testkit::assert_schema(
+        "extension-host",
+        "host-exec_service",
+        &json!({"payload": request, "result": value}),
     );
-    assert_eq!(value["exit_code"], 0);
-    assert_eq!(value["path"], json!(rows[0].path));
-    assert_eq!(value["home_mode"], "private");
-    assert_eq!(value["jailed"], false);
+    let duration_ms = value["duration_ms"].as_u64().unwrap();
+    assert_eq!(
+        serde_json::from_value::<vis_extension::ExecOutput>(value).unwrap(),
+        vis_extension::ExecOutput {
+            path: rows[0].path.clone(),
+            home_mode: vis_extension::HomeMode::Private,
+            jailed: false,
+            exit_code: Some(0),
+            stdout: "file outside the worker jail; echo literal".into(),
+            stderr: String::new(),
+            duration_ms,
+        }
+    );
 }
 
 #[test]
