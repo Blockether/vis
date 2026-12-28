@@ -4,8 +4,8 @@
  * A drawn bar is a CLAIM about audio, so only real samples may draw one: this reads
  * the WAV the machine sent and nothing else. Device text-to-speech hands out no
  * samples at all, and `[]` is exactly that answer - "no shape is known" - never a
- * placeholder wiggle standing in for one. Pure and synchronous: no `AudioContext`,
- * no platform, so the transcript can test it.
+ * placeholder wiggle standing in for one. `wavePeaks` is pure and synchronous.
+ * `recordingPeaks` asks the platform to decode the other formats.
  */
 const chunkId = (view: DataView, at: number) =>
   String.fromCharCode(
@@ -74,6 +74,26 @@ export function wavePeaks(buffer: ArrayBuffer, buckets: number): number[] {
     return null;
   };
 
+  return loudnessBars(frames, buckets, sample);
+}
+
+/** The lowest rate each browser accepts. Bars need the loudness, not the treble. */
+const DECODE_RATE = 8000;
+/** A larger file would decode to hundreds of megabytes of samples. */
+const DECODE_LIMIT_BYTES = 24 * 1024 * 1024;
+
+/** The bars of a recording in any format that this browser can play. */
+export async function recordingPeaks(buffer: ArrayBuffer, buckets: number): Promise<number[]> {
+  const bars = wavePeaks(buffer, buckets);
+  if (bars.length || buffer.byteLength > DECODE_LIMIT_BYTES || typeof OfflineAudioContext === 'undefined') return bars;
+  const audio = await new OfflineAudioContext(1, 1, DECODE_RATE).decodeAudioData(buffer);
+  if (audio.length <= 0 || audio.numberOfChannels <= 0) return [];
+  const samples = audio.getChannelData(0);
+  return loudnessBars(audio.length, buckets, (frame) => samples[frame] ?? null);
+}
+
+/** One RMS bar for each bucket, with the loudest at 1. No bars when a sample is missing or all is silent. */
+function loudnessBars(frames: number, buckets: number, sample: (frame: number) => number | null): number[] {
   const bars: number[] = [];
   const span = frames / buckets;
   for (let bar = 0; bar < buckets; bar += 1) {

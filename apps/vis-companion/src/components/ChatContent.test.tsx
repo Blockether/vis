@@ -1331,6 +1331,29 @@ describe('the attachment rail', () => {
     view.unmount();
   });
 
+  // User report: a produced MP3 showed a flat line instead of its amplitude.
+  it('draws the amplitude of a produced MP3 and separates its share control', async () => {
+    const decode = vi.fn(async () => ({
+      length: 4, numberOfChannels: 1, getChannelData: () => new Float32Array([0, 0, 1, -1]),
+    }));
+    vi.stubGlobal('OfflineAudioContext', class { decodeAudioData = decode; });
+    const attachmentBlob = vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(64) }));
+    const view = render(
+      <AttachmentRail
+        client={{ ...client, attachmentBlob } as unknown as GatewayClient}
+        sid="s1"
+        attachments={[iterationAttachment({
+          filename: 'talk.mp3', media_type: 'audio/mpeg', size: 64, iteration_id: 'i1', index: 0,
+        })]}
+      />,
+    );
+    const slider = await view.findByRole('slider', { name: 'Seek' });
+    await waitFor(() => expect(slider.querySelector('rect:last-child')?.getAttribute('height')).toBe('40'));
+    expect(slider.querySelector('rect:first-child')?.getAttribute('height')).not.toBe('40');
+    expect(view.container.querySelector('figcaption [data-caption-rule]')).not.toBeNull();
+    view.unmount();
+  });
+
   const rail = (count: number, size: number) =>
     renderToStaticMarkup(
       <AttachmentRail

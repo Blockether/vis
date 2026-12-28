@@ -81,11 +81,17 @@ export function MediaPlate({
         <figcaption className={size === undefined ? mediaCaptionClass : mediaLineClass}>
           <span className={cn('min-w-0 truncate', size === undefined && 'flex-1')}>{name}</span>
           {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
+          {meta && action ? <CaptionRule /> : null}
           {action}
         </figcaption>
       ) : null}
     </figure>
   );
+}
+
+/** Separates the facts of a caption from its control. */
+function CaptionRule() {
+  return <span aria-hidden="true" data-caption-rule className="h-3.5 shrink-0 border-l border-field-edge" />;
 }
 
 /**
@@ -185,7 +191,7 @@ export function MediaShareButton({
         aria-label={`${verb} ${name}`}
         title={`${verb} ${name}`}
         disabled={busy}
-        className="-my-(--layout-xs) -mr-(--layout-sm) after:top-0"
+        className="-my-(--layout-xs) after:top-0"
         onClick={() => void share()}
       >
         {verb === 'Share' ? <ShareIcon /> : verb.startsWith('Show in') ? <ArrowOutIcon /> : <DownloadIcon />}
@@ -623,6 +629,7 @@ export function MediaRecording({
               </span>
             ) : null}
             {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
+            {meta && action ? <CaptionRule /> : null}
             {action}
           </figcaption>
         ) : null}

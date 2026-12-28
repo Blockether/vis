@@ -147,7 +147,7 @@ import {
   type BlockBusy,
 } from '../lib/turn-progress';
 import { speechOutput } from '../lib/speech';
-import { wavePeaks } from '../lib/waveform';
+import { recordingPeaks } from '../lib/waveform';
 import type { SpokenTrack } from '../lib/speech';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
 import { GalleryOpenedContext } from '../lib/gallery-state';
@@ -1251,17 +1251,16 @@ function useRecordingPeaks(client: GatewayClient, sid: string, attachment: Itera
   const index = attachment.index ?? 0;
   const isAudio = attachmentIsAudio(attachment);
   const [wavPeaks, setWavPeaks] = useState<number[]>([]);
-  const measureWave = isAudio && !attachment.peaks?.length && (
-    artifactMedia(attachment) === 'WAV' || /^audio\/(?:x-|vnd\.)?wave?(?:;|$)/i.test(attachment.media_type ?? '')
-  );
+  const measureWave = isAudio && !attachment.peaks?.length;
   useEffect(() => {
     if (!url || !measureWave) return;
     // The retained URL and blob share one cache entry. Playback does not wait for the bars.
     let alive = true;
     client.attachmentBlob(sid, iterationId, index)
       .then((blob) => blob.arrayBuffer())
-      .then((bytes) => {
-        if (alive) setWavPeaks(wavePeaks(bytes, 240).map((peak) => peak * 100));
+      .then((bytes) => recordingPeaks(bytes, 240))
+      .then((peaks) => {
+        if (alive) setWavPeaks(peaks.map((peak) => peak * 100));
       })
       .catch(() => {
         // A missing preview must not hide a playable recording.

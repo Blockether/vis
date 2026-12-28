@@ -32,6 +32,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['quick', 'balanced', 'deep', 'exact', 'first', 'strong'],
     load: async () => (await import('./model-picker')).ModelPickerScene,
   },
+  Recording: {
+    states: ['card'],
+    load: async () => (await import('./recording')).RecordingScene,
+  },
   SessionsLive: {
     states: ['menu', 'select', 'actions', 'shift'],
     load: async () => (await import('./sessions-live')).SessionsLiveScene,
