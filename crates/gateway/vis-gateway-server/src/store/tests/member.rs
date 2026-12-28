@@ -759,7 +759,7 @@ async fn the_owner_gets_no_project_or_session_in_the_folder_of_a_member() {
         inherited_turns: 0,
         key: "k".into(),
         fingerprint: "f".into(),
-        checkpoint: json!({}),
+        checkpoint: "{}".into(),
         created_at: 1,
         after: Vec::new(),
     };

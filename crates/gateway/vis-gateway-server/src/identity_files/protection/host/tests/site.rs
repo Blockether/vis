@@ -1877,7 +1877,7 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
                 inherited_turns: 0,
                 key: "k".into(),
                 fingerprint: "f".into(),
-                checkpoint: json!({}),
+                checkpoint: "{}".into(),
                 created_at: 1,
                 after: vec![],
             })?;
