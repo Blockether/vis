@@ -4,6 +4,7 @@ use crate::{
     catalog::{Asset, Voice},
     live_language::detect,
     speech::{Worker, wav_with},
+    speech_cores::{Need, SpeechCores, Turn},
 };
 use pokka_core::{
     PokkaFrontend, default_chunk_max_steps, safetensors::SafeTensors, short_chunk_silence_samples,
@@ -12,6 +13,11 @@ use std::{
     collections::HashMap,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use vis_contract::voice::SpeechVoice;
 use vis_gateway_core::ports::{Audio, SpeechWork};
@@ -32,17 +38,27 @@ const MAX_TOKENS: usize = 280;
 const PAUSE: usize = 2_880;
 const SEED: u32 = 470;
 const TAKES: u32 = 3;
+/// Sentences that are ready or in work before the listener needs them.
+const AHEAD: usize = 8;
+/// With less sound than this left, a reading goes before the others.
+const LOW: Duration = Duration::from_secs(1);
+/// The speakers for several sentences at once leave memory after this silence.
+pub(crate) const REST: Duration = Duration::from_secs(30);
 const DEFAULT_LANGUAGE: &str = "en";
 /// A shorter sentence is not enough proof that the language changed.
 const SWITCH_LETTERS: usize = 20;
 
-/// The open model.
+/// The open model. All readings share it, and each sentence borrows a speaker.
 pub(crate) struct Pokka {
-    speaker: Speaker,
+    model: Model,
+    /// Speakers on all fast cores, for a sentence that is alone.
+    wide: Mutex<Vec<Speaker>>,
+    /// Speakers on one slot of the cores, for sentences beside each other.
+    narrow: Mutex<Vec<Speaker>>,
     frontend: PokkaFrontend,
     dir: PathBuf,
     /// The voices that spoke since the model opened.
-    voices: HashMap<String, Vec<f32>>,
+    voices: Mutex<HashMap<String, Arc<Vec<f32>>>>,
 }
 
 impl fmt::Debug for Pokka {
@@ -51,15 +67,18 @@ impl fmt::Debug for Pokka {
     }
 }
 
+const FAILED: &str = "The speech worker failed";
+
 impl Pokka {
     fn open(dir: &Path) -> Result<Self, String> {
-        const FAILED: &str = "Cannot open the Pokka model";
-        let model = Model::open(&dir.join(MODEL)).map_err(|_| FAILED)?;
+        const CLOSED: &str = "Cannot open the Pokka model";
         Ok(Self {
-            speaker: Speaker::new(&model, crate::asr::threads::full()).map_err(|_| FAILED)?,
-            frontend: PokkaFrontend::from_bundle_dir(dir).map_err(|_| FAILED)?,
+            model: Model::open(&dir.join(MODEL)).map_err(|_| CLOSED)?,
+            wide: Mutex::default(),
+            narrow: Mutex::default(),
+            frontend: PokkaFrontend::from_bundle_dir(dir).map_err(|_| CLOSED)?,
             dir: dir.to_owned(),
-            voices: HashMap::new(),
+            voices: Mutex::default(),
         })
     }
 
@@ -76,93 +95,313 @@ impl Pokka {
         }
     }
 
-    /// Load the voice, the dictionary and the weights before a person waits for them.
-    fn warm(&mut self, voice: &str, language: &str) -> Result<(), String> {
-        self.use_voice(voice)?;
-        let tokens = self.frontend.encode(language, sample_text(language), None);
-        let latents = self.voices.get(voice).ok_or("The speech worker failed")?;
-        self.speaker
-            .say(&tokens, latents, u64::from(SEED), 1, |_| true)
-            .map_err(|_| "Pokka cannot speak this text".into())
-    }
-
-    fn use_voice(&mut self, voice: &str) -> Result<(), String> {
-        if !self.voices.contains_key(voice) {
-            let latents = self.load_voice(voice)?;
-            self.voices.insert(voice.to_owned(), latents);
+    fn voice(&self, id: &str) -> Result<Arc<Vec<f32>>, String> {
+        let mut voices = self.voices.lock().map_err(|_| FAILED)?;
+        if let Some(latents) = voices.get(id) {
+            return Ok(Arc::clone(latents));
         }
-        Ok(())
+        let latents = Arc::new(self.load_voice(id)?);
+        voices.insert(id.to_owned(), Arc::clone(&latents));
+        Ok(latents)
     }
 
-    /// Speak one sentence. `sink` returns false to stop.
+    /// Lend a speaker to `run` and keep it for the next sentence.
+    fn with_speaker<T>(
+        &self,
+        is_wide: bool,
+        run: impl FnOnce(&mut Speaker) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (pool, threads) = if is_wide {
+            (&self.wide, crate::asr::threads::full())
+        } else {
+            (&self.narrow, crate::asr::threads::beside().1)
+        };
+        let kept = pool.lock().map_err(|_| FAILED)?.pop();
+        let mut speaker = match kept {
+            Some(speaker) => speaker,
+            None => Speaker::new(&self.model, threads).map_err(|_| "Cannot open a Pokka voice")?,
+        };
+        let result = run(&mut speaker);
+        pool.lock().map_err(|_| FAILED)?.push(speaker);
+        result
+    }
+
+    /// Free the speakers that only several sentences at once need.
+    pub(crate) fn rest(&self) {
+        if let Ok(mut narrow) = self.narrow.lock() {
+            narrow.clear();
+        }
+    }
+
+    /// Load the voice, the dictionary and the weights before a person waits for them.
+    fn warm(&self, cores: &SpeechCores, voice: &str, language: &str) -> Result<(), String> {
+        let latents = self.voice(voice)?;
+        let tokens = self.frontend.encode(language, sample_text(language), None);
+        self.with_speaker(true, |speaker| {
+            let _turn = cores.take(Need::Ahead, cores.slots(), &|| false);
+            speaker
+                .say(&tokens, &latents, u64::from(SEED), 1, |_| true)
+                .map_err(|_| "Pokka cannot speak this text".into())
+        })
+    }
+
+    /// Speak one sentence. `sink` returns false to stop. It runs while the sentence holds no cores.
     ///
     /// Some takes stop after a word or go on with invented sounds. Another seed repairs them.
     /// With `is_live` the sound starts as soon as the take cannot be too short any more.
     fn say(
-        &mut self,
-        part: &Part<'_>,
+        &self,
+        part: &Part,
         is_live: bool,
-        cancelled: &dyn Fn() -> bool,
+        turns: &Turns<'_>,
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
-        self.use_voice(part.voice)?;
-        let Part { language, text, .. } = *part;
+        let (language, text) = (part.language.as_str(), part.text.as_str());
+        let latents = self.voice(&part.voice)?;
         let tokens = self.frontend.encode(language, text, None);
         let expected = expected_samples(language, &self.frontend.normalize(language, text, None));
-        let latents = self
-            .voices
-            .get(part.voice)
-            .ok_or("The speech worker failed")?;
-        let mut best: Option<(usize, Vec<f32>)> = None;
-        for take in 0..TAKES {
-            let line = Line {
-                tokens: &tokens,
-                latents,
-                seed: u64::from(part.seed.wrapping_add(take)),
-                max_steps: default_chunk_max_steps(tokens.len()),
-                speed: TEMPO,
-                // A short sentence can miss its end and go on with invented words.
-                silence: short_chunk_silence_samples(text, tokens.len()),
-            };
-            let mut pcm = Vec::new();
-            let mut sent = 0;
-            self.speaker
-                .say_line(&line, |piece| {
-                    pcm.extend_from_slice(piece);
-                    if is_live && pcm.len() >= *expected.start() {
-                        let ready = pcm.get(sent..).unwrap_or_default();
-                        sent = pcm.len();
-                        // Sound past the longest speech is invented.
-                        return sink(ready) && sent <= *expected.end() && !cancelled();
+        self.with_speaker(turns.is_wide, |speaker| {
+            let mut best: Option<(usize, Vec<f32>)> = None;
+            for take in 0..TAKES {
+                let line = Line {
+                    tokens: &tokens,
+                    latents: &latents,
+                    seed: u64::from(part.seed.wrapping_add(take)),
+                    max_steps: default_chunk_max_steps(tokens.len()),
+                    speed: TEMPO,
+                    // A short sentence can miss its end and go on with invented words.
+                    silence: short_chunk_silence_samples(text, tokens.len()),
+                };
+                let mut pcm = Vec::new();
+                let mut sent = 0;
+                let mut turn = turns.next();
+                if turn.is_none() {
+                    return Ok(());
+                }
+                speaker
+                    .say_line(&line, |piece| {
+                        turn = None;
+                        pcm.extend_from_slice(piece);
+                        if is_live && pcm.len() >= *expected.start() {
+                            let ready = pcm.get(sent..).unwrap_or_default();
+                            sent = pcm.len();
+                            // Sound past the longest speech is invented.
+                            if !sink(ready) || sent > *expected.end() {
+                                return false;
+                            }
+                        }
+                        turn = turns.next();
+                        turn.is_some()
+                    })
+                    .map_err(|_| "Pokka cannot speak this text")?;
+                drop(turn);
+                if (turns.cancelled)() || sent > 0 {
+                    return Ok(());
+                }
+                let miss = expected.start().saturating_sub(pcm.len())
+                    + pcm.len().saturating_sub(*expected.end());
+                if best.as_ref().is_none_or(|(least, _)| miss < *least) {
+                    best = Some((miss, pcm));
+                }
+                if miss == 0 {
+                    break;
+                }
+            }
+            if let Some((_, pcm)) = best {
+                sink(&pcm);
+            }
+            Ok(())
+        })
+    }
+
+    /// Speak sentences beside each other. `sink` gets each one in order, as soon as it is ready.
+    fn say_all(
+        &self,
+        parts: &[Part],
+        cores: &SpeechCores,
+        need: &(dyn Fn(bool) -> Need + Sync),
+        cancelled: &(dyn Fn() -> bool + Sync),
+        sink: &mut dyn FnMut(&Part, &[f32]) -> bool,
+    ) -> Result<(), String> {
+        let ahead = Ahead::default();
+        let stopped = AtomicBool::new(false);
+        // One sentence of the only reading gets all cores. No other one needs them.
+        let is_wide = parts.len() == 1 && cores.share() == cores.slots();
+        let is_over = || stopped.load(Ordering::Acquire) || cancelled();
+        let speak = || {
+            let _worker = AheadWorker(&ahead);
+            while let Some((at, part)) = ahead.next(parts, &is_over) {
+                let mut sound = Vec::new();
+                let turns = Turns {
+                    cores,
+                    is_wide,
+                    need: &|| need(ahead.is_awaited(at)),
+                    cancelled: &is_over,
+                };
+                let said = self.say(part, false, &turns, &mut |pcm| {
+                    sound.extend_from_slice(pcm);
+                    true
+                });
+                ahead.finish(at, said.map(|()| sound));
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..cores.share().min(parts.len()) {
+                ahead.state().workers += 1;
+                scope.spawn(speak);
+            }
+            let mut result = Ok(());
+            for (at, part) in parts.iter().enumerate() {
+                match ahead.wait(at) {
+                    Ok(sound) if !cancelled() && sink(part, &sound) => {}
+                    Ok(_) => break,
+                    Err(_) if cancelled() => break,
+                    Err(message) => {
+                        result = Err(message);
+                        break;
                     }
-                    !cancelled()
-                })
-                .map_err(|_| "Pokka cannot speak this text")?;
-            if cancelled() || sent > 0 {
-                return Ok(());
+                }
             }
-            let miss = expected.start().saturating_sub(pcm.len())
-                + pcm.len().saturating_sub(*expected.end());
-            if best.as_ref().is_none_or(|(least, _)| miss < *least) {
-                best = Some((miss, pcm));
+            stopped.store(true, Ordering::Release);
+            ahead.wake();
+            result
+        })
+    }
+}
+
+/// How a sentence gets its cores.
+struct Turns<'a> {
+    cores: &'a SpeechCores,
+    is_wide: bool,
+    need: &'a dyn Fn() -> Need,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl<'a> Turns<'a> {
+    fn next(&self) -> Option<Turn<'a>> {
+        let slots = if self.is_wide { self.cores.slots() } else { 1 };
+        self.cores.take((self.need)(), slots, self.cancelled)
+    }
+}
+
+/// The sentences of one text that are said beside each other.
+#[derive(Default)]
+struct Ahead {
+    state: Mutex<AheadState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct AheadState {
+    next: usize,
+    /// The sentence that the listener gets next.
+    awaited: usize,
+    workers: usize,
+    is_broken: bool,
+    ready: HashMap<usize, Result<Vec<f32>, String>>,
+}
+
+impl Ahead {
+    fn state(&self) -> MutexGuard<'_, AheadState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait_change<'a>(&self, state: MutexGuard<'a, AheadState>) -> MutexGuard<'a, AheadState> {
+        self.changed
+            .wait(state)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The next sentence that nobody says yet. It waits while enough sentences are ready.
+    fn next<'p>(&self, parts: &'p [Part], is_over: &dyn Fn() -> bool) -> Option<(usize, &'p Part)> {
+        let mut state = self.state();
+        loop {
+            let at = state.next;
+            let part = parts.get(at).filter(|_| !is_over())?;
+            if at < state.awaited + AHEAD {
+                state.next += 1;
+                return Some((at, part));
             }
-            if miss == 0 {
-                break;
-            }
+            state = self.wait_change(state);
         }
-        if let Some((_, pcm)) = best {
-            sink(&pcm);
+    }
+
+    fn is_awaited(&self, at: usize) -> bool {
+        self.state().awaited == at
+    }
+
+    fn finish(&self, at: usize, sound: Result<Vec<f32>, String>) {
+        self.state().ready.insert(at, sound);
+        self.changed.notify_all();
+    }
+
+    fn wait(&self, at: usize) -> Result<Vec<f32>, String> {
+        let mut state = self.state();
+        state.awaited = at;
+        self.changed.notify_all();
+        loop {
+            if let Some(sound) = state.ready.remove(&at) {
+                return sound;
+            }
+            // After a cancel, nobody says the sentences that are left.
+            if state.workers == 0 || state.is_broken {
+                return Err(FAILED.into());
+            }
+            state = self.wait_change(state);
         }
-        Ok(())
+    }
+
+    fn wake(&self) {
+        // The lock makes sure that nobody is between its check and its wait.
+        drop(self.state());
+        self.changed.notify_all();
+    }
+}
+
+/// Tells the listener when a thread ends, also after a panic.
+struct AheadWorker<'a>(&'a Ahead);
+
+impl Drop for AheadWorker<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.workers -= 1;
+        state.is_broken |= std::thread::panicking();
+        drop(state);
+        self.0.changed.notify_all();
+    }
+}
+
+/// How much sound a listener still has.
+#[derive(Default)]
+struct Playback {
+    begin: Option<Instant>,
+    samples: usize,
+}
+
+impl Playback {
+    fn add(&mut self, samples: usize) {
+        self.begin.get_or_insert_with(Instant::now);
+        self.samples += samples;
+    }
+
+    fn need(&self, is_awaited: bool) -> Need {
+        let Some(begin) = self.begin else {
+            return Need::First;
+        };
+        let end = begin + Duration::from_secs_f64(self.samples as f64 / f64::from(RATE));
+        if is_awaited && end.saturating_duration_since(Instant::now()) < LOW {
+            Need::Low
+        } else {
+            Need::Ahead
+        }
     }
 }
 
 /// One sentence and how to say it.
-#[derive(Clone, Copy)]
-struct Part<'a> {
-    voice: &'a str,
-    language: &'a str,
-    text: &'a str,
+struct Part {
+    voice: String,
+    language: String,
+    text: String,
     seed: u32,
 }
 
@@ -335,7 +574,7 @@ impl Worker {
         &self,
         work: &SpeechWork,
         is_live: bool,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &(dyn Fn() -> bool + Sync),
         sink: &mut dyn FnMut(&str, &[f32], bool) -> bool,
     ) -> Result<(), String> {
         let wanted = match work.voice.as_deref() {
@@ -349,58 +588,69 @@ impl Worker {
         };
         let base = self.main_language(&work.text, work.language.as_deref());
         let seed = work.seed.unwrap_or(SEED);
-        let mut is_first = true;
+        let Some(_reading) = self.cores.read(cancelled) else {
+            return Ok(());
+        };
+        let pokka = self.pokka()?;
+        let mut parts = Vec::new();
         for run in runs(&work.text, &base, &|code| self.speaks(code)) {
             let voice = self.voice_for(&run.language, wanted)?;
             let spelling = self.lexicon.spelling(&run.text);
-            let parts = self.with_pokka(|pokka| {
-                Ok(pokka
+            let texts =
+                pokka
                     .frontend
-                    .split_text_for_tts(&spelling, &run.language, None, MAX_TOKENS))
-            })?;
-            for (part, _) in parts {
-                if cancelled() {
-                    return Ok(());
-                }
-                let line = Part {
-                    voice,
-                    language: &run.language,
-                    text: &part,
-                    seed,
-                };
-                let mut wanted = true;
-                if is_live && is_first {
-                    self.with_pokka(|pokka| {
-                        pokka.say(&line, true, cancelled, &mut |pcm| {
-                            wanted = sink(&part, pcm, false);
-                            wanted
-                        })
-                    })?;
-                } else {
-                    // Another reader can use the model while this sentence plays.
-                    let mut spoken = Vec::new();
-                    self.with_pokka(|pokka| {
-                        pokka.say(&line, false, cancelled, &mut |pcm| {
-                            spoken.extend_from_slice(pcm);
-                            true
-                        })
-                    })?;
-                    wanted = cancelled() || sink(&part, &spoken, false);
-                }
-                is_first = false;
-                if cancelled() || !wanted || !sink(&part, &[0.0; PAUSE], true) {
-                    return Ok(());
-                }
-            }
+                    .split_text_for_tts(&spelling, &run.language, None, MAX_TOKENS);
+            parts.extend(texts.into_iter().map(|(text, _)| Part {
+                voice: voice.to_owned(),
+                language: run.language.clone(),
+                text,
+                seed,
+            }));
         }
-        Ok(())
+        let playback = Mutex::new(Playback::default());
+        let heard = |samples: usize| {
+            if let Ok(mut playback) = playback.lock() {
+                playback.add(samples);
+            }
+        };
+        let need = |is_awaited: bool| match playback.lock() {
+            Ok(playback) if is_live => playback.need(is_awaited),
+            _ => Need::Ahead,
+        };
+        let mut rest = parts.as_slice();
+        if let Some((first, later)) = rest.split_first().filter(|_| is_live) {
+            let turns = Turns {
+                cores: &self.cores,
+                // A reading that is alone gets all fast cores.
+                is_wide: self.cores.share() == self.cores.slots(),
+                need: &|| need(true),
+                cancelled,
+            };
+            let mut is_wanted = true;
+            pokka.say(first, true, &turns, &mut |pcm| {
+                heard(pcm.len());
+                is_wanted = sink(&first.text, pcm, false);
+                is_wanted
+            })?;
+            heard(PAUSE);
+            if cancelled() || !is_wanted || !sink(&first.text, &[0.0; PAUSE], true) {
+                return Ok(());
+            }
+            rest = later;
+        }
+        let said = pokka.say_all(rest, &self.cores, &need, cancelled, &mut |part, pcm| {
+            heard(pcm.len() + PAUSE);
+            sink(&part.text, pcm, false) && sink(&part.text, &[0.0; PAUSE], true)
+        });
+        self.pokka()?;
+        said
     }
 
     /// Open the model and get the language of the last speech ready.
     pub(crate) fn warm_pokka(&self) -> Result<(), String> {
         let language = self.main_language("", None);
         let voice = self.voice_for(&language, None)?;
-        self.with_pokka(|pokka| pokka.warm(voice, &language))
+        self.pokka()?.warm(&self.cores, voice, &language)
     }
 
     pub(crate) fn pokka_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
@@ -416,22 +666,19 @@ impl Worker {
         Ok((RATE, wave(&samples)?))
     }
 
-    pub(crate) fn with_pokka<T>(
-        &self,
-        run: impl FnOnce(&mut Pokka) -> Result<T, String>,
-    ) -> Result<T, String> {
+    /// The open model. It counts as used now.
+    pub(crate) fn pokka(&self) -> Result<Arc<Pokka>, String> {
         if !self.pokka_ready() {
             return Err("The Pokka model is not installed".into());
         }
-        let mut slot = self.pokka.lock().map_err(|_| "The speech worker failed")?;
+        let mut slot = self.pokka.lock().map_err(|_| FAILED)?;
         if slot.is_none() {
             let pokka = Pokka::open(&self.assets.dir(self.assets.entry(ASSET)))?;
-            *slot = Some((pokka, std::time::Instant::now()));
+            *slot = Some((Arc::new(pokka), Instant::now()));
         }
-        let (pokka, used) = slot.as_mut().ok_or("The speech worker failed")?;
-        let result = run(pokka);
-        *used = std::time::Instant::now();
-        result
+        let (pokka, used) = slot.as_mut().ok_or(FAILED)?;
+        *used = Instant::now();
+        Ok(Arc::clone(pokka))
     }
 
     fn pokka_sample_path(&self, id: &str) -> PathBuf {
@@ -454,17 +701,21 @@ impl Worker {
             return Ok(None);
         }
         let line = Part {
-            voice: id,
-            language: &voice.language,
-            text: sample_text(&voice.language),
+            voice: id.to_owned(),
+            language: voice.language.clone(),
+            text: sample_text(&voice.language).to_owned(),
             seed: SEED,
         };
         let mut samples = Vec::new();
-        self.with_pokka(|pokka| {
-            pokka.say(&line, false, &|| false, &mut |pcm| {
-                samples.extend_from_slice(pcm);
-                true
-            })
+        let turns = Turns {
+            cores: &self.cores,
+            is_wide: true,
+            need: &|| Need::First,
+            cancelled: &|| false,
+        };
+        self.pokka()?.say(&line, false, &turns, &mut |pcm| {
+            samples.extend_from_slice(pcm);
+            true
         })?;
         let peak = samples.iter().fold(0.0_f32, |peak, n| peak.max(n.abs()));
         if peak >= 1.0e-6 {

@@ -46,6 +46,7 @@ mod resident;
 pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
 mod speech;
+mod speech_cores;
 pub use speech::Transcribed;
 mod transcriber;
 mod transcript;

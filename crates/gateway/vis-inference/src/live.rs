@@ -473,6 +473,8 @@ impl Worker {
     }
 
     pub(crate) fn live_asr(&self, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
+        // The words of a person go before speech.
+        let _listener = self.cores.listen();
         self.asr.run(&self.lexicon, id, work)
     }
 }

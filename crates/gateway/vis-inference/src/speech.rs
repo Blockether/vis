@@ -68,10 +68,11 @@ pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
     limits: Mutex<Limits>,
     preloading: std::sync::atomic::AtomicBool,
-    batch: Mutex<()>,
     pub(crate) lexicon: crate::lexicon::Lexicon,
     pub(crate) asr: crate::Transcriber,
-    pub(crate) pokka: Mutex<Option<(crate::pokka::Pokka, Instant)>>,
+    pub(crate) pokka: Mutex<Option<(Arc<crate::pokka::Pokka>, Instant)>>,
+    /// The fast cores that all readings share.
+    pub(crate) cores: crate::speech_cores::SpeechCores,
     /// The language of the last speech.
     pub(crate) spoken: Mutex<Option<String>>,
 }
@@ -84,9 +85,9 @@ impl Worker {
             assets,
             limits: Mutex::default(),
             preloading: std::sync::atomic::AtomicBool::new(false),
-            batch: Mutex::new(()),
             lexicon: crate::lexicon::Lexicon::open(home),
             pokka: Mutex::default(),
+            cores: crate::speech_cores::SpeechCores::new(crate::asr::threads::beside().0),
             spoken: Mutex::default(),
         }
     }
@@ -160,11 +161,15 @@ impl Worker {
         let pressure = crate::pressure::now();
         self.asr.sweep(now, idle, pressure);
         if let Ok(mut slot) = self.pokka.try_lock()
-            && slot.as_ref().is_some_and(|(_, used)| {
-                expired(now, *used, idle.for_model(crate::pokka::ASSET), pressure)
-            })
+            && let Some((pokka, used)) = slot.as_ref()
+            // A reading holds the model while it speaks.
+            && Arc::strong_count(pokka) == 1
         {
-            *slot = None;
+            if expired(now, *used, idle.for_model(crate::pokka::ASSET), pressure) {
+                *slot = None;
+            } else if now.saturating_duration_since(*used) >= crate::pokka::REST {
+                pokka.rest();
+            }
         }
     }
 
@@ -195,7 +200,6 @@ impl Worker {
         if assets.iter().any(|asset| !self.assets.installed(asset)) {
             return Err("The speech model is not installed".into());
         }
-        let _batch = self.batch.lock().map_err(|_| "The speech worker failed")?;
         let spoken = if work.engine == crate::pokka::ENGINE {
             self.pokka_synthesize(work)?
         } else {

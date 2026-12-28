@@ -15,6 +15,12 @@ pub(crate) fn full() -> usize {
     CORES.full(logical())
 }
 
+/// Speakers that work beside each other, and the threads of each. On 10 fast cores 4 speakers with
+/// 3 threads each made 18 seconds of speech in a second, and one speaker with 6 threads made 10.
+pub(crate) fn beside() -> (usize, usize) {
+    CORES.beside(logical())
+}
+
 static CORES: LazyLock<Counts> = LazyLock::new(|| Counts(vis_inference_c::cores()));
 
 /// The logical CPUs that this process may use. It also knows the CPU limit of a container.
@@ -42,11 +48,30 @@ impl Counts {
     fn full(&self, logical: usize) -> usize {
         self.0.fast.min(logical).min(8).max(self.few(logical))
     }
+
+    fn beside(&self, logical: usize) -> (usize, usize) {
+        let fast = self.0.fast.min(logical).min(12).max(self.few(logical));
+        let speakers = (fast / 2).clamp(1, 4);
+        (speakers, fast.div_ceil(speakers))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speakers_share_the_fast_cores() {
+        let of = |fast, all, logical| {
+            let matrix = false;
+            Counts(Cores { fast, all, matrix }).beside(logical)
+        };
+        assert_eq!(of(10, 14, 14), (4, 3), "M4 Max");
+        assert_eq!(of(4, 8, 8), (2, 2), "M1");
+        assert_eq!(of(8, 8, 16), (4, 2), "8 cores with 2 threads each");
+        assert_eq!(of(2, 2, 4), (1, 2), "2 cores with 2 threads each");
+        assert_eq!(of(1, 1, 1), (1, 1), "1 core");
+    }
 
     #[test]
     fn threads_follow_the_fast_cores() {
