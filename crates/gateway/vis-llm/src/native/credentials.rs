@@ -1,8 +1,6 @@
 use crate::native::accounts::{self, Account};
-use crate::native::host::{
-    ConfiguredProvider, CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured,
-};
-use crate::{Configured, CredentialError, Credentials, Resolved, json_request};
+use crate::native::host::{CopilotKeychain, NativeTime, OAuthClient, ProviderConfig, configured};
+use crate::{Configured, CredentialError, Credentials, Definition, Resolved, json_request};
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -14,6 +12,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::lock::Lock;
+use vis_contract::config::ConfiguredProvider;
 use vis_llm_providers::{
     alibaba_console::{
         AccessKey, Site,
@@ -616,13 +615,10 @@ impl NativeCredentials {
                 env_key(p.id).is_some()
             };
             if saved || external {
-                fleet.providers.push(
-                    ConfiguredProvider {
-                        id: p.id.into(),
-                        ..ConfiguredProvider::default()
-                    }
-                    .definition(),
-                );
+                fleet.providers.push(Definition {
+                    id: p.id.into(),
+                    ..Definition::default()
+                });
             }
         }
         fleet
@@ -1000,7 +996,7 @@ impl NativeCredentials {
         {
             return Ok(project.clone());
         }
-        let facts = entry.definition().facts(ApiStyle::CloudCode, resolved);
+        let facts = Definition::from(entry).facts(ApiStyle::CloudCode, resolved);
         let (status, v) = json_request(
             self.http.as_ref(),
             self.time.as_ref(),
@@ -1056,7 +1052,7 @@ impl NativeCredentials {
         rejected: Option<&str>,
     ) -> Result<Resolved> {
         let entry = self.entry(id);
-        let def = entry.definition();
+        let def = Definition::from(&entry);
         if def.preset_or_custom().auth == AuthKind::Local {
             return Ok(Resolved::default());
         }

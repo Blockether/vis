@@ -5,10 +5,7 @@ use crate::native::{
     routes::Routes,
 };
 use crate::{Configured, Definition, ModelDriver, Observer, RetryPolicy, Timeouts};
-use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value};
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Arc,
@@ -16,9 +13,8 @@ use std::{
 };
 use tokio::net::TcpListener;
 use vis_contract::{
-    config::{NetworkTimeouts, Tags, configured_rates},
-    foreign::{flag, object, trimmed, word},
-    provider::{AuthStatus, LimitsReport, Pricing, PricingSource},
+    config::{ConfiguredModel, ConfiguredProvider, Tags},
+    provider::{AuthStatus, LimitsReport, PricingSource},
 };
 use vis_gateway_core::{
     ApiError,
@@ -40,88 +36,6 @@ pub struct ProviderConfig {
     pub suppressed: Vec<String>,
     /// `provider_accounts` from `state.yml`: account order and labels.
     pub accounts: crate::native::accounts::AccountOrder,
-}
-
-#[derive(Clone, Default)]
-pub struct ConfiguredProvider {
-    pub id: String,
-    pub base_url: Option<String>,
-    pub api_style: Option<String>,
-    pub compatibility: Option<String>,
-    pub api_key: Option<String>,
-    pub api_key_command: Option<Vec<String>>,
-    pub models: Vec<ConfiguredModel>,
-    pub reasoning_level: Option<String>,
-    pub reasoning_effort: Option<String>,
-    pub options: ProviderOptions,
-}
-
-/// The settings that only some providers have.
-#[derive(Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct ProviderOptions {
-    #[serde(deserialize_with = "string")]
-    pub responses_path: Option<String>,
-    #[serde(deserialize_with = "object")]
-    pub extra_body: Map<String, Value>,
-    #[serde(deserialize_with = "object")]
-    pub headers: Map<String, Value>,
-    #[serde(deserialize_with = "object")]
-    pub network: NetworkTimeouts,
-    #[serde(deserialize_with = "trimmed")]
-    pub cloud_project: Option<String>,
-    #[serde(deserialize_with = "string")]
-    pub access_key_id: Option<String>,
-    #[serde(deserialize_with = "string")]
-    pub access_key_secret: Option<String>,
-}
-
-impl std::fmt::Debug for ProviderOptions {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("ProviderOptions").finish_non_exhaustive()
-    }
-}
-
-fn string<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    Ok(word(from)?.map(Cow::into_owned))
-}
-
-impl std::fmt::Debug for ConfiguredProvider {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("ConfiguredProvider")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ConfiguredModel {
-    pub name: String,
-    pub api_style: Option<String>,
-    pub context: Option<u64>,
-    pub input_limit: Option<u64>,
-    pub output_limit: Option<u64>,
-    pub options: ModelOptions,
-}
-
-/// What a person wrote about a model.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct ModelOptions {
-    #[serde(deserialize_with = "string")]
-    pub label: Option<String>,
-    #[serde(deserialize_with = "string")]
-    pub tokenizer: Option<String>,
-    #[serde(deserialize_with = "flag")]
-    pub is_reasoning_supported: Option<bool>,
-    #[serde(deserialize_with = "flag")]
-    pub is_tools_supported: Option<bool>,
-    #[serde(deserialize_with = "flag")]
-    pub is_parallel_tool_calls_supported: Option<bool>,
-    #[serde(deserialize_with = "flag")]
-    pub is_vision_supported: Option<bool>,
-    #[serde(deserialize_with = "configured_rates")]
-    pub pricing: Option<Pricing>,
 }
 
 #[derive(Clone, Default)]
@@ -429,29 +343,29 @@ fn style(word: Option<&str>) -> Option<ApiStyle> {
     word.and_then(ApiStyle::from_word)
 }
 
-impl ConfiguredProvider {
-    pub fn definition(&self) -> Definition {
-        let options = &self.options;
+impl From<&ConfiguredProvider> for Definition {
+    fn from(entry: &ConfiguredProvider) -> Self {
+        let options = &entry.options;
         let responses_path = options.responses_path.clone();
-        Definition {
-            id: self.id.clone(),
+        Self {
+            id: entry.id.clone(),
             project: false,
-            base_url: self.base_url.clone(),
-            style: if self.api_style.is_some()
-                || self.compatibility.is_some()
+            base_url: entry.base_url.clone(),
+            style: if entry.api_style.is_some()
+                || entry.compatibility.is_some()
                 || responses_path.is_some()
             {
                 Some(effective_style(
-                    style(self.api_style.as_deref()),
-                    style(self.compatibility.as_deref()),
+                    style(entry.api_style.as_deref()),
+                    style(entry.compatibility.as_deref()),
                     None,
-                    preset(&self.id).map(|p| p.style),
+                    preset(&entry.id).map(|p| p.style),
                     responses_path.as_deref(),
                 ))
             } else {
                 None
             },
-            models: self.models.iter().map(ConfiguredModel::model).collect(),
+            models: entry.models.iter().map(model).collect(),
             responses_path,
             extra_body: options.extra_body.clone(),
             extra_headers: options
@@ -459,42 +373,36 @@ impl ConfiguredProvider {
                 .iter()
                 .filter_map(|(k, v)| v.as_str().map(|s| (k.to_ascii_lowercase(), s.into())))
                 .collect(),
-            reasoning_level: self.reasoning_level.clone(),
-            reasoning_effort: self.reasoning_effort.clone(),
+            reasoning_level: entry.reasoning_level.clone(),
+            reasoning_effort: entry.reasoning_effort.clone(),
             network: options.network.clone(),
         }
     }
 }
 
-impl ConfiguredModel {
-    fn model(&self) -> Model {
-        let options = self.options.clone();
-        Model {
-            name: self.name.clone(),
-            label: options.label,
-            style: style(self.api_style.as_deref()),
-            context: self.context,
-            input_limit: self.input_limit,
-            output_limit: self.output_limit,
-            reasoning: options.is_reasoning_supported,
-            tool_call: options.is_tools_supported,
-            parallel_tools: options.is_parallel_tool_calls_supported,
-            vision: options.is_vision_supported,
-            tokenizer: options.tokenizer,
-            pricing_source: options.pricing.as_ref().map(|_| PricingSource::Provider),
-            pricing: options.pricing,
-            ..Model::default()
-        }
+fn model(entry: &ConfiguredModel) -> Model {
+    let options = entry.options.clone();
+    Model {
+        name: entry.name.clone(),
+        label: options.label,
+        style: style(entry.api_style.as_deref()),
+        context: entry.context,
+        input_limit: entry.input_limit,
+        output_limit: entry.output_limit,
+        reasoning: options.is_reasoning_supported,
+        tool_call: options.is_tools_supported,
+        parallel_tools: options.is_parallel_tool_calls_supported,
+        vision: options.is_vision_supported,
+        tokenizer: options.tokenizer,
+        pricing_source: options.pricing.as_ref().map(|_| PricingSource::Provider),
+        pricing: options.pricing,
+        ..Model::default()
     }
 }
 
 pub(crate) fn configured(config: &ProviderConfig) -> Configured {
     Configured {
-        providers: config
-            .providers
-            .iter()
-            .map(ConfiguredProvider::definition)
-            .collect(),
+        providers: config.providers.iter().map(Definition::from).collect(),
         tags: config.tags.clone(),
     }
 }
@@ -526,7 +434,7 @@ mod tests {
                 }],
                 ..ConfiguredProvider::default()
             };
-            let provider = provider.definition();
+            let provider = Definition::from(&provider);
             assert_eq!(provider.style, Some(style), "{word}");
             assert_eq!(provider.models[0].style, Some(style), "{word}");
         }
@@ -544,7 +452,7 @@ mod tests {
             })),
             ..ConfiguredModel::default()
         };
-        let model = config.model();
+        let model = model(&config);
         assert_eq!(model.reasoning, Some(true));
         assert_eq!(model.tool_call, Some(true));
         assert_eq!(model.vision, Some(true));

@@ -1,7 +1,7 @@
 use crate::store::NativeStore;
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use std::{borrow::Cow, collections::BTreeMap, io, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, io, path::PathBuf, sync::Arc};
 
 const REMOVED: &str = "removed_providers";
 use vis_config::{Config, ConfigError, ConfigSources, Tier};
@@ -18,8 +18,8 @@ use vis_gateway_core::{
 use vis_llm::Observer;
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
-    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, ModelOptions, NativeOptions,
-    NativeProviders, OAuthClient, ProviderConfig, native_providers_with_http,
+    ConfigChange, HostHooks, NativeOptions, NativeProviders, OAuthClient, ProviderConfig,
+    native_providers_with_http,
 };
 use vis_llm_providers::ports::HttpPort;
 
@@ -165,8 +165,7 @@ fn owned_loopback(raw: &Value) -> Option<vis_config::ProviderConfig> {
     });
     // Headers for native providers are host configuration, not overlay input.
     for entry in &mut file.providers {
-        entry.options.remove("llm_headers");
-        entry.options.remove("headers");
+        entry.options.headers.clear();
     }
     (!file.providers.is_empty()).then_some(file)
 }
@@ -218,45 +217,6 @@ fn set_app_client(
             .insert(provider.into(), OAuthClient { id, secret });
         options.app_callbacks.insert(provider.into());
     }
-}
-
-fn convert(entry: vis_config::ConfiguredProvider) -> ConfiguredProvider {
-    let mut given = entry.options;
-    if let Some(headers) = given.remove("llm_headers") {
-        given.insert("headers".into(), headers);
-    }
-    ConfiguredProvider {
-        id: entry.id,
-        base_url: entry.base_url,
-        api_style: entry.api_style,
-        compatibility: entry.compatibility,
-        api_key: entry.api_key,
-        api_key_command: entry.api_key_command.map(|command| match command {
-            vis_config::Command::Args(args) => args,
-            // A scalar is one executable name. Do not evaluate it in a shell.
-            vis_config::Command::Shell(name) => vec![name],
-        }),
-        models: entry
-            .models
-            .into_iter()
-            .map(|model| ConfiguredModel {
-                name: model.name,
-                api_style: model.api_style,
-                context: model.context,
-                input_limit: model.input_limit,
-                output_limit: model.output_limit,
-                options: options(model.options),
-            })
-            .collect(),
-        reasoning_level: entry.reasoning_level,
-        reasoning_effort: entry.reasoning_effort,
-        options: options(given),
-    }
-}
-
-/// The options that Vis knows.
-fn options<T: DeserializeOwned + Default>(given: BTreeMap<String, Value>) -> T {
-    foreign::view(Value::from_iter(given))
 }
 
 /// The project of a session: its canonical root, else the session itself. Project providers
@@ -352,7 +312,7 @@ impl Hooks {
         file.providers
             .retain(|entry| !suppressed.contains(&entry.id));
         Ok(ProviderConfig {
-            providers: file.providers.into_iter().map(convert).collect(),
+            providers: file.providers,
             tags: file.tags,
             suppressed,
             accounts: account_order(&config.global_raw()),
@@ -708,6 +668,7 @@ impl Observer for Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_contract::config::ConfiguredProvider;
 
     #[tokio::test]
     async fn the_project_of_a_member_names_no_default_model() {
@@ -761,7 +722,7 @@ mod tests {
         vis_config::validate(&raw).unwrap();
         let entry = vis_config::ProviderConfig::read(&raw).providers.remove(0);
         assert_eq!(
-            convert(entry).definition().extra_headers,
+            vis_llm::Definition::from(&entry).extra_headers,
             [("x-test-header".into(), "test-value".into())].into()
         );
     }
@@ -775,23 +736,8 @@ mod tests {
             }]});
             raw["providers"][0][key] = json!({"X-Test-Header": "test-value"});
             let entry = owned_loopback(&raw).unwrap().providers.remove(0);
-            assert!(
-                convert(entry).definition().extra_headers.is_empty(),
-                "{key}"
-            );
+            assert!(entry.options.headers.is_empty(), "{key}");
         }
-    }
-
-    #[test]
-    fn credential_command_scalar_is_not_shell_source() {
-        let entry = serde_json::from_value(json!({
-            "id":"test", "api_key_command":"name with spaces; other-name"
-        }))
-        .unwrap();
-        assert_eq!(
-            convert(entry).api_key_command,
-            Some(vec!["name with spaces; other-name".into()])
-        );
     }
 
     #[test]
@@ -885,7 +831,8 @@ mod tests {
         );
         assert!(vis_config::validate(&state).is_ok());
         let read = vis_config::ProviderConfig::read(&state);
-        assert_eq!(read.providers[0].options["access_key_secret"], "secret");
+        let secret = read.providers[0].options.access_key_secret.as_deref();
+        assert_eq!(secret, Some("secret"));
         for field in ["access_key_id", "access_key_secret"] {
             let raw = state.clone();
             update(

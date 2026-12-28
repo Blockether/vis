@@ -1,7 +1,9 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use std::collections::BTreeMap;
-use vis_contract::{config::Tags, foreign};
+use vis_contract::{
+    config::{ConfiguredProvider, Tags},
+    foreign,
+};
 
 /// The configured fleet, before the router adds built-in provider metadata.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -11,52 +13,6 @@ pub struct ProviderConfig {
     pub providers: Vec<ConfiguredProvider>,
     #[serde(flatten)]
     pub tags: Tags,
-}
-
-/// A file entry. Debug output does not show credentials or request overrides.
-#[derive(Clone, PartialEq, Deserialize)]
-pub struct ConfiguredProvider {
-    pub id: String,
-    pub base_url: Option<String>,
-    pub api_style: Option<String>,
-    pub compatibility: Option<String>,
-    pub api_key: Option<String>,
-    pub api_key_command: Option<Command>,
-    #[serde(default)]
-    #[serde(deserialize_with = "models")]
-    pub models: Vec<ConfiguredModel>,
-    pub reasoning_level: Option<String>,
-    pub reasoning_effort: Option<String>,
-    #[serde(flatten)]
-    pub options: BTreeMap<String, Value>,
-}
-
-impl std::fmt::Debug for ConfiguredProvider {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("ConfiguredProvider")
-            .field("id", &self.id)
-            .field("models", &self.models)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-pub struct ConfiguredModel {
-    pub name: String,
-    pub api_style: Option<String>,
-    pub context: Option<u64>,
-    pub input_limit: Option<u64>,
-    pub output_limit: Option<u64>,
-    #[serde(flatten)]
-    pub options: BTreeMap<String, Value>,
-}
-
-impl std::fmt::Debug for ConfiguredModel {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("ConfiguredModel")
-            .field("name", &self.name)
-            .finish_non_exhaustive()
-    }
 }
 
 impl ProviderConfig {
@@ -90,40 +46,12 @@ impl ProviderConfig {
     }
 }
 
-/// A command in its shell string or argument vector form.
-#[derive(Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum Command {
-    Shell(String),
-    Args(Vec<String>),
-}
-impl std::fmt::Debug for Command {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("Command(..)")
-    }
-}
-
 /// A bad entry does not hide the rest of the fleet.
 fn providers<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<ConfiguredProvider>, D::Error> {
     let rows = foreign::values(from)?.into_iter();
     Ok(rows
         .filter_map(|row| serde_json::from_value(row).ok())
         .collect())
-}
-
-fn models<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ConfiguredModel>, D::Error> {
-    let values = Vec::<Value>::deserialize(d)?;
-    values
-        .into_iter()
-        .map(|v| {
-            let v = if v.is_string() {
-                serde_json::json!({"name":v})
-            } else {
-                v
-            };
-            serde_json::from_value(v).map_err(serde::de::Error::custom)
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -138,7 +66,7 @@ mod tests {
             "fallback_model": "second/other", "providers": [
                 {"id":"test", "base_url":"https://example.test", "api_style":"chat",
                  "compatibility":"other", "api_key_command":["test", "arg"],
-                 "reasoning_level":"high", "reasoning_effort":"medium", "extra":true, "weight":0.5,
+                 "reasoning_level":"high", "reasoning_effort":"medium", "extra":true, "responses_path":"/own",
                  "models":["simple", {"name":"full", "api_style":"responses", "context":10,
                      "input_limit":6,"output_limit":4,"extra":{"nested":true}}]},
                 {"id":"second", "api_key":null, "api_key_command":"test", "models":[]},
@@ -149,7 +77,10 @@ mod tests {
         assert_eq!(ProviderConfig::read(&expected), typed);
         assert_eq!(typed.tags.default_model.as_deref(), Some("test/simple"));
         assert_eq!(typed.tags.fallback_provider, None);
-        assert_eq!(typed.providers[0].options["weight"], json!(0.5));
+        assert_eq!(
+            typed.providers[0].options.responses_path.as_deref(),
+            Some("/own")
+        );
 
         let mut mixed = expected;
         mixed["fallback_provider"] = json!(5);

@@ -2,8 +2,8 @@ use crate::native::{
     accounts::AccountEntry,
     credentials::{NativeCredentials, adapter, random_tag},
     host::{
-        BindCallback, ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, NativeTime,
-        ProjectProviderRow, ProviderConfig, sdk_error,
+        BindCallback, ConfigChange, HostHooks, NativeTime, ProjectProviderRow, ProviderConfig,
+        sdk_error,
     },
 };
 use crate::{Credentials, Definition, ModelDriver, Resolved, json_request};
@@ -16,6 +16,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
+    config::{ConfiguredModel, ConfiguredProvider},
     foreign,
     nullable::Nullable,
     provider::{
@@ -172,12 +173,9 @@ impl Routes {
         self.definitions().into_iter().find(|p| p.id == id)
     }
     fn definition(&self, id: &str) -> Definition {
-        self.lookup(id).unwrap_or_else(|| {
-            ConfiguredProvider {
-                id: id.into(),
-                ..ConfiguredProvider::default()
-            }
-            .definition()
+        self.lookup(id).unwrap_or_else(|| Definition {
+            id: id.into(),
+            ..Definition::default()
         })
     }
     fn primary(&self) -> Option<ModelPin> {
@@ -1307,7 +1305,10 @@ fn custom_provider_requires_an_endpoint_and_explicit_models() {
     let entry = |id: &str, input: &Value| provider_entry(id, &foreign::view(input));
     let added = entry("my-host", &input).unwrap();
     assert_eq!(added.models[0].name, "org/model");
-    assert_eq!(added.definition().style, Some(presets::ApiStyle::Messages));
+    assert_eq!(
+        Definition::from(&added).style,
+        Some(presets::ApiStyle::Messages)
+    );
     assert!(entry("../bad", &input).is_err());
     assert!(entry("cloudflare-ai-gateway", &input).is_err());
     for models in [json!([]), json!(["a", " "]), json!(["a b"]), json!([1])] {

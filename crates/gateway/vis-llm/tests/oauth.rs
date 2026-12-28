@@ -7,7 +7,10 @@ use tokio::{
     time::timeout,
 };
 use vis_codec::lock::Lock;
-use vis_contract::provider::{AuthState, AuthStatus, ReportStatus};
+use vis_contract::{
+    config::{ConfiguredModel, ConfiguredProvider},
+    provider::{AuthState, AuthStatus, ReportStatus},
+};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request,
     extensions::{ProviderBindings, ProviderCallback},
@@ -16,8 +19,8 @@ use vis_gateway_core::{
     testing::{CountedIds, InlineSpawner, ManualClock},
 };
 use vis_llm::native::{
-    ConfiguredModel, ConfiguredProvider, HostHooks, NativeHttp, NativeOptions, OAuthClient,
-    ProjectProviderRow, ProviderConfig, native_providers_with_http,
+    HostHooks, NativeHttp, NativeOptions, OAuthClient, ProjectProviderRow, ProviderConfig,
+    native_providers_with_http,
 };
 use vis_llm_providers::ports::{BoxFuture, HttpPort, HttpRequest, HttpResponse, PortError};
 use vis_testkit::assert_schema;

@@ -10,7 +10,7 @@ use std::{
 };
 use vis_codec::lock::Lock;
 use vis_contract::{
-    config::Tags,
+    config::{ConfiguredModel, ConfiguredProvider, ModelOptions, ProviderOptions, Tags},
     event::{Kind, Payload},
     gateway::TurnSettledStatus as Status,
     provider::{AuthState, AuthStatus},
@@ -24,10 +24,7 @@ use vis_engine::{
     transcript::{ToolResult, text_message},
 };
 use vis_gateway_core::services::{ApiFuture, Probe, ProviderOp};
-use vis_llm::native::{
-    ConfigChange, ConfiguredModel, ConfiguredProvider, HostHooks, ModelOptions, NativeOptions,
-    ProviderConfig, ProviderOptions, native_providers,
-};
+use vis_llm::native::{ConfigChange, HostHooks, NativeOptions, ProviderConfig, native_providers};
 use vis_llm_providers::{
     canonical::{CanonicalRequest, FinalResponse, Message, Role, ToolDefinition},
     error::Category,

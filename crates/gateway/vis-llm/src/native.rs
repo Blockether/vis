@@ -27,9 +27,8 @@ mod wire;
 pub use credentials::macos_copilot_keychain;
 pub use credentials::migrate_auth;
 pub use host::{
-    BindCallback, ConfigChange, ConfiguredModel, ConfiguredProvider, CopilotKeychain, HostHooks,
-    ModelOptions, NativeOptions, NativeProviders, OAuthClient, ProjectProviderRow, ProviderConfig,
-    ProviderOptions, native_providers, native_providers_with_http,
+    BindCallback, ConfigChange, CopilotKeychain, HostHooks, NativeOptions, NativeProviders,
+    OAuthClient, ProjectProviderRow, ProviderConfig, native_providers, native_providers_with_http,
 };
 pub use routes::context::{bound_limits, bound_status};
 

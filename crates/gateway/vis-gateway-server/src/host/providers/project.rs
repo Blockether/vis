@@ -4,6 +4,7 @@ use crate::host::runtime::provider_scope::Lease;
 use serde::Deserialize;
 use serde_json::Map;
 use vis_contract::{
+    config::{ConfiguredModel, ConfiguredProvider, ModelOptions},
     foreign::{self, count, fields, filled, flag, object, trimmed, words},
     provider::ReportStatus,
 };
@@ -229,7 +230,7 @@ fn definition(declared: Declaration, enrich: Option<&Value>) -> Option<Definitio
             entry.models.push(model);
         }
     }
-    let mut def = entry.definition();
+    let mut def = Definition::from(&entry);
     def.project = true;
     def.base_url = preset
         .base_url

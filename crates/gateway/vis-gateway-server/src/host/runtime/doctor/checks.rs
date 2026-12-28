@@ -9,8 +9,12 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-use vis_config::{ConfiguredProvider, ProviderConfig};
-use vis_contract::{config::Sandbox, foreign, open::or_default};
+use vis_config::ProviderConfig;
+use vis_contract::{
+    config::{ConfiguredProvider, Sandbox},
+    foreign,
+    open::or_default,
+};
 
 /// Byte counts with a space: `441 B`, `1.2 KB`, `150 KB`, `2.4 GB`.
 pub(super) fn format_bytes(n: u64) -> String {
