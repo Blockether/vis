@@ -69,7 +69,7 @@ export function SearchInput({
       {(value || onCloseSearch || actions) && (
         <div className="search-actions">
           {value && (
-            <Button variant="ghost" size="icon" aria-label={clearLabel} title={clearLabel} onClick={() => {
+            <Button variant="ghost" size="icon" className="[&_svg]:size-(--vis-icon-mark)" aria-label={clearLabel} title={clearLabel} onClick={() => {
               onClear();
               field.current?.focus();
             }}>

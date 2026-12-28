@@ -139,7 +139,7 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
       <span aria-hidden="true" className="level-slider-words">
         {icon}
         <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-label" style={{ marginLeft: nameShift }}>{word}</span>
-        <span className="level-slider-word ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
+        <span className="level-slider-word level-slider-hint ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
       </span>
     </div>
   );

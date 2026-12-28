@@ -201,9 +201,15 @@
 
 /* The providers of the model picker: a tinted column with a strong rule before the models.
    The rule belongs to the column, so no provider covers it, the open one included. */
-@utility picker-column {
+@utility picker-body {
   --picker-rule: color-mix(in oklab, var(--vis-color-fg) 28%, var(--color-panel));
 
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+@utility picker-column {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -237,14 +243,15 @@
   }
 }
 
-/* The low foot of the column. It stays while the providers scroll, and covers their last line. */
+/* The low foot of the column, as tall as a slider with its rule: the two make one row.
+   It stays while the providers scroll, and covers their last line. */
 @utility picker-add {
   position: relative;
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: var(--layout-md);
-  height: --spacing(9);
+  height: calc(--spacing(9) + 1px);
   padding-inline: var(--layout-gutter);
   margin-top: -1px;
   border-top: 1px solid var(--picker-rule);
@@ -252,7 +259,7 @@
   color: var(--color-muted);
 
   @variant mouse {
-    height: --spacing(8);
+    height: calc(--spacing(8) + 1px);
   }
 
   &:hover {

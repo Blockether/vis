@@ -254,8 +254,8 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         size="menu"
         label="Model"
         at={at}
-        // A fixed height: a switch of provider moves no row. A phone stacks the knobs in the
-        // foot and has taller rows, so it needs more.
+        // A fixed height: a switch of provider moves no row. A phone has taller rows, so
+        // it needs more.
         className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
         {/* Above both columns: it searches every provider. */}
@@ -273,7 +273,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onSearchKey}
         />
-        <div className="flex min-h-0 flex-1">
+        <div className="picker-body">
           <nav aria-label="Providers" className="picker-column">
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{rows.map(columnItem)}</div>
             {onManageProvider && (
@@ -353,9 +353,9 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                 <p className="px-(--layout-gutter) py-(--layout-md) text-muted">{rows.length > 0 ? 'No available providers.' : 'No signed-in providers.'}</p>
               )}
             </div>
+            <ModelControls reasoning={reasoning} knobs={knobs} />
           </div>
         </div>
-        <ModelControls reasoning={reasoning} knobs={knobs} />
       </PopoverContent>
     </Popover>
   );
@@ -529,18 +529,12 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
   ];
   if (!sliders.length) return null;
   return (
-    <div className="flex shrink-0 flex-wrap">
-      {sliders.map(({ id, label, choices, value, choose }, index) => {
+    // Under the models, so the last slider shares its row with "Add provider".
+    <div className="shrink-0">
+      {sliders.map(({ id, label, choices, value, choose }) => {
         const { icon: Icon, hints } = KNOBS[id];
         return (
-          // Two sliders share a row on a desktop. Of three, reasoning takes a row of its own.
-          <div key={id} role="group" aria-label={label}
-            className={cn(
-              'min-w-0 flex-1 border-t border-edge max-sm:basis-full',
-              // A real basis, or the second slider fits beside the first one at no width.
-              sliders.length > 2 && (index === 0 ? 'basis-full' : 'basis-1/3'),
-              index > 0 && index === sliders.length - 1 && 'sm:border-l',
-            )}>
+          <div key={id} role="group" aria-label={label} className="border-t border-(--picker-rule)">
             <LevelSlider
               label={label}
               icon={<Icon className="size-(--vis-icon-row) shrink-0" />}
