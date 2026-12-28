@@ -389,6 +389,8 @@ type AnchorScroller = {
   getBoundingClientRect(): AnchorRect;
   style?: { overflowY: string };
   readonly offsetHeight?: number;
+  readonly clientHeight?: number;
+  readonly scrollHeight?: number;
   scrollBy?(options: ScrollToOptions): void;
 };
 
@@ -652,8 +654,38 @@ export function applyScrollAnchorGrowth(
     held.offset +
     viewport.scrollTop -
     anchor.top;
-  if (Math.abs(growth) > 0.5) moveAnchored(viewport, anchor, growth, ballast);
+  const clamped = clampedAtEnd(viewport, anchor, growth);
+  anchor.top -= clamped;
+  if (Math.abs(growth + clamped) > 0.5) moveAnchored(viewport, anchor, growth + clamped, ballast);
   return true;
+}
+
+/**
+ * The part of a loss above the anchor that the browser took off already. A transcript that
+ * gets shorter clamps a scroller near its end, and that move looks like the reader's own.
+ * Measured in WebKit: a loss of 44 px at the end moved the scroller by 88 px.
+ */
+function clampedAtEnd(viewport: AnchorScroller, anchor: ScrollAnchor, growth: number): number {
+  const { scrollTop, scrollHeight, clientHeight } = viewport;
+  if (growth >= 0 || scrollHeight === undefined || clientHeight === undefined) return 0;
+  if (scrollTop + clientHeight < scrollHeight - 1) return 0;
+  return Math.max(0, Math.min(-growth, anchor.top - scrollTop));
+}
+
+/**
+ * True when a new height of `element` needs a scroll write: it is above the view of its
+ * scroller, and the ballast cannot take the change.
+ */
+export function needsScrollWrite(element: Element, by: number): boolean {
+  let scroller = element.parentElement;
+  let ballast: HTMLElement | null = null;
+  while (scroller && !(ballast = scroller.querySelector<HTMLElement>(':scope > [data-scroll-ballast]'))) {
+    scroller = scroller.parentElement;
+  }
+  if (!scroller || by === 0) return false;
+  if (element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top) return false;
+  const room = ballastHeight(ballast);
+  return room === 0 || room < by;
 }
 
 /**

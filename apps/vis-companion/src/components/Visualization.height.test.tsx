@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VisualizationPreview } from './Visualization';
 
@@ -64,4 +64,29 @@ it('ignores the short page of a preview that has not drawn yet, but takes a heig
   expect(box()).toHaveStyle({ height: '560px' });
   report(frame, 200);
   expect(box()).toHaveStyle({ height: '200px' });
+});
+
+// User report: a scroll down past a visualization jumped. Its height came when it was already
+// above the screen, and the scroll write for it stops a flick on iOS.
+it.each([
+  ['above the screen', -900, 0, '320px'],
+  ['above the screen with room to take the change', -900, 5_000, '600px'],
+  ['on the screen', 100, 0, '600px'],
+])('takes a new height %s only when no flick stops', async (_, top, ballast, during) => {
+  render(
+    <div data-testid="scroller">
+      <div data-scroll-ballast style={{ height: ballast }} />
+      {preview('blob:one', `flick:${top}:${ballast}`)}
+    </div>,
+  );
+  const frame = await loaded();
+  const rect = (y: number, height: number) => () => ({ top: y, bottom: y + height, height }) as DOMRect;
+  screen.getByTestId('scroller').getBoundingClientRect = rect(0, 800);
+  box()!.getBoundingClientRect = rect(top, 320);
+  vi.useFakeTimers();
+  fireEvent.wheel(window, { deltaY: 90 });
+  report(frame, 600);
+  expect(box()).toHaveStyle({ height: during });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(box()).toHaveStyle({ height: '600px' });
 });

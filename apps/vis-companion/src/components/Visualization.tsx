@@ -10,6 +10,8 @@ import { isVisualPick, type VisualPick } from '../lib/visualization-selection';
 import { SessionEventsContext } from '../lib/session-events';
 import { useSandboxViewport } from '../lib/sandbox-viewport';
 import { onWake } from '../lib/wake';
+import { readerOwnsScroll, scrollInMotion, untilScrollRests } from '../lib/reader-gesture';
+import { needsScrollWrite } from '../lib/viewport';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { isVisualControls, type VisualControls } from '../lib/visualization-settings';
@@ -91,6 +93,22 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     let settling: ReturnType<typeof setTimeout> | undefined;
     // A page that still draws reports a short height first. Hold the known one until then.
     let held = known ?? 0;
+    let waiting: AbortController | undefined;
+    // Above the screen, a new height moves the scroller, and that stops a flick on iOS.
+    // The reader cannot see the box there, so it waits until the scroll rests.
+    const resize = (next: number) => {
+      waiting?.abort();
+      const box = frame.current?.parentElement;
+      const isMoving = readerOwnsScroll() || scrollInMotion();
+      if (!box || !isMoving || !needsScrollWrite(box, next - box.offsetHeight)) {
+        setHeight(next);
+        return;
+      }
+      const wait = waiting = new AbortController();
+      void untilScrollRests(wait.signal).then(() => {
+        if (!wait.signal.aborted) setHeight(next);
+      });
+    };
     void fetchArtifact(url)
       .then((response) => response.text())
       .then((html) => {
@@ -107,11 +125,11 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
       const next = event.data?.visualHeight;
       if (!Number.isFinite(next)) return;
       const measured = Math.max(80, Math.min(fill ? 12000 : 720, Math.ceil(next)));
-      if (measured >= held) setHeight(measured);
+      if (measured >= held) resize(measured);
       clearTimeout(settling);
       settling = setTimeout(() => {
         held = 0;
-        setHeight(measured);
+        resize(measured);
         if (heightKey && !fill) rememberVisualizationHeight(heightKey, measured);
       }, SETTLED_MS);
     };
@@ -119,6 +137,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     return () => {
       alive = false;
       clearTimeout(settling);
+      waiting?.abort();
       window.removeEventListener('message', receive);
     };
   }, [url, fill, heightKey, known]);

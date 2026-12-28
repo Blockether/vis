@@ -56,6 +56,33 @@ describe('applyScrollAnchorGrowth', () => {
     expect(viewport.scrollTop).toBe(3_651);
   });
 
+  // User report: on a phone, a scroll down past a visualization jumped. The content above shrank
+  // near the end, the browser clamped the scroller, and the same pixels were taken off twice.
+  it('does not take off again what the browser clamped at the end', () => {
+    const { viewport, line, anchor } = scene(1_000, 1_040);
+    const box = Object.assign(viewport, { clientHeight: 600, scrollHeight: 1_556 });
+    line.position -= 44;
+    viewport.scrollTop = 956;
+
+    applyScrollAnchorGrowth(box, anchor);
+    expect(viewport.scrollTop).toBe(956);
+    expect(line.getBoundingClientRect().top - 100).toBe(40);
+
+    // The next reading bills nothing either.
+    applyScrollAnchorGrowth(box, anchor);
+    expect(viewport.scrollTop).toBe(956);
+  });
+
+  it('still takes off what the browser did not clamp', () => {
+    const { viewport, line, anchor } = scene(1_000, 1_040);
+    const box = Object.assign(viewport, { clientHeight: 600, scrollHeight: 1_570 });
+    line.position -= 44;
+    viewport.scrollTop = 970;
+
+    applyScrollAnchorGrowth(box, anchor);
+    expect(viewport.scrollTop).toBe(956);
+  });
+
   it('reports an unmounted anchor and moves nothing', () => {
     const { viewport, line, anchor } = scene(1_000, 1_040);
     line.isConnected = false;
