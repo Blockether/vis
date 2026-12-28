@@ -1,5 +1,8 @@
 //! Each fact is known only from its last visible receipt.
-use serde_json::json;
+use vis_contract::{
+    context::{AppNote, AppNoteKind, Shell},
+    shell::Interpreter,
+};
 use vis_engine::{
     context::ContextSync,
     fold::{Intent, Ledger},
@@ -10,6 +13,18 @@ use vis_gateway_core::services::ShellUpdate;
 fn mixed_receipts_survive_retries_and_fold_replacements() {
     for steps in [8, 19, 64, 10_000] {
         exercise(steps);
+    }
+}
+
+fn make() -> Shell {
+    Shell {
+        command: "make".into(),
+        shell: Interpreter::Bash,
+        started_at: 0,
+        uptime_ms: 0,
+        idle_ms: 30_000,
+        new_bytes: 0,
+        is_tty: false,
     }
 }
 
@@ -47,15 +62,13 @@ fn exercise(steps: u64) {
         was_running = running;
         let mut sample = ShellUpdate::default();
         if running {
-            sample
-                .shells
-                .insert("p1".into(), json!({"command":"make","idle_ms":30000}));
+            sample.shells.rows.insert("p1".into(), make());
         }
         if finished {
-            sample.finished.insert("p1".into(), json!({"exit":0}));
+            sample.finished.insert("p1".into(), Some(0));
         }
         sync.replace_apps(if note {
-            vec![json!({"id":"a","agent_note":"review"})]
+            vec![AppNote::new(AppNoteKind::App, "a".into(), "review".into())]
         } else {
             vec![]
         });

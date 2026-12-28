@@ -4,7 +4,6 @@ use super::{Installed, can_run, package_tool, prompt_cache};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    borrow::Cow,
     collections::BTreeSet,
     fs::File,
     io::Read,
@@ -12,7 +11,9 @@ use std::{
     sync::Arc,
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
-use vis_contract::{foreign, prompt::SessionPrompt, sessions::SessionRole};
+use vis_contract::{
+    context::SessionContext, foreign, prompt::SessionPrompt, sessions::SessionRole,
+};
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
     ApiError,
@@ -60,8 +61,7 @@ impl BuiltinGuides {
         &self,
         input: &mut prompt::PromptInput,
         runtime: &prompt::Runtime,
-        standing: &context::Fields,
-        requested_child: bool,
+        child: bool,
     ) {
         use prompt::Guide;
         use vis_gateway_core::agents::role_guide;
@@ -79,7 +79,6 @@ impl BuiltinGuides {
                 "- On wake, resume only the related unfinished task. Ask the user only for decisions they must make.\n",
             ),
         ));
-        let child = requested_child || is_subagent(standing);
         let role = self.council.then(|| {
             let guide = if child {
                 Guide::CouncilChild
@@ -187,7 +186,7 @@ impl Installed {
             .get(&id)
             .and_then(|entry| entry.upgrade().and_then(|entry| entry.lock().clone()))
             .or_else(|| self.retained.prompt(&facts));
-        let is_child = is_subagent(&standing);
+        let is_child = is_subagent(standing.as_ref());
         let shell_on = self.shell_on(&id).await;
         let options = PromptOptions {
             runtime: opts.runtime.filter(|s| !s.is_empty()),
@@ -217,8 +216,8 @@ impl Installed {
                         &mut input.extensions,
                     );
                 }
-                base.guides.add(&mut input, &runtime, &standing, subagent);
-                apply_standing(&mut input, &standing, &runtime);
+                base.guides.add(&mut input, &runtime, subagent);
+                apply_standing(&mut input, standing.as_ref(), &runtime);
                 (runtime, input)
             })
             .collect();
@@ -373,24 +372,17 @@ fn api_error(error: prompt::PromptError) -> ApiError {
 
 pub(super) fn apply_standing(
     input: &mut prompt::PromptInput,
-    standing: &context::Fields,
+    standing: Option<&SessionContext>,
     runtime: &prompt::Runtime,
 ) {
-    input.standing_context =
-        context::session_snapshot(standing, runtime.presentation.context_intro.as_deref());
+    input.standing_context = standing.and_then(|session| {
+        context::session_snapshot(session, runtime.presentation.context_intro.as_deref())
+    });
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Caller<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    role: Cow<'a, str>,
-}
-
-/// True when the session facts say that a subagent runs this session.
-pub(super) fn is_subagent(standing: &context::Fields) -> bool {
-    let agent = standing.get("agent");
-    agent.is_some_and(|agent| foreign::view::<Caller<'_>>(agent).role == "subagent")
+/// True when a subagent runs this session.
+pub(super) fn is_subagent(standing: Option<&SessionContext>) -> bool {
+    standing.is_some_and(|session| session.session_agent.role == SessionRole::Subagent)
 }
 
 /// The part of the configuration that shapes the prompt.
@@ -605,7 +597,7 @@ mod tests {
                 skills: None,
             };
             let mut input = prompt::PromptInput::default();
-            guides.add(&mut input, &runtime, &context::Fields::default(), false);
+            guides.add(&mut input, &runtime, false);
             let shown = input
                 .extensions
                 .iter()
@@ -615,17 +607,15 @@ mod tests {
     }
 
     #[test]
-    fn an_actual_child_gets_the_child_guide_for_a_leader_request() {
+    fn a_child_gets_the_child_guide() {
         let guides = BuiltinGuides {
             council: true,
             mcp: false,
             history: true,
             skills: None,
         };
-        let standing =
-            context::Fields::from_iter([("agent".into(), serde_json::json!({"role": "subagent"}))]);
         let mut input = prompt::PromptInput::default();
-        guides.add(&mut input, &prompt::Runtime::default(), &standing, false);
+        guides.add(&mut input, &prompt::Runtime::default(), true);
         let common = input.extensions[0].common.as_deref().unwrap();
         assert!(common.contains("## Council: child"));
         assert!(common.contains("vis_session_id#"));

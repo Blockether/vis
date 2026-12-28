@@ -1,54 +1,34 @@
 //! Public host facts for the session context. Read no project file contents.
 
-use serde::Serialize;
-use serde_json::{Value, json};
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
+use vis_contract::context::{Environment, Host, Project, ProjectKind};
 use vis_gateway_core::snapshot::trajectory::iso_timestamp;
 
-pub(super) async fn environment(root: Option<PathBuf>, now: u64) -> Value {
+/// The time of the computer for code in a block. The prompt never has it.
+pub(super) fn clock(now: u64) -> String {
+    iso_timestamp(now.min(i64::MAX as u64) as i64)
+}
+
+pub(super) async fn environment(root: Option<PathBuf>) -> Environment {
     let shell = env::var_os("SHELL");
     let shell = shell.as_deref().and_then(|shell| {
         let name = Path::new(shell).file_name()?.to_str()?;
-        Some(name.to_lowercase())
+        Some(name.to_lowercase()).filter(|name| !name.is_empty())
     });
     let project = match root {
         Some(root) => crate::host::spawn_blocking(move || project(&root)).await,
         None => Ok(None),
     };
-    json!(Facts {
-        host: Host {
-            os: env::consts::OS,
-            clock: iso_timestamp(now.min(i64::MAX as u64) as i64),
-            shell,
-        },
+    Environment {
         project: project.unwrap_or_default(),
-    })
-}
-
-/// The part of the session environment that this host knows.
-#[derive(Serialize)]
-struct Facts {
-    host: Host,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project: Option<Project>,
-}
-
-#[derive(Serialize)]
-struct Host {
-    os: &'static str,
-    clock: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    shell: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Project {
-    kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    primary_language: Option<&'static str>,
+        ..Environment::new(Host {
+            os: env::consts::OS.into(),
+            shell,
+        })
+    }
 }
 
 const LANGUAGES: &[(&str, &[&str])] = &[
@@ -81,19 +61,19 @@ fn project(root: &Path) -> Option<Project> {
     }
     let has = |name| markers.iter().any(|marker| marker == name);
     let kind = if has("bases") && has("components") {
-        "polylith"
+        ProjectKind::Polylith
     } else if ["packages", "apps", "modules", "crates"]
         .into_iter()
         .any(has)
     {
-        "monorepo"
+        ProjectKind::Monorepo
     } else {
-        "single"
+        ProjectKind::Single
     };
     let mut languages = LANGUAGES.iter();
     let language = languages.find(|(_, files)| files.iter().copied().any(has));
     Some(Project {
         kind,
-        primary_language: language.map(|(language, _)| *language),
+        primary_language: language.map(|(language, _)| (*language).into()),
     })
 }

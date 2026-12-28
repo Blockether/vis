@@ -12,6 +12,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use vis_contract::context::Utilization;
 use vis_engine::{
     fold::{FoldSnapshot, Scope, TransportReason},
     request_health::estimate_input,
@@ -205,11 +206,9 @@ fn pressure(input: Option<u64>, cap: u64) -> Option<&'static str> {
 }
 
 impl FoldAudit {
-    pub(super) fn start(&self, view: Option<&Value>) {
-        self.measured.set(
-            view.and_then(|v| v.get("latest_measured_input_tokens")?.as_u64())
-                .filter(|n| *n > 0),
-        );
+    pub(super) fn start(&self, view: Option<&Utilization>) {
+        let tokens = view.and_then(|view| view.latest_measured_input_tokens);
+        self.measured.set(tokens.filter(|n| *n > 0));
         self.hint.store(false, Ordering::SeqCst);
     }
 

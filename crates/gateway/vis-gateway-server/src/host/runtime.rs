@@ -52,7 +52,12 @@ use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
 use vis_config::{Config, ConfigSources, ProviderConfig, Sandboxes};
 use vis_contract::{
-    activity::Projection, agents::Agent, calls::Unfinished, config::Sandbox, foreign,
+    activity::Projection,
+    agents::Agent,
+    calls::Unfinished,
+    config::Sandbox,
+    context::{Environment, VersionControlKind},
+    foreign,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_contract::{
@@ -739,11 +744,11 @@ impl Installed {
             .prompt_parts(facts, &scope.extensions.guidance_roots)
             .await?;
         if lazy.automation
-            && let Some(agent) = standing.get_mut("agent").and_then(Value::as_object_mut)
+            && let Some(session) = &mut standing
         {
-            agent.insert("interactive".into(), false.into());
+            session.session_agent.interactive = false;
         }
-        let child = prompt_inspector::is_subagent(&standing);
+        let child = prompt_inspector::is_subagent(standing.as_ref());
         input.extensions = scope.extensions.prompts(facts, child).await;
         if let Some(catalog) = &scope.catalog {
             catalog.prompts.replace(Some(input.extensions.clone()));
@@ -751,8 +756,8 @@ impl Installed {
         scope
             .extensions
             .add_project_guide(prompt.presentation.project.as_ref(), &mut input.extensions);
-        base.guides.add(&mut input, &prompt, &standing, false);
-        prompt_inspector::apply_standing(&mut input, &standing, &prompt);
+        base.guides.add(&mut input, &prompt, child);
+        prompt_inspector::apply_standing(&mut input, standing.as_ref(), &prompt);
         if lazy.live_turn {
             lazy.prestart();
         }
@@ -2197,17 +2202,15 @@ impl LazyWorker {
         let (snapshot, _, environment, council) = tokio::join!(
             self.store.session_context(sid.clone()),
             self.shell_context.sample(sid),
-            session_facts::environment(root, ToolClock(Instant::now()).wall_ms()),
+            session_facts::environment(root),
             vis_gateway_core::council::scopes(&gw, sid),
         );
         let snapshot = snapshot.map_err(|error| io::Error::other(format!("{error:?}")))?;
         let mut data = snapshot
-            .as_ref()
-            .and_then(Value::as_object)
             .map(SessionContext::from_snapshot)
             .unwrap_or_default()
             .with_worker(&self.session_context.lock());
-        data.set_shells(self.shell_context.current(sid))?;
+        data.set_shells(self.shell_context.current(sid));
         if let Some(position) = self.position {
             data.set_scope(position, call.iteration, call.index.saturating_add(1));
         }
@@ -2227,17 +2230,21 @@ impl LazyWorker {
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
             data.set_council(council.spaces, due(pending, call.iteration));
         }
+        let extensions = extension_scope::context_digest(self.scope.lock().catalog.as_deref());
         data.set_environment(
-            environment,
-            extension_scope::context_digest(self.scope.lock().catalog.as_deref()),
-        )?;
+            Environment {
+                extensions: Some(extensions),
+                ..environment
+            },
+            session_facts::clock(ToolClock(Instant::now()).wall_ms()),
+        );
         if !self.live_turn {
             return worker.configure_context(data.runtime()).await;
         }
-        let fields = data.public_update();
+        let facts = data.public_facts();
         let configure = worker.configure_context(data.runtime());
         configure_public(&self.lease, gw.events(), sid, configure, || {
-            self.store.set_session_public(sid, fields);
+            self.store.set_session_public(sid, facts);
         })
         .await
     }
@@ -2647,12 +2654,12 @@ impl LazyWorker {
         let id = &self.facts.session.runtime_id;
         // The host does not look into the folder of a member.
         let own_root = root_dir.to_str().filter(|_| !self.facts.is_member());
-        let vc = own_root.map_or("none", crate::host::vc::vcs_kind);
+        let vc = own_root.map_or(VersionControlKind::None, crate::host::vc::vcs_kind);
         self.session_context.replace(
             SessionContext::live(
                 sid,
                 Some(id.clone()),
-                Some(vc.into()),
+                Some(vc),
                 worker_access(&policy),
                 filesystem_roots,
             )

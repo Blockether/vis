@@ -1,9 +1,15 @@
-//! Session projection and the operating context budget.
+//! What a session knows about itself, and the operating context budget.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, fmt::Write};
-use vis_contract::agents::AgentStatus;
+use vis_contract::{
+    context::{
+        Access, AccessChangesRequire, AppNote, Environment, OmittedImages,
+        SessionContext as Snapshot, Shell, Spaces, Utilization, VersionControlKind,
+    },
+    sessions::{GoalStatus, SessionAgent},
+};
 mod render;
 mod runtime;
 mod shell;
@@ -15,50 +21,6 @@ pub use sync::{ContextSync, GOAL_CLEARED, GoalNote};
 
 pub type Fields = Map<String, Value>;
 
-// Partial snapshots omit unavailable facts.
-macro_rules! facts {
-    ($name:ident { $($field:ident: $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-        struct $name {
-            $(#[serde(skip_serializing_if = "Option::is_none")]
-            $field: Option<$ty>,)*
-        }
-    };
-}
-
-facts!(Host {
-    os: String,
-    shell: String
-});
-facts!(Project {
-    kind: String,
-    primary_language: String
-});
-facts!(Environment {
-    host: Host,
-    project: Project,
-    extensions: Fields
-});
-facts!(Council { space_ids: Vec<String>, pending_replies: Vec<Value> });
-facts!(Goal {
-    status: String,
-    objective: String
-});
-facts!(Agent {
-    role: String,
-    interactive: bool,
-    parent_id: String,
-    leader_id: String,
-    team_id: String,
-    iterations_used: u64,
-    status: AgentStatus,
-});
-facts!(Shell {
-    command: String, shell: String, started_at: i64, uptime_ms: u64,
-    idle_ms: u64, new_bytes: u64, is_tty: bool,
-    count: u64, items: Vec<Fields>,
-});
-facts!(OmittedImages { items: Vec<Fields>, meaning: String, recover: String });
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct WorkerAccess {
     #[serde(default)]
@@ -69,19 +31,18 @@ pub struct WorkerAccess {
     pub network: Option<Fields>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// The place of a block in the worker context.
+#[derive(Clone, Debug, Serialize)]
 struct Position {
     turn: u64,
     iter: u64,
-    #[serde(alias = "next_form")]
     form: u64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-struct App {
-    id: String,
-    #[serde(flatten)]
-    note: Fields,
+#[derive(Clone, Debug)]
+struct Council {
+    space_ids: Vec<String>,
+    pending_replies: Vec<Value>,
 }
 
 /// Authorized session facts. Only the live host can attach filesystem grants.
@@ -90,63 +51,58 @@ pub struct SessionContext {
     id: Option<String>,
     runtime: Option<String>,
     scope: Option<Position>,
-    shown_root: Option<String>,
-    vc: Option<String>,
+    vc: Option<VersionControlKind>,
     roots: BTreeMap<String, Root>,
     access: Option<WorkerAccess>,
     env: Option<Environment>,
     clock: Option<String>,
-    agent: Option<Agent>,
+    agent: Option<SessionAgent>,
     council: Option<Council>,
-    goal: Goal,
+    goal_status: Option<GoalStatus>,
+    goal_objective: Option<String>,
     budget: Option<Utilization>,
-    apps: Vec<App>,
+    apps: Vec<AppNote>,
     shells: BTreeMap<String, Shell>,
-    symbols: Fields,
     omitted_images: Option<OmittedImages>,
     pub extensions: Fields,
 }
 
-fn decode<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Option<T> {
-    T::deserialize(value?).ok()
+/// The facts of a live worker that the snapshot of its session shows. Permissions and pending
+/// council replies belong to the active call, so they are not here.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct PublicFacts {
+    pub env: Option<Environment>,
+    pub access: Option<Access>,
+    pub council: Option<Spaces>,
 }
 
 impl SessionContext {
-    pub fn from_snapshot(raw: &Fields) -> Self {
-        Self::read(|key| raw.get(&format!("session_{key}")))
-    }
-
-    fn read<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Self {
-        let id = decode(field("id"));
-        let mut agent: Option<Agent> = decode(field("agent"));
-        if let Some(agent) = &mut agent
-            && agent.leader_id == id
-        {
-            agent.leader_id = None;
-        }
+    pub fn from_snapshot(snapshot: Snapshot) -> Self {
+        let scope = snapshot.session_scope;
         Self {
-            id,
-            scope: decode(field("scope")),
-            shown_root: decode(field("root")),
-            vc: decode(field("vc").and_then(|v| v.get("kind"))),
-            access: decode(field("access").and_then(|v| v.get("is_jailed"))).map(|jailed| {
-                WorkerAccess {
-                    jailed,
-                    ..WorkerAccess::default()
-                }
+            id: Some(snapshot.session_id.to_string()),
+            scope: Some(Position {
+                turn: scope.turn,
+                iter: scope.iter,
+                form: scope.next_form,
             }),
-            env: decode(field("env")),
-            agent,
-            council: decode(field("council")),
-            goal: Goal {
-                status: decode(field("goal_status")),
-                objective: decode(field("goal_objective")),
-            },
-            budget: decode(field("utilization")),
-            apps: decode(field("apps")).unwrap_or_default(),
-            shells: decode(field("shells")).unwrap_or_default(),
-            symbols: decode(field("symbols")).unwrap_or_default(),
-            omitted_images: decode(field("omitted_images")),
+            vc: snapshot.session_vc.map(|vc| vc.kind),
+            access: snapshot.session_access.map(|access| WorkerAccess {
+                jailed: access.is_jailed,
+                ..WorkerAccess::default()
+            }),
+            env: snapshot.session_env,
+            agent: Some(snapshot.session_agent),
+            council: snapshot.session_council.map(|spaces| Council {
+                space_ids: spaces.space_ids,
+                pending_replies: Vec::new(),
+            }),
+            goal_status: snapshot.session_goal_status,
+            goal_objective: snapshot.session_goal_objective,
+            budget: snapshot.session_utilization,
+            apps: snapshot.session_apps,
+            shells: snapshot.session_shells,
+            omitted_images: snapshot.session_omitted_images,
             ..Self::default()
         }
     }
@@ -159,48 +115,18 @@ impl SessionContext {
         Fields::from_iter([("session".into(), json!({"id":id}))])
     }
 
-    fn public_access(&self) -> Option<Value> {
-        self.access
-            .as_ref()
-            .map(|access| json!({"is_jailed":access.jailed,"changes_require":"reload"}))
-    }
-
-    /// The fields saved after a successful configure. Null clears stale Spaces.
-    pub fn public_update(&self) -> Fields {
-        let mut out = Fields::from_iter([
-            ("session_env".into(), json!(self.env)),
-            ("session_council".into(), json!(self.council)),
-        ]);
-        if let Some(access) = self.public_access() {
-            out.insert("session_access".into(), access);
+    /// The facts to save after a successful configure. An absent fact clears the saved one.
+    pub fn public_facts(&self) -> PublicFacts {
+        PublicFacts {
+            env: self.env.clone(),
+            access: self.access.as_ref().map(|access| Access {
+                is_jailed: access.jailed,
+                changes_require: AccessChangesRequire::Reload,
+            }),
+            council: self.council.as_ref().map(|council| Spaces {
+                space_ids: council.space_ids.clone(),
+            }),
         }
-        out
-    }
-
-    pub fn standing(&self) -> Fields {
-        let mut out = Fields::new();
-        if let Some(root) = &self.shown_root {
-            out.insert("root".into(), json!(root));
-        }
-        if let Some(vc) = &self.vc {
-            out.insert("vc".into(), json!({"kind":vc}));
-        }
-        if let Some(access) = self.public_access() {
-            out.insert("access".into(), access);
-        }
-        if let Some(env) = &self.env {
-            out.insert("env".into(), json!(env));
-        }
-        if !self.symbols.is_empty() {
-            out.insert("symbols".into(), json!(self.symbols));
-        }
-        if let Some(spaces) = self.council.as_ref().and_then(|c| c.space_ids.as_ref()) {
-            out.insert("council".into(), json!({"space_ids":spaces}));
-        }
-        if let Some(agent) = &self.agent {
-            out.insert("agent".into(), json!(agent));
-        }
-        out
     }
 
     pub fn with_worker(mut self, worker: &Self) -> Self {
@@ -212,35 +138,6 @@ impl SessionContext {
         self.council = None;
         self
     }
-}
-
-/// Public snapshot keys without the session prefix. Keep snapshot-only identity
-/// and position metadata here, outside the worker projection.
-pub fn session_view(view: &Fields) -> Fields {
-    let context = SessionContext::from_snapshot(view);
-    let mut result = context.standing();
-    for key in ["id", "turn", "scope", "agent", "apps", "shells"] {
-        if let Some(value) = view.get(&format!("session_{key}")).filter(|v| !v.is_null()) {
-            result.insert(key.into(), value.clone());
-        }
-    }
-    for (key, value) in [
-        ("utilization", json!(context.budget)),
-        ("omitted_images", json!(context.omitted_images)),
-        ("goal_status", json!(context.goal.status)),
-        ("goal_objective", json!(context.goal.objective)),
-        ("council", json!(context.council)),
-    ] {
-        if !value.is_null() {
-            result.insert(key.into(), value);
-        }
-    }
-    result
-}
-
-/// Drop values that would change the shared prefix every iteration.
-pub fn standing_context(session: &Fields) -> Fields {
-    SessionContext::read(|key| session.get(key)).standing()
 }
 
 /// The runtime selects syntax. The host writes the scope as a JSON string literal.
@@ -326,37 +223,6 @@ pub fn family_cap(name: &str) -> u64 {
     ADVISORY
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Utilization {
-    pub auto_compress_above: u64,
-    pub model_input_limit: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub latest_measured_input_tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stale: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub projected_input_tokens: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-}
-
-pub fn utilization(
-    budget: Budget,
-    measured: Option<u64>,
-    can_fold: bool,
-    fold_call: impl FnOnce() -> Option<String>,
-) -> Utilization {
-    let hint = measured.and_then(|used| hint(used, budget, || can_fold.then(fold_call).flatten()));
-    Utilization {
-        auto_compress_above: budget.auto_compress_above,
-        model_input_limit: budget.model_input_limit,
-        latest_measured_input_tokens: measured,
-        stale: false,
-        projected_input_tokens: None,
-        hint,
-    }
-}
-
 /// `84k` for 84 100 tokens.
 pub fn short_count(tokens: u64) -> String {
     if tokens >= 1000 {
@@ -366,7 +232,12 @@ pub fn short_count(tokens: u64) -> String {
     }
 }
 
-fn hint(used: u64, budget: Budget, fold_call: impl FnOnce() -> Option<String>) -> Option<String> {
+/// The warning that a request of `used` tokens needs, if it needs one.
+pub fn pressure_hint(
+    used: u64,
+    budget: Budget,
+    fold_call: impl FnOnce() -> Option<String>,
+) -> Option<String> {
     let cap = budget.auto_compress_above;
     let at_limit = budget.model_input_limit > 0 && used >= budget.model_input_limit;
     let required = at_limit || (cap > 0 && used >= cap);

@@ -348,16 +348,18 @@ mod tests {
         opened.await.unwrap().unwrap();
         let run = parked(&store, 0, false).await;
         let sid = run.session_id.clone();
-        let measurement = json!({"latest_measured_input_tokens":42000});
+        let measurement = vis_contract::context::Utilization {
+            latest_measured_input_tokens: Some(42_000),
+            ..Default::default()
+        };
         assert!(store.save_pressure(run, measurement.clone()).await.unwrap());
-        let env = json!({"host":{"os":"previous"}});
-        let fields = serde_json::Map::from_iter([("session_env".into(), env.clone())]);
-        store.set_session_public(&sid, fields);
-        let shells = serde_json::Map::from_iter([("old".into(), json!({}))]);
+        let facts = super::super::context::linux_facts();
+        store.set_session_public(&sid, facts.clone());
+        let shells = super::super::context::shell_tests::sample("old", "make");
         store.set_session_shells(&sid, &shells);
         let live = store.session_context(sid.clone()).await.unwrap().unwrap();
-        assert_eq!(live["session_env"], env);
-        assert!(live["session_shells"]["old"].is_object());
+        assert_eq!(live.session_env, facts.env);
+        assert_eq!(live.session_shells, shells.rows);
         drop(store);
         worker.join().unwrap();
 
@@ -370,9 +372,9 @@ mod tests {
         };
         assert!(store.resume_turn(row, owner, None).await.unwrap().is_some());
         let resumed = store.session_context(sid).await.unwrap().unwrap();
-        assert!(resumed["session_env"].is_null());
-        assert_eq!(resumed["session_shells"], json!({}));
-        assert_eq!(resumed["session_utilization"], measurement);
+        assert_eq!(resumed.session_env, None);
+        assert!(resumed.session_shells.is_empty());
+        assert_eq!(resumed.session_utilization, Some(measurement));
         drop(store);
         worker.join().unwrap();
     }

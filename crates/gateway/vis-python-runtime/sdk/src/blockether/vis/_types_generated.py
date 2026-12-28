@@ -4274,7 +4274,138 @@ class TurnCancelRefusal(TypedDict):
 TurnCancel: TypeAlias = TurnCancelSuccess | TurnCancelRefusal
 
 
-SessionContext: TypeAlias = dict[str, JSONValue]
+class ContextPosition(TypedDict):
+    """The place of the next block: its turn, its step and its position in the step."""
+
+    turn: int
+    iter: int
+    next_form: int
+
+
+class ContextVc(TypedDict):
+    """The version control of the project folder."""
+
+    kind: Literal["git", "none"]
+
+
+class ContextUtilization(TypedDict):
+    """How full the context is. The counts come from the last model call that the
+    provider measured.
+    """
+
+    latest_measured_input_tokens: NotRequired[int]
+    model_input_limit: NotRequired[int]
+    auto_compress_above: NotRequired[int]
+    stale: NotRequired[Literal[True]]
+    projected_input_tokens: NotRequired[int]
+
+
+class ContextApp(TypedDict):
+    """A note for the model about an app or a page."""
+
+    kind: Literal["app", "page"]
+    id: str
+    title: NotRequired[str]
+    agent_note: str
+
+
+class ContextOmittedImage(TypedDict):
+    """One stored image that the last request did not have."""
+
+    id: str
+    filename: str | None
+    scope: str
+    reason: str
+
+
+class ContextOmittedImages(TypedDict):
+    """Stored images that the last request did not have."""
+
+    items: list[ContextOmittedImage]
+    meaning: str
+    recover: str
+
+
+class ContextHost(TypedDict):
+    """The computer that runs the tools."""
+
+    os: str
+    shell: NotRequired[str]
+
+
+class ContextProject(TypedDict):
+    """What the files at the top of the project folder say."""
+
+    kind: Literal["monorepo", "polylith", "single"]
+    primary_language: NotRequired[str]
+
+
+class ContextExtensions(TypedDict):
+    """The extensions of the session."""
+
+    active_count: int
+    aliases: list[str]
+
+
+class ContextEnv(TypedDict):
+    """The computer and the project of the session."""
+
+    host: ContextHost
+    project: NotRequired[ContextProject]
+    extensions: NotRequired[ContextExtensions]
+
+
+class ContextAccess(TypedDict):
+    """What the code of a block may do."""
+
+    is_jailed: bool
+    changes_require: Literal["reload"]
+
+
+class ContextCouncil(TypedDict):
+    """The Council spaces of the session."""
+
+    space_ids: list[str]
+
+
+class ContextShell(TypedDict):
+    """A shell task that runs."""
+
+    command: str
+    shell: Literal["bash", "pwsh"]
+    started_at: int
+    uptime_ms: int
+    idle_ms: int
+    new_bytes: int
+    is_tty: bool
+
+
+class ContextMoreShells(TypedDict):
+    """The shell tasks that `session_shells` leaves out."""
+
+    count: int
+    ids: list[str]
+
+
+class SessionContext(TypedDict):
+    """What the host knows about a session now. A fact that it does not know is absent."""
+
+    session_id: str
+    session_turn: int
+    session_scope: ContextPosition
+    session_root: NotRequired[str]
+    session_vc: NotRequired[ContextVc]
+    session_agent: SessionAgent
+    session_goal_status: GoalStatus | None
+    session_goal_objective: NotRequired[str]
+    session_utilization: NotRequired[ContextUtilization]
+    session_apps: list[ContextApp]
+    session_omitted_images: NotRequired[ContextOmittedImages]
+    session_env: NotRequired[ContextEnv]
+    session_access: NotRequired[ContextAccess]
+    session_council: NotRequired[ContextCouncil]
+    session_shells: dict[str, ContextShell]
+    session_more_shells: NotRequired[ContextMoreShells]
 
 
 class SessionPromptRuntime(TypedDict):

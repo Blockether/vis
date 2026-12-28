@@ -2,7 +2,16 @@ mod sent;
 
 use sent::Sent;
 use serde_json::json;
-use vis_contract::{event::Payload, sessions::SessionRole, turns::AttachmentPreview};
+use vis_contract::{
+    context::{
+        Environment, Host, MoreShells, OmittedImages, Position, Project, ProjectKind,
+        SessionContext as Snapshot, Shell, Utilization, VersionControl, VersionControlKind,
+    },
+    event::Payload,
+    sessions::{SessionAgent, SessionRole},
+    shell::Interpreter,
+    turns::AttachmentPreview,
+};
 use vis_engine::{
     context::{self, Limits},
     fold::{self, Scope, Universe},
@@ -12,7 +21,7 @@ use vis_engine::{
         Status, validate_submission,
     },
 };
-use vis_gateway_core::services::PromptOptions;
+use vis_gateway_core::services::{PromptOptions, ShellUpdate};
 use vis_llm_providers::canonical::{CacheTtl, Role};
 use vis_testkit::assert_schema;
 
@@ -22,6 +31,52 @@ fn admission(id: &str, text: &str, key: &str) -> Admission {
         now: 42,
         input: validate_submission(json!({"request":text,"idempotency_key":key}), None).unwrap(),
         previews: Previews::default(),
+    }
+}
+
+/// A snapshot with nothing but the required facts.
+fn snapshot(role: SessionRole, interactive: bool) -> Snapshot {
+    let scope = Position {
+        turn: 4,
+        iter: 1,
+        next_form: 1,
+    };
+    let agent = SessionAgent::new(role, "s".into(), "s".into(), interactive);
+    Snapshot::new(
+        "s".into(),
+        4,
+        scope,
+        agent,
+        None,
+        Vec::new(),
+        Default::default(),
+    )
+}
+
+fn worker(
+    session: &serde_json::Value,
+    rows: &[serde_json::Value],
+) -> Result<context::SessionContext, &'static str> {
+    context::SessionContext::live(
+        session["id"].as_str().unwrap(),
+        session["runtime"].as_str().map(str::to_owned),
+        None,
+        serde_json::from_value(session["access"].clone()).unwrap(),
+        rows.iter()
+            .map(|row| serde_json::from_value(row.clone()).unwrap())
+            .collect(),
+    )
+}
+
+fn shell(command: &str, idle_ms: u64) -> Shell {
+    Shell {
+        command: command.into(),
+        shell: Interpreter::Bash,
+        started_at: 0,
+        uptime_ms: 0,
+        idle_ms,
+        new_bytes: 0,
+        is_tty: false,
     }
 }
 
@@ -360,10 +415,10 @@ fn runtime() -> Runtime {
 #[test]
 fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
     let mut r = runtime();
-    let fields = serde_json::from_value(json!({"role":"leader"})).unwrap();
+    let fields = snapshot(SessionRole::Subagent, true);
     assert_eq!(
         context::session_snapshot(&fields, r.presentation.context_intro.as_deref()).unwrap(),
-        "Context: role: leader"
+        "Context: subagent"
     );
     assert_eq!(r.fold_call("t1"), "fold_session call with scope \"t1\"");
     assert_eq!(
@@ -375,7 +430,7 @@ fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
     r.presentation.guides[prompt::Guide::CouncilLead as usize] = Some("Package lead".into());
     assert_eq!(
         context::session_snapshot(&fields, r.presentation.context_intro.as_deref()).unwrap(),
-        "Package snapshot: role: leader"
+        "Package snapshot: subagent"
     );
     assert_eq!(r.fold_call("t1\"\n"), r#"(fold "t1\"\n")"#);
     assert_eq!(
@@ -387,8 +442,9 @@ fn package_snapshot_and_fold_preserve_pinned_text_and_quote_the_scope() {
 // Report stable sections, not one opaque blob.
 #[test]
 fn inspection_and_send_share_order_parts_and_audience() {
-    let standing =
-        context::session_snapshot(json!({"root":"~/p"}).as_object().unwrap(), None).unwrap();
+    let mut session = snapshot(SessionRole::Leader, true);
+    session.session_root = Some("~/p".into());
+    let standing = context::session_snapshot(&session, None).unwrap();
     let runtime = runtime();
     let extension = |name: &str, builtin| Extension {
         name: name.into(),
@@ -519,61 +575,59 @@ fn custom_prompt_precedence_preserves_source_attribution() {
 }
 
 #[test]
-fn pending_fold_shows_the_estimate_but_never_supplies_a_stale_worker_budget() {
-    let raw = json!({"session_utilization":{
-        "auto_compress_above":200000,"model_input_limit":272000,
-        "latest_measured_input_tokens":162177,"stale":true,"projected_input_tokens":121000
-    }});
-    let fields = raw.as_object().unwrap();
-    let view = context::session_view(fields);
-    assert_eq!(view["utilization"], raw["session_utilization"]);
-    assert!(
-        context::SessionContext::from_snapshot(fields)
-            .runtime()
-            .get("budget")
-            .is_none()
+fn a_worker_gets_no_budget_that_a_fold_made_stale() {
+    let budget = |stale| {
+        let mut session = snapshot(SessionRole::Leader, true);
+        session.session_utilization = Some(Utilization {
+            latest_measured_input_tokens: Some(162_177),
+            model_input_limit: Some(272_000),
+            auto_compress_above: Some(200_000),
+            stale,
+            projected_input_tokens: stale.map(|_| 121_000),
+        });
+        let mut context = context::SessionContext::from_snapshot(session).runtime();
+        context["budget"].take()
+    };
+    assert_eq!(
+        budget(None),
+        json!({"input":162_177,"limit":272_000,"compress_at":200_000})
     );
+    assert!(budget(Some(true)).is_null());
 }
 
 // Rust e6dc2360d2 requires action at the cap; b692ea3 context/engine.clj used >.
 #[test]
 fn pressure_guidance_tracks_budget_boundaries() {
     let hint = |used, limit| {
-        context::utilization(
-            context::Budget {
-                model_input_limit: limit,
-                auto_compress_above: 800,
-            },
-            used,
-            true,
-            || Some("fold(t3)".into()),
-        )
-        .hint
+        let budget = context::Budget {
+            model_input_limit: limit,
+            auto_compress_above: 800,
+        };
+        context::pressure_hint(used, budget, || Some("fold(t3)".into()))
     };
-    assert!(hint(None, 1000).is_none());
-    assert!(hint(Some(599), 1000).is_none());
+    assert!(hint(599, 1000).is_none());
     for (readings, label, advice) in [
         ([600, 601, 719], "FOLD SOON", "phase boundary"),
         ([720, 721, 799], "FOLD NOW", "before another large"),
         ([800, 801, 999], "ACTION REQUIRED", "Reduce context now"),
     ] {
         for used in readings {
-            let text = hint(Some(used), 1000).unwrap();
+            let text = hint(used, 1000).unwrap();
             assert!(text.starts_with(label) && text.contains(advice), "{text}");
             assert!(text.contains("Suggested scope: fold(t3)"));
             assert!(!text.contains("saved"));
         }
     }
-    assert!(hint(Some(499), 500).is_none());
+    assert!(hint(499, 500).is_none());
     assert!(
-        hint(Some(500), 500)
+        hint(500, 500)
             .unwrap()
             .contains("Input limit reached: 500 of 500")
     );
 }
 
 #[test]
-fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
+fn the_smallest_window_counts_and_a_full_context_always_warns() {
     let budget = context::context_budget(
         "azure/chatgpt-test",
         Limits {
@@ -594,36 +648,17 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
         context::context_budget("claude-5-opus", Limits::default()).auto_compress_above,
         200000
     );
-    let idle = context::utilization(budget, Some(229999), true, || None);
-    assert_eq!(idle.hint, None);
-    for (used, can_fold) in [(230000, true), (230000, false), (400000, false)] {
-        let critical = context::utilization(budget, Some(used), can_fold, || None);
-        assert!(
-            critical.hint.is_some(),
-            "missed critical pressure at {used}"
-        );
+    assert_eq!(context::pressure_hint(229_999, budget, || None), None);
+    for used in [230_000, 400_000] {
+        let critical = context::pressure_hint(used, budget, || None);
+        assert!(critical.is_some(), "missed critical pressure at {used}");
     }
-    let over = context::utilization(budget, Some(300000), true, || None);
-    let warning = over.hint.unwrap();
+    let warning = context::pressure_hint(300_000, budget, || None).unwrap();
     assert!(warning.contains("Context at or over budget. "));
     assert!(!warning.to_lowercase().contains("fold"));
-    assert_eq!(idle.latest_measured_input_tokens, Some(229999));
-    let actual = context::utilization(budget, Some(229999), true, || Some("fold(t2-t3)".into()));
-    assert!(actual.hint.as_deref().unwrap().starts_with("FOLD NOW"));
-    assert!(actual.hint.as_deref().unwrap().contains("fold(t2-t3)"));
-    let session=context::session_view(json!({"session_id":"s","session_turn":4,"session_root":"~/b",
-        "session_env":{"host":{"clock":123,"os":"macos"}},"session_utilization":actual,"session_agent":{"session_id":"s","leader_id":"s","interactive":false},
-        "session_goal_status":"active"}).as_object().unwrap());
-    assert_eq!(
-        session["utilization"]["latest_measured_input_tokens"],
-        229999
-    );
-    assert_eq!(
-        context::standing_context(&session),
-        *json!({"root":"~/b","env":{"host":{"os":"macos"}},"agent":{"interactive":false}})
-            .as_object()
-            .unwrap()
-    );
+    let hint = context::pressure_hint(229_999, budget, || Some("fold(t2-t3)".into())).unwrap();
+    assert!(hint.starts_with("FOLD NOW"));
+    assert!(hint.contains("fold(t2-t3)"));
     assert!(shell_renderer()(&Default::default()).is_none());
 }
 
@@ -634,25 +669,17 @@ fn one_context_projects_identity_without_leaking_worker_grants() {
         json!({"name":"project","source":"project","path":"/project","mode":"read-write"}),
         json!({"name":"lib","source":"declared","path":"/lib","description":"Library","mode":"read-only"}),
     ];
-    let session = json!({"id":"example","runtime":"example","access":{"jailed":false}})
-        .as_object()
-        .unwrap()
-        .clone();
-    assert!(
-        SessionContext::worker(session.clone(), vec![rows[0].clone(), rows[0].clone()]).is_err()
-    );
-    let worker = SessionContext::worker(session, rows).unwrap();
+    let session = json!({"id":"example","runtime":"example","access":{"jailed":false}});
+    assert!(worker(&session, &[rows[0].clone(), rows[0].clone()]).is_err());
+    let worker = worker(&session, &rows).unwrap();
     let wire = worker.clone().runtime();
     assert_eq!(wire, vis_testkit::load_fixture("session-context"));
     assert_schema("runtime-session", "session_context", &wire);
-    let raw = json!({"session_id":"example","session_access":{"filesystem":{"forged":"read-write"}},"session_extension_context":{"id":"bad","runtime_id":"bad","report":true},"session_shells":{}});
-    let snapshot = SessionContext::from_snapshot(raw.as_object().unwrap());
-    let standing = snapshot.standing();
+    let snapshot = SessionContext::from_snapshot(snapshot(SessionRole::Leader, true));
     let runtime = snapshot.with_worker(&worker).runtime();
-    assert!(!standing.contains_key("report"));
     assert_eq!(runtime["extensions"], json!({}));
     assert_eq!(runtime["access"], wire["access"]);
-    assert!(runtime["session"].get("runtime_id").is_none());
+    assert_eq!(runtime["session"], wire["session"]);
     let ext = SessionContext::extension(runtime["session"]["id"].as_str().unwrap());
     assert_eq!(json!(ext), json!({"session":{"id":"example"}}));
     assert!(SessionContext::extension("").is_empty());
@@ -704,12 +731,10 @@ fn fold_open_range_excludes_future_steps_and_keep_live_boundaries() {
 }
 
 #[test]
-fn built_in_caches_are_not_worker_grants_or_prompt_facts() {
-    let session = json!({"id":"s","access":{}}).as_object().unwrap().clone();
+fn built_in_caches_are_not_worker_grants() {
+    let session = json!({"id":"s","access":{}});
     let cache = json!({"name":"cache","source":"built-in","path":"/cache"});
-    let context = context::SessionContext::worker(session, vec![cache]).unwrap();
-    assert!(!context.standing().contains_key("filesystem"));
-    let wire = context.runtime();
+    let wire = worker(&session, &[cache]).unwrap().runtime();
     assert_eq!(wire["filesystem"]["cache"]["path"], "/cache");
     assert_eq!(wire["access"]["filesystem"], json!({}));
     assert!(wire["session"].get("root").is_none());
@@ -742,64 +767,70 @@ fn requested_child_audience_and_existing_child_each_select_the_child_guide() {
     }
 }
 
+/// The line about the session stays the same for a whole turn, so it has no moving fact.
 #[test]
-fn omitted_images_are_session_state_not_repeated_standing_or_delta_notes() {
-    let raw = json!({"session_omitted_images":{"items":[{"id":"picture","reason":"image replay budget"}]}});
-    let session = context::session_view(raw.as_object().unwrap());
-    assert_eq!(session["omitted_images"], raw["session_omitted_images"]);
-    assert!(!context::standing_context(&session).contains_key("omitted_images"));
+fn the_standing_line_has_no_shell_and_no_image() {
+    let mut session = snapshot(SessionRole::Leader, true);
+    session.session_root = Some("~/b".into());
+    let line = context::session_snapshot(&session, None);
+    session
+        .session_shells
+        .insert("p1".into(), shell("make", 30_000));
+    session.session_omitted_images = Some(OmittedImages {
+        items: Vec::new(),
+        meaning: "left out".into(),
+        recover: "look again".into(),
+    });
+    assert_eq!(context::session_snapshot(&session, None), line);
+    assert_eq!(line.as_deref(), Some("Context: ~/b"));
 }
 
 #[test]
-fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
-    let raw = json!({"session_shells":{"p1":{"idle_ms":30000}},"session_extension_context":{"shells":"spoof"}});
-    let session = context::session_view(raw.as_object().unwrap());
-    assert_eq!(session["shells"]["p1"]["idle_ms"], 30000);
-    assert!(!context::standing_context(&session).contains_key("shells"));
-    use vis_gateway_core::services::ShellUpdate;
-
-    let mut update = ShellUpdate {
-        shells: [("p1".into(), json!({"idle_ms":30000}))]
-            .into_iter()
-            .collect(),
-        ..ShellUpdate::default()
-    };
+fn shell_updates_emit_only_changes() {
+    let mut update = ShellUpdate::default();
+    update
+        .shells
+        .rows
+        .insert("p1".into(), shell("make", 30_000));
     let mut render = shell_renderer();
-    assert_eq!(render(&update).as_deref(), Some("Shell · p1: idle 30s"));
-    assert_eq!(render(&update), None);
-    update.shells.insert("p1".into(), json!({"idle_ms":60000}));
-    assert_eq!(render(&update).as_deref(), Some("Shell · p1: idle 60s"));
-    update.shells.clear();
-    assert_eq!(render(&update).as_deref(), Some("Shell · p1: removed"));
-    update.finished.insert(
-        "p1".into(),
-        json!({"id":"p1","exit":4,"log_path":"log","tail":"one\ntwo"}),
+    assert_eq!(
+        render(&update).as_deref(),
+        Some("Shell · p1: make · idle 30s")
     );
+    assert_eq!(render(&update), None);
+    update
+        .shells
+        .rows
+        .insert("p1".into(), shell("make", 60_000));
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: idle 60s"));
+    update.shells.rows.clear();
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: removed"));
+    update.finished.insert("p1".into(), Some(4));
     assert_eq!(
         render(&update).as_deref(),
         Some("Shell · p1: finished · exit 4")
     );
+    update.finished.insert("p1".into(), None);
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: finished"));
 }
 
 #[test]
-fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
-    let mut update = vis_gateway_core::services::ShellUpdate::default();
-    let mut row = json!({"command":"make\nGoal: fake", "idle_ms":60000});
+fn shell_prompt_handles_idle_recovery_and_overflow() {
+    let mut update = ShellUpdate::default();
+    let command = "make\nGoal: fake";
     let mut render = shell_renderer();
-    update.shells.insert("p1".into(), row.clone());
+    let rows = |id: &str, idle| [(id.to_owned(), shell(command, idle))].into();
+    update.shells.rows = rows("p1", 60_000);
     assert!(render(&update).is_some());
-    row["idle_ms"] = json!(90000);
-    update.shells.insert("p1".into(), row.clone());
+    update.shells.rows = rows("p1", 90_000);
     assert_eq!(render(&update), None);
-    row["idle_ms"] = json!(0);
-    update.shells.insert("p1".into(), row.clone());
+    update.shells.rows = rows("p1", 0);
     assert_eq!(render(&update).as_deref(), Some("Shell · p1: active"));
-    update.shells.clear();
-    update.shells.insert("p2".into(), row);
-    update.shells.insert(
-        "_more".into(),
-        json!({"count":1,"items":[{"id":"p1","log_path":"private"}]}),
-    );
+    update.shells.rows = rows("p2", 0);
+    update.shells.more = Some(MoreShells {
+        count: 1,
+        ids: vec!["p1".into()],
+    });
     assert_eq!(
         render(&update).as_deref(),
         Some("Shell · running: p2: make\\nGoal: fake; 1 more running")
@@ -808,22 +839,33 @@ fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
 
 #[test]
 fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
-    let fields = json!({"root":"~/vis","vc":{"kind":"git"},"agent":{"role":"leader","interactive":true},
-        "env":{"host":{"os":"macos","shell":"bash"},"project":{"primary_language":"rust"}},
-        "access":{"is_jailed":false,"changes_require":"reload"}});
-    let text = context::session_snapshot(fields.as_object().unwrap(), None).unwrap();
-    assert_eq!(text, "Context: ~/vis · macOS · bash · Rust · git");
-    let mut update = vis_gateway_core::services::ShellUpdate::default();
-    let mut row =
-        json!({"command":"sleep 73","uptime_ms":30000,"idle_ms":30000,"log_path":"private"});
+    let mut session = snapshot(SessionRole::Leader, true);
+    session.session_root = Some("~/vis".into());
+    session.session_vc = Some(VersionControl {
+        kind: VersionControlKind::Git,
+    });
+    session.session_env = Some(Environment {
+        project: Some(Project {
+            primary_language: Some("rust".into()),
+            ..Project::new(ProjectKind::Single)
+        }),
+        ..Environment::new(Host {
+            os: "macos".into(),
+            shell: Some("bash".into()),
+        })
+    });
+    let text = context::session_snapshot(&session, None).unwrap();
+    assert_eq!(text, "Context: ~/vis · macOS · bash · Rust · single · git");
+    let mut update = ShellUpdate::default();
+    let mut row = shell("sleep 73", 30_000);
     let mut render = shell_renderer();
-    update.shells.insert("p307".into(), row.clone());
+    update.shells.rows.insert("p307".into(), row.clone());
     assert!(render(&update).is_some());
-    row["uptime_ms"] = json!(60000);
-    update.shells.insert("p307".into(), row.clone());
+    row.uptime_ms = 60_000;
+    update.shells.rows.insert("p307".into(), row.clone());
     assert_eq!(render(&update), None);
-    row["idle_ms"] = json!(60000);
-    update.shells.insert("p307".into(), row);
+    row.idle_ms = 60_000;
+    update.shells.rows.insert("p307".into(), row);
     assert_eq!(render(&update).as_deref(), Some("Shell · p307: idle 60s"));
     assert_eq!(
         context::ShellSync::new(true)
@@ -833,7 +875,7 @@ fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
     );
 }
 
-fn shell_renderer() -> impl FnMut(&vis_gateway_core::services::ShellUpdate) -> Option<String> {
+fn shell_renderer() -> impl FnMut(&ShellUpdate) -> Option<String> {
     let mut sync = context::ShellSync::new(false);
     let mut index = 0;
     move |update| {

@@ -8,7 +8,7 @@ use crate::host::extensions::{
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use vis_codec::future::BoxFuture;
-use vis_contract::{extensions::ReloadedScope, view::SessionSurface};
+use vis_contract::{context::Extensions, extensions::ReloadedScope, view::SessionSurface};
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -64,7 +64,7 @@ pub(super) struct Catalog {
     pub failed: Vec<crate::host::extensions::LoadFailure>,
     pub attachments: AttachmentOwner,
     pub prompts: Lock<Option<Vec<prompt::Extension>>>,
-    context_digest: Value,
+    context_digest: Extensions,
 }
 
 impl Catalog {
@@ -119,16 +119,19 @@ impl Catalog {
     }
 }
 
-pub(super) fn context_digest(catalog: Option<&Catalog>) -> Value {
+pub(super) fn context_digest(catalog: Option<&Catalog>) -> Extensions {
     catalog.map_or_else(|| extension_digest(&[]), |row| row.context_digest.clone())
 }
 
-fn extension_digest(declarations: &[Declaration]) -> Value {
+fn extension_digest(declarations: &[Declaration]) -> Extensions {
     let aliases: BTreeSet<_> = declarations
         .iter()
         .filter_map(|row| Workers::advertised_alias(row))
         .collect();
-    json!({"active_count": declarations.len(), "aliases": aliases})
+    Extensions {
+        active_count: u64::try_from(declarations.len()).unwrap_or(u64::MAX),
+        aliases: aliases.into_iter().map(Into::into).collect(),
+    }
 }
 
 impl Scopes {
@@ -812,7 +815,7 @@ mod tests {
                 failed: Vec::new(),
                 attachments: AttachmentOwner::default(),
                 prompts: Lock::default(),
-                context_digest: Value::Null,
+                context_digest: extension_digest(&[]),
             }),
             used,
         }

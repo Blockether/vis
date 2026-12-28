@@ -851,6 +851,22 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("view", "/$defs/sdk_view_state", "ViewState"),
     gateway("view", "/$defs/sdk_view_status", "ViewStatus"),
     gateway("view", "/$defs/sdk_view_result", "ViewOpened"),
+    // What the host knows about a session.
+    gateway("context", "/$defs/session_context", "SessionContext"),
+    gateway("context", "/$defs/context_position", "Position"),
+    gateway("context", "/$defs/context_vc", "VersionControl"),
+    gateway("context", "/$defs/context_utilization", "Utilization"),
+    gateway("context", "/$defs/context_app", "AppNote"),
+    gateway("context", "/$defs/context_omitted_images", "OmittedImages"),
+    gateway("context", "/$defs/context_omitted_image", "OmittedImage"),
+    gateway("context", "/$defs/context_env", "Environment"),
+    gateway("context", "/$defs/context_host", "Host"),
+    gateway("context", "/$defs/context_project", "Project"),
+    gateway("context", "/$defs/context_extensions", "Extensions"),
+    gateway("context", "/$defs/context_access", "Access"),
+    gateway("context", "/$defs/context_council", "Spaces"),
+    gateway("context", "/$defs/context_shell", "Shell"),
+    gateway("context", "/$defs/context_more_shells", "MoreShells"),
 ];
 
 /// The places that have the type of a shape: the file, the place and the shape. A place is a copy

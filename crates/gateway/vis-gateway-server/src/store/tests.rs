@@ -4072,7 +4072,7 @@ async fn show_attachment_reinspection_survives_store_restart() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(ctx["session_omitted_images"]["items"], json!([]));
+    assert!(ctx.session_omitted_images.unwrap().items.is_empty());
     drop(store);
     worker.join().unwrap();
 }

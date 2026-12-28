@@ -53,7 +53,6 @@
 //   gateway.json/$defs/sdk_view_update/oneOf/0/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/1/properties/ops/items/anyOf/1/properties/node_spec
 //   gateway.json/$defs/session/properties/response_controls/properties/detail
-//   gateway.json/$defs/session_context
 //   gateway.json/$defs/session_history/properties/matches/items
 //   gateway.json/$defs/session_history/properties/session
 //   gateway.json/$defs/session_history/properties/turns/items
@@ -3652,7 +3651,140 @@ export interface PromptAuditSendRequest {
   note?: string;
 }
 
-export type SessionContext = { [key: string]: JsonValue };
+/** What the host knows about a session now. */
+export interface SessionContext {
+  session_id: string;
+  /** The position of the last turn. */
+  session_turn: number;
+  session_scope: ContextPosition;
+  /** The project folder. */
+  session_root?: string;
+  session_vc?: ContextVc;
+  session_agent: SessionAgent;
+  session_goal_status: GoalStatus | null;
+  /** The words of the goal, while it is open. */
+  session_goal_objective?: string;
+  session_utilization?: ContextUtilization;
+  /** The apps and pages of the session that have a note for the model. */
+  session_apps: ContextApp[];
+  session_omitted_images?: ContextOmittedImages;
+  session_env?: ContextEnv;
+  session_access?: ContextAccess;
+  session_council?: ContextCouncil;
+  /** The newest shell tasks that run for a while, by task ID. */
+  session_shells: { [key: string]: ContextShell };
+  session_more_shells?: ContextMoreShells;
+}
+
+/** The place of the next block: its turn, its step and its position in the step. */
+export interface ContextPosition {
+  turn: number;
+  iter: number;
+  next_form: number;
+}
+
+/** The version control of the project folder. */
+export interface ContextVc {
+  kind: 'git' | 'none';
+}
+
+/** How full the context is. */
+export interface ContextUtilization {
+  latest_measured_input_tokens?: number;
+  model_input_limit?: number;
+  /** The input size at which Vis compresses the session. */
+  auto_compress_above?: number;
+  /** A fold changed the context after the measurement. */
+  stale?: true;
+  /** The estimated input of the next request after a fold. */
+  projected_input_tokens?: number;
+}
+
+/** A note for the model about an app or a page. */
+export interface ContextApp {
+  kind: 'app' | 'page';
+  id: string;
+  title?: string;
+  agent_note: string;
+}
+
+/** Stored images that the last request did not have. */
+export interface ContextOmittedImages {
+  items: ContextOmittedImage[];
+  meaning: string;
+  /** How the model gets an image back. */
+  recover: string;
+}
+
+/** One stored image that the last request did not have. */
+export interface ContextOmittedImage {
+  id: string;
+  filename: string | null;
+  /** The step of the image, such as `t1/i2`. */
+  scope: string;
+  reason: string;
+}
+
+/** The computer and the project of the session. */
+export interface ContextEnv {
+  host: ContextHost;
+  project?: ContextProject;
+  extensions?: ContextExtensions;
+}
+
+/** The computer that runs the tools. */
+export interface ContextHost {
+  os: string;
+  /** The shell of the user, such as `zsh`. */
+  shell?: string;
+}
+
+/** What the files at the top of the project folder say. */
+export interface ContextProject {
+  kind: 'monorepo' | 'polylith' | 'single';
+  primary_language?: string;
+}
+
+/** The extensions of the session. */
+export interface ContextExtensions {
+  active_count: number;
+  /** The names that code in a block can import. */
+  aliases: string[];
+}
+
+/** What the code of a block may do. */
+export interface ContextAccess {
+  is_jailed: boolean;
+  /** A change of the rules counts after a reload. */
+  changes_require: 'reload';
+}
+
+/** The Council spaces of the session. */
+export interface ContextCouncil {
+  space_ids: string[];
+}
+
+/** A shell task that runs. */
+export interface ContextShell {
+  /** The first 120 characters. */
+  command: string;
+  shell: 'bash' | 'pwsh';
+  started_at: number;
+  /** In steps of 30 seconds. */
+  uptime_ms: number;
+  /** The time without output, in steps of 30 seconds. */
+  idle_ms: number;
+  /** The output that the model did not read. */
+  new_bytes: number;
+  is_tty: boolean;
+}
+
+/** The shell tasks that `session_shells` leaves out. */
+export interface ContextMoreShells {
+  count: number;
+  /** The newest of them. */
+  ids: string[];
+}
 
 export type ActivityPage = { [key: string]: JsonValue };
 

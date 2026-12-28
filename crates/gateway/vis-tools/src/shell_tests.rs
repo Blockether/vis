@@ -1006,7 +1006,7 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
     assert_eq!(running[0].id, "p1");
     assert!(running[0].prompt);
     assert_eq!(
-        running[0].row,
+        json!(running[0].shell),
         json!({
             "command":"x".repeat(120), "shell":if cfg!(windows) { "pwsh" } else { "bash" }, "started_at":0,
             "uptime_ms":30_000, "idle_ms":0, "new_bytes":6, "is_tty":true,
@@ -1026,20 +1026,14 @@ fn shell_context_tracks_a_long_task_without_exposing_inputs() {
         json!({"handle":handle,"operation":"read_text","options":options}),
     );
     assert_eq!(part["next"], 4);
-    assert_eq!(view(&tools, "owner").running[0].row["new_bytes"], 2);
+    assert_eq!(view(&tools, "owner").running[0].shell.new_bytes, 2);
     clock.0.store(60_500, Ordering::SeqCst);
-    let row = view(&tools, "owner").running[0].row.clone();
-    assert_eq!(row["uptime_ms"], 60_000);
-    assert_eq!(row["idle_ms"], 60_000);
+    let shell = view(&tools, "owner").running.remove(0).shell;
+    assert_eq!((shell.uptime_ms, shell.idle_ms), (60_000, 60_000));
     tools.managed_work("owner", WorkCall::OwnerEnded).unwrap();
     let closed = view(&tools, "owner");
     assert!(closed.running.is_empty());
-    assert_eq!(closed.finished["p1"], json!({"id":"p1","exit":143}));
-    let notice = closed.finished["p1"].to_string();
-    assert!(
-        !notice.contains("log_path") && !notice.contains("tail"),
-        "{notice}"
-    );
+    assert_eq!(closed.finished, [("p1".into(), Some(143))].into());
     assert!(view(&tools, "owner").finished.is_empty());
 }
 
@@ -1067,8 +1061,7 @@ fn shell_context_reports_a_long_exit_even_if_never_listed() {
         let answer = collect(&tools, "owner");
         assert!(answer.running.is_empty());
         if expect_notice {
-            // One finish notice: the ID and its exit, never a log excerpt.
-            assert_eq!(answer.finished["p1"], json!({"id":"p1","exit":7}));
+            assert_eq!(answer.finished, [("p1".into(), Some(7))].into());
         } else {
             assert!(answer.finished.is_empty());
         }

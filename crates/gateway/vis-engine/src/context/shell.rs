@@ -2,6 +2,7 @@
 use super::render::SHELL_UPDATE_HEADER;
 use crate::fold::{Ledger, Scope};
 use std::collections::BTreeMap;
+use vis_contract::context::Shell;
 use vis_gateway_core::services::ShellUpdate;
 
 #[cfg(test)]
@@ -19,61 +20,42 @@ struct View {
     more: u64,
 }
 
-fn idle(value: &serde_json::Value) -> u64 {
-    let seconds = value
-        .get("idle_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or_default()
-        / 1000;
+/// The idle time that the model sees, in rough steps.
+fn idle(shell: &Shell) -> u64 {
+    let seconds = shell.idle_ms / 1000;
     [1800, 600, 300, 120, 60, 30]
         .into_iter()
         .find(|&n| seconds >= n)
         .unwrap_or_default()
 }
 
-fn command(row: &serde_json::Value) -> Option<&str> {
-    row.get("command").and_then(|v| v.as_str())
-}
-
 fn overflow(update: &ShellUpdate) -> u64 {
-    update
-        .shells
-        .get("_more")
-        .and_then(|v| v.get("count"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or_default()
+    update.shells.more.as_ref().map_or(0, |more| more.count)
 }
 
 impl View {
     // Compare borrowed input before allocating any projected rows on an idle tick.
     fn matches(&self, update: &ShellUpdate) -> bool {
         self.more == overflow(update)
-            && self
-                .tasks
-                .len()
-                .saturating_add(usize::from(update.shells.contains_key("_more")))
-                == update.shells.len()
+            && self.tasks.len() == update.shells.rows.len()
             && self.tasks.iter().all(|(id, row)| {
-                update
-                    .shells
-                    .get(id)
-                    .is_some_and(|v| row.idle == idle(v) && row.command.as_deref() == command(v))
+                update.shells.rows.get(id).is_some_and(|shell| {
+                    row.idle == idle(shell) && row.command.as_ref() == Some(&shell.command)
+                })
             })
     }
 
     fn project(update: &ShellUpdate) -> Self {
         let tasks = update
             .shells
+            .rows
             .iter()
-            .filter(|(id, _)| id.as_str() != "_more")
-            .map(|(id, v)| {
-                (
-                    id.clone(),
-                    Row {
-                        command: command(v).map(str::to_owned),
-                        idle: idle(v),
-                    },
-                )
+            .map(|(id, shell)| {
+                let row = Row {
+                    command: Some(shell.command.clone()),
+                    idle: idle(shell),
+                };
+                (id.clone(), row)
             })
             .collect();
         Self {
@@ -242,9 +224,9 @@ impl Frame {
                 );
             }
         }
-        for (id, row) in &update.finished {
+        for (id, exit) in &update.finished {
             let mut line = format!("{}: finished", cell(id, true));
-            if let Some(exit) = row.get("exit").and_then(|v| v.as_i64()) {
+            if let Some(exit) = exit {
                 line.push_str(&format!(" · exit {exit}"));
             }
             lines.push(line);

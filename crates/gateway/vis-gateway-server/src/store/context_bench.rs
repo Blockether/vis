@@ -1,4 +1,5 @@
 use super::{tests::Shadow, *};
+use vis_contract::context::SessionContext;
 
 #[tokio::test]
 async fn context_matches_rebuild_after_session_writes() {
@@ -10,15 +11,15 @@ async fn context_matches_rebuild_after_session_writes() {
     let fillers = eviction_sessions(&store).await;
     let initial = read(&store, &sid).await;
     assert_eq!(
-        initial["session_scope"],
+        json!(initial.session_scope),
         json!({"turn":3,"iter":2,"next_form":1})
     );
     change_root(&store, &other, "/other").await;
     assert_eq!(read(&store, &sid).await, initial);
     change_root(&store, &sid, "/changed").await;
     let updated = read(&store, &sid).await;
-    assert_eq!(updated["session_root"], "/changed");
-    assert_eq!(updated["session_scope"], initial["session_scope"]);
+    assert_eq!(updated.session_root.as_deref(), Some("/changed"));
+    assert_eq!(updated.session_scope, initial.session_scope);
     assert_eq!(read(&store, &sid).await, updated);
     evict(&store, &fillers).await;
     let before = store.call(|w| Ok(w.contexts.builds)).await.unwrap();
@@ -65,7 +66,7 @@ async fn session(store: &NativeStore, turns: usize) -> String {
         .unwrap()
 }
 
-async fn read(store: &NativeStore, sid: &str) -> Value {
+async fn read(store: &NativeStore, sid: &str) -> SessionContext {
     store.session_context(sid.into()).await.unwrap().unwrap()
 }
 

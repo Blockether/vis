@@ -1,8 +1,9 @@
 //! Model-facing pressure uses the newest provider measurement for this session.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::context::Utilization;
 use vis_engine::{
-    context::{self, Budget, Limits, Utilization},
+    context::{self, Budget, Limits},
     fold::{Intent, Scope},
 };
 
@@ -104,24 +105,13 @@ impl Measurement {
         next
     }
 
-    pub(super) fn load(view: Option<Value>, revision: Option<u64>) -> Self {
-        let Some(view) = view else {
-            return Self {
-                revision,
-                ..Default::default()
-            };
-        };
+    pub(super) fn load(view: Option<Utilization>, revision: Option<u64>) -> Self {
+        let view = view.unwrap_or_default();
         Self {
-            tokens: view
-                .get("latest_measured_input_tokens")
-                .and_then(Value::as_u64)
-                .filter(|n| *n > 0),
+            tokens: view.latest_measured_input_tokens.filter(|n| *n > 0),
             revision,
-            cap: view.get("auto_compress_above").and_then(Value::as_u64),
-            stale: view
-                .get("stale")
-                .and_then(Value::as_bool)
-                .unwrap_or_default(),
+            cap: view.auto_compress_above,
+            stale: view.stale.unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -196,13 +186,13 @@ impl TurnPolicy {
         )
     }
 
-    fn pressure(
+    fn pressure_hint(
         &self,
         budget: Budget,
         measured: u64,
         request: &driver::CallRequest,
-    ) -> Utilization {
-        context::utilization(budget, Some(measured), self.runtime.is_some(), || {
+    ) -> Option<String> {
+        context::pressure_hint(measured, budget, || {
             let folds = self.folds.as_ref().map(|folds| folds.snapshot());
             let ledger = folds
                 .as_ref()
@@ -246,11 +236,12 @@ impl TurnPolicy {
         if measured == 0 || self.measured.get().sent_revision != revision {
             return;
         }
-        let measurement = json!({
-            "latest_measured_input_tokens": measured,
-            "model_input_limit": budget.model_input_limit,
-            "auto_compress_above": budget.auto_compress_above,
-        });
+        let measurement = Utilization {
+            latest_measured_input_tokens: Some(measured),
+            model_input_limit: Some(budget.model_input_limit),
+            auto_compress_above: Some(budget.auto_compress_above),
+            ..Utilization::default()
+        };
         match self
             .host
             .0
@@ -288,7 +279,7 @@ impl TurnPolicy {
             return;
         };
         let budget = self.context_budget(request, request.route.as_ref());
-        if let Some(hint) = self.pressure(budget, measured, request).hint {
+        if let Some(hint) = self.pressure_hint(budget, measured, request) {
             request
                 .request_mut()
                 .messages
@@ -427,11 +418,12 @@ mod tests {
     fn compact_only_at_the_cap_with_fresh_provider_input() {
         let sample = |tokens, stale| {
             Measurement::load(
-                Some(json!({
-                    "latest_measured_input_tokens": tokens,
-                    "projected_input_tokens": 200,
-                    "stale": stale,
-                })),
+                Some(Utilization {
+                    latest_measured_input_tokens: Some(tokens),
+                    projected_input_tokens: Some(200),
+                    stale: Some(stale),
+                    ..Utilization::default()
+                }),
                 Some(7),
             )
         };
@@ -445,8 +437,13 @@ mod tests {
 
     #[test]
     fn only_a_fresh_sample_can_drive_the_first_send() {
-        let mut sample =
-            Measurement::load(Some(json!({"latest_measured_input_tokens": 90})), Some(7));
+        let mut sample = Measurement::load(
+            Some(Utilization {
+                latest_measured_input_tokens: Some(90),
+                ..Utilization::default()
+            }),
+            Some(7),
+        );
         assert_eq!(sample.sent(Some(7), 0), Some(90));
         assert_eq!(sample.sent(Some(7), 1), None);
         assert_eq!(sample.sent(Some(7), 0), None, "no new provider sample");

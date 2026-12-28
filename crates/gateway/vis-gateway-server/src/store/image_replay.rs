@@ -1,8 +1,9 @@
 //! Select stored pictures for this request and report omissions in memory.
 use super::pictures::{Loader, Picture, Pictures, Raw};
 use super::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::BTreeSet;
+use vis_contract::context::{OmittedImage, OmittedImages};
 use vis_engine::{
     driver::Run,
     fold::{FoldSnapshot, Scope},
@@ -16,15 +17,6 @@ const MAX_IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 
 const OVER_BUDGET: &str = "image replay budget";
 
-/// A stored picture that a request does not have, as the session facts list it.
-#[derive(Serialize)]
-pub(super) struct Omitted {
-    id: String,
-    filename: Option<String>,
-    scope: String,
-    reason: &'static str,
-}
-
 /// The step that showed a stored picture again.
 #[derive(Deserialize)]
 struct Shown<'a> {
@@ -37,7 +29,7 @@ pub(crate) struct ImageReplay {
     images: Vec<(Scope, String, [Part; 2])>,
     /// The places of the pictures that the user sent into a running turn, by picture.
     delivered: BTreeMap<String, delivered::Place>,
-    pub(super) omitted: Vec<(Scope, Omitted)>,
+    pub(super) omitted: Vec<(Scope, OmittedImage)>,
     /// The pictures that a fold already hides, newest first. A new summary names them again.
     hidden: Vec<(Scope, String)>,
     paired: BTreeSet<Anchor>,
@@ -140,10 +132,12 @@ impl ImageReplay {
             .collect()
     }
 
-    pub(crate) fn snapshot(&self) -> Value {
-        json!({"items": self.omitted.iter().map(|(_, row)| row).collect::<Vec<_>>(),
-            "meaning": "Stored images absent from this request. Do not infer their pixels.",
-            "recover": "Use show_attachment with an id to show an image again, or read_attachment to read its bytes."})
+    pub(crate) fn snapshot(&self) -> OmittedImages {
+        OmittedImages {
+            items: self.omitted.iter().map(|(_, row)| row.clone()).collect(),
+            meaning: "Stored images absent from this request. Do not infer their pixels.".into(),
+            recover: "Use show_attachment with an id to show an image again, or read_attachment to read its bytes.".into(),
+        }
     }
 
     #[cfg(test)]
@@ -225,11 +219,11 @@ impl ImageReplay {
     }
 
     fn omit(&mut self, info: &db::AttachmentInfo, scope: Scope, reason: &'static str) {
-        let row = Omitted {
+        let row = OmittedImage {
             id: info.id.clone(),
             filename: info.filename.clone(),
             scope: scope_label(scope),
-            reason,
+            reason: reason.into(),
         };
         self.omitted.push((scope, row));
     }
@@ -272,7 +266,7 @@ impl ImageReplay {
     /// The note about the omitted images.
     fn note<'a>(
         &self,
-        rows: impl Iterator<Item = &'a Omitted>,
+        rows: impl Iterator<Item = &'a OmittedImage>,
         reopening: Option<&Scope>,
     ) -> Option<Note<'a>> {
         let mut caption = None;
@@ -740,16 +734,11 @@ fn select(
     Ok(replay)
 }
 
-fn prune_items(snapshot: &mut Value, folds: &FoldSnapshot) -> bool {
-    let Some(items) = snapshot.get_mut("items").and_then(Value::as_array_mut) else {
-        return false;
-    };
+fn prune_items(items: &mut Vec<OmittedImage>, folds: &FoldSnapshot) -> bool {
     let visible = folds.visibility();
     let count = items.len();
     items.retain(|row| {
-        let Some(label) = row.get("scope").and_then(Value::as_str) else {
-            return false;
-        };
+        let label = &row.scope;
         Scope::parse(label).map_or_else(
             || {
                 label
@@ -769,7 +758,7 @@ impl Worker {
         let Some(mut snapshot) = self.omitted.get(sid, (), Instant::now()) else {
             return;
         };
-        if prune_items(&mut snapshot, folds) {
+        if prune_items(&mut snapshot.items, folds) {
             self.set_omitted_images(sid, snapshot);
         }
     }
@@ -1081,7 +1070,7 @@ mod tests {
                         })?;
                     }
                     assert!(w.db.turn_run_is_active(&run.turn_id, &run_state(&run))?);
-                    w.set_omitted_images(&run.session_id, json!({"items":[{"id":"current"}]}));
+                    w.set_omitted_images(&run.session_id, left_out("current"));
                     Ok(run)
                 })
                 .await
@@ -1095,7 +1084,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(view["session_omitted_images"]["items"][0]["id"], "current");
+            assert_eq!(view.session_omitted_images, Some(left_out("current")));
         }
         drop(store);
         worker.join().unwrap();
@@ -1110,7 +1099,7 @@ mod tests {
         let run = store
             .call(|w| {
                 let run = create_run(&*w.db);
-                w.set_omitted_images(&run.session_id, json!({"items":[{"id":"old"}]}));
+                w.set_omitted_images(&run.session_id, left_out("old"));
                 Ok(run)
             })
             .await
@@ -1125,13 +1114,13 @@ mod tests {
             .await
             .unwrap();
         let before = view().await.unwrap().unwrap();
-        assert_eq!(before["session_omitted_images"]["items"][0]["id"], "old");
+        assert_eq!(before.session_omitted_images, Some(left_out("old")));
         store
             .replay_images(run.clone(), 1, Default::default())
             .await
             .unwrap();
         let after = view().await.unwrap().unwrap();
-        assert_eq!(after["session_omitted_images"]["items"], json!([]));
+        assert!(after.session_omitted_images.unwrap().items.is_empty());
 
         let current = run.clone();
         store
@@ -1151,8 +1140,11 @@ mod tests {
             .unwrap();
         assert_eq!(replay.omitted.len(), 1);
         let updated = view().await.unwrap().unwrap();
-        assert_eq!(updated["session_omitted_images"], replay.snapshot());
-        let measurement = json!({"latest_measured_input_tokens":42});
+        assert_eq!(updated.session_omitted_images, Some(replay.snapshot()));
+        let measurement = vis_contract::context::Utilization {
+            latest_measured_input_tokens: Some(42),
+            ..Default::default()
+        };
         assert!(
             store
                 .save_pressure(run.clone(), measurement.clone())
@@ -1160,7 +1152,7 @@ mod tests {
                 .unwrap()
         );
         let saved = view().await.unwrap().unwrap();
-        assert_eq!(saved["session_omitted_images"], replay.snapshot());
+        assert_eq!(saved.session_omitted_images, Some(replay.snapshot()));
         drop(store);
         worker.join().unwrap();
 
@@ -1168,27 +1160,44 @@ mod tests {
         opened.await.unwrap().unwrap();
         let view = || store.session_context(run.session_id.clone());
         let cold = view().await.unwrap().unwrap();
-        assert_eq!(cold["session_utilization"], measurement);
-        assert!(cold.get("session_omitted_images").is_none());
+        assert_eq!(cold.session_utilization, Some(measurement));
+        assert_eq!(cold.session_omitted_images, None);
         store
             .replay_images(run.clone(), 2, Default::default())
             .await
             .unwrap();
         let rebuilt = view().await.unwrap().unwrap();
-        assert_eq!(rebuilt["session_omitted_images"], replay.snapshot());
+        assert_eq!(rebuilt.session_omitted_images, Some(replay.snapshot()));
         drop(store);
         worker.join().unwrap();
     }
 
+    /// One picture without a step that the store knows.
+    fn left_out(id: &str) -> OmittedImages {
+        OmittedImages {
+            items: vec![omitted(id, "t1")],
+            meaning: "left out".into(),
+            recover: "look again".into(),
+        }
+    }
+
+    fn omitted(id: &str, scope: &str) -> OmittedImage {
+        OmittedImage {
+            id: id.into(),
+            filename: None,
+            scope: scope.into(),
+            reason: OVER_BUDGET.into(),
+        }
+    }
+
     #[test]
-    fn pruning_ignores_missing_items_and_keeps_visible_turn_uploads() {
+    fn pruning_keeps_the_pictures_of_a_visible_turn() {
         let folds = Ledger::default().snapshot();
-        let mut snapshot = json!({});
-        assert!(!prune_items(&mut snapshot, &folds));
-        assert_eq!(snapshot, json!({}));
-        let mut snapshot = json!({"items":[{"scope":"t1"},{"scope":"bad"},{}]});
-        assert!(prune_items(&mut snapshot, &folds));
-        assert_eq!(snapshot, json!({"items":[{"scope":"t1"}]}));
+        let mut items = vec![];
+        assert!(!prune_items(&mut items, &folds));
+        items = vec![omitted("a", "t1"), omitted("b", "bad")];
+        assert!(prune_items(&mut items, &folds));
+        assert_eq!(items, [omitted("a", "t1")]);
     }
 
     #[tokio::test]
@@ -1226,8 +1235,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            view().await.unwrap().unwrap()["session_omitted_images"],
-            replay.snapshot()
+            view().await.unwrap().unwrap().session_omitted_images,
+            Some(replay.snapshot())
         );
 
         let (_, manual) = store
@@ -1255,8 +1264,8 @@ mod tests {
         );
         let current = view().await.unwrap().unwrap();
         assert_eq!(
-            current["session_omitted_images"]["items"],
-            json!([replay.omitted[0].1])
+            current.session_omitted_images.unwrap().items,
+            [replay.omitted[0].1.clone()]
         );
         compact(manual.committed_head().unwrap())
             .await
@@ -1265,7 +1274,7 @@ mod tests {
         let late = store.replay_images(run.clone(), 3, before).await.unwrap();
         assert_eq!(late.snapshot(), replay.snapshot());
         let after = view().await.unwrap().unwrap();
-        assert_eq!(after["session_omitted_images"]["items"], json!([]));
+        assert!(after.session_omitted_images.unwrap().items.is_empty());
         drop(store);
         worker.join().unwrap();
     }
@@ -1491,11 +1500,11 @@ mod tests {
                     turn: 1,
                     iteration: 0,
                 },
-                Omitted {
+                OmittedImage {
                     id: "a".into(),
                     filename: Some("x".into()),
                     scope: "t1".into(),
-                    reason: "budget",
+                    reason: "budget".into(),
                 },
             )],
             ..Default::default()
@@ -1552,11 +1561,10 @@ mod tests {
         assert_eq!(replay.omitted.len(), 49);
         let omitted = replay.snapshot();
         assert!(
-            omitted["items"]
-                .as_array()
-                .unwrap()
+            omitted
+                .items
                 .iter()
-                .all(|r| r["reason"] == "image replay budget")
+                .all(|row| row.reason == "image replay budget")
         );
         let mut request = vis_engine::driver::CallRequest {
             run: run.clone(),
@@ -1588,8 +1596,8 @@ mod tests {
             .join("\n");
         assert_eq!(text.matches("Images omitted:").count(), 1);
         assert!(!text.contains("```json"));
-        for item in omitted["items"].as_array().unwrap() {
-            assert_eq!(text.matches(item["id"].as_str().unwrap()).count(), 1);
+        for item in &omitted.items {
+            assert_eq!(text.matches(&item.id).count(), 1);
         }
         // A subsequent request recomputes the same snapshot; no old note was saved.
         assert_eq!(plan(&db, &run, 3, &[]).snapshot(), omitted);

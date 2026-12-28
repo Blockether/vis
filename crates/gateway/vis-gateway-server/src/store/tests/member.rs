@@ -602,7 +602,11 @@ async fn the_host_reads_no_file_in_the_folder_of_a_member() {
             .unwrap();
         // The export hides the values that the host finds in `.env`.
         let is_hidden = !export.to_string().contains("words-from-the-file");
-        seen.push((context["session_vc"]["kind"] == "git", is_hidden));
+        let vc = context.session_vc.map(|vc| vc.kind);
+        seen.push((
+            vc == Some(vis_contract::context::VersionControlKind::Git),
+            is_hidden,
+        ));
     }
     drop(store);
     worker.join().unwrap();

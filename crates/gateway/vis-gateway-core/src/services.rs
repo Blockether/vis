@@ -8,7 +8,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 mod provider;
 pub use provider::{
@@ -18,6 +22,7 @@ pub use provider::{
 pub use vis_contract::shell::{ShellRange, ShellStart, ShellStream};
 use vis_contract::{
     config::Sandbox,
+    context::{MoreShells, Shell},
     event::Payload,
     foreign,
     open::or_default,
@@ -725,12 +730,20 @@ pub struct ExtensionShell {
     pub scratch: String,
 }
 
+/// The running tasks that the model sees: the newest by ID, and a count of the others.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Shells {
+    pub rows: BTreeMap<String, Shell>,
+    pub more: Option<MoreShells>,
+}
+
 /// A shell boundary that has not yet been sent to the model.
 #[derive(Clone, Debug, Default)]
 pub struct ShellUpdate {
     pub had_running: bool,
-    pub shells: serde_json::Map<String, Value>,
-    pub finished: std::collections::BTreeMap<String, Value>,
+    pub shells: Shells,
+    /// The exit code of each task that ended. A task that a signal stopped has none.
+    pub finished: BTreeMap<String, Option<i32>>,
 }
 
 /// Encode once on the sampling worker, not once per HTTP client.
@@ -1066,7 +1079,7 @@ pub struct HostSettings {
     pub external: vis_config::settings::Values,
     pub change_hooks: BTreeSet<String>,
     /// Standalone skill switch IDs and their installation names.
-    pub skill_sources: std::collections::BTreeMap<String, String>,
+    pub skill_sources: BTreeMap<String, String>,
     /// Extension states that own settings in this scope.
     pub sections: Vec<SettingsExtension>,
 }

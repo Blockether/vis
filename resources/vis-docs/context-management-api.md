@@ -28,6 +28,9 @@ print(budget["latest_measured_input_tokens"], budget["auto_compress_above"], bud
 
 The read-only snapshot includes [`session_utilization`](context-management.md#reference-folds-and-context-budget), `session_root`, `session_vc`, `session_access`, and `session_council`.
 
+A fact that the gateway does not know has no key: before the first measured request there is no `session_utilization`.
+`session_shells` has the 16 newest shell tasks that run for 30 seconds or longer, by task ID. `session_more_shells` has the `count` and the first `ids` of the others.
+
 ## Read usage and cache health
 
 Poll sparingly. Each request reads every step.

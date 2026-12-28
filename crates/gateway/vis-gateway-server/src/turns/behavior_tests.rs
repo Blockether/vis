@@ -1474,7 +1474,13 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
             let finished = script.calls.lock().last().unwrap().run.clone();
             assert!(
                 !h.store
-                    .save_pressure(finished, json!({"latest_measured_input_tokens":1}))
+                    .save_pressure(
+                        finished,
+                        vis_contract::context::Utilization {
+                            latest_measured_input_tokens: Some(1),
+                            ..Default::default()
+                        },
+                    )
                     .await
                     .unwrap()
             );
@@ -3980,13 +3986,18 @@ fn image_rescue(compact: Option<&'static str>) {
                 .submit(&sid, json!({"request":"Review the pictures"}))
                 .await;
             if hold {
-                h.until(async || h.store.session_context(sid.clone()).await.unwrap().unwrap()["session_utilization"]["projected_input_tokens"].is_number()).await;
-                let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
-                let pending = &view["session_utilization"];
-                assert_eq!(pending["stale"], true);
-                assert_eq!(pending["latest_measured_input_tokens"], 810);
+                let pending = async || {
+                    let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
+                    view.session_utilization.unwrap()
+                };
+                h.until(async || pending().await.projected_input_tokens.is_some())
+                    .await;
+                let pending = pending().await;
+                assert_eq!(pending.stale, Some(true));
+                assert_eq!(pending.latest_measured_input_tokens, Some(810));
                 assert_eq!(
-                    pending["projected_input_tokens"], 617,
+                    pending.projected_input_tokens,
+                    Some(617),
                     "display the provider projection, not the raw request size"
                 );
                 let usage = h.store.session_usage(sid.clone()).await.unwrap().unwrap();
@@ -4057,10 +4068,10 @@ fn image_rescue(compact: Option<&'static str>) {
             }
         }
         let view = h.store.session_context(sid.clone()).await.unwrap().unwrap();
-        let measured = &view["session_utilization"];
-        assert_eq!(measured["latest_measured_input_tokens"], 500);
-        assert!(measured.get("projected_input_tokens").is_none());
-        assert_ne!(measured["stale"], true);
+        let measured = view.session_utilization.unwrap();
+        assert_eq!(measured.latest_measured_input_tokens, Some(500));
+        assert_eq!(measured.projected_input_tokens, None);
+        assert_eq!(measured.stale, None);
         let saved = h.store.saved_folds(sid.clone()).await.unwrap().unwrap();
         assert_eq!(saved.intents().len(), 1);
         assert!(saved.intents()[0].turns.contains(&1));

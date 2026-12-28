@@ -329,7 +329,7 @@ impl NativeStore {
     pub(crate) fn app_notes(
         &self,
         id: String,
-    ) -> StoreFuture<'_, (std::sync::Weak<()>, Vec<Value>)> {
+    ) -> StoreFuture<'_, (std::sync::Weak<()>, Vec<vis_contract::context::AppNote>)> {
         self.call(move |w| w.views.app_notes(&id))
     }
     /// Open a SQLite store at `path`, or in memory for `:memory:`.
@@ -1698,22 +1698,24 @@ impl Store for NativeStore {
     fn session_delete(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.call(move |w| w.delete_session_tree(&id))
     }
-    fn session_context(&self, id: String) -> StoreFuture<'_, Option<Value>> {
-        let sid = id.clone();
+    fn session_context(
+        &self,
+        id: String,
+    ) -> StoreFuture<'_, Option<vis_contract::context::SessionContext>> {
         let context = self.call(move |w| {
             let Some(view) = w.session_context(&id)? else {
                 return Ok(None);
             };
             let owner = w.db.session_get(&id)?.and_then(|session| session.owner_id);
             // The view can come from a cache that is older than the reservation.
-            let root = view.get("session_root").and_then(Value::as_str);
-            check_apart(owner.as_deref(), root)?;
+            check_apart(owner.as_deref(), view.session_root.as_deref())?;
             Ok(Some((view, owner.is_some_and(|owner| owner != "local"))))
         });
         Box::pin(async move {
-            Ok(context
-                .await?
-                .map(|(view, is_member)| Self::overlay_context(&sid, view, is_member)))
+            Ok(context.await?.map(|(mut view, is_member)| {
+                context::overlay_root(&mut view, is_member);
+                view
+            }))
         })
     }
     fn session_mark_read(
@@ -1929,7 +1931,7 @@ fn app_notes_share_reads_and_expire_only_for_the_written_session() {
     views.note(sid, "page", None, Some("first".into())).unwrap();
     assert!(empty.upgrade().is_none());
     let (page, rows) = views.app_notes(sid).unwrap();
-    assert_eq!(rows[0]["agent_note"], "first");
+    assert_eq!(rows[0].agent_note, "first");
     assert!(page.ptr_eq(&views.app_notes(sid).unwrap().0));
 
     let mut row = crate::view_store::noted_app(id, sid, "app");

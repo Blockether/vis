@@ -1,6 +1,6 @@
 //! Bound retained values by session count, encoded bytes and idle time.
 
-use super::{BTreeMap, Duration, Instant, Value};
+use super::{BTreeMap, Duration, Instant};
 
 use vis_store::CONTEXT_CACHE_SESSIONS;
 const TTL: Duration = Duration::from_secs(600);
@@ -26,7 +26,7 @@ struct Entry<R, V> {
     order: u64,
 }
 
-pub(in crate::store) struct Cache<R, V = Value> {
+pub(in crate::store) struct Cache<R, V> {
     entries: BTreeMap<String, Entry<R, V>>,
     oldest: BTreeMap<u64, String>,
     sequence: u64,
@@ -158,14 +158,14 @@ impl<R: Copy + Eq, V: Clone> Cache<R, V> {
     }
 }
 
-impl<R: Copy + Eq> Cache<R> {
-    pub(super) fn put(&mut self, sid: &str, revision: R, value: Value, now: Instant) {
+impl<R: Copy + Eq, V: Clone + PartialEq + serde::Serialize> Cache<R, V> {
+    pub(super) fn put(&mut self, sid: &str, revision: R, value: V, now: Instant) {
         if self.touch(sid, revision, now) != Some(&value) {
             self.replace(sid, revision, value, now);
         }
     }
 
-    pub(super) fn replace(&mut self, sid: &str, revision: R, value: Value, now: Instant) {
+    pub(super) fn replace(&mut self, sid: &str, revision: R, value: V, now: Instant) {
         #[cfg(test)]
         {
             self.encodes += 1;

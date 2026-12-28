@@ -1,7 +1,6 @@
 //! View snapshots for this host. Do not write to the View journals of earlier Vis versions.
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{
     collections::VecDeque,
     fs, io,
@@ -10,7 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::id::is_uuid;
-use vis_contract::{ids::SessionId, open::or_default};
+use vis_contract::{
+    context::{AppNote, AppNoteKind},
+    ids::SessionId,
+    open::or_default,
+};
 use vis_gateway_core::views::ViewRecord;
 use vis_store as db;
 
@@ -40,7 +43,7 @@ struct CachedNotes {
     sid: String,
     fingerprint: u64,
     revision: Arc<()>,
-    rows: Vec<serde_json::Value>,
+    rows: Vec<AppNote>,
 }
 
 fn notes_fingerprint(dir: &Path) -> io::Result<u64> {
@@ -89,15 +92,6 @@ fn notes_fingerprint(dir: &Path) -> io::Result<u64> {
 struct PageNote {
     id: String,
     #[serde(default, deserialize_with = "or_default")]
-    title: Option<String>,
-    agent_note: String,
-}
-
-/// A note for the model.
-#[derive(Serialize)]
-struct Note {
-    kind: &'static str,
-    id: String,
     title: Option<String>,
     agent_note: String,
 }
@@ -191,10 +185,7 @@ impl ViewStore {
 
     /// Only the worker owns a strong reference. A queued reply cannot keep
     /// a revision current after a write or eviction.
-    pub(crate) fn app_notes(
-        &mut self,
-        sid: &str,
-    ) -> db::Result<(Weak<()>, Vec<serde_json::Value>)> {
+    pub(crate) fn app_notes(&mut self, sid: &str) -> db::Result<(Weak<()>, Vec<AppNote>)> {
         let Some(dir) = self.scope(Some(sid)) else {
             return Ok((Weak::new(), Vec::new()));
         };
@@ -217,29 +208,29 @@ impl ViewStore {
     }
 
     /// Only notes from this session enter the model context, never the view tree.
-    fn read_notes(&self, sid: &str, dir: &Path) -> db::Result<Vec<serde_json::Value>> {
+    fn read_notes(&self, sid: &str, dir: &Path) -> db::Result<Vec<AppNote>> {
         let pages = read_pages(&dir.join("page-notes.json"))?;
         let apps = self.list(Some(sid))?.into_iter().filter(|row| {
             row.result.is_none() && row.view.is_app() && row.view.is_archived != Some(true)
         });
         let apps = apps.filter_map(|row| {
             let note = row.view.agent_note?;
-            Some(Note {
-                kind: "app",
+            Some(AppNote {
+                kind: AppNoteKind::App,
                 id: row.view.id,
                 title: Some(row.view.title),
                 agent_note: note,
             })
         });
-        let pages = pages.into_iter().map(|page| Note {
-            kind: "page",
+        let pages = pages.into_iter().map(|page| AppNote {
+            kind: AppNoteKind::Page,
             id: page.id,
             title: page.title,
             agent_note: page.agent_note,
         });
         let mut notes: Vec<_> = pages.chain(apps).collect();
         notes.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(notes.iter().map(|note| json!(note)).collect())
+        Ok(notes)
     }
 
     pub(crate) fn note(
@@ -364,7 +355,7 @@ fn a_view_file_of_another_shape_does_not_hide_the_others() {
         "cccccccc-0000-4000-8000-000000000003",
     );
     store.put(&noted_app(good, sid, "app")).unwrap();
-    let mut row = json!(noted_app(bad, sid, "app"));
+    let mut row = serde_json::json!(noted_app(bad, sid, "app"));
     row["view"]["nodes"] = "none".into();
     let dir = store.scope(Some(sid)).unwrap();
     ViewStore::write_snapshot(&dir, bad, &row).unwrap();
@@ -373,8 +364,8 @@ fn a_view_file_of_another_shape_does_not_hide_the_others() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].view.id, good);
     // One optional field of another shape is left out.
-    row["view"]["nodes"] = json!([]);
-    row["view"]["icon"] = json!({"name":7});
+    row["view"]["nodes"] = serde_json::json!([]);
+    row["view"]["icon"] = serde_json::json!({"name":7});
     ViewStore::write_snapshot(&dir, bad, &row).unwrap();
     let loaded = store.get(Some(sid), bad).unwrap().unwrap();
     assert_eq!(loaded.view.agent_note.as_deref(), Some("app"));
@@ -401,11 +392,11 @@ fn cached_notes_follow_external_writes_and_deletion() {
     assert!(!turn.is_current(due));
     let (old, rows) = reader.app_notes(sid).unwrap();
     assert!(empty.upgrade().is_none());
-    assert_eq!(rows[0]["agent_note"], "old");
+    assert_eq!(rows[0].agent_note, "old");
     writer.note(sid, "page", None, Some("new".into())).unwrap();
     let (new, rows) = reader.app_notes(sid).unwrap();
     assert!(old.upgrade().is_none());
-    assert_eq!(rows[0]["agent_note"], "new");
+    assert_eq!(rows[0].agent_note, "new");
     assert!(new.ptr_eq(&reader.app_notes(sid).unwrap().0));
     let turn = NotesRevision::new(new.clone(), due);
     assert!(turn.is_current(due));
@@ -418,10 +409,10 @@ fn cached_notes_follow_external_writes_and_deletion() {
     let id = "bbbbbbbb-0000-4000-8000-000000000002";
     let mut row = noted_app(id, sid, "app");
     writer.put(&row).unwrap();
-    assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "app");
+    assert_eq!(reader.app_notes(sid).unwrap().1[0].agent_note, "app");
     row.view.agent_note = Some("web".into());
     writer.put(&row).unwrap();
-    assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "web");
+    assert_eq!(reader.app_notes(sid).unwrap().1[0].agent_note, "web");
     fs::remove_dir_all(home).unwrap();
     assert!(reader.app_notes(sid).unwrap().1.is_empty());
 }

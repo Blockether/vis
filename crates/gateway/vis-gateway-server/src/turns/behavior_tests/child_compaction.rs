@@ -4,7 +4,7 @@ use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, TOOL, child_
 use serde_json::json;
 use std::sync::Arc;
 use vis_contract::{agents::AgentStatus, calls::StoredCall};
-use vis_engine::context::{Budget, utilization};
+use vis_engine::context::{Budget, pressure_hint};
 use vis_gateway_core::store::Store;
 use vis_llm_providers::canonical::Content;
 use vis_store::{FinishTurn, IterationStore, NewIteration, NewTurn, TurnStatus, TurnStore};
@@ -57,10 +57,9 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
             };
             text_message(
                 Role::User,
-                utilization(budget, Some(used), true, || {
+                pressure_hint(used, budget, || {
                     can_fold.then(|| "session.fold(PARENT_SCOPE)".into())
                 })
-                .hint
                 .unwrap(),
             )
             .with_kind(MessageKind::PressureHint)

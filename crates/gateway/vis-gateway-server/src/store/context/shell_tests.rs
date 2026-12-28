@@ -1,5 +1,21 @@
 use super::*;
 
+pub(in crate::store) fn sample(id: &str, command: &str) -> Shells {
+    let shell = vis_contract::context::Shell {
+        command: command.into(),
+        shell: vis_contract::shell::Interpreter::Bash,
+        started_at: 0,
+        uptime_ms: 30_000,
+        idle_ms: 0,
+        new_bytes: 0,
+        is_tty: false,
+    };
+    Shells {
+        rows: [(id.to_owned(), shell)].into(),
+        more: None,
+    }
+}
+
 fn store() -> NativeStore {
     NativeStore::handle(mpsc::channel(1).0, PathBuf::new())
 }
@@ -7,20 +23,20 @@ fn store() -> NativeStore {
 #[test]
 fn shell_reads_refresh_recency_and_idle_samples_expire() {
     let store = store();
-    let live = Shells::from_iter([("terminal".into(), json!({"running":true}))]);
+    let live = sample("terminal", "make");
     for i in 0..db::CONTEXT_CACHE_SESSIONS {
         store.set_session_shells(&i.to_string(), &live);
     }
     assert_eq!(store.shells.current("0"), live);
     store.set_session_shells("new", &live);
-    assert!(store.shells.current("1").is_empty());
+    assert_eq!(store.shells.current("1"), Shells::default());
     assert_eq!(store.shells.current("0"), live);
     store
         .shells
         .lock()
         .expire(Instant::now() + Duration::from_secs(600));
-    assert!(store.shells.current("0").is_empty());
-    assert!(store.shells.current("new").is_empty());
+    assert_eq!(store.shells.current("0"), Shells::default());
+    assert_eq!(store.shells.current("new"), Shells::default());
     store.set_session_shells("0", &live);
     assert_eq!(store.shells.current("0"), live);
 }
@@ -28,22 +44,19 @@ fn shell_reads_refresh_recency_and_idle_samples_expire() {
 #[test]
 fn oversized_shell_update_drops_the_old_sample_only() {
     let store = store();
-    let live = Shells::from_iter([("terminal".into(), json!({}))]);
+    let live = sample("terminal", "make");
     store.set_session_shells("a", &live);
     store.set_session_shells("b", &live);
-    let large = Shells::from_iter([(
-        "terminal".into(),
-        Value::String("x".repeat(4 * 1024 * 1024)),
-    )]);
+    let large = sample("terminal", &"x".repeat(4 * 1024 * 1024));
     store.set_session_shells("a", &large);
-    assert!(store.shells.current("a").is_empty());
+    assert_eq!(store.shells.current("a"), Shells::default());
     assert_eq!(store.shells.current("b"), live);
 }
 
 #[test]
 fn unchanged_shell_publication_refreshes_without_encoding_again() {
     let store = store();
-    let live = Shells::from_iter([("terminal".into(), json!({"running":true}))]);
+    let live = sample("terminal", "make");
     store.set_session_shells("a", &live);
     for i in 1..db::CONTEXT_CACHE_SESSIONS {
         store.set_session_shells(&i.to_string(), &live);
@@ -52,7 +65,7 @@ fn unchanged_shell_publication_refreshes_without_encoding_again() {
     assert_eq!(store.shells.lock().encodes, db::CONTEXT_CACHE_SESSIONS);
     store.set_session_shells("new", &live);
     assert_eq!(store.shells.current("a"), live);
-    assert!(store.shells.current("1").is_empty());
+    assert_eq!(store.shells.current("1"), Shells::default());
 }
 
 #[tokio::test]
@@ -84,15 +97,12 @@ async fn replacement_with_the_same_id_cannot_reuse_live_samples() {
     let view = || store.session_context(sid.clone());
     let clean = view().await.unwrap().unwrap();
     for evict in [false, true] {
-        let sample = Shells::from_iter([("live".into(), json!({}))]);
-        store.set_session_shells(&sid, &sample);
-        store.set_session_public(
-            &sid,
-            Shells::from_iter([("session_env".into(), json!({"old":true}))]),
-        );
+        let live = sample("live", "make");
+        store.set_session_shells(&sid, &live);
+        store.set_session_public(&sid, linux_facts());
         store
             .call(move |w| {
-                w.set_omitted_images("same", json!({"items":["old"]}));
+                w.set_omitted_images("same", no_images());
                 if evict {
                     w.contexts = Default::default();
                 }
@@ -104,17 +114,14 @@ async fn replacement_with_the_same_id_cannot_reuse_live_samples() {
             let builds = store.call(|w| Ok(w.contexts.builds)).await.unwrap();
             other.session_change_root(&unrelated, "/moved").unwrap();
             let warm = view().await.unwrap().unwrap();
-            assert_eq!(warm.get("session_shells"), Some(&json!({"live":{}})));
+            assert_eq!(warm.session_shells, live.rows);
             assert_eq!(store.call(|w| Ok(w.contexts.builds)).await.unwrap(), builds);
         } else {
             other.session_change_root(&unrelated, "/again").unwrap();
             let warm = view().await.unwrap().unwrap();
-            assert_eq!(warm.get("session_shells"), Some(&json!({"live":{}})));
-            assert_eq!(warm.get("session_env"), Some(&json!({"old":true})));
-            assert_eq!(
-                warm.get("session_omitted_images"),
-                Some(&json!({"items":["old"]}))
-            );
+            assert_eq!(warm.session_shells, live.rows);
+            assert_eq!(warm.session_env, linux_facts().env);
+            assert_eq!(warm.session_omitted_images, Some(no_images()));
             store
                 .call(|w| {
                     w.contexts = Default::default();
@@ -126,7 +133,7 @@ async fn replacement_with_the_same_id_cannot_reuse_live_samples() {
         other.session_delete_tree(&sid).unwrap();
         assert_eq!(create(), sid);
         assert_eq!(view().await.unwrap().unwrap(), clean);
-        assert!(store.shells.current(&sid).is_empty());
+        assert_eq!(store.shells.current(&sid), Shells::default());
     }
     drop(store);
     worker.join().unwrap();
@@ -146,11 +153,8 @@ async fn replacement_before_first_context_read_drops_unbound_samples() {
         })
         .await
         .unwrap();
-    store.set_session_shells(&sid, &Shells::from_iter([("old".into(), json!({}))]));
-    store.set_session_public(
-        &sid,
-        Shells::from_iter([("session_env".into(), json!({"old":true}))]),
-    );
+    store.set_session_shells(&sid, &sample("old", "make"));
+    store.set_session_public(&sid, linux_facts());
     let id = sid.clone();
     store
         .call(move |w| {
@@ -164,8 +168,8 @@ async fn replacement_before_first_context_read_drops_unbound_samples() {
         .await
         .unwrap();
     let view = store.session_context(sid).await.unwrap().unwrap();
-    assert_eq!(view.get("session_shells"), Some(&json!({})));
-    assert!(view.get("session_env").is_none());
+    assert!(view.session_shells.is_empty());
+    assert_eq!(view.session_env, None);
     drop(store);
     worker.join().unwrap();
 }

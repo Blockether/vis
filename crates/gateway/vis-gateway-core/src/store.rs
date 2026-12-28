@@ -8,6 +8,7 @@ use vis_contract::{
     agents::{Agent, AgentCreate, AgentMoment, AgentPatch, SpawnedAgent, TeamClock},
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
+    context::SessionContext,
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
     open::Object,
     sessions::ModelPref,
@@ -346,7 +347,7 @@ pub trait Store: Send + Sync {
         session_patch(id: String, patch: SessionPatch) -> Option<SessionFacts>;
         session_change_root(id: String, root: String) -> Option<SessionFacts>;
         session_delete(id: String) -> Vec<String>;
-        session_context(id: String) -> Option<Value>;
+        session_context(id: String) -> Option<SessionContext>;
         session_mark_read(reader: String, id: String, seen: i64) -> Option<i64>;
         session_read_marks(reader: String) -> BTreeMap<String, i64>;
         session_seed_read_marks(reader: String, marks: BTreeMap<String, i64>) -> Vec<String>;

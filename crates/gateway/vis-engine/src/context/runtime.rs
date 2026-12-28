@@ -1,10 +1,11 @@
 //! Runtime projection. Grants only come from the live worker policy.
-use super::{
-    Agent, Council, Environment, Fields, Position, SessionContext, Value, WorkerAccess, decode,
-    json,
-};
+use super::{Council, Fields, Position, SessionContext, Value, WorkerAccess, json};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::{
+    context::{Environment, Shell, VersionControlKind},
+    sessions::{SessionAgent, SessionRole},
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -75,47 +76,42 @@ fn runtime_access(policy: &WorkerAccess, roots: BTreeMap<String, Root>) -> Value
 
 fn runtime_environment(
     out: &mut Fields,
-    env: Environment,
-    clock: Option<String>,
-    vc: Option<&str>,
+    env: Option<Environment>,
+    clock: Option<&str>,
+    vc: Option<VersionControlKind>,
 ) {
-    let mut host = json!(env.host.unwrap_or_default());
-    if let (Some(fields), Some(clock)) = (host.as_object_mut(), clock) {
-        fields.insert("clock".into(), clock.into());
-    }
-    optional(out, "environment", host);
-    let project = env.project.unwrap_or_default();
+    let (host, project) = env.map_or((None, None), |env| (Some(env.host), env.project));
+    let (os, shell) = host.map_or((None, None), |host| (Some(host.os), host.shell));
+    optional(
+        out,
+        "environment",
+        json!({"os":os,"shell":shell,"clock":clock}),
+    );
+    let (kind, language) = project.map_or((None, None), |project| {
+        (Some(project.kind), project.primary_language)
+    });
     optional(
         out,
         "project",
-        json!({"kind":project.kind,"language":project.primary_language,"vc":vc}),
+        json!({"kind":kind,"language":language,"vc":vc}),
     );
 }
 
-impl SessionContext {
-    pub fn worker(session: Fields, rows: Vec<Value>) -> Result<Self, &'static str> {
-        let session = Value::Object(session);
-        let rows = rows
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<Vec<Root>, _>>()
-            .map_err(|_| "Invalid root")?;
-        Self::live(
-            session
-                .get("id")
-                .and_then(Value::as_str)
-                .ok_or("Missing session ID")?,
-            decode(session.get("runtime")),
-            decode(session.pointer("/vc/kind")),
-            decode(session.get("access")).ok_or("Missing access")?,
-            rows,
-        )
-    }
+/// The session as code in a block sees it. The ID of a leader of itself says nothing.
+fn runtime_agent(agent: SessionAgent) -> Value {
+    let leader = Some(agent.leader_id).filter(|leader| *leader != agent.session_id);
+    json!({
+        "role":agent.role,"interactive":agent.interactive,
+        "parent_id":agent.parent_id,"leader_id":leader,"team_id":agent.team_id,
+        "iterations_used":agent.iterations_used,"status":agent.status
+    })
+}
 
+impl SessionContext {
     pub fn live(
         id: &str,
         runtime: Option<String>,
-        vc: Option<String>,
+        vc: Option<VersionControlKind>,
         access: WorkerAccess,
         rows: Vec<Root>,
     ) -> Result<Self, &'static str> {
@@ -144,37 +140,32 @@ impl SessionContext {
         self.scope = Some(Position { turn, iter, form });
     }
 
-    pub fn set_shells(&mut self, shells: Value) -> serde_json::Result<()> {
-        self.shells = serde_json::from_value(shells)?;
-        Ok(())
+    pub fn set_shells(&mut self, shells: BTreeMap<String, Shell>) {
+        self.shells = shells;
     }
 
     pub fn set_council(&mut self, spaces: Vec<String>, pending: Vec<Value>) {
         self.council = Some(Council {
-            space_ids: Some(spaces),
-            pending_replies: Some(pending),
+            space_ids: spaces,
+            pending_replies: pending,
         });
     }
 
-    pub fn set_environment(&mut self, env: Value, digest: Value) -> serde_json::Result<()> {
-        let clock = decode(env.pointer("/host/clock"));
-        let mut environment: Environment = serde_json::from_value(env)?;
-        environment.extensions = Some(serde_json::from_value(digest)?);
-        self.env = Some(environment);
-        self.clock = clock;
-        Ok(())
+    pub fn set_environment(&mut self, env: Environment, clock: String) {
+        self.env = Some(env);
+        self.clock = Some(clock);
     }
 
     pub fn set_agent(&mut self, interactive: bool, child: Option<&vis_contract::agents::Agent>) {
-        let agent = self.agent.get_or_insert_with(|| Agent {
-            role: Some("leader".into()),
-            ..Agent::default()
+        let id = self.id.as_deref().unwrap_or_default();
+        let agent = self.agent.get_or_insert_with(|| {
+            SessionAgent::new(SessionRole::Leader, id.into(), id.into(), interactive)
         });
-        agent.interactive = Some(interactive);
+        agent.interactive = interactive;
         if let Some(child) = child {
-            agent.parent_id = Some(child.parent_id.to_string());
-            agent.leader_id = Some(child.leader_id.to_string());
-            agent.team_id = Some(child.team_id.to_string());
+            agent.parent_id = Some(child.parent_id.clone());
+            agent.leader_id.clone_from(&child.leader_id);
+            agent.team_id = Some(child.team_id.clone());
             agent.iterations_used = Some(child.iterations_used);
             agent.status = Some(child.status);
         }
@@ -197,15 +188,14 @@ impl SessionContext {
         let access = runtime_access(&self.access.unwrap_or_default(), self.roots);
         out.insert("access".into(), access);
         optional(&mut out, "scope", json!(self.scope));
-        optional(&mut out, "agent", json!(self.agent));
-        runtime_environment(
+        optional(&mut out, "agent", json!(self.agent.map(runtime_agent)));
+        runtime_environment(&mut out, self.env, self.clock.as_deref(), self.vc);
+        optional(
             &mut out,
-            self.env.unwrap_or_default(),
-            self.clock,
-            self.vc.as_deref(),
+            "goal",
+            json!({"status":self.goal_status,"objective":self.goal_objective}),
         );
-        optional(&mut out, "goal", json!(self.goal));
-        if let Some(budget) = self.budget.filter(|b| !b.stale) {
+        if let Some(budget) = self.budget.filter(|budget| budget.stale != Some(true)) {
             optional(
                 &mut out,
                 "budget",
@@ -224,12 +214,16 @@ impl SessionContext {
                 }),
             );
         }
-        optional(&mut out, "symbols", Value::Object(self.symbols));
         optional(&mut out, "omitted_images", json!(self.omitted_images));
         let apps = self
             .apps
             .into_iter()
-            .map(|app| (app.id, Value::Object(app.note)))
+            .map(|app| {
+                let note = json!({
+                    "kind":app.kind,"title":app.title,"agent_note":app.agent_note
+                });
+                (app.id, note)
+            })
             .collect();
         out.insert("apps".into(), Value::Object(apps));
         out.insert("shells".into(), json!(self.shells));
@@ -241,41 +235,62 @@ impl SessionContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::Snapshot;
+    use vis_contract::context::{Access, AccessChangesRequire, Host, Position as Place};
     use vis_testkit::{load_fixture, validate_schema};
+
+    fn worker(access: Value, rows: Vec<Value>) -> Result<SessionContext, &'static str> {
+        let rows = rows
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| "Invalid root")?;
+        let access = serde_json::from_value(access).map_err(|_| "Invalid access")?;
+        let vc = Some(VersionControlKind::Git);
+        SessionContext::live("s", Some("example".into()), vc, access, rows)
+    }
+
+    fn snapshot() -> Snapshot {
+        let scope = Place {
+            turn: 2,
+            iter: 3,
+            next_form: 4,
+        };
+        let agent = SessionAgent::new(SessionRole::Leader, "s".into(), "s".into(), true);
+        Snapshot::new("s".into(), 2, scope, agent, None, vec![], BTreeMap::new())
+    }
+
+    fn linux() -> Environment {
+        Environment::new(Host::new("linux".into()))
+    }
 
     #[test]
     fn automation_overrides_a_web_snapshot_for_one_turn() {
-        let fields = serde_json::Map::from_iter([(
-            "session_agent".into(),
-            json!({"role":"leader","interactive":true}),
-        )]);
-        let mut context = SessionContext::from_snapshot(&fields);
-        context.set_agent(false, None);
-        assert_eq!(context.standing()["agent"]["interactive"], false);
-        context.set_agent(true, None);
-        assert_eq!(context.standing()["agent"]["interactive"], true);
+        let mut context = SessionContext::from_snapshot(snapshot());
+        for interactive in [false, true] {
+            context.set_agent(interactive, None);
+            assert_eq!(
+                context.clone().runtime()["agent"],
+                json!({"role":"leader","interactive":interactive})
+            );
+        }
     }
 
     #[test]
     fn worker_keeps_policy_and_clock_without_other_host_fields() -> Result<(), &'static str> {
-        let session = json!({
-            "id":"s","runtime":"example","vc":{"kind":"git"},
-            "access":{"jailed":true,"network":{"enabled":false}}
-        });
-        let Value::Object(fields) = session else {
-            return Err("Invalid test session");
-        };
-        let mut context = SessionContext::worker(fields, vec![])?;
-        context
-            .set_environment(json!({"host":{"clock":"now"}}), json!({}))
-            .map_err(|_| "Invalid test environment")?;
+        let access = json!({"jailed":true,"network":{"enabled":false}});
+        let mut context = worker(access, vec![])?;
+        context.set_environment(linux(), "now".into());
         let view = context.runtime();
         assert_eq!(
             view.get("session"),
             Some(&json!({"id":"s","runtime":"example"}))
         );
         assert_eq!(view.pointer("/project/vc"), Some(&json!("git")));
-        assert_eq!(view.get("environment"), Some(&json!({"clock":"now"})));
+        assert_eq!(
+            view.get("environment"),
+            Some(&json!({"os":"linux","clock":"now"}))
+        );
         assert_eq!(
             view.get("access"),
             Some(&json!({
@@ -287,45 +302,41 @@ mod tests {
     }
 
     #[test]
-    fn only_live_context_can_supply_clock_and_grants() {
-        let raw = json!({"session_env":{"host":{"os":"linux","clock":"old"}},
-            "session_scope":{"turn":2,"iter":3,"next_form":4},
-            "session_access":{"is_jailed":true,"filesystem":{"fake":"read-write"}}});
-        let mut context = SessionContext::from_snapshot(raw.as_object().unwrap());
-        let view = crate::context::session_view(raw.as_object().unwrap());
-        assert_eq!(view["env"]["host"], json!({"os":"linux"}));
-        assert_eq!(view["scope"], raw["session_scope"]);
-        let saved = context.clone().runtime();
-        assert!(saved["environment"].get("clock").is_none());
-        assert_eq!(saved["access"]["filesystem"], json!({}));
-        assert_eq!(saved["scope"], json!({"turn":2,"iter":3,"form":4}));
-        context
-            .set_environment(json!({"host":{"os":"linux","clock":"now"}}), json!({}))
-            .unwrap();
-        let public = context.public_update();
-        assert_eq!(public["session_env"]["host"], json!({"os":"linux"}));
-        assert_eq!(context.standing()["env"], public["session_env"]);
+    fn only_a_live_context_has_a_clock_and_grants() {
+        let mut saved = snapshot();
+        saved.session_env = Some(linux());
+        saved.session_access = Some(Access {
+            is_jailed: true,
+            changes_require: AccessChangesRequire::Reload,
+        });
+        let mut context = SessionContext::from_snapshot(saved.clone());
+        let view = context.clone().runtime();
+        assert!(view["environment"].get("clock").is_none());
+        assert_eq!(view["access"]["filesystem"], json!({}));
+        assert_eq!(view["scope"], json!({"turn":2,"iter":3,"form":4}));
+        context.set_environment(linux(), "now".into());
+        let public = context.public_facts();
+        assert_eq!(public.env, saved.session_env);
+        assert_eq!(public.access, saved.session_access);
         assert_eq!(context.runtime()["environment"]["clock"], "now");
     }
 
     #[test]
     fn built_in_roots_cannot_grant_access() {
-        let session = json!({"id":"s","access":{}});
         let row = json!({
             "name":"cache","path":std::env::temp_dir(),"source":"built-in","mode":"read-only"
         });
-        assert!(SessionContext::worker(session.as_object().unwrap().clone(), vec![row]).is_err());
+        assert!(worker(json!({}), vec![row]).is_err());
     }
 
     #[test]
     fn duplicate_paths_fail_even_with_distinct_granted_ids() {
-        let session = json!({"id":"s","access":{"jailed":true}});
         let rows = ["a", "b"].map(|name| {
             json!({
                 "name":name,"path":"/same","source":"declared","mode":"read-only"
             })
         });
-        assert!(SessionContext::worker(session.as_object().unwrap().clone(), rows.into()).is_err());
+        assert!(worker(json!({"jailed":true}), rows.into()).is_err());
     }
 
     #[test]
@@ -348,11 +359,9 @@ mod tests {
                         row
                     })
                     .collect();
-                let session = json!({"id":"s","access":{}});
                 assert!(
                     grants.keys().any(|id| !roots.contains_key(id))
-                        || SessionContext::worker(session.as_object().unwrap().clone(), rows)
-                            .is_err(),
+                        || worker(json!({}), rows).is_err(),
                     "accepted {case}"
                 );
             }

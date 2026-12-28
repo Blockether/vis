@@ -22074,7 +22074,426 @@
       }
     },
     "session_context": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the host knows about a session now. A fact that it does not know is absent.",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_turn": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The position of the last turn."
+        },
+        "session_scope": {
+          "$ref": "#/$defs/context_position"
+        },
+        "session_root": {
+          "type": "string",
+          "description": "The project folder. A folder under the home folder starts with `~/`."
+        },
+        "session_vc": {
+          "$ref": "#/$defs/context_vc"
+        },
+        "session_agent": {
+          "$ref": "#/$defs/session_agent"
+        },
+        "session_goal_status": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/goal_status"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_goal_objective": {
+          "type": "string",
+          "description": "The words of the goal, while it is open."
+        },
+        "session_utilization": {
+          "$ref": "#/$defs/context_utilization"
+        },
+        "session_apps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/context_app"
+          },
+          "description": "The apps and pages of the session that have a note for the model."
+        },
+        "session_omitted_images": {
+          "$ref": "#/$defs/context_omitted_images"
+        },
+        "session_env": {
+          "$ref": "#/$defs/context_env"
+        },
+        "session_access": {
+          "$ref": "#/$defs/context_access"
+        },
+        "session_council": {
+          "$ref": "#/$defs/context_council"
+        },
+        "session_shells": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/context_shell"
+          },
+          "description": "The newest shell tasks that run for a while, by task ID."
+        },
+        "session_more_shells": {
+          "$ref": "#/$defs/context_more_shells"
+        }
+      },
+      "required": [
+        "session_id",
+        "session_turn",
+        "session_scope",
+        "session_agent",
+        "session_goal_status",
+        "session_apps",
+        "session_shells"
+      ]
+    },
+    "context_position": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The place of the next block: its turn, its step and its position in the step.",
+      "properties": {
+        "turn": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "iter": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "next_form": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "turn",
+        "iter",
+        "next_form"
+      ]
+    },
+    "context_vc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The version control of the project folder.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "git",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "context_utilization": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How full the context is. The counts come from the last model call that the provider measured.",
+      "properties": {
+        "latest_measured_input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "model_input_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "auto_compress_above": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The input size at which Vis compresses the session."
+        },
+        "stale": {
+          "const": true,
+          "description": "A fold changed the context after the measurement."
+        },
+        "projected_input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The estimated input of the next request after a fold."
+        }
+      },
+      "required": []
+    },
+    "context_app": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A note for the model about an app or a page.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "app",
+            "page"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "agent_note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "agent_note"
+      ]
+    },
+    "context_omitted_images": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Stored images that the last request did not have.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/context_omitted_image"
+          }
+        },
+        "meaning": {
+          "type": "string"
+        },
+        "recover": {
+          "type": "string",
+          "description": "How the model gets an image back."
+        }
+      },
+      "required": [
+        "items",
+        "meaning",
+        "recover"
+      ]
+    },
+    "context_omitted_image": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One stored image that the last request did not have.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filename": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "description": "The step of the image, such as `t1/i2`."
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "filename",
+        "scope",
+        "reason"
+      ]
+    },
+    "context_env": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The computer and the project of the session.",
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/context_host"
+        },
+        "project": {
+          "$ref": "#/$defs/context_project"
+        },
+        "extensions": {
+          "$ref": "#/$defs/context_extensions"
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "context_host": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The computer that runs the tools.",
+      "properties": {
+        "os": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shell": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The shell of the user, such as `zsh`."
+        }
+      },
+      "required": [
+        "os"
+      ]
+    },
+    "context_project": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the files at the top of the project folder say.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "monorepo",
+            "polylith",
+            "single"
+          ]
+        },
+        "primary_language": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "context_extensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The extensions of the session.",
+      "properties": {
+        "active_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The names that code in a block can import."
+        }
+      },
+      "required": [
+        "active_count",
+        "aliases"
+      ]
+    },
+    "context_access": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the code of a block may do.",
+      "properties": {
+        "is_jailed": {
+          "type": "boolean"
+        },
+        "changes_require": {
+          "const": "reload",
+          "description": "A change of the rules counts after a reload."
+        }
+      },
+      "required": [
+        "is_jailed",
+        "changes_require"
+      ]
+    },
+    "context_council": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The Council spaces of the session.",
+      "properties": {
+        "space_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "space_ids"
+      ]
+    },
+    "context_shell": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A shell task that runs.",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "The first 120 characters."
+        },
+        "shell": {
+          "$ref": "shell-result.json#/$defs/shell_result/properties/shell"
+        },
+        "started_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uptime_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "In steps of 30 seconds."
+        },
+        "idle_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The time without output, in steps of 30 seconds."
+        },
+        "new_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The output that the model did not read."
+        },
+        "is_tty": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "shell",
+        "started_at",
+        "uptime_ms",
+        "idle_ms",
+        "new_bytes",
+        "is_tty"
+      ]
+    },
+    "context_more_shells": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The shell tasks that `session_shells` leaves out.",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The newest of them."
+        }
+      },
+      "required": [
+        "count",
+        "ids"
+      ]
     },
     "activity_page": {
       "type": "object"

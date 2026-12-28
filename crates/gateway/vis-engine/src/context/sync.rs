@@ -2,8 +2,8 @@
 use super::{ShellSync, inline};
 use crate::fold::{Ledger, Scope};
 use crate::goal::Status;
-use serde_json::Value;
 use std::collections::BTreeMap;
+use vis_contract::context::AppNote;
 use vis_gateway_core::services::ShellUpdate;
 
 /// The line that tells the model that the user cleared the goal.
@@ -83,22 +83,16 @@ impl ContextSync {
         self.shells.needs_sample(ledger)
     }
 
-    pub fn replace_apps(&mut self, rows: Vec<Value>) {
+    pub fn replace_apps(&mut self, notes: Vec<AppNote>) {
         self.current.retain(|key, _| !matches!(key, Key::App(_)));
-        for row in rows {
-            let Some(id) = row.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(note) = row.get("agent_note").and_then(Value::as_str) else {
-                continue;
-            };
-            let title = row.get("title").and_then(Value::as_str).unwrap_or_default();
-            let text = if title.is_empty() {
-                format!("{note:?}")
-            } else {
-                format!("{title:?} · {note:?}")
-            };
-            self.current.insert(Key::App(id.to_owned()), text);
+        for app in notes {
+            let note = app.agent_note;
+            let title = app.title.filter(|title| !title.is_empty());
+            let text = title.map_or_else(
+                || format!("{note:?}"),
+                |title| format!("{title:?} · {note:?}"),
+            );
+            self.current.insert(Key::App(app.id), text);
         }
     }
 
@@ -205,7 +199,7 @@ impl ContextSync {
 mod tests {
     use super::*;
     use crate::fold::Intent;
-    use serde_json::json;
+    use vis_contract::context::AppNoteKind;
 
     #[test]
     fn folds_repair_only_lost_facts_and_never_repeat_an_exit() {
@@ -217,9 +211,13 @@ mod tests {
                 objective: Some("build\nit".into()),
             })
         };
-        sync.replace_apps(vec![json!({"id":"a","agent_note":"review"})]);
+        sync.replace_apps(vec![AppNote::new(
+            AppNoteKind::App,
+            "a".into(),
+            "review".into(),
+        )]);
         let mut update = ShellUpdate::default();
-        update.finished.insert("t1".into(), json!({"exit":0}));
+        update.finished.insert("t1".into(), Some(0));
         let original = sync
             .prepare(4, 1, Some(&ledger), goal(Status::Active), update.clone())
             .unwrap();

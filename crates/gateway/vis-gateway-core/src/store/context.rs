@@ -1,7 +1,11 @@
 //! Public session context from host and session facts.
 
 use serde_json::{Value, json};
-use vis_contract::sessions::{GoalStatus, SessionGoal};
+use std::collections::BTreeMap;
+use vis_contract::{
+    context::{Position, SessionContext},
+    sessions::{GoalStatus, SessionAgent, SessionGoal, SessionRole},
+};
 
 /// Use the measured input for both the stored snapshot and its public projection.
 pub fn budget_metrics(health: &mut Value, input: u64) {
@@ -46,14 +50,15 @@ pub fn budget_metrics(health: &mut Value, input: u64) {
     }
 }
 
+/// What the database knows about a session.
 #[derive(Debug)]
-pub struct Snapshot<'a> {
+pub struct Facts<'a> {
     pub sid: &'a str,
     pub channel: &'a str,
     /// The session root as the model sees it.
     pub root: Option<&'a str>,
-    pub vcs_kind: Option<&'a str>,
     pub parent: Option<Parent<'a>>,
+    /// The last turn and its last step.
     pub scope: (i64, i64),
     pub goal: Option<&'a SessionGoal>,
 }
@@ -70,49 +75,34 @@ pub fn interactive(channel: &str, child: bool) -> bool {
     !child && matches!(channel, "web" | "tui")
 }
 
-pub fn snapshot(input: Snapshot<'_>) -> Value {
-    let Snapshot {
+/// The session context without the facts that only the live host has.
+pub fn snapshot(facts: Facts<'_>) -> SessionContext {
+    let Facts {
         sid,
         channel,
         root,
-        vcs_kind,
         parent,
         scope: (turn, iter),
         goal,
-    } = input;
-    let mut fields = serde_json::Map::new();
-    let turn = turn.max(1);
-    fields.insert("session_id".into(), json!(sid));
-    fields.insert("session_turn".into(), json!(turn));
-    fields.insert(
-        "session_scope".into(),
-        json!({"turn":turn,"iter":iter.max(1),"next_form":1}),
-    );
-    if let Some(root) = root {
-        fields.insert("session_root".into(), json!(root));
-    }
-    if let Some(kind) = vcs_kind {
-        fields.insert("session_vc".into(), json!({"kind":kind}));
-    }
-    let mut agent = serde_json::Map::new();
-    agent.insert("session_id".into(), json!(sid));
-    agent.insert("leader_id".into(), json!(sid));
-    agent.insert("role".into(), json!("leader"));
-    agent.insert(
-        "interactive".into(),
-        json!(interactive(channel, parent.is_some())),
-    );
-    if let Some(parent) = parent {
-        agent.insert("leader_id".into(), json!(parent.leader));
-        agent.insert("parent_id".into(), json!(parent.id));
-        agent.insert("team_id".into(), json!(parent.team));
-        agent.insert("role".into(), json!("subagent"));
-    }
-    fields.insert("session_agent".into(), Value::Object(agent));
-    fields.insert(
-        "session_goal_status".into(),
-        json!(goal.map(|goal| goal.status)),
-    );
+    } = facts;
+    let at_least_one = |position: i64| u64::try_from(position).unwrap_or_default().max(1);
+    let turn = at_least_one(turn);
+    let scope = Position {
+        turn,
+        iter: at_least_one(iter),
+        next_form: 1,
+    };
+    let interactive = interactive(channel, parent.is_some());
+    let (role, leader) = parent
+        .as_ref()
+        .map_or((SessionRole::Leader, sid), |parent| {
+            (SessionRole::Subagent, parent.leader)
+        });
+    let agent = SessionAgent {
+        parent_id: parent.as_ref().map(|parent| parent.id.into()),
+        team_id: parent.as_ref().map(|parent| parent.team.into()),
+        ..SessionAgent::new(role, sid.into(), leader.into(), interactive)
+    };
     let is_open = |goal: &&SessionGoal| match goal.status {
         GoalStatus::Active
         | GoalStatus::Blocked
@@ -120,18 +110,35 @@ pub fn snapshot(input: Snapshot<'_>) -> Value {
         | GoalStatus::BudgetLimited => true,
         GoalStatus::Complete | GoalStatus::Cleared => false,
     };
-    if let Some(goal) = goal.filter(is_open) {
-        fields.insert("session_goal_objective".into(), json!(goal.objective));
+    SessionContext {
+        session_root: root.map(str::to_owned),
+        session_goal_objective: goal.filter(is_open).map(|goal| goal.objective.clone()),
+        ..SessionContext::new(
+            sid.into(),
+            turn,
+            scope,
+            agent,
+            goal.map(|goal| goal.status),
+            Vec::new(),
+            BTreeMap::new(),
+        )
     }
-    for key in ["session_symbols", "session_extension_context"] {
-        fields.insert(key.into(), json!({}));
-    }
-    Value::Object(fields)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn facts(channel: &str) -> Facts<'_> {
+        Facts {
+            sid: "session",
+            channel,
+            root: None,
+            parent: None,
+            scope: (1, 1),
+            goal: None,
+        }
+    }
 
     #[test]
     fn only_interactive_leaders_get_updates() {
@@ -142,16 +149,8 @@ mod tests {
             ("cli", false),
             ("automation", false),
         ] {
-            let value = snapshot(Snapshot {
-                sid: "session",
-                channel,
-                root: None,
-                vcs_kind: None,
-                parent: None,
-                scope: (1, 1),
-                goal: None,
-            });
-            assert_eq!(value["session_agent"]["interactive"], expected, "{channel}");
+            let agent = snapshot(facts(channel)).session_agent;
+            assert_eq!(agent.interactive, expected, "{channel}");
         }
     }
 
@@ -163,49 +162,42 @@ mod tests {
             "created_at":1, "updated_at":1
         }))
         .unwrap();
-        let input = |goal| Snapshot {
-            sid: "child",
-            channel: "web",
-            root: None,
-            vcs_kind: None,
+        let child = |goal| Facts {
             parent: Some(Parent {
                 leader: "leader",
                 id: "parent",
                 team: "team",
             }),
-            scope: (1, 1),
             goal: Some(goal),
+            ..facts("web")
         };
-        let value = snapshot(input(&goal));
-        assert_eq!(value["session_goal_status"], "active");
-        assert_eq!(value["session_goal_objective"], "Ship it");
+        let value = snapshot(child(&goal));
+        assert_eq!(value.session_goal_status, Some(GoalStatus::Active));
+        assert_eq!(value.session_goal_objective.as_deref(), Some("Ship it"));
         assert_eq!(
-            value.get("session_agent"),
-            Some(&json!({
-                "session_id":"child", "interactive":false, "role":"subagent",
+            json!(value.session_agent),
+            json!({
+                "session_id":"session", "interactive":false, "role":"subagent",
                 "leader_id":"leader", "parent_id":"parent", "team_id":"team"
-            }))
+            })
         );
         let done = SessionGoal {
             status: GoalStatus::Complete,
             ..goal.clone()
         };
-        let value = snapshot(input(&done));
-        assert_eq!(value["session_goal_status"], "complete");
-        assert!(value.get("session_goal_objective").is_none());
+        let value = snapshot(child(&done));
+        assert_eq!(value.session_goal_status, Some(GoalStatus::Complete));
+        assert_eq!(value.session_goal_objective, None);
     }
 
     #[test]
-    fn snapshot_contains_only_core_fields_and_empty_context_maps() {
-        let value = snapshot(Snapshot {
-            sid: "session",
-            channel: "cli",
+    fn a_new_session_has_its_first_place_and_no_unknown_fact() {
+        let value = json!(snapshot(Facts {
             root: Some("/demo"),
-            vcs_kind: Some("git"),
-            parent: None,
             scope: (0, 3),
-            goal: None,
-        });
+            ..facts("cli")
+        }));
+        vis_testkit::validate_schema("gateway", "session_context", &value).unwrap();
         assert_eq!(
             value,
             json!({
@@ -213,7 +205,6 @@ mod tests {
                 "session_turn": 1,
                 "session_scope": {"turn": 1, "iter": 3, "next_form": 1},
                 "session_root": "/demo",
-                "session_vc": {"kind": "git"},
                 "session_agent": {
                     "session_id": "session",
                     "leader_id": "session",
@@ -221,8 +212,8 @@ mod tests {
                     "interactive": false
                 },
                 "session_goal_status": null,
-                "session_symbols": {},
-                "session_extension_context": {}
+                "session_apps": [],
+                "session_shells": {}
             })
         );
     }

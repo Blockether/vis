@@ -22,6 +22,7 @@ pub mod automations;
 pub mod calls;
 pub mod config;
 pub mod content;
+pub mod context;
 pub mod council;
 pub mod decisions;
 pub mod event;

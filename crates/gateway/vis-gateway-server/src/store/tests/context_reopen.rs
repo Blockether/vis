@@ -1,4 +1,6 @@
 use super::*;
+use crate::store::context::linux_facts;
+use vis_contract::context::{SessionContext, Utilization};
 use vis_engine::driver::Run;
 
 async fn measured_run(store: &NativeStore, root: &'static str, tokens: u64) -> Run {
@@ -34,7 +36,11 @@ async fn measured_run(store: &NativeStore, root: &'static str, tokens: u64) -> R
         .unwrap()
 }
 
-async fn read_pair(store: &NativeStore, folded: &str, fresh: &str) -> (Value, Value) {
+async fn read_pair(
+    store: &NativeStore,
+    folded: &str,
+    fresh: &str,
+) -> (SessionContext, SessionContext) {
     let reader = store.clone();
     let (a, b, again) = tokio::join!(
         store.session_context(folded.into()),
@@ -44,24 +50,27 @@ async fn read_pair(store: &NativeStore, folded: &str, fresh: &str) -> (Value, Va
     let a = a.unwrap().unwrap();
     let b = b.unwrap().unwrap();
     assert_eq!(a, again.unwrap().unwrap());
-    assert_eq!(a["session_id"], folded);
-    assert_eq!(b["session_id"], fresh);
-    let stale = json!({
-        "latest_measured_input_tokens": 95,
-        "model_input_limit": 100,
-        "auto_compress_above": 90,
-        "stale": true
+    assert_eq!(a.session_id, folded.into());
+    assert_eq!(b.session_id, fresh.into());
+    let measured = |tokens| Utilization {
+        latest_measured_input_tokens: Some(tokens),
+        model_input_limit: Some(100),
+        auto_compress_above: Some(90),
+        ..Utilization::default()
+    };
+    let stale = Some(Utilization {
+        stale: Some(true),
+        ..measured(95)
     });
-    assert_eq!(a["session_utilization"], stale);
-    assert_eq!(b["session_utilization"]["latest_measured_input_tokens"], 32);
-    assert_ne!(b["session_utilization"]["stale"], true);
+    assert_eq!(a.session_utilization, stale);
+    assert_eq!(b.session_utilization, Some(measured(32)));
     assert_eq!(
         store.session_utilization(folded.into()).await.unwrap(),
-        Some(stale)
+        stale
     );
     assert_eq!(
         store.session_utilization(fresh.into()).await.unwrap(),
-        Some(b["session_utilization"].clone())
+        b.session_utilization
     );
     let intents = store.saved_folds(fresh.into()).await.unwrap().unwrap();
     assert!(intents.is_empty());
@@ -82,9 +91,9 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(initial["session_scope"]["iter"], 1);
+    assert_eq!(initial.session_scope.iter, 1);
     let pressure = store.session_utilization(folded.clone()).await.unwrap();
-    assert_eq!(pressure, Some(initial["session_utilization"].clone()));
+    assert_eq!(pressure, initial.session_utilization);
     let turn_id = run.turn_id.clone();
     let (_, intents) = store
         .fold_session(run.clone(), 2, json!("t1/i1"), Some(json!("First step")))
@@ -129,18 +138,15 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
         .await
         .unwrap();
     let before = read_pair(&store, &folded, &fresh).await;
-    assert_eq!(before.0["session_root"], "/folded");
+    assert_eq!(before.0.session_root.as_deref(), Some("/folded"));
     assert_eq!(
-        before.0["session_scope"],
+        json!(before.0.session_scope),
         json!({"turn":1,"iter":2,"next_form":1})
     );
-    let access = json!({"is_jailed":true});
-    store.set_session_public(
-        &folded,
-        serde_json::Map::from_iter([("session_access".into(), access.clone())]),
-    );
+    let facts = linux_facts();
+    store.set_session_public(&folded, facts.clone());
     let live = read_pair(&store, &folded, &fresh).await;
-    assert_eq!(live.0["session_access"], access);
+    assert_eq!(live.0.session_access, facts.access);
     assert_eq!(live.1, before.1);
     store.project_input(run.clone(), 41).await.unwrap();
     let projected = store
@@ -148,20 +154,18 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
         .await
         .unwrap()
         .unwrap();
-    let pending = &projected["session_utilization"];
-    assert_eq!(pending["projected_input_tokens"], 41);
-    assert_eq!(pending["stale"], true);
-    assert!(pending.get("hint").is_none());
+    let pending = projected.session_utilization.unwrap();
+    assert_eq!(pending.projected_input_tokens, Some(41));
+    assert_eq!(pending.stale, Some(true));
     drop(store);
     worker.join().unwrap();
 
     let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
     let after = read_pair(&store, &folded, &fresh).await;
-    assert!(after.0.get("session_access").is_none());
-    let restored = &after.0["session_utilization"];
-    assert!(restored.get("projected_input_tokens").is_none());
-    assert!(restored.get("hint").is_none());
+    assert_eq!(after.0.session_access, None);
+    let restored = after.0.session_utilization.as_ref().unwrap();
+    assert_eq!(restored.projected_input_tokens, None);
     assert_eq!(after, before);
     let sid = folded.clone();
     let facts = store
@@ -169,8 +173,8 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
         .await
         .unwrap();
     assert!(facts.stale);
-    let measurement = initial["session_utilization"].clone();
-    assert_eq!(facts.measurement.as_ref(), Some(&measurement));
+    let measurement = initial.session_utilization.unwrap();
+    assert_eq!(facts.measurement, Some(json!(measurement)));
     assert_eq!(
         store
             .saved_folds(folded.clone())
@@ -184,7 +188,7 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
     // A fresh count can match the pre-fold count and still clear staleness.
     assert!(store.save_pressure(run, measurement.clone()).await.unwrap());
     let refreshed = store.session_context(folded).await.unwrap().unwrap();
-    assert_eq!(refreshed["session_utilization"], measurement);
+    assert_eq!(refreshed.session_utilization, Some(measurement));
     drop(store);
     worker.join().unwrap();
 }

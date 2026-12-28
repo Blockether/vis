@@ -1,12 +1,17 @@
 //! Whether a session root is in a Git work tree. Vis does not watch Git and runs no git status.
 
 use std::path::Path;
+use vis_contract::context::VersionControlKind;
 
-/// `git` when the root is in a Git work tree, else `none`. It reads the file
+/// Whether the root is in a Git work tree. It reads the file
 /// system only and starts no process.
-pub(crate) fn vcs_kind(root: &str) -> &'static str {
+pub(crate) fn vcs_kind(root: &str) -> VersionControlKind {
     let is_git = Path::new(root)
         .ancestors()
         .any(|dir| dir.join(".git").exists());
-    if is_git { "git" } else { "none" }
+    if is_git {
+        VersionControlKind::Git
+    } else {
+        VersionControlKind::None
+    }
 }

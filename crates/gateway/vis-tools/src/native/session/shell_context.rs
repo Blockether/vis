@@ -1,7 +1,7 @@
 use super::{ActorCall, Command, Dispatcher};
 use crate::native::processes::{OnEnd, ResourceRegistry, ResourceRoot};
 use crate::shell::context::{Live, Samples};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -10,9 +10,10 @@ use std::{
         mpsc,
     },
 };
+use vis_contract::context::{MoreShells, Shell};
 use vis_gateway_core::{
     ApiError,
-    services::{ShellUpdate, WorkCall},
+    services::{ShellUpdate, Shells, WorkCall},
 };
 
 static OWNERS: AtomicU64 = AtomicU64::new(0);
@@ -30,7 +31,7 @@ struct Owner {
 struct Session {
     owners: BTreeMap<u64, Owner>,
     had_running: bool,
-    finished: BTreeMap<String, Value>,
+    finished: BTreeMap<String, Option<i32>>,
 }
 
 /// The session view outlives individual shell actors, including a reaped worker.
@@ -124,7 +125,7 @@ impl ShellContext {
                     .finished
                     .iter()
                     .take(MAX_ENTRIES)
-                    .map(|(id, notice)| (id.clone(), notice.clone()))
+                    .map(|(id, exit)| (id.clone(), *exit))
                     .collect(),
             })
             .unwrap_or_default()
@@ -132,7 +133,7 @@ impl ShellContext {
 
     pub fn sent(&self, session: &str, update: &ShellUpdate) {
         self.change(session, |state| {
-            state.had_running = !update.shells.is_empty();
+            state.had_running = !update.shells.rows.is_empty();
             for owner in state.owners.values_mut() {
                 owner
                     .running
@@ -144,18 +145,13 @@ impl ShellContext {
         });
     }
 
-    pub fn current(&self, session: &str) -> Value {
-        Value::Object(
-            self.sessions()
-                .get(session)
-                .map(|state| {
-                    state
-                        .live()
-                        .map(|row| (row.id.clone(), row.row.clone()))
-                        .collect()
-                })
-                .unwrap_or_default(),
-        )
+    pub fn current(&self, session: &str) -> BTreeMap<String, Shell> {
+        self.sessions()
+            .get(session)
+            .into_iter()
+            .flat_map(Session::live)
+            .map(|row| (row.id.clone(), row.shell.clone()))
+            .collect()
     }
 
     fn change(&self, id: &str, f: impl FnOnce(&mut Session)) {
@@ -205,26 +201,29 @@ impl Session {
             .filter(|row| !self.finished.contains_key(&row.id))
     }
 
-    fn prompt(&self) -> Map<String, Value> {
-        let mut rows: Vec<_> = self.live().filter(|row| row.prompt).collect();
-        rows.sort_by_key(|row| {
-            std::cmp::Reverse((row.started_at, vis_contract::refs::Ref::parse(&row.id)))
+    fn prompt(&self) -> Shells {
+        let mut live: Vec<_> = self.live().filter(|row| row.prompt).collect();
+        live.sort_by_key(|row| {
+            std::cmp::Reverse((
+                row.shell.started_at,
+                vis_contract::refs::Ref::parse(&row.id),
+            ))
         });
-        let mut shells = Map::new();
-        let count = rows.len().saturating_sub(MAX_ENTRIES);
-        let mut more = Vec::new();
-        for (index, row) in rows.into_iter().enumerate() {
-            if index < MAX_ENTRIES {
-                shells.insert(row.id.clone(), row.row.clone());
-            } else if more.len() < MAX_ENTRIES {
-                // A summary names the task only; the log stays with the host.
-                more.push(json!({"id":row.id}));
-            }
-        }
-        if !more.is_empty() {
-            shells.insert("_more".into(), json!({"count":count,"items":more}));
-        }
-        shells
+        let (shown, others) = live.split_at(live.len().min(MAX_ENTRIES));
+        // The model gets only the names of the other tasks.
+        let more = (!others.is_empty()).then(|| MoreShells {
+            count: u64::try_from(others.len()).unwrap_or(u64::MAX),
+            ids: others
+                .iter()
+                .take(MAX_ENTRIES)
+                .map(|row| row.id.clone())
+                .collect(),
+        });
+        let rows = shown
+            .iter()
+            .map(|row| (row.id.clone(), row.shell.clone()))
+            .collect();
+        Shells { rows, more }
     }
 }
 
@@ -240,9 +239,16 @@ mod tests {
     fn live(id: u64) -> Live {
         Live {
             id: format!("p{id}"),
-            started_at: 42,
             prompt: true,
-            row: json!({"command":"test"}),
+            shell: Shell {
+                command: "test".into(),
+                shell: vis_contract::shell::Interpreter::Bash,
+                started_at: 42,
+                uptime_ms: 30_000,
+                idle_ms: 0,
+                new_bytes: 0,
+                is_tty: false,
+            },
         }
     }
 
@@ -258,13 +264,13 @@ mod tests {
         });
         registry.sent("s", &registry.update("s"));
         let finish = |id| Samples {
-            finished: [(format!("p{id}"), json!({"exit": 7}))].into(),
+            finished: [(format!("p{id}"), Some(7))].into(),
             ..Samples::default()
         };
         closing.record(|| finish(1));
         drop(closing);
         let draft = registry.update("s");
-        assert!(draft.shells.is_empty());
+        assert!(draft.shells.rows.is_empty());
         assert!(draft.had_running);
         assert!(draft.finished.contains_key("p1"));
         assert_eq!(registry.update("s").finished, draft.finished);
@@ -276,7 +282,7 @@ mod tests {
         assert!(next.finished.contains_key("p2"));
         registry.sent("s", &next);
         assert!(registry.update("s").finished.is_empty());
-        assert!(registry.update("s").shells.is_empty());
+        assert_eq!(registry.update("s").shells, Shells::default());
     }
 
     #[test]
@@ -285,15 +291,12 @@ mod tests {
         let (sender, _) = mpsc::channel();
         let extension = registry.register("s", &sender, false);
         extension.record(|| Samples {
-            running: vec![Live {
-                row: json!({"command":"private command","uptime_ms":30000}),
-                ..live(1)
-            }],
+            running: vec![live(1)],
             ..Samples::default()
         });
-        assert_eq!(registry.current("s"), json!({}));
+        assert!(registry.current("s").is_empty());
         extension.record(|| Samples {
-            finished: [("p1".into(), json!({"tail":"private output"}))].into(),
+            finished: [("p1".into(), Some(0))].into(),
             ..Samples::default()
         });
         assert!(registry.update("s").finished.is_empty());
@@ -324,7 +327,7 @@ mod tests {
         let owner = registry.register("s", &sender, true);
         owner.record(|| Samples {
             finished: (0..=MAX_ENTRIES)
-                .map(|id| (format!("p{id}"), json!({"exit":0})))
+                .map(|id| (format!("p{id}"), Some(0)))
                 .collect(),
             ..Samples::default()
         });
@@ -404,10 +407,10 @@ mod tests {
             }],
             ..Samples::default()
         });
-        assert_eq!(registry.current("s")["p1"]["command"], "test");
-        assert!(registry.update("s").shells.is_empty());
+        assert_eq!(registry.current("s")["p1"].command, "test");
+        assert_eq!(registry.update("s").shells, Shells::default());
         owner.record(Samples::default);
-        assert_eq!(registry.current("s"), json!({}));
+        assert!(registry.current("s").is_empty());
     }
 
     #[test]
@@ -420,29 +423,30 @@ mod tests {
             ..Samples::default()
         });
         let current = registry.current("s");
-        assert_eq!(current.as_object().unwrap().len(), 18);
-        assert!(current.get("_more").is_none());
-        assert_eq!(current["p1"]["command"], "test");
-        let view = registry.update("s").shells;
-        assert_eq!(view.len(), MAX_ENTRIES + 1);
-        assert!(view.contains_key("p18"));
-        assert!(!view.contains_key("p2"));
+        assert_eq!(current.len(), 18);
+        assert_eq!(current["p1"].command, "test");
+        let Shells { rows, more } = registry.update("s").shells;
+        assert_eq!(rows.len(), MAX_ENTRIES);
+        assert!(rows.contains_key("p18"));
+        assert!(!rows.contains_key("p2"));
         assert_eq!(
-            view["_more"],
-            json!({"count":2,"items":[{"id":"p2"},{"id":"p1"}]})
+            more,
+            Some(MoreShells {
+                count: 2,
+                ids: vec!["p2".into(), "p1".into()],
+            })
         );
-        assert!(!view["_more"].to_string().contains("log_path"));
         owner.record(|| Samples {
             running: (1..=17).map(live).collect(),
             ..Samples::default()
         });
-        assert!(registry.update("s").shells.contains_key("p2"));
+        assert!(registry.update("s").shells.rows.contains_key("p2"));
         owner.record(|| Samples {
             running: (1..=100).map(live).collect(),
             ..Samples::default()
         });
-        let overflow = &registry.update("s").shells["_more"];
-        assert_eq!(overflow["count"], 84);
-        assert_eq!(overflow["items"].as_array().unwrap().len(), MAX_ENTRIES);
+        let more = registry.update("s").shells.more.unwrap();
+        assert_eq!(more.count, 84);
+        assert_eq!(more.ids.len(), MAX_ENTRIES);
     }
 }

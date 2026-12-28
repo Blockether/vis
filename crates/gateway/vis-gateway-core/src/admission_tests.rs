@@ -233,9 +233,21 @@ impl store::Store for Source {
             }))
         })
     }
-    fn session_context(&self, id: String) -> store::StoreFuture<'_, Option<Value>> {
+    fn session_context(
+        &self,
+        id: String,
+    ) -> store::StoreFuture<'_, Option<vis_contract::context::SessionContext>> {
         self.context_reads.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move { Ok(Some(json!({"session_id": id}))) })
+        Box::pin(async move {
+            Ok(Some(store::context::snapshot(store::context::Facts {
+                sid: &id,
+                channel: "web",
+                root: None,
+                parent: None,
+                scope: (1, 1),
+                goal: None,
+            })))
+        })
     }
 }
 

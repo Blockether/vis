@@ -2,15 +2,23 @@
 
 use super::*;
 
+use serde::Deserialize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vis_codec::lock::Lock;
-use vis_gateway_core::store::context::{Parent, Snapshot, snapshot};
+use vis_contract::context::{
+    OmittedImages, SessionContext, Utilization, VersionControl, VersionControlKind,
+};
+use vis_engine::context::PublicFacts;
+use vis_gateway_core::{
+    services::Shells,
+    store::context::{Facts, Parent, snapshot},
+};
 
 pub(super) mod cache;
 use cache::Cache;
 
-pub(super) type Contexts = Cache<(u64, u64)>;
-pub(super) type Images = Cache<()>;
+pub(super) type Contexts = Cache<(u64, u64), SessionContext>;
+pub(super) type Images = Cache<(), OmittedImages>;
 
 #[derive(PartialEq)]
 pub(super) struct Identity {
@@ -42,10 +50,10 @@ impl Identities {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Public(Arc<Mutex<Cache<()>>>);
+pub(super) struct Public(Arc<Mutex<Cache<(), PublicFacts>>>);
 
 impl Public {
-    fn lock(&self) -> MutexGuard<'_, Cache<()>> {
+    fn lock(&self) -> MutexGuard<'_, Cache<(), PublicFacts>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -54,16 +62,14 @@ impl Public {
     }
 }
 
-type Shells = serde_json::Map<String, Value>;
-
 #[cfg(test)]
-mod shell_tests;
+pub(super) mod shell_tests;
 
 #[derive(Clone, Default)]
-pub(super) struct ShellSamples(Arc<Mutex<Cache<()>>>);
+pub(super) struct ShellSamples(Arc<Mutex<Cache<(), Shells>>>);
 
 impl ShellSamples {
-    fn lock(&self) -> MutexGuard<'_, Cache<()>> {
+    fn lock(&self) -> MutexGuard<'_, Cache<(), Shells>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -72,59 +78,32 @@ impl ShellSamples {
     }
 
     pub(super) fn current(&self, sid: &str) -> Shells {
-        match self.lock().get(sid, (), Instant::now()) {
-            Some(Value::Object(shells)) => shells,
-            _ => Shells::new(),
-        }
+        self.lock().get(sid, (), Instant::now()).unwrap_or_default()
     }
 }
 
 impl NativeStore {
     pub(crate) fn set_session_shells(&self, sid: &str, shells: &Shells) {
-        if shells.is_empty() {
+        if shells.rows.is_empty() {
             self.shells.remove(sid);
             return;
         }
         let mut cache = self.shells.lock();
         let now = Instant::now();
-        if cache.touch(sid, (), now).and_then(Value::as_object) != Some(shells) {
-            cache.replace(sid, (), Value::Object(shells.clone()), now);
+        if cache.touch(sid, (), now) != Some(shells) {
+            cache.replace(sid, (), shells.clone(), now);
         }
     }
 
-    pub(crate) fn set_session_public(&self, sid: &str, mut fields: serde_json::Map<String, Value>) {
-        // Worker permissions and pending council replies belong to the active call.
-        let mut public = serde_json::Map::new();
-        if let Some(env @ Value::Object(_)) = fields.shift_remove("session_env") {
-            public.insert("session_env".into(), env);
-        }
-        if let Some(access) = fields.get("session_access")
-            && let Some(jailed) = access.get("is_jailed").and_then(Value::as_bool)
-        {
-            let mut shown = serde_json::Map::new();
-            shown.insert("is_jailed".into(), Value::Bool(jailed));
-            if access.get("changes_require").and_then(Value::as_str) == Some("reload") {
-                shown.insert("changes_require".into(), json!("reload"));
-            }
-            public.insert("session_access".into(), Value::Object(shown));
-        }
-        if let Some(spaces) = fields
-            .get("session_council")
-            .and_then(|v| v.get("space_ids"))
-            .filter(|v| v.is_array())
-        {
-            public.insert("session_council".into(), json!({"space_ids":spaces}));
-        }
-        if public.is_empty() {
+    pub(crate) fn set_session_public(&self, sid: &str, facts: PublicFacts) {
+        if facts == PublicFacts::default() {
             self.public.remove(sid);
         } else {
-            self.public
-                .lock()
-                .put(sid, (), Value::Object(public), Instant::now());
+            self.public.lock().put(sid, (), facts, Instant::now());
         }
     }
 
-    pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Value>> {
+    pub(crate) fn session_utilization(&self, sid: String) -> StoreFuture<'_, Option<Utilization>> {
         self.read(move |r| utilization(r.db, &sid))
     }
 
@@ -146,10 +125,11 @@ impl NativeStore {
                 return Ok(());
             }
             if let Some(mut view) = w.core_context(sid)?
-                && let Some(usage) = stale_utilization_mut(&mut view)
+                && let Some(usage) = &mut view.session_utilization
+                && usage.stale == Some(true)
                 && w.db.context_revision(sid)? == Some(revision)
             {
-                usage.insert("projected_input_tokens".into(), Value::from(tokens));
+                usage.projected_input_tokens = Some(tokens);
                 w.contexts.put(sid, revision, view, Instant::now());
             }
             Ok(())
@@ -159,9 +139,10 @@ impl NativeStore {
     pub(crate) fn save_pressure(
         &self,
         run: vis_engine::driver::Run,
-        measurement: Value,
+        measurement: Utilization,
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
+            let measurement = serde_json::to_value(measurement)?;
             let saved =
                 w.db.save_pressure(&run.turn_id, &run_state(&run), &measurement)?;
             if saved {
@@ -172,43 +153,42 @@ impl NativeStore {
     }
 }
 
-fn stale_utilization_mut(view: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {
-    let usage = view.get_mut("session_utilization")?.as_object_mut()?;
-    usage.get("stale")?.as_bool()?.then_some(usage)
+/// The limits that a stored step keeps from its request.
+#[derive(Deserialize)]
+struct StepLimits {
+    model_input_limit: u64,
+    budget_tokens: u64,
 }
 
-fn utilization(db: &dyn db::Store, sid: &str) -> db::Result<Option<Value>> {
+fn utilization(db: &dyn db::Store, sid: &str) -> db::Result<Option<Utilization>> {
     let pressure = db.session_pressure(sid)?;
-    let mut view = if let Some(measurement) = pressure.measurement.filter(Value::is_object) {
-        Some(measurement)
-    } else {
-        db.session_last_measurement(sid)?
-            .and_then(|(tokens, health)| {
-                Some(json!({
-                    "latest_measured_input_tokens": tokens,
-                    "model_input_limit": health.get("model_input_limit")?.as_u64()?,
-                    "auto_compress_above": health.get("budget_tokens")?.as_u64()?,
-                }))
-            })
+    let saved = pressure
+        .measurement
+        .and_then(|saved| serde_json::from_value(saved).ok());
+    let measured = match saved {
+        Some(saved) => Some(saved),
+        None => db.session_last_measurement(sid)?.and_then(last_step),
     };
     if pressure.stale {
-        let view = view.get_or_insert_with(|| json!({}));
-        if let Some(fields) = view.as_object_mut() {
-            fields.insert("stale".into(), true.into());
-        }
+        return Ok(Some(Utilization {
+            stale: Some(true),
+            ..measured.unwrap_or_default()
+        }));
     }
-    Ok(view)
+    Ok(measured)
 }
 
-fn context_fields(view: Value) -> serde_json::Map<String, Value> {
-    if let Value::Object(fields) = view {
-        fields
-    } else {
-        serde_json::Map::new()
-    }
+fn last_step((tokens, health): (i64, Value)) -> Option<Utilization> {
+    let limits: StepLimits = serde_json::from_value(health).ok()?;
+    Some(Utilization {
+        latest_measured_input_tokens: u64::try_from(tokens).ok(),
+        model_input_limit: Some(limits.model_input_limit),
+        auto_compress_above: Some(limits.budget_tokens),
+        ..Utilization::default()
+    })
 }
 
-fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, Value)>> {
+fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, SessionContext)>> {
     let Some(page) = db.session_page_facts(&[sid.into()])?.remove(sid) else {
         return Ok(None);
     };
@@ -218,11 +198,10 @@ fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, Value)>> 
     let scope = last
         .as_ref()
         .map_or((1, 1), |tip| (tip.position.max(1), tip.iteration));
-    let mut view = context_fields(snapshot(Snapshot {
+    let mut view = snapshot(Facts {
         sid,
         channel: &page.session.channel,
         root: page.root.as_deref(),
-        vcs_kind: None,
         parent: page.agent.as_ref().map(|child| Parent {
             leader: &child.leader_id,
             id: &child.parent_id,
@@ -230,11 +209,9 @@ fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, Value)>> 
         }),
         scope,
         goal: page.session.goal.as_ref(),
-    }));
-    if let Some(measured) = measured {
-        view.insert("session_utilization".into(), measured);
-    }
-    Ok(Some((Identity::from(&page), Value::Object(view))))
+    });
+    view.session_utilization = measured;
+    Ok(Some((Identity::from(&page), view)))
 }
 
 impl Worker {
@@ -246,10 +223,7 @@ impl Worker {
         Ok(self
             .contexts
             .touch(sid, revision, Instant::now())
-            .and_then(|view| {
-                view.pointer("/session_utilization/projected_input_tokens")?
-                    .as_u64()
-            }))
+            .and_then(|view| view.session_utilization.as_ref()?.projected_input_tokens))
     }
 
     pub(super) fn forget_context(&mut self, sid: &str) {
@@ -305,7 +279,7 @@ impl Worker {
         self.identities.0.lock().insert(sid.to_owned(), identity);
     }
 
-    fn core_context(&mut self, sid: &str) -> db::Result<Option<Value>> {
+    fn core_context(&mut self, sid: &str) -> db::Result<Option<SessionContext>> {
         const ATTEMPTS: usize = 3;
         let mut before = self.db.context_revision(sid)?;
         if let Some(revision) = before
@@ -345,13 +319,9 @@ impl Worker {
         ))
     }
 
-    pub(super) fn set_omitted_images(&mut self, sid: &str, value: Value) {
-        if value.is_null() {
-            self.omitted.remove(sid);
-        } else {
-            self.prime_identity(sid);
-            self.omitted.put(sid, (), value, Instant::now());
-        }
+    pub(super) fn set_omitted_images(&mut self, sid: &str, images: OmittedImages) {
+        self.prime_identity(sid);
+        self.omitted.put(sid, (), images, Instant::now());
     }
 
     pub(super) fn expire_contexts(&mut self) {
@@ -362,49 +332,43 @@ impl Worker {
         self.shells.lock().expire(now);
     }
 
-    pub(super) fn session_context(&mut self, sid: &str) -> db::Result<Option<Value>> {
-        let Some(view) = self.core_context(sid)? else {
+    pub(super) fn session_context(&mut self, sid: &str) -> db::Result<Option<SessionContext>> {
+        let Some(mut view) = self.core_context(sid)? else {
             return Ok(None);
         };
-        let mut view = context_fields(view);
-        view.insert(
-            "session_apps".into(),
-            Value::Array(self.views.app_notes(sid)?.1),
-        );
-        if let Some(images) = self.omitted.get(sid, (), Instant::now()) {
-            view.insert("session_omitted_images".into(), images);
-        }
+        view.session_apps = self.views.app_notes(sid)?.1;
+        view.session_omitted_images = self.omitted.get(sid, (), Instant::now());
         // Collect samples before the worker can switch to another session state.
         let public = self.public.lock().get(sid, (), Instant::now());
-        if let Some(Value::Object(fields)) = public {
-            view.extend(fields);
-        }
-        view.insert(
-            "session_shells".into(),
-            Value::Object(self.shells.current(sid)),
-        );
-        Ok(Some(Value::Object(view)))
+        let PublicFacts {
+            env,
+            access,
+            council,
+        } = public.unwrap_or_default();
+        view.session_env = env;
+        view.session_access = access;
+        view.session_council = council;
+        let Shells { rows, more } = self.shells.current(sid);
+        view.session_shells = rows;
+        view.session_more_shells = more;
+        Ok(Some(view))
     }
 }
 
-impl NativeStore {
-    /// The host does not look into the folder of a member.
-    pub(super) fn overlay_context(sid: &str, view: Value, is_member: bool) -> Value {
-        let mut view = context_fields(view);
-        debug_assert_eq!(view.get("session_id").and_then(Value::as_str), Some(sid));
-        if let Some(root) = view.get("session_root").and_then(Value::as_str) {
-            let (kind, shown) = if is_member {
-                ("none", root.to_owned())
-            } else {
-                let home = std::env::var_os("HOME").map(PathBuf::from);
-                let shown = home_relative(Path::new(root), home.as_deref());
-                (crate::host::vc::vcs_kind(root), shown)
-            };
-            view.insert("session_root".into(), Value::String(shown));
-            view.insert("session_vc".into(), json!({"kind":kind}));
-        }
-        Value::Object(view)
-    }
+/// Add what only the file system knows. The host does not look into the folder of a member.
+pub(super) fn overlay_root(view: &mut SessionContext, is_member: bool) {
+    let Some(root) = &view.session_root else {
+        return;
+    };
+    let kind = if is_member {
+        VersionControlKind::None
+    } else {
+        let kind = crate::host::vc::vcs_kind(root);
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        view.session_root = Some(home_relative(Path::new(root), home.as_deref()));
+        kind
+    };
+    view.session_vc = Some(VersionControl { kind });
 }
 
 /// Show a path at or under the user home as `~/...`, like the pinned
@@ -430,11 +394,43 @@ pub(crate) fn home_relative(path: &Path, home: Option<&Path>) -> String {
 }
 
 #[cfg(test)]
+pub(super) fn no_images() -> OmittedImages {
+    OmittedImages {
+        items: Vec::new(),
+        meaning: "left out".into(),
+        recover: "look again".into(),
+    }
+}
+
+/// What a worker on Linux in a jail publishes.
+#[cfg(test)]
+pub(super) fn linux_facts() -> PublicFacts {
+    use vis_contract::context::{Access, AccessChangesRequire, Environment, Host, Spaces};
+    PublicFacts {
+        env: Some(Environment::new(Host {
+            os: "linux".into(),
+            shell: None,
+        })),
+        access: Some(Access {
+            is_jailed: true,
+            changes_require: AccessChangesRequire::Reload,
+        }),
+        council: Some(Spaces {
+            space_ids: vec!["team".into()],
+        }),
+    }
+}
+
+#[cfg(test)]
 mod revision_tests {
     use super::*;
 
     thread_local! {
         static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn root(view: Option<SessionContext>) -> Option<String> {
+        view?.session_root
     }
 
     // Commit on this worker between the fact reads and the revision check.
@@ -469,10 +465,7 @@ mod revision_tests {
                 })?;
                 WRITES.set(1);
                 for _ in 0..2 {
-                    assert_eq!(
-                        w.core_context(&sid)?.unwrap().get("session_root"),
-                        Some(&json!("/work/1"))
-                    );
+                    assert_eq!(root(w.core_context(&sid)?), Some("/work/1".into()));
                 }
                 assert_eq!(w.contexts.builds, 2);
 
@@ -482,10 +475,7 @@ mod revision_tests {
                 assert!(err.to_string().contains("changed"));
                 assert_eq!(w.contexts.builds, 5);
                 WRITES.set(0);
-                assert_eq!(
-                    w.core_context(&sid)?.unwrap().get("session_root"),
-                    Some(&json!("/work/8"))
-                );
+                assert_eq!(root(w.core_context(&sid)?), Some("/work/8".into()));
                 assert_eq!(w.contexts.builds, 6);
                 Ok(())
             })
@@ -504,7 +494,7 @@ mod revision_tests {
         store
             .call(|w| {
                 let sid = "missing";
-                w.set_omitted_images(sid, json!({"items":[]}));
+                w.set_omitted_images(sid, no_images());
                 WRITES.set(10);
                 let err = w.core_context(sid).unwrap_err();
                 assert!(err.to_string().contains("changed"));
@@ -515,10 +505,7 @@ mod revision_tests {
                 assert!(w.omitted.get(sid, (), Instant::now()).is_none());
 
                 WRITES.set(1);
-                assert_eq!(
-                    w.core_context(sid)?.unwrap().get("session_root"),
-                    Some(&json!("/other"))
-                );
+                assert_eq!(root(w.core_context(sid)?), Some("/other".into()));
                 Ok(())
             })
             .await
@@ -531,53 +518,6 @@ mod revision_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn host_overlay_preserves_worker_samples_for_non_string_roots() {
-        let view = json!({
-            "session_id":"sid",
-            "session_root":42,
-            "session_access":{"is_jailed":false},
-            "session_shells":{"live":{}}
-        });
-        assert_eq!(
-            NativeStore::overlay_context("sid", view.clone(), false),
-            view
-        );
-    }
-
-    #[tokio::test]
-    async fn malformed_public_fields_keep_valid_access_and_shells() {
-        let home = crate::store::tests::Shadow::new();
-        let (store, opened, worker) =
-            NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
-        opened.await.unwrap().unwrap();
-        let fields = json!({
-            "session_access":{"is_jailed":false,"changes_require":"reload","private":true},
-            "session_council":false
-        });
-        let sid = store
-            .call(|w| {
-                w.db.session_create(&db::NewSession {
-                    root: "/work".into(),
-                    ..Default::default()
-                })
-            })
-            .await
-            .unwrap();
-        assert!(store.session_scope(sid.clone()).await.unwrap().is_some());
-        store.set_session_public(&sid, fields.as_object().unwrap().clone());
-        let expected = json!({
-            "session_access":{"is_jailed":false,"changes_require":"reload"},
-            "session_shells":{}
-        });
-        let view = store.session_context(sid).await.unwrap().unwrap();
-        assert_eq!(view.get("session_shells"), expected.get("session_shells"));
-        assert_eq!(view.get("session_access"), expected.get("session_access"));
-        assert!(view.get("session_council").is_none());
-        drop(store);
-        worker.join().unwrap();
-    }
 
     #[tokio::test]
     async fn projected_input_only_lives_in_the_active_runs_cached_view() {
@@ -612,8 +552,12 @@ mod tests {
         store.project_input(stale, 99).await.unwrap();
         let view = || store.session_context(sid.clone());
         assert_eq!(
-            view().await.unwrap().unwrap()["session_utilization"],
-            json!({"stale":true,"projected_input_tokens":42})
+            view().await.unwrap().unwrap().session_utilization,
+            Some(Utilization {
+                stale: Some(true),
+                projected_input_tokens: Some(42),
+                ..Utilization::default()
+            })
         );
         store
             .call(|w| {
@@ -623,10 +567,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            view().await.unwrap().unwrap()["session_utilization"],
-            json!({"stale":true})
+            view().await.unwrap().unwrap().session_utilization,
+            Some(Utilization {
+                stale: Some(true),
+                ..Utilization::default()
+            })
         );
-        let fresh = json!({"latest_measured_input_tokens":45});
+        let fresh = Utilization {
+            latest_measured_input_tokens: Some(45),
+            ..Utilization::default()
+        };
         assert!(
             store
                 .save_pressure(run.clone(), fresh.clone())
@@ -634,7 +584,10 @@ mod tests {
                 .unwrap()
         );
         store.project_input(run, 99).await.unwrap();
-        assert_eq!(view().await.unwrap().unwrap()["session_utilization"], fresh);
+        assert_eq!(
+            view().await.unwrap().unwrap().session_utilization,
+            Some(fresh)
+        );
         drop(store);
         worker.join().unwrap();
     }
@@ -666,22 +619,19 @@ mod tests {
             .await
             .unwrap();
         let view = || store.session_context(sid.clone());
-        let public = view().await.unwrap().unwrap();
-        assert_eq!(public.get("session_shells"), Some(&json!({})));
+        let first = view().await.unwrap().unwrap();
+        assert!(first.session_shells.is_empty());
+        let restored = store.session_utilization(sid.clone()).await.unwrap();
+        assert_eq!(first.session_utilization, restored);
         assert_eq!(
-            public
-                .get("session_utilization")
-                .and_then(|v| v.get("latest_measured_input_tokens")),
-            Some(&json!(42000))
+            restored,
+            Some(Utilization {
+                latest_measured_input_tokens: Some(42000),
+                stale: Some(true),
+                ..Utilization::default()
+            })
         );
-        let restored = store
-            .session_utilization(sid.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(restored["stale"], true);
-        assert_eq!(public["session_utilization"], restored);
-        let live = [("live".into(), json!({}))].into_iter().collect();
+        let live = shell_tests::sample("live", "make");
         let publisher = store.clone();
         thread::scope(|scope| {
             scope.spawn(|| {
@@ -689,49 +639,26 @@ mod tests {
             });
         });
         drop(publisher);
-        assert_eq!(
-            view().await.unwrap().unwrap().get("session_shells"),
-            Some(&json!({"live":{}}))
-        );
-        let fields = json!({
-            "session_env":{"host":{"os":"linux"}},
-            "session_access":{"is_jailed":true,"filesystem":"private"},
-            "session_council":{"space_ids":["team"],"pending_replies":["private"]},
-            "session_id":"forged", "private":true
-        });
-        store.set_session_public(&sid, fields.as_object().unwrap().clone());
+        let shells = view().await.unwrap().unwrap().session_shells;
+        assert_eq!(shells, live.rows);
+        let facts = linux_facts();
+        store.set_session_public(&sid, facts.clone());
         let id = sid.clone();
         store
             .call(move |w| {
-                w.set_omitted_images(&id, json!({"items":[]}));
+                w.set_omitted_images(&id, no_images());
                 w.views.note(&id, "page", None, Some("fresh".into()))?;
                 Ok(())
             })
             .await
             .unwrap();
         let warm = view().await.unwrap().unwrap();
-        assert_eq!(
-            warm.get("session_id").and_then(Value::as_str),
-            Some(sid.as_str())
-        );
-        assert_eq!(warm.get("session_env"), fields.get("session_env"));
-        assert_eq!(warm.get("session_access"), Some(&json!({"is_jailed":true})));
-        assert_eq!(
-            warm.get("session_council"),
-            Some(&json!({"space_ids":["team"]}))
-        );
-        assert!(warm.get("private").is_none());
-        assert_eq!(
-            warm.get("session_apps")
-                .and_then(|v| v.get(0))
-                .and_then(|v| v.get("agent_note")),
-            Some(&json!("fresh"))
-        );
-        assert_eq!(
-            warm.get("session_omitted_images")
-                .and_then(|v| v.get("items")),
-            Some(&json!([]))
-        );
+        assert_eq!(warm.session_id, sid.as_str().into());
+        assert_eq!(warm.session_env, facts.env);
+        assert_eq!(warm.session_access, facts.access);
+        assert_eq!(warm.session_council, facts.council);
+        assert_eq!(warm.session_apps[0].agent_note, "fresh");
+        assert_eq!(warm.session_omitted_images, Some(no_images()));
         store
             .call(|w| {
                 assert_eq!(w.contexts.builds, 1);
@@ -748,18 +675,15 @@ mod tests {
             .await
             .unwrap();
         let changed = view().await.unwrap().unwrap();
-        assert_eq!(changed.get("session_root"), Some(&json!("/changed")));
-        assert!(changed.get("session_council").is_none());
-        assert!(changed.get("session_access").is_none());
+        assert_eq!(changed.session_root.as_deref(), Some("/changed"));
+        assert_eq!(changed.session_council, None);
+        assert_eq!(changed.session_access, None);
         store.set_session_shells(&sid, &Default::default());
-        assert_eq!(
-            view().await.unwrap().unwrap().get("session_shells"),
-            Some(&json!({}))
-        );
+        assert!(view().await.unwrap().unwrap().session_shells.is_empty());
         store.set_session_shells(&sid, &live);
-        store.set_session_public(&sid, fields.as_object().unwrap().clone());
+        store.set_session_public(&sid, facts);
         store.session_delete(sid.clone()).await.unwrap();
-        assert!(store.shells.current(&sid).is_empty());
+        assert_eq!(store.shells.current(&sid), Shells::default());
         assert!(store.public.lock().get(&sid, (), Instant::now()).is_none());
         assert!(view().await.unwrap().is_none());
         drop(store);
@@ -806,13 +730,19 @@ mod tests {
         )
         .unwrap();
         let next = create();
-        let prior = json!({"model_input_limit":1000000,"auto_compress_above":900000,"latest_measured_input_tokens":380291});
+        let measured = |tokens| Utilization {
+            latest_measured_input_tokens: Some(tokens),
+            model_input_limit: Some(1_000_000),
+            auto_compress_above: Some(900_000),
+            ..Utilization::default()
+        };
+        let prior = measured(380_291);
         let view = || read(&db, &sid).unwrap().unwrap().1;
-        assert_eq!(view().get("session_utilization"), Some(&prior));
+        assert_eq!(view().session_utilization.as_ref(), Some(&prior));
         assert_eq!(utilization(&db, &sid).unwrap(), Some(prior));
-        let current = json!({"model_input_limit":1000000,"auto_compress_above":900000,"latest_measured_input_tokens":23104});
+        let current = measured(23_104);
         let state = db.turn_states(&next).unwrap()[0].state_id.clone();
-        assert!(db.save_pressure(&next, &state, &current).unwrap());
+        assert!(db.save_pressure(&next, &state, &json!(current)).unwrap());
         db.turn_finish(
             &next,
             &db::FinishTurn {
@@ -821,7 +751,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(view().get("session_utilization"), Some(&current));
+        assert_eq!(view().session_utilization, Some(current));
     }
 
     #[test]

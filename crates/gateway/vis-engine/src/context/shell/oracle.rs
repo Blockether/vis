@@ -2,10 +2,10 @@
 //! Production never parses prompt text. Here we test exactly what a reader gets:
 //! "; " ends a task, ": " ends an id, " · " ends a field, and a cell that could
 //! carry one of them arrives quoted, with its backslashes doubled.
-use super::{Ledger, ShellSync, ShellUpdate};
+use super::{Ledger, Shell, ShellSync, ShellUpdate};
 use crate::fold::Intent;
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use vis_contract::shell::Interpreter;
 
 const HEADER: &str = "Shell · ";
 
@@ -130,15 +130,23 @@ fn hide(ledger: &Ledger, steps: &BTreeSet<u64>) {
 }
 
 fn sample(rows: &Model) -> ShellUpdate {
-    ShellUpdate {
-        shells: rows
-            .iter()
-            .map(|(id, (command, idle))| {
-                (id.clone(), json!({"command":command,"idle_ms":idle * 1000}))
-            })
-            .collect(),
-        ..Default::default()
-    }
+    let mut update = ShellUpdate::default();
+    update.shells.rows = rows
+        .iter()
+        .map(|(id, (command, idle))| {
+            let shell = Shell {
+                command: command.clone(),
+                shell: Interpreter::Bash,
+                started_at: 0,
+                uptime_ms: 0,
+                idle_ms: idle * 1000,
+                new_bytes: 0,
+                is_tty: false,
+            };
+            (id.clone(), shell)
+        })
+        .collect();
+    update
 }
 
 fn deliver(sync: &mut ShellSync, ledger: &Ledger, i: u64, update: ShellUpdate) -> Option<String> {
@@ -170,7 +178,7 @@ fn repair_only_the_missing_command_and_never_resend_an_exit() {
     );
     current.remove("p1");
     let mut update = sample(&current);
-    update.finished.insert("p1".into(), json!({"exit":0}));
+    update.finished.insert("p1".into(), Some(0));
     let line = sync.prepare(4, 9, Some(&ledger), update.clone()).unwrap();
     assert!(sync.confirm(8, |_| true).is_none());
     assert!(sync.confirm(9, |_| false).is_none());
