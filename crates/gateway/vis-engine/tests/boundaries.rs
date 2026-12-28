@@ -371,6 +371,44 @@ fn classified_provider_cards_have_stable_wire_kinds() {
     }
 }
 
+/// The database keeps these details with the step.
+#[test]
+fn the_details_of_a_failure_keep_their_stored_form() {
+    use vis_llm_providers::{canonical::StreamFailure, error::Category};
+    let mut failure = vis_engine::provider_failure::Failure::from_stream(
+        StreamFailure {
+            code: None,
+            message: "Fixture failure".into(),
+            status: None,
+            reached_output: false,
+        },
+        42,
+    );
+    let known = &mut failure.classification;
+    known.category = Category::Unknown;
+    known.retryable = false;
+    known.reached_model = None;
+    let stored = |failure: &vis_engine::provider_failure::Failure| {
+        serde_json::to_string(&failure.details()).unwrap()
+    };
+    assert_eq!(
+        stored(&failure),
+        r#"{"message":"Fixture failure","category":"unknown","retryable":false}"#
+    );
+    let known = &mut failure.classification;
+    known.category = Category::RateLimited;
+    known.retryable = true;
+    known.status = Some(429);
+    known.request_id = Some("request-a".into());
+    known.reached_model = Some(false);
+    known.retry_after_ms = Some(1500);
+    known.resets_at = Some(-1);
+    assert_eq!(
+        stored(&failure),
+        r#"{"message":"Fixture failure","category":"rate-limited","retryable":true,"status":429,"request_id":"request-a","reached_model":false,"retry_after_ms":1500,"resets_at":-1}"#
+    );
+}
+
 #[test]
 fn a_quiet_stream_has_its_own_error_card() {
     use vis_llm_providers::canonical::StreamFailure;

@@ -3,8 +3,13 @@ use super::{Council, Fields, Position, SessionContext, Value, WorkerAccess, json
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use vis_contract::{
-    context::{Environment, Shell, VersionControlKind},
-    sessions::{SessionAgent, SessionRole},
+    agents::AgentStatus,
+    context::{
+        AccessChangesRequire, AppNote, AppNoteKind, Environment, OmittedImages, ProjectKind, Shell,
+        VersionControlKind,
+    },
+    ids::{SessionId, TurnId},
+    sessions::{GoalStatus, SessionAgent, SessionRole},
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -52,59 +57,155 @@ fn validate_roots(roots: &BTreeMap<String, Root>) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn optional(out: &mut Fields, key: &str, mut value: Value) {
-    if let Some(fields) = value.as_object_mut() {
-        fields.retain(|_, v| !v.is_null());
-        if !fields.is_empty() {
-            out.insert(key.into(), value);
-        }
-    }
+/// The session as code in a block sees it (`session_context` of `runtime-session.json`). A fact
+/// that nobody knows is left out, and so is a part without a fact. The field order is the order on
+/// the wire.
+#[derive(Serialize)]
+struct View {
+    session: Identity,
+    filesystem: BTreeMap<String, Root>,
+    access: AccessView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<Position>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<AgentView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment: Option<EnvironmentView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<ProjectView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal: Option<GoalView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget: Option<BudgetView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    council: Option<Council>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omitted_images: Option<OmittedImages>,
+    /// The notes of the apps by their id, in the order of the snapshot.
+    apps: Fields,
+    shells: BTreeMap<String, Shell>,
+    extensions: Fields,
 }
 
-fn runtime_access(policy: &WorkerAccess, roots: BTreeMap<String, Root>) -> Value {
-    let grants = roots
-        .into_iter()
-        .filter_map(|(id, root)| root.mode.map(|mode| (id, json!(mode))))
-        .collect();
-    let mut access = json!(policy);
-    if let Some(fields) = access.as_object_mut() {
-        fields.insert("filesystem".into(), Value::Object(grants));
-        fields.insert("changes_require".into(), json!("reload"));
-    }
-    access
+/// Who the session is.
+#[derive(Default, Serialize)]
+pub(super) struct Identity {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) runtime: Option<String>,
+    /// The id of the root where the session works.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) root: Option<&'static str>,
 }
 
-fn runtime_environment(
-    out: &mut Fields,
-    env: Option<Environment>,
-    clock: Option<&str>,
+/// The worker policy with the grant of each root.
+#[derive(Serialize)]
+struct AccessView {
+    #[serde(flatten)]
+    policy: WorkerAccess,
+    filesystem: BTreeMap<String, RootMode>,
+    changes_require: AccessChangesRequire,
+}
+
+#[derive(Serialize)]
+struct AgentView {
+    role: SessionRole,
+    interactive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_id: Option<SessionId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    leader_id: Option<SessionId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    team_id: Option<TurnId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iterations_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<AgentStatus>,
+}
+
+#[derive(Default, PartialEq, Serialize)]
+struct EnvironmentView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    os: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clock: Option<String>,
+}
+
+#[derive(Default, PartialEq, Serialize)]
+struct ProjectView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<ProjectKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     vc: Option<VersionControlKind>,
-) {
-    let (host, project) = env.map_or((None, None), |env| (Some(env.host), env.project));
-    let (os, shell) = host.map_or((None, None), |host| (Some(host.os), host.shell));
-    optional(
-        out,
-        "environment",
-        json!({"os":os,"shell":shell,"clock":clock}),
-    );
-    let (kind, language) = project.map_or((None, None), |project| {
-        (Some(project.kind), project.primary_language)
-    });
-    optional(
-        out,
-        "project",
-        json!({"kind":kind,"language":language,"vc":vc}),
-    );
+}
+
+#[derive(Default, PartialEq, Serialize)]
+struct GoalView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<GoalStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    objective: Option<String>,
+}
+
+#[derive(Default, PartialEq, Serialize)]
+struct BudgetView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_at: Option<u64>,
+}
+
+/// The note of one app. Its id is the key.
+#[derive(Serialize)]
+struct AppView {
+    kind: AppNoteKind,
+    title: Option<String>,
+    agent_note: String,
+}
+
+/// A part of the view, unless it has no fact.
+fn known<T: Default + PartialEq>(part: T) -> Option<T> {
+    (part != T::default()).then_some(part)
+}
+
+fn access_view(policy: WorkerAccess, roots: &BTreeMap<String, Root>) -> AccessView {
+    let grants = roots.iter();
+    let grants = grants.filter_map(|(id, root)| Some((id.clone(), root.mode?)));
+    AccessView {
+        policy,
+        filesystem: grants.collect(),
+        changes_require: AccessChangesRequire::Reload,
+    }
 }
 
 /// The session as code in a block sees it. The ID of a leader of itself says nothing.
-fn runtime_agent(agent: SessionAgent) -> Value {
+fn agent_view(agent: SessionAgent) -> AgentView {
     let leader = Some(agent.leader_id).filter(|leader| *leader != agent.session_id);
-    json!({
-        "role":agent.role,"interactive":agent.interactive,
-        "parent_id":agent.parent_id,"leader_id":leader,"team_id":agent.team_id,
-        "iterations_used":agent.iterations_used,"status":agent.status
-    })
+    AgentView {
+        role: agent.role,
+        interactive: agent.interactive,
+        parent_id: agent.parent_id,
+        leader_id: leader,
+        team_id: agent.team_id,
+        iterations_used: agent.iterations_used,
+        status: agent.status,
+    }
+}
+
+fn app_view(app: AppNote) -> (String, Value) {
+    let view = AppView {
+        kind: app.kind,
+        title: app.title,
+        agent_note: app.agent_note,
+    };
+    (app.id, json!(view))
 }
 
 impl SessionContext {
@@ -147,7 +248,7 @@ impl SessionContext {
     pub fn set_council(&mut self, spaces: Vec<String>, pending: Vec<Value>) {
         self.council = Some(Council {
             space_ids: spaces,
-            pending_replies: pending,
+            pending,
         });
     }
 
@@ -172,63 +273,53 @@ impl SessionContext {
     }
 
     pub fn runtime(self) -> Value {
-        let mut out = Fields::new();
-        let mut identity = Fields::new();
-        if let Some(id) = self.id {
-            identity.insert("id".into(), id.into());
-        }
-        if let Some(runtime) = self.runtime {
-            identity.insert("runtime".into(), runtime.into());
-        }
-        if self.roots.contains_key("project") {
-            identity.insert("root".into(), json!("project"));
-        }
-        out.insert("session".into(), Value::Object(identity));
-        out.insert("filesystem".into(), json!(self.roots));
-        let access = runtime_access(&self.access.unwrap_or_default(), self.roots);
-        out.insert("access".into(), access);
-        optional(&mut out, "scope", json!(self.scope));
-        optional(&mut out, "agent", json!(self.agent.map(runtime_agent)));
-        runtime_environment(&mut out, self.env, self.clock.as_deref(), self.vc);
-        optional(
-            &mut out,
-            "goal",
-            json!({"status":self.goal_status,"objective":self.goal_objective}),
-        );
-        if let Some(budget) = self.budget.filter(|budget| budget.stale != Some(true)) {
-            optional(
-                &mut out,
-                "budget",
-                json!({
-                    "input":budget.latest_measured_input_tokens,
-                    "limit":budget.model_input_limit,"compress_at":budget.auto_compress_above
-                }),
-            );
-        }
-        if let Some(council) = self.council {
-            optional(
-                &mut out,
-                "council",
-                json!({
-                    "space_ids":council.space_ids,"pending":council.pending_replies
-                }),
-            );
-        }
-        optional(&mut out, "omitted_images", json!(self.omitted_images));
-        let apps = self
-            .apps
-            .into_iter()
-            .map(|app| {
-                let note = json!({
-                    "kind":app.kind,"title":app.title,"agent_note":app.agent_note
-                });
-                (app.id, note)
-            })
-            .collect();
-        out.insert("apps".into(), Value::Object(apps));
-        out.insert("shells".into(), json!(self.shells));
-        out.insert("extensions".into(), Value::Object(self.extensions));
-        Value::Object(out)
+        let has_project = self.roots.contains_key("project");
+        let (host, project) = self
+            .env
+            .map_or((None, None), |env| (Some(env.host), env.project));
+        let (os, shell) = host.map_or((None, None), |host| (Some(host.os), host.shell));
+        let (kind, language) = project.map_or((None, None), |project| {
+            (Some(project.kind), project.primary_language)
+        });
+        // A fold made a stale budget wrong.
+        let budget = self.budget.filter(|budget| budget.stale != Some(true));
+        json!(View {
+            session: Identity {
+                id: self.id,
+                runtime: self.runtime,
+                root: has_project.then_some("project"),
+            },
+            access: access_view(self.access.unwrap_or_default(), &self.roots),
+            filesystem: self.roots,
+            scope: self.scope,
+            agent: self.agent.map(agent_view),
+            environment: known(EnvironmentView {
+                os,
+                shell,
+                clock: self.clock,
+            }),
+            project: known(ProjectView {
+                kind,
+                language,
+                vc: self.vc,
+            }),
+            goal: known(GoalView {
+                status: self.goal_status,
+                objective: self.goal_objective,
+            }),
+            budget: budget.and_then(|budget| {
+                known(BudgetView {
+                    input: budget.latest_measured_input_tokens,
+                    limit: budget.model_input_limit,
+                    compress_at: budget.auto_compress_above,
+                })
+            }),
+            council: self.council,
+            omitted_images: self.omitted_images,
+            apps: self.apps.into_iter().map(app_view).collect(),
+            shells: self.shells,
+            extensions: self.extensions,
+        })
     }
 }
 
@@ -236,7 +327,7 @@ impl SessionContext {
 mod tests {
     use super::*;
     use crate::context::Snapshot;
-    use vis_contract::context::{Access, AccessChangesRequire, Host, Position as Place};
+    use vis_contract::context::{Access, Host, Position as Place};
     use vis_testkit::{load_fixture, validate_schema};
 
     fn worker(access: Value, rows: Vec<Value>) -> Result<SessionContext, &'static str> {

@@ -15,6 +15,7 @@ mod runtime;
 mod shell;
 mod sync;
 pub use render::{SHELL_UPDATE_HEADER, inline, session_snapshot};
+use runtime::Identity;
 pub use runtime::{Root, RootMode, RootSource};
 pub use shell::ShellSync;
 pub use sync::{ContextSync, GOAL_CLEARED, GoalNote};
@@ -39,10 +40,11 @@ struct Position {
     form: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 struct Council {
     space_ids: Vec<String>,
-    pending_replies: Vec<Value>,
+    /// The replies that the session owes.
+    pending: Vec<Value>,
 }
 
 /// Authorized session facts. Only the live host can attach filesystem grants.
@@ -95,7 +97,7 @@ impl SessionContext {
             agent: Some(snapshot.session_agent),
             council: snapshot.session_council.map(|spaces| Council {
                 space_ids: spaces.space_ids,
-                pending_replies: Vec::new(),
+                pending: Vec::new(),
             }),
             goal_status: snapshot.session_goal_status,
             goal_objective: snapshot.session_goal_objective,
@@ -112,7 +114,11 @@ impl SessionContext {
         if id.is_empty() {
             return Fields::new();
         }
-        Fields::from_iter([("session".into(), json!({"id":id}))])
+        let session = Identity {
+            id: Some(id.to_owned()),
+            ..Identity::default()
+        };
+        Fields::from_iter([("session".into(), json!(session))])
     }
 
     /// The facts to save after a successful configure. An absent fact clears the saved one.

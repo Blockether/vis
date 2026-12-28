@@ -1,10 +1,10 @@
 //! Project provider classifications onto the turn and trace wire.
 
 use crate::reducer::bounded;
-use serde_json::json;
+use serde::Serialize;
 use vis_contract::{
     content::{Block, BlockError},
-    open::Object,
+    open::{Object, fields_of},
 };
 use vis_llm_providers::{
     canonical::{ModelFallback, Route, StreamFailure, Usage},
@@ -18,6 +18,25 @@ pub struct Recovery {
     pub usage: Option<Usage>,
     pub reported_input: Option<u64>,
     pub reported_limit: Option<u64>,
+}
+
+/// What the error of a step says of the failure. An unknown fact is left out. The field order is
+/// the order in the database.
+#[derive(Serialize)]
+struct Details<'a> {
+    message: String,
+    category: Category,
+    retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reached_model: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resets_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,22 +59,16 @@ impl Failure {
 
     pub fn details(&self) -> Object {
         let c = &self.classification;
-        let mut details = Object::new();
-        for (key, value) in [
-            ("message", json!(bounded(&self.stream.message))),
-            ("category", json!(c.category)),
-            ("retryable", json!(c.retryable)),
-            ("status", json!(c.status)),
-            ("request_id", json!(c.request_id)),
-            ("reached_model", json!(c.reached_model)),
-            ("retry_after_ms", json!(c.retry_after_ms)),
-            ("resets_at", json!(c.resets_at)),
-        ] {
-            if !value.is_null() {
-                details.insert(key.into(), value);
-            }
-        }
-        details
+        fields_of(Details {
+            message: bounded(&self.stream.message),
+            category: c.category,
+            retryable: c.retryable,
+            status: c.status,
+            request_id: c.request_id.as_deref(),
+            reached_model: c.reached_model,
+            retry_after_ms: c.retry_after_ms,
+            resets_at: c.resets_at,
+        })
     }
 
     pub fn card(&self, id: &str, route: Option<&Route>, message: &str) -> Block {
