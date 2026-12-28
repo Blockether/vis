@@ -4406,7 +4406,7 @@ function TapTime({ date }: { date: Date }) {
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-mark) [&_.fork-mark]:size-(--vis-icon-mark)';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, base, onFork, isForking = false }: {

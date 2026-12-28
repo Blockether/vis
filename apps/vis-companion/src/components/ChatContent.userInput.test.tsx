@@ -129,7 +129,7 @@ describe('a queued message delivered into the turn', () => {
       expect(queued.className).toBe(sent.className);
       expect(sent).toHaveClass('h-[1lh]', 'mb-(--layout-hairline)');
       const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
-      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-row)');
+      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
       await act(async () => { fireEvent.click(copies[1]); });
       expect(writeText).toHaveBeenCalledExactlyOnceWith('First.\n\nSecond.');
     } finally {

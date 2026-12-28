@@ -152,7 +152,7 @@
   padding-right: var(--bleed-end, var(--layout-gutter));
 }
 /* Upright dots fill the middle 4 of 24 units of their icon. Their ink ends on the text line. */
-@utility dots-flush-end { margin-right: calc(var(--vis-icon-row) * -10 / 24); }
+@utility dots-flush-end { margin-right: calc(var(--vis-icon-mark) * -10 / 24); }
 /* On a phone a band of the footer reaches both edges, and its text keeps the line of the transcript. */
 @utility edge-inner {
   padding-left: max(var(--layout-edge), env(safe-area-inset-left));
