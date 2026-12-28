@@ -14,9 +14,9 @@ function setup() {
       else audio.push(...value);
     },
   };
-  const reply = (sample_offset: number, final: boolean, text: string) =>
+  const reply = (sample_offset: number, final: boolean, text: string, phrase = 0) =>
     socket.onmessage(new MessageEvent('message', {
-      data: JSON.stringify({ sample_offset, final, text, speech_detected: true }),
+      data: JSON.stringify({ sample_offset, phrase, final, text, speech_detected: true }),
     }));
   const open = vi.fn(async () => socket as unknown as WebSocket);
   const show = vi.fn();
@@ -35,17 +35,19 @@ it('sends audio without waiting for text and shows text as it comes', async () =
   expect(show.mock.calls).toEqual([['Dzień', 3], ['Dzień dobry', 4]]);
 });
 
-it('drops text of a phrase that a final replaces and keeps samples beyond the pause', async () => {
+it('drops text of a phrase that a final replaces and shows the next one before the reply', async () => {
   const { audio, finals, open, reply, show, stream } = setup();
   stream.push(new Int16Array([1, 2, 3, 4]), 0);
   const cut = stream.final(new Int16Array([1, 2, 3]));
   await vi.waitFor(() => expect(finals).toEqual([3]));
   reply(4, false, 'late');
+  expect(show).not.toHaveBeenCalled();
+  reply(1, false, 'next', 1);
+  expect(show.mock.calls).toEqual([['next', 1]]);
   reply(3, true, 'done');
   expect((await cut).text).toBe('done');
-  expect(show).not.toHaveBeenCalled();
   // Sample 4 is already on the gateway.
-  stream.push(new Int16Array([5]), 1);
+  stream.push(new Int16Array([5]), 4);
   const last = stream.final(new Int16Array([4, 5, 6]));
   await vi.waitFor(() => expect(finals).toEqual([3, 3]));
   reply(3, true, 'end');
@@ -57,17 +59,20 @@ it('drops text of a phrase that a final replaces and keeps samples beyond the pa
 it('connects again after a disconnect and sends all audio without a reply', async () => {
   vi.useFakeTimers();
   onTestFinished(() => { vi.useRealTimers(); });
-  const { audio, finals, open, reply, socket, stream } = setup();
+  const { audio, finals, open, reply, show, socket, stream } = setup();
   stream.push(new Int16Array([1, 2, 3]), 0);
   const cut = stream.final(new Int16Array([1, 2]));
   await vi.advanceTimersByTimeAsync(0);
   expect([audio, finals]).toEqual([[1, 2, 3], [2]]);
   socket.onclose();
-  stream.push(new Int16Array([4]), 1);
+  stream.push(new Int16Array([4]), 3);
   audio.length = finals.length = 0;
   await vi.advanceTimersByTimeAsync(1000);
   expect(open).toHaveBeenCalledTimes(2);
   expect([audio, finals]).toEqual([[1, 2, 3, 4], [2]]);
+  // The new connection counts its phrases from zero again.
+  reply(2, false, 'three four', 1);
+  expect(show).toHaveBeenCalledWith('three four', 2);
   reply(2, true, 'done');
   expect((await cut).text).toBe('done');
   expect(stream.isClosed).toBe(false);

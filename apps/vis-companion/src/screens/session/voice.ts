@@ -26,7 +26,7 @@ export function useVoiceState({
   };
   const [voicePhase, setVoicePhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
   const [dictationPreview, setVoicePreview] = useState('');
-  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
+  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number; rows?: { end: number; words: string }[] } | null>(null);
   const voicePhaseRef = useRef(voicePhase);
   const retryPendingVoiceRef = useRef<(() => Promise<void>) | null>(null);
   const [liveVoiceActive, setLiveVoiceActive] = useState(false);

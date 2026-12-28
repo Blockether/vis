@@ -1,12 +1,13 @@
 //! One socket per recording. The client sends audio as it arrives. The gateway sends text when it changes.
-//! Only one reading runs at a time, always up to the newest sample. A final replaces the reading in progress.
+//! Only one reading runs at a time, always up to the newest sample. A final runs beside the readings of the
+//! next phrase: the speaker does not wait, so the text must not wait.
 use super::{
     Lease,
     socket::{self, Frames, Message},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{io, sync::Arc, time::Duration};
+use std::{collections::VecDeque, io, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use vis_contract::voice::SpeechJobSpeechSpans;
 use vis_gateway_core::ports::{DictationSession, Inference};
@@ -29,6 +30,12 @@ fn has_speech(spans: &[SpeechJobSpeechSpans]) -> bool {
 /// The sample offset a reading covers, and its text.
 type Reading<'a> = vis_codec::future::BoxFuture<'a, io::Result<(usize, String)>>;
 
+/// The reply to a cut.
+type Final<'a> = vis_codec::future::BoxFuture<'a, io::Result<Value>>;
+
+/// With this many finals the gateway reads no more audio until one is done.
+const MAX_FINALS: usize = 2;
+
 /// The end of a phrase: the client heard the speaker stop here.
 #[derive(Deserialize)]
 struct Cut {
@@ -39,6 +46,8 @@ struct Cut {
 
 #[derive(Default)]
 struct Phrase {
+    /// The cuts before this phrase. The client drops text from before its last cut.
+    index: usize,
     pcm: Vec<i16>,
     read: usize,
     shown: String,
@@ -79,25 +88,35 @@ impl Phrase {
         if end == 0 || end > self.pcm.len() || !is_final {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        self.index += 1;
         self.read = 0;
         self.shown.clear();
         Ok(self.pcm.drain(..end).collect())
     }
 }
 
+/// Each phrase has its own decoder stream.
+fn phrase_id(lease: &str, index: usize) -> String {
+    format!("{lease}/{index}")
+}
+
 async fn finish(
     pcm: Vec<i16>,
     port: &NativeInference,
-    id: &str,
-    session: &DictationSession,
+    (lease, index): (&str, usize),
+    session: DictationSession,
+    has_rest: bool,
 ) -> io::Result<Value> {
     let end = pcm.len();
+    let next = has_rest.then(|| phrase_id(lease, index + 1));
     let row = port
-        .finish_dictation(id.to_owned(), pcm, session.clone())
+        .finish_dictation(phrase_id(lease, index), pcm, session, next)
         .await
         .map_err(|_| io::ErrorKind::Other)?;
     let speech = row.speech_spans.is_some_and(|spans| has_speech(&spans));
-    Ok(json!({"sample_offset":end,"final":true,"text":row.text,"speech_detected":speech}))
+    Ok(
+        json!({"sample_offset":end,"phrase":index,"final":true,"text":row.text,"speech_detected":speech}),
+    )
 }
 
 pub(super) async fn run(
@@ -112,6 +131,7 @@ pub(super) async fn run(
     let mut frames = Frames::default();
     let mut phrase = Phrase::default();
     let mut reading: Option<Reading<'_>> = None;
+    let mut finals: VecDeque<Final<'_>> = VecDeque::new();
     let mut closed = lease.closed.subscribe();
     let mut code = 1000_u16;
     loop {
@@ -119,7 +139,12 @@ pub(super) async fn run(
             && let Some((offset, pcm)) = phrase.unread()
         {
             let end = offset + pcm.len();
-            let work = port.dictation(lease.id.clone(), offset, pcm, session.clone());
+            let work = port.dictation(
+                phrase_id(&lease.id, phrase.index),
+                offset,
+                pcm,
+                session.clone(),
+            );
             reading = Some(Box::pin(async move {
                 let text = work.await.map_err(|_| io::ErrorKind::Other)?;
                 Ok((end, text))
@@ -127,6 +152,23 @@ pub(super) async fn run(
         }
         let message = tokio::select! {
             _ = closed.changed() => break,
+            row = async {
+                match finals.front_mut() {
+                    Some(work) => work.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                finals.pop_front();
+                let sent = match row {
+                    Ok(row) => socket::send(&mut io, 1, row.to_string().as_bytes()).await,
+                    Err(error) => Err(error),
+                };
+                if sent.is_err() {
+                    code = 1011;
+                    break;
+                }
+                continue;
+            },
             row = async {
                 match reading.as_mut() {
                     Some(work) => work.await,
@@ -137,7 +179,7 @@ pub(super) async fn run(
                 let sent = match row {
                     Ok((_, text)) if text == phrase.shown => Ok(()),
                     Ok((end, text)) => {
-                        let row = json!({"sample_offset":end,"final":false,"text":text,
+                        let row = json!({"sample_offset":end,"phrase":phrase.index,"final":false,"text":text,
                             "speech_detected":!text.is_empty()});
                         phrase.shown = text;
                         socket::send(&mut io, 1, row.to_string().as_bytes()).await
@@ -150,7 +192,7 @@ pub(super) async fn run(
                 }
                 continue;
             },
-            result = tokio::time::timeout(Duration::from_secs(30),frames.next(&mut io)) => result,
+            result = tokio::time::timeout(Duration::from_secs(30),frames.next(&mut io)), if finals.len() < MAX_FINALS => result,
         };
         let Ok(Ok(message)) = message else { break };
         lease.touch();
@@ -158,14 +200,17 @@ pub(super) async fn run(
             Message::Audio(bytes) => phrase.append(&bytes),
             Message::Text(request) => match phrase.cut(&request) {
                 Ok(pcm) => {
-                    // The final covers this audio. Let the decoder go and drop the text.
-                    if let Some(work) = reading.take() {
-                        let _ = work.await;
-                    }
-                    match finish(pcm, &port, &lease.id, &session).await {
-                        Ok(row) => socket::send(&mut io, 1, row.to_string().as_bytes()).await,
-                        Err(error) => Err(error),
-                    }
+                    let last = reading.take();
+                    let (port, lease, session) = (&port, &lease.id, session.clone());
+                    let (index, has_rest) = (phrase.index - 1, !phrase.pcm.is_empty());
+                    finals.push_back(Box::pin(async move {
+                        // The final covers this audio. Let its stream end and drop the text.
+                        if let Some(work) = last {
+                            let _ = work.await;
+                        }
+                        finish(pcm, port, (lease, index), session, has_rest).await
+                    }));
+                    Ok(())
                 }
                 Err(error) => Err(error),
             },
@@ -186,11 +231,9 @@ pub(super) async fn run(
     if let Some(work) = reading.take() {
         let _ = work.await;
     }
-    if phrase.read > 0 {
-        let _ = port
-            .finish_dictation(lease.id.clone(), Vec::new(), session)
-            .await;
-    }
+    drop(finals);
+    let id = phrase_id(&lease.id, phrase.index);
+    let _ = port.finish_dictation(id, Vec::new(), session, None).await;
 }
 
 #[test]
@@ -212,7 +255,7 @@ fn one_reading_covers_all_waiting_audio_and_a_cut_keeps_the_rest() {
     let cut = phrase
         .cut(br#"{"sample_offset":1000,"final":true}"#)
         .unwrap();
-    assert_eq!(cut.len(), 1000);
+    assert_eq!((cut.len(), phrase.index), (1000, 1));
     // The next phrase starts with the audio after the cut.
     assert_eq!(phrase.unread().unwrap().0, 0);
 }
@@ -232,4 +275,82 @@ fn rejects_partial_samples_and_unbounded_phrases() {
     phrase.append(&[1, 0, 255, 255]).unwrap();
     assert_eq!(phrase.pcm, [1, -1]);
     assert!(phrase.append(&vec![0; LIMIT * 2]).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_phrase_has_text_before_the_final_of_the_last_one() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use vis_gateway_core::{
+        ports::LiveReadiness,
+        services::{LiveStart, VoiceMedia},
+    };
+    let (Some(home), Some(wav)) = (
+        std::env::var_os("VIS_DICTATION_TEST_HOME"),
+        std::env::var_os("VIS_INFER_WAV"),
+    ) else {
+        return;
+    };
+    let port = Arc::new(NativeInference::open(std::path::Path::new(&home)));
+    port.prepare_live(true, false).await.unwrap();
+    let registry = super::Registry::default();
+    let row = registry
+        .start(LiveStart {
+            session: "session".into(),
+            body: json!({"dictation": true}),
+            origin: None,
+            readiness: LiveReadiness::default(),
+        })
+        .await
+        .unwrap();
+    let lease = registry
+        .get("session", row.voice_session_id.as_str())
+        .unwrap();
+    let (mut client, server) = tokio::io::duplex(1 << 21);
+    let task = tokio::spawn(run(server, lease, port));
+    let frame = |opcode: u8, data: &[u8]| {
+        let mut bytes = vec![128 | opcode, 128 | 126];
+        bytes.extend((data.len() as u16).to_be_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(data);
+        bytes
+    };
+    // A long phrase has a slow final. Spaces make the cut a long frame.
+    let audio = std::fs::read(wav).unwrap().split_off(44);
+    let cut = format!("{:<130}", r#"{"sample_offset":400000,"final":true}"#);
+    let (first, rest) = (&audio[..32_000 * 25], &audio[..32_000 * 3]);
+    for part in first.chunks(8000) {
+        client.write_all(&frame(2, part)).await.unwrap();
+    }
+    client.write_all(&frame(1, cut.as_bytes())).await.unwrap();
+    // A word shows after two readings, so the audio must come in pieces, like from a microphone.
+    for (index, part) in rest.chunks(2560).enumerate() {
+        client.write_all(&frame(2, part)).await.unwrap();
+        if index > 12 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    let mut early = 0;
+    loop {
+        let [_, tag] = [
+            client.read_u8().await.unwrap(),
+            client.read_u8().await.unwrap(),
+        ];
+        let size = match tag {
+            126 => usize::from(client.read_u16().await.unwrap()),
+            size => usize::from(size),
+        };
+        let mut data = vec![0; size];
+        client.read_exact(&mut data).await.unwrap();
+        let row: Value = serde_json::from_slice(&data).unwrap();
+        if row["final"] == true {
+            assert_eq!(row["phrase"], 0);
+            assert_eq!(row["sample_offset"], 400_000);
+            assert_ne!(row["text"], "");
+            break;
+        }
+        early += usize::from(row["phrase"] == 1 && row["text"] != "");
+    }
+    assert!(early > 0);
+    drop(client);
+    task.await.unwrap();
 }

@@ -164,16 +164,21 @@ impl NativeInference {
         self.work.asr.languages.bind(store);
     }
 
-    /// Finish a prefix of the microphone stream at its native 16 kHz rate.
+    /// Finish a prefix of the microphone stream at its native 16 kHz rate. `next` is the phrase after it:
+    /// `dictation` can read that phrase meanwhile.
     pub async fn finish_dictation(
         &self,
         id: String,
         pcm: Vec<i16>,
         session: vis_gateway_core::ports::DictationSession,
+        next: Option<String>,
     ) -> Result<Transcribed, ApiError> {
         let worker = self.work.clone();
         blocking(move || {
             let preview = worker.asr.take_preview(&id, pcm.len());
+            if let Some(next) = next {
+                worker.asr.open_preview(&next, &session)?;
+            }
             if !pcm.iter().any(|v| v.unsigned_abs() > 3) {
                 return Ok(Transcribed {
                     speech_spans: Some(Vec::new()),

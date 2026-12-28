@@ -1,6 +1,9 @@
 type Reading = { text: string; speechDetected: boolean };
 type Final = { pcm: Int16Array; resolve: (reading: Reading) => void; reject: (cause: Error) => void };
 
+/** `pcm` of a 16 kHz mono WAV. */
+export const wavSamples = async (wav: Blob) => new Int16Array(await wav.arrayBuffer(), 44);
+
 const failure = () => new Error('Dictation socket ended before the transcript');
 
 // A gateway that restarts answers again in seconds. The waits add up to 20 seconds.
@@ -16,8 +19,11 @@ export class DictationSocket {
   private timer?: ReturnType<typeof setTimeout>;
   /** The audio of the current phrase, in order. */
   private phrase: Int16Array<ArrayBuffer>[] = [];
-  /** The samples in `phrase`. */
+  /** Where `phrase` starts and ends in the recording, in samples. */
+  private start = 0;
   private sent = 0;
+  /** The cuts on this connection. The gateway numbers its phrases the same way. */
+  private cuts = 0;
   private finals: Final[] = [];
   private readonly open: () => Promise<WebSocket>;
   private readonly show: (text: string, end: number) => void;
@@ -42,7 +48,7 @@ export class DictationSocket {
     for (const final of this.finals.splice(0)) final.reject(failure());
   }
 
-  /** Send the samples of this phrase from `offset` that the gateway does not have yet. */
+  /** Send the samples from `offset` in the recording that the gateway does not have yet. */
   push(pcm: Int16Array, offset: number) {
     if (this.closed || offset > this.sent) throw failure();
     for (const frame of frames(pcm.subarray(this.sent - offset))) {
@@ -52,10 +58,12 @@ export class DictationSocket {
     }
   }
 
+  /** Ends the phrase after `pcm`. Later samples are the next phrase, and its text comes meanwhile. */
   async final(pcm: Int16Array): Promise<Reading> {
-    this.push(pcm, 0);
+    this.push(pcm, this.start);
     let left = pcm.length;
-    this.sent -= left;
+    this.start += left;
+    this.cuts++;
     this.phrase = this.phrase.flatMap((frame) => {
       const rest = frame.slice(left);
       left = Math.max(0, left - frame.length);
@@ -70,7 +78,7 @@ export class DictationSocket {
   }
 
   async finish(wav: Blob) {
-    return this.final(new Int16Array(await wav.arrayBuffer(), 44));
+    return this.final(await wavSamples(wav));
   }
 
   private connect(failed: () => void) {
@@ -80,6 +88,7 @@ export class DictationSocket {
         return;
       }
       this.socket = socket;
+      this.cuts = this.finals.length;
       socket.onmessage = ({ data }) => {
         if (this.socket === socket) this.receive(data);
       };
@@ -116,8 +125,8 @@ export class DictationSocket {
       const row = JSON.parse(data);
       if (typeof row.text !== 'string' || typeof row.speech_detected !== 'boolean') throw failure();
       if (!row.final) {
-        // Text sent before a final reply belongs to the phrase that the final replaces.
-        if (!this.finals.length) this.show(row.text, row.sample_offset);
+        // Text that left before the last cut belongs to a phrase that its final replaces.
+        if (row.phrase === this.cuts) this.show(row.text, row.sample_offset);
         return;
       }
       const final = this.finals.shift();

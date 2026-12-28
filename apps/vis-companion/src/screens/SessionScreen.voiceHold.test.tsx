@@ -78,7 +78,7 @@ describe('a press on the microphone during dictation', () => {
         if (typeof value !== 'string') {
           audio.push(...value);
           queueMicrotask(() => socket.onmessage(new MessageEvent('message', { data: JSON.stringify({
-            sample_offset: audio.length, final: false, text: 'Draft', speech_detected: true,
+            sample_offset: audio.length, phrase: 0, final: false, text: 'Draft', speech_detected: true,
           }) })));
           return;
         }
@@ -109,6 +109,41 @@ describe('a press on the microphone during dictation', () => {
     expect(socket.close).toHaveBeenCalledOnce();
     expect(audio).toEqual([1, 2, 3, 4, 5]);
     expect(transcribeVoice).not.toHaveBeenCalled();
+  });
+
+  // Reported: the text did not flow. It stopped, and could jump back, at the end of each phrase.
+  it('keeps every word and writes the next phrase while a final is on its way', async () => {
+    const local = { ...capabilities, features: { ...capabilities.features,
+      voice: { enabled: true, model: { status: 'ready', engine: 'gigaam-local' } } } };
+    const socket = { readyState: 1, close: vi.fn(), onmessage: (_: MessageEvent) => {}, onclose: () => {}, send: vi.fn() };
+    const reply = (row: object) => act(async () => socket.onmessage(new MessageEvent('message', {
+      data: JSON.stringify({ speech_detected: true, ...row }),
+    })));
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => local, capabilities: async () => local,
+      voiceModel: async () => local.features.voice.model, openDictation: async () => socket as unknown as WebSocket,
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Dictate message/ }));
+    await screen.findByRole('button', { name: 'Finish dictation' });
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onStream!(new Int16Array(30000), 0));
+    await reply({ sample_offset: 10000, phrase: 0, final: false, text: 'raz dwa' });
+    await reply({ sample_offset: 30000, phrase: 0, final: false, text: 'raz dwa trzy cztery' });
+    const segment = options!.onSegment!(
+      new Blob([new Uint8Array(44), new Int16Array(10000)]), new AbortController().signal,
+    );
+    await waitFor(() => expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('"final":true')));
+    expect(editor().value).toBe('raz dwa trzy cztery');
+    // The next phrase starts again with one word. Nothing on screen may go away.
+    await reply({ sample_offset: 5000, phrase: 1, final: false, text: 'trzy' });
+    expect(editor().value).toBe('raz dwa trzy cztery');
+    await reply({ sample_offset: 25000, phrase: 1, final: false, text: 'trzy cztery pięć' });
+    expect(editor().value).toBe('raz dwa trzy cztery pięć');
+    await reply({ sample_offset: 10000, phrase: 0, final: true, text: 'Raz, dwa.' });
+    await act(async () => segment);
+    expect(editor().value).toBe('Raz, dwa. trzy cztery pięć');
+    await reply({ sample_offset: 28000, phrase: 1, final: false, text: 'trzy cztery pięć sześć' });
+    expect(editor().value).toBe('Raz, dwa. trzy cztery pięć sześć');
   });
 
   it('captures on press and does not stop again on the trailing click', async () => {

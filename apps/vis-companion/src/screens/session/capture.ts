@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { wordsAfter } from '../../lib/dictation-preview';
-import { DictationSocket } from '../../lib/dictation-socket';
+import { follow, wordsAfter, wordsUpTo } from '../../lib/dictation-preview';
+import { DictationSocket, wavSamples } from '../../lib/dictation-socket';
 import { savePendingVoice } from '../../lib/pending-voice';
 import { speechOutput } from '../../lib/speech';
 import { startWavRecording, type WavRecording } from '../../lib/voice';
 import { liveVoicePanel } from './live-voice-panel';
 import type { SessionParts } from './model';
 import { dictationAudioSettled, trackDictationAudio } from './voice-mailbox';
+
+// A word is on screen a moment after its sound. Speech after a pause is not a word yet by then.
+const WORD_DELAY_SAMPLES = 4800;
 
 export function buildVoiceCapture({
   route: { client, sid },
@@ -72,6 +75,11 @@ export function buildVoiceCapture({
     let recording: WavRecording | null = null;
     readingRef.current = {};
     let socket: DictationSocket | undefined;
+    // The words of a phrase while its final is on its way, and the words after it that the
+    // next phrase has not read again yet. Without them the text would jump back at each cut.
+    let held = '';
+    let after = '';
+    const shown = () => [held, follow(after, readingRef.current?.words ?? '')].filter(Boolean).join(' ');
     // Only a tap may send audio to the gateway. Until then the recorder keeps it.
     let acquired = false;
     const openSocket = () => new DictationSocket(() => client.openDictation(sid), (text, end) => {
@@ -81,7 +89,8 @@ export function buildVoiceCapture({
       if (!reading || !text || text === reading.words) return;
       reading.bytes = 44 + end * 2;
       reading.words = text;
-      setVoicePreview(text);
+      (reading.rows ??= []).push({ end, words: text });
+      setVoicePreview(shown());
     });
     const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
       const reading = readingRef.current;
@@ -93,7 +102,22 @@ export function buildVoiceCapture({
       const line = socket?.isClosed ? undefined : socket;
       if (line && preview) return;
       const engine = await chosenAsrEngine(capabilities);
-      const transcript = line ? await line.finish(wav) : await client.transcribeVoice(sid, wav, { signal, engine });
+      const samples = line && await wavSamples(wav);
+      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      const before = shown();
+      if (samples) {
+        // From this cut on, the gateway sends the words of the next phrase.
+        const row = reading?.rows?.filter(({ end }) => end <= samples.length + WORD_DELAY_SAMPLES).at(-1);
+        held = wordsUpTo(before, row?.words ?? '');
+        after = wordsAfter(before, held);
+        readingRef.current = {};
+      }
+      const transcript = line && samples ? await line.final(samples).catch((cause: unknown) => {
+        // The buffer sends this audio again, together with the speech after it.
+        if (!stale() && readingRef.current) readingRef.current = { words: shown() };
+        held = after = '';
+        throw cause;
+      }) : await client.transcribeVoice(sid, wav, { signal, engine });
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       const words = transcript.text.trim();
       if (preview) {
@@ -101,7 +125,7 @@ export function buildVoiceCapture({
           if (!reading || reading !== readingRef.current) return;
           reading.bytes = wav.size;
           reading.words = words;
-          setVoicePreview(words);
+          setVoicePreview(shown());
         }
         return;
       }
@@ -118,9 +142,11 @@ export function buildVoiceCapture({
         setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
       }
       // The words after the pause stay on screen until the gateway reads them as a new phrase.
-      const rest = wordsAfter(reading?.words ?? '', confirmed);
+      after = wordsAfter(before, confirmed || held);
+      held = '';
+      if (!line) readingRef.current = {};
+      const rest = shown();
       appendDictation(confirmed, rest);
-      readingRef.current = {};
       setVoicePreview(rest);
     };
     // Resolve the provider and request a ticket while the microphone starts.

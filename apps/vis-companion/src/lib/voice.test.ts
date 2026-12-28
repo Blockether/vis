@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { phone } from '../test-phone';
+import { DictationSocket } from './dictation-socket';
 import { insecurePageMessage, startWavRecording } from './voice';
 
 vi.mock('@capacitor/core');
@@ -593,24 +594,66 @@ it('keeps streaming after a pause without sending the start of the next phrase t
       return true;
     },
   });
-  feed(2.9);
+  feed(6.9);
   feed(0.32, 0);
   feed(1.25);
   await vi.waitFor(() => expect(cut).toBeGreaterThan(0));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  end -= cut;
   feed(0.1);
-  expect(streamed).toBe(16000 * 4.57);
+  expect(streamed).toBe(16000 * 8.57);
   const tail = recording.stop();
   feed(0.5);
   await tail;
+});
+
+// The recorder and the socket counted from different phrases while a final was on its way.
+// The socket then refused the audio, and the preview stopped for the rest of the dictation.
+it('streams on while the gateway still reads the final of the last phrase', async () => {
+  const feed = dictationAudio();
+  let received = 0;
+  const cuts: number[] = [];
+  const wire = {
+    readyState: 1,
+    close: vi.fn(),
+    onmessage: (_: MessageEvent) => {},
+    send(value: string | Int16Array) {
+      if (typeof value === 'string') cuts.push(JSON.parse(value).sample_offset);
+      else received += value.length;
+    },
+  };
+  const socket = new DictationSocket(async () => wire as unknown as WebSocket, () => {});
+  const recording = await startWavRecording({
+    onSegment: async (wav) => { await Promise.resolve(); await socket.finish(wav); },
+    onStream: (pcm, offset) => { socket.push(pcm, offset); return true; },
+  });
+  const speak = (seconds: number, level?: number) => {
+    for (let n = 0; n < seconds * 10; n++) feed(0.1, level);
+  };
+  speak(7);
+  speak(0.4, 0);
+  speak(1.5);
+  await vi.waitFor(() => expect(cuts).toHaveLength(1));
+  const before = received;
+  speak(2);
+  expect(received - before).toBe(2 * 16000);
+  wire.onmessage(new MessageEvent('message', {
+    data: JSON.stringify({ sample_offset: cuts[0], phrase: 0, final: true, text: 'Raz', speech_detected: true }),
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  speak(1);
+  // Every sample left once, in order.
+  expect(received).toBe(Math.round(11.9 * 16000));
+  await recording.cancel();
 });
 
 it('keeps a short tail with its phrase until the next sentence is established', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async (_wav: Blob) => {});
   const recording = await startWavRecording({ onSegment, onStream: () => true });
+  // A pause this early does not end the phrase: short phrases read badly.
   feed(2.9);
+  feed(0.32, 0);
+  feed(3.68);
   feed(0.32, 0);
   expect(onSegment).not.toHaveBeenCalled();
   feed(1.25);
@@ -618,7 +661,7 @@ it('keeps a short tail with its phrase until the next sentence is established', 
   const tail = recording.stop();
   feed(0.5);
   const sent = onSegment.mock.calls[0][0].size - 44;
-  expect(sent + (await tail).size - 44).toBe(32000 * 5.57);
+  expect(sent + (await tail).size - 44).toBe(32000 * 9.57);
 });
 
 it('keeps the complete WAV when the streaming connection fails', async () => {

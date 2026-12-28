@@ -4,7 +4,7 @@ use crate::{
     AsrResult, ConfidenceMethod, TranscriptMode, asr,
     assets::{self, Assets},
     lexicon::Lexicon,
-    live::Decoder,
+    live::{Decoder, Previews},
     live_language::DictationLanguages,
     regions::Regions,
     resident::{ModelIdle, expired},
@@ -62,6 +62,7 @@ pub struct TranscriptionStatus {
 pub struct Transcriber {
     pub(crate) assets: Arc<Assets>,
     pub(crate) state: Mutex<Decoder>,
+    pub(crate) previews: Mutex<Previews>,
     pub(crate) languages: DictationLanguages,
     pub(crate) confidence_method: ConfidenceMethod,
     /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
@@ -79,6 +80,7 @@ impl Transcriber {
         Self {
             assets,
             state: Mutex::default(),
+            previews: Mutex::default(),
             languages: DictationLanguages::default(),
             confidence_method: ConfidenceMethod::default(),
             vad: Mutex::default(),

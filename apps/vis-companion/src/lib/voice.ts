@@ -64,6 +64,7 @@ export interface WavRecordingOptions {
   /**
    * New mono PCM16 samples, as soon as the microphone gives them. Return false to get them again with
    * the next ones. Throw to use `onPreview` instead. The WAV keeps every sample either way.
+   * `offset` counts from the start of the recording.
    */
   onStream?: (pcm: Int16Array, offset: number) => boolean;
   onPending?: (wav: Blob) => Promise<void>;
@@ -186,15 +187,17 @@ function loudness(frames: Int16Array[], rate: number): Loudness {
 }
 
 // A pause is 300 ms of quiet. Returns the centre of the last pause at least two seconds in, or 0.
+// A stream takes the first pause that leaves a whole phrase before it: short phrases read badly.
 function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): number {
   const { step, energy, quiet } = loudness(frames, rate);
+  const first = streaming ? PHRASE_SECONDS * 50 : 100;
   let cut = 0;
   let voiced = 0;
   let run = 0;
   for (let i = 0; i < energy.length; i++) {
     run = energy[i] <= quiet ? run + 1 : 0;
     const centre = i - Math.floor(run / 2);
-    if (run >= 15 && centre >= 100) {
+    if (run >= 15 && centre >= first) {
       cut = centre * step;
       voiced = 0;
     } else if (cut && !run && ++voiced >= 50 && streaming) {
@@ -215,7 +218,7 @@ function endsInPause(frames: Int16Array[], samples: number, rate: number): boole
 }
 
 // Without a pause, match vis-inference-c's batch split: centre the cut on the quietest
-// 300 ms in the last 40% of a 20 s window.
+// 300 ms in the last 40% of a 20 s window. A shorter window cuts more words in two.
 function dictationCut(frames: Int16Array[], rate: number): number {
   const step = Math.round(rate / 50);
   const energy = new Float64Array(1000);
@@ -268,7 +271,12 @@ class DictationBuffer {
   private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
   private readonly show?: WavRecordingOptions['onPreview'];
 
+  /** Samples of `frames` that the stream has. */
   private sent = 0;
+  /** Samples before `frames`: their finals are done. */
+  private done = 0;
+  /** Samples at the start of `frames` whose final is on its way. The stream goes on after them. */
+  private cut = 0;
   private stream?: WavRecordingOptions['onStream'];
 
   constructor(rate: number, send: typeof this.send, show?: typeof this.show, stream?: WavRecordingOptions['onStream']) {
@@ -289,7 +297,7 @@ class DictationBuffer {
   // Never wait for a reply here. Audio that waits is text that comes late.
   private flow() {
     if (!this.stream || this.paused) return;
-    const length = Math.min(this.samples, MAX_STREAM_SECONDS * this.rate) - this.sent;
+    const length = Math.min(this.samples, this.cut + MAX_STREAM_SECONDS * this.rate) - this.sent;
     if (length <= 0) return;
     const pcm = new Int16Array(length);
     let written = 0;
@@ -300,7 +308,7 @@ class DictationBuffer {
       if (written === length) break;
     }
     try {
-      if (this.stream(pcm, this.sent)) this.sent += length;
+      if (this.stream(pcm, this.done + this.sent)) this.sent += length;
     } catch {
       this.stream = undefined;
     }
@@ -319,8 +327,7 @@ class DictationBuffer {
     for (;;) {
       // Keep short tails with the preceding sentence. A pause alone cannot
       // tell us whether the speaker will start a full new phrase.
-      const threshold = this.stream ? 2 : PHRASE_SECONDS;
-      let count = this.samples >= threshold * this.rate ? pauseCut(this.frames, this.rate, !!this.stream) : 0;
+      let count = this.samples >= PHRASE_SECONDS * this.rate ? pauseCut(this.frames, this.rate, !!this.stream) : 0;
       if (!count && this.samples > 20 * this.rate) count = dictationCut(this.frames, this.rate);
       if (!count) break;
       let left = count;
@@ -331,6 +338,7 @@ class DictationBuffer {
         if (left <= 0) break;
       }
       if (hasAudio(phrase) || this.stream) {
+        this.cut = count;
         this.pending = this.send(encodePcmWav(phrase, this.rate), this.controller.signal)
           .then(() => { this.consume(count); })
           .catch(() => {
@@ -339,6 +347,7 @@ class DictationBuffer {
           })
           .finally(() => {
             this.pending = undefined;
+            this.cut = 0;
             this.drain();
           });
         return;
@@ -365,6 +374,8 @@ class DictationBuffer {
   private consume(count: number) {
     this.preview?.abort();
     this.sent = Math.max(0, this.sent - count);
+    this.done += count;
+    this.cut = 0;
     this.nextPreview = FIRST_PREVIEW_SECONDS;
     this.retryAt = 0;
     this.samples -= count;

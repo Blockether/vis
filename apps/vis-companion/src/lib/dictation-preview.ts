@@ -27,8 +27,19 @@ export class Reading {
   }
 }
 
+const split = (text: string) => text.split(/\s+/).filter(Boolean);
+
+/** The first words of `shown`, as many as `read` has. The text on screen stays as it is. */
+export function wordsUpTo(shown: string, read: string): string {
+  return split(shown).slice(0, split(read).length).join(' ');
+}
+
+/** `next` reads the start of a phrase again. Keep the words on screen until it has as many. */
+export function follow(shown: string, next: string): string {
+  return split(next).length >= split(shown).length ? next : shown;
+}
+
 /** The words of `preview` after the ones that `confirmed` replaces: speech after the pause. */
 export function wordsAfter(preview: string, confirmed: string): string {
-  const split = (text: string) => text.split(/\s+/).filter(Boolean);
   return split(preview).slice(split(confirmed).length).join(' ');
 }

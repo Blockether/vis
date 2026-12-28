@@ -14,8 +14,12 @@ pub(crate) struct Decoder {
     model: Option<asr::Model>,
     used: Option<Instant>,
     active: Option<(String, asr::Stream)>,
-    previews: std::collections::HashMap<String, Preview>,
 }
+
+/// The streams of dictated phrases. They have their own lock: a final holds the decoder for a second,
+/// and the text of the next phrase must not wait. Take this lock before the lock of the decoder.
+#[derive(Default)]
+pub(crate) struct Previews(std::collections::HashMap<String, Preview>);
 
 struct Preview {
     // Pause detection can cut behind the most recent preview. Keep a few
@@ -26,13 +30,15 @@ struct Preview {
     used: Instant,
 }
 
-impl Decoder {
-    fn expire_previews(&mut self, now: Instant) {
-        self.previews.retain(|_, preview| {
+impl Previews {
+    fn expire(&mut self, now: Instant) {
+        self.0.retain(|_, preview| {
             now.saturating_duration_since(preview.used) < Duration::from_secs(30)
         });
     }
+}
 
+impl Decoder {
     fn model(&mut self, assets: &Assets) -> Result<&mut asr::Model, String> {
         if self.model.is_none() {
             let asset = assets.entry(asr::ASSET);
@@ -91,12 +97,15 @@ impl Transcriber {
     }
 
     pub(crate) fn sweep_decoder(&self, now: Instant, limit: Option<Duration>, pressure: bool) {
+        let Ok(mut previews) = self.previews.try_lock() else {
+            return;
+        };
+        previews.expire(now);
         let Ok(mut state) = self.state.try_lock() else {
             return;
         };
-        state.expire_previews(now);
         if state.active.is_none()
-            && state.previews.is_empty()
+            && previews.0.is_empty()
             && state.used.is_some_and(|used| {
                 let idle = now.saturating_duration_since(used);
                 (pressure && idle >= DECODER_PRESSURE_GRACE)
@@ -109,14 +118,56 @@ impl Transcriber {
     }
 
     pub(crate) fn take_preview(&self, id: &str, end: usize) -> Option<String> {
-        let mut state = self.state.lock().ok()?;
-        let preview = state.previews.remove(id)?;
+        let preview = self.previews.lock().ok()?.0.remove(id)?;
         preview
             .checkpoints
             .into_iter()
             .rev()
             .find(|(offset, _)| *offset <= end)
             .map(|(_, text)| text)
+    }
+
+    /// Opens the stream of a phrase before its audio comes. During a final it would wait for the model.
+    pub(crate) fn open_preview(&self, id: &str, session: &DictationSession) -> Result<(), String> {
+        let mut previews = self.previews.lock().map_err(|_| "The ASR worker failed")?;
+        self.open_in(&mut previews, id, session)
+    }
+
+    fn open_in(
+        &self,
+        previews: &mut Previews,
+        id: &str,
+        session: &DictationSession,
+    ) -> Result<(), String> {
+        previews.expire(Instant::now());
+        if previews.0.contains_key(id) {
+            return Ok(());
+        }
+        // Evict the oldest idle phrase before the next one starts.
+        if previews.0.len() >= 4 {
+            let oldest = previews
+                .0
+                .iter()
+                .min_by_key(|(_, preview)| preview.used)
+                .map(|(key, _)| key.clone())
+                .ok_or("Missing dictation stream")?;
+            previews.0.remove(&oldest);
+        }
+        let hint = self.languages.hint(session);
+        let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
+        let stream = state.model(&self.assets)?.dictation(hint.as_deref())?;
+        state.used = Some(Instant::now());
+        drop(state);
+        previews.0.insert(
+            id.to_owned(),
+            Preview {
+                checkpoints: Default::default(),
+                stream,
+                next: 0,
+                used: Instant::now(),
+            },
+        );
+        Ok(())
     }
 
     // Only the socket owns the recording. The decoder holds a disposable cache.
@@ -127,39 +178,12 @@ impl Transcriber {
         pcm: &[i16],
         session: &DictationSession,
     ) -> Result<String, String> {
-        let hint = if offset == 0 {
-            self.languages.hint(session)
-        } else {
-            None
-        };
-        let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
-        state.expire_previews(Instant::now());
-        if offset == 0 && !state.previews.contains_key(&id) {
-            // Evict the oldest idle phrase before the next one starts.
-            if state.previews.len() >= 4 {
-                let oldest = state
-                    .previews
-                    .iter()
-                    .min_by_key(|(_, preview)| preview.used)
-                    .map(|(key, _)| key.clone())
-                    .ok_or("Missing dictation stream")?;
-                state.previews.remove(&oldest);
-            }
-            let stream = state.model(&self.assets)?.dictation(hint.as_deref())?;
-            state.previews.insert(
-                id.clone(),
-                Preview {
-                    checkpoints: Default::default(),
-                    stream,
-                    next: 0,
-                    used: Instant::now(),
-                },
-            );
+        let mut previews = self.previews.lock().map_err(|_| "The ASR worker failed")?;
+        previews.expire(Instant::now());
+        if offset == 0 {
+            self.open_in(&mut previews, &id, session)?;
         }
-        let preview = state
-            .previews
-            .get_mut(&id)
-            .ok_or("Dictation stream expired")?;
+        let preview = previews.0.get_mut(&id).ok_or("Dictation stream expired")?;
         if preview.next != offset {
             return Err("Out-of-order dictation audio".into());
         }
@@ -183,7 +207,6 @@ impl Transcriber {
             preview.checkpoints.pop_front();
         }
         preview.checkpoints.push_back((preview.next, text.clone()));
-        state.used = Some(Instant::now());
         Ok(text)
     }
 
@@ -418,4 +441,29 @@ fn pressure_keeps_a_warm_decoder_for_half_an_hour() {
     assert_eq!(decoder.state.lock().unwrap().used, Some(used));
     decoder.sweep_decoder(used + Duration::from_secs(1800), hour, true);
     assert!(decoder.state.lock().unwrap().used.is_none());
+}
+
+#[test]
+fn a_phrase_is_read_while_a_final_holds_the_decoder() {
+    let Some(home) = crate::env_path("VIS_DICTATION_TEST_HOME") else {
+        return;
+    };
+    let decoder = Transcriber::new(std::sync::Arc::new(Assets::new(&home)));
+    let session = DictationSession {
+        id: "session".into(),
+        title: None,
+    };
+    decoder.open_preview("next", &session).unwrap();
+    let (done, result) = std::sync::mpsc::channel();
+    let read = std::thread::scope(|scope| {
+        let busy = decoder.state.lock().unwrap();
+        scope.spawn(|| {
+            let read = decoder.dictation("next".into(), 0, &[0; 5120], &session);
+            done.send(read).unwrap();
+        });
+        let read = result.recv_timeout(Duration::from_secs(10));
+        drop(busy);
+        read
+    });
+    assert_eq!(read.unwrap(), Ok(String::new()));
 }
