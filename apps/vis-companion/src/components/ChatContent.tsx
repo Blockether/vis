@@ -2478,29 +2478,32 @@ const requestText = `block break-words type-request ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
- * start of `step`, so they paint above that step's reasoning. They look like the
- * request bubble, under one `Queued` header with the step they reached. One author
- * leads that header.
+ * start of a step, so they paint above that step's reasoning. They look like the
+ * request bubble, under one header: the author, then `(Queued)` and the time that
+ * the step began.
  */
 function DeliveredUserInputBand({
   messages,
-  step,
+  deliveredAt,
   client,
   sid,
 }: {
   messages: NonNullable<Step['user_input']>[number][];
-  step: number;
+  deliveredAt?: number;
   client?: GatewayClient;
   sid?: string;
 }) {
   const authors = messages.map((message) => personLabel(message.author, client));
   const only = authors.every((author) => author === authors[0]) ? authors[0] : undefined;
+  const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div className={`${requestBand} mb-(--layout-xs)`} data-search-side="request" data-transcript-user-input>
       <div className="mb-(--layout-hairline) flex min-h-6 items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
         {only && <span className="text-code-syntax-number" data-message-author>{only}</span>}
-        <span className="text-accent-ink">Queued</span>
-        <span className="emphasis-regular text-dialog-hint"> · sent now · iter {step}</span>
+        <span className="ml-auto flex items-center gap-(--layout-gap) emphasis-regular text-dialog-hint" data-queued-stamp>
+          <span>(Queued)</span>
+          <TurnStamp compact={compact} createdAt={deliveredAt} />
+        </span>
       </div>
       <div className="type-request" data-search-text>
         {keyed(messages, (message) => message.queued_turn_id ?? deliveredText(message)).map(({ item: message, key }, index) => (
@@ -2631,7 +2634,7 @@ function TraceIntroduction({ segment, client, sid, live, enters }:
       {segment.head.userInput.length > 0 && (
         <DeliveredUserInputBand
           messages={segment.head.userInput}
-          step={segment.head.step.position}
+          deliveredAt={segment.head.step.started_at}
           client={client}
           sid={sid}
         />

@@ -16,6 +16,7 @@ const AFTER =
 const steps = storySteps([
   {
     position: 1,
+    started_at: new Date(2026, 0, 5, 11, 45).getTime(),
     user_input: [
       {
         queued_turn_id: 'q1',

@@ -79,8 +79,8 @@ it('shows files inline beside a command and a folded paste', () => {
 });
 
 // A queued message the human sent with `→` (PLAN-queue-send-now, Task 4) lands at the
-// start of a step. The trace paints it like a `You` request under a `Queued` header (#330),
-// the step it reached, on both the live bubble and the replayed transcript.
+// start of a step. The trace paints it like a `You` request with `(Queued)` in its header (#330),
+// on both the live bubble and the replayed transcript.
 describe('a queued message delivered into the turn', () => {
   const iterations: StoryStep[] = [
     { position: 1, thinking: 'Reading the failing test.', assistant_prose: 'I read the test.' },
@@ -94,16 +94,27 @@ describe('a queued message delivered into the turn', () => {
   const bands = (container: HTMLElement) =>
     Array.from(container.querySelectorAll('[data-transcript-user-input]'));
 
+  // User request: only `(Queued)` at the right end, left of the time.
+  it('says (Queued) before the time that the message reached the turn', () => {
+    const started_at = new Date(2026, 0, 5, 11, 45).getTime();
+    const { container, rerender } = render(<StepTrace steps={storySteps([{ ...iterations[1], started_at }])} whole />);
+    const stamp = () => bands(container)[0].querySelector('[data-queued-stamp]')!;
+    expect(stamp()).toHaveClass('ml-auto');
+    expect(stamp().textContent).toMatch(/^\(Queued\)\s*11:45/);
+    expect(bands(container)[0]).not.toHaveTextContent(/sent now|iter/);
+    // A step from an old store can lack its time.
+    rerender(<StepTrace steps={storySteps([iterations[1]])} whole />);
+    expect(stamp().textContent).toBe('(Queued)');
+  });
+
   it('paints the message above the reasoning of the step it reached', () => {
     const { container } = render(<StepTrace steps={storySteps(iterations)} whole />);
 
     const [band] = bands(container);
-    // User report: the band said `step N`; the transcript counts iterations, so it says `iter N`.
-    // User report: `You` sat on its own row below `Queued`; it now leads the header row.
+    // User report: `You` sat on its own row below `Queued`; it leads the header row.
     expect(band).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
-    expect(band?.firstElementChild).toHaveTextContent(/^YouQueued/);
+    expect(band?.firstElementChild).toHaveTextContent(/^You\(Queued\)$/);
     expect(band?.querySelectorAll('[data-message-author]')).toHaveLength(1);
-    expect(band?.querySelector('.ml-auto, .text-right')).toBeNull();
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');
     // The reasoning sits in the digest of the step, below the message.
