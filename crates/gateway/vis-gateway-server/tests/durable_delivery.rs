@@ -166,14 +166,11 @@ fn delivered_rows(change_key: bool) -> usize {
     fs::create_dir(&path).unwrap();
     let dir = Scratch(path);
     let mut entry = NewCouncilEntry {
-        space_id: Some("group".into()),
-        author_session_id: "sender".into(),
         activation_id: "active".into(),
         content: "payload".into(),
         title: Some("test".into()),
-        idempotency_key: "operation".into(),
         fingerprint: "payload".into(),
-        ..Default::default()
+        ..NewCouncilEntry::new("group".into(), "sender".into(), "operation".into())
     };
     let mut db = SqliteStore::open(&dir.0).unwrap();
     let mut original = None;

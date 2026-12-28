@@ -70,14 +70,11 @@ fn fill(store: &dyn db::Store) -> db::Result<Vec<&'static str>> {
     let council = add_session(store, "council")?;
     add_turn(store, &council, Error)?;
     let entry = db::NewCouncilEntry {
-        space_id: Some("space".into()),
-        author_session_id: council.clone(),
         activation_id: "active".into(),
         title: Some("Title".into()),
         content: "Question".into(),
-        idempotency_key: "key".into(),
         fingerprint: "print".into(),
-        ..Default::default()
+        ..db::NewCouncilEntry::new("space".into(), council.clone(), "key".into())
     };
     let entry = store.council_insert(&entry, &[], false)?.entry;
     store.turn_create(&db::NewTurn {

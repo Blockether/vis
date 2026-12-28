@@ -179,18 +179,15 @@ impl SqliteStore {
             params![id,group,recipient], |r| {
                 let root = entry(r)?;
                 Ok(NewCouncilEntry {
-                    space_id: root.space_id,
-                    author_session_id: root.author_session_id.to_string(),
-                    activation_id: r.get("activation_id")?,
-                    source: root.source,
-                    title: root.title,
-                    content: root.content,
-                    reply_required: root.reply_required == Some(true),
-                    created_at: root.created_at,
-                    idempotency_key: r.get("idempotency_key")?,
-                    fingerprint: r.get("fingerprint")?,
-                    ..Default::default()
-                })
+    activation_id: r.get("activation_id")?,
+    source: root.source,
+    title: root.title,
+    content: root.content,
+    reply_required: root.reply_required == Some(true),
+    created_at: root.created_at,
+    fingerprint: r.get("fingerprint")?,
+    ..NewCouncilEntry::new(group.to_owned(), root.author_session_id.to_string(), r.get("idempotency_key")?)
+})
             }))
     }
 

@@ -35,7 +35,7 @@ impl Counts {
 
 /// A stored history of rows, without the rows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct History {
+pub struct HistoryRecord {
     pub state: State,
     pub counts: Counts,
     pub revision: i64,
@@ -43,7 +43,7 @@ pub struct History {
 
 /// A stored row with the identity and the state of its database columns.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Record {
+pub struct RowRecord {
     pub id: String,
     pub sequence: i64,
     pub state: State,

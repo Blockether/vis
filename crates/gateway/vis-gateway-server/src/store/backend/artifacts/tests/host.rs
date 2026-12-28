@@ -1601,13 +1601,10 @@ fn check_clients<const N: usize>(
             );
         }
         let message = |key: &str| NewCouncilEntry {
-            space_id: Some(scope.into()),
-            author_session_id: from.clone(),
             activation_id: "active".into(),
-            idempotency_key: key.into(),
             title: Some("Review".into()),
             content: "review".into(),
-            ..Default::default()
+            ..NewCouncilEntry::new(scope.into(), from.clone(), key.into())
         };
         let publish_copy = |db: &mut Archive,
                             spaces: &mut Spaces,

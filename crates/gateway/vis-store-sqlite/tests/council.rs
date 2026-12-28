@@ -7,13 +7,10 @@ fn ping(sid: &str) -> String {
 }
 fn entry(author: &str, key: &str) -> NewCouncilEntry {
     NewCouncilEntry {
-        space_id: Some("g".into()),
-        author_session_id: author.into(),
         activation_id: "active".into(),
         content: "one entry".into(),
-        idempotency_key: key.into(),
         fingerprint: key.into(),
-        ..Default::default()
+        ..NewCouncilEntry::new("g".into(), author.into(), key.into())
     }
 }
 

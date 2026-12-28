@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vis_contract::{
     activity::{
-        Evidence, Fallback, History, Presentation, Presenter, Projection, ProjectionHistory,
-        Record, Resource, Row, Signal, State, TextFormat,
+        Evidence, Fallback, HistoryRecord, Presentation, Presenter, Projection, ProjectionHistory,
+        Resource, Row, RowRecord, Signal, State, TextFormat,
     },
     open::or_default,
 };
@@ -90,7 +90,7 @@ impl StoredRow {
     }
 }
 
-fn read(record: Record) -> StoreResult<groups::Record> {
+fn read(record: RowRecord) -> StoreResult<groups::Record> {
     let mut stored = StoredRow::deserialize(record.value).map_err(|_| StoreError::Failed)?;
     let sequence = natural(record.sequence);
     Ok(groups::Record {
@@ -115,10 +115,10 @@ pub fn contains(value: &Value, needle: &str) -> bool {
 /// Project one page with the same shape and size limit on each host.
 pub fn page(
     aid: &str,
-    history: History,
+    history: HistoryRecord,
     after: i64,
     next: Option<i64>,
-    records: Vec<Record>,
+    records: Vec<RowRecord>,
 ) -> StoreResult<ActivityPage> {
     let sequences: Vec<_> = records.iter().map(|record| record.sequence).collect();
     let rows = records
@@ -126,7 +126,7 @@ pub fn page(
         .map(read)
         .collect::<StoreResult<Vec<_>>>()?;
     let total = rows.len();
-    let History {
+    let HistoryRecord {
         state,
         counts,
         revision,

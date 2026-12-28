@@ -9,7 +9,7 @@ use vis_gateway_core::{
     ports::Readiness,
     secrets::{Origin, SecretRow, Source},
     services::{ApiFuture, Events, Services},
-    store::{Session, SessionFacts, Store, StoreError, StoreFuture},
+    store::{SessionFacts, SessionRecord, Store, StoreError, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
 };
 
@@ -31,7 +31,7 @@ impl Store for Host {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok((id == SID).then(|| SessionFacts {
-                session: Session {
+                session: SessionRecord {
                     id,
                     kind: "vis".into(),
                     channel: "desktop".into(),

@@ -136,7 +136,7 @@ impl Archive {
         let fetch = self.deadline(&recipient.request, Action::Fetch, descriptor)?;
         let scope = &author.request.scope;
         if scope != &recipient.request.scope
-            || message.space_id.as_ref() != Some(scope)
+            || &message.space_id != scope
             || message.author_session_id != author.id
             || author.id == recipient.id
             || [&message.idempotency_key, &message.activation_id]
@@ -177,7 +177,7 @@ impl Archive {
         })?;
         if stored.fingerprint != message.fingerprint
             || stored.entry.ping != recipients
-            || stored.entry.space_id != message.space_id
+            || stored.entry.space_id.as_ref() != Some(&message.space_id)
             || stored.entry.author_session_id.as_str() != author.id
         {
             return Err(denied());

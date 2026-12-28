@@ -2,7 +2,7 @@
 
 use crate::prelude::*;
 use vis_contract::{
-    activity::History,
+    activity::HistoryRecord,
     agents::AgentMoment,
     automations::{
         AutomationOwner, AutomationRecord, CallbackRecord, Definition, DueCallback, Run, RunRecord,
@@ -51,7 +51,7 @@ pub trait SessionStore {
         limit: usize,
     ) -> Result<TranscriptSearchPage>;
     fn session_create(&self, input: &NewSession) -> Result<String>;
-    fn session_get(&self, id: &str) -> Result<Option<Session>>;
+    fn session_get(&self, id: &str) -> Result<Option<SessionRecord>>;
     /// Whether `owner` has the session. It reads nothing else of the session.
     fn session_is_owned(&self, id: &str, owner: &str) -> Result<bool>;
     /// The number of all sessions of `owner`, also the archived ones. An agent does not count.
@@ -121,11 +121,16 @@ pub trait SessionStore {
 
 /// Projects, Spaces and read marks.
 pub trait NavigationStore {
-    fn project_get(&self, id: &str) -> Result<Option<Project>>;
-    fn project_list(&self, owner: Option<&str>, archive: ArchiveFilter) -> Result<Vec<Project>>;
-    fn project_get_by_root(&self, owner: Option<&str>, root: &str) -> Result<Option<Project>>;
-    fn project_create(&self, input: &NewProject) -> Result<Project>;
-    fn project_update(&self, id: &str, input: &ProjectPatch) -> Result<Option<Project>>;
+    fn project_get(&self, id: &str) -> Result<Option<ProjectRecord>>;
+    fn project_list(
+        &self,
+        owner: Option<&str>,
+        archive: ArchiveFilter,
+    ) -> Result<Vec<ProjectRecord>>;
+    fn project_get_by_root(&self, owner: Option<&str>, root: &str)
+    -> Result<Option<ProjectRecord>>;
+    fn project_create(&self, input: &NewProject) -> Result<ProjectRecord>;
+    fn project_update(&self, id: &str, input: &ProjectPatch) -> Result<Option<ProjectRecord>>;
     fn project_delete(&self, id: &str) -> Result<bool>;
     fn session_set_project(&self, sid: &str, pid: Option<&str>) -> Result<String>;
     fn project_reorder_sessions(&self, pid: &str, ids: &[String], adopt: bool) -> Result<usize>;
@@ -199,7 +204,6 @@ pub trait TurnStore {
     fn session_turn_window(&self, id: &str, limit: i64, offset: Option<i64>) -> Result<TurnWindow>;
     fn turn_history(&self, id: &str) -> Result<Vec<TurnHistory>>;
     fn session_context_tail(&self, sid: &str) -> Result<Option<ContextTail>>;
-    /// The route of the newest turn, when that turn started after the last model choice.
     /// The route of the newest turn that started after the last model choice. No account is the
     /// primary one of the provider.
     fn session_route(&self, sid: &str) -> Result<Option<TurnRoute>>;
@@ -452,7 +456,7 @@ pub trait ActivityStore {
         aid: &str,
         event: &ActivityEdge<'_>,
         reduce: &mut dyn FnMut(Option<&Value>) -> Result<Value>,
-    ) -> Result<History>;
+    ) -> Result<HistoryRecord>;
     /// The presenter owns search text. The predicate receives a complete row.
     fn activity_records(
         &self,

@@ -6,7 +6,8 @@ use vis_gateway_core::{
     ports::Readiness,
     services::Services,
     store::{
-        ArchiveFilter, Project, Session, SessionFacts, SessionLookup, Space, Store, StoreFuture,
+        ArchiveFilter, Project, SessionFacts, SessionLookup, SessionRecord, Space, Store,
+        StoreFuture,
     },
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -33,7 +34,7 @@ struct Host;
 
 fn stopped(id: &str) -> SessionFacts {
     SessionFacts {
-        session: Session {
+        session: SessionRecord {
             id: id.into(),
             kind: "vis".into(),
             channel: "desktop".into(),

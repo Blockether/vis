@@ -95,7 +95,7 @@ fn stdout_error(line: String, code: u8) -> Output {
     }
 }
 
-fn resolve(store: &dyn db::Store, input: &str) -> db::Result<Option<db::Session>> {
+fn resolve(store: &dyn db::Store, input: &str) -> db::Result<Option<db::SessionRecord>> {
     if let Some(id) = store.session_resolve_id(input)?
         && let Some(s) = store.session_get(&id)?
     {
@@ -258,7 +258,7 @@ fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
     Ok(Output::stdout(output))
 }
 
-fn show(store: &dyn db::Store, s: &db::Session) -> db::Result<String> {
+fn show(store: &dyn db::Store, s: &db::SessionRecord) -> db::Result<String> {
     let stat = store.session_turn_stats(&s.id)?;
     let states = store.session_states(&s.id)?;
     let id = &s.id;
@@ -375,7 +375,7 @@ fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
     Ok(Output::stdout(output))
 }
 
-fn project_rows(store: &dyn db::Store) -> io::Result<Vec<db::Project>> {
+fn project_rows(store: &dyn db::Store) -> io::Result<Vec<db::ProjectRecord>> {
     store
         .project_list(None, db::ArchiveFilter::Include)
         .map_err(io::Error::other)

@@ -97,14 +97,11 @@ impl Access {
 
 fn publish(db: &SqliteStore, n: usize) -> u64 {
     let entry = NewCouncilEntry {
-        space_id: Some("g".into()),
-        author_session_id: "publisher".into(),
         activation_id: "active".into(),
         content: format!("entry-{n}"),
         title: Some("test".into()),
-        idempotency_key: n.to_string(),
         fingerprint: n.to_string(),
-        ..Default::default()
+        ..NewCouncilEntry::new("g".into(), "publisher".into(), n.to_string())
     };
     db.council_insert(&entry, &[], false)
         .unwrap()
@@ -119,15 +116,12 @@ fn thread_pages_respect_group_and_history_floor() {
     let db = SqliteStore::memory().unwrap();
     let before_join = publish(&db, 0);
     let question = NewCouncilEntry {
-        space_id: Some("g".into()),
-        author_session_id: "publisher".into(),
         activation_id: "active".into(),
         content: "question".into(),
         title: Some("topic".into()),
         reply_required: true,
-        idempotency_key: "question".into(),
         fingerprint: "question".into(),
-        ..Default::default()
+        ..NewCouncilEntry::new("g".into(), "publisher".into(), "question".into())
     };
     let root = db
         .council_insert(&question, &["reader".into()], false)
@@ -136,7 +130,7 @@ fn thread_pages_respect_group_and_history_floor() {
         .entry_id;
     let other = publish(&db, 1);
     let separate = NewCouncilEntry {
-        space_id: Some("other".into()),
+        space_id: "other".into(),
         idempotency_key: "separate".into(),
         fingerprint: "separate".into(),
         ..question.clone()

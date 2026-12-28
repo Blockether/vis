@@ -14,7 +14,8 @@ use vis_gateway_core::{
     ports::Readiness,
     services::{Configuration, Events, Services},
     store::{
-        ArchiveFilter, Project, Session, SessionFacts, SessionLookup, Space, Store, StoreFuture,
+        ArchiveFilter, Project, SessionFacts, SessionLookup, SessionRecord, Space, Store,
+        StoreFuture,
     },
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
@@ -26,7 +27,7 @@ const NEW: &str = "00000000-0000-4000-8000-000000000053";
 /// A session made at `created`, with its newest turn at `active`.
 fn row(id: &str, title: &str, created: i64, active: i64) -> SessionFacts {
     SessionFacts {
-        session: Session {
+        session: SessionRecord {
             id: id.into(),
             kind: "vis".into(),
             channel: "desktop".into(),

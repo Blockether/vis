@@ -8,7 +8,7 @@ use crate::{
 };
 use rusqlite::{Connection, params};
 use vis_contract::content::Block;
-use vis_store::{NewSession, Session};
+use vis_store::{NewSession, SessionRecord};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryMessage {
@@ -387,11 +387,15 @@ impl Binding {
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
 
     /// Check the owner and load the session in the same read transaction.
-    pub fn resume(&self, store: &SqliteStore, id: &str) -> vis_store::Result<Option<Session>> {
+    pub fn resume(
+        &self,
+        store: &SqliteStore,
+        id: &str,
+    ) -> vis_store::Result<Option<SessionRecord>> {
         store.read(|db| self.resume_in(db, id))
     }
 
-    fn resume_in(&self, db: &Connection, id: &str) -> crate::Result<Option<Session>> {
+    fn resume_in(&self, db: &Connection, id: &str) -> crate::Result<Option<SessionRecord>> {
         self.check(db)?;
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2

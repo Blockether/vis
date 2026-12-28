@@ -2,14 +2,14 @@ use super::*;
 
 use serde::Deserialize;
 use vis_contract::gateway::Step;
-use vis_gateway_core::store::{Session, SessionFacts, Store, StoreFuture};
+use vis_gateway_core::store::{SessionFacts, SessionRecord, Store, StoreFuture};
 
 struct Sessions;
 impl Store for Sessions {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok(Some(SessionFacts {
-                session: Session {
+                session: SessionRecord {
                     id,
                     kind: "main".into(),
                     channel: "tui".into(),

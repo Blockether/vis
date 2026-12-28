@@ -3,7 +3,7 @@ use crate::{
     Config, Ports,
     ports::Readiness,
     services::{Routing, Services},
-    store::{Session, SettingOwner, Settings, Space, Store, StoreFuture},
+    store::{SessionRecord, SettingOwner, Settings, Space, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
     turns::Turns,
 };
@@ -23,7 +23,7 @@ fn titled<T: AsRef<str>>(tasks: impl IntoIterator<Item = T>) -> Value {
 
 fn facts(id: String) -> SessionFacts {
     SessionFacts {
-        session: Session {
+        session: SessionRecord {
             id,
             kind: "main".into(),
             channel: "tui".into(),

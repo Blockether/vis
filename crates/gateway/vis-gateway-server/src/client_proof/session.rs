@@ -15,7 +15,7 @@ use super::{
     credentials::{Approved, Credential},
     enrollment::{ClientPurpose, Parties, Target},
 };
-use vis_store::{NewSession, Session};
+use vis_store::{NewSession, SessionRecord};
 use vis_store_sqlite::{
     SqliteStore,
     ownership::session::{
@@ -155,7 +155,7 @@ impl<R: Approved> Sessions<'_, R> {
         target: Target,
         parties: &Parties<'_>,
         id: &str,
-    ) -> Result<Session, Invalid> {
+    ) -> Result<SessionRecord, Invalid> {
         self.authority.dispatch(credential, target, parties, || {
             let mut session = self
                 .binding(target)?

@@ -2,7 +2,7 @@ use crate::prelude::*;
 use vis_contract::gateway::{SessionGoal, SessionOrigin};
 pub use vis_contract::{
     gateway::ModelPref,
-    sessions::{ForkedFrom, Session, TurnRoute},
+    sessions::{ForkedFrom, SessionRecord, TurnRoute},
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -125,7 +125,7 @@ pub struct DeletedSessionTree {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionPageFacts {
-    pub session: Session,
+    pub session: SessionRecord,
     pub state_id: Option<SessionStateId>,
     pub root: Option<String>,
     /// The ID of the root row of the latest state.

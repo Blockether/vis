@@ -988,7 +988,7 @@ async fn publish_inner(
     let record = store
         .council_insert(
             NewCouncilEntry {
-                space_id: Some(gid),
+                space_id: gid,
                 author_session_id: sid.into(),
                 activation_id: activation.unwrap_or_default().into(),
                 source: message.source,

@@ -530,15 +530,12 @@ fn host_council_source_names_the_committed_iteration() {
         };
         db.council_insert(
             &NewCouncilEntry {
-                space_id: Some("fixture".into()),
-                author_session_id: sid.clone(),
                 activation_id: id.clone(),
                 content: "Council fixture".into(),
                 title: Some("Council fixture".into()),
-                idempotency_key: key.into(),
                 fingerprint: key.into(),
                 source_ref: Some(source),
-                ..Default::default()
+                ..NewCouncilEntry::new("fixture".into(), sid.clone(), key.into())
             },
             &[],
             false,
@@ -987,14 +984,11 @@ fn council_turn_names_the_author_session_title() {
     let entry = db
         .council_insert(
             &NewCouncilEntry {
-                space_id: Some("fixture".into()),
-                author_session_id: author.clone(),
                 activation_id: "active".into(),
                 content: "Take the fix.".into(),
                 title: Some("Fix".into()),
-                idempotency_key: "title".into(),
                 fingerprint: "title".into(),
-                ..Default::default()
+                ..NewCouncilEntry::new("fixture".into(), author.clone(), "title".into())
             },
             &[],
             false,

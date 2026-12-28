@@ -724,9 +724,15 @@ fn check_page(page: &db::SessionPageFacts) -> db::Result<()> {
 }
 
 /// One project that a caller wants to use.
-fn open_project(p: Project) -> db::Result<Project> {
+fn open_project(p: db::ProjectRecord) -> db::Result<Project> {
     check_apart(Some(&p.owner_id), p.root.as_deref())?;
-    Ok(p)
+    Ok(with_folder(p))
+}
+
+/// A project whose folder the caller may use.
+fn with_folder(mut p: db::ProjectRecord) -> Project {
+    let root = p.root.take();
+    p.with_root(root)
 }
 
 /// One session that a caller wants to use. The folder is checked once and kept: a folder
@@ -754,11 +760,10 @@ fn visible_root(owner: Option<&str>, root: Option<String>) -> Option<String> {
     root
 }
 
-fn project(p: Project) -> Project {
-    Project {
-        root: visible_root(Some(&p.owner_id), p.root),
-        ..p
-    }
+fn project(mut p: db::ProjectRecord) -> Project {
+    let root = p.root.take();
+    let root = visible_root(Some(&p.owner_id), root);
+    p.with_root(root)
 }
 
 fn scope(page: db::SessionPageFacts, is_claimed: bool) -> SessionFacts {
@@ -1244,7 +1249,7 @@ impl Store for NativeStore {
             w.keep_apart(owner.as_deref().unwrap_or(MAIN_OWNER), Some(&root))?;
             // The folder is checked once, before the write. The answer keeps it.
             if let Some(found) = w.db.project_get_by_root(owner.as_deref(), &root)? {
-                return Ok(found);
+                return Ok(with_folder(found));
             }
             let input = NewProject {
                 owner_id: owner,
@@ -1252,7 +1257,7 @@ impl Store for NativeStore {
                 name,
                 ..Default::default()
             };
-            match w.db.project_create(&input) {
+            let made = match w.db.project_create(&input) {
                 Ok(value) => Ok(value),
                 Err(error) => {
                     w.db.project_get_by_root(
@@ -1261,7 +1266,8 @@ impl Store for NativeStore {
                     )?
                     .ok_or(error)
                 }
-            }
+            };
+            made.map(with_folder)
         })
     }
     fn project_create(&self, input: NewProject) -> StoreFuture<'_, Project> {

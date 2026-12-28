@@ -20,15 +20,12 @@ const WITNESS: [Step; 5] = [Dispatch, Handoff, Dispatch, Deliver, Cancel];
 
 fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<String> {
     let ping = NewCouncilEntry {
-        space_id: Some("group".into()),
-        author_session_id: "lead".into(),
         activation_id: "lead-run".into(),
         content: "ping".into(),
         title: Some("task".into()),
         reply_required: required,
-        idempotency_key: sid.into(),
         fingerprint: sid.into(),
-        ..Default::default()
+        ..NewCouncilEntry::new("group".into(), "lead".into(), sid.into())
     };
     let id = db
         .council_insert(&ping, &[sid.to_owned()], false)

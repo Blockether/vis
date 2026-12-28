@@ -1,7 +1,8 @@
 //! Vis wire contract.
 //!
-//! `contract/` owns every value: its schemas and fixtures. This crate is the Rust view of them.
-//! It does no I/O.
+//! `contract/` owns every value of the wire: its schemas and fixtures. This crate is the Rust
+//! view of them. It does no I/O. The hand-written types whose names end in `Record` are rows
+//! that the store port and the gateway share. They have no schema, and no client gets them.
 
 #![cfg_attr(
     not(test),

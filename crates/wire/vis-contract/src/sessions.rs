@@ -6,7 +6,7 @@ use serde_json::Value;
 
 /// A stored session. The gateway adds the live facts before a client gets it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Session {
+pub struct SessionRecord {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,

@@ -234,14 +234,11 @@ fn answer_sources_are_bound_to_the_session_and_delivered_council_entries() {
         store
             .council_insert(
                 &NewCouncilEntry {
-                    space_id: Some("space".into()),
-                    author_session_id: other.clone(),
                     activation_id: "active".into(),
                     title: Some(key.into()),
                     content: key.into(),
-                    idempotency_key: key.into(),
                     fingerprint: key.into(),
-                    ..Default::default()
+                    ..NewCouncilEntry::new("space".into(), other.clone(), key.into())
                 },
                 std::slice::from_ref(&sid),
                 false,

@@ -16,7 +16,7 @@ use vis_contract::{
 pub use vis_contract::{
     gateway::{Project, Space, SpaceColor},
     projects::{ArchiveFilter, NewProject, ProjectPatch, SpacePatch},
-    sessions::{Session, TurnRoute},
+    sessions::{SessionRecord, TurnRoute},
 };
 
 pub mod attachment;
@@ -75,7 +75,7 @@ pub struct ModelPin {
 
 #[derive(Clone, Debug)]
 pub struct SessionFacts {
-    pub session: Session,
+    pub session: SessionRecord,
     /// The directory of the session.
     pub root: Option<String>,
     pub last_activity_ms: i64,

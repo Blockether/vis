@@ -429,14 +429,11 @@ fn private_space_history_stays_with_its_original_space_after_restart() {
         opened
     });
     let entry = NewCouncilEntry {
-        space_id: Some("a".into()),
-        author_session_id: "session".into(),
         activation_id: "active".into(),
         thread_id: Some(root.entry_id),
         content: "Answer".into(),
-        idempotency_key: "reply".into(),
         fingerprint: "reply".into(),
-        ..Default::default()
+        ..NewCouncilEntry::new("a".into(), "session".into(), "reply".into())
     };
     let reply = store.council_insert(&entry, &[], false).unwrap().entry;
     assert!(store.space_remove_session("a", "session").unwrap());

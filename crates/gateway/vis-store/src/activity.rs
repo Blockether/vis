@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use vis_contract::activity::{History, Record, State};
+use vis_contract::activity::{HistoryRecord, RowRecord, State};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivityOwner {
@@ -10,10 +10,10 @@ pub struct ActivityOwner {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityPage {
     pub history_id: String,
-    pub history: History,
+    pub history: HistoryRecord,
     pub after: i64,
     pub next_after: Option<i64>,
-    pub records: Vec<Record>,
+    pub records: Vec<RowRecord>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

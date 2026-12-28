@@ -198,7 +198,7 @@ impl store::Store for Source {
     fn session_get(&self, id: String) -> store::StoreFuture<'_, Option<store::SessionFacts>> {
         Box::pin(async move {
             Ok(Some(store::SessionFacts {
-                session: store::Session {
+                session: store::SessionRecord {
                     id,
                     kind: "main".into(),
                     channel: "tui".into(),

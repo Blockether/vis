@@ -509,15 +509,12 @@ async fn old_project_and_root_logs_stay_readable_and_take_no_entries() {
             let mut old = Vec::new();
             for group in [project.id, workspace] {
                 let entry = db::NewCouncilEntry {
-                    space_id: Some(group.clone()),
-                    author_session_id: sid.clone(),
                     activation_id: "old".into(),
                     title: Some("Before Spaces".into()),
                     content: "Before Spaces".into(),
                     created_at: 1,
-                    idempotency_key: group.clone(),
                     fingerprint: group.clone(),
-                    ..Default::default()
+                    ..db::NewCouncilEntry::new(group.clone(), sid.clone(), group.clone())
                 };
                 let id = w.db.council_insert(&entry, &[], false)?.entry.entry_id;
                 old.push((group, id));

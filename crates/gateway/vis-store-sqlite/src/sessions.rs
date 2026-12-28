@@ -51,10 +51,10 @@ pub(crate) fn id_list(r: &Row<'_>, column: &str) -> rusqlite::Result<Vec<String>
     })
 }
 
-fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
+fn session_row(r: &Row<'_>) -> rusqlite::Result<SessionRecord> {
     let from: Option<String> = r.get("forked_from_session_id")?;
     let turn_id = r.get("forked_from_turn_id")?;
-    Ok(Session {
+    Ok(SessionRecord {
         id: r.get("id")?,
         kind: "session".into(),
         channel: r.get("channel")?,
@@ -83,7 +83,7 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
     })
 }
 
-pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<Session>> {
+pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<SessionRecord>> {
     one(db, &sql::session_by_id(), [id], session_row)
 }
 
@@ -227,7 +227,7 @@ impl SessionStore for SqliteStore {
         })
     }
 
-    fn session_get(&self, id: &str) -> vis_store::Result<Option<Session>> {
+    fn session_get(&self, id: &str) -> vis_store::Result<Option<SessionRecord>> {
         self.read(|db| get_session(db, id))
     }
 

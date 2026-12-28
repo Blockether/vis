@@ -91,7 +91,7 @@ use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
     services::Services,
-    store::{Session, SessionFacts, Store, StoreFuture},
+    store::{SessionFacts, SessionRecord, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
     views::{Owner, WorkerViews},
 };
@@ -111,7 +111,7 @@ impl Store for ViewSession {
         Box::pin(async move {
             Ok(
                 (id == "00000000-0000-4000-8000-000000000001").then(|| SessionFacts {
-                    session: Session {
+                    session: SessionRecord {
                         id,
                         kind: "main".into(),
                         channel: "tui".into(),

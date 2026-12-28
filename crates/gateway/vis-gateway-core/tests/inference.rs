@@ -26,7 +26,7 @@ use vis_gateway_core::{
         SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
     services::{ApiFuture, LiveStart, Services, VoiceMedia, VoiceTicket},
-    store::{ArchiveFilter, Session, SessionFacts, Space, SpaceColor, Store, StoreFuture},
+    store::{ArchiveFilter, SessionFacts, SessionRecord, Space, SpaceColor, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 use vis_testkit::assert_schema;
@@ -42,7 +42,7 @@ impl Store for StoredSession {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok((id == SID).then(|| SessionFacts {
-                session: Session {
+                session: SessionRecord {
                     id,
                     kind: "normal".into(),
                     channel: "main".into(),

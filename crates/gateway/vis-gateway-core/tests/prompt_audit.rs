@@ -9,7 +9,7 @@ use vis_gateway_core::{
     ports::Readiness,
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions, PromptReply, Services},
     store::{
-        NewSession, Session, SessionCreation, SessionFacts, SettingOwner, Settings, Store,
+        NewSession, SessionCreation, SessionFacts, SessionRecord, SettingOwner, Settings, Store,
         StoreFuture,
     },
     testing::{CountedIds, InlineSpawner, ManualClock},
@@ -27,7 +27,7 @@ fn digest(text: &str) -> String {
 
 fn facts(id: &str) -> SessionFacts {
     SessionFacts {
-        session: Session {
+        session: SessionRecord {
             id: id.into(),
             kind: "main".into(),
             channel: "web".into(),

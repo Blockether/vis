@@ -1,5 +1,5 @@
 //! Project stored session history into ATIF without a host dependency.
-use crate::{ApiError, store::Session};
+use crate::{ApiError, store::SessionRecord};
 use serde::Serialize;
 use serde_json::{Value, json};
 pub use vis_contract::calls::CacheWarm;
@@ -271,7 +271,7 @@ struct CacheCreated {
 
 #[derive(Debug)]
 pub struct Trajectory<'a> {
-    session: &'a Session,
+    session: &'a SessionRecord,
     steps: Vec<Value>,
     tokens: [i64; 3],
     cost: f64,
@@ -281,7 +281,7 @@ pub struct Trajectory<'a> {
 }
 
 impl<'a> Trajectory<'a> {
-    pub fn new(session: &'a Session) -> Self {
+    pub fn new(session: &'a SessionRecord) -> Self {
         Self {
             session,
             steps: Vec::new(),

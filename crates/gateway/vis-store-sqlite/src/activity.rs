@@ -2,7 +2,7 @@ use crate::types::*;
 use crate::{Error, Result, SqliteStore, one, payload, rows};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use vis_contract::activity::{Counts, History, Record, State};
+use vis_contract::activity::{Counts, HistoryRecord, RowRecord, State};
 
 fn set(row: &mut Value, key: &str, value: Value) -> Result<()> {
     row.as_object_mut()
@@ -26,7 +26,7 @@ fn encode_metadata(counts: Counts) -> Result<String> {
         "counts": counts,
     }))
 }
-fn decode_metadata(text: &str, revision: i64) -> Result<History> {
+fn decode_metadata(text: &str, revision: i64) -> Result<HistoryRecord> {
     let v = payload::json(text)?;
     let n = |key: &str| {
         v.get("counts")
@@ -40,15 +40,15 @@ fn decode_metadata(text: &str, revision: i64) -> Result<History> {
         failed: n("failed"),
         cancelled: n("cancelled"),
     };
-    Ok(History {
+    Ok(HistoryRecord {
         state: counts.state(),
         counts,
         revision,
     })
 }
-fn decode_record(raw: (String, i64, String, String)) -> Result<Record> {
+fn decode_record(raw: (String, i64, String, String)) -> Result<RowRecord> {
     let (id, sequence, kind, raw) = raw;
-    Ok(Record {
+    Ok(RowRecord {
         id,
         sequence,
         state: state(&kind)?,
@@ -58,7 +58,7 @@ fn decode_record(raw: (String, i64, String, String)) -> Result<Record> {
 fn record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, String, String)> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
 }
-fn history(db: &Connection, id: &str) -> Result<Option<(String, History)>> {
+fn history(db: &Connection, id: &str) -> Result<Option<(String, HistoryRecord)>> {
     one(
         db,
         "SELECT session_soul_id,metadata,revision FROM activity_history WHERE id=?1",
@@ -74,12 +74,17 @@ fn history(db: &Connection, id: &str) -> Result<Option<(String, History)>> {
     .map(|(sid, bytes, rev)| Ok((sid, decode_metadata(&bytes, rev)?)))
     .transpose()
 }
-fn save_metadata(db: &Connection, id: &str, counts: Counts, revision: i64) -> Result<History> {
+fn save_metadata(
+    db: &Connection,
+    id: &str,
+    counts: Counts,
+    revision: i64,
+) -> Result<HistoryRecord> {
     db.execute(
         "UPDATE activity_history SET metadata=?2,revision=?3 WHERE id=?1",
         params![id, encode_metadata(counts)?, revision],
     )?;
-    Ok(History {
+    Ok(HistoryRecord {
         state: counts.state(),
         counts,
         revision,
@@ -92,7 +97,7 @@ impl SqliteStore {
         outcome: State,
         summary: &str,
         selection: &ActivitySelection,
-    ) -> vis_store::Result<Option<History>> {
+    ) -> vis_store::Result<Option<HistoryRecord>> {
         terminal(outcome)?;
         self.write(|db|{
             let Some((_,mut m))=history(db,aid)? else{return Ok(None)};
@@ -127,7 +132,7 @@ impl ActivityStore for SqliteStore {
         aid: &str,
         event: &ActivityEdge<'_>,
         reduce: &mut dyn FnMut(Option<&Value>) -> vis_store::Result<Value>,
-    ) -> vis_store::Result<History> {
+    ) -> vis_store::Result<HistoryRecord> {
         self.write(|db|{
             let known=history(db,aid)?;
             if known.as_ref().is_some_and(|(owner,_)|owner!=sid){return Err(Error::Invalid("Activity history belongs to another session."))}

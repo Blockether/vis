@@ -4,8 +4,8 @@ use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, Row, params};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn project(r: &Row<'_>) -> rusqlite::Result<Project> {
-    Ok(Project {
+fn project(r: &Row<'_>) -> rusqlite::Result<ProjectRecord> {
+    Ok(ProjectRecord {
         id: r.get("id")?,
         owner_id: r.get("owner_id")?,
         name: r.get("name")?,
@@ -31,7 +31,7 @@ fn group(r: &Row<'_>) -> rusqlite::Result<Space> {
     })
 }
 
-fn get_project(db: &Connection, id: &str) -> Result<Option<Project>> {
+fn get_project(db: &Connection, id: &str) -> Result<Option<ProjectRecord>> {
     one(db, &sql::project_get(), [id], project)
 }
 fn get_group(db: &Connection, id: &str) -> Result<Option<Space>> {
@@ -100,7 +100,7 @@ pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool>
 }
 
 impl NavigationStore for SqliteStore {
-    fn project_get(&self, id: &str) -> vis_store::Result<Option<Project>> {
+    fn project_get(&self, id: &str) -> vis_store::Result<Option<ProjectRecord>> {
         self.read(|db| get_project(db, id))
     }
 
@@ -108,7 +108,7 @@ impl NavigationStore for SqliteStore {
         &self,
         owner: Option<&str>,
         archive: ArchiveFilter,
-    ) -> vis_store::Result<Vec<Project>> {
+    ) -> vis_store::Result<Vec<ProjectRecord>> {
         self.read(|db| {
             rows(
                 db,
@@ -123,14 +123,14 @@ impl NavigationStore for SqliteStore {
         &self,
         owner: Option<&str>,
         root: &str,
-    ) -> vis_store::Result<Option<Project>> {
+    ) -> vis_store::Result<Option<ProjectRecord>> {
         if root.trim().is_empty() {
             return Ok(None);
         }
         self.read(|db| one(db, &sql::project_root(), params![owner, root], project))
     }
 
-    fn project_create(&self, input: &NewProject) -> vis_store::Result<Project> {
+    fn project_create(&self, input: &NewProject) -> vis_store::Result<ProjectRecord> {
         valid(&input.name, "persistance/invalid-project-name")?;
         let root = input.root.as_deref().filter(|s| !s.trim().is_empty());
         self.write(|db| {
@@ -143,7 +143,11 @@ impl NavigationStore for SqliteStore {
         })
     }
 
-    fn project_update(&self, id: &str, input: &ProjectPatch) -> vis_store::Result<Option<Project>> {
+    fn project_update(
+        &self,
+        id: &str,
+        input: &ProjectPatch,
+    ) -> vis_store::Result<Option<ProjectRecord>> {
         if let Some(name) = &input.name {
             valid(name, "persistance/invalid-project-name")?;
         }

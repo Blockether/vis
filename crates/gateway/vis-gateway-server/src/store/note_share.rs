@@ -287,13 +287,10 @@ impl Pending {
             Action::Fetch,
         );
         let entry = NewCouncilEntry {
-            space_id: Some(scope.into()),
-            author_session_id: route.author.clone(),
             activation_id: nonce()?,
-            idempotency_key: nonce()?,
             title: Some("Note".into()),
             content: "Shared note".into(),
-            ..Default::default()
+            ..NewCouncilEntry::new(scope.into(), route.author.clone(), nonce()?)
         };
         let hosted = requests.0.hosted.as_mut().ok_or(Error::Closed)?;
         let live = hosted.live.read().map_err(|_| Error::Closed)?;

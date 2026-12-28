@@ -6,7 +6,7 @@ use vis_gateway_core::{
     extensions::{Channel, Host, Keybinding, Reload, ReloadTarget, client},
     ports::Readiness,
     services::{ApiFuture, Services},
-    store::{Session, SessionFacts, Store, StoreFuture},
+    store::{SessionFacts, SessionRecord, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
 };
 use vis_testkit::{assert_schema, load_fixture};
@@ -23,7 +23,7 @@ impl Store for Sessions {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             Ok((id == SID).then(|| SessionFacts {
-                session: Session {
+                session: SessionRecord {
                     id,
                     kind: "main".into(),
                     channel: "tui".into(),

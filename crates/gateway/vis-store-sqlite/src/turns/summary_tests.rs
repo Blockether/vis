@@ -166,14 +166,11 @@ fn a_summary_equals_the_count_of_the_turns() {
         let mut sessions = Vec::new();
         let author = add_session(&store);
         let entry = NewCouncilEntry {
-            space_id: Some("g".into()),
-            author_session_id: author,
             activation_id: "active".into(),
             title: Some("Title".into()),
             content: "Question".into(),
-            idempotency_key: "key".into(),
             fingerprint: "print".into(),
-            ..Default::default()
+            ..NewCouncilEntry::new("g".into(), author, "key".into())
         };
         let entry = store.council_insert(&entry, &[], false).unwrap().entry;
         for round in 0..150 {
