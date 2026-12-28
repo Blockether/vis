@@ -36,6 +36,7 @@ pub(crate) const LINTS: &[&str] = &[
     "clippy::cast_precision_loss",
     "clippy::cast_sign_loss",
     "clippy::cognitive_complexity",
+    "clippy::disallowed_macros",
     "clippy::excessive_nesting",
     "clippy::exit",
     "clippy::expect_used",

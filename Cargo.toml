@@ -51,6 +51,8 @@ unused_macro_rules = "deny"
 all = { level = "warn", priority = -1 }
 # The lint ratchet counts this lint with the threshold in clippy.toml (docs/LINT.md).
 excessive_nesting = "allow"
+# The lint ratchet counts each `json!` outside tests (docs/LINT.md).
+disallowed_macros = "allow"
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 await_holding_invalid_type = "deny"

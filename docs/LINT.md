@@ -46,6 +46,7 @@ A count of 0 does not prove that no such read is left. Read known shapes into st
 | `trivially_copy_pass_by_ref` | A reference to a small `Copy` value | The value |
 | `unused_self` | A method that does not use `self` | A function |
 | `manual_let_else`, `single_match_else`, `option_if_let_else`, `if_not_else`, `needless_continue`, `useless_let_if_seq`, `bool_to_int_with_if` | Branches that a shorter form replaces | The form in the lint text |
+| `disallowed_macros` | `json!`: an object built by hand (`clippy.toml`) | A struct or an enum from `vis-contract` or of the module. Keep `json!` for data without a fixed shape, such as a JSON Schema |
 | `redundant_clone`, `items_after_statements` | Copies and items in the middle of a body | Remove them, move the item up |
 | `let_underscore_must_use` | `let _ = ...` on a `Result` or other `#[must_use]` value: a lost error | Handle or log the error; `.ok()` loses it the same way |
 | `allow_attributes`, `allow_attributes_without_reason` | `#[allow]`, which stays after the cause goes | `#[expect(lint, reason = "...")]` |
@@ -56,7 +57,7 @@ A count of 0 does not prove that no such read is left. Read known shapes into st
 
 Clippy takes any reason text. `.github/scripts/check-reasons` refuses one under 12 characters, a word such as `fix`, `ok`, `temp` or `wip`, and one that starts with `todo` or `fixme`. A reason names the invariant that makes the lint wrong at this site: `st_dev is i32 on macOS and u64 on Linux`, not `st_dev type`.
 
-`Cargo.toml` sets `excessive_nesting` to `allow` because its threshold turns it on in each crate. The ratchet counts it with `-W`.
+`Cargo.toml` sets `excessive_nesting` and `disallowed_macros` to `allow` because `clippy.toml` turns them on in each crate. The ratchet counts them with `-W`.
 
 `clippy.toml` lets tests use `unwrap`, `expect`, `panic!` and indexing. Vis leaves out the style lints `unreadable_literal`, `module_name_repetitions`, `missing_errors_doc` and `must_use_candidate`, plus `future_not_send`, because the core runs on one thread.
 
