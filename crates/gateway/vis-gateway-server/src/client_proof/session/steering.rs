@@ -4,6 +4,7 @@ pub(crate) mod delivery;
 pub(crate) mod executor;
 pub(crate) mod invitations;
 mod membership;
+pub(crate) mod mention;
 use super::{IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
 use crate::host::project_work;
@@ -80,6 +81,7 @@ pub(crate) struct Send<'a> {
     pub origin: &'a Origin,
     pub operation: [u8; 32],
     pub text: &'a str,
+    pub mention: Option<&'a mention::Mention>,
 }
 
 /// The host must pin active memberships, Space assignment and isolation for
@@ -255,13 +257,18 @@ impl<'a, R: Admissions> Desk<'a, R> {
                     if !current() {
                         return Err(Invalid);
                     }
-                    let committed = self
+                    let (committed, remaining) = self
                         .ledger
                         .update_guarded(current, expired, |state, leased| {
                             state.enter_project(self.executor, boot, self.project_epoch)?;
-                            commit(&live, state, target.human, leased).ok()
+                            let result = commit(&live, state, target.human, leased).ok()?;
+                            Some((result, mention::Pending::remaining(state)))
                         })
                         .map_err(|_| Invalid)?;
+                    access
+                        .host
+                        .pending
+                        .retain(self.ledger.scope(), &remaining)?;
                     finish(committed, &live, &|| {
                         current() && self.ledger.still_attached()
                     })
@@ -313,6 +320,9 @@ impl<'a, R: Admissions> Desk<'a, R> {
     ) -> Result<Phase, Invalid> {
         self.live(client, |desk, state, person| {
             let (revision, _) = desk.require(state, person, &desk.id, origin, Right::Send)?;
+            desk.host
+                .pending
+                .prune(scope_key(desk.owner, &desk.id, desk.personal), state)?;
             let receipt = state.receipts.get(&operation).ok_or(Invalid)?;
             (receipt.person == *person.as_bytes() && receipt.revision == revision)
                 .then_some(receipt.phase)
@@ -347,55 +357,75 @@ impl<'a, R: Admissions> Desk<'a, R> {
         client: &Client<'_, R>,
         request: Send<'_>,
     ) -> Result<Admission, Invalid> {
-        self.live(client, |desk, state, person| {
-            let (revision, _) =
-                desk.require(state, person, request.session, request.origin, Right::Send)?;
-            if request.operation == [0; 32] || request.text.trim().is_empty() {
-                return Err(Invalid);
-            }
-            let digest = Sha256::digest(request.text.as_bytes());
-            if let Some(saved) = state.receipts.get(&request.operation) {
-                return (saved.person == *person.as_bytes()
-                    && saved.revision == revision
-                    && saved.digest == digest
-                    && saved.phase != Phase::Withdrawn)
-                    .then_some(Admission::Retry(saved.phase))
-                    .ok_or(Invalid);
-            }
-            // Bound concurrent work, never lifetime throughput. A revoked
-            // start holds the execution slot but not a fresh grant's quota.
-            let mut pending = 0;
-            let mut active = 0;
-            let mut own = 0;
-            let revisions: std::collections::BTreeSet<_> =
-                state.grants.iter().map(|g| g.revision).collect();
-            for receipt in state.receipts.values() {
-                if matches!(receipt.phase, Phase::Pending | Phase::Started)
-                    && revisions.contains(&receipt.revision)
-                {
-                    active += 1;
-                    if receipt.person == *person.as_bytes() {
-                        own += 1;
-                        pending += usize::from(receipt.phase == Phase::Pending);
+        let _window = request.pin()?;
+        self.pinned(
+            client,
+            || None,
+            |desk, state, person, _| {
+                let (revision, _) =
+                    desk.require(state, person, request.session, request.origin, Right::Send)?;
+                if request.operation == [0; 32] || request.text.trim().is_empty() {
+                    return Err(Invalid);
+                }
+                let digest = request.digest(
+                    scope_key(desk.owner, &desk.id, desk.personal),
+                    person,
+                    revision,
+                )?;
+                desk.host
+                    .pending
+                    .prune(scope_key(desk.owner, &desk.id, desk.personal), state)?;
+                if let Some(saved) = state.receipts.get(&request.operation) {
+                    return (saved.person == *person.as_bytes()
+                        && saved.revision == revision
+                        && saved.digest == digest
+                        && saved.phase != Phase::Withdrawn)
+                        .then_some(Admission::Retry(saved.phase))
+                        .ok_or(Invalid);
+                }
+                // Bound concurrent work, never lifetime throughput. A revoked
+                // start holds the execution slot but not a fresh grant's quota.
+                let mut pending = 0;
+                let mut active = 0;
+                let mut own = 0;
+                let revisions: std::collections::BTreeSet<_> =
+                    state.grants.iter().map(|g| g.revision).collect();
+                for receipt in state.receipts.values() {
+                    if matches!(receipt.phase, Phase::Pending | Phase::Started)
+                        && revisions.contains(&receipt.revision)
+                    {
+                        active += 1;
+                        if receipt.person == *person.as_bytes() {
+                            own += 1;
+                            pending += usize::from(receipt.phase == Phase::Pending);
+                        }
                     }
                 }
-            }
-            if active >= ACTIVE_SESSION || own >= ACTIVE_PERSON || pending >= PENDING_LIMIT {
-                return Err(Invalid);
-            }
-            state
-                .admit(
-                    request.operation,
-                    Receipt {
-                        person: *person.as_bytes(),
-                        revision,
-                        digest,
-                        phase: Phase::Pending,
-                    },
-                )
-                .ok_or(Invalid)?;
-            Ok(Admission::New)
-        })
+                if active >= ACTIVE_SESSION || own >= ACTIVE_PERSON || pending >= PENDING_LIMIT {
+                    return Err(Invalid);
+                }
+                state
+                    .admit(
+                        request.operation,
+                        Receipt {
+                            person: *person.as_bytes(),
+                            revision,
+                            digest,
+                            phase: Phase::Pending,
+                        },
+                    )
+                    .ok_or(Invalid)?;
+                Ok(Admission::New)
+            },
+            |admission, desk, _| {
+                if admission == Admission::New
+                    && let Some(mention) = request.mention
+                {
+                    desk.host.pending.track(mention)?;
+                }
+                Ok(admission)
+            },
+        )
     }
     /// Only the session owner can authorize publication. A tool approval or
     /// send grant does not confer this right. This does not release the text.
@@ -406,6 +436,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
         request: Send<'_>,
         reply: &str,
     ) -> Result<Publication, Invalid> {
+        let _window = request.pin()?;
         self.live(client, |desk, state, actor| {
             if actor != desk.owner.human {
                 return Err(Invalid);
@@ -419,10 +450,14 @@ impl<'a, R: Admissions> Desk<'a, R> {
         client: &Client<'_, R>,
         request: Send<'_>,
     ) -> Result<Run, Invalid> {
+        let _window = request.pin()?;
         let scope = self.ledger.scope();
         let executor = self.executor;
         self.live(client, |desk, state, person| {
             desk.receipt(state, person, request, Phase::Pending)?;
+            desk.host
+                .pending
+                .prune(scope_key(desk.owner, &desk.id, desk.personal), state)?;
             state.claim(request.operation).ok_or(Invalid)?;
             Ok(Run {
                 scope,
@@ -451,11 +486,14 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 if !project_work::accepts(&self.access.id, self.project_epoch) {
                     return Err(Invalid);
                 }
-                self.ledger
+                let scope = self.ledger.scope();
+                let remaining = self
+                    .ledger
                     .update(
                         || self.access.root_current(),
                         |state| {
                             state.enter_project(self.executor, boot, self.project_epoch)?;
+                            live.host.pending.prune(scope, state).ok()?;
                             let stale = state
                                 .grants
                                 .iter()
@@ -480,10 +518,11 @@ impl<'a, R: Admissions> Desk<'a, R> {
                                 .map(|grant| (grant.person, grant.revision))
                                 .collect();
                             state.withdraw_revoked(&stale);
-                            Some(())
+                            Some(mention::Pending::remaining(state))
                         },
                     )
-                    .map_err(|_| Invalid)
+                    .map_err(|_| Invalid)?;
+                live.host.pending.retain(scope, &remaining)
             })
         })
     }
@@ -572,6 +611,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
         pin: impl FnOnce() -> Result<T, Invalid>,
         deliver: impl FnOnce() -> delivery::Delivery,
     ) -> Result<delivery::Delivery, Invalid> {
+        let _window = request.pin()?;
         self.pinned(
             client,
             || None,
@@ -617,7 +657,12 @@ impl<R: Admissions> Live<'_, '_, R> {
         let saved = state.receipts.get_mut(&request.operation).ok_or(Invalid)?;
         if saved.person != *person.as_bytes()
             || saved.revision != revision
-            || saved.digest != Sha256::digest(request.text.as_bytes())
+            || saved.digest
+                != request.digest(
+                    scope_key(self.owner, &self.id, self.personal),
+                    person,
+                    revision,
+                )?
             || saved.phase != from
         {
             return Err(Invalid);

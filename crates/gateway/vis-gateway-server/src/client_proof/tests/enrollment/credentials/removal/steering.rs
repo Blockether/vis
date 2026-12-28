@@ -228,6 +228,7 @@ pub(super) async fn exercise<'a>(
         origin: &direct,
         operation: [1; 32],
         text: "review",
+        mention: None,
     };
     assert!(desk.accept(&user, request).is_err());
     let version = desk.review(&owner).unwrap().version;
@@ -425,10 +426,44 @@ pub(super) async fn exercise<'a>(
     assert_eq!(view.rights().next().unwrap().1, &[Right::Send]);
     assert_eq!(view.pending_count(), 1);
     assert!(desk.leave(&owner, &view).is_err());
+    let explicit = |desk: &mut Desk<'_, Host>, send: Send<'_>| {
+        use crate::client_proof::session::steering::mention::{Address, Lease, Member, Window};
+        let Origin::Space(space) = send.origin else {
+            panic!("expected a Space")
+        };
+        desk.address(
+            &user,
+            Window {
+                gateway: owner.target.gateway,
+                space,
+                lease: Lease::new().unwrap(),
+                epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
+                sender: Member {
+                    human: person,
+                    stamp: [1; 32],
+                },
+                owner: Member {
+                    human: owner.target.human,
+                    stamp: [2; 32],
+                },
+                audience: &[[1; 32], [2; 32]],
+            },
+            Address::Session {
+                session: send.session,
+                operation: send.operation,
+                question: send.text,
+                selected: None,
+            },
+        )
+        .unwrap()
+        .unwrap()
+    };
     let wait = Send {
         operation: desk.operation(&user, &space, [88; 16]).unwrap(),
         ..mention
     };
+    let wait = explicit(&mut desk, wait);
+    let wait = wait.request();
     desk.accept(&phone, wait).unwrap();
     share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
     let mut peer = reopen();
@@ -456,6 +491,8 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &space, [2; 16]).unwrap(),
         ..mention
     };
+    let mention = explicit(&mut desk, mention);
+    let mention = mention.request();
     assert_eq!(desk.accept(&user, mention).unwrap(), Admission::New);
     assert_eq!(
         desk.accept(&phone, mention).unwrap(),
@@ -617,6 +654,8 @@ pub(super) async fn exercise<'a>(
             second.operation(&user, &origin, [2; 16]).unwrap(),
             copy.operation
         );
+        let copy = explicit(&mut second, copy);
+        let copy = copy.request();
         second.accept(&user, copy).unwrap();
         let stored = Ledger::open(&second_dir, scope, Slot(slot))
             .unwrap()
@@ -696,14 +735,20 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &space, [31; 16]).unwrap(),
         ..mention
     };
+    let orphan = explicit(&mut desk, orphan);
+    let orphan = orphan.request();
     let waiting = Send {
         operation: desk.operation(&user, &space, [32; 16]).unwrap(),
         ..mention
     };
+    let waiting = explicit(&mut desk, waiting);
+    let waiting = waiting.request();
     let unused = Send {
         operation: desk.operation(&user, &space, [33; 16]).unwrap(),
         ..mention
     };
+    let unused = explicit(&mut desk, unused);
+    let unused = unused.request();
     let queued = Send {
         operation: desk.operation(&user, &direct, [34; 16]).unwrap(),
         ..request
@@ -768,11 +813,15 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &space, [41; 16]).unwrap(),
         ..mention
     };
+    let in_space = explicit(&mut desk, in_space);
+    let in_space = in_space.request();
     let other_space = Send {
         operation: desk.operation(&user, &wrong, [42; 16]).unwrap(),
         origin: &wrong,
         ..mention
     };
+    let other_space = explicit(&mut desk, other_space);
+    let other_space = other_space.request();
     let in_session = Send {
         operation: desk.operation(&user, &direct, [43; 16]).unwrap(),
         ..request
@@ -844,6 +893,8 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &space, [52; 16]).unwrap(),
         ..mention
     };
+    let denied = explicit(&mut desk, denied);
+    let denied = denied.request();
     let stopped = Send {
         operation: desk.operation(&user, &direct, [53; 16]).unwrap(),
         ..request
@@ -922,6 +973,8 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &space, [54; 16]).unwrap(),
         ..mention
     };
+    let next = explicit(&mut desk, next);
+    let next = next.request();
     desk.accept(&phone, next).unwrap();
     desk.retire_stale(|_| Validity::Unknown).unwrap();
     assert!(desk.start(&phone, next).is_err());
@@ -932,6 +985,8 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&user, &space, [55; 16]).unwrap(),
         ..mention
     };
+    let removed = explicit(&mut desk, removed);
+    let removed = removed.request();
     desk.accept(&phone, removed).unwrap();
     desk.retire_stale(|_| Validity::Removed).unwrap();
     assert_eq!(
@@ -955,6 +1010,8 @@ pub(super) async fn exercise<'a>(
         operation: desk.operation(&phone, &space, [58; 16]).unwrap(),
         ..mention
     };
+    let active = explicit(&mut desk, active);
+    let active = active.request();
     desk.accept(&phone, active).unwrap();
     let active_run = desk.start(&user, active).unwrap();
     publish
@@ -1112,7 +1169,7 @@ pub(super) async fn exercise<'a>(
     share(&mut fresh, &owner, &user, direct.clone(), &Right::SHARED);
     assert!(fresh.start(&phone, queued).is_err());
     let row = sessions.members.owner(user.target.gateway, person).unwrap();
-    executor::exercise(
+    Box::pin(executor::exercise(
         &mut fresh,
         [&owner, &user, &phone],
         policy,
@@ -1123,7 +1180,7 @@ pub(super) async fn exercise<'a>(
         (generation, publish),
         &row,
         &dir.join("fail-advance"),
-    )
+    ))
     .await;
     fresh
 }

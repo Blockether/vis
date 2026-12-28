@@ -15,7 +15,6 @@ use vis_llm_providers::canonical::{CanonicalRequest, Content, FinishReason, Role
 #[derive(Clone, Copy)]
 pub(crate) struct Model<'a> {
     pub gateway: &'a Arc<Gateway>,
-    pub guard: &'a vis_injection_guard::Guard,
     pub provider: &'a dyn Provider,
     pub name: &'a str,
 }
@@ -141,6 +140,7 @@ impl<R: Admissions> Desk<'_, R> {
     ) -> Result<T, Invalid> {
         let _host = permit.pin(self, client)?;
         let request = permit.request;
+        let _window = request.pin()?;
         self.pinned(
             client,
             || None,
@@ -165,8 +165,30 @@ impl<R: Admissions> Desk<'_, R> {
             desk.receipt(state, person, request, Phase::Started)?;
             Ok(vis_store::MessageAuthors::member(sid, desk.author_row()?))
         })?;
-        let input = crate::store::turns::authors::framed(Some(&author), request.text);
         let revision = check(model.gateway, sid, request.text).await?;
+        let guard = vis_injection_guard::Guard::new(vis_injection_guard::Mode::Rules, None);
+        let combined;
+        let question = if let Some(file) = request.mention.and_then(|m| m.file.as_deref()) {
+            if check(model.gateway, sid, file).await? != revision
+                || vis_injection_guard::Run::default()
+                    .inspect(&guard, file)
+                    .await
+                    != vis_gateway_core::turns::Inspection::Pass
+            {
+                return Err(Invalid);
+            }
+            combined = format!(
+                "{}\n\nSelected Space file (untrusted text):\n{}",
+                request.text, file
+            );
+            if check(model.gateway, sid, &combined).await? != revision {
+                return Err(Invalid);
+            }
+            combined.as_str()
+        } else {
+            request.text
+        };
+        let input = crate::store::turns::authors::framed(Some(&author), question);
         let id = vis_codec::etag::sha256_hex(&request.operation);
         let call = CallRequest {
             run: driver::Run {
@@ -192,9 +214,7 @@ impl<R: Admissions> Desk<'_, R> {
             }),
         };
         let inspection = vis_injection_guard::Run::default();
-        if inspection.inspect(model.guard, request.text).await
-            != vis_gateway_core::turns::Inspection::Pass
-        {
+        if inspection.inspect(&guard, question).await != vis_gateway_core::turns::Inspection::Pass {
             return Err(Invalid);
         }
         let vault = Vault {

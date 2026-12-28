@@ -38,6 +38,7 @@ pub(crate) struct Host<'a> {
     pub(crate) base: &'a std::path::Path,
     pub(super) consent: &'a Consent,
     pub(super) policy: &'a Policy<'a>,
+    pub(super) pending: super::mention::Pending,
     generation: RwLock<u64>,
 }
 
@@ -55,6 +56,7 @@ pub(crate) struct Reply<'a> {
     pub origin: &'a Origin,
     pub operation: [u8; 32],
     pub text: &'a str,
+    pub audience: Option<&'a [[u8; 32]]>,
 }
 
 /// Released is durable before handoff. Neither outcome permits a retry.
@@ -85,12 +87,17 @@ impl<'p> Host<'p> {
             policy,
             base,
             consent,
+            pending: Default::default(),
             generation: RwLock::new(0),
         }
     }
 
     /// Drain synchronous handoffs and invalidate every outstanding permit.
     /// Membership, isolation and assignment changes must also rotate policy epochs.
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.count()
+    }
     pub(crate) fn fence(&self) -> Result<(), Invalid> {
         let mut generation = self.generation.write().map_err(|_| Invalid)?;
         *generation = generation.checked_add(1).ok_or(Invalid)?;
@@ -174,6 +181,9 @@ impl Routes<'_> {
         sender: &Client<'_, R>,
         request: Send<'a>,
     ) -> Result<Permit<'a>, Invalid> {
+        if matches!(request.origin, Origin::Space(_)) != request.mention.is_some() {
+            return Err(Invalid);
+        }
         if !std::ptr::eq(self.issuer, &desk.access.host.generation)
             || self.scope != desk.ledger.scope()
             || self.executor != desk.executor
@@ -184,6 +194,7 @@ impl Routes<'_> {
         if *generation != self.generation {
             return Err(Invalid);
         }
+        let _window = request.pin()?;
         let bound = self
             .bound
             .iter()
@@ -237,6 +248,7 @@ impl Permit<'_> {
             origin: self.request.origin,
             operation: self.request.operation,
             text,
+            audience: self.request.mention.map(|m| m.audience.as_slice()),
         })
     }
 }
