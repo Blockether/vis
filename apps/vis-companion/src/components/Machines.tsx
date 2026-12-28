@@ -21,7 +21,6 @@ import {
 } from '../lib/endpoints';
 import { machineLabel, typedLabel } from '../lib/fleet';
 import { onWake } from '../lib/wake';
-import { hasHardwarePointer } from '../lib/pointer';
 import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Alert } from '@/components/ui/alert';
@@ -845,6 +844,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
 }) {
   const [payload, setPayload] = useState(initialAddress);
   const [token, setToken] = useState('');
+  const tokenHasAddress = useRef(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const helpId = useId();
@@ -860,15 +860,9 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   // mid-pair aborted nothing and the panel's timer went on ticking.
   useEffect(() => () => stopRef.current?.abort(), []);
 
-  // A QR is scanned by the device in your HAND, pointed at the screen that printed
-  // it. Under a mouse this app IS that screen — a laptop's camera faces the reader,
-  // not the terminal — so the verb is not offered and its chunk is never fetched.
-  const canScan = !hasHardwarePointer();
-
   // Warm the scanner chunk once these controls are idle. Whoever is here is one
   // tap away from "Scan", and the fetch is off the launch critical path.
   useEffect(() => {
-    if (!canScan) return undefined;
     const ric = window.requestIdleCallback;
     if (typeof ric !== 'function') {
       const id = window.setTimeout(prefetchScanner, 1200);
@@ -876,7 +870,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
     }
     const handle = ric(prefetchScanner, { timeout: 3000 });
     return () => window.cancelIdleCallback?.(handle);
-  }, [canScan]);
+  }, []);
 
   // Handshake first: never save a gateway we cannot reach. We only persist a
   // gateway that actually answered — an unreachable URL/QR is rejected with a
@@ -968,7 +962,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   const person = isPersonInvitation(payload);
   const link = parsePairingUrl(payload);
   const address = link ? null : normalizeGatewayUrl(payload);
-  const asksToken = Boolean(address);
+  const asksToken = !link && !person;
 
   function checkInvitation(scan: string) {
     setPayload('');
@@ -1031,62 +1025,69 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         </Suspense>
       )}
 
-      <Input
-        actionOutside
-        action={(
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="How to get a pairing link"
-            title="How to get a pairing link"
-            aria-expanded={helpOpen}
-            aria-controls={helpId}
-            onClick={() => setHelpOpen(!helpOpen)}
-          >
-            <HelpIcon className="size-(--vis-icon-action)" />
-          </Button>
-        )}
-        aria-label="Pairing link or machine address"
-        placeholder={onInvite ? 'Invitation, pairing link or address' : 'Link or address'}
-        disabled={busy}
-        value={payload}
-        onChange={(event) => {
-          setPayload(event.target.value);
-          setToken('');
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && payload.trim() && !busy) void add();
-        }}
-        autoCapitalize="none"
-        autoCorrect="off"
-      />
-      {asksToken && (
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void add();
+      }}>
         <Input
-          className="mt-(--layout-sm)"
           actionOutside
-          type="password"
-          autoComplete="off"
-          aria-label="Bearer token"
+          action={(
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              aria-label="How to get a pairing link"
+              title="How to get a pairing link"
+              aria-expanded={helpOpen}
+              aria-controls={helpId}
+              onClick={() => setHelpOpen(!helpOpen)}
+            >
+              <HelpIcon className="size-(--vis-icon-action)" />
+            </Button>
+          )}
+          required
+          aria-label="Pairing link or machine address"
+          placeholder={onInvite ? 'Invitation, pairing link or address' : 'Link or address'}
           disabled={busy}
-          placeholder={initialAddress ? 'Bearer token' : 'Bearer token (optional on loopback)'}
-          value={token}
-          onChange={(event) => setToken(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !busy) void add();
+          value={payload}
+          onChange={(event) => {
+            const next = event.target.value;
+            setPayload(next);
+            if (tokenHasAddress.current || !next.trim() || parsePairingUrl(next) || isPersonInvitation(next)) setToken('');
+          }}
+          onBlur={() => {
+            if (payload.trim()) tokenHasAddress.current = true;
           }}
           autoCapitalize="none"
           autoCorrect="off"
         />
-      )}
+        {asksToken && (
+          <Input
+            className="mt-(--layout-sm)"
+            actionOutside
+            type="password"
+            autoComplete="off"
+            aria-label="Bearer token"
+            disabled={busy}
+            placeholder="Bearer token"
+            value={token}
+            onChange={(event) => {
+              tokenHasAddress.current = Boolean(payload.trim());
+              setToken(event.target.value);
+            }}
+            autoCapitalize="none"
+            autoCorrect="off"
+          />
+        )}
 
-      <div className="mt-(--layout-md) flex items-center icon-row">
-        <Button size="sm" onClick={add} disabled={busy || !payload.trim()}>
-          {busy ? 'Connecting…' : action}
-        </Button>
-        {canScan && (
+        <div className="mt-(--layout-md) flex items-center icon-row">
+          <Button type="submit" nativeClick disabled={busy}>
+            {busy ? 'Connecting…' : action}
+          </Button>
           <Button
             variant="ghost"
             size="icon"
+            type="button"
             aria-label="Scan QR"
             title="Scan QR"
             onClick={() => setScanning(true)}
@@ -1094,8 +1095,8 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
           >
             <ScanPairingIcon className={iconSize.action} />
           </Button>
-        )}
-      </div>
+        </div>
+      </form>
       {run && (
         <PairingProgress
           run={run}

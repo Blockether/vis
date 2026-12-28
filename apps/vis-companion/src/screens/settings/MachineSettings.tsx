@@ -56,7 +56,7 @@ import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { SettingsGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
-import { SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
+import { ConnectionPanel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, SkillSources, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingMachine, SettingState } from './setting-context';
 import { SettingField, SettingTag } from './SettingField';
@@ -854,14 +854,12 @@ function MachineGroups({ model, reconnect }: { model: MachineSectionsModel; reco
           </div>
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
-        <SettingsPanel title={`Connect to ${machineLabel(model.gateway)}`}>
-          <div className="flex flex-col items-start gap-(--layout-gap) px-(--layout-gutter) py-(--layout-md) text-left">
-            <Text as="p" variant="description">
-              {model.gateway.token ? 'This machine rejected the saved bearer token.' : 'No bearer token is saved for this machine.'}
-            </Text>
-            {reconnect}
-          </div>
-        </SettingsPanel>
+        <ConnectionPanel machine={machineLabel(model.gateway)}>
+          <Text as="p" variant="description">
+            {model.gateway.token ? 'This machine rejected the saved bearer token.' : 'No bearer token is saved for this machine.'}
+          </Text>
+          {reconnect}
+        </ConnectionPanel>
       ) : groups === null ? (
         <SettingsLoading />
       ) : groups.length === 0 ? (

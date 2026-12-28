@@ -133,6 +133,16 @@ export function SettingsSection({
     </SettingsPanel>
   );
 }
+export function ConnectionPanel({ machine, children }: { machine?: string; children: ReactNode }) {
+  return (
+    <SettingsPanel title={`Connect to ${machine ?? 'a machine'}`}>
+      <div className="flex flex-col items-start gap-(--layout-gap) px-(--layout-gutter) py-(--layout-md) text-left">
+        {children}
+      </div>
+    </SettingsPanel>
+  );
+}
+
 type SettingsPanelProps = {
   title: string;
   titleStatus?: ReactNode;

@@ -168,7 +168,7 @@ export function QrScanner({ onResult, onCancel }: Props) {
         const name = (cause as Error).name || '';
         setError(
           /NotAllowed|Security/i.test(name)
-            ? 'Camera access was denied — enable it in Settings ▸ Vis'
+            ? 'Camera access was denied. Allow camera access to scan a QR code.'
             : 'Could not start the camera preview',
         );
         setPhase('error');
@@ -250,8 +250,8 @@ export function QrScannerView({
     phase === 'busy'
       ? 'Decoding at full resolution — this takes a moment'
       : slowStart
-        ? 'Still waiting on the camera. If iOS asked for permission, tap Allow.'
-        : 'iOS may ask for camera permission';
+        ? 'Still waiting for the camera. Allow access if prompted.'
+        : 'Allow camera access if prompted';
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">

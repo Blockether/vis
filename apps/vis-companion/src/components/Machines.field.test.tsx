@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import userEvent from '@testing-library/user-event';
 import { pointing } from '../test-pointer';
 import { AddMachine } from './Machines';
 import type { GatewayConn } from '../lib/types';
@@ -57,10 +58,10 @@ describe('one field takes whatever the terminal printed', () => {
     });
   });
 
-  it('asks for the token only once a bare address is typed, and pairs with it', async () => {
+  it('shows the token before typing and accepts it with a bare address', async () => {
     const onAdd = vi.fn(async (_conn: GatewayConn) => {});
     render(<AddMachine onAdd={onAdd} />);
-    expect(tokenField()).toBeNull();
+    expect(tokenField()).toBeVisible();
     type('10.0.0.5:7890');
     const token = tokenField();
     expect(token).toBeVisible();
@@ -68,6 +69,22 @@ describe('one field takes whatever the terminal printed', () => {
     fireEvent.change(token!, { target: { value: 'tok' } });
     await pair();
     expect(onAdd.mock.calls[0][0]).toMatchObject({ url: 'http://10.0.0.5:7890', token: 'tok' });
+  });
+
+  it('keeps a token entered before typing the address', async () => {
+    render(<AddMachine onAdd={vi.fn()} />);
+    fireEvent.change(tokenField()!, { target: { value: 'manual' } });
+    await userEvent.type(field(), 'localhost:7890');
+    expect(tokenField()).toHaveValue('manual');
+  });
+
+  it('restores a blank token field when a pairing link is cleared', () => {
+    render(<AddMachine onAdd={vi.fn()} />);
+    fireEvent.change(tokenField()!, { target: { value: 'manual' } });
+    type(LINK);
+    expect(tokenField()).toBeNull();
+    type('');
+    expect(tokenField()).toHaveValue('');
   });
 
   it('does not echo rejected pairing secrets in an error', async () => {
@@ -118,7 +135,8 @@ it('drops a late verification when the connection form closes', async () => {
   });
   const view = render(<AddMachine onAdd={onAdd} onInvite={onInvite} />);
   type(invite);
-  fireEvent.keyDown(field(), { key: 'Enter' });
+  field().focus();
+  await userEvent.keyboard('{Enter}');
   view.unmount();
   expect(onInvite.mock.calls[0][1].aborted).toBe(true);
   await act(async () => finish());
@@ -131,7 +149,8 @@ it('never treats an unverified invitation as a machine address', async () => {
   const onInvite = vi.fn(async () => null);
   render(<AddMachine onAdd={onAdd} onInvite={onInvite} />);
   type(invite);
-  fireEvent.keyDown(field(), { key: 'Enter' });
+  field().focus();
+  await userEvent.keyboard('{Enter}');
   await screen.findByText(/Could not verify/);
   expect(onInvite).toHaveBeenCalledOnce();
   expect(onAdd).not.toHaveBeenCalled();
@@ -150,12 +169,16 @@ it('keeps pairing available while the terminal instructions are folded', () => {
   expect(field()).toBeVisible();
 });
 
-it('shows Connect alongside QR and help icons on touch screens', () => {
-  pointing('coarse');
+it.each(['fine', 'coarse'] as const)('shows Connect and QR with a %s pointer', (pointer) => {
+  pointing(pointer);
   render(<AddMachine onAdd={vi.fn()} />);
   const connect = screen.getByRole('button', { name: 'Connect' });
   expect(connect).toHaveTextContent('Connect');
-  expect(connect).toBeDisabled();
+  expect(connect).toBeEnabled();
+  expect(connect).toHaveAttribute('type', 'submit');
+  expect(field()).toBeRequired();
+  fireEvent.click(connect);
+  expect(fetch).not.toHaveBeenCalled();
   for (const name of ['Scan QR', 'How to get a pairing link']) {
     const button = screen.getByRole('button', { name });
     expect(button.querySelector('svg')).not.toBeNull();

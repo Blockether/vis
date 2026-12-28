@@ -62,7 +62,7 @@ import { MachineSettings, type MachineSection } from './settings/MachineSettings
 import { searchMachine } from './settings/machine-settings-model';
 import { machineLabel } from '../lib/fleet';
 import { SettingsBandsOpen } from './settings/settings-layout-context';
-import { SettingsPanel } from './settings/SettingsLayout';
+import { ConnectionPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
 
 type Page = 'app:general' | 'app:diagnostics' | MachineSection;
@@ -787,8 +787,8 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
     </SettingsBandsOpen.Provider>
   ) : model.isAdding ? (
     <SettingsPage.Provider value={pageHeader}>
-      <SettingsPanel title="Connect a machine">
-        <div ref={model.addRef} className="px-(--layout-gutter) py-(--layout-md)">
+      <ConnectionPanel>
+        <div ref={model.addRef} className="w-full">
           <AddMachine
             onInvite={model.onInvite}
             onAdd={async (conn, makeActive) => {
@@ -797,7 +797,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
             }}
           />
         </div>
-      </SettingsPanel>
+      </ConnectionPanel>
     </SettingsPage.Provider>
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
