@@ -234,6 +234,23 @@ ext.expose(Group(), name={name:?})
     }
 }
 
+/// The contract accepted such a setting, and the gateway left it out without a message.
+#[test]
+fn a_setting_with_wrong_editor_options_is_refused_with_its_place() {
+    let declaration = |slot: Value| {
+        json!({"contract_version":2,"name":"fixture","description":"Fixture test.","tools":[],
+            "version":"1","category":"tools","implementations":{"toy":"example.toy"},
+            "settings":[{"id":"mode","label":"Mode","type":"object","default":{},
+                "validate_fn":"check_mode","editor":"presets",
+                "editor_options":{"slots":[slot],"builtin":[]}}]})
+    };
+    let whole = declaration(json!({"id":"finish","label":"Finish"}));
+    assert!(rules::accepts(&whole));
+    let broken = declaration(json!({"id":"finish"}));
+    assert!(!rules::accepts(&broken));
+    assert_eq!(rules::broken_part(&broken), "Entry 1 of \"settings\"");
+}
+
 #[test]
 fn native_declaration_rules_match_the_shared_contract_fixtures() {
     for name in ["extension-declaration", "extension-v2"] {

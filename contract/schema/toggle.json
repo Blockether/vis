@@ -159,8 +159,8 @@
           "description": "Settings editor of an object setting, from the editor names of the gateway setting schema."
         },
         "editor_options": {
-          "type": "object",
-          "description": "Static data that the editor of an object setting needs. Only a presets editor has it, as presets_options of the gateway setting schema says."
+          "$ref": "gateway.json#/$defs/presets_options",
+          "description": "Static data that the editor of an object setting needs. Only a presets editor has it."
         },
         "validate_fn": {
           "description": "Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person."

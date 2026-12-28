@@ -89,7 +89,6 @@
 //   toggle.json/$defs/contribution/properties/check_fn
 //   toggle.json/$defs/contribution/properties/choices/items
 //   toggle.json/$defs/contribution/properties/default
-//   toggle.json/$defs/contribution/properties/editor_options
 //   toggle.json/$defs/contribution/properties/on_change_fn
 //   toggle.json/$defs/contribution/properties/preview_fn
 //   toggle.json/$defs/contribution/properties/validate_fn
@@ -7477,7 +7476,7 @@ export interface ToggleContribution {
   /** Settings editor of an object setting, from the editor names of the gateway setting schema. */
   editor?: string;
   /** Static data that the editor of an object setting needs. */
-  editor_options?: { [key: string]: JsonValue };
+  editor_options?: PresetsOptions;
   /** Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person. */
   validate_fn?: JsonValue;
   /** Local callback that receives a slot id and a slot value and previews them, for an editor with is_previewable. */
