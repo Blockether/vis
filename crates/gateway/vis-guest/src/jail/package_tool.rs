@@ -35,21 +35,29 @@ struct PackageReply {
     error: Value,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 struct PackageError {
     message: String,
+}
+
+/// Read a JSON object. A derived reader alone also takes a list as the fields in
+/// their order.
+fn object<'de, T: Deserialize<'de>>(value: &'de Value) -> Option<T> {
+    value
+        .is_object()
+        .then(|| T::deserialize(value).ok())
+        .flatten()
 }
 
 /// Read the reply of a package tool that ended. A refusal gives its own text as the error.
 pub fn package_reply(bytes: &[u8], status: ExitStatus) -> io::Result<Value> {
     let reply: Value = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-    let PackageReply { ok, error } = PackageReply::deserialize(&reply).unwrap_or_default();
+    let PackageReply { ok, error } = object(&reply).unwrap_or_default();
     let refusal = match ok {
         Some(true) if status.success() => return Ok(reply),
         Some(true) => "Make the package tool exit with status zero on success.".into(),
-        Some(false) => PackageError::deserialize(error)
-            .map(|error| error.message)
-            .ok()
+        Some(false) => object(&error)
+            .map(|PackageError { message }| message)
             .filter(|message| !message.trim().is_empty())
             .unwrap_or_else(|| {
                 "The package tool refused the operation. Check its error reply.".into()

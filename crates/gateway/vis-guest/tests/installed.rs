@@ -596,6 +596,12 @@ fn a_package_tool_reply_gives_its_answer_or_its_refusal() {
             "Set ok to true or false in the package tool reply.",
         ),
         ("{}", "Set ok to true or false in the package tool reply."),
+        // A derived reader takes a list as the fields in their order.
+        (
+            "[true,[]]",
+            "Set ok to true or false in the package tool reply.",
+        ),
+        (r#"{"ok":false,"error":["No network."]}"#, refused),
     ] {
         assert_eq!(read(reply).unwrap_err().to_string(), text, "{reply}");
     }
