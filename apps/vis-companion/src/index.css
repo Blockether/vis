@@ -550,6 +550,16 @@ ol.markdown-list > li::before {
   margin-left: calc(var(--layout-marker) - var(--item-column));
 }
 
+/* "- a" right below "1. One" starts a list of its own. It still reads as one list, so the
+   lists stand as close as the points. */
+.markdown-list + .markdown-list {
+  margin-top: var(--layout-hairline);
+}
+
+.markdown-list:has(+ .markdown-list) {
+  margin-bottom: 0;
+}
+
 /* A table or code beside a list or inside an item continues the list, so the space around it
    stays close to the space between the points. */
 .markdown-list + :is([aria-label="Table"], [data-code-block]),

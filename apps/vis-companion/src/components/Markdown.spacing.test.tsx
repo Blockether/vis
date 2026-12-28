@@ -47,3 +47,20 @@ it('moves each nested list in by one marker, whatever the marker of its item is'
   expect(numbered).toContain('--item-column: var(--marker-column, var(--layout-counter));');
   expect(nested).toContain('margin-left: calc(var(--layout-marker) - var(--item-column));');
 });
+
+// User report: a list right below "1." stood far away. Without an indent it is a list of its own.
+it.each(['1. One\n- a\n- b\n\n2. Two', '1. One\n\n- a\n- b\n\n2. Two', '1. One\n  - a\n  - b\n2. Two'])('keeps lists that follow each other as close as points: %j', (text) => {
+  const style = document.createElement('style');
+  style.dataset.test = '';
+  style.textContent = [...css.matchAll(/^\.markdown-list[^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
+    .filter((rule) => rule.includes('+ .markdown-list')).join('\n').replaceAll('var(--layout-hairline)', '2px');
+  document.head.append(style);
+  render(<Markdown>{text}</Markdown>);
+  const lists = screen.getAllByRole('list');
+  expect(lists).toHaveLength(3);
+  for (const list of lists.slice(1)) {
+    expect(list.previousElementSibling).toHaveClass('markdown-list');
+    expect(getComputedStyle(list).marginTop).toBe('2px');
+    expect(getComputedStyle(list.previousElementSibling!).marginBottom).toBe('0px');
+  }
+});
