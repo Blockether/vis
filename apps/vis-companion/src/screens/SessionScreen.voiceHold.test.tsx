@@ -146,6 +146,32 @@ describe('a press on the microphone during dictation', () => {
     expect(editor().value).toBe('Raz, dwa. trzy cztery pięć sześć');
   });
 
+  // The final can have fewer words than the preview. In silence no later reading replaces the rest.
+  it('leaves no gray word behind when the final joins two words', async () => {
+    const local = { ...capabilities, features: { ...capabilities.features,
+      voice: { enabled: true, model: { status: 'ready', engine: 'gigaam-local' } } } };
+    const socket = { readyState: 1, close: vi.fn(), onmessage: (_: MessageEvent) => {}, onclose: () => {}, send: vi.fn() };
+    const reply = (row: object) => act(async () => socket.onmessage(new MessageEvent('message', {
+      data: JSON.stringify({ speech_detected: true, ...row }),
+    })));
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => local, capabilities: async () => local,
+      voiceModel: async () => local.features.voice.model, openDictation: async () => socket as unknown as WebSocket,
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Dictate message/ }));
+    await screen.findByRole('button', { name: 'Finish dictation' });
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onStream!(new Int16Array(30000), 0));
+    await reply({ sample_offset: 20000, phrase: 0, final: false, text: 'wrzuć to na git hub' });
+    const segment = options!.onSegment!(
+      new Blob([new Uint8Array(44), new Int16Array(25000)]), new AbortController().signal,
+    );
+    await waitFor(() => expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('"final":true')));
+    await reply({ sample_offset: 25000, phrase: 0, final: true, text: 'Wrzuć to na GitHub.' });
+    await act(async () => segment);
+    expect(editor().value).toBe('Wrzuć to na GitHub.');
+  });
+
   it('captures on press and does not stop again on the trailing click', async () => {
     renderSessionScreen({ client: {
       cachedCapabilities: () => capabilities,
@@ -364,8 +390,9 @@ describe('a press on the microphone during dictation', () => {
       constructor(...ranges: Range[]) { super(ranges); }
     });
     onTestFinished(() => { vi.unstubAllGlobals(); });
-    const { transcribeVoice } = await startDictation();
+    // No frame may run: on a busy machine it writes the words before the test looks.
     vi.stubGlobal('requestAnimationFrame', () => 1);
+    const { transcribeVoice } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
     transcribeVoice.mockResolvedValueOnce({ text: 'Pierwsze zdanie.' });
     await act(async () => options!.onSegment!(new Blob(['first']), new AbortController().signal));

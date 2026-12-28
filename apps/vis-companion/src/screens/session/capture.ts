@@ -142,7 +142,8 @@ export function buildVoiceCapture({
         setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
       }
       // The words after the pause stay on screen until the gateway reads them as a new phrase.
-      after = wordsAfter(before, confirmed || held);
+      // The final may join two words of the preview: "git hub" is then "GitHub".
+      after = wordsAfter(before, follow(held || fallback || '', confirmed));
       held = '';
       if (!line) readingRef.current = {};
       const rest = shown();

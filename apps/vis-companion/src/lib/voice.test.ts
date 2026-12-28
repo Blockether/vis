@@ -664,6 +664,85 @@ it('keeps a short tail with its phrase until the next sentence is established', 
   expect(sent + (await tail).size - 44).toBe(32000 * 9.57);
 });
 
+// Reported: after the last sentence of a dictation the words stayed gray until Stop. A phrase
+// ended only when the speaker went on after the pause.
+it.each([['a stream', true], ['WAV uploads', false]])('ends a phrase when the speaker stays quiet, with %s', async (_, streams) => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: streams ? () => true : undefined });
+  const speak = async (seconds: number, level?: number) => {
+    for (let n = 0; n < seconds * 10; n++) feed(0.1, level);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  await speak(2);
+  await speak(1.4, 0);
+  expect(onSegment).not.toHaveBeenCalled();
+  await speak(0.2, 0);
+  expect(onSegment).toHaveBeenCalledOnce();
+  // Silence alone is not a phrase.
+  await speak(8, 0);
+  expect(onSegment).toHaveBeenCalledOnce();
+  await speak(1);
+  await speak(1.6, 0);
+  expect(onSegment).toHaveBeenCalledTimes(2);
+  await recording.cancel();
+});
+
+// Each second of silence lowers the mean of the audio. The noise of the room must not count as speech then.
+it('ends a short phrase after a long silence in a room with noise', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
+  const noise = 0.0063;
+  for (let n = 0; n < 60; n++) feed(0.1, noise);
+  feed(0.5);
+  for (let n = 0; n < 14; n++) feed(0.1, noise);
+  expect(onSegment).not.toHaveBeenCalled();
+  for (let n = 0; n < 2; n++) feed(0.1, noise);
+  expect(onSegment).toHaveBeenCalledOnce();
+  await recording.cancel();
+});
+
+it('does not end a phrase while the speaker goes on softly', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
+  feed(2);
+  // Soft words 18 dB below the first ones, with short gaps.
+  for (let n = 0; n < 10; n++) {
+    feed(0.06, 0.025);
+    feed(0.14, 0.0005);
+  }
+  expect(onSegment).not.toHaveBeenCalled();
+  await recording.cancel();
+});
+
+it('does not end a phrase after a click', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
+  feed(1, 0);
+  feed(0.06);
+  for (let n = 0; n < 30; n++) feed(0.1, 0);
+  // Noise that only a very quiet microphone hears.
+  feed(0.5, 0.002);
+  for (let n = 0; n < 30; n++) feed(0.1, 0);
+  expect(onSegment).not.toHaveBeenCalled();
+  await recording.cancel();
+});
+
+it('does not count the silence before a phrase as a part of it', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: () => true });
+  feed(5.5, 0);
+  feed(1.5);
+  feed(0.4, 0);
+  feed(2);
+  expect(onSegment).not.toHaveBeenCalled();
+  await recording.cancel();
+});
+
 it('keeps the complete WAV when the streaming connection fails', async () => {
   const feed = dictationAudio();
   const onPreview = vi.fn(async (_wav: Blob) => {});

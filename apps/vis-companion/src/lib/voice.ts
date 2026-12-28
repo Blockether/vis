@@ -152,6 +152,13 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
 // preview covers only the phrase still being spoken.
 const PHRASE_SECONDS = 6;
 
+// After this much quiet the speaker is done. The words of a phrase of any length then stay in the
+// draft: nobody knows when the next phrase starts.
+const SILENCE_SECONDS = 1.5;
+
+// Less sound than this, in steps of 20 ms, is a click and not a phrase.
+const LEAST_VOICED_STEPS = 5;
+
 // The gateway holds at most 30 seconds of one phrase.
 const MAX_STREAM_SECONDS = 25;
 
@@ -166,6 +173,8 @@ interface Loudness {
   /** A step at or below this energy is quiet: a tenth of the RMS of all the audio. */
   quiet: number;
 }
+
+const mean = (energy: number[]) => energy.reduce((total, e) => total + e, 0) / (energy.length || 1);
 
 // Match the pause rule of vis-inference-c.
 function loudness(frames: Int16Array[], rate: number): Loudness {
@@ -183,14 +192,14 @@ function loudness(frames: Int16Array[], rate: number): Loudness {
       }
     }
   }
-  return { step, energy, quiet: (0.01 * energy.reduce((total, e) => total + e, 0)) / energy.length };
+  return { step, energy, quiet: 0.01 * mean(energy) };
 }
 
 // A pause is 300 ms of quiet. Returns the centre of the last pause at least two seconds in, or 0.
 // A stream takes the first pause that leaves a whole phrase before it: short phrases read badly.
-function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): number {
-  const { step, energy, quiet } = loudness(frames, rate);
-  const first = streaming ? PHRASE_SECONDS * 50 : 100;
+// The quiet before the first word is not a part of the phrase.
+function pauseCut({ step, energy, quiet }: Loudness, streaming: boolean): number {
+  const first = streaming ? energy.findIndex((e) => e > quiet) + PHRASE_SECONDS * 50 : 100;
   let cut = 0;
   let voiced = 0;
   let run = 0;
@@ -205,6 +214,22 @@ function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): numbe
     }
   }
   return streaming ? 0 : cut;
+}
+
+// Returns the centre of the quiet at the end when the speaker is done, or 0.
+function silenceCut({ step, energy, quiet: pause }: Loudness, rate: number): number {
+  // Silence lowers the mean of all the audio until the noise of the room counts as speech. Steady noise
+  // at the end is quiet up to 20 dB below the loud steps.
+  const loud = mean(energy.filter((e) => e >= 100 * pause));
+  const noise = mean(energy.slice(-SILENCE_SECONDS * 50));
+  const quiet = Math.max(pause, Math.min(0.01 * loud, 4 * noise));
+  let end = energy.length;
+  while (end && energy[end - 1] <= quiet) end--;
+  if (energy.length - end < SILENCE_SECONDS * 50) return 0;
+  const heard = Math.max(quiet, step * STOP_QUIET_RMS ** 2);
+  if (energy.filter((e) => e > heard).length < LEAST_VOICED_STEPS) return 0;
+  const cut = Math.floor((end + energy.length) / 2) * step;
+  return cut >= FIRST_PREVIEW_SECONDS * rate ? cut : 0;
 }
 
 // Does the audio end in a clear pause? Noise less than 20 dB below the RMS never counts as one.
@@ -325,9 +350,14 @@ class DictationBuffer {
   private drain() {
     if (this.paused || this.pending || this.samples < this.retryAt) return;
     for (;;) {
-      // Keep short tails with the preceding sentence. A pause alone cannot
+      // Keep short tails with the preceding sentence. A short pause alone cannot
       // tell us whether the speaker will start a full new phrase.
-      let count = this.samples >= PHRASE_SECONDS * this.rate ? pauseCut(this.frames, this.rate, !!this.stream) : 0;
+      let count = 0;
+      if (this.samples >= SILENCE_SECONDS * this.rate) {
+        const heard = loudness(this.frames, this.rate);
+        if (this.samples >= PHRASE_SECONDS * this.rate) count = pauseCut(heard, !!this.stream);
+        count ||= silenceCut(heard, this.rate);
+      }
       if (!count && this.samples > 20 * this.rate) count = dictationCut(this.frames, this.rate);
       if (!count) break;
       let left = count;
