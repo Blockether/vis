@@ -467,6 +467,23 @@ fn a_cleared_goal_is_told_to_the_model_in_one_turn() {
     assert_eq!(goal.told_in("t2", 300), None);
 }
 
+/// The store keeps the goal as this JSON, and its type is the one of the wire. When a change of the
+/// wire breaks this test, the goals of all sessions need a migration.
+#[test]
+fn a_stored_goal_reads_and_writes_the_same_json() {
+    let old = r#"{"id":"g","objective":"Build","status":"active","iteration_budget":null,"tokens_used":7,"time_used_ms":9,"revision":2,"version":1,"created_at":100,"updated_at":200,"iterations_used":3}"#;
+    let new = r#"{"id":"g","objective":"Build","status":"paused","history":[{"status":"active","changed_at":100,"actor":"user","reason":"goal_set"},{"status":"paused","changed_at":200,"actor":"gateway","reason":"turn_failed","turn_id":"t1"}],"iteration_budget":5,"tokens_used":7,"time_used_ms":9,"revision":2,"version":1,"created_at":100,"updated_at":200,"iterations_used":3}"#;
+    for stored in [old, new] {
+        let goal: Goal = serde_json::from_str(stored).unwrap();
+        assert_eq!(serde_json::to_string(&goal).unwrap(), stored);
+        assert_eq!(goal.id, "g");
+        assert_eq!((goal.revision, goal.iterations_used), (2, 3));
+    }
+    let goal: Goal = serde_json::from_str(new).unwrap();
+    let last = goal.last_change().unwrap();
+    assert_eq!(last.reason, goal::Reason::TurnFailed);
+}
+
 #[test]
 fn goal_history_preserves_known_causes_and_bounds_the_snapshot() {
     let first = Goal::replace(None, "g".into(), "Build", None, 100).unwrap();
