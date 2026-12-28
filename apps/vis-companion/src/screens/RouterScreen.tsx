@@ -13,7 +13,7 @@ import { Item } from '@/components/ui/item';
 import { LevelSlider } from '@/components/ui/level-slider';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
-import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
 import type { ChoiceControl } from '../components/ComposerResponseControls';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
@@ -39,8 +39,8 @@ interface Props {
   onClose: () => void;
   /** The model the person picked. */
   onPicked?: (pref: SessionModelPair) => void;
-  /** Open the settings of a provider that cannot run a turn now. */
-  onManageProvider?: (providerId: string) => void;
+  /** Open the provider settings: of one that cannot run a turn now, or of all, to add one. */
+  onManageProvider?: (providerId?: string) => void;
   /**
    * Choose mode, for a models setting: a pick goes here instead of the session pin.
    * Resolves true when the choice is saved.
@@ -172,10 +172,10 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider,
   const listed = defaultFirstProviders(providers ?? []).filter((provider) =>
     isProviderAuthed(provider) || (!onChoose && providerAuthState(provider) === 'rejected'));
   const rows = [...listed.filter((provider) => !isBlocked(provider)), ...listed.filter(isBlocked)];
-  const manage = (provider: RouterProvider) => {
+  const manage = (provider?: RouterProvider) => {
     if (!onManageProvider) return;
     onClose();
-    onManageProvider(provider.id);
+    onManageProvider(provider?.id);
   };
   const choose = (provider: RouterProvider, model: string) =>
     isBlocked(provider) ? manage(provider) : void pick(provider, model);
@@ -208,7 +208,7 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider,
 type PickerView = ReturnType<typeof usePicker>;
 
 function AnchoredPicker({ picker, options }: { picker: PickerView; options: Props }) {
-  const { onChoose, onClose, reasoning, knobs } = options;
+  const { onChoose, onClose, onManageProvider, reasoning, knobs } = options;
   const { pref, pick, picking, providers, err, expanded, setExpanded, query, setQuery, at, panel,
     isPinned, isBlocked, isAccountBlocked, manage, choose, rows, words, matches, onSearchKey } = picker;
   const open = rows.filter((provider) => !isBlocked(provider));
@@ -270,6 +270,17 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
             {rows.map(railItem)}
+            {onManageProvider && (
+              <ButtonBase
+                type="button"
+                aria-label="Add provider"
+                title="Add provider"
+                onClick={() => manage()}
+                className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-muted transition-colors hover:text-fg"
+              >
+                <PlusIcon className="size-(--vis-icon-action)" />
+              </ButtonBase>
+            )}
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -341,7 +352,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
 }
 
 function ModelDialog({ picker, options }: { picker: PickerView; options: Props }) {
-  const { onChoose, onClose } = options;
+  const { onChoose, onClose, onManageProvider } = options;
   const { pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery,
     isPinned, isBlocked, isAccountBlocked, manage, choose, rows, words, matches, hasModels, onSearchKey } = picker;
   return (
@@ -468,6 +479,12 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
                 </div>
               );
             })}
+            {providers !== null && onManageProvider && (
+              <Item className="min-w-0 gap-(--layout-md) text-muted" onClick={() => manage()}>
+                <PlusIcon className="size-(--vis-icon-action)" />
+                Add provider
+              </Item>
+            )}
           </div>
         )}
       </DialogContent>

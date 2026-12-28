@@ -114,8 +114,9 @@ describe('a provider that cannot run a turn now', () => {
     render(<ProviderRouterDialog client={client} sid="s1" pin={{ provider: 'anthropic', model: 'claude-opus-5' }}
       onClose={onClose} onManageProvider={onManageProvider} anchor={document.body} />);
     const rail = await screen.findByRole('navigation', { name: 'Providers' });
-    await waitFor(() => expect(within(rail).getAllByRole('button')).toHaveLength(rows.length));
-    return { rail, set, onManageProvider, onClose, logos: () => within(rail).getAllByRole('button') };
+    const logos = () => within(rail).getAllByRole('button').filter((button) => button.title !== 'Add provider');
+    await waitFor(() => expect(logos()).toHaveLength(rows.length));
+    return { rail, set, onManageProvider, onClose, logos };
   }
 
   it('stands last in gray, and a press opens its settings', async () => {
@@ -153,6 +154,26 @@ describe('a provider that cannot run a turn now', () => {
     expect((await openAnchored([spent({ accounts: all }), free])).logos()[1]).toHaveClass('grayscale');
     const { logos } = await openAnchored([spent({ limits: report('anthropic', true, -60_000) }), free]);
     expect(logos()[0]).toHaveAccessibleName('Anthropic');
+  });
+
+  // User request: a plus after the providers, as the way to set up one more.
+  it('ends the providers with a plus that opens the provider settings', async () => {
+    const { rail, onManageProvider, onClose } = await openAnchored([spent(), free]);
+    const plus = within(rail).getByRole('button', { name: 'Add provider' });
+    expect(within(rail).getAllByRole('button').at(-1)).toBe(plus);
+    fireEvent.click(plus);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onManageProvider).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
+  it('has the plus in the dialog too, and none where the settings cannot open', () => {
+    cleanup();
+    const onManageProvider = vi.fn();
+    render(<ProviderRouterDialog client={STORY_FLEET_CLIENT} sid={STORY_SESSION.id} onClose={noop} onManageProvider={onManageProvider} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
+    expect(onManageProvider).toHaveBeenCalledExactlyOnceWith(undefined);
+    openFleet();
+    expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull();
   });
 
   // A model order in settings outlives today's quota.
