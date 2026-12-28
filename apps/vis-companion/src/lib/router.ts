@@ -17,6 +17,7 @@
 
 export type Route =
   | { name: 'sessions' }
+  | { name: 'space'; id: string }
   | { name: 'session'; sid: string; gw?: string; app?: string };
 
 /** Parse `window.location.hash` into a Route. Unknown hashes → sessions. */
@@ -25,6 +26,9 @@ export function parseRoute(hash: string): Route {
   if (!raw || raw === '/' || raw === '') return { name: 'sessions' };
   const [pathPart, queryPart = ''] = raw.split('?');
   const segs = pathPart.split('/').filter(Boolean);
+  if (segs.length === 2 && segs[0] === 'space' && /^[a-zA-Z0-9_-]+$/.test(segs[1])) {
+    return { name: 'space', id: segs[1] };
+  }
   if (segs[0] === 's' && segs[1]) {
     const params = new URLSearchParams(queryPart);
     const gw = params.get('gw');

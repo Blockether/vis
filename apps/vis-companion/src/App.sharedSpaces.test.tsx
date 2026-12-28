@@ -1,0 +1,40 @@
+// @vitest-environment jsdom
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { renderApp } from './app-harness';
+import { PIN, READER, ROLE } from './lib/identity-transport';
+
+it.each(['member', 'owner'])('opens a shared chat as a main pane for a signed-in %s', async role => {
+  localStorage.setItem(PIN, 'a'.repeat(64));
+  localStorage.setItem(READER, 'b'.repeat(64));
+  localStorage.setItem(ROLE, role);
+  vi.stubGlobal('BroadcastChannel', class {
+    onmessage?: (event: { data: unknown }) => void;
+    postMessage(data: object) {
+      const bearer = `Vis-Identity ${'ab'.repeat(32)}.${'ef'.repeat(64)}`;
+      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer, since: Date.now() } }));
+    }
+  });
+  const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true, routes: {
+    identitySigner: new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
+    identityChat: ({ params }) => params.action === 'list'
+      ? { spaces: [{ id: 'shared-one', name: 'Design', publish: true }] }
+      : { messages: [], more: false, audience: 'team', people: [{ id: 'me', name: 'Me', mine: true }] },
+  } }] });
+  try {
+    const list = await screen.findByRole('navigation', { name: 'Shared Spaces' });
+    fireEvent.click(within(list).getByRole('button', { name: 'Design' }));
+    const chat = await screen.findByRole('region', { name: 'Chat in Design' });
+    expect(chat.closest('[role="dialog"]')).toBeNull();
+    expect(await within(chat).findByText('No messages in this chat.')).toBeVisible();
+    expect(location.hash).toBe('#/space/shared-one');
+    expect(view.requests.some(call => call.params.sid === 'shared-one')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
+    await waitFor(() => expect(chat).not.toBeInTheDocument());
+  } finally {
+    view.unmount();
+    view.restore();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  }
+});

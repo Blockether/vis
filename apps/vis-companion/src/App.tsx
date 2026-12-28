@@ -51,6 +51,7 @@ import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
 import { canOpenApp } from './lib/app-view';
 import type { LiveView } from './lib/live-view';
+import { SpaceConversation } from './components/SharedSpaceChat';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { IncompatibleScreen } from './screens/IncompatibleScreen';
 import { useVisualViewportShell } from './lib/viewport';
@@ -328,14 +329,15 @@ function shellLayout({ gateways, gateway, sessions, isDesk }: ShellState) {
   const { openTarget, routeApplied, isSidebarShown, searching } = sessions;
   // A session already open keeps its own screen; the offline gate is about the
   // list, not about the transcript you are reading.
-  const blocked = !!offline && !openTarget;
+  const spaceOpen = !!sessions.spaceId && sessions.signedIn;
+  const blocked = !!offline && !openTarget && !spaceOpen;
   const hasConn = conns.length > 0 && !!active && !blocked;
   const isIncompatible = !!sessionConn && !!compat && !compat.isCompatible;
 
   const shellView = shellScreen({
-    isSessionOpen: !!openTarget,
-    isSessionReady: !!client && !!subscriptions,
-    isIncompatible,
+    isSessionOpen: !!openTarget || spaceOpen,
+    isSessionReady: spaceOpen || (!!client && !!subscriptions),
+    isIncompatible: !spaceOpen && isIncompatible,
     hasConn,
   });
   // THE DESK SPLITS THE SHELL: the list is a sidebar and the transcript, or the
@@ -358,7 +360,7 @@ function shellLayout({ gateways, gateway, sessions, isDesk }: ShellState) {
     canSplit,
     isSplit,
   });
-  return { shellView, blocked, canSplit, isSidebarUp, isChromeVisible, sessionsMounted, sessionsVisible, listBox, isScreenUp };
+  return { shellView, spaceOpen, blocked, canSplit, isSidebarUp, isChromeVisible, sessionsMounted, sessionsVisible, listBox, isScreenUp };
 }
 
 type ShellLayout = ReturnType<typeof shellLayout>;
@@ -366,7 +368,7 @@ type ShellLayout = ReturnType<typeof shellLayout>;
 function sessionNavigation(
   { isSidebarShown, toggleSidebar, previousSession, nextSession, leaveSession, newHere, startNewHere, searching, openSearch }: AppNavigation,
   { openSettings, setSettingsDestination }: ShellState['settings'],
-  { isSidebarUp, canSplit, isScreenUp, sessionsMounted }: ShellLayout,
+  { isSidebarUp, canSplit, isScreenUp, sessionsMounted, spaceOpen }: ShellLayout,
 ) {
   // The sidebar toggle and the history arrows belong to the session view. The one exception:
   // with the sidebar put away, the empty pane keeps the toggle that brings it back. There
@@ -388,7 +390,7 @@ function sessionNavigation(
     <SidebarToggle className="w-auto! mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? (
-    isScreenUp && <div className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap)">{sidebarToggle}{arrows}</div>
+    (isScreenUp || spaceOpen) && <div className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap)">{sidebarToggle}{arrows}</div>
   ) : (
     <div data-window-top data-tauri-drag-region className="edge-start flex shrink-0 items-center gap-(--layout-icon-gap) window-top:pl-(--layout-sheet)">
       {canSplit ? (
@@ -399,7 +401,7 @@ function sessionNavigation(
         </Button>
       )}
       {arrows}
-      {canSplit && (
+      {canSplit && !spaceOpen && (
         <Button size="icon" variant="ghost" aria-label="New session" aria-busy={newHere.isBusy || undefined}
           title={newHere.error ?? 'New session in this project'}
           className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || newHere.isBusy} onClick={() => void startNewHere()}>
@@ -539,6 +541,9 @@ function SessionRail({
         // WHICH ROW THE TRANSCRIPT BELONGS TO. On a desk the list stands beside
         // the session it opened, so that row wears the open session's mark.
         openSession={openTarget}
+        sharedSpaces={Array.isArray(sessions.sharedSpaces) ? sessions.sharedSpaces : undefined}
+        spaceId={sessions.spaceId}
+        onOpenSpace={sessions.openSpace}
         // A parked share turns this list into the chooser it already is:
         // the row the human taps IS the destination.
         share={pendingShare}
@@ -608,6 +613,19 @@ function SessionStack({
   );
 }
 
+function SpacePane({ sessions, navigation }: { sessions: AppNavigation; navigation: React.ReactNode }) {
+  const { sharedSpaces, spaceId, refreshSpaces } = sessions;
+  const space = Array.isArray(sharedSpaces) && sharedSpaces.find(item => item.id === spaceId);
+  return <div className="flex h-full min-w-0 flex-1 flex-col">
+    <div data-window-band className="flex h-[var(--rail-band)] shrink-0 items-center">{navigation}</div>
+    <div className="min-h-0 flex-1 overflow-y-auto edge-start edge-end pb-(--layout-safe-bottom-plus-md)">
+      {space ? <SpaceConversation key={space.id} space={space} /> : sharedSpaces === 'failed' ? (
+        <Button variant="outline" onClick={refreshSpaces}>Retry loading Shared Spaces</Button>
+      ) : <p role="status">{sharedSpaces ? 'This Space is no longer available.' : 'Loading chat…'}</p>}
+    </div>
+  </div>;
+}
+
 function SessionWorkspace({ state, layout, stack }: { state: ShellState; layout: ShellLayout; stack: PaneStack }) {
   const { gateway, sessions, settings } = state;
   const { sessionConn, compat } = gateway;
@@ -630,6 +648,7 @@ function SessionWorkspace({ state, layout, stack }: { state: ShellState; layout:
       {canSplit && shellView === 'sessions' && (
         <EmptyPane navigation={navigation} />
       )}
+      {layout.spaceOpen && shellView === 'session' && <SpacePane sessions={sessions} navigation={navigation} />}
       <SessionStack {...{ state, layout, stack, navigation }} />
     </main>
   );

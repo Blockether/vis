@@ -9,7 +9,7 @@ export function refreshSharedSpaces() {
   changes.dispatchEvent(new Event('accesschange'));
 }
 
-export function useSharedSpaces() {
+export function useSharedSpaces(enabled = true) {
   const [spaces, setSpaces] = useState<Spaces>();
   const active = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
@@ -25,6 +25,7 @@ export function useSharedSpaces() {
     if (active.current === abort) active.current = null;
   }, []);
   useEffect(() => {
+    if (!enabled) return;
     const check = () => { if (!document.hidden && !active.current) void refresh(); };
     const invalidate = () => { void refresh(); };
     let disposed = false;
@@ -43,6 +44,6 @@ export function useSharedSpaces() {
       document.removeEventListener('visibilitychange', check);
       window.clearInterval(timer);
     };
-  }, [refresh]);
-  return { spaces, refresh };
+  }, [enabled, refresh]);
+  return { spaces: enabled ? spaces : undefined, refresh };
 }

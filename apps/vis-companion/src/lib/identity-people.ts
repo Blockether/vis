@@ -13,6 +13,13 @@ export function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export async function workspaceRole(call: Call) {
+  const { role } = record(await call('session', {}));
+  if (role === 'Guest') return 'guest';
+  if (role === 'Member' || role === 'Admin') return 'member';
+  throw new Error('Invalid role');
+}
+
 export function list(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error('Invalid reply');
   return value.map(record);
@@ -98,7 +105,7 @@ export async function removePerson(call: Call, human: string): Promise<boolean> 
 export async function projects(call: Call) {
   const reply = record(await call('projects', {}));
   return {
-    projects: list(reply.projects).map(({ id, name }) => ({ id: text(id), name: text(name) })),
+    projects: list(reply.projects).map(({ id, name, files }) => ({ id: text(id), name: text(name), files: files === true })),
     shares: reply.shares === undefined ? []
       : list(reply.shares).map(({ human, project, files }) => ({ human: key(human), project: text(project), files: files === true })),
   };

@@ -3,7 +3,7 @@ import { isPersonInvitation, type EnrollmentPrompt } from '../lib/enrollment';
 import { addDevice, type Call, claimGateway, joinGateway, pinnedGateway, Refused, saveRole, signIn } from '../lib/identity-client';
 import type { Attach } from '../lib/identity-council';
 import { deviceSecret, identityLink, isElsewhere } from '../lib/identity-link';
-import { people } from '../lib/identity-people';
+import { people, workspaceRole } from '../lib/identity-people';
 import { Enrollment } from './Enrollment';
 import { MemberHome } from './MemberHome';
 import { OwnerHome } from './OwnerHome';
@@ -16,7 +16,7 @@ type View =
   | { phase: 'add'; secret: string }
   | { phase: 'waiting'; number: string }
   | { phase: 'invited'; prompt: EnrollmentPrompt }
-  | { phase: 'owner' | 'member'; call: Call };
+  | { phase: 'owner' | 'member' | 'guest'; call: Call };
 
 /** Log in with the keys of this browser. Only the owner may list people. */
 async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
@@ -29,10 +29,11 @@ async function enter(signer: Signer, signal: AbortSignal): Promise<View> {
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
   }
-  // The same refusal also means a dead login. Only a live one is a member.
-  await call('session', {});
+  // A refusal alone says nothing about Personal. Only a live role selects the workspace.
+  const phase = await workspaceRole(call);
+  // The machine UI treats all non-owners as restricted, including guests.
   saveRole('member');
-  return { phase: 'member', call };
+  return { phase, call };
 }
 
 /** The link is a secret. Keep it out of the address bar and of every message. */
@@ -100,7 +101,7 @@ export function IdentityHome({ signer, attach, invite = null }: { signer: Signer
   if (view.phase === 'owner' && 'call' in view) {
     return <OwnerHome call={view.call} machine={location.host} attach={attach} signer={signer} />;
   }
-  if (view.phase === 'member' && 'call' in view) return <MemberHome call={view.call} />;
+  if ('call' in view) return <MemberHome key={view.phase} call={view.call} guest={view.phase === 'guest'} />;
   if ('prompt' in view) return <Enrollment prompt={view.prompt} onClose={retry} />;
   if ('secret' in view) {
     return <main className="mx-auto flex min-w-0 max-w-2xl flex-col gap-(--layout-md) [overflow-wrap:anywhere]">

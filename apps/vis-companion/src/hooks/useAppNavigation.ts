@@ -32,6 +32,7 @@ import { discardSharedFiles } from '../lib/share-files';
 import { type WebLaunch } from '../lib/web-launch';
 import { projectPath } from '../lib/fleet';
 import { randomUuid } from '../lib/uuid';
+import { useSharedSpaces } from '../lib/use-shared-spaces';
 import { isSessionEntered, parseRoute, parseSessionDeepLink, screenKey, sessionHash } from '../lib/router';
 import { requestMcpAppOpen } from '../lib/mcp-app';
 import { parseTalkLink, talkConnection, type TalkLink } from '../lib/talk';
@@ -185,6 +186,8 @@ function useHashRoute(
   openTarget: OpenTarget | null,
   setOpenTarget: SetTarget,
   openGatewaySession: OpenSessionOnGateway,
+  spaceId: string | null,
+  openSpace: (id: string) => void,
 ) {
   const [routeApplied, setRouteApplied] = useState(false);
   // Hash routing: a session is a shareable URL (#/s/<sid>?gw=<gateway-url>).
@@ -194,6 +197,7 @@ function useHashRoute(
   const applyRoute = useCallback(
     (hash: string) => {
       const route = parseRoute(hash);
+      if (route.name === 'space') return openSpace(route.id);
       if (route.name === 'session') {
         if (route.app) requestMcpAppOpen(route.sid, route.app);
         const conn = (route.gw && conns.find((c) => c.id === route.gw)) || active;
@@ -204,7 +208,7 @@ function useHashRoute(
       }
       setOpenTarget(null);
     },
-    [conns, active, openGatewaySession, setOpenTarget],
+    [conns, active, openGatewaySession, openSpace, setOpenTarget],
   );
 
   // Apply the initial hash once connections are loaded, then track hashchange.
@@ -244,7 +248,7 @@ function useHashRoute(
       }
       // Any arrival at a non-session URL (our own pop, browser back, a pasted
       // link) means our pushed entry is gone from the top.
-      if (parseRoute(window.location.hash).name !== 'session') pushedSessionRef.current = false;
+      if (parseRoute(window.location.hash).name === 'sessions') pushedSessionRef.current = false;
       applyRoute(window.location.hash);
     };
     window.addEventListener('hashchange', onHash);
@@ -262,7 +266,7 @@ function useHashRoute(
     const gwId = conns.find((c) => c.url === openTarget?.conn.url)?.id ?? openTarget?.conn.id;
     const desired = openTarget
       ? sessionHash(openTarget.sid, gwId)
-      : '#/';
+      : spaceId ? `#/space/${spaceId}` : '#/';
     const current = window.location.hash || '#/';
     if (current === desired) return;
     // Opening a session is this app's ONE forward navigation, so it is the one
@@ -271,7 +275,7 @@ function useHashRoute(
     // session instead of returning to the list. Everything else — tab switches,
     // the gateway id backfilled into an already-open session — still rewrites
     // the current entry, so back never walks through cosmetic URL repairs.
-    const isOpening = !!openTarget && parseRoute(current).name !== 'session';
+    const isOpening = !!(openTarget || spaceId) && parseRoute(current).name === 'sessions';
     try {
       if (isOpening) history.pushState(null, '', desired);
       else history.replaceState(null, '', desired);
@@ -280,7 +284,7 @@ function useHashRoute(
       return;
     }
     if (isOpening) pushedSessionRef.current = true;
-  }, [openTarget, ready, routeApplied, conns]);
+  }, [openTarget, spaceId, ready, routeApplied, conns]);
 
   // Leaving a session is a history STEP, not a state reset: entering pushed an
   // entry, so popping it is what keeps the address bar, the back gesture and the
@@ -329,7 +333,12 @@ function useSessionKeys(openTarget: OpenTarget | null, dictation: Dictation | nu
 
 export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation | null) {
   const gateways = useAppGateways(launch);
-  const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
+  const [openTarget, setSession] = useState<OpenTarget | null>(null);
+  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const setOpenTarget = useCallback<SetTarget>(target => {
+    setSpaceId(null);
+    setSession(target);
+  }, []);
   const gateway = useSessionGateway(gateways.active, openTarget);
   const { client } = gateway;
   const settings = useAppSettings(openTarget);
@@ -418,7 +427,14 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
     return onAway(() => void rememberOpenSession(conn.url, sid).catch(() => undefined));
   }, [openTarget]);
 
-  const { routeApplied, leaveSession } = useHashRoute(gateways, openTarget, setOpenTarget, openGatewaySession);
+  const openSpace = useCallback((id: string) => {
+    closeOverlays();
+    setSession(null);
+    setSpaceId(id);
+  }, [closeOverlays]);
+  const { routeApplied, leaveSession } = useHashRoute(
+    gateways, openTarget, setOpenTarget, openGatewaySession, spaceId, openSpace,
+  );
   const { active, primary, conns, setOffline, setActive, addConnection } = gateways;
   // The share still owed a session. The SHELL holds it because the list is the
   // chooser: until a composer takes it, every screen that could receive it has
@@ -599,9 +615,12 @@ export function useAppNavigation(launch: WebLaunch | null, dictation: Dictation 
     if (openTarget && parentSid) returnToSession(openTarget.conn, parentSid);
     else leaveSession();
   }
-  useSystemBack(settingsDestination, setSettingsDestination, openTarget, goBack);
+  useSystemBack(settingsDestination, setSettingsDestination, !!(openTarget || spaceId), goBack);
+  const signedIn = useMemo(() => gateways.conns.some(conn => new GatewayClient(conn).isSignedIn), [gateways.conns]);
+  const { spaces: sharedSpaces, refresh: refreshSpaces } = useSharedSpaces(signedIn);
   const sessions = {
-    ...history, ...keys, routeApplied, leaveSession, openTarget, setOpenTarget,
+    sharedSpaces, refreshSpaces, signedIn,
+    ...history, ...keys, routeApplied, leaveSession, spaceId, openSpace, openTarget, setOpenTarget,
     pendingShare, discardShare, searchLanding, openSharedTarget, reportParent, parentSid,
     closeSearch, openSearch, query, setQuery, searching, isSidebarShown, toggleSidebar,
     newHere, startNewHere,
@@ -614,7 +633,7 @@ export type AppNavigation = ReturnType<typeof useAppNavigation>['sessions'];
 function useSystemBack(
   settingsDestination: AppSettings['settingsDestination'],
   setSettingsDestination: AppSettings['setSettingsDestination'],
-  openTarget: OpenTarget | null,
+  inConversation: boolean,
   goBack: () => void,
 ) {
   const onBack = useEffectEvent(() => {
@@ -627,7 +646,7 @@ function useSystemBack(
       setSettingsDestination(null);
       return;
     }
-    if (openTarget) {
+    if (inConversation) {
       goBack();
       return;
     }
