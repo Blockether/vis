@@ -6,6 +6,8 @@ use std::{
     time::Duration,
 };
 
+mod simulation;
+
 const SCOPE: [u8; 32] = [1; 32];
 
 fn pending() -> Receipt {
@@ -47,6 +49,7 @@ fn rolling_windows_survive_restart_and_never_reopen_retired_ids() {
                         4 => Phase::Started,
                         _ => Phase::Released,
                     };
+                    state.prune_queue();
                     assert!(state.receipts.len() <= 2 * WINDOW_SIZE + 2);
                 }
                 Some((first, withdrawn, waiting, running, last, unused))
@@ -85,7 +88,8 @@ fn failed_rotation_preserves_the_previous_window_until_retry() {
                 for n in 1..(WINDOW_SIZE * 2) {
                     let id = state.operation((n as u128).to_be_bytes())?;
                     state.admit(id, pending())?;
-                    state.receipts.get_mut(&id)?.phase = Phase::Released;
+                    state.claim(id)?;
+                    state.settle(id, Phase::Released)?;
                 }
                 Some((first, state.operation([9; 16])?))
             },
@@ -200,7 +204,8 @@ fn frequent_restarts_bound_receipts_and_deny_old_ids() {
     for n in 2..=400 {
         let id = state.operation([2; 16]).unwrap();
         state.admit(id, pending()).unwrap();
-        state.receipts.get_mut(&id).unwrap().phase = Phase::Released;
+        state.claim(id).unwrap();
+        state.settle(id, Phase::Released).unwrap();
         state.enter_executor(NonZeroU64::new(n).unwrap()).unwrap();
         assert_eq!(state.receipts.len(), 1);
         assert!(state.admit(unused, pending()).is_none());
@@ -271,6 +276,10 @@ fn round_trip_and_read_without_advancing() {
     assert_eq!(read(&mut ledger).unwrap(), State::default());
     assert_eq!(slot.advances(), 0);
     let expected = State {
+        queue: VecDeque::from([Lane {
+            person: [2; 32],
+            pending: VecDeque::from([[9; 32]]),
+        }]),
         window: None,
         executor: None,
         invitations: vec![Invitation {

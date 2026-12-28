@@ -117,6 +117,27 @@ struct Access<'a, R> {
     policy: &'a Policy<'a>,
 }
 
+/// Held by the executor, never reconstructed from an operation ID.
+pub(crate) struct Run {
+    scope: [u8; 32],
+    executor: NonZeroU64,
+    operation: [u8; 32],
+}
+
+pub(crate) enum Stop {
+    Failed,
+    Canceled,
+    /// Work completed but policy bars disclosure, including after revocation.
+    Unpublished,
+}
+
+/// Supplied only by the trusted host for this exact grant.
+pub(crate) enum Validity {
+    Current(NonZeroU64),
+    Removed,
+    Unknown,
+}
+
 pub(crate) struct Desk<'a, R> {
     access: Access<'a, R>,
     ledger: Ledger,
@@ -215,19 +236,11 @@ impl<'a, R: Approved> Desk<'a, R> {
         state.grants.retain(|grant| {
             let matches = scope.includes(person, grant);
             if matches {
-                removed.insert(grant.revision);
+                removed.insert((grant.person, grant.revision));
             }
             !matches
         });
-        // Revocation denies later release. It never interrupts a running turn.
-        for receipt in state.receipts.values_mut() {
-            if receipt.person == *person.as_bytes()
-                && receipt.phase == Phase::Pending
-                && removed.contains(&receipt.revision)
-            {
-                receipt.phase = Phase::Withdrawn;
-            }
-        }
+        state.withdraw_revoked(&removed);
     }
     pub(crate) fn revoke(
         &mut self,
@@ -307,8 +320,8 @@ impl<'a, R: Approved> Desk<'a, R> {
                     .then_some(Admission::Retry(saved.phase))
                     .ok_or(Invalid);
             }
-            // Bound concurrent work, never lifetime throughput. Revoked starts
-            // cannot be released and must not consume the next grant's slots.
+            // Bound concurrent work, never lifetime throughput. A revoked
+            // start holds the execution slot but not a fresh grant's quota.
             let mut pending = 0;
             let mut active = 0;
             let mut own = 0;
@@ -360,45 +373,112 @@ impl<'a, R: Approved> Desk<'a, R> {
             desk.publication(request, *saved, current.epoch, reply)
         })
     }
-    fn advance(
-        &mut self,
-        client: &Client<'_, R>,
-        request: Send<'_>,
-        from: Phase,
-        to: Phase,
-        reply: Option<&str>,
-    ) -> Result<(), Invalid> {
-        self.live(client, |desk, state, person| {
-            let (saved, current) = desk.receipt(state, person, request, from)?;
-            if to == Phase::Released
-                && matches!(request.origin, Origin::Space(_))
-                && current.publish
-                    != Some(desk.publication(
-                        request,
-                        *saved,
-                        current.epoch,
-                        reply.ok_or(Invalid)?,
-                    )?)
-            {
-                return Err(Invalid);
-            }
-            saved.phase = to;
-            Ok(())
-        })
-    }
     pub(crate) fn start(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
-    ) -> Result<(), Invalid> {
-        self.advance(client, request, Phase::Pending, Phase::Started, None)
+    ) -> Result<Run, Invalid> {
+        let scope = self.ledger.scope();
+        let executor = self.executor;
+        self.live(client, |desk, state, person| {
+            desk.receipt(state, person, request, Phase::Pending)?;
+            state.claim(request.operation).ok_or(Invalid)?;
+            Ok(Run {
+                scope,
+                executor,
+                operation: request.operation,
+            })
+        })
     }
+
+    /// Host-only maintenance before dispatch and on policy changes. Hold the
+    /// membership and policy snapshot through commit. This can only withdraw
+    /// pending work, never grant access, publish or interrupt a running turn.
+    pub(crate) fn retire_stale(
+        &mut self,
+        lookup: impl Fn(&Grant) -> Validity,
+    ) -> Result<(), Invalid> {
+        self.ledger
+            .update(
+                || true,
+                |state| {
+                    state.enter_executor(self.executor)?;
+                    let stale = state
+                        .grants
+                        .iter()
+                        .filter(|grant| match lookup(grant) {
+                            Validity::Removed => true,
+                            Validity::Current(epoch) => epoch != grant.epoch,
+                            Validity::Unknown => false,
+                        })
+                        .map(|grant| (grant.person, grant.revision))
+                        .collect();
+                    state.withdraw_revoked(&stale);
+                    Some(())
+                },
+            )
+            .map_err(|_| Invalid)
+    }
+
+    /// Private executor acknowledgement only, never a client cancellation request.
+    /// A revoked sender cannot release text, but a confirmed stop still frees the slot.
+    pub(crate) fn stopped(&mut self, run: &Run, reason: Stop) -> Result<(), Invalid> {
+        if self.ledger.scope() != run.scope || self.executor != run.executor {
+            return Err(Invalid);
+        }
+        self.ledger
+            .update(
+                || true,
+                |state| {
+                    state.enter_executor(run.executor)?;
+                    state.settle(
+                        run.operation,
+                        match reason {
+                            Stop::Failed => Phase::Failed,
+                            Stop::Canceled => Phase::Canceled,
+                            Stop::Unpublished => Phase::PublicationDenied,
+                        },
+                    )
+                },
+            )
+            .map_err(|_| Invalid)
+    }
+
+    /// An explicit owner decision on a completed Space result. A missing or
+    /// mismatched approval alone must not terminate anything.
+    pub(crate) fn deny_publication(
+        &mut self,
+        client: &Client<'_, R>,
+        sender: IdentityId,
+        request: Send<'_>,
+        completed: &Run,
+    ) -> Result<(), Invalid> {
+        if completed.operation != request.operation
+            || completed.scope != self.ledger.scope()
+            || completed.executor != self.executor
+        {
+            return Err(Invalid);
+        }
+        self.live(client, |desk, state, actor| {
+            if actor != desk.owner.human || !matches!(request.origin, Origin::Space(_)) {
+                return Err(Invalid);
+            }
+            desk.receipt(state, sender, request, Phase::Started)?;
+            state
+                .settle(request.operation, Phase::PublicationDenied)
+                .ok_or(Invalid)
+        })
+    }
+
     pub(crate) fn withdraw(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
     ) -> Result<(), Invalid> {
-        self.advance(client, request, Phase::Pending, Phase::Withdrawn, None)
+        self.live(client, |desk, state, person| {
+            desk.receipt(state, person, request, Phase::Pending)?;
+            state.withdraw(request.operation).ok_or(Invalid)
+        })
     }
     pub(crate) fn release<'r>(
         &mut self,
@@ -406,13 +486,18 @@ impl<'a, R: Approved> Desk<'a, R> {
         request: Send<'_>,
         reply: &'r str,
     ) -> Result<(Origin, &'r str), Invalid> {
-        self.advance(
-            client,
-            request,
-            Phase::Started,
-            Phase::Released,
-            Some(reply),
-        )?;
+        self.live(client, |desk, state, person| {
+            let (saved, current) = desk.receipt(state, person, request, Phase::Started)?;
+            if matches!(request.origin, Origin::Space(_))
+                && current.publish
+                    != Some(desk.publication(request, *saved, current.epoch, reply)?)
+            {
+                return Err(Invalid);
+            }
+            state
+                .settle(request.operation, Phase::Released)
+                .ok_or(Invalid)
+        })?;
         Ok((request.origin.clone(), reply))
     }
 }

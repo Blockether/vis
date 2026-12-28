@@ -1,9 +1,10 @@
 use super::*;
 use crate::client_proof::session::steering::Admission;
 use crate::client_proof::session::steering::Publication;
+use crate::client_proof::session::steering::Validity;
 use crate::client_proof::session::steering::scope_key;
 use crate::client_proof::session::steering::{
-    Current, Desk, Origin, Revocation, Right, Scope, Send,
+    Current, Desk, Origin, Revocation, Right, Scope, Send, Stop,
 };
 use std::cell::{Cell, RefCell};
 use vis_codec::id::SharedSpaceId;
@@ -334,7 +335,7 @@ pub(super) fn exercise<'a>(
         desk.approve_publication(&owner, person, mention, "approved")
             .is_err()
     );
-    desk.start(&phone, mention).unwrap();
+    let first_run = desk.start(&phone, mention).unwrap();
     drop(desk);
     desk = reopen();
     assert_eq!(
@@ -460,6 +461,7 @@ pub(super) fn exercise<'a>(
         );
         second.accept(&user, copy).unwrap();
         second.start(&user, copy).unwrap();
+        assert!(second.stopped(&first_run, Stop::Failed).is_err());
         assert!(second.release(&user, copy, "approved").is_err());
         publish.replace(Some(
             second
@@ -548,7 +550,7 @@ pub(super) fn exercise<'a>(
         Phase::Pending
     );
     assert!(desk.status(&phone, &direct, orphan.operation).is_err());
-    desk.start(&user, orphan).unwrap();
+    let orphan_run = desk.start(&user, orphan).unwrap();
     desk.accept(&user, waiting).unwrap();
     desk.accept(&user, queued).unwrap();
     assert!(desk.release(&user, orphan, "approved").is_err());
@@ -585,6 +587,8 @@ pub(super) fn exercise<'a>(
     assert!(desk.accept(&phone, waiting).is_err());
     drop(desk);
     let mut desk = reopen();
+    assert!(stale.stopped(&orphan_run, Stop::Failed).is_err());
+    assert!(desk.stopped(&orphan_run, Stop::Canceled).is_err());
     assert!(stale.release(&user, orphan, "approved").is_err());
     assert!(desk.start(&phone, waiting).is_err());
     assert!(desk.accept(&phone, unused).is_err());
@@ -609,7 +613,9 @@ pub(super) fn exercise<'a>(
     for send in [in_space, other_space, in_session] {
         desk.accept(&user, send).unwrap();
     }
-    desk.start(&phone, in_space).unwrap();
+    assert!(desk.start(&phone, other_space).is_err());
+    let revoked_run = desk.start(&phone, in_space).unwrap();
+    assert!(desk.start(&user, other_space).is_err());
     publish.replace(Some(
         desk.approve_publication(&owner, person, in_space, "approved")
             .unwrap(),
@@ -660,6 +666,54 @@ pub(super) fn exercise<'a>(
     for send in [other_space, in_session] {
         assert!(desk.start(&phone, send).is_err());
     }
+    // A revoked start holds the slot until a trusted stop, even after regrant.
+    let failed = Send {
+        operation: desk.operation(&user, &direct, [51; 16]).unwrap(),
+        ..request
+    };
+    let denied = Send {
+        operation: desk.operation(&user, &space, [52; 16]).unwrap(),
+        ..mention
+    };
+    let stopped = Send {
+        operation: desk.operation(&user, &direct, [53; 16]).unwrap(),
+        ..request
+    };
+    for input in [failed, denied, stopped] {
+        desk.accept(&user, input).unwrap();
+    }
+    assert!(desk.start(&phone, failed).is_err());
+    desk.stopped(&revoked_run, Stop::Unpublished).unwrap();
+    assert!(desk.stopped(&revoked_run, Stop::Canceled).is_err());
+    let run = desk.start(&phone, failed).unwrap();
+    assert!(desk.deny_publication(&owner, person, failed, &run).is_err());
+    desk.stopped(&run, Stop::Failed).unwrap();
+    assert!(desk.stopped(&run, Stop::Canceled).is_err());
+    let complete = desk.start(&user, denied).unwrap();
+    assert!(
+        desk.deny_publication(&user, person, denied, &complete)
+            .is_err()
+    );
+    assert!(desk.deny_publication(&owner, person, denied, &run).is_err());
+    desk.deny_publication(&owner, person, denied, &complete)
+        .unwrap();
+    let running = desk.start(&user, stopped).unwrap();
+    desk.stopped(&running, Stop::Canceled).unwrap();
+    drop(desk);
+    desk = reopen();
+    for (input, phase) in [
+        (failed, Phase::Failed),
+        (denied, Phase::PublicationDenied),
+        (stopped, Phase::Canceled),
+    ] {
+        assert_eq!(
+            desk.status(&phone, input.origin, input.operation).unwrap(),
+            phase
+        );
+        assert_eq!(desk.accept(&phone, input).unwrap(), Admission::Retry(phase));
+        assert!(desk.start(&user, input).is_err());
+        assert!(desk.release(&user, input, "approved").is_err());
+    }
     // A single sender cannot consume the whole session's pending budget.
     let ids: Vec<_> = (10..=27)
         .map(|n| desk.operation(&user, &direct, [n; 16]).unwrap())
@@ -694,5 +748,27 @@ pub(super) fn exercise<'a>(
     assert_eq!(desk.accept(&user, last).unwrap(), Admission::New);
     generation.set(4);
     assert!(desk.start(&user, last).is_err());
+    share(&mut desk, &owner, &user, space.clone(), &[Right::Send]);
+    let next = Send {
+        operation: desk.operation(&user, &space, [54; 16]).unwrap(),
+        ..mention
+    };
+    desk.accept(&phone, next).unwrap();
+    desk.retire_stale(|_| Validity::Unknown).unwrap();
+    assert!(desk.start(&phone, next).is_err());
+    desk.retire_stale(|_| Validity::Current(std::num::NonZeroU64::new(generation.get()).unwrap()))
+        .unwrap();
+    let run = desk.start(&phone, next).unwrap();
+    let removed = Send {
+        operation: desk.operation(&user, &space, [55; 16]).unwrap(),
+        ..mention
+    };
+    desk.accept(&phone, removed).unwrap();
+    desk.retire_stale(|_| Validity::Removed).unwrap();
+    assert_eq!(
+        desk.status(&phone, &space, removed.operation).unwrap(),
+        Phase::Withdrawn
+    );
+    desk.stopped(&run, Stop::Unpublished).unwrap();
     desk
 }

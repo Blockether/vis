@@ -8,7 +8,12 @@ mod tests;
 use crate::{Error, Result, credentials::Anchor};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, num::NonZeroU64, path::Path};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io,
+    num::NonZeroU64,
+    path::Path,
+};
 use vis_codec::etag::Sha256;
 
 const FILE: &str = "steering.sqlite";
@@ -31,10 +36,119 @@ pub struct State {
     pub invitations: Vec<Invitation>,
     #[serde(with = "receipt_rows")]
     pub receipts: BTreeMap<[u8; 32], Receipt>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    queue: VecDeque<Lane>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window: Option<Window>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     executor: Option<NonZeroU64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lane {
+    person: [u8; 32],
+    pending: VecDeque<[u8; 32]>,
+}
+
+impl State {
+    fn enqueue(&mut self, person: [u8; 32], id: [u8; 32]) {
+        if let Some(lane) = self.queue.iter_mut().find(|lane| lane.person == person) {
+            lane.pending.push_back(id);
+        } else {
+            self.queue.push_back(Lane {
+                person,
+                pending: VecDeque::from([id]),
+            });
+        }
+    }
+
+    // Snapshots without arrival order can only use deterministic ID order.
+    // Never infer permission or start work during migration.
+    fn restore_order(&mut self) {
+        if self.queue.is_empty() {
+            let pending: Vec<_> = self
+                .receipts
+                .iter()
+                .filter(|(_, r)| r.phase == Phase::Pending)
+                .map(|(id, r)| (r.person, *id))
+                .collect();
+            for (person, id) in pending {
+                self.enqueue(person, id);
+            }
+        }
+    }
+
+    fn prune_queue(&mut self) {
+        self.queue.retain_mut(|lane| {
+            lane.pending.retain(|id| {
+                self.receipts
+                    .get(id)
+                    .is_some_and(|r| r.phase == Phase::Pending)
+            });
+            !lane.pending.is_empty()
+        });
+    }
+
+    /// Scheduling hint only. The host must authorize the exact input again.
+    pub fn next_pending(&self) -> Option<[u8; 32]> {
+        if self.receipts.values().any(|r| r.phase == Phase::Started) {
+            return None;
+        }
+        self.queue.front()?.pending.front().copied()
+    }
+
+    /// One running turn. Rotate the sender, not its devices or origins.
+    pub fn claim(&mut self, id: [u8; 32]) -> Option<()> {
+        if self.next_pending()? != id {
+            return None;
+        }
+        let receipt = self.receipts.get_mut(&id)?;
+        if receipt.phase != Phase::Pending || receipt.person != self.queue.front()?.person {
+            return None;
+        }
+        let mut lane = self.queue.pop_front()?;
+        lane.pending.pop_front();
+        if !lane.pending.is_empty() {
+            self.queue.push_back(lane);
+        }
+        receipt.phase = Phase::Started;
+        Some(())
+    }
+
+    pub fn withdraw(&mut self, id: [u8; 32]) -> Option<()> {
+        let r = self.receipts.get_mut(&id)?;
+        if r.phase != Phase::Pending {
+            return None;
+        }
+        r.phase = Phase::Withdrawn;
+        self.prune_queue();
+        Some(())
+    }
+
+    pub fn withdraw_revoked(&mut self, removed: &std::collections::BTreeSet<([u8; 32], u64)>) {
+        for r in self.receipts.values_mut() {
+            if r.phase == Phase::Pending && removed.contains(&(r.person, r.revision)) {
+                r.phase = Phase::Withdrawn;
+            }
+        }
+        self.prune_queue();
+    }
+
+    /// Record a confirmed outcome. This does not cancel a running worker.
+    pub fn settle(&mut self, id: [u8; 32], phase: Phase) -> Option<()> {
+        let r = self.receipts.get_mut(&id)?;
+        if r.phase != Phase::Started
+            || !matches!(
+                phase,
+                Phase::Released | Phase::Failed | Phase::Canceled | Phase::PublicationDenied
+            )
+        {
+            return None;
+        }
+        r.phase = phase;
+        Some(())
+    }
 }
 
 // A host-issued ID consists of a namespace, a non-repeating admission window
@@ -91,6 +205,7 @@ impl State {
                 _ => {}
             }
         }
+        self.prune_queue();
         // Monotonic invitation deadlines are local to one executor.
         self.invitations.clear();
         self.executor = Some(generation);
@@ -109,9 +224,10 @@ impl State {
         self.receipts.retain(|key, r| {
             key.starts_with(&active)
                 || key.starts_with(&previous)
-                || (matches!(r.phase, Phase::Pending | Phase::Started)
-                    && revisions.contains(&r.revision))
+                || r.phase == Phase::Started
+                || (r.phase == Phase::Pending && revisions.contains(&r.revision))
         });
+        self.prune_queue();
     }
 
     fn current_window(&self) -> Option<Window> {
@@ -169,6 +285,7 @@ impl State {
             self.compact(window);
         }
         self.window = Some(window);
+        self.enqueue(receipt.person, id);
         self.receipts.insert(id, receipt);
         Some(())
     }
@@ -220,6 +337,9 @@ pub enum Phase {
     Released,
     Withdrawn,
     OutcomeUnknown,
+    Failed,
+    Canceled,
+    PublicationDenied,
 }
 
 // Array keys are encoded as a sorted list, not as JSON object keys.
@@ -330,7 +450,8 @@ fn load(
     if !anchor.current(head) {
         return Err(denied());
     }
-    let state = serde_json::from_slice(snapshot)?;
+    let mut state: State = serde_json::from_slice(snapshot)?;
+    state.restore_order();
     let snapshot = snapshot.to_vec();
     if rows.next()?.is_some() {
         return Err(denied());
