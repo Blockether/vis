@@ -35,8 +35,8 @@ async fn measured_session(home: &Home, input: u64) -> (Harness, Arc<Script>, Str
     let pressure = db.session_pressure(&sid).unwrap();
     assert!(!pressure.stale);
     let sample = pressure.measurement.unwrap();
-    assert_eq!(sample["latest_measured_input_tokens"], input);
-    assert_eq!(sample["auto_compress_above"], CAP);
+    assert_eq!(sample.latest_measured_input_tokens, Some(input));
+    assert_eq!(sample.auto_compress_above, Some(CAP));
     assert_eq!(script.calls.lock().len(), 1);
     script.measured.set(Some(500));
     script.rates.replace(Some(Pricing::new(3.0, 15.0)));

@@ -57,7 +57,10 @@ pub(crate) fn pressure_stale(db: &Connection, sid: &str) -> Result<bool> {
 
 pub(super) fn pressure(db: &Connection, sid: &str) -> Result<PressureFacts> {
     Ok(PressureFacts {
-        measurement: one(db, PRESSURE_MEASUREMENT, [sid], |r| Cells::new(r).json())?.flatten(),
+        measurement: one(db, PRESSURE_MEASUREMENT, [sid], |r| {
+            Cells::new(r).json_or(|old| serde_json::from_value(old).ok())
+        })?
+        .flatten(),
         stale: pressure_stale(db, sid)?,
     })
 }
@@ -265,6 +268,50 @@ mod tests {
         let actual = store.session_reinspections(&sid).unwrap();
         assert_eq!(actual.len(), 1);
         assert_eq!(actual["previous"], Reinspection::new(turn, 2));
+    }
+
+    #[test]
+    fn a_measurement_of_another_shape_counts_as_none() {
+        let store = SqliteStore::memory().unwrap();
+        let sid = store
+            .session_create(&NewSession {
+                root: "/work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = store
+            .turn_create(&NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        for (saved, tokens) in [
+            (
+                r#"{"latest_measured_input_tokens":7,"hint":"old"}"#,
+                Some(Some(7)),
+            ),
+            ("{}", Some(None)),
+            (r#"{"latest_measured_input_tokens":"many"}"#, None),
+            ("null", None),
+            ("7", None),
+        ] {
+            store
+                .write(|db| {
+                    db.execute(
+                        "UPDATE session_turn_state SET pressure_measurement=?1,pressure_stale=1
+                         WHERE session_turn_soul_id=?2",
+                        [saved, &turn],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            let facts = store.session_pressure(&sid).unwrap();
+            assert!(facts.stale);
+            let read = facts
+                .measurement
+                .map(|found| found.latest_measured_input_tokens);
+            assert_eq!(read, tokens, "{saved}");
+        }
     }
 
     #[test]

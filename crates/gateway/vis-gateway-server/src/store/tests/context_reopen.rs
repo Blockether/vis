@@ -3,6 +3,15 @@ use crate::store::context::linux_facts;
 use vis_contract::context::{SessionContext, Utilization};
 use vis_engine::driver::Run;
 
+fn measured(tokens: u64) -> Utilization {
+    Utilization {
+        latest_measured_input_tokens: Some(tokens),
+        model_input_limit: Some(100),
+        auto_compress_above: Some(90),
+        ..Utilization::default()
+    }
+}
+
 async fn measured_run(store: &NativeStore, root: &'static str, tokens: u64) -> Run {
     store
         .call(move |w| {
@@ -20,12 +29,7 @@ async fn measured_run(store: &NativeStore, root: &'static str, tokens: u64) -> R
                 code: "first step".into(),
                 ..Default::default()
             })?;
-            let measurement = json!({
-                "latest_measured_input_tokens": tokens,
-                "model_input_limit": 100,
-                "auto_compress_above": 90
-            });
-            assert!(w.db.save_pressure(&turn_id, &run_id, &measurement)?);
+            assert!(w.db.save_pressure(&turn_id, &run_id, &measured(tokens))?);
             Ok(Run {
                 session_id,
                 turn_id,
@@ -52,12 +56,6 @@ async fn read_pair(
     assert_eq!(a, again.unwrap().unwrap());
     assert_eq!(a.session_id, folded.into());
     assert_eq!(b.session_id, fresh.into());
-    let measured = |tokens| Utilization {
-        latest_measured_input_tokens: Some(tokens),
-        model_input_limit: Some(100),
-        auto_compress_above: Some(90),
-        ..Utilization::default()
-    };
     let stale = Some(Utilization {
         stale: Some(true),
         ..measured(95)
@@ -174,7 +172,7 @@ async fn reopening_rebuilds_session_facts_and_discards_runtime_access() {
         .unwrap();
     assert!(facts.stale);
     let measurement = initial.session_utilization.unwrap();
-    assert_eq!(facts.measurement, Some(json!(measurement)));
+    assert_eq!(facts.measurement.as_ref(), Some(&measurement));
     assert_eq!(
         store
             .saved_folds(folded.clone())

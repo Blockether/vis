@@ -100,6 +100,7 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::turns::prompt_queries::measured;
     use serde_json::json;
 
     fn running() -> (SqliteStore, String, String, TurnStateId) {
@@ -133,10 +134,7 @@ mod tests {
         assert_eq!(saved.revision, head.0);
         assert_eq!(saved.intents, json!([intent]));
         assert_ne!(head.1, 0);
-        assert!(
-            db.save_pressure(&turn, &state, &json!({"tokens":1}))
-                .unwrap()
-        );
+        assert!(db.save_pressure(&turn, &state, &measured(1)).unwrap());
         let stale = (head.0, 0);
         assert_eq!(
             db.append_fold(&turn, &state, stale, &[0], &json!({}))
@@ -246,10 +244,7 @@ mod tests {
         );
         assert!(db.save_folds(&turn, &state, 0, &json!([1, 2])).unwrap());
         let retry = db.turn_retry(&turn, None, None, None).unwrap().unwrap();
-        assert!(
-            db.save_pressure(&turn, &retry, &json!({"tokens":1}))
-                .unwrap()
-        );
+        assert!(db.save_pressure(&turn, &retry, &measured(1)).unwrap());
         let head = db.fold_head(&sid).unwrap();
         let pressure = db.session_pressure(&sid).unwrap();
         assert!(!pressure.stale);
@@ -270,10 +265,7 @@ mod tests {
     fn failed_event_insert_rolls_back_revision_and_pressure() {
         let (db, sid, turn, state) = running();
         let intent = json!({"gist":"new"});
-        assert!(
-            db.save_pressure(&turn, &state, &json!({"tokens":1}))
-                .unwrap()
-        );
+        assert!(db.save_pressure(&turn, &state, &measured(1)).unwrap());
         db.write(|conn| {
             conn.execute_batch(
                 "CREATE TRIGGER reject_fold BEFORE INSERT ON session_fold_event

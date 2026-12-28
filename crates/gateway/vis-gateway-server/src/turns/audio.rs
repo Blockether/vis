@@ -1,7 +1,6 @@
 //! Read one recording at a time from the committed turn, not from public descriptors.
 use super::{NativeTurns, Run, TurnPolicy, driver::CallRequest};
 use crate::store::Untold;
-use serde_json::json;
 use std::{collections::BTreeMap, future::poll_fn, sync::Arc, time::Duration};
 use vis_codec::lock::Lock;
 use vis_contract::{
@@ -61,8 +60,7 @@ async fn recognize(host: &NativeTurns, run: &Run, info: &vis_store::AttachmentIn
         .filter(|row| row.error.is_none() && row.phase != Some(SpeechPhase::Failed));
     let text = result.as_ref().and_then(|row| row.text.as_deref());
     let text = text.map(str::trim);
-    let segments = result.as_ref().and_then(|row| row.segments.as_ref());
-    let segments = segments.map(|segments| json!(segments));
+    let segments = result.as_ref().and_then(|row| row.segments.clone());
     if let Err(error) = store
         .save_transcription(
             vis_store::TurnStateId::new(run.run_id.as_str()),

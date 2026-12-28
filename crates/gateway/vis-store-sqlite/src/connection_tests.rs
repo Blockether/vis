@@ -3038,7 +3038,10 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
         assert_eq!(folds.revision, 3);
         assert_eq!(folds.intents, intents);
         let pressure = store.session_pressure("session").unwrap();
-        assert_eq!(pressure.measurement.as_ref(), Some(&measurement));
+        assert_eq!(
+            serde_json::to_value(pressure.measurement).unwrap(),
+            measurement
+        );
         assert!(!pressure.stale);
         assert_eq!(
             store.session_reinspections("session").unwrap()["photo"],
@@ -3432,7 +3435,7 @@ fn audio_metadata_migrates_and_survives_transcription_and_forks() {
     let store = SqliteStore::open(&temp.0).unwrap();
     let row = &store.turn_attachments(&tid).unwrap()[0].info;
     assert_eq!(row.duration_ms, Some(2250));
-    assert_eq!(row.peaks, Some(json!([0, 100, 16])));
+    assert_eq!(row.peaks, Some(vec![0.0, 100.0, 16.0]));
     assert_eq!(row.transcription_status.as_deref(), Some("silent"));
     assert_eq!(
         store.attachment_meta(&sid, &aid, "transcription").unwrap(),
@@ -3536,7 +3539,7 @@ fn generation_48_preserves_attachment_fields_in_metadata() {
     );
     assert_eq!(row.transcription.as_deref(), Some("hello"));
     assert_eq!(
-        row.transcription_segments.as_ref().unwrap()[0]["text"],
+        row.transcription_segments.as_ref().unwrap()[0].text,
         "hello"
     );
     assert_eq!(row.kind, "doc");

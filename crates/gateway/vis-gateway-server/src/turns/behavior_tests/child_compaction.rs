@@ -115,9 +115,9 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
         let db = home.db();
         assert!(db.session_pressure(&parent).unwrap().measurement.is_none());
         let measurement = db.session_pressure(&child).unwrap().measurement.unwrap();
-        assert_eq!(measurement["latest_measured_input_tokens"], 300);
-        assert_eq!(measurement["model_input_limit"], 1000);
-        assert_eq!(measurement["auto_compress_above"], 900);
+        assert_eq!(measurement.latest_measured_input_tokens, Some(300));
+        assert_eq!(measurement.model_input_limit, Some(1000));
+        assert_eq!(measurement.auto_compress_above, Some(900));
         h.stop().await;
     });
 }

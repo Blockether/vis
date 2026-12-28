@@ -2,12 +2,20 @@ use serde_json::json;
 use vis_contract::{
     calls::{CacheWarm, StoredCall},
     content::Block,
+    context::Utilization,
     nullable::Nullable,
     steps::StepError,
     usage::{HealthRoot, StoredHealth},
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
+
+fn measured(tokens: u64) -> Utilization {
+    Utilization {
+        latest_measured_input_tokens: Some(tokens),
+        ..Utilization::default()
+    }
+}
 
 fn session(db: &SqliteStore, title: &str) -> String {
     db.session_create(&NewSession {
@@ -358,7 +366,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     let sid = session(&db, "source");
     let first = turn(&db, &sid, "measure");
     let state = db.turn_states(&first).unwrap()[0].state_id.clone();
-    let measurement = json!({"tokens":42});
+    let measurement = measured(42);
     assert!(db.save_pressure(&first, &state, &measurement).unwrap());
     let early = json!({"summary":"early"});
     let kept = json!({"summary":"kept"});
@@ -389,10 +397,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     .unwrap();
     let second = turn(&db, &sid, "measure again");
     let state = db.turn_states(&second).unwrap()[0].state_id.clone();
-    assert!(
-        db.save_pressure(&second, &state, &json!({"tokens":9}))
-            .unwrap()
-    );
+    assert!(db.save_pressure(&second, &state, &measured(9)).unwrap());
     let later = turn(&db, &sid, "later fold");
     let state = db.turn_states(&later).unwrap()[0].state_id.clone();
     assert!(db.save_folds(&later, &state, 3, &json!([])).unwrap());
@@ -413,7 +418,7 @@ fn fork_collapses_sparse_retries_at_each_prefix() {
     assert_eq!(
         db.session_pressure(&child).unwrap(),
         PressureFacts {
-            measurement: Some(json!({"tokens":9})),
+            measurement: Some(measured(9)),
             stale: false,
         }
     );
@@ -954,8 +959,15 @@ fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
     assert!(db.save_folds(&tid, &state, 0, &json!([])).unwrap());
     assert!(health().stale);
     assert!(
-        db.save_pressure(&tid, &state, &json!({"projected_input_tokens":700}))
-            .is_err()
+        db.save_pressure(
+            &tid,
+            &state,
+            &Utilization {
+                projected_input_tokens: Some(700),
+                ..Utilization::default()
+            }
+        )
+        .is_err()
     );
     assert!(db.session_pressure(&sid).unwrap().stale);
     measure(0);
@@ -963,7 +975,7 @@ fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
     assert_eq!(pending.last_request_tokens, 1200);
     assert_eq!(pending.projected_input_tokens, None);
     measure(720);
-    let reading = json!({"latest_measured_input_tokens":720});
+    let reading = measured(720);
     assert!(db.save_pressure(&tid, &state, &reading).unwrap());
     let actual = health();
     assert!(!actual.stale);

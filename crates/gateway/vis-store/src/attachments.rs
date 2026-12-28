@@ -3,6 +3,7 @@ use vis_contract::nullable::Nullable;
 pub use vis_contract::{
     turns::{AttachmentOrigin, TurnAttachmentSource},
     view::LiveOwner,
+    voice::SpeechSegment,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -19,7 +20,7 @@ pub struct NewAttachment {
     pub size: Option<i64>,
     pub tool_call_id: Option<String>,
     pub transcription: Option<String>,
-    pub transcription_segments: Option<Value>,
+    pub transcription_segments: Option<Vec<SpeechSegment>>,
     pub transcription_status: Option<String>,
     pub view_id: Option<String>,
     pub owner: Option<LiveOwner>,
@@ -39,7 +40,7 @@ pub struct AttachmentInfo {
     pub version: i64,
     pub audience: String,
     pub transcription: Option<String>,
-    pub transcription_segments: Option<Value>,
+    pub transcription_segments: Option<Vec<SpeechSegment>>,
     pub storage_uri: Option<String>,
     pub size: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,7 +52,7 @@ pub struct AttachmentInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub peaks: Option<Value>,
+    pub peaks: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcription_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

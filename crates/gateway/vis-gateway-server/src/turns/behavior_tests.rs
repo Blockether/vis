@@ -1492,11 +1492,12 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
             assert!(!facts.stale);
             assert_eq!(
                 facts.measurement.unwrap(),
-                json!({
-                    "latest_measured_input_tokens":used,
-                    "model_input_limit":1000,
-                    "auto_compress_above":900
-                })
+                vis_contract::context::Utilization {
+                    latest_measured_input_tokens: Some(used),
+                    model_input_limit: Some(1000),
+                    auto_compress_above: Some(900),
+                    ..Default::default()
+                }
             );
             let calls = script.calls.lock();
             let request = &calls.last().unwrap().request;
@@ -4368,7 +4369,10 @@ fn image_rescue(compact: Option<&'static str>) {
                 db.save_pressure(
                     &turn,
                     &state.state_id,
-                    &json!({"latest_measured_input_tokens":810}),
+                    &vis_contract::context::Utilization {
+                        latest_measured_input_tokens: Some(810),
+                        ..Default::default()
+                    },
                 )
                 .unwrap()
             );

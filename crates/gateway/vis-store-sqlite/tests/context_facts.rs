@@ -1,10 +1,18 @@
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf};
+use vis_contract::context::Utilization;
 use vis_store::{
     FinishTurn, FoldFacts, ForkSession, IterationStore, NewIteration, NewSession, NewTurn,
     PressureFacts, Reinspection, SessionStore, TurnStateId, TurnStatus, TurnStore,
 };
 use vis_store_sqlite::SqliteStore;
+
+fn measured(tokens: u64) -> Utilization {
+    Utilization {
+        latest_measured_input_tokens: Some(tokens),
+        ..Utilization::default()
+    }
+}
 
 struct Temp(PathBuf);
 
@@ -93,7 +101,7 @@ impl Facts {
         for step in steps {
             match *step {
                 Measure(tokens) => {
-                    let value = json!({"tokens":tokens});
+                    let value = measured(tokens);
                     assert!(db.save_pressure(&id, &state, &value).unwrap());
                     self.pressure.measurement = Some(value);
                     self.pressure.stale = false;
@@ -166,7 +174,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     let reject = |state: &TurnStateId| {
         let intents = json!([{"summary":"old"}]);
         assert!(!db.save_folds(&id, state, 0, &intents).unwrap());
-        assert!(!db.save_pressure(&id, state, &json!({"tokens":99})).unwrap());
+        assert!(!db.save_pressure(&id, state, &measured(99)).unwrap());
         assert!(!db.save_reinspection(&id, state, "late", 9).unwrap());
         assert_eq!(Facts::read(&db, &sid), expected);
     };
@@ -177,10 +185,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
     reject(&superseded);
     let intents = json!([{"summary":"retry"}]);
     assert!(db.save_folds(&id, &retry, 0, &intents).unwrap());
-    assert!(
-        db.save_pressure(&id, &retry, &json!({"tokens":12}))
-            .unwrap()
-    );
+    assert!(db.save_pressure(&id, &retry, &measured(12)).unwrap());
     assert!(db.save_reinspection(&id, &retry, "a", 1).unwrap());
     db.iteration_append(&NewIteration {
         turn_id: id.clone(),
@@ -191,7 +196,7 @@ fn finished_and_superseded_runs_and_lost_fold_cas_change_nothing() {
         revision: 1,
         intents,
     };
-    expected.pressure.measurement = Some(json!({"tokens":12}));
+    expected.pressure.measurement = Some(measured(12));
     expected
         .shown
         .insert("a".into(), Reinspection::new(id.as_str(), 1));

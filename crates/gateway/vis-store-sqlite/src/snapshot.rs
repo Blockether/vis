@@ -125,8 +125,9 @@ fn insert(
             }),
             transcription: text(&row, "transcription").map(str::to_owned),
             transcription_segments: text(&row, "transcription_segments")
-                .map(serde_json::from_str)
-                .transpose()?,
+                .map(serde_json::from_str::<S>)
+                .transpose()?
+                .and_then(|rows| serde_json::from_value(rows).ok()),
             transcription_status: text(&row, "transcription_status").map(str::to_owned),
             ..Default::default()
         };

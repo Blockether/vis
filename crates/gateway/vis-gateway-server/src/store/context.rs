@@ -142,7 +142,6 @@ impl NativeStore {
         measurement: Utilization,
     ) -> StoreFuture<'_, bool> {
         self.call(move |w| {
-            let measurement = serde_json::to_value(measurement)?;
             let saved =
                 w.db.save_pressure(&run.turn_id, &run_state(&run), &measurement)?;
             if saved {
@@ -155,10 +154,7 @@ impl NativeStore {
 
 fn utilization(db: &dyn db::Store, sid: &str) -> db::Result<Option<Utilization>> {
     let pressure = db.session_pressure(sid)?;
-    let saved = pressure
-        .measurement
-        .and_then(|saved| serde_json::from_value(saved).ok());
-    let measured = match saved {
+    let measured = match pressure.measurement {
         Some(saved) => Some(saved),
         None => db.session_last_measurement(sid)?.and_then(last_step),
     };
@@ -603,7 +599,10 @@ mod tests {
                     ..Default::default()
                 })?;
                 let state = w.db.turn_states(&turn)?[0].state_id.clone();
-                let measurement = json!({"latest_measured_input_tokens":42000});
+                let measurement = Utilization {
+                    latest_measured_input_tokens: Some(42_000),
+                    ..Utilization::default()
+                };
                 assert!(w.db.save_pressure(&turn, &state, &measurement)?);
                 assert!(w.db.save_folds(&turn, &state, 0, &json!([]))?);
                 Ok(sid)
@@ -738,7 +737,7 @@ mod tests {
         assert_eq!(utilization(&db, &sid).unwrap(), Some(prior));
         let current = measured(23_104);
         let state = db.turn_states(&next).unwrap()[0].state_id.clone();
-        assert!(db.save_pressure(&next, &state, &json!(current)).unwrap());
+        assert!(db.save_pressure(&next, &state, &current).unwrap());
         db.turn_finish(
             &next,
             &db::FinishTurn {

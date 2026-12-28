@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use vis_contract::{
     content::Block,
+    context::Utilization,
     steps::StepError,
     turns::{RequestKind, TurnCouncil},
 };
@@ -155,7 +156,7 @@ impl Default for FoldFacts {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PressureFacts {
-    pub measurement: Option<Value>,
+    pub measurement: Option<Utilization>,
     pub stale: bool,
 }
 

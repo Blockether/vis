@@ -1,9 +1,17 @@
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use vis_contract::context::Utilization;
 use vis_store::{
     FinishTurn, NewSession, NewTurn, SessionStore, TurnStateId, TurnStatus, TurnStore,
 };
 use vis_store_sqlite::SqliteStore;
+
+fn measured(tokens: u64) -> Utilization {
+    Utilization {
+        latest_measured_input_tokens: Some(tokens),
+        ..Utilization::default()
+    }
+}
 
 struct Temp(PathBuf);
 
@@ -100,7 +108,7 @@ impl Oracle {
             assert_eq!(next, db.fold_head(sid).unwrap());
             assert!(next.1 > head.1);
             assert!(db.session_pressure(sid).unwrap().stale);
-            let measurement = json!({"tokens":self.revision});
+            let measurement = measured(self.revision);
             assert!(db.save_pressure(&id, &state, &measurement).unwrap());
             assert!(
                 db.append_fold(&id, &state, head, &[], &intent)

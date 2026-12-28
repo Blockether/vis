@@ -708,6 +708,7 @@ fn commit(
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+    use vis_contract::context::Utilization;
     use vis_engine::{driver::Run, transcript::text_message};
     use vis_llm_providers::canonical::Role;
     use vis_store::{IterationStore, SessionStore, TurnStore};
@@ -1159,7 +1160,10 @@ mod tests {
             .unwrap_err();
         assert_eq!(active.code, "vis/fold-session-active-turn");
         assert_eq!(db.session_folds(&sid).unwrap(), db::FoldFacts::default());
-        let measurement = json!({"latest_measured_input_tokens":195000});
+        let measurement = Utilization {
+            latest_measured_input_tokens: Some(195_000),
+            ..Utilization::default()
+        };
         assert!(
             db.save_pressure(&second, &run_state(&run), &measurement)
                 .unwrap()

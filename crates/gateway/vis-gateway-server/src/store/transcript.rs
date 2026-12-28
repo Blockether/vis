@@ -8,6 +8,7 @@ use vis_contract::{
         AttachmentAudience, MessageAuthor, RequestFile, TranscriptTurn, TranscriptTurnStatus,
         TranscriptTurnType, TranscriptionStatus, TurnAttachment, TurnCouncil,
     },
+    voice::SpeechSegment,
 };
 
 impl NativeStore {
@@ -62,10 +63,10 @@ impl NativeStore {
         run: db::TurnStateId,
         id: String,
         text: Option<String>,
-        segments: Option<Value>,
+        segments: Option<Vec<SpeechSegment>>,
     ) -> StoreFuture<'_, ()> {
         self.call(move |w| {
-            w.db.save_transcription(&run, &id, text.as_deref(), segments.as_ref())
+            w.db.save_transcription(&run, &id, text.as_deref(), segments.as_deref())
         })
     }
 }
@@ -297,9 +298,9 @@ fn descriptor(iteration: &str, index: u64, info: db::AttachmentInfo) -> Iteratio
         transcription_status: info
             .transcription_status
             .and_then(|status| TranscriptionStatus::from_wire(&status)),
-        transcription_segments: rows(info.transcription_segments),
+        transcription_segments: info.transcription_segments.filter(|rows| !rows.is_empty()),
         duration_ms: info.duration_ms.map(natural),
-        peaks: rows(info.peaks),
+        peaks: info.peaks.filter(|rows| !rows.is_empty()),
         view_id: info.view_id,
         owner: info.owner,
     }
@@ -327,19 +328,13 @@ pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
         transcription_status: info
             .transcription_status
             .and_then(|status| TranscriptionStatus::from_wire(&status)),
-        transcription_segments: rows(info.transcription_segments),
+        transcription_segments: info.transcription_segments.filter(|rows| !rows.is_empty()),
         duration_ms: info.duration_ms.map(natural),
-        peaks: rows(info.peaks),
+        peaks: info.peaks.filter(|rows| !rows.is_empty()),
         view_id: info.view_id,
         owner: info.owner,
         origin: info.origin,
     }
-}
-
-/// The rows of a stored list. An empty one shows as none.
-fn rows<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<Vec<T>> {
-    let rows: Vec<T> = serde_json::from_value(value?).ok()?;
-    Some(rows).filter(|rows| !rows.is_empty())
 }
 
 fn natural(value: i64) -> u64 {

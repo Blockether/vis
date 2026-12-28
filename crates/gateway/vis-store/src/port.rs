@@ -9,9 +9,11 @@ use vis_contract::{
         RunStatus,
     },
     content::Block,
+    context::Utilization,
     council::{CouncilEntry, CouncilOrigin, CouncilThread},
     sessions::SessionGoal,
     usage::StoredHealth,
+    voice::SpeechSegment,
 };
 
 /// Revision and last event ID on the active chain, or zero without events.
@@ -246,7 +248,12 @@ pub trait TurnStore {
         intents: &Value,
     ) -> Result<bool>;
     fn session_pressure(&self, sid: &str) -> Result<PressureFacts>;
-    fn save_pressure(&self, turn: &str, state: &TurnStateId, measurement: &Value) -> Result<bool>;
+    fn save_pressure(
+        &self,
+        turn: &str,
+        state: &TurnStateId,
+        measurement: &Utilization,
+    ) -> Result<bool>;
     /// The steps by the id of their image.
     fn session_reinspections(&self, sid: &str) -> Result<BTreeMap<String, Reinspection>>;
     fn save_reinspection(
@@ -342,7 +349,7 @@ pub trait AttachmentStore {
         run: &TurnStateId,
         id: &str,
         text: Option<&str>,
-        segments: Option<&Value>,
+        segments: Option<&[SpeechSegment]>,
     ) -> Result<()>;
     fn turns_attachments(
         &self,

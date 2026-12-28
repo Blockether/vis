@@ -2,6 +2,7 @@ use serde_json::json;
 use vis_contract::{
     calls::StoredCall,
     content::Block,
+    context::Utilization,
     council::{CouncilOrigin, CouncilPublication, CouncilScope},
     steps::{StepRecord, StepRevision, StepStatus},
     turns::RequestKind,
@@ -9,6 +10,13 @@ use vis_contract::{
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
+
+fn measured(tokens: u64) -> Utilization {
+    Utilization {
+        latest_measured_input_tokens: Some(tokens),
+        ..Utilization::default()
+    }
+}
 
 fn session(store: &SqliteStore) -> String {
     store
@@ -86,7 +94,7 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
 
     let first = turn(&db, &sid, "Measure");
     let state = db.turn_states(&first).unwrap()[0].state_id.clone();
-    let measurement = json!({"latest_measured_input_tokens":100});
+    let measurement = measured(100);
     assert!(db.save_pressure(&first, &state, &measurement).unwrap());
     assert!(db.save_reinspection(&first, &state, "a", 1).unwrap());
     let step = NewIteration {
@@ -102,7 +110,10 @@ fn sparse_facts_follow_turn_order_across_retries_and_forks() {
     db.iteration_append(&step).unwrap();
     assert!(db.session_reinspections(&sid).unwrap().is_empty());
     let intents = json!([{"summary":"first"}]);
-    assert!(!db.save_pressure(&first, &state, &json!({})).unwrap());
+    assert!(
+        !db.save_pressure(&first, &state, &Utilization::default())
+            .unwrap()
+    );
     assert!(!db.save_reinspection(&first, &state, "b", 2).unwrap());
     assert!(!db.save_folds(&first, &state, 0, &intents).unwrap());
     assert!(db.save_folds(&first, &retry, 0, &intents).unwrap());
@@ -220,7 +231,7 @@ fn turn_and_fact_commits_only_change_the_owning_revision() {
     let id = turn(&db, &b, "Measure");
     check();
     let state = db.turn_states(&id).unwrap()[0].state_id.clone();
-    assert!(db.save_pressure(&id, &state, &json!({"tokens":1})).unwrap());
+    assert!(db.save_pressure(&id, &state, &measured(1)).unwrap());
     check();
     assert!(db.save_folds(&id, &state, 0, &json!([])).unwrap());
     check();
@@ -409,10 +420,7 @@ fn context_revision_tracks_local_and_external_commits_and_skips_no_ops() {
     let revision = || db.context_revision(&sid).unwrap().unwrap();
     let before = revision();
     let save = || {
-        assert!(
-            db.save_pressure(&id, &state, &json!({"tokens":100}))
-                .unwrap()
-        );
+        assert!(db.save_pressure(&id, &state, &measured(100)).unwrap());
         assert!(db.save_reinspection(&id, &state, "image", 3).unwrap());
     };
     save();

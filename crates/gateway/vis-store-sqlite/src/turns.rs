@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     content::Block,
+    context::Utilization,
     foreign,
     nullable::Nullable,
     steps::StepStatus,
@@ -924,10 +925,10 @@ impl TurnStore for SqliteStore {
         &self,
         turn: &str,
         state: &TurnStateId,
-        measurement: &Value,
+        measurement: &Utilization,
     ) -> vis_store::Result<bool> {
         self.write_fact(turn, state, |db, sid| {
-            if measurement.get("projected_input_tokens").is_some() {
+            if measurement.projected_input_tokens.is_some() {
                 return Err(Error::Invalid("A projection is not a measurement."));
             }
             let current = facts::pressure(db, sid)?;
@@ -982,6 +983,13 @@ impl TurnStore for SqliteStore {
 mod prompt_queries {
     use super::*;
     use rusqlite::StatementStatus::VmStep;
+
+    pub(super) fn measured(tokens: u64) -> Utilization {
+        Utilization {
+            latest_measured_input_tokens: Some(tokens),
+            ..Utilization::default()
+        }
+    }
 
     #[test]
     fn consuming_another_sessions_queue_row_clears_the_single_owner() {
@@ -1048,11 +1056,7 @@ mod prompt_queries {
                 })
                 .unwrap();
             let state = store.turn_states(&tid).unwrap()[0].state_id.clone();
-            assert!(
-                store
-                    .save_pressure(&tid, &state, &serde_json::json!({"value":n}))
-                    .unwrap()
-            );
+            assert!(store.save_pressure(&tid, &state, &measured(n)).unwrap());
             store
                 .turn_finish(
                     &tid,
@@ -1071,8 +1075,8 @@ mod prompt_queries {
             500
         );
         assert_eq!(
-            store.session_pressure(&sid).unwrap().measurement.unwrap()["value"],
-            500
+            store.session_pressure(&sid).unwrap().measurement,
+            Some(measured(500))
         );
         assert_eq!(early, measure());
     }
