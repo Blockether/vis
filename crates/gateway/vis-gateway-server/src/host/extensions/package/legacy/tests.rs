@@ -182,7 +182,7 @@ fn an_old_source_link_is_migrated_once_and_its_files_stay() {
     let rows = f.scope(false).migrate_all(&f.specs(), &fake);
     assert_eq!(row(rows), ("migrated", Some("1.0.0".into()), None));
     assert!(fake.managed.load(Ordering::SeqCst));
-    let key = ordered_json_str(&json!([f.directory, "hello"]));
+    let key = vis_codec::wire::ordered_json_str(&json!([f.directory, "hello"]));
     let marker = f
         .catalog
         .join(format!("{}.migration", sha256_hex(key.as_bytes())));

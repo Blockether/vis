@@ -77,6 +77,7 @@ use foreign::{Block, Message, loose};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::Arc};
+use vis_codec::etag::{hex, json_sha256};
 use vis_config::{Config, ConfigSources, Tier};
 use vis_contract::{
     config::McpServer,
@@ -266,9 +267,8 @@ impl Host {
         let auth = remote.auth.as_ref()?;
         let client = auth.client_id.as_ref();
         let client = client.filter(|id| !id.trim().is_empty())?;
-        let scope = credential_scope(owner);
-        let key = json!([scope, name, remote.url, client, auth.issuer]);
-        let key = vis_codec::etag::sha256_hex(key.to_string().as_bytes());
+        let issuer = auth.issuer.as_deref();
+        let key = secret_key(owner, name, &remote.url, client, issuer);
         Some(
             PathBuf::from(&self.configuration.paths.home)
                 .join("mcp-tokens")
@@ -325,6 +325,23 @@ fn credential_scope(owner: &SettingOwner) -> [&str; 2] {
         SettingOwner::Project(id) => ["project", id],
         SettingOwner::Session(id) => ["session", id],
     }
+}
+
+/// The name of a client secret file without its ending.
+fn secret_key(
+    owner: &SettingOwner,
+    name: &str,
+    url: &str,
+    client: &str,
+    issuer: Option<&str>,
+) -> String {
+    hex(&json_sha256(&(
+        credential_scope(owner),
+        name,
+        url,
+        client,
+        issuer,
+    )))
 }
 
 fn validate_token_name(name: &str) -> Result<(), ApiError> {
@@ -895,6 +912,17 @@ mod tests {
         assert_eq!(interpolate("${1X} ${} ${TOKEN", env), None);
         assert_eq!(interpolate("$${TOKEN}}", env).as_deref(), Some("$<TOKEN>}"));
         assert_eq!(interpolate("plain", env), None);
+    }
+
+    #[test]
+    fn the_file_of_a_client_secret_keeps_its_name() {
+        let owner = SettingOwner::Session("s-ż".into());
+        let url = "https://mcp.example.test/mcp";
+        // The SHA-256 of `[["session","s-ż"],"docs","https://mcp.example.test/mcp","svc",null]`.
+        assert_eq!(
+            secret_key(&owner, "docs", url, "svc", None),
+            "42656d4ed7288741bd94532c53cf27d97cfccc21d9e513d3ed1049e41f3d695a"
+        );
     }
 
     #[test]

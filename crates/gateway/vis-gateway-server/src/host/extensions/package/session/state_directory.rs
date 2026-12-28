@@ -24,7 +24,7 @@ impl Directory {
             return Err(bad("Invalid extension state directory name."));
         }
         // Use the reference wire bytes, including escaped slashes and Unicode.
-        let scope = vis_codec::wire::canonical_json_str(&json!([layer, text(directory)?]));
+        let scope = vis_codec::wire::canonical_json_str(&(layer, text(directory)?));
         let key = vis_codec::etag::sha256_hex(scope.as_bytes());
         Ok(Self {
             home: home.to_owned(),

@@ -15,7 +15,10 @@ use std::{
     time::Duration,
 };
 use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
-use vis_codec::lock::Lock;
+use vis_codec::{
+    etag::{hex, json_sha256},
+    lock::Lock,
+};
 use vis_contract::{
     config::{McpAuth, McpClientDocument},
     mcp::{
@@ -675,11 +678,8 @@ impl Login {
         let file = if *owner == SettingOwner::Global {
             format!("{name}.json")
         } else {
-            let key = json!([super::credential_scope(owner), name]);
-            format!(
-                "{}.scoped.json",
-                vis_codec::etag::sha256_hex(key.to_string().as_bytes())
-            )
+            let key = json_sha256(&(super::credential_scope(owner), name));
+            format!("{}.scoped.json", hex(&key))
         };
         self.home.join("mcp-tokens").join(file)
     }
@@ -1411,6 +1411,18 @@ mod tests {
         > {
             Box::pin(async { panic!("no HTTP in this test") })
         }
+    }
+
+    #[test]
+    fn the_token_file_of_a_project_server_keeps_its_name() {
+        let login = Login::new(Arc::new(NoHttp), "/home".into());
+        let path = login.path(&SettingOwner::Project("p-1".into()), "docs");
+        // The SHA-256 of `[["project","p-1"],"docs"]`.
+        let hash = "50ccb0b9234d0945bf0a9edddd659fc8fae032857c6fcc0f5442ee3d2e7a0ec7";
+        assert_eq!(
+            path,
+            PathBuf::from(format!("/home/mcp-tokens/{hash}.scoped.json"))
+        );
     }
 
     #[tokio::test]

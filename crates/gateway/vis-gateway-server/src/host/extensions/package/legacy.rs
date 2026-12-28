@@ -12,7 +12,7 @@ use std::os::unix::fs::MetadataExt;
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
-use vis_codec::{etag::sha256_hex, wire::ordered_json_str};
+use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 
 /// The records of the old sync, by package name.
 type Records = serde_json::Map<String, Value>;
@@ -70,7 +70,7 @@ fn marker(catalog: &Path, directory: &Path, name: &str) -> io::Result<PathBuf> {
     let directory = directory
         .canonical()
         .unwrap_or_else(|_| directory.to_owned());
-    let key = ordered_json_str(&json!([text(&directory)?, name]));
+    let key = canonical_json_str(&(text(&directory)?, name));
     Ok(catalog.join(format!("{}.migration", sha256_hex(key.as_bytes()))))
 }
 
