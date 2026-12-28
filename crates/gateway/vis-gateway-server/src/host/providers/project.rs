@@ -5,11 +5,11 @@ use serde::Deserialize;
 use serde_json::Map;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, ModelOptions},
-    foreign::{self, count, fields, filled, flag, object, trimmed, words},
+    foreign::{self, count, fields, flag, trimmed},
     provider::ReportStatus,
 };
 use vis_gateway_core::{
-    extensions::{ProviderBindings, ProviderCallback},
+    extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration},
     services::Probe,
 };
 use vis_llm::{CredentialError, Credentials, Definition, Resolved};
@@ -20,48 +20,8 @@ use vis_llm_providers::{
     presets::{ApiStyle, AuthKind},
 };
 
-/// The registration of a provider in an extension.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Declaration {
-    #[serde(deserialize_with = "trimmed")]
-    id: Option<String>,
-    #[serde(deserialize_with = "filled")]
-    label: Option<String>,
-    #[serde(deserialize_with = "flag")]
-    is_managed: Option<bool>,
-    #[serde(deserialize_with = "fields")]
-    callbacks: Option<Map<String, Value>>,
-    #[serde(deserialize_with = "object")]
-    preset: Preset,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Preset {
-    #[serde(deserialize_with = "words")]
-    default_models: Vec<String>,
-    #[serde(deserialize_with = "trimmed")]
-    base_url: Option<String>,
-    #[serde(deserialize_with = "trimmed")]
-    api_style: Option<String>,
-    #[serde(deserialize_with = "trimmed")]
-    responses_path: Option<String>,
-    #[serde(deserialize_with = "fields")]
-    llm_headers: Option<Map<String, Value>>,
-    #[serde(deserialize_with = "fields")]
-    extra_body: Option<Map<String, Value>>,
-}
-
-impl Declaration {
-    fn of(lease: &Lease, id: &str) -> Option<Self> {
-        lease.provider(id).map(foreign::view)
-    }
-
-    fn has(&self, slot: &str) -> bool {
-        let callbacks = self.callbacks.as_ref();
-        callbacks.is_some_and(|callbacks| callbacks.contains_key(slot))
-    }
+fn declaration(lease: &Lease, id: &str) -> Option<ProviderDeclaration> {
+    lease.provider(id).map(ProviderDeclaration::read)
 }
 
 /// A model that the `enrich_models` callback of a provider describes.
@@ -184,7 +144,7 @@ async fn inspect(
     callback: ProviderCallback,
     probe: Probe,
 ) -> Option<Value> {
-    if !Declaration::of(lease, id)?.has(callback.slot()) {
+    if !declaration(lease, id)?.has(callback.slot()) {
         return None;
     }
     let cached = lease.cached(id, callback);
@@ -208,7 +168,7 @@ fn enriched_models(answer: Option<&Value>) -> Vec<ConfiguredModel> {
     models.into_iter().take(256).flatten().collect()
 }
 
-fn definition(declared: Declaration, enrich: Option<&Value>) -> Option<Definition> {
+fn definition(declared: ProviderDeclaration, enrich: Option<&Value>) -> Option<Definition> {
     let preset = declared.preset;
     let names = preset.default_models.iter().map(|name| name.trim());
     let models = names
@@ -245,9 +205,9 @@ fn definition(declared: Declaration, enrich: Option<&Value>) -> Option<Definitio
 }
 
 async fn inspected_definition(lease: &Lease, id: &str, probe: Probe) -> Option<Definition> {
-    let declaration = Declaration::of(lease, id)?;
+    let declared = declaration(lease, id)?;
     let models = inspect(lease, id, ProviderCallback::EnrichModels, probe).await;
-    definition(declaration, models.as_ref())
+    definition(declared, models.as_ref())
 }
 
 pub(in crate::host) async fn fleet(
@@ -257,7 +217,7 @@ pub(in crate::host) async fn fleet(
     let mut rows = Vec::new();
     let catalog = Catalog::default();
     for id in lease.ids() {
-        let Some(declaration) = Declaration::of(lease, id) else {
+        let Some(declared) = declaration(lease, id) else {
             continue;
         };
         let status = inspect(lease, id, ProviderCallback::Status, probe).await;
@@ -266,9 +226,9 @@ pub(in crate::host) async fn fleet(
             continue;
         };
         let mut provider = def.row(&catalog, &[]);
-        let auth = declaration.has("auth_fn").then_some(AuthKind::OAuth);
-        provider.label = declaration.label.unwrap_or_else(|| id.to_owned());
-        provider.managed = declaration.is_managed == Some(true);
+        let auth = declared.has("auth_fn").then_some(AuthKind::OAuth);
+        provider.label = declared.label.unwrap_or_else(|| id.to_owned());
+        provider.managed = declared.is_managed == Some(true);
         let status = vis_llm::native::bound_status(status.as_ref());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -386,8 +346,8 @@ impl ScopedCredentials {
     ) -> BoxFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let lease = self.lease().await?;
-            let declaration = Declaration::of(&lease, id).ok_or(CredentialError::Unavailable)?;
-            let bound = |slot: &str| declaration.has(slot);
+            let declared = declaration(&lease, id).ok_or(CredentialError::Unavailable)?;
+            let bound = |slot: &str| declared.has(slot);
             let read = async || {
                 for slot in ["get_token_fn", "detect_fn"] {
                     if bound(slot)

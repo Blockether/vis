@@ -12,6 +12,8 @@ use vis_contract::{
 pub mod capabilities;
 pub mod client;
 pub mod packages;
+mod provider;
+pub use provider::{DeclaredPreset, ProviderDeclaration};
 
 #[derive(Debug)]
 pub enum ReloadTarget {

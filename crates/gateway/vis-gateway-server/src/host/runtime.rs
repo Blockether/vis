@@ -67,6 +67,7 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     ApiError,
+    extensions::ProviderDeclaration,
     ports::{Clock, Random},
     services::Configuration,
     store::{ModelPin, NewSession, SessionFacts, Store},
@@ -523,19 +524,20 @@ impl Installed {
                     .as_deref()
                     .or_else(|| {
                         installed.provider_ids().find(|id| {
-                            installed
-                                .provider(id)
-                                .is_some_and(|row| Offer::read(row).is_managed == Some(true))
-                                || config.providers.iter().any(|entry| entry.id == *id)
+                            installed.provider(id).is_some_and(|row| {
+                                ProviderDeclaration::read(row).is_managed == Some(true)
+                            }) || config.providers.iter().any(|entry| entry.id == *id)
                         })
                     });
                 if let Some(provider) = provider
                     && let Some(row) = installed.provider(provider)
-                    && let Some(model) = config
-                        .default_models
-                        .default_model
-                        .clone()
-                        .or_else(|| Offer::read(row).preset.default_models.into_iter().next())
+                    && let Some(model) = config.default_models.default_model.clone().or_else(|| {
+                        ProviderDeclaration::read(row)
+                            .preset
+                            .default_models
+                            .into_iter()
+                            .next()
+                    })
                 {
                     input.model = Some(ModelPin {
                         provider: provider.into(),
@@ -1840,31 +1842,6 @@ fn due(pending: Vec<OpenRequest>, iteration: u64) -> Vec<Value> {
 struct RuntimeSettings {
     #[serde(deserialize_with = "foreign::fields")]
     runtime_settings: Option<Object>,
-}
-
-/// The part of a provider declaration that gives a new session its model and its sign-in.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Offer {
-    #[serde(deserialize_with = "foreign::flag")]
-    is_managed: Option<bool>,
-    #[serde(deserialize_with = "foreign::fields")]
-    callbacks: Option<Object>,
-    #[serde(deserialize_with = "foreign::object")]
-    preset: OfferPreset,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct OfferPreset {
-    #[serde(deserialize_with = "foreign::words")]
-    default_models: Vec<String>,
-}
-
-impl Offer {
-    fn read(declaration: &Value) -> Self {
-        foreign::view(declaration)
-    }
 }
 
 /// Add the boolean settings of one runtime to its worker hello limits. Other

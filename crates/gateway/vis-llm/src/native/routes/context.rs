@@ -2,17 +2,16 @@
 use super::input::Step;
 use super::*;
 use serde::Deserializer;
-use serde_json::Map;
 use std::{
     pin::Pin,
     sync::Mutex,
     task::{Context, Poll, Waker},
 };
 use vis_contract::{
-    foreign::{count, fields, flag, integer, object, text, trimmed, words},
+    foreign::{count, flag, integer, object, text, trimmed, words},
     provider::{LimitRow, SignInAnswer, SignInFlow, SignInKind, SignInStatus},
 };
-use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback};
+use vis_gateway_core::extensions::{ProviderBindings, ProviderCallback, ProviderDeclaration};
 
 #[derive(Clone)]
 pub(super) struct Flow {
@@ -135,14 +134,6 @@ struct Started {
     flow_id: Option<String>,
     #[serde(deserialize_with = "integer")]
     expires_at: Option<i64>,
-}
-
-/// The registration of an installed provider.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Declaration {
-    #[serde(deserialize_with = "fields")]
-    callbacks: Option<Map<String, Value>>,
 }
 
 /// What an installed provider says of its limits.
@@ -336,9 +327,8 @@ impl ProviderRoutes for BoundProvider {
                     "The provider is no longer available.",
                 )
             })?;
-            let declaration: Declaration = foreign::view(declaration);
-            let callbacks = declaration.callbacks.unwrap_or_default();
-            let bound = |callback: ProviderCallback| callbacks.contains_key(callback.slot());
+            let declaration = ProviderDeclaration::read(declaration);
+            let bound = |callback: ProviderCallback| declaration.has(callback.slot());
             Ok(match op {
                 ProviderOp::Status => {
                     let result = if bound(ProviderCallback::Status) {

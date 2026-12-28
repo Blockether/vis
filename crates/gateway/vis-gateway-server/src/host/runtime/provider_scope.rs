@@ -9,7 +9,9 @@ use std::sync::{
 };
 use tokio::sync::watch;
 use vis_codec::lock::Lock;
-use vis_gateway_core::extensions::{AuthPrint, ProviderBindings, ProviderCallback};
+use vis_gateway_core::extensions::{
+    AuthPrint, ProviderBindings, ProviderCallback, ProviderDeclaration,
+};
 
 const MAX_SCOPES: usize = 16;
 /// How often one request loads a scope that a release ends during the load.
@@ -253,11 +255,12 @@ impl Lease {
     }
 
     fn managed(&self, id: &str) -> bool {
-        let offer = self.provider(id).map(Offer::read).unwrap_or_default();
-        offer.is_managed == Some(true)
-            && offer.callbacks.is_some_and(|callbacks| {
-                callbacks.contains_key("auth_fn") && callbacks.contains_key("get_token_fn")
-            })
+        let declared = self.provider(id).map(ProviderDeclaration::read);
+        declared.is_some_and(|provider| {
+            provider.is_managed == Some(true)
+                && provider.has("auth_fn")
+                && provider.has("get_token_fn")
+        })
     }
 
     pub(in crate::host) async fn first_use_auth(&self, id: &str) -> Result<bool, ApiError> {
@@ -403,8 +406,9 @@ impl ProviderBindings for Lease {
                 return Ok(Value::Null);
             }
             let args = if callback == ProviderCallback::EnrichModels {
-                let offer = self.provider(id).map(Offer::read).unwrap_or_default();
-                let names = offer.preset.default_models.iter();
+                let declared = self.provider(id).map(ProviderDeclaration::read);
+                let declared = declared.unwrap_or_default();
+                let names = declared.preset.default_models.iter();
                 let models: Vec<_> = names.map(|name| json!({"name":name})).collect();
                 vec![
                     json!({"id":id,"models":models}),
