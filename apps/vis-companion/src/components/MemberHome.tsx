@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { sessionTitle } from '../lib/draft-messages';
 import type { Call } from '../lib/identity-client';
@@ -19,12 +19,17 @@ type Messages = Awaited<ReturnType<typeof projectHistory>>;
 type Group = { id: string; name: string; personal: boolean; sessions: Row[] };
 type Review = Awaited<ReturnType<ReturnType<typeof memberCouncil>['review']>>;
 
-async function load(call: Call): Promise<Group[]> {
-  const [own, shared] = await Promise.all([personal(call), projects(call)]);
-  const groups = await Promise.all(shared.projects.map(async ({ id, name }) => (
+async function sharedGroups(call: Call): Promise<Group[]> {
+  const shared = await projects(call);
+  return Promise.all(shared.projects.map(async ({ id, name }) => (
     { id, name, personal: false, sessions: await projectSessions(call, id) }
   )));
-  return [{ id: own.id, name: 'Personal', personal: true, sessions: own.sessions }, ...groups];
+}
+
+async function load(call: Call) {
+  const [own, shared] = await Promise.all([personal(call), sharedGroups(call).catch(() => null)]);
+  const mine: Group = { id: own.id, name: 'Personal', personal: true, sessions: own.sessions };
+  return { groups: [mine, ...shared ?? []], failed: shared === null };
 }
 
 function Council({ call, session }: { call: Call; session: string }) {
@@ -121,6 +126,8 @@ function Transcript({ call, group, session }: { call: Call; group: Group; sessio
 
 /** The workspace of a member: their Personal sessions and projects shared read-only. */
 export function MemberHome({ call }: { call: Call }) {
+  const personalGroup = useRef<HTMLElement>(null);
+  const [access, setAccess] = useState<'checking' | 'failed' | 'ready'>('checking');
   const [groups, setGroups] = useState<Group[] | null>();
   // Without a session, the files of the project are open.
   const [open, setOpen] = useState<{ project: string; session?: string }>();
@@ -130,10 +137,11 @@ export function MemberHome({ call }: { call: Call }) {
 
   useEffect(() => {
     let live = true;
-    load(call).then(
-      next => { if (live) setGroups(next); },
-      () => { if (live) setGroups(null); },
-    );
+    void load(call).catch(() => null).then(next => {
+      if (!live) return;
+      setGroups(next?.groups ?? null);
+      setAccess(next?.failed ? 'failed' : 'ready');
+    });
     return () => { live = false; };
   }, [call, round]);
 
@@ -149,7 +157,18 @@ export function MemberHome({ call }: { call: Call }) {
     ).then(() => setBusy(false));
   }
 
-  const refresh = <Button variant="link" onClick={() => setRound(value => value + 1)}>Refresh</Button>;
+  function reload() {
+    // Clear shared data immediately without unmounting a private draft.
+    setGroups(current => current?.filter(group => group.personal));
+    setAccess('checking');
+    setNotice('');
+    setRound(value => value + 1);
+  }
+  function returnToPersonal() {
+    setOpen(undefined);
+    personalGroup.current?.focus();
+  }
+  const refresh = <Button variant="link" onClick={reload}>Refresh</Button>;
   const openOwn = () => {
     setNotice('');
     openSessions().catch(() => setNotice('Could not open sessions. Try again.'));
@@ -161,9 +180,10 @@ export function MemberHome({ call }: { call: Call }) {
   return <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
     <nav aria-label="Sessions" className="grid content-start gap-(--layout-md)">
       {refresh}
+      {access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>}
       <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
       {groups.map(({ id, name, personal: own, sessions }) => (
-        <section key={id} aria-label={name}>
+        <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
           <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
           {!own && <p>Read-only</p>}
           {!own && <Button aria-label={`Files in ${name}`} aria-pressed={open?.project === id && !open.session}
@@ -194,6 +214,13 @@ export function MemberHome({ call }: { call: Call }) {
         <Transcript key={`${group.id}/${session.id}/${round}`} call={call} group={group} session={session.id} />
         {group.personal && <Council key={session.id} call={call} session={session.id} />}
       </section>
+      : access === 'checking' ? <output>Checking access…</output>
+      : access === 'failed' ? null
+      : open && !open.session && !group
+      ? <div role="status">
+        <p>You no longer have access to this project.</p>
+        <Button variant="link" onClick={returnToPersonal}>Return to Personal</Button>
+      </div>
       : <p>{open ? 'Session unavailable' : 'Choose a session'}</p>}
   </div>;
 }
