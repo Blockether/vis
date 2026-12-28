@@ -14,6 +14,7 @@ import { Alert } from '@/components/ui/alert';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { ItemConfirm, Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import {
@@ -362,7 +363,8 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
   return (
     <AddProviderBand>
       <div className="min-w-0">
-        <Input aria-label="Search providers" placeholder="Search providers" value={query} onChange={event => setQuery(event.target.value)} />
+        <SearchInput aria-label="Search providers" placeholder="Search providers" value={query}
+          onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
         <Item onClick={() => {
           setChosen({ id: '', label: 'custom provider', models: [], is_local: false, auth_kind: 'api-key', base_url: 'http://localhost:1234/v1' });
         }}>Custom provider</Item>

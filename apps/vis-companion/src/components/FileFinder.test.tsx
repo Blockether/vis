@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fileFolders } from '../lib/file-folders';
 import type { FileSuggestion } from '../lib/wire.generated';
@@ -203,6 +204,27 @@ it('shows ranked search hits with their parent path even inside closed folders',
   fireEvent.change(screen.getByLabelText('Find files'), { target: { value: 'path' } });
   expect(await screen.findByText('path.ts')).toBeVisible();
   expect(screen.getByText('src/lib/')).toBeVisible();
+});
+
+// User report: Backspace on the last letter unmounted the field and lost the keyboard.
+it.each(['Backspace', 'Clear query'])('keeps the focus in the field when %s empties it', async (way) => {
+  const user = userEvent.setup();
+  const { suggestFiles } = setup();
+  await screen.findByText('src');
+  const field = screen.getByLabelText('Find files');
+  await user.type(field, 'p');
+  expect(await screen.findByText('path.ts')).toBeVisible();
+  let answer!: (rows: FileSuggestion[]) => void;
+  suggestFiles.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  await user.click(field);
+  if (way === 'Backspace') await user.keyboard('{Backspace}');
+  else await user.click(screen.getByLabelText(way));
+  expect(field).toHaveFocus();
+  await act(async () => answer([{ name: 'flat.ts', size: '', age: '', status: '' }]));
+  expect(field).toBeInTheDocument();
+  expect(field).toHaveFocus();
+  await user.keyboard('a');
+  expect(field).toHaveValue('a');
 });
 
 it('shows only files when the root has no folders', async () => {

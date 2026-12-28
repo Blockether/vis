@@ -198,9 +198,12 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     return () => setPosition(node.scrollTop);
   }, [show, position, setPosition]);
   const { root, paths } = useMemo(() => fileIndex(query ? [] : result?.rows ?? []), [query, result]);
-  const showTools = !show || !!query || hidden || !!result?.error || paths.size > 0;
+  // A field in use stays. An empty query reads the tree again, and until then there are no paths.
+  const [searched, setSearched] = useState(!!query);
+  const showTools = !show || searched || !!query || hidden || !!result?.error || paths.size > 0;
   const collapse = expanded.size > 0;
   function search(value: string) {
+    setSearched(true);
     setPosition(0);
     if (tree.current) tree.current.scrollTop = 0;
     setQuery(value);
