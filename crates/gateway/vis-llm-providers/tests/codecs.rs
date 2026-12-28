@@ -715,10 +715,13 @@ fn replay_and_image_wires_use_the_same_canonical_turn() {
             .into(),
         ],
     );
-    origin.origin = Some(Route {
-        provider: "source".into(),
-        model: "gpt-6.2".into(),
-    }.into());
+    origin.origin = Some(
+        Route {
+            provider: "source".into(),
+            model: "gpt-6.2".into(),
+        }
+        .into(),
+    );
     let picture: Part = Content::Image {
         url: "data:image/png;base64,AAA=".into(),
         detail: None,
