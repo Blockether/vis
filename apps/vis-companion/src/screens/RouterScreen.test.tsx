@@ -132,7 +132,7 @@ describe('a provider that cannot run a turn now', () => {
   it('opens the settings from a search match too, and never picks the model', async () => {
     const { set, onManageProvider } = await openAnchored([spent(), free]);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'opus' } });
-    fireEvent.click(screen.getByRole('button', { name: /claude-opus-5/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Claude Opus 5/ }));
     expect(set).not.toHaveBeenCalled();
     expect(onManageProvider).toHaveBeenCalledWith('anthropic');
   });
@@ -142,9 +142,9 @@ describe('a provider that cannot run a turn now', () => {
     const { logos, set, onManageProvider } = await openAnchored([spent({ accounts }), free]);
     expect(logos()[0]).toHaveAccessibleName('Anthropic');
     const list = within(screen.getByRole('list', { name: 'Anthropic models' }));
-    fireEvent.click(list.getByText('anthropic@home/claude-opus-5'));
+    fireEvent.click(list.getByTitle('anthropic@home/claude-opus-5'));
     await waitFor(() => expect(set).toHaveBeenCalledWith('s1', 'anthropic', 'claude-opus-5', 'home'));
-    fireEvent.click(list.getByText('anthropic@work/claude-opus-5'));
+    fireEvent.click(list.getByTitle('anthropic@work/claude-opus-5: open settings'));
     expect(set).toHaveBeenCalledOnce();
     expect(onManageProvider).toHaveBeenCalledWith('anthropic');
   });
@@ -154,6 +154,20 @@ describe('a provider that cannot run a turn now', () => {
     expect((await openAnchored([spent({ accounts: all }), free])).logos()[1]).toHaveClass('grayscale');
     const { logos } = await openAnchored([spent({ limits: report('anthropic', true, -60_000) }), free]);
     expect(logos()[0]).toHaveAccessibleName('Anthropic');
+  });
+
+  // User request: the providers were bare logos, and the open one was hard to see.
+  it('names each provider with its models, and marks the open one until a search', async () => {
+    const other = routerProvider({ id: 'codex', label: 'Codex', models: ['gpt-6', 'gpt-5'], status: signedIn });
+    const { logos } = await openAnchored([free, other]);
+    expect(logos().map((logo) => logo.textContent)).toEqual(['Z.ai1 model', 'Codex2 models']);
+    fireEvent.click(logos()[1]!);
+    expect(logos().map((logo) => logo.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+    // The name on the row finds the model too, and the letters it found are marked.
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'gpt-5' } });
+    const matches = screen.getByRole('list', { name: 'Matching models' });
+    expect([...matches.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['GPT', '5']);
+    expect(logos().map((logo) => logo.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
   });
 
   // User request: a plus after the providers, as the way to set up one more.
@@ -184,7 +198,7 @@ describe('a provider that cannot run a turn now', () => {
     const onChoose = vi.fn(async () => true);
     render(<ProviderRouterDialog client={client} onClose={noop} onChoose={onChoose} />);
     fireEvent.click(await screen.findByText('Anthropic'));
-    fireEvent.click(screen.getByText('claude-opus-5'));
+    fireEvent.click(screen.getByText('Claude Opus 5'));
     await waitFor(() => expect(onChoose).toHaveBeenCalledWith({ provider: 'anthropic', model: 'claude-opus-5' }));
   });
 });
@@ -195,7 +209,7 @@ describe('a degraded account says what is wrong once', () => {
     openFleet();
     fireEvent.click(screen.getByRole('button', { name: /^Google Antigravity/ }));
     expect(screen.getAllByText('Could not check the account limits.')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: /gemini-4-hydrogen/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Gemini 4 Hydrogen/ })).toBeTruthy();
   });
 });
 
@@ -216,7 +230,7 @@ describe('the model search crosses every signed-in provider', () => {
     const search = screen.getByRole('searchbox', { name: 'Search models' });
     fireEvent.change(search, { target: { value: 'sol mini' } });
     const list = screen.getByRole('list', { name: 'Matching models' });
-    expect(list.textContent).toBe('gpt-6.2-sol-miniOpenAI Codex');
+    expect(list.textContent).toBe('GPT-6.2 Sol MiniOpenAI Codex');
     fireEvent.keyDown(search, { key: 'Enter' });
     await vi.waitFor(() =>
       expect(onPicked).toHaveBeenCalledWith({ provider: 'openai-codex', model: 'gpt-6.2-sol-mini' }),
@@ -323,7 +337,7 @@ describe('the anchored model picker', () => {
     document.body.append(button);
     render(<ProviderRouterDialog client={client} sid="s1" pin={null} onClose={noop} anchor={button} />);
     const rows = within(await screen.findByRole('list', { name: 'Codex models' })).getAllByRole('button');
-    expect(rows.map((row) => row.textContent)).toEqual(['gpt-6.3-astra', 'gpt-6-luna']);
+    expect(rows.map((row) => row.textContent)).toEqual(['GPT-6.3 Astra', 'GPT-6 Luna']);
     expect(within(rows[0]!).getByRole('img', { name: 'Reads text, image, audio' })).toBeTruthy();
     expect(within(rows[1]!).getByRole('img', { name: 'Reads text, image' })).toBeTruthy();
     button.remove();
@@ -354,17 +368,17 @@ describe('the picker pins a model on a chosen account', () => {
 
   it('sends the account of the row the person picked', async () => {
     const { set } = await openCodex(null);
-    expect(screen.getByText('openai-codex@work/gpt-5')).toBeTruthy();
-    fireEvent.click(screen.getByText('openai-codex@private/gpt-5'));
+    expect(screen.getByTitle('openai-codex@work/gpt-5')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('openai-codex@private/gpt-5'));
     expect(set).toHaveBeenCalledWith('s1', 'openai-codex', 'gpt-5', priv);
-    fireEvent.click(screen.getByText('gpt-5'));
+    fireEvent.click(screen.getByTitle('gpt-5'));
     expect(set).toHaveBeenLastCalledWith('s1', 'openai-codex', 'gpt-5', undefined);
   });
 
   it('marks the pinned account and offers no Auto', async () => {
     await openCodex({ provider: 'openai-codex', model: 'gpt-5', account: work });
     const list = within(screen.getByRole('list', { name: 'Codex models' }));
-    const pressed = (text: string) => list.getByText(text).closest('[aria-pressed]')?.getAttribute('aria-pressed');
+    const pressed = (text: string) => list.getByTitle(text).closest('[aria-pressed]')?.getAttribute('aria-pressed');
     expect(pressed('openai-codex@work/gpt-5')).toBe('true');
     expect(pressed('openai-codex@private/gpt-5')).toBe('false');
     expect(pressed('gpt-5')).toBe('false');

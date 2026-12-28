@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { modelName } from '../../components/model-name';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -140,7 +141,7 @@ it('lists the chosen models in order, adds one from the session picker, moves th
   await user.click(screen.getByRole('button', { name: 'Add model' }));
   const picker = screen.getByRole('dialog', { name: 'Model' });
   await user.click(await within(picker).findByRole('button', { name: /Anthropic/ }));
-  await user.click(within(picker).getByRole('button', { name: added.model }));
+  await user.click(within(picker).getByRole('button', { name: modelName(added.model) }));
   expect(asWrite(write.mock.calls[0])).toEqual(fixture.write);
   expect(screen.queryByRole('dialog', { name: 'Model' })).toBeNull();
 
@@ -192,7 +193,7 @@ it('keeps the models of a signed-out provider when it moves, removes and adds ot
   await user.click(screen.getByRole('button', { name: 'Add model' }));
   const picker = screen.getByRole('dialog', { name: 'Model' });
   await user.click(await within(picker).findByRole('button', { name: /Anthropic/ }));
-  await user.click(within(picker).getByRole('button', { name: first.model }));
+  await user.click(within(picker).getByRole('button', { name: modelName(first.model) }));
   expect(write.mock.calls[2][2]).toEqual(priority([added, signedOut, first]));
 });
 

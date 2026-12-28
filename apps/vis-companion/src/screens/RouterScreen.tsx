@@ -15,7 +15,9 @@ import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 import { CheckIcon, FastIcon, ModalityIcon, PlusIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
 import type { ChoiceControl } from '../components/ComposerResponseControls';
+import { Marked } from '../components/SearchResultRows';
 import { ProviderMark } from '../components/ProviderMark';
+import { modelName } from '../components/model-name';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { layoutViewport } from '../lib/viewport-metrics';
 import { ProviderSummary } from '../components/ProviderAuth';
@@ -116,8 +118,11 @@ function pickerDetail(provider: RouterProvider, isBlocked: boolean): { text: str
     return { text: providerStatusLine(provider), isAlarm: true };
   }
   if (isBlocked) return { text: 'Out of quota', isAlarm: false };
-  const count = `${provider.models.length} ${provider.models.length === 1 ? 'model' : 'models'}`;
-  return { text: count, isAlarm: false };
+  return { text: modelCount(provider), isAlarm: false };
+}
+
+function modelCount({ models }: RouterProvider): string {
+  return `${models.length} ${models.length === 1 ? 'model' : 'models'}`;
 }
 
 /** The order the input marks of a row stand in. */
@@ -142,13 +147,13 @@ function InputMarks({ inputs, className }: { inputs?: string[]; className: strin
 
 /** Every word of the query is in the model or the provider name. */
 function matchesQuery(provider: RouterProvider, model: string, words: string[]): boolean {
-  const hay = `${model} ${provider.label} ${provider.id}`.toLowerCase();
+  const hay = `${model} ${modelName(model)} ${provider.label} ${provider.id}`.toLowerCase();
   return words.every((word) => hay.includes(word));
 }
 
 
 /** A provider or model that opens settings instead of a pick. */
-const BLOCKED = 'opacity-40 grayscale';
+const BLOCKED = 'opacity-50 grayscale';
 
 function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider, pin, anchor }: Props) {
   const { fleet, pref, pick, picking } = useModelSelection({ client, sid, pin, onChoose, onPicked, onClose });
@@ -215,28 +220,30 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
   const wanted = expanded ?? pref?.provider;
   const current = open.find((provider) => provider.id === wanted) ?? open[0];
   const detail = current && pickerDetail(current, false);
-  const railItem = (provider: RouterProvider) => {
+  const columnItem = (provider: RouterProvider) => {
     const blocked = isBlocked(provider);
-    const label = blocked ? `${provider.label}: ${pickerDetail(provider, true).text}. Open settings` : provider.label;
+    const detail = pickerDetail(provider, blocked).text;
+    const label = blocked ? `${provider.label}: ${detail}. Open settings` : provider.label;
     return (
       <ButtonBase
         key={provider.id}
         type="button"
         aria-label={label}
         title={label}
-        aria-pressed={blocked ? undefined : current?.id === provider.id}
+        // Search results come from every provider, so none is open then.
+        aria-pressed={blocked ? undefined : words.length === 0 && current?.id === provider.id}
         onClick={() => {
           if (blocked) return manage(provider);
           setQuery('');
           setExpanded(provider.id);
         }}
-        className={cn(
-          // Most logos are pictures, so a text color cannot mark the open one: the others step back.
-          'app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg opacity-50 transition-opacity hover:opacity-100 aria-pressed:opacity-100 *:transition-[scale] aria-pressed:*:scale-125',
-          blocked && BLOCKED,
-        )}
+        className={cn('app-focus-ring picker-provider', blocked && BLOCKED)}
       >
         <ProviderMark provider={provider} />
+        <span className="grid min-w-0 max-sm:hidden">
+          <span className="truncate emphasis-label">{provider.label}</span>
+          <span className="truncate type-caption text-muted">{blocked ? detail : modelCount(provider)}</span>
+        </span>
       </ButtonBase>
     );
   };
@@ -248,42 +255,41 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         label="Model"
         at={at}
         // A fixed height: a switch of provider moves no row. A phone stacks the knobs in the
-        // foot and has taller logos, so it needs more.
-        className="h-[min(22rem,70vh)] max-sm:h-[min(24rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
+        // foot and has taller rows, so it needs more.
+        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
-        {/* Search covers every provider, so it spans both columns, and the rule between
-            the columns runs up through it. */}
-        <SearchInput
-          className="picker-search border-b border-edge pointer-coarse:h-(--vis-touch-target)"
-          clearLabel="Clear model search"
-          onClear={() => setQuery('')}
-          // A touch screen would raise its keyboard over the list; a tap on
-          // the field still opens it.
-          autoFocus={hasHardwarePointer()}
-          enterKeyHint="go"
-          aria-label="Search models"
-          placeholder="Search models"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={onSearchKey}
-        />
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
-            {rows.map(railItem)}
+          <nav aria-label="Providers" className="picker-column">
+            {rows.map(columnItem)}
             {onManageProvider && (
               <ButtonBase
                 type="button"
                 aria-label="Add provider"
                 title="Add provider"
                 onClick={() => manage()}
-                className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-muted transition-colors hover:text-fg"
+                className="app-focus-ring picker-provider text-muted hover:text-fg"
               >
                 <PlusIcon className="size-(--vis-icon-action)" />
+                <span className="truncate max-sm:hidden">Add provider</span>
               </ButtonBase>
             )}
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">
+            <SearchInput
+              className="border-b border-edge focus-within:border-accent-edge pointer-coarse:h-(--vis-touch-target)"
+              clearLabel="Clear model search"
+              onClear={() => setQuery('')}
+              // A touch screen would raise its keyboard over the list; a tap on
+              // the field still opens it.
+              autoFocus={hasHardwarePointer()}
+              enterKeyHint="go"
+              aria-label="Search models"
+              placeholder="Search all models"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKey}
+            />
             {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
               {providers === null ? (
@@ -296,6 +302,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                         <PanelRow
                           mark={<ProviderMark provider={provider} />}
                           model={model}
+                          query={query}
                           aside={provider.label}
                           inputs={modelInputs(provider, model)}
                           isActive={isPinned(provider, model)}
@@ -326,7 +333,9 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                       ...(onChoose ? [] : pinnableAccounts(current)).map((account) => (
                         <li key={`${model}@${account.account}`}>
                           <PanelRow
-                            model={formatPin({ provider: current.id, label: account.label, model })}
+                            model={model}
+                            aside={account.label}
+                            pin={formatPin({ provider: current.id, label: account.label, model })}
                             inputs={modelInputs(current, model)}
                             isActive={isPinned(current, model, account.account)}
                             isBusy={picking === rowKey(current.id, model, account.account)}
@@ -407,6 +416,7 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
                 <li key={`${provider.id}:${model}`}>
                   <ModelRow
                     model={model}
+                    query={query}
                     aside={provider.label}
                     inputs={modelInputs(provider, model)}
                     isActive={isPinned(provider, model)}
@@ -462,7 +472,9 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
                           ...(onChoose ? [] : pinnableAccounts(provider)).map((account) => (
                             <li key={`${model}@${account.account}`}>
                               <ModelRow
-                                model={formatPin({ provider: provider.id, label: account.label, model })}
+                                model={model}
+                                aside={account.label}
+                                pin={formatPin({ provider: provider.id, label: account.label, model })}
                                 inputs={modelInputs(provider, model)}
                                 isActive={isPinned(provider, model, account.account)}
                                 isBusy={picking === rowKey(provider.id, model, account.account)}
@@ -617,6 +629,8 @@ function rowKey(provider: string, model: string, account?: string): string {
 function PanelRow({
   mark,
   model,
+  pin = model,
+  query = '',
   aside,
   inputs,
   isActive,
@@ -626,6 +640,10 @@ function PanelRow({
 }: {
   mark?: ReactNode;
   model: string;
+  /** The exact text of the pin, for the tooltip. */
+  pin?: string;
+  /** The search, to mark in the name. */
+  query?: string;
   aside?: string | null;
   inputs?: string[];
   isActive: boolean;
@@ -640,12 +658,14 @@ function PanelRow({
       aria-pressed={isActive}
       onClick={onPick}
       className={cn(
-        'app-focus-ring flex min-h-9 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8',
+        'app-focus-ring flex min-h-10 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-9',
         isBlocked && BLOCKED,
       )}
     >
       {mark}
-      <span className="min-w-0 truncate" title={isBlocked ? `${model}: open settings` : model}>{model}</span>
+      <span className="min-w-0 truncate" title={isBlocked ? `${pin}: open settings` : pin}>
+        <Marked text={modelName(model)} needle={query} />
+      </span>
       {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
       <span className="flex w-4 shrink-0 text-accent-ink" aria-hidden>
         {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
@@ -660,6 +680,8 @@ function PanelRow({
 /** One model to pick: its whole name, its rank or provider, and a tick when pinned. */
 function ModelRow({
   model,
+  pin = model,
+  query = '',
   aside,
   inputs,
   isActive,
@@ -668,6 +690,10 @@ function ModelRow({
   onPick,
 }: {
   model: string;
+  /** The exact text of the pin, for the tooltip. */
+  pin?: string;
+  /** The search, to mark in the name. */
+  query?: string;
   aside?: string | null;
   inputs?: string[];
   isActive: boolean;
@@ -684,8 +710,8 @@ function ModelRow({
       aria-pressed={isActive}
       onClick={onPick}
     >
-      <Text variant="option" className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        {model}
+      <Text variant="option" title={pin} className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <Marked text={modelName(model)} needle={query} />
       </Text>
       {aside && (
         <Text variant="meta" className="shrink-0">
