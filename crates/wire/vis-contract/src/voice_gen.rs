@@ -86,11 +86,32 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// The client ends a phrase after this many samples.
+/// `gateway.json` `/$defs/dictation_cut`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DictationCut {
+    pub sample_offset: u64,
+    pub r#final: bool,
+}
+
 /// `gateway.json` `/$defs/dictation_start`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DictationStart {
     pub media_path: String,
     pub ticket: String,
+}
+
+/// The words of the current phrase, or of a phrase that ended.
+/// `gateway.json` `/$defs/dictation_text`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DictationText {
+    /// The samples of the phrase that the text covers.
+    pub sample_offset: u64,
+    /// The number of the phrase on this connection, from 0.
+    pub phrase: u64,
+    pub r#final: bool,
+    pub text: String,
+    pub speech_detected: bool,
 }
 
 /// `gateway.json` `/$defs/forgotten`.

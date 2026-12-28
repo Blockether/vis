@@ -5,14 +5,12 @@ use super::{
     Lease,
     socket::{self, Frames, Message},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
 use std::{collections::VecDeque, io, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     task::JoinHandle,
 };
-use vis_contract::voice::SpeechJobSpeechSpans;
+use vis_contract::voice::{DictationCut, DictationText, SpeechJobSpeechSpans};
 use vis_gateway_core::ports::{Inference, SpeechSession};
 use vis_inference::{Draft, NativeInference};
 
@@ -34,7 +32,7 @@ fn has_speech(spans: &[SpeechJobSpeechSpans]) -> bool {
 type Reading<'a> = vis_codec::future::BoxFuture<'a, io::Result<(usize, String)>>;
 
 /// The reply to a cut.
-type Final<'a> = vis_codec::future::BoxFuture<'a, io::Result<Value>>;
+type Final<'a> = vis_codec::future::BoxFuture<'a, io::Result<DictationText>>;
 
 /// With this many finals the gateway reads no more audio until one is done.
 const MAX_FINALS: usize = 2;
@@ -60,14 +58,6 @@ struct Early {
     index: usize,
     samples: usize,
     work: JoinHandle<Option<Draft>>,
-}
-
-/// The end of a phrase: the client heard the speaker stop here.
-#[derive(Deserialize)]
-struct Cut {
-    sample_offset: usize,
-    #[serde(rename = "final")]
-    is_final: bool,
 }
 
 #[derive(Default)]
@@ -153,11 +143,9 @@ impl Phrase {
 
     /// Takes the audio of a final and its lead. The rest starts the next phrase.
     fn cut(&mut self, request: &[u8]) -> io::Result<(Vec<i16>, Vec<i16>)> {
-        let Cut {
-            sample_offset: end,
-            is_final,
-        } = serde_json::from_slice(request)?;
-        if end == 0 || end > self.pcm.len() || !is_final {
+        let cut: DictationCut = serde_json::from_slice(request)?;
+        let end = usize::try_from(cut.sample_offset).unwrap_or(usize::MAX);
+        if end == 0 || end > self.pcm.len() || !cut.r#final {
             return Err(io::ErrorKind::InvalidData.into());
         }
         self.index = self.index.saturating_add(1);
@@ -184,7 +172,7 @@ async fn finish(
     (lease, index): (&str, usize),
     session: SpeechSession,
     has_rest: bool,
-) -> io::Result<Value> {
+) -> io::Result<DictationText> {
     let end = pcm.len();
     let next = has_rest.then(|| phrase_id(lease, index.saturating_add(1)));
     let draft = match early {
@@ -196,9 +184,17 @@ async fn finish(
         .await
         .map_err(|_| io::ErrorKind::Other)?;
     let speech = row.speech_spans.is_some_and(|spans| has_speech(&spans));
-    Ok(
-        json!({"sample_offset":end,"phrase":index,"final":true,"text":row.text,"speech_detected":speech}),
-    )
+    Ok(DictationText {
+        sample_offset: end as u64,
+        phrase: index as u64,
+        r#final: true,
+        text: row.text,
+        speech_detected: speech,
+    })
+}
+
+async fn send_text(io: &mut (impl AsyncWrite + Unpin), text: &DictationText) -> io::Result<()> {
+    socket::send(io, 1, &serde_json::to_vec(text)?).await
 }
 
 pub(super) async fn run(
@@ -258,7 +254,7 @@ pub(super) async fn run(
             } => {
                 finals.pop_front();
                 let sent = match row {
-                    Ok(row) => socket::send(&mut io, 1, row.to_string().as_bytes()).await,
+                    Ok(row) => send_text(&mut io, &row).await,
                     Err(error) => Err(error),
                 };
                 if sent.is_err() {
@@ -277,10 +273,16 @@ pub(super) async fn run(
                 let sent = match row {
                     Ok((_, text)) if text == phrase.shown => Ok(()),
                     Ok((end, text)) => {
-                        let row = json!({"sample_offset":end,"phrase":phrase.index,"final":false,"text":text,
-                            "speech_detected":!text.is_empty()});
-                        phrase.shown = text;
-                        socket::send(&mut io, 1, row.to_string().as_bytes()).await
+                        let row = DictationText {
+                            sample_offset: end as u64,
+                            phrase: phrase.index as u64,
+                            r#final: false,
+                            speech_detected: !text.is_empty(),
+                            text,
+                        };
+                        let sent = send_text(&mut io, &row).await;
+                        phrase.shown = row.text;
+                        sent
                     }
                     Err(error) => Err(error),
                 };
@@ -469,14 +471,14 @@ async fn the_next_phrase_has_text_before_the_final_of_the_last_one() {
         };
         let mut data = vec![0; size];
         client.read_exact(&mut data).await.unwrap();
-        let row: Value = serde_json::from_slice(&data).unwrap();
-        if row["final"] == true {
-            assert_eq!(row["phrase"], 0);
-            assert_eq!(row["sample_offset"], 400_000);
-            assert_ne!(row["text"], "");
+        let row: DictationText = serde_json::from_slice(&data).unwrap();
+        if row.r#final {
+            assert_eq!(row.phrase, 0);
+            assert_eq!(row.sample_offset, 400_000);
+            assert_ne!(row.text, "");
             break;
         }
-        early += usize::from(row["phrase"] == 1 && row["text"] != "");
+        early += usize::from(row.phrase == 1 && !row.text.is_empty());
     }
     assert!(early > 0);
     drop(client);

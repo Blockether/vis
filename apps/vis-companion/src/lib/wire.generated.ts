@@ -3522,6 +3522,23 @@ export interface DictationStart {
   ticket: string;
 }
 
+/** The client ends a phrase after this many samples. */
+export interface DictationCut {
+  sample_offset: number;
+  final: boolean;
+}
+
+/** The words of the current phrase, or of a phrase that ended. */
+export interface DictationText {
+  /** The samples of the phrase that the text covers. */
+  sample_offset: number;
+  /** The number of the phrase on this connection, from 0. */
+  phrase: number;
+  final: boolean;
+  text: string;
+  speech_detected: boolean;
+}
+
 /** One transcription or synthesis. */
 export interface VoiceJob {
   id: string;

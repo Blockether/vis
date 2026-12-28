@@ -654,7 +654,9 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     gateway("web", "/$defs/web_launch", "WebLaunch"),
     gateway("web", "/$defs/web_launch_grant", "WebLaunchGrant"),
+    gateway("voice", "/$defs/dictation_cut", "DictationCut"),
     gateway("voice", "/$defs/dictation_start", "DictationStart"),
+    gateway("voice", "/$defs/dictation_text", "DictationText"),
     gateway("extensions", "/$defs/bus_signal", "BusSignal"),
     gateway("extensions", "/$defs/extension_reload", "ExtensionReload"),
     gateway(

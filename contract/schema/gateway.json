@@ -21650,6 +21650,57 @@
       ],
       "additionalProperties": false
     },
+    "dictation_cut": {
+      "description": "The client ends a phrase after this many samples.",
+      "type": "object",
+      "properties": {
+        "sample_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "final": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sample_offset",
+        "final"
+      ],
+      "additionalProperties": false
+    },
+    "dictation_text": {
+      "description": "The words of the current phrase, or of a phrase that ended.",
+      "type": "object",
+      "properties": {
+        "sample_offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The samples of the phrase that the text covers."
+        },
+        "phrase": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of the phrase on this connection, from 0."
+        },
+        "final": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "speech_detected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sample_offset",
+        "phrase",
+        "final",
+        "text",
+        "speech_detected"
+      ],
+      "additionalProperties": false
+    },
     "voice_job": {
       "type": "object",
       "properties": {

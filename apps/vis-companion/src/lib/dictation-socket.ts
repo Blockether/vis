@@ -1,3 +1,5 @@
+import type { DictationCut, DictationText } from './wire.generated';
+
 type Reading = { text: string; speechDetected: boolean };
 type Final = { pcm: Int16Array; resolve: (reading: Reading) => void; reject: (cause: Error) => void };
 
@@ -122,7 +124,7 @@ export class DictationSocket {
 
   private receive(data: string) {
     try {
-      const row = JSON.parse(data);
+      const row = JSON.parse(data) as DictationText;
       if (typeof row.text !== 'string' || typeof row.speech_detected !== 'boolean') throw failure();
       if (!row.final) {
         // Text that left before the last cut belongs to a phrase that its final replaces.
@@ -149,4 +151,4 @@ function frames(pcm: Int16Array): Int16Array<ArrayBuffer>[] {
   return parts;
 }
 
-const cut = (pcm: Int16Array) => JSON.stringify({ sample_offset: pcm.length, final: true });
+const cut = (pcm: Int16Array) => JSON.stringify({ sample_offset: pcm.length, final: true } satisfies DictationCut);
