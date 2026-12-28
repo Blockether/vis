@@ -602,7 +602,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
             request,
             reply,
             || Ok(()),
-            || delivery::Delivery::Accepted,
+            |_| delivery::Delivery::Accepted,
         )?;
         Ok((request.origin.clone(), reply))
     }
@@ -612,7 +612,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
         request: Send<'_>,
         reply: &str,
         pin: impl FnOnce() -> Result<T, Invalid>,
-        deliver: impl FnOnce() -> delivery::Delivery,
+        deliver: impl FnOnce(&dyn Fn() -> bool) -> delivery::Delivery,
     ) -> Result<delivery::Delivery, Invalid> {
         let _window = request.pin()?;
         self.pinned(
@@ -643,7 +643,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 if !policy.is_ok_and(|now| now.epoch == expected.epoch) || !current() {
                     return Ok(delivery::Delivery::Unconfirmed);
                 }
-                Ok(deliver())
+                Ok(deliver(current))
             },
         )
     }

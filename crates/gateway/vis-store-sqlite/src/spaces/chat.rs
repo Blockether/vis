@@ -1,6 +1,9 @@
 //! Durable space chat messages. The gateway authenticates live admissions and space
 //! membership on every call; these rows constrain them to the reviewed audience.
 
+#[cfg(feature = "authority")]
+pub mod agent;
+
 use super::Spaces;
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
