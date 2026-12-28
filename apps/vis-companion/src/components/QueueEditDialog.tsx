@@ -4,7 +4,7 @@ import {
   pendingFromGateway, rejectionNotice, type AttachmentLimits, type PendingAttachment,
 } from '../lib/attachments';
 import { insertImageReferences, referencedAttachments } from '../lib/composer-images';
-import { isSubmitEnter } from '../lib/keyboard';
+import { isSubmitEnter, keepKeyboardInside } from '../lib/keyboard';
 import type { GatewayClient } from '../lib/gateway';
 import type { QueuedTurn } from '../lib/types';
 import {
@@ -201,6 +201,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
           void addFiles(Array.from(event.dataTransfer.files));
         }}
         onKeyDown={dialogKey}
+        onMouseDown={keepKeyboardInside}
       >
         <div className="absolute right-1 top-1 text-dialog-hint"><CloseButton aria-label="Cancel" onClick={cancel} /></div>
         {paste ? (

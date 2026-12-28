@@ -528,6 +528,29 @@ describe('queue order', () => {
     expect(editQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', editQueuedTurn.mock.calls[0][2], 'cancel');
   });
 
+  // User report: a tap on a queued message made the keyboard close and open again.
+  it('keeps the keyboard up from the draft to the queued message and through its save', async () => {
+    const reply = deferred<typeof other>();
+    const editQueuedTurn = vi.fn().mockImplementationOnce(() => reply.promise).mockResolvedValue(other);
+    renderSessionScreen({ client: { cachedQueuedTurns: () => [other], editQueuedTurn } });
+    const toggle = await screen.findByRole('button', { name: /^Queued/ });
+    expect(fireEvent.mouseDown(toggle)).toBe(false);
+    await showQueue();
+    const row = await screen.findByRole('button', { name: 'Edit queued message 1' });
+    expect(fireEvent.mouseDown(row)).toBe(false);
+    fireEvent.click(row);
+    // iOS sends the mouse press after the tap has disabled the row. A disabled button swallows
+    // that press, so it must fall through to the row.
+    expect(row).toBeDisabled();
+    expect(row).toHaveClass('disabled:pointer-events-none');
+    expect(fireEvent.mouseDown(row.closest('li')!)).toBe(false);
+    await act(async () => reply.resolve(other));
+    const editor = await screen.findByLabelText('Queued message text');
+    expect(editor).toHaveFocus();
+    expect(fireEvent.mouseDown(editor)).toBe(true);
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Save' }))).toBe(false);
+  });
+
   it('releases the hold if the session changed before the reply', async () => {
     const reply = deferred<void>();
     const editQueuedTurn = vi.fn().mockImplementationOnce(() => reply.promise);

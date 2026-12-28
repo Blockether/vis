@@ -17,6 +17,9 @@ import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 /** The longest wait for the click that echoes a press read on release. */
 const TAP_ECHO_MS = 1000;
 
+/** A thumb rolls this far as it lifts. Past the edge of a control, that is still a tap. */
+const TAP_ROLL_PX = 10;
+
 // A touch can remove the button before the browser hits the page again for
 // click. WebKit reports that click as a mouse click on the newly exposed row.
 function guardTouchClick({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) {
@@ -51,10 +54,12 @@ export function useTapPress(
   // press that disables the control gets no click at all, and iOS can drop it, so an
   // old press must not swallow the next real click, such as a key or an app shortcut.
   const pressedAt = useRef(0);
+  const downAt = useRef({ x: 0, y: 0 });
   useEffect(() => {
     if (isDisabled) gesture.current = 'idle';
   }, [isDisabled]);
-  const isOver = ({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) => {
+  const isOver = ({ currentTarget, clientX, clientY, pointerType }: PointerEvent<HTMLButtonElement>) => {
+    if (pointerType === 'touch' && Math.hypot(clientX - downAt.current.x, clientY - downAt.current.y) <= TAP_ROLL_PX) return true;
     const box = currentTarget.getBoundingClientRect();
     if (clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom) return true;
     // A touch target can reach outside the box (a pseudo-element): ask what is under the finger.
@@ -64,6 +69,7 @@ export function useTapPress(
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
       onPointerDown?.(event);
       gesture.current = 'down';
+      downAt.current = { x: event.clientX, y: event.clientY };
     },
     onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
       onPointerUp?.(event);

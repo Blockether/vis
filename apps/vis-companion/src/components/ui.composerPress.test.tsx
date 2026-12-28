@@ -72,6 +72,16 @@ describe('a press beside the send button', () => {
 
     expect(fireEvent.mouseDown(row)).toBe(false);
   });
+
+  // User report: Send sometimes only closed the keyboard. The tap landed on the card around the row.
+  it('keeps the draft focused on the padding of the card, and leaves the draft its own press', async () => {
+    renderSessionScreen();
+    const box = await screen.findByLabelText('Message Vis');
+    const card = box.closest('[data-composer-card]')!;
+
+    expect(fireEvent.mouseDown(card)).toBe(false);
+    expect(fireEvent.mouseDown(box)).toBe(true);
+  });
 });
 
 describe("the composer's own press", () => {
@@ -117,6 +127,23 @@ describe("the composer's own press", () => {
     }
 
     expect(press).toHaveBeenCalledTimes(1);
+  });
+
+  // User report: Send sometimes only closed the keyboard. A thumb rolls a few pixels as it lifts.
+  it.each([
+    { name: 'sends when the finger rolls just off the target', x: 52, presses: 1 },
+    { name: 'does not send when the finger slides away', x: 90, presses: 0 },
+  ])('$name', ({ x, presses }) => {
+    const press = vi.fn();
+    const send = button({ onClick: press });
+    vi.spyOn(send, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 44, 44));
+    const finger = (type: string, clientX: number) => fireEvent(send, Object.assign(
+      new MouseEvent(type, { bubbles: true, clientX, clientY: 20 }), { pointerType: 'touch' }));
+
+    finger('pointerdown', 43);
+    finger('pointerup', x);
+
+    expect(press).toHaveBeenCalledTimes(presses);
   });
 
   it('stays silent while it is disabled', () => {

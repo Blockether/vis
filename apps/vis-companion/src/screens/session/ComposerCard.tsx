@@ -7,7 +7,7 @@ import { ComposerSuggestions } from '../../components/ComposerSuggestions';
 import { NativeRecorder } from '../../components/NativeRecorder';
 import { SendIcon, StopIcon } from '../../components/icons';
 import { downloadArtifact } from '../../lib/artifact-share';
-import { keepKeyboard } from '../../lib/keyboard';
+import { keepKeyboard, keepKeyboardInside } from '../../lib/keyboard';
 import { useHoldPress } from '../../lib/use-hold-press';
 import { DraftEditor } from './DraftEditor';
 import type { SessionViewModel } from './model';
@@ -109,15 +109,8 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
 
   return (
     <>
-      {/* No control carries a box of its own: one gap spaces both groups.
-      A press that misses a control keeps the draft focused: a closing keyboard moves the
-      composer and nothing is sent. Presses in portalled menus and sheets stay native. */}
-      <div
-        className="flex items-center icon-row"
-        onMouseDown={(event) => {
-          if (event.currentTarget.contains(event.target as Node)) keepKeyboard(event);
-        }}
-      >
+      {/* No control carries a box of its own: one gap spaces both groups. */}
+      <div className="flex items-center icon-row">
         {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
         <div className="flex items-center icon-row">
           <ComposerAttachmentPicker
@@ -194,8 +187,10 @@ export function ComposerCard({ model }: { model: SessionViewModel }) {
   return (
     <>
       {/* The draft and its controls: from edge to edge on a phone, in a frame on a wider
-        screen. Its own ground sets it apart from the transcript. The completion lists join its top edge. */}
-      <div data-composer-card className="relative bg-input transition-colors sm:border sm:border-field-edge">
+        screen. Its own ground sets it apart from the transcript. The completion lists join its top edge.
+        A press that misses a control keeps the draft focused: a closing keyboard moves the
+        composer and nothing is sent. */}
+      <div data-composer-card className="relative bg-input transition-colors sm:border sm:border-field-edge" onMouseDown={keepKeyboardInside}>
         <ComposerSuggestions
           kind="files"
           items={fileMatches}

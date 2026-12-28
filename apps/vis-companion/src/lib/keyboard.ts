@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Keyboard } from '@capacitor/keyboard';
 import { hasHardwarePointer } from './pointer';
@@ -85,6 +86,17 @@ function afterSheetDismissal(run: () => void, delayMs: number): void {
  */
 export function keepKeyboard(event: { preventDefault(): void }): void {
   event.preventDefault();
+}
+
+/**
+ * Keeps the keyboard for each press in an area: on a control, beside it or on a disabled one.
+ * A press in a field stays native, and so does a press in a portalled menu or sheet.
+ */
+export function keepKeyboardInside(event: MouseEvent<HTMLElement>): void {
+  const target = event.target as Element;
+  if (!event.currentTarget.contains(target)) return;
+  if (target.closest('[contenteditable="true"], input, textarea, select')) return;
+  keepKeyboard(event);
 }
 
 /**

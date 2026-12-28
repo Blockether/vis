@@ -40,9 +40,13 @@ type QueuedTurnsTrayProps = {
   inPhaseLine?: boolean;
 };
 
+// iOS sends the mouse press after the tap, when the tap has already disabled the button. A disabled
+// button swallows that press and the keyboard closes, so the press must reach the row behind it.
+const PRESS_THROUGH = 'disabled:pointer-events-none';
+
 // The icon of a row action. The invisible reach fills the row and meets the next icon halfway.
 const ROW_ICON_CLASS = 'relative shrink-0 focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 '
-  + 'after:absolute after:-inset-2 after:content-[""]';
+  + `after:absolute after:-inset-2 after:content-[""] ${PRESS_THROUGH}`;
 
 /** Steer applies to plain messages only; a slash or bang command runs as its own turn. */
 function canSendNow(item: QueuedTurn): boolean {
@@ -74,7 +78,7 @@ export function SteerAll({ client, sid, queued, running, onError, isShown = true
       title="Steer all: add all eligible messages to the running turn at its next step"
       disabled={!canSend}
       // The reach ends where the reach of the queue control starts.
-      className={cn('relative shrink-0 text-accent-ink enabled:hover:text-white focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 after:absolute after:-left-4 after:right-0 after:-inset-y-3 after:content-[""] mouse:after:-inset-y-1.5', className)}
+      className={cn('relative shrink-0 text-accent-ink enabled:hover:text-white focus-visible:outline-2 focus-visible:outline-accent-edge disabled:opacity-50 after:absolute after:-left-4 after:right-0 after:-inset-y-3 after:content-[""] mouse:after:-inset-y-1.5', PRESS_THROUGH, className)}
       onClick={send}
     >
       <CornerDownRight aria-hidden="true" className="size-(--vis-icon-row)" />
@@ -170,7 +174,7 @@ export function QueuedTurnsTray({
                 aria-label="Continue queue"
                 title="Continue queue"
                 disabled={resuming}
-                className="relative ml-auto shrink-0 text-inherit disabled:opacity-50"
+                className={cn('relative ml-auto shrink-0 text-inherit disabled:opacity-50', PRESS_THROUGH)}
                 onClick={() => {
                   setResuming(true);
                   void client.resumeQueue(sid).catch(report).finally(() => setResuming(false));
@@ -214,7 +218,7 @@ export function QueuedTurnsTray({
                         aria-label={`Edit queued message ${index + 1}`}
                         title={canMove ? 'Edit queued message. Drag, or use the up and down arrow keys, to reorder' : 'Edit queued message'}
                         variant="plain"
-                        className={rich ? 'sr-only' : 'block w-full truncate text-left text-white enabled:hover:underline focus-visible:outline-none'}
+                        className={cn(PRESS_THROUGH, rich ? 'sr-only' : 'block w-full truncate text-left text-white enabled:hover:underline focus-visible:outline-none')}
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);

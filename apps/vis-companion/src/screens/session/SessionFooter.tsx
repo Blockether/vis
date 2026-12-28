@@ -7,6 +7,7 @@ import { QueueEditDialog } from '../../components/QueueEditDialog';
 import { QueuedTurnsTray, QueueToggle, SteerAll } from '../../components/QueuedTurnsTray';
 import { SessionArchivedBar } from '../../components/SessionArchived';
 import { ArrowDownIcon } from '../../components/icons';
+import { keepKeyboardInside } from '../../lib/keyboard';
 import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
@@ -68,7 +69,8 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   const rows = { client, sid, queued, running, onError: setError };
 
   return (
-    <>
+    // The draft keeps the keyboard until the editor of a queued message takes it over.
+    <div className="contents" onMouseDown={keepKeyboardInside}>
       <PhaseStatus model={model} joined={joined} queue={inPhaseLine && (
         <>
           <SteerAll {...rows} isShown={fold.open} className="mr-(--layout-xs)" />
@@ -85,7 +87,7 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
         onEdit={editQueued}
         inPhaseLine={inPhaseLine}
       />
-    </>
+    </div>
   );
 }
 
