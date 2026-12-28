@@ -544,6 +544,20 @@ ol.markdown-list > li::before {
   margin-block: var(--layout-hairline) 0;
 }
 
+/* A table or code beside a list or inside an item continues the list, so the space around it
+   stays close to the space between the points. */
+.markdown-list + :is([aria-label="Table"], [data-code-block]),
+:is([aria-label="Table"], [data-code-block]) + .markdown-list,
+.markdown-list > li > :is([aria-label="Table"], [data-code-block]) {
+  margin-top: var(--layout-compact);
+}
+
+.markdown-list:has(+ :is([aria-label="Table"], [data-code-block])),
+:is([aria-label="Table"], [data-code-block]):has(+ .markdown-list),
+.markdown-list > li > :is([aria-label="Table"], [data-code-block]) {
+  margin-bottom: var(--layout-compact);
+}
+
 /* Only the outer list gets a mouse gutter. Each item already reserves its marker. */
 .markdown-list .markdown-list {
   padding-left: 0;

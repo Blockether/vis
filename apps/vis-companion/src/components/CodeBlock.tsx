@@ -118,15 +118,16 @@ export const DiffBlock = memo(function DiffBlock({
   return (
     <div
       className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} relative overflow-hidden bg-code ${frameless ? '' : 'border border-edge-strong'}`}
+      data-code-block=""
       aria-label="Unified diff"
     >
       {!frameless && (
-        <div className="absolute right-(--layout-sm) top-(--layout-sm) z-10 bg-code">
-          <CopyButton className="[&_svg]:size-(--vis-icon-action)" value={value} label="Copy code" />
+        <div data-code-copy className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} absolute right-(--layout-md) top-(--layout-compact) z-10 box-content flex h-[1lh] items-center bg-code py-(--layout-pixel)`}>
+          <CopyButton className="[&_svg]:size-(--vis-icon-mark)" value={value} label="Copy code" />
         </div>
       )}
       <div
-        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-(--layout-sm)'} face-code`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-(--layout-compact)'} face-code`}
       >
         <div className="w-max min-w-full">
           {keyed(rows, (row) => `${row.kind}:${row.text}`).map(({ item: row, key }, index) => {
@@ -277,21 +278,22 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
 
   return (
     <div
+      data-code-block={bare ? undefined : ''}
       data-view-code={hasLineDetail || undefined}
       className={`relative overflow-hidden ${bare ? '' : `${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} ${frameless ? '' : 'border border-edge-strong bg-code'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}
       {!frameless && (
-        <div className="absolute right-(--layout-sm) top-(--layout-sm) z-10 bg-code">
-          <CopyButton className="[&_svg]:size-(--vis-icon-action)" value={copyValue ?? source} label="Copy code" />
+        <div data-code-copy className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} absolute right-(--layout-md) top-(--layout-compact) z-10 box-content flex h-[1lh] items-center bg-code`}>
+          <CopyButton className="[&_svg]:size-(--vis-icon-mark)" value={copyValue ?? source} label="Copy code" />
         </div>
       )}
       {/* Long lines wrap instead of scrolling sideways. Reported: scrolling a session with long
           code blocks was slow and painted white boxes. Each sideways scroller is its own compositor
           layer, and WebKit draws it only once it enters the screen. */}
       <pre
-        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} ${padded ? (compact ? 'py-(--layout-sm)' : 'py-(--layout-control)') : ''} m-0 max-w-full text-left face-app text-code-foreground`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} ${!padded ? '' : !frameless ? 'py-(--layout-compact)' : compact ? 'py-(--layout-sm)' : 'py-(--layout-control)'} m-0 max-w-full text-left face-app text-code-foreground`}
         role={frameless ? 'group' : 'region'}
         aria-label={language ? `${language} code` : 'Code'}
         tabIndex={0}
