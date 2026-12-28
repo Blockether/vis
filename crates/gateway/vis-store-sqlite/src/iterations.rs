@@ -13,7 +13,6 @@ use vis_codec::etag::sha256_hex;
 use vis_contract::{
     calls::StoredCall,
     council::{CouncilOrigin, CouncilPublication},
-    foreign,
     open::fitting_rows,
     steps::StepUserInput,
     usage::{HealthRoot, StoredHealth},
@@ -119,7 +118,7 @@ fn routing(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Routing>> {
 
 /// The request health of a step. A row that is not an object reads as empty.
 pub(crate) fn health(cells: &mut Cells<'_>) -> rusqlite::Result<Option<StoredHealth>> {
-    cells.parse(foreign::read)
+    cells.parse(StoredHealth::read)
 }
 
 /// The roots of a digest. Equal roots of many steps are one row.
