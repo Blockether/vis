@@ -2,8 +2,8 @@ import { cva } from 'class-variance-authority';
 
 // Select lists, command menus and submenus share one surface and row size.
 export const dropdownTrigger = 'rounded-none border-0 bg-transparent face-app type-control-detail emphasis-regular text-white enabled:hover:bg-transparent enabled:hover:text-accent-ink focus-visible:underline';
-export const dropdownSurface = 'rounded-none border border-edge bg-menu py-(--layout-md) face-app type-control-detail text-white shadow-float';
-export const dropdownRow = 'flex min-h-(--layout-menu-row) select-none items-center gap-(--layout-menu-gap) px-(--layout-menu-inset) py-(--layout-menu-padding) text-left outline-none focus-visible:underline';
+export const dropdownSurface = 'rounded-none border border-edge bg-menu face-app type-control-detail text-white shadow-float';
+export const dropdownRow = 'flex min-h-(--layout-menu-row) shrink-0 select-none transition-colors duration-150 motion-reduce:transition-none items-center gap-(--layout-menu-gap) px-(--layout-menu-inset) py-(--layout-menu-padding) text-left outline-none focus-visible:underline';
 
 export const dropdownMenuContentVariants = cva('', {
   variants: {
@@ -39,7 +39,7 @@ export const dropdownMenuLabelVariants = cva('', {
 
 export const dropdownMenuItemVariants = cva([
   dropdownRow,
-  'group/menu-item transition-colors duration-150 disabled:opacity-50 motion-reduce:transition-none',
+  'group/menu-item disabled:opacity-50',
   'aria-checked:bg-accent aria-checked:text-accent-foreground aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground aria-[current=true]:[&_span]:text-inherit',
 ], {
   variants: {

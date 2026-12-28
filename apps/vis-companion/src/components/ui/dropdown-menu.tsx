@@ -469,7 +469,7 @@ export function DropdownMenuBack({ onSelect, disabled, menuItem }: {
 
 export const DropdownMenuSeparator = forwardRef<HTMLHRElement, HTMLAttributes<HTMLHRElement>>(
   function DropdownMenuSeparator({ className, ...props }, ref) {
-    return <hr {...props} ref={ref} data-slot="dropdown-menu-separator" className={cn('my-(--layout-xs) border-0 border-t border-edge-strong', className)} />;
+    return <hr {...props} ref={ref} data-slot="dropdown-menu-separator" className={cn('my-0 shrink-0 border-0 border-t border-edge-strong', className)} />;
   },
 );
 DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';

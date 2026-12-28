@@ -64,7 +64,7 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   await user.click(chooser);
   const current = screen.getByRole('menuitemradio', { name: 'Full', checked: true });
   expect(current.querySelector('svg')).toBeNull();
-  expect(screen.getByRole('menu', { name: 'Choose variant' })).toHaveClass('bg-menu', 'border', 'border-edge', 'py-(--layout-md)', 'rounded-none');
+  expect(screen.getByRole('menu', { name: 'Choose variant' })).toHaveClass('bg-menu', 'border', 'border-edge', 'rounded-none');
   expect(current).toHaveClass('aria-checked:bg-accent', 'aria-checked:text-accent-foreground', 'min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
   expect(screen.getByRole('button', { name: 'Choose variant' })).toHaveClass('p-0', 'rhythm-icon');
   await user.click(screen.getByText('Compact'));

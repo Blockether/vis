@@ -305,7 +305,7 @@ export const Select = forwardRef<
               aria-label={props['aria-label']}
               aria-labelledby={props['aria-labelledby'] ?? (props['aria-label'] ? undefined : triggerId)}
               aria-multiselectable={multiple ? true : undefined}
-              className={cn(dropdownSurface, 'absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain')}
+              className={cn(dropdownSurface, 'absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none')}
               onKeyDown={onListKeyDown}
             >
               {rows.map((row, index) => (
@@ -321,7 +321,7 @@ export const Select = forwardRef<
                   onClick={(event) => commit(row, event.currentTarget)}
                   className={cn(dropdownRow, 'aria-selected:bg-accent aria-selected:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled],[aria-selected=true])]:hover:text-accent-ink')}
                 >
-                  <span className="min-w-0 flex-1 break-words">{row.content}</span>
+                  <span title={row.label} className="min-w-0 flex-1 truncate">{row.content}</span>
                 </div>
               ))}
             </div>

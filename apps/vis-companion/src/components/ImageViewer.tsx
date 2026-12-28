@@ -447,7 +447,7 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
 }
 
 const viewerBar = 'absolute inset-x-0 top-[env(safe-area-inset-top)] edge-start edge-end flex h-(--layout-header) items-center icon-row';
-const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip');
+const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip py-(--layout-md)');
 
 function SelectionTools({ isText, onEdit, onDelete }: {
   isText: boolean;
