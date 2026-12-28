@@ -209,10 +209,7 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
     assert_eq!(row.turn_id, "a");
     assert_eq!(row.deliver, Some(Deliver::TurnEnd));
     assert_eq!(row.presentation.display_request.as_deref(), Some("Alpha"));
-    assert_eq!(
-        row.input.attachments,
-        [json!({"filename":"a.txt"}).as_object().unwrap().clone()]
-    );
+    assert_eq!(json!(row.input.attachments), json!([{"filename":"a.txt"}]));
     let finished = q.drain_idle(250);
     assert_eq!(finished.launch.as_deref(), Some("a"));
     assert_eq!(

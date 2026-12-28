@@ -1,10 +1,12 @@
 use super::*;
 use crate::contract_data::{MAX_AUDIO_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_VIDEO_BYTES};
-use serde::Serialize;
 use std::collections::VecDeque;
 use vis_codec::base64::base64_encode;
 use vis_codec::lock::Lock;
-use vis_contract::gateway::AttachmentOrigin;
+use vis_contract::{
+    event::TurnFile,
+    gateway::{AttachmentOrigin, RequestFile},
+};
 
 const TTL_MS: u64 = 10 * 60 * 1000;
 const COUNT: usize = 64;
@@ -32,24 +34,9 @@ struct StagedFile {
     origin: Option<AttachmentOrigin>,
 }
 
-/// The same file with the bytes of its upload.
-#[derive(Serialize)]
-struct UploadedFile<'a> {
-    filename: &'a str,
-    media_type: &'a str,
-    kind: &'static str,
-    size: usize,
-    base64: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    native_input: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reference: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<AttachmentOrigin>,
-}
-
 impl StagedFile {
-    fn uploaded(self, upload: &Upload) -> UploadedFile<'_> {
+    /// The same file with the bytes of its upload.
+    fn uploaded(self, upload: &Upload) -> RequestFile {
         let media = upload.media.as_str();
         let kind = if media.starts_with("image/") {
             "image"
@@ -61,15 +48,18 @@ impl StagedFile {
         } else {
             "file"
         };
-        UploadedFile {
-            filename: &upload.filename,
-            media_type: media,
-            kind,
-            size: upload.bytes.len(),
-            base64: base64_encode(&upload.bytes),
-            native_input: self.native_input.then_some(true),
-            reference: self.reference,
-            origin: self.origin.filter(is_label),
+        RequestFile {
+            file: TurnFile {
+                filename: Some(upload.filename.clone()),
+                media_type: Some(media.to_owned()),
+                kind: Some(kind.to_owned()),
+                size: u64::try_from(upload.bytes.len()).ok(),
+                native_input: self.native_input.then_some(true),
+                reference: self.reference,
+                origin: self.origin.filter(is_label),
+            },
+            base64: Some(base64_encode(&upload.bytes)),
+            audience: None,
         }
     }
 }

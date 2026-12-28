@@ -7,7 +7,7 @@ use vis_contract::{
     content::Block,
     foreign,
     gateway::{
-        self, IterationAttachment, RequestKind, StepError, StepStatus, StepUserInput,
+        self, IterationAttachment, RequestFile, RequestKind, StepError, StepStatus, StepUserInput,
         TurnSettledStatus as Settled, TurnUtilization,
     },
 };
@@ -421,24 +421,16 @@ fn tokens(step: &Step) -> Option<db::Tokens> {
     })
 }
 
-fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAttachment> {
-    let origin = row
-        .remove("origin")
-        .and_then(|value| serde_json::from_value(value).ok());
-    let mut field = |key: &str| {
-        let Value::String(value) = row.remove(key)? else {
-            return None;
-        };
-        Some(value)
-    };
+fn user_attachment(row: RequestFile) -> Option<db::NewAttachment> {
+    let file = row.file;
     // A user row can supply inline bytes but cannot point at a host file or backend key.
     Some(db::NewAttachment {
-        media_type: field("media_type")?,
-        kind: field("kind"),
-        filename: field("filename"),
-        reference: field("reference"),
-        base64: Some(field("base64")?),
-        origin,
+        media_type: file.media_type?,
+        kind: file.kind,
+        filename: file.filename,
+        reference: file.reference,
+        base64: Some(row.base64?),
+        origin: file.origin,
         ..db::NewAttachment::default()
     })
 }

@@ -13,7 +13,8 @@ use vis_contract::{
         TurnMoved, TurnQueued, TurnSent,
     },
     gateway::{
-        self, AttachmentPreview, QueuePaused, RequestKind, StepUserInput, TurnEditHold, TurnRole,
+        self, AttachmentPreview, QueuePaused, RequestFile, RequestKind, StepUserInput,
+        TurnEditHold, TurnRole,
     },
     nullable::Nullable,
 };
@@ -53,7 +54,7 @@ pub struct Submission {
     pub reasoning_default: Value,
     pub extra_body: Option<serde_json::Map<String, Value>>,
     pub turn_features: Option<serde_json::Map<String, Value>>,
-    pub attachments: Vec<serde_json::Map<String, Value>>,
+    pub attachments: Vec<RequestFile>,
     pub comments: Vec<serde_json::Map<String, Value>>,
     pub display_request: Option<String>,
     /// The root of this turn when it is not the session root. Only the gateway
@@ -468,7 +469,7 @@ pub struct QueueEdit {
     pub author_person_id: Option<String>,
     pub request: Option<String>,
     pub display_request: Option<String>,
-    pub attachments: Option<Vec<serde_json::Map<String, Value>>>,
+    pub attachments: Option<Vec<RequestFile>>,
     /// Previews of the new request and attachments, resolved by the host.
     pub previews: Previews,
     pub deliver: Option<Deliver>,
@@ -564,9 +565,7 @@ fn display_request_field(body: &Value) -> Result<Option<String>, AdmissionError>
         .ok_or_else(|| invalid("display_request must be a string"))
 }
 
-fn attachments_field(
-    body: &Value,
-) -> Result<Option<Vec<serde_json::Map<String, Value>>>, AdmissionError> {
+fn attachments_field(body: &Value) -> Result<Option<Vec<RequestFile>>, AdmissionError> {
     let Some(value) = body.get("attachments") else {
         return Ok(None);
     };
@@ -575,9 +574,7 @@ fn attachments_field(
         .ok_or_else(|| invalid("attachments must be an array"))?;
     rows.iter()
         .map(|row| {
-            row.as_object()
-                .cloned()
-                .ok_or_else(|| invalid("each attachment must be an object"))
+            RequestFile::deserialize(row).map_err(|_| invalid("each attachment must be an object"))
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)

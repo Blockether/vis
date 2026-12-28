@@ -1,6 +1,5 @@
 use super::Previews;
-use serde_json::{Map, Value};
-use vis_contract::gateway::AttachmentPreview;
+use vis_contract::gateway::{AttachmentPreview, RequestFile};
 
 const MEDIA: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "hif", "avif", "svg", "mp4", "m4v",
@@ -68,7 +67,7 @@ pub fn request_previews(request: &str) -> Previews {
 /// `from_text` holds the chips of the media paths in the request text, which
 /// a host with files finds. They follow the uploads.
 pub fn attachment_previews(
-    rows: &[Map<String, Value>],
+    rows: &[RequestFile],
     from_text: Vec<AttachmentPreview>,
 ) -> Vec<AttachmentPreview> {
     let mut previews: Vec<AttachmentPreview> = Vec::new();
@@ -84,12 +83,17 @@ pub fn attachment_previews(
     previews
 }
 
-fn inline_preview(row: &Map<String, Value>) -> Option<AttachmentPreview> {
-    let text = |key: &str| row.get(key).and_then(Value::as_str);
-    let filename = text("filename").filter(|name| !super::blank(name))?;
-    let media = text("media_type").filter(|media| !super::blank(media));
+fn inline_preview(row: &RequestFile) -> Option<AttachmentPreview> {
+    let file = &row.file;
+    let filename = file
+        .filename
+        .as_deref()
+        .filter(|name| !super::blank(name))?;
+    let media = file.media_type.as_deref();
+    let media = media.filter(|media| !super::blank(media));
     // Each base64 digit contributes six bits. Padding contributes none.
-    let digits = text("base64").map_or(0, |data| data.trim_end_matches('=').len());
+    let digits = row.base64.as_deref();
+    let digits = digits.map_or(0, |data| data.trim_end_matches('=').len());
     let size = u64::try_from(digits).unwrap_or(u64::MAX).saturating_mul(3) >> 2;
     let mut preview = AttachmentPreview::new(
         filename.to_owned(),
@@ -97,8 +101,7 @@ fn inline_preview(row: &Map<String, Value>) -> Option<AttachmentPreview> {
         size,
         format_bytes(size),
     );
-    let reference = text("reference").filter(|text| image_reference(text));
-    preview.reference = reference.map(str::to_owned);
+    preview.reference = file.reference.clone().filter(|text| image_reference(text));
     Some(preview)
 }
 
@@ -214,7 +217,7 @@ mod tests {
             ("YWJj", 3),
         ] {
             let row = json!({"filename":"shot.png","base64":data});
-            let preview = inline_preview(row.as_object().unwrap()).unwrap();
+            let preview = inline_preview(&serde_json::from_value(row).unwrap()).unwrap();
             assert_eq!(preview.size, size, "{data}");
             assert_eq!(preview.size_label, format!("{size}B"));
         }
@@ -222,8 +225,8 @@ mod tests {
 
     #[test]
     fn inline_uploads_become_byte_free_chips() {
-        let row = |value: Value| value.as_object().cloned().unwrap();
-        let rows = [
+        let row = |value| serde_json::from_value(value).unwrap();
+        let rows: [RequestFile; 5] = [
             row(
                 json!({"filename":"shot.png","media_type":"image/png","base64":"iVBORw0KGgo=","reference":"[IMAGE #1]"}),
             ),

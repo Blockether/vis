@@ -20,7 +20,7 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilPublication, CouncilReplay, CouncilThread,
         NewCouncilEntry,
     },
-    gateway::{ModelPref, Step, Turn, TurnCost, TurnRole, TurnTokens},
+    gateway::{AttachmentAudience, ModelPref, Step, Turn, TurnCost, TurnRole, TurnTokens},
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;
@@ -1836,27 +1836,16 @@ impl Store for NativeStore {
                 && let Some(row) = r.db.queued_turn(&id, &turn)?
                 && let Some(queued) = turns::queued_turn(row.payload)
             {
-                let rows = queued
-                    .input
-                    .attachments
-                    .into_iter()
-                    .filter(|row| row.get("audience").and_then(Value::as_str) != Some("model"))
+                let rows = queued.input.attachments.into_iter();
+                let rows = rows
+                    .filter(|row| row.audience != Some(AttachmentAudience::Model))
                     .map(|mut row| {
-                        row.retain(|key, _| {
-                            matches!(
-                                key.as_str(),
-                                "filename"
-                                    | "media_type"
-                                    | "size"
-                                    | "reference"
-                                    | "native_input"
-                                    | "origin"
-                            ) || (!descriptors && key == "base64")
-                        });
-                        Value::Object(row)
-                    })
-                    .collect();
-                return Ok(Some(rows));
+                        row.file.kind = None;
+                        row.audience = None;
+                        row.base64 = row.base64.filter(|_| !descriptors);
+                        json!(row)
+                    });
+                return Ok(Some(rows.collect()));
             }
             let rows = transcript::turn_attachments(r.db, &id, &turn, attachment, descriptors)?;
             rows.map(|rows| {

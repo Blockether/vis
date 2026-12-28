@@ -3,9 +3,10 @@ use super::*;
 use serde::Serialize;
 use vis_contract::{
     agents::{Agent, TeamClock},
+    event::TurnFile,
     gateway::{
         AttachmentAudience, AttachmentOrigin, IterationAttachment, IterationAttachmentStorage,
-        MessageAuthor, TranscriptionStatus, TurnAttachment, TurnCouncil, TurnStatus,
+        MessageAuthor, RequestFile, TranscriptionStatus, TurnAttachment, TurnCouncil, TurnStatus,
     },
     nullable::Nullable,
 };
@@ -34,25 +35,20 @@ impl NativeStore {
     }
 
     /// The files of a message that the user sent into a running turn, as the queue had them.
-    pub(crate) fn sent_files(
-        &self,
-        sid: String,
-        id: String,
-    ) -> StoreFuture<'_, Vec<serde_json::Map<String, Value>>> {
+    pub(crate) fn sent_files(&self, sid: String, id: String) -> StoreFuture<'_, Vec<RequestFile>> {
         self.read(move |r| {
             let rows =
                 r.db.sent_attachments(&sid, &id, &db::AttachmentReadOptions::default())?;
             Ok(rows
                 .into_iter()
-                .map(|row| {
-                    [
-                        ("media_type", Some(row.info.media_type)),
-                        ("filename", row.info.filename),
-                        ("base64", row.base64.flatten()),
-                    ]
-                    .into_iter()
-                    .filter_map(|(key, value)| Some((key.to_owned(), json!(value?))))
-                    .collect()
+                .map(|row| RequestFile {
+                    file: TurnFile {
+                        media_type: Some(row.info.media_type),
+                        filename: row.info.filename,
+                        ..Default::default()
+                    },
+                    base64: row.base64.flatten(),
+                    audience: None,
                 })
                 .collect())
         })

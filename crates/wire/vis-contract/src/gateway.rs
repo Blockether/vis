@@ -2,8 +2,42 @@
 
 include!("gateway_gen.rs");
 
-use crate::{event::StepTextField, open::fitting};
+use crate::{
+    event::{StepTextField, TurnFile},
+    open::{Object, fitting},
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+
+/// A file of a turn request, with its bytes. The queue keeps it until the turn starts.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct RequestFile {
+    #[serde(flatten)]
+    pub file: TurnFile,
+    /// The bytes in base64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base64: Option<String>,
+    /// A client does not list a queued file that is for the model alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<AttachmentAudience>,
+}
+
+/// A client writes the row. A field that does not fit counts as absent, and another key is dropped.
+impl<'de> Deserialize<'de> for RequestFile {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let mut fields = Object::deserialize(from)?;
+        let base64 = match fields.remove("base64") {
+            Some(Value::String(text)) => Some(text),
+            _ => None,
+        };
+        let audience = fields.remove("audience");
+        Ok(Self {
+            file: fitting(fields, &[]).unwrap_or_default(),
+            base64,
+            audience: audience.and_then(|word| serde_json::from_value(word).ok()),
+        })
+    }
+}
 
 impl GoalStatus {
     /// Work can go on, now or after the user resumes the goal.

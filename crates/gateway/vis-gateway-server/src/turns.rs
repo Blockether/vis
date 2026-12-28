@@ -10,8 +10,8 @@ use vis_contract::{
     event::{GoalUpdated, Payload, TurnEnded, TurnFile},
     foreign,
     gateway::{
-        self, IterationAttachment, SessionRole, StepRevision, StepUserInput, TurnCost, TurnList,
-        TurnSettledStatus as Settled,
+        self, IterationAttachment, RequestFile, SessionRole, StepRevision, StepUserInput, TurnCost,
+        TurnList, TurnSettledStatus as Settled,
     },
     nullable::Nullable,
     provider::Pricing,
@@ -696,13 +696,12 @@ impl NativeTurns {
         run: &Run,
         id: &str,
         request: &str,
-        mut attachments: Vec<serde_json::Map<String, Value>>,
+        mut attachments: Vec<RequestFile>,
         accepts_audio: &(dyn Fn(&str) -> bool + Sync),
     ) -> Message {
         let mut message = text_message(Role::User, request).with_kind(MessageKind::UserRequest);
         attach_files(&mut message, &mut attachments, accepts_audio);
-        let descriptors: Vec<_> = attachments.iter().map(turn_file).collect();
-        audio::prepare(self, run, Some(id), &descriptors)
+        audio::prepare(self, run, Some(id), &turn_files(&attachments))
             .await
             .attach(&mut message);
         message
@@ -866,7 +865,7 @@ impl NativeTurns {
             }
             let attachment_descriptors: Vec<TurnFile> = if let Some(user) = base.messages.last_mut() {
                 attach_files(user, &mut turn.input.attachments, &*execution.accepts_audio);
-                turn.input.attachments.iter().map(turn_file).collect()
+                turn_files(&turn.input.attachments)
             } else {
                 Vec::new()
             };
@@ -1353,47 +1352,41 @@ pub(crate) fn mcp_owners(facts: &SessionFacts) -> Vec<SettingOwner> {
     owners
 }
 
-fn mark_audio(row: &mut serde_json::Map<String, Value>, accepts: &(dyn Fn(&str) -> bool + Sync)) {
-    if row.get("native_input").is_none()
-        && row
-            .get("media_type")
-            .and_then(Value::as_str)
-            .is_some_and(|mime| mime.starts_with("audio/") && accepts(mime))
+fn mark_audio(file: &mut TurnFile, accepts: &(dyn Fn(&str) -> bool + Sync)) {
+    let media = file.media_type.as_deref();
+    if file.native_input.is_none()
+        && media.is_some_and(|mime| mime.starts_with("audio/") && accepts(mime))
     {
-        row.insert("native_input".into(), true.into());
+        file.native_input = Some(true);
     }
 }
 
-/// The file as the events name it, without its bytes.
-fn turn_file(row: &serde_json::Map<String, Value>) -> TurnFile {
-    TurnFile::deserialize(row).unwrap_or_default()
+/// The files as the events name them, without their bytes.
+fn turn_files(rows: &[RequestFile]) -> Vec<TurnFile> {
+    rows.iter().map(|row| row.file.clone()).collect()
 }
 
 /// Add the files of a message: first the sounds, then the pictures, as the history does.
 fn attach_files(
     user: &mut Message,
-    rows: &mut [serde_json::Map<String, Value>],
+    rows: &mut [RequestFile],
     accepts: &(dyn Fn(&str) -> bool + Sync),
 ) {
     for row in &mut *rows {
-        mark_audio(row, accepts);
+        mark_audio(&mut row.file, accepts);
     }
-    let is_native = |row: &serde_json::Map<String, Value>| {
-        row.get("native_input").and_then(Value::as_bool) == Some(true)
-    };
-    let (sounds, pictures): (Vec<_>, Vec<_>) = rows.iter().partition(|row| is_native(row));
+    let (sounds, pictures): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .partition(|row| row.file.native_input == Some(true));
     for row in sounds.into_iter().chain(pictures) {
         attach_input(user, row);
     }
 }
 
-fn attach_input(user: &mut Message, row: &serde_json::Map<String, Value>) {
-    let media = row
-        .get("media_type")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let data = row.get("base64").and_then(Value::as_str);
-    if row.get("native_input").and_then(Value::as_bool) == Some(true)
+fn attach_input(user: &mut Message, row: &RequestFile) {
+    let media = row.file.media_type.as_deref().unwrap_or_default();
+    let data = row.base64.as_deref();
+    if row.file.native_input == Some(true)
         && let Some(data) = data
     {
         let content = match media.split_once('/') {
@@ -1410,7 +1403,7 @@ fn attach_input(user: &mut Message, row: &serde_json::Map<String, Value>) {
         user.parts.push(content.into());
     } else if let Some(image) = data.filter(|data| image_bytes(media, data)) {
         let bytes = vis_codec::base64::base64_decode(image).unwrap_or_default();
-        let name = row.get("filename").and_then(Value::as_str);
+        let name = row.file.filename.as_deref();
         let url = match crate::image_fit::fit(&bytes) {
             Ok(None) => {
                 user.parts.push(crate::store::ImageReplay::upload_label(
@@ -3634,16 +3627,20 @@ fn thinking_display(summaries: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    fn attach(user: &mut super::Message, row: &serde_json::Value) {
+        super::attach_input(user, &super::RequestFile::deserialize(row).unwrap());
+    }
+
     #[test]
     fn native_recordings_are_opt_in() {
         let mut user = text_message(Role::User, "listen");
         let mut row = serde_json::json!({"media_type":"audio/wav","base64":"AQID"});
-        super::attach_input(&mut user, row.as_object().unwrap());
+        attach(&mut user, &row);
         assert_eq!(user.parts.len(), 1);
         row["native_input"] = true.into();
-        super::attach_input(&mut user, row.as_object().unwrap());
+        attach(&mut user, &row);
         row["media_type"] = "video/mp4".into();
-        super::attach_input(&mut user, row.as_object().unwrap());
+        attach(&mut user, &row);
         assert!(
             matches!(&user.parts[1].content,super::canonical::Content::Audio{data,..} if data=="AQID")
         );
@@ -3657,7 +3654,7 @@ mod tests {
         let mut user = text_message(Role::User, "look");
         let bytes = crate::image_fit::tests::png(32, 32);
         let row = serde_json::json!({"media_type":"image/png","base64":vis_codec::base64::base64_encode(&bytes),"filename":"shot.png"});
-        super::attach_input(&mut user, row.as_object().unwrap());
+        attach(&mut user, &row);
         assert!(matches!(&user.parts[1].content,
             super::canonical::Content::Text{text} if text == &format!("Image shot.png: {} bytes",bytes.len())));
         assert!(matches!(
@@ -3671,7 +3668,7 @@ mod tests {
         let mut user = text_message(Role::User, "look");
         let data = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(780, 14_000));
         let row = serde_json::json!({"media_type":"image/png","base64":data,"filename":"shot.png"});
-        super::attach_input(&mut user, row.as_object().unwrap());
+        attach(&mut user, &row);
         assert!(matches!(&user.parts[1].content,
             super::canonical::Content::Text{text} if text.contains("shot.png: scaled down from 780x14000 px")));
         let super::canonical::Content::Image { url, .. } = &user.parts[2].content else {
