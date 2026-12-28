@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 }));
 vi.mock('../lib/identity-client', () => client);
 vi.mock('./OwnerHome', () => ({ OwnerHome: () => <p>Owner page</p> }));
-vi.mock('./MemberHome', () => ({ MemberHome: () => <p>Member page</p> }));
+vi.mock('./MemberHome', () => ({ MemberHome: ({ guest }: { guest: boolean }) => <p>{guest ? 'Guest' : 'Member'} page</p> }));
 import { IdentityHome } from './IdentityHome';
 
 const signer = vi.fn(async () => ({}) as WebAssembly.Module);
@@ -36,12 +36,31 @@ it('opens the owner page only when the gateway lists people', async () => {
 it('opens the member page after a refusal with a live login', async () => {
   call.mockImplementation(async operation => {
     if (operation === 'people') throw new client.Refused();
-    return {};
+    return { role: 'Member' };
   });
   show();
   expect(await screen.findByText('Member page')).toBeVisible();
   expect(call).toHaveBeenCalledWith('session', {});
   expect(client.saveRole.mock.calls).toEqual([['member']]);
+});
+
+it('opens the guest workspace only for a live guest', async () => {
+  call.mockImplementation(async operation => {
+    if (operation === 'people') throw new client.Refused();
+    return { role: 'Guest' };
+  });
+  show();
+  expect(await screen.findByText('Guest page')).toBeVisible();
+});
+
+it('does not infer membership from a missing role', async () => {
+  call.mockImplementation(async operation => {
+    if (operation === 'people') throw new client.Refused();
+    return {};
+  });
+  show();
+  expect(await screen.findByRole('button', { name: 'Try again' })).toBeVisible();
+  expect(client.saveRole).not.toHaveBeenCalled();
 });
 
 it.each([

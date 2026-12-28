@@ -17,6 +17,7 @@ type Reply = unknown | ((body: Record<string, unknown>) => unknown);
 
 function gateway(changes: Record<string, Reply> = {}) {
   const replies: Record<string, Reply> = {
+    session: { role: 'Member' },
     personal: { id: 'mine', total: 1, sessions: [{ id: 's1', title: 'Weekly notes' }] },
     projects: { projects: [{ id: 'growth', name: 'Growth' }] },
     'projects/sessions': { sessions: [{ id: 'g1', title: 'Activation plan' }] },
@@ -38,6 +39,23 @@ function gateway(changes: Record<string, Reply> = {}) {
     return value as unknown;
   });
 }
+
+it('shows only explicit grants to a guest and never opens Personal', async () => {
+  const call = gateway();
+  render(<MemberHome call={call} guest />);
+  expect(await screen.findByText('Growth')).toBeVisible();
+  expect(screen.queryByText('Personal')).toBeNull();
+  expect(screen.queryByText('Open sessions')).toBeNull();
+  expect(screen.queryByText('New session')).toBeNull();
+  expect(call.mock.calls.map(([operation]) => operation).sort()).toEqual(['projects', 'projects/sessions']);
+});
+
+it('keeps an empty guest workspace separate from Personal', async () => {
+  const call = gateway({ projects: { projects: [] } });
+  render(<MemberHome call={call} guest />);
+  expect(await screen.findByText('No shared projects')).toBeVisible();
+  expect(call.mock.calls).toEqual([['projects', {}]]);
+});
 
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const linked = { council: { links: [{ session: 's1' }] } };
@@ -72,6 +90,35 @@ it('says that an invitation expired and lets the member invite again', async () 
   press('Invite the owner');
   await screen.findByText('Waiting for the owner to answer.');
   expect(call).toHaveBeenCalledWith('council/invite', { session: 's1' });
+});
+
+it.each(['Refresh', 'New session'])('suspends private actions while %s checks the role', async action => {
+  let finish!: (value: object) => void;
+  const pending = new Promise<object>(resolve => { finish = resolve; });
+  const call = gateway({ session: () => pending, 'personal/session': { session: 's1' } });
+  render(<MemberHome call={call} />);
+  await screen.findByText('Personal');
+  call.mockClear();
+  press(action);
+  await waitFor(() => expect(call).toHaveBeenCalledWith('session', {}));
+  expect(screen.queryByRole('button', { name: 'Weekly notes' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open sessions' })).toBeNull();
+  expect(call.mock.calls.map(([op]) => op)).toEqual(action === 'Refresh' ? ['session'] : ['personal/session', 'session']);
+  await act(async () => finish({ role: 'Guest' }));
+  expect(await screen.findByText('Growth')).toBeVisible();
+  expect(screen.queryByText('Personal')).toBeNull();
+});
+
+it('checks the live role again before reading Personal on refresh', async () => {
+  const call = gateway({ session: { role: 'Guest' } });
+  render(<MemberHome call={call} />);
+  await screen.findByText('Personal');
+  call.mockClear();
+  press('Refresh');
+  await waitFor(() => expect(screen.queryByText('Personal')).toBeNull());
+  expect(await screen.findByText('Growth')).toBeVisible();
+  expect(screen.queryByText('Open sessions')).toBeNull();
+  expect(call.mock.calls.map(([op]) => op)).toEqual(['session', 'projects', 'projects/sessions']);
 });
 
 it('drops a withdrawn project and its transcript on refresh', async () => {

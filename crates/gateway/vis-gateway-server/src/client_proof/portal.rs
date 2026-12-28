@@ -680,8 +680,11 @@ impl<I: Installation> Site<I> {
             }
             ("session", Some(Bearer { client, ticket })) => {
                 empty(body)?;
-                let (_, target, _) = self.resume(&client, &ticket)?;
-                Ok(json!({"human": target.human.as_bytes()}))
+                let (state, target, _) = self.resume(&client, &ticket)?;
+                let person = state
+                    .authority
+                    .registry(|roster| roster.person(target.human))?;
+                Ok(json!({"human": target.human.as_bytes(), "role": role(person.role)}))
             }
             ("logout", Some(Bearer { client, ticket })) => {
                 empty(body)?;
@@ -760,7 +763,7 @@ impl<I: Installation> Site<I> {
             }
             "invite" => {
                 let Invite { page } = read(body)?;
-                let issued = self.invite(target, credential)?;
+                let issued = self.invite(target, credential, Role::Member)?;
                 let addresses = pages::offered(&self.addresses, page.as_deref());
                 let mut rows = Vec::new();
                 for (address, link) in pages::pages(addresses, &issued.link) {

@@ -161,6 +161,7 @@ impl<I: Installation> Site<I> {
         &mut self,
         target: Target,
         credential: &Credential,
+        role: Role,
     ) -> Result<Issued, Invalid> {
         let state = self.state.as_ref().ok_or(Invalid)?;
         let parties = state.people.parties(target)?;
@@ -168,13 +169,7 @@ impl<I: Installation> Site<I> {
             state
                 .authority
                 .administer(credential, target, &parties, |roster, _| {
-                    Offer::issue(
-                        parties.gateway,
-                        roster,
-                        None,
-                        Surface::Browser,
-                        Role::Member,
-                    )
+                    Offer::issue(parties.gateway, roster, None, Surface::Browser, role)
                 })?;
         let (_, expires_at) = slot.browser_window()?;
         let link = slot.link()?.to_owned();

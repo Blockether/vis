@@ -349,7 +349,10 @@ async fn the_owner_claims_logs_in_and_logs_out_over_http() {
     let bearer = format!("Vis-Identity {}.{ticket}", hex(phone.id.as_bytes()));
     let signed = [("authorization", bearer.as_str())];
     let session = post("session", &signed, json!({})).await.unwrap();
-    assert_eq!(session, json!({"human": alice.id.as_bytes()}));
+    assert_eq!(
+        session,
+        json!({"human": alice.id.as_bytes(), "role": "Owner"})
+    );
     assert!(post("session", &[], json!({})).await.is_none());
     let crossed = [signed[0], foreign[0]];
     assert!(post("session", &crossed, json!({})).await.is_none());
@@ -747,7 +750,10 @@ async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
         let member = login(&laptop).await.unwrap();
         let bob_auth = [("authorization", member.as_str())];
         let session = post("session", &bob_auth, empty()).await.unwrap();
-        assert_eq!(session, json!({"human": bob.id.as_bytes()}));
+        assert_eq!(
+            session,
+            json!({"human": bob.id.as_bytes(), "role": "Member"})
+        );
         for operation in ["people", "invite"] {
             assert!(post(operation, &bob_auth, empty()).await.is_none());
         }
@@ -764,6 +770,49 @@ async fn the_owner_admits_one_person_who_never_manages_the_gateway() {
         );
         assert!(login(&tablet).await.is_none());
     }
+}
+
+// USER-18: real admission and HTTP checks. Keep Guest coverage even though the
+// browser invitation form only issues Member invitations.
+#[tokio::test(flavor = "current_thread")]
+async fn a_guest_login_has_no_personal_workspace() {
+    let _turn = crate::server::identity::alone().await;
+    use serde_json::json;
+    use vis_gateway_core::membership::Role;
+    let (host, secret, gateway) = remote("site-guest");
+    let (alice, phone) = (Key::new(Kind::Human, 7), Key::new(Kind::Client, 40));
+    let (bob, laptop) = (Key::new(Kind::Human, 50), Key::new(Kind::Client, 60));
+    let mut site = Site::open(installed(&host), &host.root).unwrap();
+    claim(&mut site, gateway, &secret, (&alice, &phone, &alice)).unwrap();
+    drop(site);
+    let mut site = reopened(&host);
+    let device = phone.id.as_bytes();
+    let (attempt, document) = site.begin_login(device).unwrap();
+    let proof = phone.sign(Purpose::ClientProof, &document);
+    let owner = site.finish_login(&attempt, &proof).unwrap();
+    let (_, target, _) = site.resume(device, owner.ticket()).unwrap();
+    let issued = site.invite(target, &owner, Role::Guest).unwrap();
+    let token = format!("Vis-Identity {}.{}", hex(device), hex(owner.ticket()));
+    let auth = [("authorization", token.as_str())];
+    crate::server::identity::install(Box::new(site));
+    let code = join(&issued.link, &bob, &laptop, None).await.unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    let allow = json!({"request": shown.get("request").unwrap(), "allow": true});
+    post("invite/decide", &auth, allow).await.unwrap();
+    let token = login(&laptop).await.unwrap();
+    let guest = [("authorization", token.as_str())];
+    assert_eq!(
+        post("session", &guest, json!({})).await,
+        Some(json!({"human": bob.id.as_bytes(), "role": "Guest"}))
+    );
+    assert!(
+        post("personal", &guest, json!({"offset": 0}))
+            .await
+            .is_none()
+    );
+    assert!(post("people", &guest, json!({})).await.is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]

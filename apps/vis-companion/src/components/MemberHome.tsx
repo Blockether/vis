@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Activity, useEffect, useRef, useState } from 'react';
 
 import { sessionTitle } from '../lib/draft-messages';
 import type { Call } from '../lib/identity-client';
@@ -6,7 +6,7 @@ import { openSessions } from '../lib/identity-attach';
 import { SharedSpaceChatButton } from './SharedSpaceChat';
 import { memberCouncil, type LinkState } from '../lib/identity-council';
 import {
-  createPersonalSession, personal, personalHistory, projectHistory, projects, projectSessions,
+  createPersonalSession, personal, personalHistory, projectHistory, projects, projectSessions, workspaceRole,
 } from '../lib/identity-people';
 import { CouncilFiles } from './CouncilFiles';
 import { MessageIcon } from './icons';
@@ -27,7 +27,8 @@ async function sharedGroups(call: Call): Promise<Group[]> {
   )));
 }
 
-async function load(call: Call) {
+async function load(call: Call, guest: boolean) {
+  if (guest) return { groups: await sharedGroups(call), failed: false };
   const [own, shared] = await Promise.all([personal(call), sharedGroups(call).catch(() => null)]);
   const mine: Group = { id: own.id, name: 'Personal', personal: true, sessions: own.sessions };
   return { groups: [mine, ...shared ?? []], failed: shared === null };
@@ -126,7 +127,8 @@ function Transcript({ call, group, session }: { call: Call; group: Group; sessio
 }
 
 /** The workspace of a member: their Personal sessions and projects shared read-only. */
-export function MemberHome({ call }: { call: Call }) {
+export function MemberHome({ call, guest = false }: { call: Call; guest?: boolean }) {
+  const created = useRef<{ project: string; session: string } | undefined>(undefined);
   const personalGroup = useRef<HTMLElement>(null);
   const [access, setAccess] = useState<'checking' | 'failed' | 'ready'>('checking');
   const [groups, setGroups] = useState<Group[] | null>();
@@ -138,21 +140,32 @@ export function MemberHome({ call }: { call: Call }) {
 
   useEffect(() => {
     let live = true;
-    void load(call).catch(() => null).then(next => {
+    async function refreshWorkspace() {
+      const restricted = round === 0 ? guest : (await workspaceRole(call)) === 'guest';
+      if (!live) return null;
+      if (restricted) setGroups(current => current?.filter(group => !group.personal));
+      return load(call, restricted);
+    }
+    void refreshWorkspace().catch(() => null).then(next => {
       if (!live) return;
+      if (created.current) {
+        const pending = created.current;
+        created.current = undefined;
+        setOpen(next?.groups.some(row => row.personal && row.id === pending.project) ? pending : undefined);
+      }
       setGroups(next?.groups ?? null);
       setAccess(next?.failed ? 'failed' : 'ready');
     });
     return () => { live = false; };
-  }, [call, round]);
+  }, [call, guest, round]);
 
   function create(project: string) {
     setBusy(true);
     setNotice('');
     void createPersonalSession(call, project).then(
       session => {
-        setOpen({ project, session });
-        setRound(value => value + 1);
+        created.current = { project, session };
+        reload();
       },
       () => setNotice('Could not create a session. Try again.'),
     ).then(() => setBusy(false));
@@ -176,15 +189,18 @@ export function MemberHome({ call }: { call: Call }) {
   };
   if (groups === undefined) return <output>Loading workspace…</output>;
   if (!groups) return <><output>Workspace unavailable</output>{refresh}</>;
+  const hasPersonal = groups.some(row => row.personal);
   const group = groups.find(({ id }) => id === open?.project);
   const session = group?.sessions.find(({ id }) => id === open?.session);
   return <div className="grid gap-(--layout-md) md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
     <nav aria-label="Sessions" className="grid content-start gap-(--layout-md)">
       {refresh}
       {access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>}
-      <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
-      <SharedSpaceChatButton />
-      {groups.map(({ id, name, personal: own, sessions }) => (
+      {hasPersonal && access !== 'checking' && <>
+        <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
+        <SharedSpaceChatButton />
+      </>}
+      {access !== 'checking' && groups.map(({ id, name, personal: own, sessions }) => (
         <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
           <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>
           {!own && <p>Read-only</p>}
@@ -211,18 +227,18 @@ export function MemberHome({ call }: { call: Call }) {
     {group && !group.personal && open && !open.session
       ? <ProjectFiles key={`${group.id}/${round}`} call={call} project={group.id} />
       : group && session
-      ? <section aria-label="Session" className="grid min-w-0 content-start gap-(--layout-md)">
+      ? <Activity mode={access === 'checking' ? 'hidden' : 'visible'}><section aria-label="Session" className="grid min-w-0 content-start gap-(--layout-md)">
         <h2 className="type-navigation-title"><bdi>{sessionTitle(session.title)}</bdi></h2>
-        <Transcript key={`${group.id}/${session.id}/${round}`} call={call} group={group} session={session.id} />
+        {access !== 'checking' && <Transcript key={`${group.id}/${session.id}/${round}`} call={call} group={group} session={session.id} />}
         {group.personal && <Council key={session.id} call={call} session={session.id} />}
-      </section>
+      </section></Activity>
       : access === 'checking' ? <output>Checking access…</output>
       : access === 'failed' ? null
       : open && !open.session && !group
       ? <div role="status">
         <p>You no longer have access to this project.</p>
-        <Button variant="link" onClick={returnToPersonal}>Return to Personal</Button>
+        {hasPersonal && <Button variant="link" onClick={returnToPersonal}>Return to Personal</Button>}
       </div>
-      : <p>{open ? 'Session unavailable' : 'Choose a session'}</p>}
+      : <p>{open ? 'Session unavailable' : groups.length ? 'Choose a session' : 'No shared projects'}</p>}
   </div>;
 }

@@ -13,6 +13,13 @@ export function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export async function workspaceRole(call: Call) {
+  const { role } = record(await call('session', {}));
+  if (role === 'Guest') return 'guest';
+  if (role === 'Member' || role === 'Admin') return 'member';
+  throw new Error('Invalid role');
+}
+
 export function list(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error('Invalid reply');
   return value.map(record);
