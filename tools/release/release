@@ -301,7 +301,8 @@ def workspace_revision(source):
         for path in folder.glob("*"):
             if path.is_symlink():
                 raise ValueError(f"Use regular runtime sources: {path}")
-            if path.name == "__pycache__":
+            # Git ignores these names. `uv sync` makes the last two.
+            if path.name in {"__pycache__", ".venv", "uv.lock"}:
                 continue
             if path.is_dir() and recursive:
                 collect(path, True)

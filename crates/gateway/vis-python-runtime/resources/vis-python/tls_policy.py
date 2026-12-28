@@ -12,13 +12,16 @@ The session worker calls configure() before guest code makes contexts.
 import os
 
 #: The stdlib property, kept from the first change. None: `ssl` has its own.
-_strict_flags = None
+_strict_flags: "property | None" = None
 
 
 def _lenient_flags(context, value):
     import ssl
 
-    _strict_flags.fset(context, value & ~int(ssl.VERIFY_X509_STRICT))
+    # configure() keeps the property before it installs this setter.
+    _strict_flags.fset(  # pyright: ignore[reportOptionalMemberAccess, reportOptionalCall]
+        context, value & ~int(ssl.VERIFY_X509_STRICT)
+    )
 
 
 def configure(strict):
@@ -35,11 +38,12 @@ def configure(strict):
     import ssl
 
     if _strict_flags is None:
-        _strict_flags = ssl.SSLContext.verify_flags
-    if strict:
-        ssl.SSLContext.verify_flags = _strict_flags
-    else:
-        ssl.SSLContext.verify_flags = _strict_flags.setter(_lenient_flags)
+        # The class has a property. typeshed shows the value of an instance.
+        _strict_flags = ssl.SSLContext.verify_flags  # pyright: ignore[reportAssignmentType]
+    flags = _strict_flags
+    if not strict:
+        flags = flags.setter(_lenient_flags)  # pyright: ignore[reportOptionalMemberAccess]
+    ssl.SSLContext.verify_flags = flags  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def _configure():

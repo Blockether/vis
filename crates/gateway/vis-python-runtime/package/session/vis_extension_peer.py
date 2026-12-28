@@ -15,6 +15,10 @@ from itertools import count
 from pathlib import Path
 from threading import Condition, Lock, Thread, get_ident
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from blockether.vis._backend._extension_services import ServiceBackend
+
 # Isolated mode excludes the script directory. Import only from the verified runtime.
 _runtime = Path(__file__).resolve().parent
 _guest = _runtime / "vis-python"
@@ -224,6 +228,7 @@ def _loose_build_globals():
 def load_module(path, display_path=None, *, name="__vis_extension__"):
     filename = display_path or path
     spec = spec_from_file_location(name, filename)
+    assert spec is not None  # The entry is a .py file.
     module = module_from_spec(spec)
     if display_path is not None:
         vars(module).update(_loose_build_globals())
@@ -237,9 +242,10 @@ class Extension:
         self.module_name = module_name
         self.ready = False
         self.bind_started = False
-        self.backend = None
-        self.owner = None
-        self.tools = None
+        # bind() sets the backend and the owner before the first call.
+        self.backend: ServiceBackend = None  # pyright: ignore[reportAttributeAccessIssue]
+        self.owner: str = None  # pyright: ignore[reportAttributeAccessIssue]
+        self.tools: dict | None = None
         self.callbacks = {}
         self.package = None
         self.discovered = None
@@ -365,7 +371,8 @@ class Extension:
         if self.package is not None:
             # Keep records, so the session gets objects, as from a loose extension.
             return encode(asyncio.run(self.package.invoke_tool(name, arguments)))
-        handler, parameters = self.tools[name]
+        # dispatch() calls only when bind() has set the tools.
+        handler, parameters = self.tools[name]  # pyright: ignore[reportOptionalSubscript]
         args, kwargs = tool_arguments(name, parameters, arguments)
         return asyncio.run(handler(*args, **kwargs))
 

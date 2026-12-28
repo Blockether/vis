@@ -169,6 +169,20 @@ class ProcessCommunicationTest(unittest.TestCase):
 
 
 @patch.object(os, "environ", {"KEEP": "one", "CHANGE": "two"})
+class ShellTurnedOffTest(unittest.TestCase):
+    def test_a_running_process_says_that_shell_commands_are_off(self):
+        # The next revision can turn shell off while a variable holds a process.
+        for name in ("kill", "wait", "poll"):
+            with patch.object(processes, "_call", return_value={"id": "task"}):
+                process = processes.ShellPopen(["prog"])
+            with (
+                self.subTest(call=name),
+                patch.object(processes, "_call", None),
+                self.assertRaisesRegex(RuntimeError, "shell commands are off"),
+            ):
+                getattr(process, name)()
+
+
 class ProcessEnvironmentTest(unittest.TestCase):
     def test_inheritance_by_default(self):
         self.assertEqual(options(None), {"argv": ["prog"]})

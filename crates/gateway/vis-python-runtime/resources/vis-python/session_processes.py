@@ -10,6 +10,10 @@ import subprocess
 import sys
 import time
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
+
 SHELL, WAIT, OPERATION = (
     "session.shell",
     "session.shell_wait",
@@ -21,7 +25,7 @@ TEXT_CHUNK = 256 * 1024
 # The most text of one stream that a task holds: its start and its end.
 TEXT_HEAD, TEXT_TAIL = 4_000_000, 12_000_000
 DEFAULT_WAIT = 10
-_DEFAULT = object()
+_DEFAULT: "Any" = object()
 _native_run = subprocess.run
 SHELL_NAME = "powershell" if os.name == "nt" else "bash"
 SERVICES = {SHELL, WAIT, OPERATION}
@@ -76,6 +80,7 @@ def _options(
     launch_ops, new_session = _preexec(preexec_fn)
     launch_ops += launch
     single = isinstance(args, (str, bytes, os.PathLike))
+    options: dict
     if shell:
         if not single:
             raise TypeError("Use a command string with shell=True")
@@ -617,7 +622,7 @@ class ShellPopen:
             if last:
                 self._input_closed = True
 
-    def wait(self, timeout=None):
+    def wait(self, timeout=None) -> int:
         deadline = None if timeout is None else time.monotonic() + timeout
         while self.returncode is None:
             left = WAIT_STEP if deadline is None else deadline - time.monotonic()
@@ -636,9 +641,11 @@ class ShellPopen:
                 self._collect()
                 break
             if deadline is not None and time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(self.args, timeout)
+                # A deadline comes from a timeout.
+                raise subprocess.TimeoutExpired(self.args, timeout)  # pyright: ignore[reportArgumentType]
         self._task.deliver()
-        return self.returncode
+        # The loop ends only with a code.
+        return self.returncode  # pyright: ignore[reportReturnType]
 
     def poll(self):
         try:
@@ -692,6 +699,8 @@ class ShellPopen:
     def kill(self):
         """Stop the shell task, also while the eval is being interrupted."""
         if self.returncode is None:
+            if _call is None:
+                raise RuntimeError(OFF)
             self._input_closed = True
             _call(OPERATION, self._task.operation("cancel"), False)
 
@@ -800,7 +809,8 @@ class _AsyncProcess:
         except BaseException as error:
             for reader, _ in readers:
                 if reader is not None:
-                    reader.set_exception(error)
+                    # A cancelled read must see the cancel. typeshed names only Exception.
+                    reader.set_exception(error)  # pyright: ignore[reportArgumentType]
             raise
         for reader, stream in readers:
             if reader is not None:
@@ -914,7 +924,10 @@ class ShellTask:
         await self._task.collect_async()
         out, err = self._process.communicate()
         self._result = subprocess.CompletedProcess(
-            self._process.args, self.returncode, out, err
+            self._process.args,
+            self.returncode,  # pyright: ignore[reportArgumentType]  Set by collect_async().
+            out,
+            err,
         )
         self._process = None
 
@@ -1173,7 +1186,12 @@ def run(
     except BaseException:
         p.kill()
         raise
-    result = subprocess.CompletedProcess(p.args, p.returncode, stdout, stderr)
+    result = subprocess.CompletedProcess(
+        p.args,
+        p.returncode,  # pyright: ignore[reportArgumentType]  communicate() set it.
+        stdout,
+        stderr,
+    )
     if check:
         result.check_returncode()
     return result

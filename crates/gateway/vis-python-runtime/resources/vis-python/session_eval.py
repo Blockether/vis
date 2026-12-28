@@ -426,7 +426,7 @@ def fault(error, source, filename, maximum, *, restored=False):
                 .removeprefix("assert ")
             )
     message = f"{type(error).__name__}: {detail}"
-    result = {"code": code, "message": text_prefix(message, maximum) or "Error"}
+    result: dict = {"code": code, "message": text_prefix(message, maximum) or "Error"}
     if outside := failed_outside(error, filename):
         result["outside"] = outside
     if loc is not None:
@@ -510,7 +510,9 @@ def fold_span(program, caller, args):
                 == site
             ):
                 continue
-            fields = dict(zip(("key", "gist"), node.args, strict=False))
+            fields: dict[str, ast.expr] = dict(
+                zip(("key", "gist"), node.args, strict=False)
+            )
             for kw in node.keywords:
                 if kw.arg is None:
                     return None
@@ -580,7 +582,8 @@ def _imports(node):
         if node.level:
             # A relative import needs the package this process may not be in.
             return
-        owner = sys.modules.get(node.module)
+        # Only a relative import can have no module name.
+        owner = sys.modules.get(node.module)  # pyright: ignore[reportArgumentType]
         if owner is None:
             return
         for alias in node.names:
@@ -664,7 +667,8 @@ def record(namespace, tracked, tree, source, filename, reserved):
         value = namespace[name]
         try:
             current = (
-                expected(value)
+                # An import has a function here, and a helper has its line.
+                expected(value)  # pyright: ignore[reportCallIssue]
                 if kind == "import"
                 else (
                     type(value) is types.FunctionType

@@ -238,6 +238,19 @@ class ReleaseTest(unittest.TestCase):
             (source / "build-package").write_text("build")
             self.assertNotEqual(revision(source), before)
 
+    def test_workspace_revision_ignores_the_files_of_uv_sync(self):
+        revision = RELEASE["workspace_revision"]
+        source = self.work / "runtime"
+        source.mkdir()
+        with patch.dict(revision.__globals__, {"ROOT": self.work}):
+            before = revision(source)
+            (source / "uv.lock").write_text("lock")
+            (source / ".venv").mkdir()
+            (source / ".venv/pyvenv.cfg").write_text("home")
+            self.assertEqual(revision(source), before)
+            (source / "build-package").write_text("build")
+            self.assertNotEqual(revision(source), before)
+
     @unittest.skipIf(os.name == "nt", "Creating links can require Windows privileges.")
     def test_workspace_revision_rejects_directory_links(self):
         revision = RELEASE["workspace_revision"]

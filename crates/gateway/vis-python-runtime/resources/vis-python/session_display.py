@@ -82,7 +82,8 @@ class LanguageResult(dict):
             return self._display
         return summary(dict(self), self._tool, LANGUAGE_RENDERERS)
 
-    __str__ = __repr__
+    # typeshed names `self` in another way in the wrapper.
+    __str__ = __repr__  # pyright: ignore[reportAssignmentType]
 
     def __reduce__(self):
         # Register the empty result before restoring fields that can refer to it.
@@ -245,7 +246,8 @@ def result(tool, value):
         return value
     if not tool.startswith("session.") and language_result(tool, value):
         fields = value.copy()
-        display = fields.pop("text")
+        # language_result() accepts only a dict.
+        display = fields.pop("text")  # pyright: ignore[reportArgumentType]
         return LanguageResult(fields, tool, display)
     if render(tool, value) is None:
         return value
@@ -986,7 +988,9 @@ def mcp_block(block):
         return shown(block)
     if block.get("type") == "text":
         return text_of(block.get("text"))
-    inner = block.get("resource") if isinstance(block.get("resource"), dict) else {}
+    inner = block.get("resource")
+    if not isinstance(inner, dict):
+        inner = {}
     if isinstance(inner.get("text"), str):
         return inner["text"]
     data = block.get("data") or inner.get("blob")

@@ -114,7 +114,7 @@ def build(platform, output, archive):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--archive", action="store_true")
     parser.add_argument("platform")
     parser.add_argument("output")

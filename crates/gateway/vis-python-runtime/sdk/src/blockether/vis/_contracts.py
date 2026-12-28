@@ -18,7 +18,23 @@ if TYPE_CHECKING:
     from jsonschema import Draft202012Validator
     from jsonschema.exceptions import ValidationError
 
-_DATA = Path(__file__).with_name("_data")
+
+def _data_folder() -> Path:
+    """The contract in the package, or the one of the checkout in an editable install."""
+    package = Path(__file__)
+    bundled = package.with_name("_data")
+    # <repository>/crates/gateway/vis-python-runtime/sdk/src/blockether/vis/_contracts.py
+    above = package.parents
+    if (
+        not bundled.is_dir()
+        and len(above) > 7
+        and (above[3] / "hatch_build.py").is_file()
+    ):
+        return above[7] / "contract"
+    return bundled
+
+
+_DATA = _data_folder()
 
 # The bundled files are the catalog.
 # `os.listdir`, not `Path.glob`: the sandbox audit refuses a glob pattern, and this

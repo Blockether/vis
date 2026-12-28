@@ -1,0 +1,41 @@
+# The environment for the tests and checks of this folder: `uv sync`, then
+# `uv run pytest`. Not a package. `sdk/pyproject.toml` is the published SDK.
+
+[project]
+name = "vis-python-runtime"
+version = "0"
+requires-python = ">=3.12"
+dependencies = ["vis-agent"]
+
+[dependency-groups]
+dev = [
+  # sdk/hatch_build.py imports it. Pyright needs the types.
+  "hatchling>=1.27",
+  # test/package_prepare_test.py imports pip.
+  "pip",
+  # The version in .github/workflows/ci.yml.
+  "pyright==1.1.414",
+  "pytest",
+  "pytest-xdist",
+  "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+vis-agent = { path = "sdk", editable = true }
+
+[tool.pytest.ini_options]
+# The examples are separate packages with their own tests.
+testpaths = ["sdk/tests", "test"]
+# conftest.py gives the number of workers.
+addopts = "-n auto --dist worksteal"
+
+[tool.pyright]
+# Read the SDK as source, not as an installed library.
+venvPath = "."
+venv = ".venv"
+extraPaths = ["sdk/src", "sdk/examples/greeter/src", "resources/vis-python"]
+# Tests pass wrong values on purpose and read results without a check for None.
+ignore = ["test", "sdk/tests", "sdk/examples/greeter/tests", "bench"]

@@ -341,6 +341,7 @@ class Wire:
         with self.changed:
             stream = self.input
             require(stream is not None and stream.ident == ident and not stream.ended)
+            assert stream is not None  # For type checkers: `require` does not narrow.
             require(size <= min(BULK_BYTES, stream.size - len(stream.data)))
         chunk = self.reader.read(size)
         require(len(chunk) == size)
@@ -607,7 +608,7 @@ class Fault(RuntimeError):
 class Call:
     def __init__(self, loop, tool):
         self.tool = tool
-        self.fold_span = None
+        self.fold_span: dict | None = None
         self.result = bindings.InvokeFuture(loop)
         self.cancel_sent = False
         self.cancel_pending = False
@@ -629,6 +630,7 @@ class Active:
         # Calls past the pending limit wait here for a free slot.
         self.waiting = deque()
         self.requests = {}
+        self.progress = asyncio.Event()
         self.interrupted = False
         self.closing = False
 
@@ -642,8 +644,8 @@ class Peer:
         self.revision = self.sent = 0
         self.reuse_tools = False
         self.catalog = None
-        self.namespace = {"__name__": "__vis_session__"}
-        self.injected = dict(self.namespace)
+        self.namespace: dict = {"__name__": "__vis_session__"}
+        self.injected: dict = dict(self.namespace)
         self.definitions = {}
         self.fresh = True
         self.restored = False
@@ -663,11 +665,13 @@ class Peer:
         if self.sent == MAX_ID:
             EXIT(1)
         self.sent += 1
-        self.active.requests[self.sent] = (op, pending)
+        active = self.active
+        assert active is not None  # Only a running eval sends requests.
+        active.requests[self.sent] = (op, pending)
         if op == "invoke":
-            self.active.output.flush()
+            active.output.flush()
         self.wire.send(
-            {"id": self.sent, "op": op, "eval": self.active.ident, **fields},
+            {"id": self.sent, "op": op, "eval": active.ident, **fields},
             args_json=args_json,
             fence=True,
         )
@@ -829,12 +833,14 @@ class Peer:
             EXIT(1)
 
     async def user_code(self, source, name):
+        active = self.active
+        assert active is not None  # The eval made it before this task.
         # If the reader registered cancel before this check, do not start code.
         with self.wire.changed:
             if self.wire.interrupted:
-                self.active.interrupted = True
+                active.interrupted = True
                 return {"status": "interrupted"}
-        filename = f"<vis-eval-{self.active.ident}:{name}>"
+        filename = f"<vis-eval-{active.ident}:{name}>"
         try:
             await evaluation.execute(
                 source,
@@ -908,7 +914,6 @@ class Peer:
             text = source["text"]
         loop = evaluation.Loop()
         active = self.active = Active(frame["id"], loop, self.wire)
-        active.progress = asyncio.Event()
         threads_before = set(threading.enumerate())
         policy = self.platform.policy
         policy.scan_boundary(True)

@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -246,13 +247,8 @@ _EXAMPLES = {
 }
 
 
-@pytest.fixture(scope="module")
-def pyright(tmp_path_factory):
-    """Check the SDK sources and every example in one Pyright process.
-
-    One start costs seconds, so the tests below only read their part of the report.
-    """
-    root = tmp_path_factory.mktemp("pyright")
+def _pyright_report(root):
+    """Check the SDK sources and every example in one Pyright process."""
     package = Path(vis.__file__).resolve().parent
     for name, source in _EXAMPLES.items():
         (root / name).write_text(source, encoding="utf-8")
@@ -272,7 +268,29 @@ def pyright(tmp_path_factory):
         *(str(root / name) for name in _EXAMPLES),
     ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
-    report = json.loads(result.stdout)
+    return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def pyright(tmp_path_factory):
+    """The one Pyright report of this test run. The tests only read their part.
+
+    A start costs seconds, so the first test worker writes the report and the others wait.
+    """
+    import fcntl
+
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent  # The folder that all workers of this run share.
+    root = base / "pyright"
+    root.mkdir(exist_ok=True)
+    saved = root / "report.json"
+    with (root / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not saved.exists():
+            text = json.dumps(_pyright_report(root))
+            saved.write_text(text, encoding="utf-8")
+    report = json.loads(saved.read_text(encoding="utf-8"))
     found = {}
     for item in report["generalDiagnostics"]:
         found.setdefault(Path(item["file"]).name, []).append(item)

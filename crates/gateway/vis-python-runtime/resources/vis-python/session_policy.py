@@ -6,6 +6,10 @@ import os
 import sys
 import threading
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
+
 THREAD_CAP = 100
 # A checkout with build output has about a million entries, walked in seconds.
 SCAN_CAP = 2_000_000
@@ -243,7 +247,8 @@ class Policy:
 
             return start_raw
 
-        threading.Thread.start = start_thread
+        # The wrapper names the thread `thread`, because `self` is the policy.
+        threading.Thread.start = start_thread  # pyright: ignore[reportAttributeAccessIssue]
         for name in ("start_new_thread", "start_new", "start_joinable_thread"):
             if hasattr(_thread, name):
                 setattr(_thread, name, wrap(getattr(_thread, name)))
@@ -301,6 +306,6 @@ class Policy:
             with scandir(path) as entries:
                 return [item.name for item in entries]
 
-        platform = sys.modules[os.name]
+        platform: Any = sys.modules[os.name]
         os.scandir = platform.scandir = scandir
         os.listdir = platform.listdir = listdir

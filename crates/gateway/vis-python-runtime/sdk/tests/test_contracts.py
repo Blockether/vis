@@ -22,12 +22,15 @@ def test_schemas_are_the_only_contract_resources():
     assert set(_contracts._SCHEMA_NAMES) == {
         path.stem for path in (_contracts._DATA / "schema").glob("*.json")
     }
-    for name in _contracts._SCHEMA_NAMES:
-        source = _contracts.schema(name)
-        assert source == json.loads(
-            (_contracts._DATA / "schema" / f"{name}.json").read_text(encoding="utf-8")
-        )
-        Draft202012Validator.check_schema(source)
+
+
+@pytest.mark.parametrize("name", _contracts._SCHEMA_NAMES)
+def test_each_schema_is_its_file_and_valid(name):
+    source = _contracts.schema(name)
+    assert source == json.loads(
+        (_contracts._DATA / "schema" / f"{name}.json").read_text(encoding="utf-8")
+    )
+    Draft202012Validator.check_schema(source)
 
 
 def test_gateway_schema_has_no_duplicate_object_keys():

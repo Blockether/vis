@@ -156,7 +156,8 @@ async def read_attachment(invoke, revision, args):
     while True:
         value = await invoke(revision, "session.read_attachment", args)
         if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
-            encoded = "".join([*parts, value]) if parts else value
+            # The host sends each page after the first as text.
+            encoded = "".join([*parts, value]) if parts else value  # pyright: ignore[reportCallIssue, reportArgumentType]
             if isinstance(encoded, bytes):
                 return session_display.Data(encoded)
             if not isinstance(encoded, str):

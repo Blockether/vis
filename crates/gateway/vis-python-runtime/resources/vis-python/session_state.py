@@ -118,7 +118,8 @@ def decode(item, budget, depth=0, memo=None):
     kind = type(item)
     if item is None or kind in (bool, str):
         if kind is str:
-            item.encode("utf-8")
+            # `kind` is its type.
+            item.encode("utf-8")  # pyright: ignore[reportOptionalMemberAccess]
         return item
     if (
         kind is int

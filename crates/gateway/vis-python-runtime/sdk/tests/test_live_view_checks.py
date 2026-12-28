@@ -86,25 +86,35 @@ _MARKERS = ["MARKERVALUE", -12345, 987654321.5, ["MARKERVALUE"], {"k": "MARKERVA
 _HIDDEN = re.compile(r"MARKERVALUE|12345|987654321")
 
 
-def test_a_fault_never_shows_a_value_of_a_node_or_an_op():
-    for definition, tag_key in (("component", "type"), ("live_op", "op")):
-        for variant in _contracts.definition("view", definition)["oneOf"]:
-            tag = variant["properties"][tag_key]["const"]
-            for key in variant["properties"]:
-                if key in ("id", tag_key):
-                    continue
-                for marker in _MARKERS:
-                    if definition == "component":
-                        node = {"id": "n", "type": tag, key: marker}
-                        faults = _contracts.live_view_faults(
-                            {"title": "T", "nodes": [node]}
-                        )
-                        text = repr((faults.view, faults.nodes))
-                    else:
-                        op = {"op": tag, "node_id": "n", key: marker}
-                        patch = {"view_id": "v", "seq": 1, "ops": [op]}
-                        text = repr(_contracts.live_patch_lines(patch))
-                    assert not _HIDDEN.search(text), (tag, key)
+# One case for each variant, so that the test workers can share them.
+_VARIANTS = [
+    pytest.param(
+        definition,
+        variant["properties"][tag_key]["const"],
+        [key for key in variant["properties"] if key not in ("id", tag_key)],
+        id=f"{definition}-{variant['properties'][tag_key]['const']}",
+    )
+    for definition, tag_key in (("component", "type"), ("live_op", "op"))
+    for variant in _contracts.definition("view", definition)["oneOf"]
+]
+
+
+@pytest.mark.parametrize(("definition", "tag", "keys"), _VARIANTS)
+def test_a_fault_never_shows_a_value_of_a_node_or_an_op(definition, tag, keys):
+    for key in keys:
+        for marker in _MARKERS:
+            if definition == "component":
+                node = {"id": "n", "type": tag, key: marker}
+                faults = _contracts.live_view_faults({"title": "T", "nodes": [node]})
+                text = repr((faults.view, faults.nodes))
+            else:
+                op = {"op": tag, "node_id": "n", key: marker}
+                patch = {"view_id": "v", "seq": 1, "ops": [op]}
+                text = repr(_contracts.live_patch_lines(patch))
+            assert not _HIDDEN.search(text), (tag, key)
+
+
+def test_a_fault_never_shows_the_type_of_an_unknown_node():
     unknown = {"id": "n", "type": "MARKERVALUE"}
     assert "MARKERVALUE" not in repr(
         _contracts.live_view_faults({"title": "T", "nodes": [unknown]}).nodes

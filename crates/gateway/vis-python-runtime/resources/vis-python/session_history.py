@@ -6,6 +6,10 @@ Every object is a dict too, so `json.dumps` and key access still work.
 
 import json
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
+
 _read_text = None
 
 LINES = 20
@@ -207,6 +211,8 @@ class Match(Node):
 class Matches(list):
     """Search matches: a list of Match, with words, matched_words, turns_scanned and count."""
 
+    turns_scanned: "int | None"
+
     def __init__(self, value):
         sid = value.get("session_id")
         super().__init__(_wrap(m, Match, sid) for m in value.get("matches") or [])
@@ -237,7 +243,7 @@ class Matches(list):
 _KINDS = {"turns": Turn, "iterations": Iteration, "blocks": Block}
 
 
-def _wrap(value, kind=Node, session_id=None):
+def _wrap(value, kind=Node, session_id=None) -> "Any":
     if isinstance(value, list):
         return [_wrap(item, kind, session_id) for item in value]
     if not isinstance(value, dict):
