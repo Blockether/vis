@@ -1,6 +1,6 @@
 use super::*;
 
-const CASES: &[(&str, &str, (usize, usize))] = &[
+const CASES: &[(&str, &str, (u64, u64))] = &[
     ("", "", (0, 0)),
     ("a\nb\n", "a\nb\n", (0, 0)),
     ("", "a\nb\n", (2, 0)),
@@ -12,6 +12,8 @@ const CASES: &[(&str, &str, (usize, usize))] = &[
     ("a\r\nb\r\n", "a\nb\n", (2, 2)),
     ("a\n\n\nb\n", "a\n\nb\n", (0, 1)),
     ("a\u{c}b\n", "a\nb\n", (2, 1)),
+    ("x\na\nb\nc\n", "a\nb\nc\ny\n", (1, 1)),
+    ("a\nb\na\nb\n", "b\na\nb\na\n", (1, 1)),
 ];
 
 #[test]
@@ -20,7 +22,7 @@ fn newlines_and_parity_fixture() {
         assert_eq!(line_changes(before, after), counts);
     }
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../../contract/fixtures/language-parity.json"
+        "../../../../../contract/fixtures/language-parity.json"
     ))
     .unwrap();
     for item in fixture["line_changes"].as_array().unwrap() {
@@ -76,7 +78,7 @@ fn exact_searches_match_the_quadratic_reference() {
         let kept = longest(&old, &new);
         assert_eq!(
             line_changes(&before, &after),
-            (new.len() - kept, old.len() - kept)
+            ((new.len() - kept) as u64, (old.len() - kept) as u64)
         );
         assert_eq!(myers(&old, &new, STEPS), Some(kept));
         assert_eq!(bit_parallel(&old, &new, MASK_BITS), Some(kept));

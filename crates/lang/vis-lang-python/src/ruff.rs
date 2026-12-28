@@ -14,7 +14,7 @@ use vis_lang::fs::PathExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error};
-use vis_lang::{Diagnostic, FormatResult, Level, LintResult, line_changes, results::counts};
+use vis_lang::{Diagnostic, FormatResult, Level, LintResult, count_lines, results::counts};
 
 use crate::{
     errors::{self, clip},
@@ -275,19 +275,13 @@ pub async fn format_source(
 ) -> Result<FormatResult, Error> {
     let ruff = path(cx, root).await?;
     let formatted = format_text(cx, &ruff, source, root, name).await?;
-    let (lines_added, lines_removed) = changed_lines(source, &formatted);
-    Ok(FormatResult {
+    let mut result = FormatResult {
         language: "python".into(),
-        source: formatted,
-        lines_added,
-        lines_removed,
         ..FormatResult::default()
-    })
-}
-
-fn changed_lines(before: &str, after: &str) -> (u64, u64) {
-    let (added, removed) = line_changes(before, after);
-    (added as u64, removed as u64)
+    };
+    count_lines(&mut result, source, &formatted);
+    result.source = formatted;
+    Ok(result)
 }
 
 /// `source` as ruff formats it on stdin.
@@ -495,31 +489,20 @@ pub async fn format_files(
         let read = |name: &String| shell::read_text(Path::new(name));
         found.iter().map(read).collect::<Result<_, _>>()?
     };
-    let mut changed = Vec::new();
-    let (mut added, mut removed) = (0_u64, 0_u64);
+    let mut result = FormatResult {
+        language: "python".into(),
+        ..FormatResult::default()
+    };
     for ((name, before), after) in files.into_iter().zip(texts) {
         if before != after {
-            let lines = changed_lines(&before, &after);
-            added += lines.0;
-            removed += lines.1;
-            changed.push(name);
+            count_lines(&mut result, &before, &after);
+            result.changed.push(name);
         }
     }
-    let unchanged = names
-        .iter()
-        .filter(|name| !changed.contains(name))
-        .cloned()
-        .collect();
-    let wrote = !dry && !changed.is_empty();
-    Ok(FormatResult {
-        language: "python".into(),
-        changed,
-        unchanged,
-        is_written: wrote,
-        lines_added: added,
-        lines_removed: removed,
-        ..FormatResult::default()
-    })
+    let is_unchanged = |name: &String| !result.changed.contains(name);
+    result.unchanged = names.into_iter().filter(is_unchanged).collect();
+    result.is_written = !dry && !result.changed.is_empty();
+    Ok(result)
 }
 
 /// Every ruff finding for `files`.

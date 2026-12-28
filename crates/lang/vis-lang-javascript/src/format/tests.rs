@@ -51,12 +51,13 @@ fn writes_explicit_files_by_default_and_previews_with_dry() {
             panic!("expected a file target");
         };
         let mut result = FormatResult::default();
-        let files = vec![Change {
+        let edit = FileEdit {
+            name: name_in(&plan.cwd, &paths[0]),
             path: paths[0].clone(),
             before: fs::read_to_string(&file).unwrap(),
             after: "let a = 1;\n".into(),
-        }];
-        finish_files(&plan.cwd, plan.dry, files, &mut result).unwrap();
+        };
+        apply_edits(&[edit], plan.dry, &mut result).unwrap();
         assert_eq!(result.changed, ["a.ts"]);
         assert_eq!(result.is_written, written);
         assert_eq!((result.lines_added, result.lines_removed), (1, 1));

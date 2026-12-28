@@ -21,6 +21,7 @@
 #[cfg(feature = "assets")]
 mod assets;
 mod changes;
+mod edits;
 pub mod fs;
 mod join;
 pub mod json;
@@ -38,6 +39,7 @@ pub mod results;
 mod run;
 
 pub use changes::line_changes;
+pub use edits::{FileEdit, apply_edits, count_lines};
 pub use join::{join, join_all};
 #[cfg(feature = "manifest")]
 pub use manifest::tool_row;

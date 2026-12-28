@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::{FormatResult, OneOrMany, ToolRun, join_all, line_changes};
+use vis_lang::{FileEdit, FormatResult, OneOrMany, ToolRun, apply_edits, count_lines, join_all};
 
 use crate::{check, fault, json::Manifest, runtime};
 
@@ -249,7 +249,7 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
     match input {
         Input::Source { contents, filename } => {
             let formatted = invoke(cx, &filename, contents).await?;
-            add_lines(&mut result, contents, &formatted.out);
+            count_lines(&mut result, contents, &formatted.out);
             result.source = formatted.out;
             result.command = formatted.command;
         }
@@ -262,19 +262,19 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
             let done = side_by_side(paths, async |path| {
                 let before = vis_lang::fs::read_to_string(&path)?;
                 let formatted = invoke(cx, &path, &before).await?;
-                let after = formatted.out;
-                let change = Change {
+                let edit = FileEdit {
+                    name: name_in(&cwd, &path),
                     path,
                     before,
-                    after,
+                    after: formatted.out,
                 };
-                Ok((change, formatted.command))
+                Ok((edit, formatted.command))
             });
-            let (files, commands): (Vec<_>, Vec<_>) = done.await?.into_iter().unzip();
+            let (edits, commands): (Vec<_>, Vec<_>) = done.await?.into_iter().unzip();
             if is_single {
                 result.command = commands.into_iter().flatten().collect();
             }
-            finish_files(&cwd, dry, files, &mut result)?;
+            apply_edits(&edits, dry, &mut result)?;
         }
     }
     Ok(result)
@@ -340,59 +340,10 @@ async fn invoke(cx: &CallContext, file: &Path, input: &str) -> Result<ToolRun> {
     Ok(output)
 }
 
-struct Change {
-    path: PathBuf,
-    before: String,
-    after: String,
-}
-
-fn finish_files(
-    cwd: &Path,
-    dry: bool,
-    files: Vec<Change>,
-    result: &mut FormatResult,
-) -> Result<()> {
-    if !dry {
-        for file in files.iter().filter(|file| file.before != file.after) {
-            if file.path.real()? != file.path
-                || vis_lang::fs::read_to_string(&file.path)? != file.before
-            {
-                return Err(fault(format!(
-                    "Format target changed during formatting: {}",
-                    file.path.display()
-                )));
-            }
-        }
-    }
-    for Change {
-        path,
-        before,
-        after,
-    } in files
-    {
-        let name = path
-            .strip_prefix(cwd)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        if before == after {
-            result.unchanged.push(name);
-        } else {
-            if !dry {
-                vis_lang::fs::write(&path, &after)?;
-                result.is_written = true;
-            }
-            add_lines(result, &before, &after);
-            result.changed.push(name);
-        }
-    }
-    Ok(())
-}
-
-fn add_lines(result: &mut FormatResult, before: &str, after: &str) {
-    let (added, removed) = line_changes(before, after);
-    result.lines_added += added as u64;
-    result.lines_removed += removed as u64;
+/// The name of a file in the answer, relative to `cwd`.
+fn name_in(cwd: &Path, path: &Path) -> String {
+    let path = path.strip_prefix(cwd).unwrap_or(path);
+    path.to_string_lossy().into_owned()
 }
 
 #[cfg(test)]

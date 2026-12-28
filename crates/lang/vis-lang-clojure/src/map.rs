@@ -7,7 +7,7 @@ use crate::answer::{
     Evaluated, Failure, Finding, FindingLevel, FormattedFile, Gap, Linted, Measured, ReaderProblem,
     Repl, ReplStatus, Tested,
 };
-use vis_lang::line_changes;
+use vis_lang::count_lines;
 use vis_lang::results::{
     CoverageGap, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind, Level,
     LintResult, ReplResult, ReplSession, TestFailure, TestResult,
@@ -43,14 +43,13 @@ fn diagnostic(finding: Finding) -> Diagnostic {
 
 /// A formatted source string, and the lines it changed.
 pub fn format_source(source: &str, formatted: String) -> FormatResult {
-    let (lines_added, lines_removed) = line_changes(source, &formatted);
-    FormatResult {
+    let mut result = FormatResult {
         language: LANGUAGE.into(),
-        source: formatted,
-        lines_added: lines_added as u64,
-        lines_removed: lines_removed as u64,
         ..FormatResult::default()
-    }
+    };
+    count_lines(&mut result, source, &formatted);
+    result.source = formatted;
+    result
 }
 
 /// The files formatting read, split into rewritten and unchanged.
@@ -61,9 +60,7 @@ pub fn format_files(files: Vec<FormattedFile>) -> FormatResult {
     };
     for file in files {
         if file.is_changed {
-            let (more, less) = line_changes(&file.before, &file.after);
-            result.lines_added += more as u64;
-            result.lines_removed += less as u64;
+            count_lines(&mut result, &file.before, &file.after);
             result.is_written |= file.is_written;
             result.changed.push(file.path);
         } else {

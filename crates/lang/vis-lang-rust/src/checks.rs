@@ -13,7 +13,8 @@ use std::{
 use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{
-    Diagnostic, FormatResult, Level, LintResult, OneOrMany, ToolRun, join_all, line_changes, run,
+    Diagnostic, FileEdit, FormatResult, Level, LintResult, OneOrMany, ToolRun, apply_edits,
+    count_lines, join_all, run,
 };
 
 pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
@@ -96,31 +97,6 @@ struct Target<'a> {
     before: String,
 }
 
-struct FileEdit {
-    path: PathBuf,
-    before: String,
-    after: String,
-}
-
-fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {
-    if dry || edits.is_empty() {
-        return Ok(false);
-    }
-    for edit in &edits {
-        let meta = vis_lang::fs::symlink_metadata(&edit.path)?;
-        if !meta.is_file() || vis_lang::fs::read_to_string(&edit.path)? != edit.before {
-            return Err(failed(format!(
-                "File changed while rustfmt ran: {}",
-                edit.path.display()
-            )));
-        }
-    }
-    for edit in edits {
-        vis_lang::fs::write(edit.path, edit.after)?;
-    }
-    Ok(true)
-}
-
 /// Formatters that one call runs at the same time.
 const FORMAT_JOBS: usize = 8;
 /// Files that one formatter takes at most. The list stays far below the length limit of a command.
@@ -135,14 +111,6 @@ struct Formatted {
 
 fn rustfmt(edition: &str) -> [&str; 5] {
     ["rustfmt", "--edition", edition, "--emit", "stdout"]
-}
-
-fn record(result: &mut FormatResult, before: &str, done: Formatted) -> String {
-    let (added, removed) = line_changes(before, &done.text);
-    result.command = done.command;
-    result.lines_added += added as u64;
-    result.lines_removed += removed as u64;
-    done.text
 }
 
 async fn format_text(
@@ -334,7 +302,6 @@ fn show_differences(mut value: Value, differences: &str) -> Value {
 async fn file_differences(
     cx: &CallContext,
     edition: &str,
-    name: &str,
     edit: &FileEdit,
 ) -> Result<String, Error> {
     let done = run(
@@ -346,7 +313,7 @@ async fn file_differences(
     .await?;
     Ok(done
         .out
-        .replace("Diff in <stdin>", &format!("Diff in {name}")))
+        .replace("Diff in <stdin>", &format!("Diff in {}", edit.name)))
 }
 
 pub struct FormatTool;
@@ -383,7 +350,8 @@ impl Tool for FormatTool {
             match target {
                 FormatTarget::Source(text) => {
                     let done = format_text(cx, &cwd, edition, text).await?;
-                    result.source = record(&mut result, text, done);
+                    count_lines(&mut result, text, &done.text);
+                    (result.source, result.command) = (done.text, done.command);
                 }
                 FormatTarget::Project => {
                     let cwd = vis_lang::fs::canonicalize(&cwd)?;
@@ -414,28 +382,24 @@ impl Tool for FormatTool {
                         let Target {
                             name, path, before, ..
                         } = file;
-                        let after = record(&mut result, &before, done?);
-                        if before == after {
-                            result.unchanged.push(name.clone());
-                        } else {
-                            result.changed.push(name.clone());
-                            edits.push(FileEdit {
-                                path,
-                                before,
-                                after,
-                            });
-                        }
+                        let Formatted { command, text } = done?;
+                        result.command = command;
+                        edits.push(FileEdit {
+                            name: name.clone(),
+                            path,
+                            before,
+                            after: text,
+                        });
                     }
                     if args.dry {
-                        let named = result.changed.iter().zip(&edits).take(PREVIEW_FILES);
-                        let shown = join_all(
-                            named.map(|(name, edit)| file_differences(cx, edition, name, edit)),
-                        );
-                        for one in shown.await {
+                        let changes = edits.iter().filter(|edit| edit.is_change());
+                        let shown = changes.take(PREVIEW_FILES);
+                        let shown = shown.map(|edit| file_differences(cx, edition, edit));
+                        for one in join_all(shown).await {
                             differences.push_str(&one?);
                         }
                     }
-                    result.is_written = apply_edits(edits, args.dry)?;
+                    apply_edits(&edits, args.dry, &mut result)?;
                 }
             }
             crate::encoded(result).map(|value| show_differences(value, &differences))
@@ -598,11 +562,14 @@ mod tests {
                 panic!("expected files")
             };
             let edit = FileEdit {
+                name: name.into(),
                 path: file_target(&cwd, &names[0]).unwrap(),
                 before: before.into(),
                 after: after.into(),
             };
-            assert_eq!(apply_edits(vec![edit], args.dry).unwrap(), !args.dry);
+            let mut result = FormatResult::default();
+            apply_edits(&[edit], args.dry, &mut result).unwrap();
+            assert_eq!(result.is_written, !args.dry);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
         }
         std::fs::remove_file(path).unwrap();
