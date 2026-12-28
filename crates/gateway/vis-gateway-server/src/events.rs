@@ -158,6 +158,12 @@ impl SessionLocks {
         lock
     }
 
+    /// Whether somebody beside the caller, who holds this `lock`, has it or waits for it.
+    fn is_shared(lock: &Arc<Mutex<()>>) -> bool {
+        // One count is the entry here, one is the caller.
+        Arc::strong_count(lock) > 2
+    }
+
     fn is_held(&self, sid: &str) -> bool {
         let lock = self.by_session.get(sid);
         lock.is_some_and(|lock| Arc::strong_count(lock) > 1)
@@ -300,8 +306,7 @@ impl NativeEvents {
         let Ok(_order) = lock.try_lock() else {
             return false;
         };
-        // Another owner waits for the lock.
-        if Arc::strong_count(&lock) > 1 || self.hub.current_turn(sid).is_some() {
+        if SessionLocks::is_shared(&lock) || self.hub.current_turn(sid).is_some() {
             return false;
         }
         self.clear_session_metrics(sid);
