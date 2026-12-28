@@ -7,63 +7,37 @@ use crate::{
     calls::CacheWarm,
     open::{fitting_rows, or_default},
 };
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error},
+};
+use serde_json::value::RawValue;
 
 /// The request health as a saved step has it. The step also has the measured input, so the numbers
 /// against the budget are not here. A field that does not fit reads as absent.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoredHealth {
-    #[serde(
-        deserialize_with = "fitting_rows",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(deserialize_with = "saved_rows", skip_serializing_if = "Vec::is_empty")]
     pub breakdown: Vec<HealthPart>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub counted_projection: Option<CountedProjection>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub token_count_source: Option<TokenCountSource>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub token_count_model: Option<String>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub budget_tokens: Option<u64>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub reminder_tokens: Option<u64>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub model_input_limit: Option<u64>,
     /// What the gateway expected before the provider counted.
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub estimated_input_tokens: Option<u64>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub before_fold_input_tokens: Option<u64>,
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(deserialize_with = "saved", skip_serializing_if = "Option::is_none")]
     pub prompt_cache: Option<PromptCacheReading>,
     /// The other roots, also when there are none.
     #[serde(
@@ -74,7 +48,7 @@ pub struct StoredHealth {
     /// The store has equal roots once and names them here.
     #[serde(
         rename = "roots-digest",
-        deserialize_with = "or_default",
+        deserialize_with = "saved",
         skip_serializing_if = "Option::is_none"
     )]
     pub roots_digest: Option<String>,
@@ -82,15 +56,31 @@ pub struct StoredHealth {
     pub emergency_summaries: Vec<SideCall>,
     #[serde(
         rename = "cache-warms",
-        deserialize_with = "fitting_rows",
+        deserialize_with = "saved_rows",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub cache_warms: Vec<CacheWarm>,
-    #[serde(
-        deserialize_with = "fitting_rows",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(deserialize_with = "saved_rows", skip_serializing_if = "Vec::is_empty")]
     pub fold_events: Vec<FoldEvent>,
+}
+
+/// A saved field, straight from its text into its type. Only a text that does not fit goes
+/// through a tree. A value of another shape reads as the default.
+fn saved<'de, T: Default + DeserializeOwned, D: Deserializer<'de>>(row: D) -> Result<T, D::Error> {
+    let text = Box::<RawValue>::deserialize(row)?;
+    let text = text.get();
+    serde_json::from_str(text)
+        .or_else(|_| or_default(&mut serde_json::Deserializer::from_str(text)))
+        .map_err(D::Error::custom)
+}
+
+/// The same for a list. A row of another shape is left out.
+fn saved_rows<'de, T: DeserializeOwned, D: Deserializer<'de>>(rows: D) -> Result<Vec<T>, D::Error> {
+    let text = Box::<RawValue>::deserialize(rows)?;
+    let text = text.get();
+    serde_json::from_str(text)
+        .or_else(|_| fitting_rows(&mut serde_json::Deserializer::from_str(text)))
+        .map_err(D::Error::custom)
 }
 
 /// How much of `total` is `part`, in whole percent. `None` without a total.
@@ -105,14 +95,12 @@ pub fn percent(part: u64, total: u64) -> Option<u64> {
     Some(u64::try_from(percent).unwrap_or(u64::MAX))
 }
 
-fn known_rows<'de, D: serde::Deserializer<'de>>(
-    rows: D,
-) -> Result<Option<Vec<HealthRoot>>, D::Error> {
-    fitting_rows(rows).map(Some)
+fn known_rows<'de, D: Deserializer<'de>>(rows: D) -> Result<Option<Vec<HealthRoot>>, D::Error> {
+    saved_rows(rows).map(Some)
 }
 
 /// Vis 1.10 and older wrote `created-at` and `cost-usd`.
-fn summaries<'de, D: serde::Deserializer<'de>>(row: D) -> Result<Vec<SideCall>, D::Error> {
+fn summaries<'de, D: Deserializer<'de>>(row: D) -> Result<Vec<SideCall>, D::Error> {
     #[derive(Deserialize)]
     struct Saved {
         #[serde(alias = "created-at")]
@@ -123,7 +111,7 @@ fn summaries<'de, D: serde::Deserializer<'de>>(row: D) -> Result<Vec<SideCall>, 
         #[serde(alias = "cost-usd")]
         cost_usd: Option<f64>,
     }
-    let rows: Vec<Saved> = fitting_rows(row)?;
+    let rows: Vec<Saved> = saved_rows(row)?;
     let calls = rows.into_iter().map(|saved| SideCall {
         created_at: saved.created_at,
         provider: saved.provider,
@@ -160,6 +148,9 @@ impl CacheWarm {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[global_allocator]
+    static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
 
     #[test]
     fn a_percent_rounds_the_half_up() {
@@ -220,6 +211,25 @@ mod tests {
             serde_json::to_value(expected).unwrap(),
             json!({"model_input_limit":100,"breakdown":[{"label":"b","tokens":2}],"roots":[],"roots-digest":"d"})
         );
+    }
+
+    /// The gateway reads this text for each step. A tree of this row costs 95 requests.
+    #[test]
+    fn a_saved_health_is_read_without_a_tree() {
+        let parts = r#"{"label":"tools","tokens":9000},"#.repeat(6);
+        let stored = format!(
+            r#"{{"breakdown":[{}],"token_count_source":"provider","budget_tokens":200000,
+            "model_input_limit":1000000,"prompt_cache":{{"provider_id":"p","model":"m",
+            "is_fresh":true,"latest_age_ms":5,"fresh_for_ms":300000,"window_size":10,
+            "sample_count":7}},"roots-digest":"abc"}}"#,
+            parts.trim_end_matches(',')
+        );
+        let (health, used) =
+            vis_testkit::heap::used(|| serde_json::from_str::<StoredHealth>(&stored));
+        let health = health.unwrap();
+        assert_eq!(health.breakdown.len(), 6);
+        assert!(health.prompt_cache.is_some());
+        assert!(used.requests <= 30, "{used:?}");
     }
 
     #[test]
