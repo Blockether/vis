@@ -536,8 +536,8 @@ fn a_new_type_of_the_gateway_needs_the_module_of_its_domain() {
     );
 }
 
-/// The Python types of a definition `shape` in a file of its own, `case.json`.
-fn python_probe(shape: &Value) -> Result<String, String> {
+/// The SDK types of a definition `shape` in a file of its own, `case.json`.
+fn sdk_probe(shape: &Value) -> Result<String, String> {
     let text = json!({"type": "string"});
     let part = |word: &str| json!({"type": "object", "required": ["type"], "properties": {"type": {"const": word}}});
     let mut documents = contract();
@@ -552,7 +552,7 @@ fn python_probe(shape: &Value) -> Result<String, String> {
         }},
         "part": {"oneOf": [part("image"), part("text")]},
     });
-    let mut printer = python::Printer::new(&documents);
+    let mut printer = sdk::Printer::new(&documents);
     printer.named(&model::At::new("case", "/$defs/shape"))?;
     Ok(printer.blocks.join("\n"))
 }
@@ -563,7 +563,7 @@ fn record(value: &Value) -> Value {
 }
 
 #[test]
-fn python_types_follow_the_schema() {
+fn sdk_types_follow_the_schema() {
     let text = json!({"type": "string"});
     for (schema, kind) in [
         (json!({"$ref": "#/$defs/agent/properties/id"}), "str"),
@@ -615,14 +615,14 @@ fn python_types_follow_the_schema() {
         (json!({}), "JSONValue"),
         (json!(true), "JSONValue"),
     ] {
-        let source = python_probe(&record(&schema)).unwrap();
+        let source = sdk_probe(&record(&schema)).unwrap();
         let field = format!("    value: {kind}\n");
         assert!(source.contains(&field), "{schema}\n{source}");
     }
 }
 
 #[test]
-fn python_objects_have_the_fields_of_each_part() {
+fn sdk_objects_have_the_fields_of_each_part() {
     let text = json!({"type": "string"});
     let cases = [
         // Only one branch may match, so each class leaves out the key of the other one.
@@ -652,20 +652,20 @@ fn python_objects_have_the_fields_of_each_part() {
                     "next": {"$ref": "#/$defs/shape/properties/row"}}}}}),
             "class CaseShapeRow(TypedDict):\n    next: NotRequired[CaseShapeRow]\n",
         ),
-        // `in` is a word of Python.
+        // `in` is a keyword.
         (
             json!({"type": "object", "properties": {"in": text}}),
             "CaseShape = TypedDict(\n    \"CaseShape\",\n    {\n        \"in\": \"NotRequired[str]\",\n    },\n)\n",
         ),
     ];
     for (shape, part) in cases {
-        let source = python_probe(&shape).unwrap();
+        let source = sdk_probe(&shape).unwrap();
         assert!(source.contains(part), "{shape}\n{source}");
     }
 }
 
 #[test]
-fn python_refuses_a_form_without_a_true_type() {
+fn sdk_refuses_a_form_without_a_true_type() {
     let text = json!({"type": "string"});
     let with = |key: &str, rule: Value| {
         let mut schema = record(&text);
@@ -734,7 +734,7 @@ fn python_refuses_a_form_without_a_true_type() {
             "this reference leads to itself",
         ),
     ] {
-        let error = python_probe(&record(&schema)).unwrap_err();
+        let error = sdk_probe(&record(&schema)).unwrap_err();
         assert!(
             error.starts_with("case.json/$defs/shape/properties/value"),
             "{schema}: {error}"
@@ -742,7 +742,7 @@ fn python_refuses_a_form_without_a_true_type() {
         assert!(error.contains(reason), "{schema}: {error}");
     }
     // A definition has the same rules as a field.
-    let error = python_probe(&with("additionalProperties", text.clone())).unwrap_err();
+    let error = sdk_probe(&with("additionalProperties", text.clone())).unwrap_err();
     assert!(
         error.starts_with("case.json/$defs/shape: extra keys"),
         "{error}"
@@ -751,8 +751,8 @@ fn python_refuses_a_form_without_a_true_type() {
 
 /// The payload of `view.patch` names its fields beside a union of `required`.
 #[test]
-fn a_python_event_has_the_fields_beside_its_union() {
-    let source = python::print(&contract()).unwrap();
+fn an_sdk_event_has_the_fields_beside_its_union() {
+    let source = sdk::print(&contract()).unwrap();
     let (_, class) = source.split_once("class ViewPatchData(").unwrap();
     let (class, _) = class.split_once("\n\n\n").unwrap();
     for field in [
@@ -862,9 +862,9 @@ const OPEN: &[(&str, &[&str])] = &[
 ];
 
 #[test]
-fn each_open_place_in_the_python_types_has_a_reason() {
+fn each_open_place_in_the_sdk_types_has_a_reason() {
     let documents = contract();
-    let mut printer = python::Printer::new(&documents);
+    let mut printer = sdk::Printer::new(&documents);
     printer.file().unwrap();
     let open: BTreeSet<String> = printer.open.iter().map(ToString::to_string).collect();
     let known = OPEN.iter().flat_map(|(_, places)| *places);
@@ -941,9 +941,9 @@ const LOOSE: &[(&str, &[&str])] = &[
 ];
 
 #[test]
-fn each_rule_that_a_python_type_cannot_say_is_known() {
+fn each_rule_that_an_sdk_type_cannot_say_is_known() {
     let documents = contract();
-    let mut printer = python::Printer::new(&documents);
+    let mut printer = sdk::Printer::new(&documents);
     printer.file().unwrap();
     let loose = printer.reader.loose.iter();
     let loose: BTreeMap<_, _> = loose

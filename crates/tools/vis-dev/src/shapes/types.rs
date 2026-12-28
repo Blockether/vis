@@ -564,11 +564,8 @@ impl<'a> Types<'a> {
             let schema = self.documents.object(&at)?;
             let (doc, is_open) = (note(schema), is_open(&at, schema)?);
             let field = at.child("properties").child(&tag);
-            for place in [&at, &self.documents.resolved(&field)?] {
-                if has_null(self.documents.object(place)?) {
-                    return place.refuse("null is no form of a union with a word");
-                }
-            }
+            self.never_null(&at)?;
+            self.never_null(&self.documents.resolved(&field)?)?;
             for word in words(self.documents, &field)?.unwrap_or_default() {
                 variants.push(Variant {
                     wire: word.wire,
@@ -584,6 +581,13 @@ impl<'a> Types<'a> {
             variants,
             fields,
         })
+    }
+
+    fn never_null(&self, at: &At) -> Result<()> {
+        if has_null(self.documents.object(at)?) {
+            return at.refuse("null is no form of a union with a word");
+        }
+        Ok(())
     }
 
     fn either(&mut self, at: &At, rows: &[At]) -> Result<Form> {

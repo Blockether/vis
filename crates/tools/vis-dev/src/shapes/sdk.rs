@@ -1,4 +1,4 @@
-//! Prints the types of the Python SDK: one class for each object that the gateway answers with,
+//! Prints the types of the SDK: one class for each object that the gateway answers with,
 //! and one for the data of each session event.
 //!
 //! A `TypedDict` cannot say "this and that", so `schema` joins the parts of an object first.

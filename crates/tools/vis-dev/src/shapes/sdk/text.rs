@@ -1,4 +1,4 @@
-//! The text of one Python type or class, with the line breaks of `ruff format`.
+//! The text of one type or class of the SDK, with the line breaks of `ruff format`.
 use std::fmt;
 
 use serde_json::Value;
@@ -22,7 +22,7 @@ class CursorPage(TypedDict, Generic[_Row]):
     has_more: bool
 ";
 
-/// The keywords of Python. A field with such a name cannot stand in a class.
+/// The keywords of the language. A field with such a name cannot stand in a class.
 const KEYWORDS: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
     "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",

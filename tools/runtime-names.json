@@ -275,6 +275,7 @@
     }
   },
   "other": {
+    ".gitattributes": 1,
     ".github/actions/require-draft-release/action.yml": 1,
     ".github/scripts/check-test-drops": 7,
     ".github/scripts/linux-secret-service.py": 1,
@@ -445,6 +446,7 @@
     "crates/relay/README.md": 1,
     "crates/relay/vis-relay-worker/cloudflare/package-lock.json": 1,
     "crates/tools/vis-dev/src/openapi.rs": 1,
+    "crates/tools/vis-dev/src/shapes.rs": 1,
     "docs/CLI.md": 3,
     "docs/TURN-JOIN.md": 1,
     "docs/deps/vis-gateway-server.md": 1,
