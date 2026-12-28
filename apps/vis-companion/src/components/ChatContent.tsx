@@ -2502,7 +2502,7 @@ function DeliveredUserInputBand({
     <div className={`${requestBand} bg-queued-surface queued-gaps`} data-search-side="request" data-transcript-user-input>
       <div className={requestHeader}>
         {only && <span data-message-author>{only}</span>}
-        <MessageActions isInHeader text={messages.map((message) => userCopyText(parseUserMessage(deliveredText(message)))).join('\n\n')} />
+        <MessageActions text={messages.map((message) => userCopyText(parseUserMessage(deliveredText(message)))).join('\n\n')} />
         <span className="ml-auto flex items-center gap-(--layout-gap) emphasis-regular text-dialog-hint" data-queued-stamp>
           <span>(from queue)</span>
           {deliveredAt != null && <span aria-hidden="true" className="h-3.5 border-l border-field-edge" data-queue-rule />}
@@ -4405,16 +4405,12 @@ function TapTime({ date }: { date: Date }) {
 
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
-const messageActionBase =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto';
-const messageAction = `${messageActionBase} [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)`;
-/** Beside the small author name of a request. */
-const headerAction = `${messageActionBase} [&_svg]:size-(--vis-icon-mark)`;
+const messageAction =
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
-function MessageActions({ text, base, onFork, isForking = false, isInHeader = false }: {
+function MessageActions({ text, base, onFork, isForking = false }: {
   text: string;
-  isInHeader?: boolean;
   /** The gateway of an agent answer. Only an answer can go to a Council. */
   base?: string;
   onFork?: () => void;
@@ -4423,7 +4419,7 @@ function MessageActions({ text, base, onFork, isForking = false, isInHeader = fa
   if (!text && !onFork) return null;
   return (
     <div className="flex shrink-0 items-center icon-row" data-message-actions>
-      {text && <CopyButton value={text} label="Copy message" size="sm" className={isInHeader ? headerAction : messageAction} />}
+      {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
       {text && base && <ShareToCouncil text={text} base={base} className={messageAction} />}
       {onFork && (
         <Button
@@ -5816,7 +5812,7 @@ function UserMessageHeading({ position, createdAt, parts, author }: {
   return (
     <div className={requestHeader}>
       <span data-message-author>{author}</span>
-      <MessageActions isInHeader text={userCopyText(parts)} />
+      <MessageActions text={userCopyText(parts)} />
       <div className="ml-auto">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
       </div>

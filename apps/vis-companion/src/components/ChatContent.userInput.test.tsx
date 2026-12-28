@@ -114,7 +114,7 @@ describe('a queued message delivered into the turn', () => {
   });
 
   // User report: only a normal message had a copy button, and its header was higher, so the text began lower.
-  it('has the header of a normal message, with a small copy button', async () => {
+  it('has the header of a normal message, with a copy button as large as the icons of the footer', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
     try {
@@ -129,7 +129,7 @@ describe('a queued message delivered into the turn', () => {
       expect(queued.className).toBe(sent.className);
       expect(sent).toHaveClass('h-[1lh]', 'mb-(--layout-hairline)');
       const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
-      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
+      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-row)');
       await act(async () => { fireEvent.click(copies[1]); });
       expect(writeText).toHaveBeenCalledExactlyOnceWith('First.\n\nSecond.');
     } finally {
