@@ -1,18 +1,22 @@
 /* Runtime kernel selection and the GEMM entry point.
  *
- * arm64 (TSTT_DISPATCH_ARM64): kernels.c is built three times, as tstt_kernels_neon (ARMv8.0: vmull/vpadal int8
- *   path), tstt_kernels_dotprod (ARMv8.2 sdot) and tstt_kernels_fp16 (sdot + FP16 vector arithmetic: the f16 GEMM).
+ * arm64 (TSTT_DISPATCH_ARM64): tstt_kernels_neon (ARMv8.0: vmull/vpadal int8 path), tstt_kernels_dotprod (ARMv8.2
+ *   sdot), tstt_kernels_fp16 (sdot + FP16 vector arithmetic: the f16 GEMM) and tstt_kernels_i8mm (also smmla).
  *   The rest of the library is built for plain ARMv8.0, so one binary runs on a Cortex-A53/A72 (Raspberry Pi 3/4)
  *   and uses sdot / f16 FMA where the CPU has them. Without FP16 arithmetic, f16 weights are widened to f32 at load.
  * x86-64 (TSTT_DISPATCH_X86): tstt_kernels_vnni (AVX2+FMA+AVX-VNNI), tstt_kernels_avx2 (AVX2+FMA) and
  *   tstt_kernels_base (baseline x86-64, scalar code that the compiler may auto-vectorize with SSE2).
  * Otherwise: the single table tstt_kernels_default, built with whatever flags the compiler was given.
+ * Two more choices sit beside the kernel table: packed int8 products (panels.h) with SME2, smmla, AVX-512 or AVX2, and
+ * the GigaAM float loops (giga_loops.h) with SME2, NEON, AVX2 or plain C.
  *
  * TSTT_ACCELERATE (Apple, optional): f32 GEMMs go through Accelerate's cblas_sgemm (AMX / SME), int8 stays on the
  * kernel table. Off by default so the default build has no dependency at all. */
 #include <stdlib.h>
 #include <string.h>
+#include "giga_loops.h"
 #include "internal.h"
+#include "panels.h"
 #include "tstt.h"
 
 #ifdef TSTT_ACCELERATE
@@ -21,39 +25,17 @@
 #endif
 
 #if defined(TSTT_DISPATCH_ARM64)
-extern const tstt_kernels tstt_kernels_neon, tstt_kernels_dotprod, tstt_kernels_fp16;
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#elif defined(__linux__)
-#include <sys/auxv.h>
-#endif
-static int cpu_has_dotprod(void) {
-#if defined(__APPLE__)
-    int v = 0;
-    size_t n = sizeof v;
-    return sysctlbyname("hw.optional.arm.FEAT_DotProd", &v, &n, NULL, 0) == 0 && v;
-#elif defined(__linux__)
-    return (getauxval(AT_HWCAP) & (1UL << 20)) != 0; /* HWCAP_ASIMDDP */
-#else
-    return 0;
-#endif
+#include "cpu_arm64.h"
+extern const tstt_kernels tstt_kernels_neon, tstt_kernels_dotprod, tstt_kernels_fp16, tstt_kernels_i8mm;
+static const tstt_kernels *const all_tables[] = {&tstt_kernels_neon, &tstt_kernels_dotprod, &tstt_kernels_fp16,
+                                                 &tstt_kernels_i8mm};
+static int supported(int i) {
+    return i == 0 || (cpu_has_dotprod() && (i == 1 || (cpu_has_fp16() && (i == 2 || cpu_has_i8mm()))));
 }
-static int cpu_has_fp16(void) { /* FP16 vector arithmetic (FEAT_FP16) */
-#if defined(__APPLE__)
-    int v = 0;
-    size_t n = sizeof v;
-    return sysctlbyname("hw.optional.arm.FEAT_FP16", &v, &n, NULL, 0) == 0 && v;
-#elif defined(__linux__)
-    return (getauxval(AT_HWCAP) & (1UL << 10)) != 0; /* HWCAP_ASIMDHP */
-#else
-    return 0;
-#endif
-}
-static const tstt_kernels *const all_tables[] = {&tstt_kernels_neon, &tstt_kernels_dotprod, &tstt_kernels_fp16};
-static int supported(int i) { return i == 0 || (cpu_has_dotprod() && (i == 1 || cpu_has_fp16())); }
 const tstt_kernels *tstt_pick_kernels(int flags) {
     if ((flags & TSTT_FLAG_BASELINE_KERNELS) || !cpu_has_dotprod()) return &tstt_kernels_neon;
-    return (!(flags & TSTT_FLAG_NO_FP16) && cpu_has_fp16()) ? &tstt_kernels_fp16 : &tstt_kernels_dotprod;
+    if ((flags & TSTT_FLAG_NO_FP16) || !cpu_has_fp16()) return &tstt_kernels_dotprod;
+    return cpu_has_fast_i8mm() ? &tstt_kernels_i8mm : &tstt_kernels_fp16;
 }
 
 #elif defined(TSTT_DISPATCH_X86)
@@ -61,16 +43,27 @@ extern const tstt_kernels tstt_kernels_base, tstt_kernels_avx2, tstt_kernels_vnn
 #include <cpuid.h>
 /* CPUID + XGETBV directly instead of __builtin_cpu_supports, which needs the compiler runtime's CPU model data: in
  * a static zig/musl build (the release binaries) it reports no AVX2 at all and the baseline table (~20x slower) ran. */
-static int cpu_has_avx2(void) {
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    if (!__get_cpuid(1, &a, &b, &c, &d)) return 0;
-    if (!((c >> 27) & 1) || !((c >> 28) & 1) || !((c >> 12) & 1)) return 0; /* OSXSAVE, AVX, FMA */
-    unsigned lo, hi;
+static int os_saves(unsigned state) { /* the OS saves these registers: bits of XCR0 */
+    unsigned a = 0, b = 0, c = 0, d = 0, lo, hi;
+    if (!__get_cpuid(1, &a, &b, &c, &d) || !((c >> 27) & 1)) return 0; /* OSXSAVE */
     __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
     (void)hi;
-    if ((lo & 6) != 6) return 0; /* the OS saves XMM and YMM state */
-    if (!__get_cpuid_count(7, 0, &a, &b, &c, &d)) return 0;
-    return (b >> 5) & 1; /* AVX2 */
+    return (lo & state) == state;
+}
+static int cpu_has_avx2(void) {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (!os_saves(0x06) || !__get_cpuid(1, &a, &b, &c, &d)) return 0; /* XMM, YMM */
+    if (!((c >> 28) & 1) || !((c >> 12) & 1)) return 0;               /* AVX, FMA */
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 5) & 1);
+}
+static int cpu_has_avx512vnni(void) {
+    const unsigned need = 1u << 16 | 1u << 17 | 1u << 30 | 1u << 31; /* F, DQ, BW, VL */
+    unsigned a = 0, b = 0, c = 0, d = 0;
+#if !defined(__APPLE__) /* macOS shows the state of the wide registers only after a program first uses them */
+    if (!os_saves(0xe6)) return 0; /* and the mask registers and both parts of ZMM */
+#endif
+    if (!cpu_has_avx2() || !__get_cpuid_count(7, 0, &a, &b, &c, &d)) return 0;
+    return (b & need) == need && ((c >> 11) & 1);
 }
 static int cpu_has_avxvnni(void) { /* AVX-VNNI (VEX-encoded vpdpbusd): CPUID.(EAX=7,ECX=1):EAX bit 4; needs AVX2 + OS YMM */
     unsigned a = 0, b = 0, c = 0, d = 0;
@@ -90,6 +83,71 @@ static const tstt_kernels *const all_tables[] = {&tstt_kernels_default};
 static int supported(int i) { (void)i; return 1; }
 const tstt_kernels *tstt_pick_kernels(int flags) { (void)flags; return &tstt_kernels_default; }
 #endif
+
+/* ------------------------------------------------------------------ packed products and GigaAM loops */
+#if defined(TSTT_DISPATCH_ARM64)
+extern const tstt_panels tstt_panels_i8mm;
+extern const giga_loops tstt_giga_loops_neon;
+#ifdef TSTT_SME
+extern const tstt_panels tstt_panels_sme;
+extern const giga_loops tstt_giga_loops_sme;
+#endif
+#elif defined(TSTT_DISPATCH_X86)
+extern const tstt_panels tstt_panels_avx2, tstt_panels_avx512;
+extern const giga_loops tstt_giga_loops_base, tstt_giga_loops_avx2;
+#else
+extern const giga_loops tstt_giga_loops_default;
+#endif
+
+/* The tables of this CPU, slowest first. */
+int tstt_panel_tables(const tstt_panels **out, int cap) {
+    int n = 0;
+#if defined(TSTT_DISPATCH_ARM64)
+    if (n < cap && cpu_has_i8mm()) out[n++] = &tstt_panels_i8mm;
+#ifdef TSTT_SME
+    if (n < cap && cpu_has_sme2()) out[n++] = &tstt_panels_sme;
+#endif
+#elif defined(TSTT_DISPATCH_X86)
+    if (n < cap && cpu_has_avx2()) out[n++] = &tstt_panels_avx2;
+    if (n < cap && cpu_has_avx512vnni()) out[n++] = &tstt_panels_avx512;
+#endif
+    (void)out, (void)cap;
+    return n;
+}
+int tstt_giga_loop_tables(const giga_loops **out, int cap) {
+    int n = 0;
+#if defined(TSTT_DISPATCH_ARM64)
+    if (n < cap) out[n++] = &tstt_giga_loops_neon;
+#ifdef TSTT_SME
+    if (n < cap && cpu_has_sme2()) out[n++] = &tstt_giga_loops_sme;
+#endif
+#elif defined(TSTT_DISPATCH_X86)
+    if (n < cap) out[n++] = &tstt_giga_loops_base;
+    if (n < cap && cpu_has_avx2()) out[n++] = &tstt_giga_loops_avx2;
+#else
+    if (n < cap) out[n++] = &tstt_giga_loops_default;
+#endif
+    return n;
+}
+#define MAX_TABLES 8
+const tstt_panels *tstt_pick_panels(int flags) {
+    if (flags & (TSTT_FLAG_BASELINE_KERNELS | TSTT_FLAG_NO_PANELS)) return NULL;
+#if defined(TSTT_DISPATCH_ARM64)
+#ifdef TSTT_SME
+    if (cpu_has_sme2()) return &tstt_panels_sme;
+#endif
+    if (cpu_has_fast_i8mm()) return &tstt_panels_i8mm;
+#elif defined(TSTT_DISPATCH_X86)
+    if (cpu_has_avx512vnni()) return &tstt_panels_avx512;
+    if (tstt_pick_kernels(flags) == &tstt_kernels_avx2) return &tstt_panels_avx2; /* AVX-VNNI needs no panels */
+#endif
+    return NULL;
+}
+const giga_loops *tstt_pick_giga_loops(int flags) {
+    const giga_loops *t[MAX_TABLES];
+    const int n = tstt_giga_loop_tables(t, MAX_TABLES);
+    return (flags & TSTT_FLAG_BASELINE_KERNELS) ? t[0] : t[n - 1];
+}
 
 /* Every kernel table compiled into this binary that the CPU can run (used by the unit tests). */
 int tstt_kernel_tables(const tstt_kernels **out, int cap) {
@@ -153,6 +211,7 @@ void tstt_qbuf_free(qbuf_t *qb) {
     free(qb->xq);
     free(qb->xs);
     free(qb->xh);
+    free(qb->panels);
     memset(qb, 0, sizeof *qb);
 }
 
@@ -304,8 +363,119 @@ static void gemm_run(tstt_ctx *c, gjob_t *j, int n) {
         for (int i = 0; i < n; i++) gemm_block(&j[i], 0, j[i].M, 0, j[i].W->N);
 }
 
+/* ------------------------------------------------------------------ packed int8 product
+ * The rows of X are quantized and packed first. Then each task packs up to 64 rows of W, multiplies them with all rows
+ * of X while they are in cache, and scales the sums. The model file stays as it is and no packed weights are kept. */
+#define PANEL_COLS 64        /* columns packed at a time */
+#define PANEL_ROWS 32        /* rows of X per call of the product, rounded up to whole panels */
+#define PANEL_BLOCK 512      /* rows of sums that wait before they are scaled */
+#define PANEL_MIN_MACS 200000
+#define PANEL_TASK_MACS (8 << 20)
+typedef struct {
+    const tstt_ctx *c;
+    const tstt_panels *p;
+    const mat_t *W;
+    const float *bias, *X;
+    float *Y, *acc, *xs;
+    void (*post)(float *, size_t);
+    uint8_t *x, *local; /* packed X, and `stride` bytes per thread: `sums` bytes of sums, then packed W or rows of X */
+    size_t xb, sums, stride;
+    int M, step, block, cols;
+} pjob_t;
+
+static void panel_pack(void *a, int t, int th) {
+    const pjob_t *j = (const pjob_t *)a;
+    const int K = j->W->K, m = t * j->p->mr, rows = j->M - m < j->p->mr ? j->M - m : j->p->mr;
+    int8_t *q = (int8_t *)(j->local + (size_t)th * j->stride + j->sums);
+    j->c->k->quantize_rows(j->X + (size_t)m * K, rows, K, q, j->xs + m);
+    j->p->pack_x(q, rows, K, j->x + (size_t)t * j->xb);
+}
+static void panel_task(void *a, int t, int th) {
+    const pjob_t *j = (const pjob_t *)a;
+    const tstt_panels *p = j->p;
+    const int N = j->W->N, K = j->W->K, end = (t + 1) * j->cols < N ? (t + 1) * j->cols : N;
+    /* The sums of a block are scaled after its last product: the matrix unit of Apple chips writes past the core, which
+     * would wait for every read that follows at once. Their own memory also keeps rows of Y, often a power of two apart,
+     * from competing for the same cache lines. */
+    int32_t *sums = (int32_t *)(void *)(j->local + (size_t)th * j->stride);
+    uint8_t *w = j->local + (size_t)th * j->stride + j->sums;
+    for (int n = t * j->cols; n < end; n += p->wait) {
+        const int cols = end - n < p->wait ? end - n : p->wait;
+        for (int m0 = 0; m0 < j->M; m0 += j->block) {
+            const int rows = j->M - m0 < j->block ? j->M - m0 : j->block;
+            for (int b = 0; b < cols; b += PANEL_COLS) { /* packing W again for each block costs little */
+                const int npan = (cols - b < PANEL_COLS ? cols - b : PANEL_COLS) / 16;
+                p->pack_w(j->W->q + (size_t)(n + b) * K, npan, K, w);
+                for (int m = 0; m < rows; m += j->step)
+                    p->product(j->x + (size_t)((m0 + m) / p->mr) * j->xb, rows - m < j->step ? rows - m : j->step, w, npan, K,
+                               sums + (size_t)m * p->wait + b, p->wait);
+            }
+            for (int m = 0; m < rows; m++) {
+                float *y = j->Y + (size_t)(m0 + m) * N + n;
+                p->finish(sums + (size_t)m * p->wait, cols, j->W->s + n, j->bias ? j->bias + n : NULL, j->xs[m0 + m], y);
+                if (j->post) j->post(y, (size_t)cols);
+                if (j->acc) j->c->k->add(j->acc + (size_t)(m0 + m) * N + n, y, cols);
+            }
+        }
+    }
+}
+static int panel_gemm(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, int M, float *Y, float *acc,
+                      void (*post)(float *, size_t)) {
+    const tstt_panels *p = c->p;
+    const int N = W->N, K = W->K, size = tstt_pool_size(c->pool);
+    const int64_t macs = (int64_t)M * N * K;
+    if (!p || !tstt_gemm_q8(W) || W->G != K || N % 16 || K % 16 || K > TSTT_PANEL_MAX_K || M < p->min_rows || macs < PANEL_MIN_MACS)
+        return 1;
+    const int panels = (M + p->mr - 1) / p->mr;
+    pjob_t j = {c, p, W, bias, X, Y, acc, NULL, post, NULL, NULL, p->x_bytes(K), 0, 0, M, (PANEL_ROWS + p->mr - 1) / p->mr * p->mr, 0, N};
+    j.block = PANEL_BLOCK / j.step * j.step;
+    const size_t rows = (size_t)p->mr * K, weights = PANEL_COLS / 16 * p->w_bytes(K);
+    j.sums = ((size_t)(M < j.block ? M : j.block) * p->wait * sizeof(int32_t) + 127) & ~(size_t)127;
+    j.stride = j.sums + (((rows > weights ? rows : weights) + 127) & ~(size_t)127);
+    const size_t xs = (sizeof(float) * (size_t)M + 127) & ~(size_t)127, x = ((size_t)panels * j.xb + 127) & ~(size_t)127;
+    const size_t need = xs + x + (size_t)size * j.stride + 128;
+    if (need > c->qb.pcap) {
+        free(c->qb.panels);
+        c->qb.pcap = 0;
+        c->qb.panels = (uint8_t *)malloc(need);
+        if (!c->qb.panels) return -1;
+        c->qb.pcap = need;
+    }
+    uint8_t *mem = (uint8_t *)(((uintptr_t)c->qb.panels + 127) & ~(uintptr_t)127);
+    j.xs = (float *)(void *)mem, j.x = mem + xs, j.local = j.x + x;
+    if (size > 1 && macs >= 2 * PANEL_MIN_MACS) {
+        int64_t cols = PANEL_TASK_MACS / ((int64_t)M * K) + 1;
+        const int64_t most = (N + 8 * size - 1) / (8 * size); /* at most 8 tasks per thread */
+        cols = ((cols > most ? cols : most) + PANEL_COLS - 1) / PANEL_COLS * PANEL_COLS;
+        if (cols < N) j.cols = (int)cols;
+        tstt_pool_run(c->pool, panels, panel_pack, &j);
+    } else
+        for (int i = 0; i < panels; i++) panel_pack(&j, i, 0);
+    tstt_pool_run(c->pool, (N + j.cols - 1) / j.cols, panel_task, &j);
+    return 0;
+}
+
+typedef struct { void (*post)(float *, size_t); float *y; int N; } postjob_t;
+static void post_rows(void *a, int i0, int i1) {
+    const postjob_t *j = (const postjob_t *)a;
+    j->post(j->y + (size_t)i0 * j->N, (size_t)(i1 - i0) * j->N);
+}
+int tstt_gemm_post(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, int M, float *Y, void (*post)(float *, size_t)) {
+    if (M <= 0) return 0;
+    const int r = panel_gemm(c, W, bias, X, M, Y, NULL, post);
+    if (r <= 0) return r;
+    if (tstt_gemm(c, W, bias, X, M, Y)) return -1;
+    postjob_t j = {post, Y, W->N};
+    tstt_parallel_for(c->pool, M, 1, (1 << 12) / W->N + 1, post_rows, &j);
+    return 0;
+}
+
 int tstt_gemm_ex(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, const qbuf_t *xq, int M, float *Y, float *acc) {
     if (M <= 0) return 0;
+    if (!xq) {
+        const int r = panel_gemm(c, W, bias, X, M, Y, acc, NULL);
+        if (r <= 0) return r;
+    }
     gjob_t j = {c->k, W, bias, X, NULL, M, W->N, M, 1, Y, 0, acc};
     if (gemm_input(c, &j, xq)) return -1;
     gemm_run(c, &j, 1);

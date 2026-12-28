@@ -10,7 +10,9 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include "giga_loops.h"
 #include "internal.h"
+#include "panels.h"
 #include "tstt.h"
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(TSTT_NO_STDIO)
@@ -63,6 +65,7 @@ struct tstt_model {
     int flags;
     int no_wsum;     /* loading a head this run will not use: no row sums (they would page in its weights at load) */
     const tstt_kernels *k;
+    const tstt_panels *p; /* packed int8 product, or NULL */
     int n_f32, n_f16, n_i8, n_q4, n_q4g16, n_q4g32, n_q4other; /* weight matrices by storage type */
     int n_file_wsum; /* int8 matrices whose row sums (mat_t.wsum) come from the file */
     int file_wsum;   /* the file has at least one "<matrix>.ws" tensor (only then is one looked up per matrix) */
@@ -133,6 +136,8 @@ struct tstt_state {
 #ifdef TSTT_GIGAAM
     int giga_lang; /* language embedding slot, 0 = auto */
     int giga_raw;  /* 1 = raw head (verbatim), 0 = formatted e2e head */
+    float *giga_cond;   /* language conditioning of every layer for slot giga_cond_lang, built at first use */
+    int giga_cond_lang;
 #endif
 };
 
@@ -482,6 +487,7 @@ static tstt_model *init(tstt_model *m, int flags) {
     const uint8_t *b = m->base;
     m->flags = flags;
     m->k = tstt_pick_kernels(flags);
+    m->p = tstt_pick_panels(flags);
     if (m->size < HDR_SIZE || memcmp(b, "TSTT", 4) != 0) { LOG_ERR("tstt: bad magic or truncated header\n"); tstt_free(m); return NULL; }
     uint32_t hdr[18];
     memcpy(hdr, b + 4, sizeof hdr);
@@ -711,6 +717,7 @@ tstt_state *tstt_state_new(const tstt_model *m) {
     if (!st) return NULL;
     st->m = m;
     st->ctx.k = m->k;
+    st->ctx.p = m->p;
     st->nthreads = 1;
     return st;
 }
@@ -723,6 +730,9 @@ void tstt_state_free(tstt_state *st) {
     free(st->pc_q);
     free(st->pc_s);
     free(st->pc_sum);
+#ifdef TSTT_GIGAAM
+    free(st->giga_cond);
+#endif
     free(st);
 }
 int tstt_state_set_arena(tstt_state *st, void *buf, size_t cap) {

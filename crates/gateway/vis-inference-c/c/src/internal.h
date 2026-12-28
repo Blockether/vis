@@ -42,6 +42,8 @@ typedef struct {
     size_t cap;
     uint16_t *xh;
     size_t hcap;
+    uint8_t *panels; /* packed activations, and sums and weights for each thread (dispatch.c, panel_gemm) */
+    size_t pcap;
 } qbuf_t;
 
 /* Fused multiply-add where the hardware has it (always on arm64, x86 with -mfma), written out explicitly so the
@@ -138,6 +140,7 @@ void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *arg, int task, int
  * at a time; parallel tasks get their own context with pool = NULL (no nested parallelism). */
 typedef struct {
     const tstt_kernels *k;
+    const struct tstt_panels *p; /* packed int8 product, or NULL */
     tstt_pool *pool;
     qbuf_t qb;
     qbuf_t qa; /* activations quantized ahead of their GEMM (tstt_quantize / tstt_gemm_silu_quant callers) */
@@ -154,6 +157,8 @@ int tstt_gemm(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, in
 /* tstt_gemm with options: xq = X already quantized (int8 W; in the format tstt_gemm_u8 says), and acc: acc += Y after
  * each column block (the residual add; same per-element x + y as the add kernel) */
 int tstt_gemm_ex(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, const qbuf_t *xq, int M, float *Y, float *acc);
+/* Y = post(X W^T + bias) per row; post gets runs of a multiple of 16 values */
+int tstt_gemm_post(tstt_ctx *c, const mat_t *W, const float *bias, const float *X, int M, float *Y, void (*post)(float *x, size_t n));
 int tstt_gemm_q8(const mat_t *W);                     /* int8 weights (no f32 / f16 copy) */
 int tstt_gemm_u8(const tstt_ctx *c, const mat_t *W);  /* tstt_gemm runs W on unsigned activations (gemm_q8u) */
 int tstt_quantize(tstt_ctx *c, const float *X, int M, int K, int u8, qbuf_t *qb); /* rows of X -> qb, in parallel */

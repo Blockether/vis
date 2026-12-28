@@ -946,6 +946,8 @@ impl fmt::Debug for Stream {
 }
 
 #[cfg(test)]
+mod kernel_tests;
+#[cfg(test)]
 mod tests;
 
 mod zonos;

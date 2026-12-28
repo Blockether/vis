@@ -11,6 +11,7 @@ typedef struct {
     int dim, heads, hid, ksz;
     lin_t f1i, f1o, f2i, f2o, qk, vg, ao, ci, co;
     const float *qkn, *cdw_w, *cdw_b, *cwm, *norm, *film_w, *film_b;
+    size_t film_at; /* its [2 * dim] conditioning in tstt_state.giga_cond */
 } giga_layer_t;
 typedef struct {
     int ds, dim, n;
@@ -31,18 +32,17 @@ typedef struct giga_model {
     const float *window, *fb, *c1w, *c1b, *c2b, *c3b, *dww, *dwb, *lang, *rcos, *rsin, *w1l;
     mat_t c2, c3;
     lin_t pw1, pw2, fout, w1, w2;
-    float *dcos, *dsin; /* DFT table [161][320] */
+    const giga_loops *f;
+    float *dft;             /* [320][384]: 161 cos, zeros up to 192, 161 sin, zeros */
+    float *fbt, *c1t, *dwt; /* fb, c1w and dww, transposed to [161][64], [9][16] and [9][128] */
+    const float *c2p, *c3p; /* c2 and c3 in panels of 16 rows, [K][16], for f->product4 */
+    size_t cond;            /* floats of language conditioning: every film, then the late fusion */
     giga_stack_t s[3];
     giga_layer_t l[GIGA_MAX_LAYERS];
     giga_head_t head[2]; /* 0 raw, 1 e2e */
 } giga_model_t;
 
-static inline float giga_silu(float x) { return x / (1.f + expf(-x)); }
-static inline float giga_swr(float x) { return giga_silu(0.683202862739563f * x - 0.31602001190185547f) - 0.012898006476461887f * x + 0.133248575988922f; }
-static inline float giga_swl(float x) { return giga_silu(0.639521598815918f * x - 2.087040662765503f) - 0.021007252857089043f * x + 0.2303316444158554f; }
 static inline float giga_sig(float x) { return 1.f / (1.f + expf(-x)); }
-static void giga_swr_n(float *x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = giga_swr(x[i]); }
-static void giga_swl_n(float *x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = giga_swl(x[i]); }
 
 static int giga_find_lang(const giga_model_t *g, const char *lang) {
     if (!lang || !lang[0] || strcmp(lang, "auto") == 0) return 0;
@@ -64,6 +64,21 @@ static const char **giga_vocab(tstt_model *m, const char *name, int V) {
         s = z + 1;
     }
     return v;
+}
+
+/* Rows and columns swapped, in memory that the model owns */
+static float *giga_transposed(tstt_model *m, const float *x, int rows, int cols) {
+    float *t = (float *)own(m, sizeof(float) * (size_t)rows * cols);
+    for (int r = 0; t && r < rows; r++)
+        for (int c = 0; c < cols; c++) t[(size_t)c * rows + r] = x[(size_t)r * cols + c];
+    return t;
+}
+static const float *giga_panels(tstt_model *m, const mat_t *w) {
+    if (!w->f || w->N % 16) return NULL;
+    float *p = (float *)own(m, sizeof(float) * (size_t)w->N * w->K);
+    for (int n = 0; p && n < w->N; n++)
+        for (int k = 0; k < w->K; k++) p[((size_t)(n / 16) * w->K + k) * 16 + n % 16] = w->f[(size_t)n * w->K + k];
+    return p;
 }
 
 static int giga_load(tstt_model *m, int flags) {
@@ -132,6 +147,8 @@ static int giga_load(tstt_model *m, int flags) {
             if (find(m, P("film.w"))) {
                 l->film_w = F32(m, P("film.w"), 2ull * d * g->E, 0);
                 l->film_b = F32(m, P("film.b"), 2ull * d, 0);
+                l->film_at = g->cond;
+                g->cond += 2 * (size_t)d;
             }
 #undef P
         }
@@ -164,24 +181,33 @@ static int giga_load(tstt_model *m, int flags) {
         hp->vocab = giga_vocab(m, a, hp->V);
     }
     if (m->err) return -1;
-    g->dcos = (float *)own(m, sizeof(float) * 161 * 320);
-    g->dsin = (float *)own(m, sizeof(float) * 161 * 320);
-    if (!g->dcos || !g->dsin) return -1;
-    for (int k = 0; k < 161; k++)
-        for (int n = 0; n < 320; n++) {
+    g->cond += (size_t)g->lf_hidden;
+    g->f = tstt_pick_giga_loops(flags);
+    g->dft = (float *)own(m, sizeof(float) * 320 * 384);
+    g->fbt = giga_transposed(m, g->fb, 64, 161);
+    g->c1t = giga_transposed(m, g->c1w, 16, 9);
+    g->dwt = giga_transposed(m, g->dww, 128, 9);
+    if (!g->dft || !g->fbt || !g->c1t || !g->dwt) return -1;
+    memset(g->dft, 0, sizeof(float) * 320 * 384);
+    for (int n = 0; n < 320; n++)
+        for (int k = 0; k < 161; k++) {
             const double ang = 2.0 * 3.14159265358979323846 * (double)((k * n) % 320) / 320.0;
-            g->dcos[k * 320 + n] = (float)cos(ang);
-            g->dsin[k * 320 + n] = (float)sin(ang);
+            g->dft[n * 384 + k] = (float)cos(ang);
+            g->dft[n * 384 + 192 + k] = (float)sin(ang);
         }
+    if (g->f->product4) {
+        g->c2p = giga_panels(m, &g->c2);
+        g->c3p = giga_panels(m, &g->c3);
+        if (m->err) return -1;
+    }
     m->n_layers = g->nl; m->d = D0; m->H = g->s[0].dim / GIGA_HD; m->n_vocab = g->head[1].V;
     m->def = tstt_state_new(m);
     if (!m->def) return -1;
 #ifndef TSTT_NO_STDIO
     snprintf(m->info, sizeof m->info, "gigaam_v2 enc=%d+%d+%d layers dims=%d/%d/%d langs=%d V=%d/%d weights=%s kernels=%s%s",
              g->s[0].n, g->s[1].n, g->s[2].n, g->s[0].dim, g->s[1].dim, g->s[2].dim, g->nlang, g->head[0].V, g->head[1].V,
-             m->n_i8 ? "int8 per-channel" : "f32", m->k->name, tstt_gemm_backend());
+             m->n_i8 ? "int8 per-channel" : "f32", g->f->product4 ? g->f->name : m->p ? m->p->name : m->k->name, tstt_gemm_backend());
 #endif
-    (void)flags;
     return 0;
 }
 
@@ -193,6 +219,12 @@ typedef struct {
 } giga_plan_t;
 enum { GB_X, GB_MEL, GB_A1, GB_COL, GB_A2, GB_A3, GB_DW, GB_P1, GB_H, GB_RES, GB_QN, GB_BY, GB_HID, GB_QK, GB_VG, GB_O,
        GB_CT, GB_Y, GB_SC, GB_LH, GB_ENC, GB_EP, GB_MISC, GB_N };
+
+/* Scratch of one thread in giga_att_head for at most `keys` keys */
+static size_t giga_head_floats(const giga_model_t *g, size_t keys) {
+    const size_t nk = (keys + 15) / 16, group = (size_t)g->f->group;
+    return (nk + group) * 16 * GIGA_HD + group * nk * 256 + 16 * GIGA_HD;
+}
 
 static int giga_plan(const tstt_model *m, int n_samples, int nthreads, giga_plan_t *p) {
     const giga_model_t *g = m->giga;
@@ -226,12 +258,12 @@ static int giga_plan(const tstt_model *m, int n_samples, int nthreads, giga_plan
     p->n[GB_O] = Tp * (hdmax > dmax ? hdmax : dmax);
     p->n[GB_CT] = Tp * 2 * dmax;
     p->n[GB_Y] = Tp * dmax;
-    p->n[GB_SC] = (size_t)(nthreads < 1 ? 1 : nthreads) * Tp * (GIGA_HD + 1);
+    p->n[GB_SC] = (size_t)(nthreads < 1 ? 1 : nthreads) * giga_head_floats(g, Tp);
     p->n[GB_LH] = T3 * (size_t)g->lf_hidden;
     p->n[GB_ENC] = T3 * 1024;
     p->n[GB_EP] = T3 * (size_t)g->J;
     p->n[GB_MISC] = 16 * (size_t)g->H + 4 * (size_t)g->J + 2 * (size_t)(g->head[1].V > g->head[0].V ? g->head[1].V : g->head[0].V) + 8 +
-                    2 * dmax + 2 * (size_t)g->lf_hidden;
+                    dmax;
     size_t t = 0;
     for (int i = 0; i < GB_N; i++) t += (p->n[i] * sizeof(float) + 63) & ~(size_t)63;
     p->total = t;
@@ -242,53 +274,20 @@ static size_t giga_arena_bytes(const tstt_model *m, int n_samples, int threads) 
     return giga_plan(m, n_samples, threads, &p) == 1 ? p.total + 64 : 0;
 }
 
-/* ------------------------------------------------------------------ pieces */
+/* ------------------------------------------------------------------ pieces
+ * Jobs over rows for tstt_parallel_for. The arithmetic is in giga_loops.c. */
 typedef struct { const giga_model_t *g; const float *audio; float *mel; } giga_meljob_t;
 static void giga_mel_rows(void *a, int t0, int t1) {
     const giga_meljob_t *j = (const giga_meljob_t *)a;
-    const giga_model_t *g = j->g;
-    float xw[320], pw[161];
-    for (int t = t0; t < t1; t++) {
-        const float *s = j->audio + (size_t)t * 160;
-        for (int n = 0; n < 320; n++) xw[n] = s[n] * g->window[n];
-        for (int k = 0; k < 161; k++) {
-            const float *c = g->dcos + k * 320, *sn = g->dsin + k * 320;
-            float re = 0.f, im = 0.f;
-            for (int n = 0; n < 320; n++) { re += xw[n] * c[n]; im += xw[n] * sn[n]; }
-            pw[k] = re * re + im * im;
-        }
-        float *o = j->mel + (size_t)t * 64;
-        for (int b = 0; b < 64; b++) {
-            const float *f = g->fb + b * 161;
-            float v = 0.f;
-            for (int k = 0; k < 161; k++) v += f[k] * pw[k];
-            v = v < 1e-9f ? 1e-9f : v > 1e9f ? 1e9f : v;
-            o[b] = logf(v);
-        }
-    }
+    j->g->f->mel(j->audio, j->g->window, j->g->dft, j->g->fbt, t0, t1, j->mel);
 }
 
 /* conv1 (1 -> 16, pad time 2/0, freq 1/1) + SwishR; out [Tm][64][16] */
-typedef struct { const giga_model_t *g; const float *mel; float *out; int Tm, lo; } giga_c1job_t; /* lo: first readable row (-2 with a cache) */
+typedef struct { const giga_model_t *g; const float *mel; float *out; int lo; } giga_c1job_t; /* lo: first readable row (-2 with a cache) */
 static void giga_c1_rows(void *a, int t0, int t1) {
     const giga_c1job_t *j = (const giga_c1job_t *)a;
     for (int t = t0; t < t1; t++)
-        for (int f = 0; f < 64; f++) {
-            float *o = j->out + ((size_t)t * 64 + f) * 16;
-            for (int c = 0; c < 16; c++) {
-                float v = j->g->c1b[c];
-                for (int kt = 0; kt < 3; kt++) {
-                    const int ti = t + kt - 2;
-                    if (ti < j->lo) continue;
-                    for (int kf = 0; kf < 3; kf++) {
-                        const int fi = f + kf - 1;
-                        if (fi < 0 || fi >= 64) continue;
-                        v += j->g->c1w[c * 9 + kt * 3 + kf] * j->mel[(ptrdiff_t)ti * 64 + fi];
-                    }
-                }
-                o[c] = giga_swr(v);
-            }
-        }
+        j->g->f->conv1(j->mel + (ptrdiff_t)t * 64, t - j->lo < 2 ? t - j->lo : 2, j->g->c1t, j->g->c1b, j->out + (size_t)t * 64 * 16);
 }
 /* im2col for a 3x3 stride-2 conv, time pad 1/1, freq pad 0: in [Ti][Fi][C] -> col [To*Fo][C*9] */
 typedef struct { const float *in; float *col; int Ti, Fi, C, Fo, lo; } giga_i2cjob_t;
@@ -308,6 +307,32 @@ static void giga_i2c_rows(void *a, int t0, int t1) {
             }
         }
 }
+/* y = swish_r(col w^T + b), M rows */
+typedef struct { const giga_model_t *g; const mat_t *w; const float *b, *panels, *col; float *y; int M; } giga_convjob_t;
+static void giga_conv_panels(void *a, int p0, int p1) {
+    const giga_convjob_t *j = (const giga_convjob_t *)a;
+    const int N = j->w->N, K = j->w->K;
+    float x[16 * 64 * 9], sum[4 * 256];
+    for (int p = p0; p < p1; p++) {
+        const int rows = j->M - 16 * p < 16 ? j->M - 16 * p : 16;
+        float *y = j->y + (size_t)p * 16 * N;
+        j->g->f->pack(j->col + (size_t)p * 16 * K, (size_t)K, rows, K, x);
+        for (int n = 0; n < N; n += 16) {
+            j->g->f->product4(x, j->panels + (size_t)n * K, K, sum);
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < 16; c++) {
+                    const float *s = sum + 16 * r + c;
+                    y[(size_t)r * N + n + c] = ((s[0] + s[256]) + (s[512] + s[768])) + j->b[n + c];
+                }
+        }
+        j->g->f->swish_r(y, (size_t)rows * N);
+    }
+}
+static void giga_conv(const giga_model_t *g, tstt_state *st, const mat_t *w, const float *b, const float *panels, const float *col, int M, float *y) {
+    giga_convjob_t j = {g, w, b, panels, col, y, M};
+    if (panels) tstt_parallel_for(st->ctx.pool, (M + 15) / 16, 1, 4, giga_conv_panels, &j);
+    else if (tstt_gemm_post(&st->ctx, w, b, col, M, y, g->f->swish_r)) st->err = 1;
+}
 /* ConvNeXt depthwise 3x3 (pad time 2/0, freq 1/1): in/out [T][15][128] */
 typedef struct { const giga_model_t *g; const float *in; float *out; int lo; } giga_dwjob_t;
 static void giga_dw_rows(void *a, int t0, int t1) {
@@ -315,102 +340,146 @@ static void giga_dw_rows(void *a, int t0, int t1) {
     for (int t = t0; t < t1; t++)
         for (int f = 0; f < 15; f++) {
             float *o = j->out + ((size_t)t * 15 + f) * 128;
-            for (int c = 0; c < 128; c++) o[c] = j->g->dwb[c];
+            memcpy(o, j->g->dwb, sizeof(float) * 128);
             for (int kt = 0; kt < 3; kt++) {
                 const int ti = t + kt - 2;
                 if (ti < j->lo) continue;
                 for (int kf = 0; kf < 3; kf++) {
                     const int fi = f + kf - 1;
                     if (fi < 0 || fi >= 15) continue;
-                    const float *s = j->in + ((ptrdiff_t)ti * 15 + fi) * 128;
-                    for (int c = 0; c < 128; c++) o[c] += j->g->dww[c * 9 + kt * 3 + kf] * s[c];
+                    j->g->f->mul_add(o, j->g->dwt + (kt * 3 + kf) * 128, j->in + ((ptrdiff_t)ti * 15 + fi) * 128, 128);
                 }
             }
         }
 }
-
-static void giga_rms_rows(float *x, const float *in, int M, int D, const float *w, float eps) {
-    for (int t = 0; t < M; t++) {
-        const float *r = in + (size_t)t * D;
-        float *o = x + (size_t)t * D;
-        double ss = 0;
-        for (int i = 0; i < D; i++) ss += (double)r[i] * r[i];
-        const float s = 1.f / sqrtf((float)(ss / D) + eps);
-        for (int i = 0; i < D; i++) o[i] = r[i] * s * w[i];
-    }
+/* The ConvNeXt block and the projection to 1024: in [T][15][128] -> x [T][1024]. p1: [T][15][384] of scratch */
+typedef struct { const float *in; float *out; } giga_foldjob_t;
+static void giga_fold_rows(void *a, int t0, int t1) { /* [15][128] -> [128][15] */
+    const giga_foldjob_t *j = (const giga_foldjob_t *)a;
+    for (int t = t0; t < t1; t++)
+        for (int c = 0; c < 128; c++)
+            for (int f = 0; f < 15; f++) j->out[(size_t)t * 1920 + c * 15 + f] = j->in[((size_t)t * 15 + f) * 128 + c];
+}
+static void giga_front_out(const giga_model_t *g, tstt_state *st, float *in, int lo, int T, float *dw, float *p1, float *x) {
+    giga_dwjob_t dj = {g, in, dw, lo};
+    tstt_parallel_for(st->ctx.pool, T, 1, 4, giga_dw_rows, &dj);
+    if (tstt_gemm_post(&st->ctx, &g->pw1.w, g->pw1.b, dw, T * 15, p1, g->f->swish_l)) st->err = 1;
+    linear_add(st, &g->pw2, p1, NULL, T * 15, dw, in);
+    giga_foldjob_t fj = {in, p1};
+    tstt_parallel_for(st->ctx.pool, T, 1, 16, giga_fold_rows, &fj);
+    linear(st, &g->fout, p1, T, x);
 }
 
+/* One head of 64-wide attention: T queries over nk keys. Row t of q, k, v and gate starts at t * ld. */
 typedef struct {
-    const giga_model_t *g; const giga_layer_t *l;
-    float *qk, *vg, *o, *sc; int T, Tv;
+    const giga_model_t *g;
+    const float *q, *k, *v, *gate;
+    size_t ldq, ldk, ldv, ldg, ldo;
+    float *o, *tmp; /* tmp: `stride` floats per thread (giga_head_floats) */
+    size_t stride;
+    int T, nk;
+    const int *begin; /* first key of each query, 16 values that never fall, for T <= 16; NULL: 0 */
 } giga_attjob_t;
 static void giga_att_head(void *a, int hd, int th) {
     const giga_attjob_t *j = (const giga_attjob_t *)a;
-    const int H = j->l->heads, W = H * GIGA_HD, T = j->T, Tv = j->Tv;
-    float *sc = j->sc + (size_t)th * T * (GIGA_HD + 1), *kt = sc + T; /* kt: this head's keys, [64][Tv] */
-    for (int s = 0; s < Tv; s++) {
-        const float *k = j->qk + (size_t)s * 2 * W + W + hd * GIGA_HD;
-        for (int i = 0; i < GIGA_HD; i++) kt[(size_t)i * Tv + s] = k[i] * 0.125f;
-    }
-    for (int t = 0; t < T; t++) {
-        const float *q = j->qk + (size_t)t * 2 * W + hd * GIGA_HD;
-        for (int s = 0; s < Tv; s++) sc[s] = 0.f;
-        for (int i = 0; i < GIGA_HD; i++) {
-            const float qi = q[i], *kr = kt + (size_t)i * Tv;
-            for (int s = 0; s < Tv; s++) sc[s] += qi * kr[s];
+    const giga_loops *f = j->g->f;
+    const int T = j->T, nk = j->nk, np = (nk + 15) / 16, group = f->group, at = hd * GIGA_HD;
+    float *kp = j->tmp + (size_t)th * j->stride, *qp = kp + (size_t)np * 1024, *s = qp + (size_t)group * 1024;
+    float *mixed = s + (size_t)group * np * 256;
+    for (int p = 0; p < np; p++) f->pack(j->k + (size_t)p * 16 * j->ldk + at, j->ldk, nk - p * 16 < 16 ? nk - p * 16 : 16, GIGA_HD, kp + (size_t)p * 1024);
+    for (size_t i = 0; i < (size_t)np * 1024; i++) kp[i] *= 0.125f;
+    for (int t0 = 0; t0 < T; t0 += 16 * group) {
+        const int nq = (T - t0 + 15) / 16 < group ? (T - t0 + 15) / 16 : group;
+        for (int p = 0; p < nq; p++) {
+            const int t = t0 + 16 * p;
+            f->pack(j->q + (size_t)t * j->ldq + at, j->ldq, T - t < 16 ? T - t : 16, GIGA_HD, qp + (size_t)p * 1024);
         }
-        float mx = -1e30f;
-        for (int s = 0; s < Tv; s++) mx = sc[s] > mx ? sc[s] : mx;
-        float sum = 0.f;
-        for (int s = 0; s < Tv; s++) { sc[s] = tstt_fexp(sc[s] - mx); sum += sc[s]; }
-        const float inv = 1.f / sum;
-        float acc[GIGA_HD] = {0};
-        for (int s = 0; s < Tv; s++) {
-            const float *v = j->vg + (size_t)s * 3 * W + hd * GIGA_HD;
-            const float w = sc[s] * inv;
-            for (int i = 0; i < GIGA_HD; i++) acc[i] += w * v[i];
-        }
-        float *o = j->o + (size_t)t * W + hd * GIGA_HD;
-        const float *go = j->vg + (size_t)t * 3 * W + 2 * W + hd * GIGA_HD;
-        for (int i = 0; i < GIGA_HD; i++) o[i] = acc[i] * giga_sig(go[i]);
-    }
-}
-static void giga_rope(const giga_model_t *g, float *x, int T, int stride, int heads, int p0) {
-    for (int t = 0; t < T; t++)
-        for (int h = 0; h < heads; h++) {
-            float *v = x + (size_t)t * stride + h * GIGA_HD;
-            const float *c = g->rcos + (size_t)(t + p0) * 32, *s = g->rsin + (size_t)(t + p0) * 32;
-            for (int i = 0; i < 32; i++) {
-                const float x0 = v[2 * i], x1 = v[2 * i + 1];
-                v[2 * i] = x0 * c[i] - x1 * s[i];
-                v[2 * i + 1] = x0 * s[i] + x1 * c[i];
+        f->scores(qp, nq, kp, np, s);
+        for (int p = 0; p < nq; p++) {
+            const int t = t0 + 16 * p, rows = T - t < 16 ? T - t : 16;
+            float *sp = s + (size_t)p * np * 256;
+            f->softmax(sp, nk, j->begin);
+            f->mix(sp, nk, j->v + at, j->ldv, mixed);
+            for (int r = 0; r < rows; r++) {
+                float *o = j->o + (size_t)(t + r) * j->ldo + at;
+                memcpy(o, mixed + 64 * r, sizeof(float) * 64);
+                f->gate(o, j->gate + (size_t)(t + r) * j->ldg + at, 64);
             }
         }
+    }
 }
 
-typedef struct { const giga_layer_t *l; const float *ct; const float *mean; float *y; int T; } giga_cdwjob_t;
+/* Row jobs of one encoder layer of a whole recording */
+typedef struct {
+    const giga_model_t *g;
+    const giga_layer_t *l;
+    float *h, *res, *qn, *qk, *vg, *ct, *mean, *y, *by;
+    const float *film;
+    float rs;
+    int T, Tv;
+} giga_rowjob_t;
+static void giga_norm_rows(void *a, int t0, int t1) { /* res = h, qn = norm(h) */
+    const giga_rowjob_t *j = (const giga_rowjob_t *)a;
+    const size_t d = (size_t)j->l->dim;
+    memcpy(j->res + t0 * d, j->h + t0 * d, sizeof(float) * (size_t)(t1 - t0) * d);
+    for (int t = t0; t < t1; t++) j->g->f->rms(j->qn + t * d, j->h + t * d, j->l->qkn, d);
+}
+static void giga_rot_rows(void *a, int t0, int t1) { /* RoPE on queries and keys, gate on values */
+    const giga_rowjob_t *j = (const giga_rowjob_t *)a;
+    const size_t W = (size_t)j->l->heads * GIGA_HD;
+    for (int t = t0; t < t1; t++) {
+        const float *c = j->g->rcos + (size_t)t * 32, *s = j->g->rsin + (size_t)t * 32;
+        float *x = j->qk + t * 2 * W, *v = j->vg + t * 3 * W;
+        j->g->f->rope(x, c, s, j->l->heads);
+        j->g->f->rope(x + W, c, s, j->l->heads);
+        j->g->f->gate(v, v + W, W);
+    }
+}
+static void giga_mean_cols(void *a, int c0, int c1) { /* weighted mean over time */
+    const giga_rowjob_t *j = (const giga_rowjob_t *)a;
+    const size_t d = (size_t)j->l->dim;
+    for (int b = c0; b < c1; b += 64) {
+        const int n = c1 - b < 64 ? c1 - b : 64;
+        double sum[64] = {0};
+        for (int t = 0; t < j->Tv; t++) {
+            const float *x = j->ct + (size_t)t * 2 * d + b;
+            for (int c = 0; c < n; c++) sum[c] += x[c];
+        }
+        for (int c = 0; c < n; c++) j->mean[b + c] = (float)(sum[c] / j->Tv) * j->l->cwm[b + c];
+    }
+}
 static void giga_cdw_rows(void *a, int t0, int t1) {
-    const giga_cdwjob_t *j = (const giga_cdwjob_t *)a;
+    const giga_rowjob_t *j = (const giga_rowjob_t *)a;
     const int d = j->l->dim, K = j->l->ksz, P = (K - 1) / 2;
     for (int t = t0; t < t1; t++) {
         float *y = j->y + (size_t)t * d;
-        for (int c = 0; c < d; c++) y[c] = j->l->cdw_b[c];
+        memcpy(y, j->l->cdw_b, sizeof(float) * (size_t)d);
         for (int k = 0; k < K; k++) {
             const int s = t + k - P;
-            if (s < 0 || s >= j->T) continue;
-            const float *x = j->ct + (size_t)s * 2 * d, *w = j->l->cdw_w + (size_t)k * d;
-            for (int c = 0; c < d; c++) y[c] += w[c] * x[c];
+            if (s >= 0 && s < j->T) j->g->f->mul_add(y, j->l->cdw_w + (size_t)k * d, j->ct + (size_t)s * 2 * d, (size_t)d);
         }
-        const float *gt = j->ct + (size_t)t * 2 * d + d;
-        for (int c = 0; c < d; c++) y[c] = giga_swr((y[c] + j->mean[c]) * giga_sig(gt[c]));
+        j->g->f->swish_gate(y, j->mean, j->ct + (size_t)t * 2 * d + d, (size_t)d);
+    }
+}
+static void giga_out_rows(void *a, int t0, int t1) { /* mix with the layer input, norm, language, sum of the stack */
+    const giga_rowjob_t *j = (const giga_rowjob_t *)a;
+    const size_t d = (size_t)j->l->dim;
+    for (int t = t0; t < t1; t++) {
+        float *h = j->h + t * d;
+        j->g->f->layer_out(h, j->res + t * d, j->l->norm, j->film, d);
+        j->g->f->scale_add(j->by + t * d, h, j->rs, d);
     }
 }
 
-static void giga_ffn(tstt_state *st, const lin_t *in, const lin_t *out, float *h, int T, int d, int hid, float *buf, float *tmp) {
-    linear(st, in, h, T, buf);
-    giga_swr_n(buf, (size_t)T * hid);
-    linear(st, out, buf, T, tmp);
-    for (size_t i = 0; i < (size_t)T * d; i++) h[i] += tmp[i];
+typedef struct { float *h, *by; float rs, is; size_t d; } giga_injob_t;
+static void giga_in_rows(void *a, int t0, int t1) { /* start of a stack */
+    const giga_injob_t *j = (const giga_injob_t *)a;
+    for (size_t i = t0 * j->d; i < t1 * j->d; i++) { j->by[i] = j->rs * j->h[i]; j->h[i] *= j->is; }
+}
+
+static void giga_ffn(const giga_model_t *g, tstt_state *st, const lin_t *in, const lin_t *out, float *h, int T, float *buf, float *tmp) {
+    if (tstt_gemm_post(&st->ctx, &in->w, in->b, h, T, buf, g->f->swish_r)) st->err = 1;
+    linear_add(st, out, buf, NULL, T, tmp, h);
 }
 
 static size_t giga_put(const char *pc, char *out, size_t cap, size_t n, int any) {
@@ -439,44 +508,51 @@ static void giga_lstm(const giga_model_t *g, tstt_state *st, const giga_head_t *
 }
 
 
-/* RMSNorm of res + 0.25 * (h - res) into h, then the layer's FiLM language conditioning (gb: 2 * dim scratch) */
-static void giga_layer_out(const giga_model_t *g, const giga_layer_t *l, float *h, const float *res, float *tmp, float *gb, int T,
-                           const float *emb) {
-    const int d = l->dim;
-    for (size_t i = 0; i < (size_t)T * d; i++) tmp[i] = res[i] + 0.25f * (h[i] - res[i]);
-    giga_rms_rows(h, tmp, T, d, l->norm, 1e-6f);
-    if (!l->film_w) return;
-    for (int r = 0; r < 2 * d; r++) {
-        float v = l->film_b[r];
-        const float *w = l->film_w + (size_t)r * g->E;
-        for (int e = 0; e < g->E; e++) v += w[e] * emb[e];
-        gb[r] = v;
-    }
-    for (int t = 0; t < T; t++) {
-        float *r = h + (size_t)t * d;
-        for (int c = 0; c < d; c++) r[c] = r[c] * (1.f + gb[c]) + gb[d + c];
+/* y = b + W emb, rows of E values */
+static void giga_affine(const float *b, const float *w, const float *emb, int rows, int E, float *y) {
+    for (int r = 0; r < rows; r++, w += E) {
+        float v = b[r];
+        for (int e = 0; e < E; e++) v += w[e] * emb[e];
+        y[r] = v;
     }
 }
+/* The language conditioning depends only on the language, so a state computes it once: 2 * dim values for each layer
+ * with FiLM at film_at, then the bias of the late fusion. NULL: out of memory */
+static const float *giga_condition(const giga_model_t *g, tstt_state *st) {
+    if (!st->giga_cond) {
+        if (!(st->giga_cond = (float *)malloc(sizeof(float) * g->cond))) { st->err = 1; return NULL; }
+        st->giga_cond_lang = -1;
+    }
+    if (st->giga_cond_lang != st->giga_lang) {
+        const float *emb = g->lang + (size_t)st->giga_lang * g->E;
+        for (int i = 0; i < g->nl; i++) {
+            const giga_layer_t *l = &g->l[i];
+            if (l->film_w) giga_affine(l->film_b, l->film_w, emb, 2 * l->dim, g->E, st->giga_cond + l->film_at);
+        }
+        giga_affine(g->w1.b, g->w1l, emb, g->lf_hidden, g->E, st->giga_cond + g->cond - g->lf_hidden);
+        st->giga_cond_lang = st->giga_lang;
+    }
+    return st->giga_cond;
+}
 
-/* Output RMS norm of the encoder rows, then late language fusion into enc (lb: lf_hidden scratch) */
-static void giga_fuse(const giga_model_t *g, tstt_state *st, float *x, int T, const float *emb, float *lb, float *lh, float *enc) {
-    for (int t = 0; t < T; t++) {
-        float *r = x + (size_t)t * 1024;
+/* Output RMS norm of the encoder rows, then the late language fusion added to x (lh, tmp: scratch) */
+typedef struct { const giga_model_t *g; float *x; } giga_fusejob_t;
+static void giga_fuse_rows(void *a, int t0, int t1) {
+    const giga_fusejob_t *j = (const giga_fusejob_t *)a;
+    for (int t = t0; t < t1; t++) {
+        float *r = j->x + (size_t)t * 1024;
         double ss = 0;
         for (int i = 0; i < 1024; i++) ss += (double)r[i] * r[i];
-        const float sc = g->on_scale / sqrtf((float)(ss / 1024) + g->on_eps * g->on_eps);
+        const float sc = j->g->on_scale / sqrtf((float)(ss / 1024) + j->g->on_eps * j->g->on_eps);
         for (int i = 0; i < 1024; i++) r[i] *= sc;
     }
-    for (int r = 0; r < g->lf_hidden; r++) {
-        float v = g->w1.b[r];
-        const float *w = g->w1l + (size_t)r * g->E;
-        for (int e = 0; e < g->E; e++) v += w[e] * emb[e];
-        lb[r] = v;
-    }
-    gemm(st, &g->w1.w, lb, x, T, lh);
-    for (size_t i = 0; i < (size_t)T * g->lf_hidden; i++) lh[i] = lh[i] > 0.f ? lh[i] : 0.f;
-    linear(st, &g->w2, lh, T, enc);
-    for (size_t i = 0; i < (size_t)T * 1024; i++) enc[i] += x[i];
+}
+static void giga_relu(float *x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = x[i] > 0.f ? x[i] : 0.f; }
+static void giga_fuse(const giga_model_t *g, tstt_state *st, float *x, int T, const float *cond, float *lh, float *tmp) {
+    giga_fusejob_t j = {g, x};
+    tstt_parallel_for(st->ctx.pool, T, 1, 8, giga_fuse_rows, &j);
+    if (tstt_gemm_post(&st->ctx, &g->w1.w, cond + g->cond - g->lf_hidden, x, T, lh, giga_relu)) st->err = 1;
+    linear_add(st, &g->w2, lh, NULL, T, tmp, x);
 }
 
 /* Decoder state dec = [h H][c H][gates 4H][pred J][joint J][logits V + 1]: start token, empty history */
@@ -513,8 +589,7 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
         const float *e = ep + (size_t)t * J;
         for (int i = 0; i < J; i++) { const float v = e[i] + pp[i]; z[i] = v > 0.f ? v : 0.f; }
         linear(st, &hp->out, z, 1, lo);
-        int best = 0;
-        for (int i = 1; i < V; i++) if (lo[i] > lo[best]) best = i;
+        int best = g->f->argmax(lo, V);
         /* A blank carries the predictor unchanged. After two seconds of
          * blank-only frames, gradually reduce its advantage over the best
          * token. Never force a token, change the opening, or rewind state.
@@ -599,35 +674,24 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     const int Tm = pl.Tm, T2 = pl.T2, T3 = pl.T3, Tp = pl.Tp;
     tstt_pool *pool = st->ctx.pool;
     const int slot = st->giga_lang;
-    const float *emb = g->lang + (size_t)slot * g->E;
+    const float *cond = giga_condition(g, st);
+    if (!cond) return -1;
 
     /* frontend */
     {
         giga_meljob_t mj = {g, audio, B[GB_MEL]};
         tstt_parallel_for(pool, Tm, 1, 8, giga_mel_rows, &mj);
         dump(m, "mel", B[GB_MEL], (size_t)Tm * 64);
-        giga_c1job_t c1 = {g, B[GB_MEL], B[GB_A1], Tm, 0};
+        giga_c1job_t c1 = {g, B[GB_MEL], B[GB_A1], 0};
         tstt_parallel_for(pool, Tm, 1, 8, giga_c1_rows, &c1);
         giga_i2cjob_t i2 = {B[GB_A1], B[GB_COL], Tm, 64, 16, 31, 0};
         tstt_parallel_for(pool, T2, 1, 4, giga_i2c_rows, &i2);
-        gemm(st, &g->c2, g->c2b, B[GB_COL], T2 * 31, B[GB_A2]);
-        giga_swr_n(B[GB_A2], (size_t)T2 * 31 * 64);
+        giga_conv(g, st, &g->c2, g->c2b, g->c2p, B[GB_COL], T2 * 31, B[GB_A2]);
         giga_i2cjob_t i3 = {B[GB_A2], B[GB_COL], T2, 31, 64, 15, 0};
         tstt_parallel_for(pool, T3, 1, 4, giga_i2c_rows, &i3);
-        gemm(st, &g->c3, g->c3b, B[GB_COL], T3 * 15, B[GB_A3]);
-        giga_swr_n(B[GB_A3], (size_t)T3 * 15 * 128);
-        giga_dwjob_t dj = {g, B[GB_A3], B[GB_DW], 0};
-        tstt_parallel_for(pool, T3, 1, 4, giga_dw_rows, &dj);
-        linear(st, &g->pw1, B[GB_DW], T3 * 15, B[GB_P1]);
-        giga_swl_n(B[GB_P1], (size_t)T3 * 15 * 384);
-        linear(st, &g->pw2, B[GB_P1], T3 * 15, B[GB_DW]);
-        for (size_t i = 0; i < (size_t)T3 * 15 * 128; i++) B[GB_A3][i] += B[GB_DW][i];
-        float *feat = B[GB_P1];
-        for (int t = 0; t < T3; t++)
-            for (int c = 0; c < 128; c++)
-                for (int f = 0; f < 15; f++) feat[(size_t)t * 1920 + c * 15 + f] = B[GB_A3][((size_t)t * 15 + f) * 128 + c];
+        giga_conv(g, st, &g->c3, g->c3b, g->c3p, B[GB_COL], T3 * 15, B[GB_A3]);
         memset(B[GB_X], 0, sizeof(float) * (size_t)Tp * 1024);
-        linear(st, &g->fout, feat, T3, B[GB_X]);
+        giga_front_out(g, st, B[GB_A3], 0, T3, B[GB_DW], B[GB_P1], B[GB_X]);
         dump(m, "front", B[GB_X], (size_t)T3 * 1024);
     }
     if (st->err) return -1;
@@ -637,67 +701,53 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     int li = 0;
     for (int s = 0; s < 3 && !st->err; s++) {
         const giga_stack_t *sk = &g->s[s];
-        const int ds = sk->ds, T = Tp / ds, d = sk->dim, Din = 1024 * ds;
+        const int ds = sk->ds, T = Tp / ds, d = sk->dim;
         const int Tv = ds == 1 ? T3 : (T3 + ds - 1) / ds;
         if (ds > 1)
             for (int t = T3; t < Tp; t++) memset(x + (size_t)t * 1024, 0, sizeof(float) * 1024);
-        float *h = B[GB_H], *by = B[GB_BY], *res = B[GB_RES], *qn = B[GB_QN];
+        float *h = B[GB_H], *by = B[GB_BY];
         gemm(st, &sk->proj, NULL, x, T, h);
-        for (size_t i = 0; i < (size_t)T * d; i++) { by[i] = sk->rs[0] * h[i]; h[i] *= sk->is[0]; }
+        giga_injob_t ij = {h, by, sk->rs[0], sk->is[0], (size_t)d};
+        tstt_parallel_for(pool, T, 1, 16, giga_in_rows, &ij);
         for (int j = 0; j < sk->n && !st->err; j++, li++) {
             const giga_layer_t *l = &g->l[li];
-            const int W = l->heads * GIGA_HD;
-            memcpy(res, h, sizeof(float) * (size_t)T * d);
-            giga_rms_rows(qn, h, T, d, l->qkn, 1e-6f);
-            giga_ffn(st, &l->f1i, &l->f1o, h, T, d, l->hid, B[GB_HID], B[GB_Y]);
-            linear(st, &l->qk, qn, T, B[GB_QK]);
-            giga_rope(g, B[GB_QK], T, 2 * W, l->heads, 0);
-            giga_rope(g, B[GB_QK] + W, T, 2 * W, l->heads, 0);
-            linear(st, &l->vg, h, T, B[GB_VG]);
-            for (int t = 0; t < T; t++) {
-                float *v = B[GB_VG] + (size_t)t * 3 * W;
-                for (int i = 0; i < W; i++) v[i] *= giga_sig(v[W + i]);
-            }
-            giga_attjob_t aj = {g, l, B[GB_QK], B[GB_VG], B[GB_O], B[GB_SC], T, Tv};
-            if (st->nthreads > 1) tstt_pool_run(pool, l->heads, giga_att_head, &aj);
-            else for (int hd = 0; hd < l->heads; hd++) giga_att_head(&aj, hd, 0);
-            linear(st, &l->ao, B[GB_O], T, B[GB_Y]);
-            for (size_t i = 0; i < (size_t)T * d; i++) h[i] += B[GB_Y][i];
+            const size_t W = (size_t)l->heads * GIGA_HD;
+            giga_rowjob_t r = {g, l, h, B[GB_RES], B[GB_QN], B[GB_QK], B[GB_VG], B[GB_CT], misc, B[GB_Y], by,
+                               l->film_w ? cond + l->film_at : NULL, sk->rs[j + 1], T, Tv};
+            tstt_parallel_for(pool, T, 1, 8, giga_norm_rows, &r);
+            giga_ffn(g, st, &l->f1i, &l->f1o, h, T, B[GB_HID], B[GB_Y]);
+            linear(st, &l->qk, r.qn, T, r.qk);
+            linear(st, &l->vg, h, T, r.vg);
+            tstt_parallel_for(pool, T, 1, 8, giga_rot_rows, &r);
+            giga_attjob_t aj = {g, r.qk, r.qk + W, r.vg, r.vg + 2 * W, 2 * W, 2 * W, 3 * W, 3 * W, W, B[GB_O], B[GB_SC],
+                                giga_head_floats(g, (size_t)Tp), T, Tv, NULL};
+            tstt_pool_run(pool, l->heads, giga_att_head, &aj);
+            linear_add(st, &l->ao, B[GB_O], NULL, T, B[GB_Y], h);
             /* convolution module */
-            float *ct = B[GB_CT], *mean = misc;
-            linear(st, &l->ci, h, T, ct);
-            for (int t = Tv; t < T; t++) memset(ct + (size_t)t * 2 * d, 0, sizeof(float) * d);
-            for (int c = 0; c < d; c++) {
-                double sm = 0;
-                for (int t = 0; t < Tv; t++) sm += ct[(size_t)t * 2 * d + c];
-                mean[c] = (float)(sm / Tv) * l->cwm[c];
-            }
-            giga_cdwjob_t cj = {l, ct, mean, B[GB_Y], T};
-            tstt_parallel_for(pool, T, 1, 4, giga_cdw_rows, &cj);
-            linear(st, &l->co, B[GB_Y], T, B[GB_O]);
-            for (size_t i = 0; i < (size_t)T * d; i++) h[i] += B[GB_O][i];
-            giga_ffn(st, &l->f2i, &l->f2o, h, T, d, l->hid, B[GB_HID], B[GB_Y]);
-            giga_layer_out(g, l, h, res, B[GB_Y], misc + d, T, emb);
-            const float rs = sk->rs[j + 1];
-            for (size_t i = 0; i < (size_t)T * d; i++) by[i] += rs * h[i];
+            linear(st, &l->ci, h, T, r.ct);
+            for (int t = Tv; t < T; t++) memset(r.ct + (size_t)t * 2 * d, 0, sizeof(float) * d);
+            tstt_parallel_for(pool, d, 16, 256, giga_mean_cols, &r);
+            tstt_parallel_for(pool, T, 1, 4, giga_cdw_rows, &r);
+            linear_add(st, &l->co, r.y, NULL, T, B[GB_O], h);
+            giga_ffn(g, st, &l->f2i, &l->f2o, h, T, B[GB_HID], B[GB_Y]);
+            tstt_parallel_for(pool, T, 1, 8, giga_out_rows, &r);
 #ifndef TSTT_NO_STDIO
             if (j == 0) { char nm[16]; snprintf(nm, sizeof nm, "s%d_l0", s); dump(m, nm, h, (size_t)T * d); }
 #endif
         }
-        gemm(st, &sk->projT, NULL, by, T, B[GB_HID]);
-        for (size_t i = 0; i < (size_t)T * Din; i++) x[i] += B[GB_HID][i];
+        if (tstt_gemm_ex(&st->ctx, &sk->projT, NULL, by, NULL, T, B[GB_HID], x)) st->err = 1;
 #ifndef TSTT_NO_STDIO
         { char nm[16]; snprintf(nm, sizeof nm, "s%d_out", s); dump(m, nm, x, (size_t)Tp * 1024); }
 #endif
     }
     if (st->err) return -1;
-    giga_fuse(g, st, x, T3, emb, misc, B[GB_LH], B[GB_ENC]);
-    dump(m, "enc", B[GB_ENC], (size_t)T3 * 1024);
+    giga_fuse(g, st, x, T3, cond, B[GB_LH], B[GB_ENC]);
+    dump(m, "enc", x, (size_t)T3 * 1024);
     if (st->err) return -1;
 
     /* RNN-T greedy */
     const giga_head_t *hp = &g->head[st->giga_raw ? 0 : 1];
-    linear(st, &hp->enc, B[GB_ENC], T3, B[GB_EP]);
+    linear(st, &hp->enc, x, T3, B[GB_EP]);
     giga_dec_start(g, st, hp, misc);
     const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, primary, 0, 0, GIGA_FINAL, 0, NULL, NULL);
     /* Only the predictor needs to restart. Keep the primary text and projected encoder rows. */
@@ -729,7 +779,7 @@ struct tstt_stream {
     float *c1c, *c2c, *c3c, *dwc;
     giga_lcache_t lc[GIGA_MAX_LAYERS];
     float *melj, *a1j, *col, *a2j, *a3j, *dw, *p1, *x, *h, *res, *qn, *by, *y, *hid, *qk, *vg, *kh, *vh, *o, *ct, *mean, *sc,
-          *lh, *enc, *ep, *misc, *dec, *shadow;
+          *lh, *enc, *ep, *dec, *shadow;
     void *own[192];
     int nown;
 };
@@ -788,8 +838,8 @@ tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) {
     /* The convolution follows the attention barrier and needs no Q/K or gates. */
     s->ct = s->qk;
     s->mean = s->vg;
-    A(sc, nt * NK); A(lh, T * (size_t)g->lf_hidden); A(enc, T * 1024);
-    A(ep, T * (size_t)g->J); A(misc, 3 * dmax + (size_t)g->lf_hidden);
+    A(sc, nt * giga_head_floats(g, NK)); A(lh, T * (size_t)g->lf_hidden); A(enc, T * 1024);
+    A(ep, T * (size_t)g->J);
     const size_t dec_size = 6 * (size_t)g->H + 2 * (size_t)g->J + vmax + 2;
     A(dec, dec_size); A(shadow, dec_size);
     for (int si = 0, li = 0; si < 3; si++)
@@ -809,39 +859,45 @@ tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) {
     return s;
 }
 
-typedef struct { const giga_layer_t *l; const float *q, *k, *v, *vg; float *o, *sc; int T, np, Tv, ds; } giga_sattjob_t;
-static void giga_satt_head(void *a, int hd, int th) {
-    const giga_sattjob_t *j = (const giga_sattjob_t *)a;
-    const int Wd = j->l->heads * GIGA_HD, nk = j->np + j->T;
-    float *sc = j->sc + (size_t)th * nk;
-    for (int t = 0; t < j->T; t++) {
-        const float *q = j->q + (size_t)t * 2 * Wd + hd * GIGA_HD;
-        /* Valid keys form one interval, including all real rows in this chunk. */
-        const int left = j->np + t - GIGA_LEFT / j->ds;
-        const int begin = left > 0 ? left : 0, end = j->np + j->Tv;
-        float mx = -1e30f;
-        for (int s = begin; s < end; s++) {
-            const float *k = j->k + (size_t)s * Wd + hd * GIGA_HD;
-            float d = 0.f;
-            for (int i = 0; i < GIGA_HD; i++) d += q[i] * k[i];
-            sc[s] = d * 0.125f;
-            if (sc[s] > mx) mx = sc[s];
-        }
-        float sum = 0.f;
-        for (int s = begin; s < end; s++) { sc[s] = sc[s] <= -1e29f ? 0.f : tstt_fexp(sc[s] - mx); sum += sc[s]; }
-        const float inv = 1.f / sum;
-        float acc[GIGA_HD] = {0};
-        for (int s = begin; s < end; s++) {
-            if (sc[s] == 0.f) continue;
-            const float *v = j->v + (size_t)s * Wd + hd * GIGA_HD, w = sc[s] * inv;
-            for (int i = 0; i < GIGA_HD; i++) acc[i] += w * v[i];
-        }
-        float *o = j->o + (size_t)t * Wd + hd * GIGA_HD;
-        const float *go = j->vg + (size_t)t * 3 * Wd + 2 * Wd + hd * GIGA_HD;
-        for (int i = 0; i < GIGA_HD; i++) o[i] = acc[i] * giga_sig(go[i]);
+/* Row jobs of one encoder layer of a live chunk: np cached rows, then T new ones, Tv of them real */
+typedef struct { const giga_model_t *g; const giga_layer_t *l; tstt_stream *s; int np, T, Tv, L, R; } giga_live_t;
+static void giga_live_rot(void *a, int t0, int t1) { /* history of keys and gated values; RoPE on queries */
+    const giga_live_t *j = (const giga_live_t *)a;
+    const size_t W = (size_t)j->l->heads * GIGA_HD;
+    for (int t = t0; t < t1; t++) {
+        const float *v = j->s->vg + t * 3 * W;
+        float *q = j->s->qk + t * 2 * W, *to = j->s->vh + (size_t)(j->np + t) * W;
+        memcpy(j->s->kh + (size_t)(j->np + t) * W, q + W, sizeof(float) * W);
+        memcpy(to, v, sizeof(float) * W);
+        j->g->f->gate(to, v + W, W);
+        j->g->f->rope(q, j->g->rcos + (size_t)(t + j->np) * 32, j->g->rsin + (size_t)(t + j->np) * 32, j->l->heads);
     }
 }
-
+static void giga_live_keys(void *a, int t0, int t1) { /* the cache holds the keys before RoPE */
+    const giga_live_t *j = (const giga_live_t *)a;
+    const size_t W = (size_t)j->l->heads * GIGA_HD;
+    for (int t = t0; t < t1; t++)
+        j->g->f->rope(j->s->kh + t * W, j->g->rcos + (size_t)t * 32, j->g->rsin + (size_t)t * 32, j->l->heads);
+}
+static void giga_live_conv(void *a, int t0, int t1) { /* weighted mean over the attention context, causal depthwise tail */
+    const giga_live_t *j = (const giga_live_t *)a;
+    const giga_loops *f = j->g->f;
+    const giga_layer_t *l = j->l;
+    const int d = l->dim, np = j->np, R = j->R;
+    const float *ct = j->s->ct;
+    for (int t = t0; t < t1; t++) {
+        float *mu = j->s->mean + (size_t)t * d, *y = j->s->y + (size_t)t * d;
+        const int begin = np + t > j->L ? np + t - j->L : 0, count = np + j->Tv - begin;
+        memset(mu, 0, sizeof(float) * (size_t)d);
+        f->add_rows(mu, j->s->kh + (size_t)begin * d, count, (size_t)d, (size_t)d);
+        const float inv = 1.f / (float)(count > 0 ? count : 1);
+        for (int c = 0; c < d; c++) mu[c] *= inv * l->cwm[c];
+        memcpy(y, l->cdw_b, sizeof(float) * (size_t)d);
+        for (int k = 0; k <= R; k++) f->mul_add(y, l->cdw_w + (size_t)k * d, j->s->vh + (size_t)(t + k) * d, (size_t)d);
+        for (int q = 1; q <= R && t + q < j->T; q++) f->mul_add(y, l->cdw_w + (size_t)(R + q) * d, ct + (size_t)(t + q) * 2 * d, (size_t)d);
+        f->swish_gate(y, mu, ct + (size_t)t * 2 * d + d, (size_t)d);
+    }
+}
 static void giga_zero_rows(float *x, int from, int to, size_t width) {
     if (to > from) memset(x + (size_t)from * width, 0, sizeof(float) * (size_t)(to - from) * width);
 }
@@ -869,131 +925,95 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, const float *pcm,
     tstt_pool *pool = st->ctx.pool;
     const int size = s->size, T2 = size / 2, T3 = size / 4;
     const int len1 = count, len2 = (len1 + 1) / 2, len3 = (len2 + 1) / 2;
-    const float *emb = g->lang + (size_t)st->giga_lang * g->E;
     st->err = 0;
+    const float *cond = giga_condition(g, st);
+    if (!cond) return -1;
     float *mj = s->melj, *a1 = s->a1j + 64 * 16, *a2 = s->a2j + 31 * 64, *a3 = s->a3j + 2 * 15 * 128;
     memcpy(mj, s->c1c, sizeof(float) * 2 * 64);
     memcpy(mj + 2 * 64, mel, sizeof(float) * (size_t)count * 64);
     giga_zero_rows(mj + 2 * 64, count, size, 64);
     memcpy(s->c1c, mj + (size_t)len1 * 64, sizeof(float) * 2 * 64);
-    giga_c1job_t c1 = {g, mj + 2 * 64, a1, size, -2};
+    giga_c1job_t c1 = {g, mj + 2 * 64, a1, -2};
     tstt_parallel_for(pool, size, 1, 8, giga_c1_rows, &c1);
     giga_zero_rows(a1, len1, size, 64 * 16);
     memcpy(s->a1j, s->c2c, sizeof(float) * 64 * 16);
     memcpy(s->c2c, s->a1j + (size_t)len1 * 64 * 16, sizeof(float) * 64 * 16);
     giga_i2cjob_t i2 = {a1, s->col, size, 64, 16, 31, -1};
     tstt_parallel_for(pool, T2, 1, 4, giga_i2c_rows, &i2);
-    gemm(st, &g->c2, g->c2b, s->col, T2 * 31, a2);
-    giga_swr_n(a2, (size_t)T2 * 31 * 64);
+    giga_conv(g, st, &g->c2, g->c2b, g->c2p, s->col, T2 * 31, a2);
     giga_zero_rows(a2, len2, T2, 31 * 64);
     memcpy(s->a2j, s->c3c, sizeof(float) * 31 * 64);
     memcpy(s->c3c, s->a2j + (size_t)len2 * 31 * 64, sizeof(float) * 31 * 64);
     giga_i2cjob_t i3 = {a2, s->col, T2, 31, 64, 15, -1};
     tstt_parallel_for(pool, T3, 1, 4, giga_i2c_rows, &i3);
-    gemm(st, &g->c3, g->c3b, s->col, T3 * 15, a3);
-    giga_swr_n(a3, (size_t)T3 * 15 * 128);
+    giga_conv(g, st, &g->c3, g->c3b, g->c3p, s->col, T3 * 15, a3);
     giga_zero_rows(a3, len3, T3, 15 * 128);
     memcpy(s->a3j, s->dwc, sizeof(float) * 2 * 15 * 128);
     memcpy(s->dwc, s->a3j + (size_t)len3 * 15 * 128, sizeof(float) * 2 * 15 * 128);
-    giga_dwjob_t dj = {g, a3, s->dw, -2};
-    tstt_parallel_for(pool, T3, 1, 4, giga_dw_rows, &dj);
-    linear(st, &g->pw1, s->dw, T3 * 15, s->p1);
-    giga_swl_n(s->p1, (size_t)T3 * 15 * 384);
-    linear(st, &g->pw2, s->p1, T3 * 15, s->dw);
-    for (size_t i = 0; i < (size_t)T3 * 15 * 128; i++) a3[i] += s->dw[i];
-    for (int t = 0; t < T3; t++)
-        for (int c = 0; c < 128; c++)
-            for (int f = 0; f < 15; f++) s->p1[(size_t)t * 1920 + c * 15 + f] = a3[((size_t)t * 15 + f) * 128 + c];
     float *x = s->x;
-    linear(st, &g->fout, s->p1, T3, x);
+    giga_front_out(g, st, a3, -2, T3, s->dw, s->p1, x);
     giga_zero_rows(x, len3, T3, 1024);
     if (st->err) return -1;
 
     int li = 0;
     for (int si = 0; si < 3 && !st->err; si++) {
         const giga_stack_t *sk = &g->s[si];
-        const int ds = sk->ds, T = T3 / ds, d = sk->dim, Din = 1024 * ds, L = GIGA_LEFT / ds, Tv = (len3 + ds - 1) / ds;
-        float *h = s->h, *res = s->res, *by = s->by;
+        const int ds = sk->ds, T = T3 / ds, d = sk->dim, L = GIGA_LEFT / ds, Tv = (len3 + ds - 1) / ds;
+        float *h = s->h, *by = s->by;
         if (ds > 1) giga_zero_rows(x, len3, T3, 1024);
         gemm(st, &sk->proj, NULL, x, T, h);
-        for (size_t i = 0; i < (size_t)T * d; i++) { by[i] = sk->rs[0] * h[i]; h[i] *= sk->is[0]; }
+        giga_injob_t ij = {h, by, sk->rs[0], sk->is[0], (size_t)d};
+        giga_in_rows(&ij, 0, T);
         for (int j = 0; j < sk->n && !st->err; j++, li++) {
             const giga_layer_t *l = &g->l[li];
             giga_lcache_t *c = &s->lc[li];
             const int Wd = l->heads * GIGA_HD, np = c->n, nk = np + T, R = (l->ksz - 1) / 2, keep = nk < L ? nk : L;
-            memcpy(res, h, sizeof(float) * (size_t)T * d);
-            giga_rms_rows(s->qn, h, T, d, l->qkn, 1e-6f);
-            giga_ffn(st, &l->f1i, &l->f1o, h, T, d, l->hid, s->hid, s->y);
+            giga_rowjob_t r = {g, l, h, s->res, s->qn, NULL, NULL, NULL, NULL, NULL, by, l->film_w ? cond + l->film_at : NULL, sk->rs[j + 1], T, Tv};
+            giga_live_t lj = {g, l, s, np, T, Tv, L, R};
+            giga_norm_rows(&r, 0, T);
+            giga_ffn(g, st, &l->f1i, &l->f1o, h, T, s->hid, s->y);
             linear(st, &l->qk, s->qn, T, s->qk);
             linear(st, &l->vg, h, T, s->vg);
             memcpy(s->kh, c->k, sizeof(float) * (size_t)np * Wd);
             memcpy(s->vh, c->v, sizeof(float) * (size_t)np * Wd);
-            for (int t = 0; t < T; t++) {
-                const float *v = s->vg + (size_t)t * 3 * Wd;
-                float *dv = s->vh + (size_t)(np + t) * Wd;
-                memcpy(s->kh + (size_t)(np + t) * Wd, s->qk + (size_t)t * 2 * Wd + Wd, sizeof(float) * Wd);
-                for (int i = 0; i < Wd; i++) dv[i] = v[i] * giga_sig(v[Wd + i]);
-            }
+            tstt_parallel_for(pool, T, 1, 2, giga_live_rot, &lj);
             memcpy(c->k, s->kh + (size_t)(nk - keep) * Wd, sizeof(float) * (size_t)keep * Wd);
             memcpy(c->v, s->vh + (size_t)(nk - keep) * Wd, sizeof(float) * (size_t)keep * Wd);
-            giga_rope(g, s->qk, T, 2 * Wd, l->heads, np);
-            giga_rope(g, s->kh, nk, Wd, l->heads, 0);
-            giga_sattjob_t aj = {l, s->qk, s->kh, s->vh, s->vg, s->o, s->sc, T, np, Tv, ds};
-            if (st->nthreads > 1) tstt_pool_run(pool, l->heads, giga_satt_head, &aj);
-            else for (int hd = 0; hd < l->heads; hd++) giga_satt_head(&aj, hd, 0);
-            linear(st, &l->ao, s->o, T, s->y);
-            for (size_t i = 0; i < (size_t)T * d; i++) h[i] += s->y[i];
-            /* convolution module: weighted mean over the attention context, causal depthwise tail */
+            tstt_parallel_for(pool, nk, 1, 8, giga_live_keys, &lj);
+            /* Valid keys form one interval, including all real rows in this chunk. */
+            int begin[16];
+            for (int t = 0; t < 16; t++) {
+                const int left = np + (t < T ? t : T - 1) - L;
+                begin[t] = left > 0 ? left : 0;
+            }
+            giga_attjob_t aj = {g, s->qk, s->kh, s->vh, s->vg + 2 * Wd, 2 * (size_t)Wd, (size_t)Wd, (size_t)Wd, 3 * (size_t)Wd, (size_t)Wd,
+                                s->o, s->sc, giga_head_floats(g, GIGA_LEFT + (size_t)s->chunk), T, np + Tv, begin};
+            tstt_pool_run(pool, l->heads, giga_att_head, &aj);
+            linear_add(st, &l->ao, s->o, NULL, T, s->y, h);
+            /* convolution module: histories of its input for the mean and for the depthwise tail */
             float *ct = s->ct, *mh = s->kh, *jc = s->vh;
             linear(st, &l->ci, h, T, ct);
             for (int t = Tv; t < T; t++) memset(ct + (size_t)t * 2 * d, 0, sizeof(float) * d);
             memcpy(mh, c->m, sizeof(float) * (size_t)np * d);
-            for (int t = 0; t < T; t++) memcpy(mh + (size_t)(np + t) * d, ct + (size_t)t * 2 * d, sizeof(float) * d);
+            memcpy(jc, c->c, sizeof(float) * (size_t)R * d);
             for (int t = 0; t < T; t++) {
-                float *mu = s->mean + (size_t)t * d;
-                memset(mu, 0, sizeof(float) * d);
-                const int begin = np + t > L ? np + t - L : 0;
-                const int cnt = np + Tv - begin;
-                for (int k = begin; k < np + Tv; k++) {
-                    const float *r = mh + (size_t)k * d;
-                    for (int ch = 0; ch < d; ch++) mu[ch] += r[ch];
-                }
-                const float inv = 1.f / (float)(cnt > 0 ? cnt : 1);
-                for (int ch = 0; ch < d; ch++) mu[ch] *= inv * l->cwm[ch];
+                memcpy(mh + (size_t)(np + t) * d, ct + (size_t)t * 2 * d, sizeof(float) * d);
+                memcpy(jc + (size_t)(R + t) * d, ct + (size_t)t * 2 * d, sizeof(float) * d);
             }
             memcpy(c->m, mh + (size_t)(nk - keep) * d, sizeof(float) * (size_t)keep * d);
-            memcpy(jc, c->c, sizeof(float) * (size_t)R * d);
-            for (int t = 0; t < T; t++) memcpy(jc + (size_t)(R + t) * d, ct + (size_t)t * 2 * d, sizeof(float) * d);
             memcpy(c->c, jc + (size_t)T * d, sizeof(float) * (size_t)R * d);
-            for (int t = 0; t < T; t++) {
-                float *y = s->y + (size_t)t * d;
-                for (int ch = 0; ch < d; ch++) y[ch] = l->cdw_b[ch];
-                for (int k = 0; k <= R; k++) {
-                    const float *r = jc + (size_t)(t + k) * d, *w = l->cdw_w + (size_t)k * d;
-                    for (int ch = 0; ch < d; ch++) y[ch] += w[ch] * r[ch];
-                }
-                for (int q = 1; q <= R && t + q < T; q++) {
-                    const float *r = ct + (size_t)(t + q) * 2 * d, *w = l->cdw_w + (size_t)(R + q) * d;
-                    for (int ch = 0; ch < d; ch++) y[ch] += w[ch] * r[ch];
-                }
-                const float *gt = ct + (size_t)t * 2 * d + d, *mu = s->mean + (size_t)t * d;
-                for (int ch = 0; ch < d; ch++) y[ch] = giga_swr((y[ch] + mu[ch]) * giga_sig(gt[ch]));
-            }
-            linear(st, &l->co, s->y, T, s->o);
-            for (size_t i = 0; i < (size_t)T * d; i++) h[i] += s->o[i];
-            giga_ffn(st, &l->f2i, &l->f2o, h, T, d, l->hid, s->hid, s->y);
-            giga_layer_out(g, l, h, res, s->y, s->misc, T, emb);
-            const float rs = sk->rs[j + 1];
-            for (size_t i = 0; i < (size_t)T * d; i++) by[i] += rs * h[i];
+            tstt_parallel_for(pool, T, 1, 2, giga_live_conv, &lj);
+            linear_add(st, &l->co, s->y, NULL, T, s->o, h);
+            giga_ffn(g, st, &l->f2i, &l->f2o, h, T, s->hid, s->y);
+            giga_out_rows(&r, 0, T);
             c->n = keep;
         }
-        gemm(st, &sk->projT, NULL, by, T, s->hid);
-        for (size_t i = 0; i < (size_t)T * Din; i++) x[i] += s->hid[i];
+        if (tstt_gemm_ex(&st->ctx, &sk->projT, NULL, by, NULL, T, s->hid, x)) st->err = 1;
     }
     if (st->err) return -1;
-    giga_fuse(g, st, x, len3, emb, s->misc, s->lh, s->enc);
+    giga_fuse(g, st, x, len3, cond, s->lh, s->enc);
     const giga_head_t *hp = &g->head[st->giga_raw ? 0 : 1];
-    linear(st, &hp->enc, s->enc, len3, s->ep);
+    linear(st, &hp->enc, x, len3, s->ep);
     /* Only the 320 ms preview uses onset bias. Keep the wide fallback
      * independent so it can recover words when full context returns blanks. */
     const enum giga_pass pass = s->chunk * 40 == 320 ? GIGA_PREVIEW : GIGA_STREAM;

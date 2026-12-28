@@ -953,6 +953,8 @@ static float q4_row(const uint8_t *pr, const float *sg, int K, int G, int8_t *qr
 /* Modular ARM64 dispatch: src/kernels.c is compiled ONCE for ARMv8.0 NEON, while sdot and fp16 GEMMs live in
  * kernels_arm64_sdot.c and kernels_arm64_fp16.c (each compiled once for its ISA). Zero shared-kernel duplication. */
 extern void tstt_gemm_q8_sdot(const mat_t *W, const float *bias, const int8_t *X, const float *xs, int M, float *Y, int n0, int n1);
+extern void tstt_gemm_q8_i8mm(const mat_t *W, const float *bias, const int8_t *X, const float *xs, int M, float *Y,
+                              int n0, int n1);
 extern void tstt_gemm_f16_neon(const mat_t *W, const float *bias, const uint16_t *Xh, int M, float *Y, int n0, int n1);
 extern void tstt_to_f16_neon(const float *x, int n, uint16_t *out);
 const tstt_kernels tstt_kernels_neon = {"neon", GEMM_F32, gemm_q8, quantize_rows, layernorm, silu,
@@ -962,6 +964,9 @@ const tstt_kernels tstt_kernels_dotprod = {"neon+dotprod", GEMM_F32, tstt_gemm_q
                                            glu, softmax_add, dwconv, add, NULL, NULL, conv0, dw3x3s2, NULL, q4_row,
                                            quantize_rows_u8, LSTM_CELL};
 const tstt_kernels tstt_kernels_fp16 = {"neon+dotprod+fp16", GEMM_F32, tstt_gemm_q8_sdot, quantize_rows, layernorm, silu,
+                                        glu, softmax_add, dwconv, add, tstt_gemm_f16_neon, tstt_to_f16_neon, conv0, dw3x3s2,
+                                        NULL, q4_row, quantize_rows_u8, LSTM_CELL};
+const tstt_kernels tstt_kernels_i8mm = {"neon+dotprod+fp16+i8mm", GEMM_F32, tstt_gemm_q8_i8mm, quantize_rows, layernorm, silu,
                                         glu, softmax_add, dwconv, add, tstt_gemm_f16_neon, tstt_to_f16_neon, conv0, dw3x3s2,
                                         NULL, q4_row, quantize_rows_u8, LSTM_CELL};
 #elif defined(TSTT_EMIT_X86_VNNI_TABLE)

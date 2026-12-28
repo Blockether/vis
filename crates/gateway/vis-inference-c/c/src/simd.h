@@ -77,6 +77,7 @@ static inline void vf_qstore16(int8_t *q, vf a, vf b, vf c, vf d) {
     vst1q_s8(q, vcombine_s8(vqmovn_s16(lo), vqmovn_s16(hi)));
 }
 static inline vi vi_zero(void) { return vdupq_n_s32(0); }
+static inline vi vi_load(const void *p) { return vreinterpretq_s32_u8(vld1q_u8((const uint8_t *)p)); }
 static inline vb vb_load(const int8_t *p) { return vld1q_s8(p); }
 static inline vi vi_dot(vi acc, vb a, vb b) {
 #if defined(TSTT_USE_SDOT)
@@ -147,6 +148,7 @@ static inline void vf_qstore16(int8_t *q, vf a, vf b, vf c, vf d) {
     _mm_storeu_si128((__m128i *)q, _mm_packs_epi16(lo, hi));
 }
 static inline vi vi_zero(void) { return _mm_setzero_si128(); }
+static inline vi vi_load(const void *p) { return _mm_loadu_si128((const __m128i *)p); }
 static inline vb vb_load(const int8_t *p) { return _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)p)); }
 static inline vi vi_dot(vi acc, vb a, vb b) {
     __m256i p = _mm256_madd_epi16(a, b);
@@ -268,6 +270,7 @@ static inline void vf_qstore16(int8_t *q, vf a, vf b, vf c, vf d) {
     wasm_v128_store(q, wasm_i8x16_narrow_i16x8(lo, hi));
 }
 static inline vi vi_zero(void) { return wasm_i32x4_splat(0); }
+static inline vi vi_load(const void *p) { return wasm_v128_load(p); }
 #if !defined(__wasm_relaxed_simd__)
 static inline vb vb_load(const int8_t *p) { return wasm_v128_load(p); }
 static inline vi vi_dot(vi acc, vb a, vb b) {
@@ -328,6 +331,7 @@ static inline void vf_qstore16(int8_t *q, vf a, vf b, vf c, vf d) {
         }
 }
 static inline vi vi_zero(void) { vi r = {{0, 0, 0, 0}}; return r; }
+static inline vi vi_load(const void *p) { vi r; memcpy(r.v, p, sizeof r.v); return r; }
 static inline vb vb_load(const int8_t *p) { vb r; memcpy(r.v, p, 16); return r; }
 static inline vi vi_dot(vi acc, vb a, vb b) {
     for (int i = 0; i < 16; i++) acc.v[i >> 2] += (int32_t)a.v[i] * b.v[i];

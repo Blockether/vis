@@ -77,12 +77,13 @@ static __attribute__((noinline)) void rows_q8_p8(const int8_t *xp0, int K, const
         int32x4_t c10 = c00, c11 = c00, c12 = c00, c13 = c00, c14 = c00, c15 = c00, c16 = c00, c17 = c00;
         for (int rem = K; rem > 0; rem -= 16, xp += 128) {
 #if defined(__APPLE__)
-            /* Keep the same four-line lead as the small row tiles. */
-            if (!(rem & 127) && rem > 512) {
-                __builtin_prefetch(w0 + 512); __builtin_prefetch(w1 + 512);
-                __builtin_prefetch(w2 + 512); __builtin_prefetch(w3 + 512);
-                __builtin_prefetch(w4 + 512); __builtin_prefetch(w5 + 512);
-                __builtin_prefetch(w6 + 512); __builtin_prefetch(w7 + 512);
+            /* One 128-byte line per weight row, 1024 bytes ahead; at the end of the rows go on with the next 8 rows. */
+            if (!(rem & 127)) {
+                const size_t at = rem > 1024 ? 1024 : (size_t)7 * K + 1024;
+                __builtin_prefetch(w0 + at); __builtin_prefetch(w1 + at);
+                __builtin_prefetch(w2 + at); __builtin_prefetch(w3 + at);
+                __builtin_prefetch(w4 + at); __builtin_prefetch(w5 + at);
+                __builtin_prefetch(w6 + at); __builtin_prefetch(w7 + at);
             }
 #endif
             const int8x16_t b0 = vld1q_s8(w0), b1 = vld1q_s8(w1), b2 = vld1q_s8(w2), b3 = vld1q_s8(w3);
@@ -176,9 +177,10 @@ SDOT_AI void tile_q8_sdot(const int8_t *x, int K, const int8_t *w, const float *
     for (int i = 0; i < MR * NR; i++) c[i] = vdupq_n_s32(0);
     for (int k = 0; k < K; k += 16) {
 #if defined(__APPLE__)
-        /* Fetch one 128-byte cache line per weight row, four lines ahead. */
-        if (!(k & 127) && k < K - 512) {
-            for (int j = 0; j < NR; j++) __builtin_prefetch(w + (size_t)j * K + k + 512);
+        /* One 128-byte line per weight row, 1024 bytes ahead; at the end of the rows go on with the next NR rows. */
+        if (!(k & 127)) {
+            const size_t at = (size_t)k + 1024 + (k + 1024 < K ? 0 : (size_t)(NR - 1) * K);
+            for (int j = 0; j < NR; j++) __builtin_prefetch(w + (size_t)j * K + at);
         }
 #endif
         int8x16_t a[4];
@@ -274,8 +276,8 @@ void tstt_gemm_q8_sdot(const mat_t *W, const float *bias, const int8_t *X, const
 #endif
     const int N = W->N, K = W->K;
     int m = 0;
-    if (K <= 2048 && M >= 8 && (n1 - n0) >= 8) {
-        int8_t xbuf[16384]; /* <=16 KiB: holds 8..64 packed rows depending on K */
+    if (K <= 4096 && M >= 8 && (n1 - n0) >= 8) {
+        int8_t xbuf[32768]; /* 8..64 packed rows depending on K */
         int mb_max = (int)(sizeof(xbuf) / (size_t)K) & ~7;
         if (mb_max > 64) mb_max = 64;
         int nb = (32768 / K) & ~7;
