@@ -79,6 +79,8 @@ describe('execution grouping', () => {
       expect(marks().at(-1)?.querySelector('[data-code-note]')).toHaveTextContent('Error: bad call');
       expect(view.getAllByText('Error: bad call')).toHaveLength(1);
       expect(view.getByRole('tabpanel')).toHaveTextContent(near);
+      // User request: failed code looks like all other code, without line numbers.
+      expect(view.getByRole('tabpanel').querySelector('[data-code-number]')).toBeNull();
     };
     // User request: the error stands in Code only, and a failed step opens there.
     expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
@@ -95,20 +97,19 @@ describe('execution grouping', () => {
   // User request: show the code where it broke, not only the call in the block.
   it.each([
     { outside: { name: 'inner', path: 'src/lib.py', text: "def inner(row):\n    value = row['a']\n    return value", start_line: 9, line: 10 },
-      place: 'in inner, src/lib.py:10', numbers: ['9', '10', '11'], failed: "    value = row['a']" },
-    // The lines of a helper from an earlier block have no numbers that the reader could look up.
+      place: 'in inner, src/lib.py:10', failed: "    value = row['a']" },
     { outside: { name: 'old', text: 'def old(row):\n    return row[0]', start_line: 1, line: 2 },
-      place: 'in old', numbers: [], failed: '    return row[0]' },
-  ])('shows the code outside the block that failed: $place', ({ outside, place, numbers, failed }) => {
+      place: 'in old', failed: '    return row[0]' },
+  ])('shows the code outside the block that failed: $place', ({ outside, place, failed }) => {
     const view = renderOpenSteps(<StepTrace whole steps={storySteps(iterations([{ status: 'failed',
       code: 'inner({})', block_kind: 'code', error: "KeyError: 'a'",
       result_detail: { span: { start: 0, end: 9 }, outside },
     }]))} />);
     const code = view.container.querySelector<HTMLElement>('[data-outside-code]')!;
     expect(code.firstElementChild).toHaveTextContent(place);
-    expect([...code.querySelectorAll('[data-code-number]')].map((number) => number.textContent)).toEqual(numbers);
+    expect(code.querySelector('[data-code-number]')).toBeNull();
     const marks = [...code.querySelectorAll('[data-code-mark]')];
-    expect(marks.map((mark) => mark.getAttribute('data-code-mark'))).toEqual([String(outside.line)]);
+    expect(marks.map((mark) => mark.getAttribute('data-code-mark'))).toEqual(['2']);
     expect(marks[0]).toHaveClass('bg-err-surface');
     expect(marks[0].textContent).toContain(failed.trim());
     expect(view.getAllByText("KeyError: 'a'")).toHaveLength(1);

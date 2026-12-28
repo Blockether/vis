@@ -727,8 +727,7 @@ function OutsideCode({ code: { name, path, text, start_line, line }, language }:
         <SyntaxCodeBlock
           value={text}
           language={(path && languageOfPath(path)) || language}
-          startLine={path ? start_line : undefined}
-          lineMarks={[line]}
+          lineMarks={[line - start_line + 1]}
           compact bare frameless padded={false}
         />
       )}
@@ -752,7 +751,6 @@ function BlockCode({ value, language, stop, failed, error, outside }: {
         <SyntaxCodeBlock
           value={failed?.value ?? value}
           language={language}
-          startLine={failed?.startLine}
           failed={failed?.range}
           failure={error}
           compact bare frameless padded={false}
