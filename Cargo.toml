@@ -298,6 +298,13 @@ opt-level = 2
 [profile.dev.package.ring]
 opt-level = 2
 
+# A password check fills 64 MB on purpose. Without optimization one took seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 # The secret scanner runs on every tool result: speed over size, still under 1 MB.
 [profile.release.package.vis-secrets-masking]
 opt-level = 3

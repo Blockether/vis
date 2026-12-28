@@ -196,6 +196,10 @@ done
 CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets
 cargo run -q --bin vis-lint-ratchet
 cargo test --workspace
+# No product build has these features yet: logins, members, federation and identity files.
+cargo test -p vis-crypto -p vis-store-sqlite -p vis-gateway-server \
+    --features vis-crypto/recovery,vis-store-sqlite/authority,vis-gateway-server/identity-bootstrap \
+    --lib --test genesis --test authority
 # Workspace integration tests already build the gateway.
 gateway=${CARGO_TARGET_DIR:-target}/debug/vis
 if [ "$VIS_RELEASE_STD" = small ]; then
