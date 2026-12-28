@@ -53,14 +53,21 @@ pub struct Args {
 }
 
 impl Args {
-    /// Seconds a test call may take.
-    pub fn test_seconds(&self) -> f64 {
-        self.limit(900).as_secs_f64()
+    /// The time that a test call may take.
+    pub fn test_limit(&self) -> Duration {
+        self.limit(900)
+    }
+
+    /// Milliseconds a test call runs for, with a margin of its own limit to answer in.
+    fn test_ms(&self) -> u64 {
+        let limit = self.test_limit();
+        let margin = TEST_ANSWER_MARGIN.min(limit / 10);
+        whole_ms(limit.saturating_sub(margin))
     }
 
     /// Milliseconds an evaluation waits for its own answer.
     pub fn eval_ms(&self) -> u64 {
-        u64::try_from(self.limit(30).as_millis()).map_or(u64::MAX, |ms| ms.max(1))
+        whole_ms(self.limit(30))
     }
 
     /// The time limit of the call. A value that is no duration gives the default.
@@ -69,6 +76,11 @@ impl Args {
         let default = Duration::from_secs(default);
         self.timeout.and_then(given).unwrap_or(default)
     }
+}
+
+/// The milliseconds of a time limit, at least one.
+fn whole_ms(limit: Duration) -> u64 {
+    u64::try_from(limit.as_millis()).map_or(u64::MAX, |ms| ms.max(1))
 }
 
 /// An array of words, or one word. An entry that is no word is blank.
@@ -106,6 +118,15 @@ impl Verb {
             Self::Test => "test",
             Self::Format => "format",
             Self::Lint => "lint",
+        }
+    }
+
+    /// The operation of the `repl` verb.
+    pub(crate) fn op(self) -> Option<&'static str> {
+        if let Self::Repl(op) = self {
+            Some(op.as_str())
+        } else {
+            None
         }
     }
 }
@@ -211,8 +232,8 @@ impl Ask {
     }
 }
 
-/// Seconds a test call keeps back from its own limit to answer.
-pub const TEST_ANSWER_MARGIN_S: f64 = 15.0;
+/// The time that a test call keeps back from its own limit to answer.
+const TEST_ANSWER_MARGIN: Duration = Duration::from_secs(15);
 
 /// What only a host knows: the project-relative paths and the code that runs.
 #[derive(Debug, Default)]
@@ -328,16 +349,10 @@ fn run_tests(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
         coverage: args.has_coverage.then(|| Coverage {
             prefixes: list(&args.prefixes),
         }),
-        timeout_ms: Some(answer_ms(args.test_seconds())),
+        timeout_ms: Some(args.test_ms()),
         ..Arg::default()
     };
     Ok(Ask::new(Verb::Test, arg))
-}
-
-/// Milliseconds a test call runs for, given its own limit.
-pub fn answer_ms(timeout_s: f64) -> u64 {
-    let margin = TEST_ANSWER_MARGIN_S.min(timeout_s / 10.0);
-    ((timeout_s - margin) * 1000.0).max(1.0) as u64
 }
 
 /// A managed nREPL for the given aliases.

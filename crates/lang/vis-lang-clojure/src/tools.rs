@@ -88,7 +88,7 @@ async fn run_tests(cx: &CallContext, args: &Args) -> Result<Value> {
         }
     }
     let started = Instant::now();
-    let timeout = Duration::from_secs_f64(args.test_seconds());
+    let timeout = args.test_limit();
     let mut answer: Tested = read(send(cx, &root, &ask, timeout).await?);
     let notes = repl.into_iter().chain([std::mem::take(&mut answer.note)]);
     let notes: Vec<_> = notes.filter(|note| !note.is_empty()).collect();
@@ -437,7 +437,8 @@ mod tests {
         let short: Args = read(json!({"timeout": 1.1}));
         assert_eq!((short.eval_ms(), eval_seconds(&short)), (1100, 60.0));
         let wrong: Args = read(json!({"timeout": -1}));
-        assert_eq!((wrong.eval_ms(), wrong.test_seconds()), (30_000, 900.0));
+        assert_eq!(wrong.eval_ms(), 30_000);
+        assert_eq!(wrong.test_limit(), Duration::from_secs(900));
     }
 
     #[test]

@@ -275,10 +275,7 @@ fn line(id: &str, session: &str, root: &Path, verb: Verb, arg: &Arg) -> Result<S
         root: &root.to_string_lossy(),
         session,
         arg,
-        op: match verb {
-            Verb::Repl(op) => Some(op.as_str()),
-            _ => None,
-        },
+        op: verb.op(),
     };
     let text = serde_json::to_string(&request).map_err(|_| Error::BadArguments)?;
     Ok(format!("{text}\n"))
