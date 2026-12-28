@@ -97,10 +97,85 @@ impl SessionFacts {
     /// A session of a person other than the owner of the gateway. It gets none
     /// of the rights that the owner has on this machine.
     pub fn is_member(&self) -> bool {
-        self.session
-            .owner_id
-            .as_deref()
-            .is_some_and(|owner| owner != "local")
+        self.binding().is_member()
+    }
+
+    pub fn binding(&self) -> Binding<'_> {
+        Binding {
+            project_epoch: self.project_epoch,
+            id: &self.session.id,
+            root: self.root.as_deref(),
+            owner_id: self.session.owner_id.as_deref(),
+            project_id: self.session.project_id.as_deref(),
+        }
+    }
+}
+
+/// Where a session works and whose it is. A caller that needs more reads `SessionFacts`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionScope {
+    /// Host-local generation of the project binding, as in `SessionFacts`.
+    pub project_epoch: u64,
+    pub id: String,
+    /// The directory of the session.
+    pub root: Option<String>,
+    pub owner_id: Option<String>,
+    pub project_id: Option<String>,
+    pub runtime_id: String,
+    pub title: Option<String>,
+    /// The provider of the model that the person chose for the session.
+    pub provider: Option<String>,
+    pub is_archived: bool,
+}
+
+impl SessionScope {
+    /// The same as `SessionFacts::is_member`.
+    pub fn is_member(&self) -> bool {
+        self.binding().is_member()
+    }
+
+    pub fn binding(&self) -> Binding<'_> {
+        Binding {
+            project_epoch: self.project_epoch,
+            id: &self.id,
+            root: self.root.as_deref(),
+            owner_id: self.owner_id.as_deref(),
+            project_id: self.project_id.as_deref(),
+        }
+    }
+}
+
+impl From<SessionFacts> for SessionScope {
+    fn from(facts: SessionFacts) -> Self {
+        let session = facts.session;
+        Self {
+            project_epoch: facts.project_epoch,
+            id: session.id,
+            root: facts.root,
+            owner_id: session.owner_id,
+            project_id: session.project_id,
+            runtime_id: session.runtime_id,
+            title: session.title,
+            provider: session.model_pref.map(|pref| pref.provider),
+            is_archived: session.archived_at.is_some(),
+        }
+    }
+}
+
+/// The owner, the project and the folder of a session, borrowed for a check of its rights.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Binding<'a> {
+    pub project_epoch: u64,
+    pub id: &'a str,
+    pub root: Option<&'a str>,
+    pub owner_id: Option<&'a str>,
+    pub project_id: Option<&'a str>,
+}
+
+impl Binding<'_> {
+    /// The same as `SessionFacts::is_member`.
+    pub fn is_member(self) -> bool {
+        self.owner_id.is_some_and(|owner| owner != "local")
     }
 }
 
@@ -285,9 +360,10 @@ macro_rules! store_methods {
 /// The host implements this port over one `vis_store::Store` on the store thread, so the
 /// core never blocks on storage.
 pub trait Store: Send + Sync {
-    /// Look up session and root facts without transcript statistics.
-    fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session_get(id)
+    /// Where a session works and whose it is, in one small read.
+    fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionScope>> {
+        let facts = self.session_get(id);
+        Box::pin(async move { Ok(facts.await?.map(SessionScope::from)) })
     }
 
     /// Whether the session belongs to this member. A host reads only the owner for it.
@@ -302,7 +378,7 @@ pub trait Store: Send + Sync {
     /// The row of a session that is only put away or listed, never opened. A host that
     /// refuses to open the folder of the session still answers, without the folder.
     fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session_scope(id)
+        self.session_get(id)
     }
 
     /// The project of a folder, only to find its sessions. It never opens the folder.

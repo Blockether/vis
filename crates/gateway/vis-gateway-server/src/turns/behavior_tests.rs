@@ -2737,7 +2737,7 @@ fn a_project_change_stops_old_work_without_removing_the_person() {
             } else {
                 h.session(None).await
             };
-            let before = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+            let before = h.store.session_get(sid.clone()).await.unwrap().unwrap();
             let pid = before.session.project_id.as_ref().unwrap();
             let project = format!("/v1/projects/{pid}");
             let turns = format!("/v1/sessions/{sid}/turns");
@@ -2776,7 +2776,7 @@ fn a_project_change_stops_old_work_without_removing_the_person() {
                 patch(json!({"archived":false})).await;
             }
             assert!(!restart::has_seat(&before), "old rights revived");
-            let fresh = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+            let fresh = h.store.session_get(sid.clone()).await.unwrap().unwrap();
             assert!(restart::has_seat(&fresh));
             if !archive {
                 assert_eq!(fresh.root.as_deref(), next.to_str());
@@ -3259,10 +3259,10 @@ fn a_project_change_invalidates_blocks_and_unassigned_sessions_at_the_same_root(
         let sid = h.session(None).await;
         let loose = h.session(None).await;
         let facts = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
-        let pid = facts.session.project_id.unwrap();
+        let pid = facts.project_id.unwrap();
         use vis_store::NavigationStore as _;
         home.db().session_set_project(&loose, None).unwrap();
-        let old = h.store.session_scope(loose.clone()).await.unwrap().unwrap();
+        let old = h.store.session_get(loose.clone()).await.unwrap().unwrap();
         assert!(old.session.project_id.is_none());
         h.turns.begin_block(&sid, "old-block", facts.project_epoch);
         assert!(h.turns.active_activation(&sid, "old-block"));
@@ -3316,7 +3316,6 @@ fn a_project_change_before_recovery_discards_old_checkpoints() {
             .await
             .unwrap()
             .unwrap()
-            .session
             .project_id
             .unwrap();
         h.submit(&sid, json!({"request":"work"})).await;
@@ -3433,7 +3432,7 @@ fn a_stored_mention_alone_never_wakes_a_live_member_on_restart() {
         let h = start().await;
         h.store.disown_pending_turns().await.unwrap();
         Turns::restore(&h.turns).await.unwrap();
-        let facts = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+        let facts = h.store.session_get(sid.clone()).await.unwrap().unwrap();
         assert!(restart::has_seat(&facts));
         assert!(!h.turns.has_pending_turn(&sid).await.unwrap());
         assert!(script.calls.lock().is_empty());
@@ -3461,7 +3460,7 @@ fn a_mention_wakes_no_session_of_a_person_without_access() {
             let folder = member_folder(&home);
             let (_, sid) = member_session(&home.db(), folder.to_str().unwrap());
             let hers = h.session(Some("Alice")).await;
-            let facts = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+            let facts = h.store.session_get(sid.clone()).await.unwrap().unwrap();
             if !has_access {
                 // The access ends after the read of the session, so only the start can refuse.
                 member::forget_test_binding(&folder);

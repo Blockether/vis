@@ -386,7 +386,7 @@ pub async fn scopes(gw: &Gateway, sid: &str) -> Result<Scopes, ApiError> {
     let facts = gw
         .services()
         .store
-        .session_scope(sid.into())
+        .session_get(sid.into())
         .await?
         .ok_or_else(|| error(404, "space-not-found", "Council requires a saved session"))?;
     scopes_of(gw, &facts).await

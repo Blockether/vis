@@ -1357,7 +1357,7 @@ impl NativeTurns {
             self.follow_leader_root(sid).await?;
         }
         let current = if launch.is_some() {
-            self.0.store.session_scope(sid.clone()).await?
+            self.0.store.session_get(sid.clone()).await?
         } else {
             None
         };

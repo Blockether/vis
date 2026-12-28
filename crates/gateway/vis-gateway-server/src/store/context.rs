@@ -26,11 +26,39 @@ pub(super) struct Identity {
     root: Option<String>,
 }
 
-impl From<&db::SessionPageFacts> for Identity {
-    fn from(page: &db::SessionPageFacts) -> Self {
+/// A row of a session that shows its identity.
+pub(super) trait Identified: Send + Sized + 'static {
+    fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Self>>;
+    /// The ID of the latest state and the ID of its root row.
+    fn identity(&self) -> (Option<&db::SessionStateId>, Option<&str>);
+}
+
+impl Identified for db::SessionPageFacts {
+    fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Self>> {
+        db.session_page(sid)
+    }
+
+    fn identity(&self) -> (Option<&db::SessionStateId>, Option<&str>) {
+        (self.state_id.as_ref(), self.root_id.as_deref())
+    }
+}
+
+impl Identified for db::SessionScope {
+    fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<Self>> {
+        db.session_scope(sid)
+    }
+
+    fn identity(&self) -> (Option<&db::SessionStateId>, Option<&str>) {
+        (self.state_id.as_ref(), self.root_id.as_deref())
+    }
+}
+
+impl Identity {
+    fn of(row: &impl Identified) -> Self {
+        let (state, root) = row.identity();
         Self {
-            state: page.state_id.clone(),
-            root: page.root_id.clone(),
+            state: state.cloned(),
+            root: root.map(str::to_owned),
         }
     }
 }
@@ -40,12 +68,12 @@ impl From<&db::SessionPageFacts> for Identity {
 pub(super) struct Identities(Arc<Lock<BTreeMap<String, Identity>>>);
 
 impl Identities {
-    /// True when `page` shows the identity that the store thread saw last.
-    pub(super) fn has(&self, sid: &str, page: &db::SessionPageFacts) -> bool {
+    /// True when `row` shows the identity that the store thread saw last.
+    pub(super) fn has(&self, sid: &str, row: &impl Identified) -> bool {
         self.0
             .lock()
             .get(sid)
-            .is_some_and(|known| known.state == page.state_id && known.root == page.root_id)
+            .is_some_and(|known| (known.state.as_ref(), known.root.as_deref()) == row.identity())
     }
 }
 
@@ -199,7 +227,7 @@ fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, SessionCo
         goal: page.session.goal.as_ref(),
     });
     view.session_utilization = measured;
-    Ok(Some((Identity::from(&page), view)))
+    Ok(Some((Identity::of(&page), view)))
 }
 
 impl Worker {
@@ -236,13 +264,18 @@ impl Worker {
     }
 
     pub(super) fn session_page(&mut self, sid: &str) -> db::Result<Option<db::SessionPageFacts>> {
-        let page = self.db.session_page(sid)?;
-        if let Some(current) = &page {
-            self.observe_identity(sid, Identity::from(current));
-        } else {
-            self.forget_context(sid);
+        self.observed(sid)
+    }
+
+    /// Read the row of a session and observe its identity.
+    pub(super) fn observed<R: Identified>(&mut self, sid: &str) -> db::Result<Option<R>> {
+        let row = R::read(&*self.db, sid)?;
+        match &row {
+            Some(row) if self.identities.has(sid, row) => {}
+            Some(row) => self.observe_identity(sid, Identity::of(row)),
+            None => self.forget_context(sid),
         }
-        Ok(page)
+        Ok(row)
     }
 
     // Replay and pressure can precede the first context or scope read.

@@ -221,20 +221,16 @@ fn resolve_target<'a>(
             result.root = found.root.filter(|_| !result.is_member);
             project = if result.is_member {
                 None
-            } else if let Some(pid) = found.session.project_id {
+            } else if let Some(pid) = found.project_id {
                 store.project_get(pid).await?
             } else if let Some(root) = &result.root {
                 store.project_by_root(None, root.clone()).await?
             } else {
                 None
             };
-            result.id = Some(found.session.id);
-            result.label = found.session.title.unwrap_or_else(|| "Global".into());
-            result.provider = found
-                .session
-                .model_pref
-                .as_ref()
-                .map(|pin| pin.provider.clone());
+            result.id = Some(found.id);
+            result.label = found.title.unwrap_or_else(|| "Global".into());
+            result.provider = found.provider;
         }
         if let Some(project) = project {
             result.root = project.root.or(result.root);
@@ -1585,7 +1581,7 @@ mod tests {
             Config, Ports,
             ports::Readiness,
             services::Services,
-            store::{SessionFacts, Store, StoreFuture},
+            store::{SessionScope, Store, StoreFuture},
             testing::{CountedIds, InlineSpawner, ManualClock, ready},
         };
         use std::sync::{
@@ -1596,7 +1592,7 @@ mod tests {
         #[derive(Default)]
         struct ScopeOnly(AtomicUsize);
         impl Store for ScopeOnly {
-            fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+            fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionScope>> {
                 assert_eq!(id, "00000000-0000-0000-0000-00000000000a");
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async { Ok(None) })

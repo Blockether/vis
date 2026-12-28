@@ -150,44 +150,59 @@ impl NativeStore {
     }
 
     /// Pin the generation before the database read, never after a stale read.
-    pub(super) fn work_facts(
-        &self,
-        id: String,
-        full: bool,
-    ) -> StoreFuture<'_, Option<SessionFacts>> {
+    pub(super) fn work_facts(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         let epoch = project_work::generation(&id);
-        let read = self.session(id, if full { full_session } else { session_scope });
+        let read = self.session(id, |store, page: db::SessionPageFacts| {
+            let row = open_session(page, |page| facts(store, page, true))?;
+            let project = match &row.session.project_id {
+                Some(id) => store.project_get(id)?,
+                None => None,
+            };
+            let is_archived = project.as_ref().is_some_and(|p| p.archived_at.is_some());
+            let is_own = project.is_some_and(|p| {
+                Some(&p.owner_id) == row.session.owner_id.as_ref() && p.root == row.root
+            });
+            Ok((row, db::SessionProject::new(is_archived, is_own)))
+        });
         Box::pin(async move {
-            let mut answer = read.await?;
-            if let Some(row) = &mut answer
-                && row.project_epoch != u64::MAX
-            {
-                row.project_epoch = epoch;
-            }
-            Ok(answer)
+            Ok(read.await?.map(|(mut row, project)| {
+                row.project_epoch = epoch_of(project, row.is_member(), epoch);
+                row
+            }))
+        })
+    }
+
+    /// The same checks as in `work_facts`, from one small row.
+    pub(super) fn work_scope(&self, id: String) -> StoreFuture<'_, Option<SessionScope>> {
+        let epoch = project_work::generation(&id);
+        let read = self.session(id.clone(), |_, row: db::SessionScope| {
+            check_apart(row.owner_id.as_deref(), row.root.as_deref())?;
+            Ok(row)
+        });
+        Box::pin(async move {
+            Ok(read.await?.map(|row| {
+                let mut scope = SessionScope {
+                    project_epoch: epoch,
+                    id,
+                    root: row.root,
+                    owner_id: row.owner_id,
+                    project_id: row.project_id,
+                    runtime_id: row.runtime_id,
+                    title: row.title,
+                    provider: row.provider,
+                    is_archived: row.is_archived,
+                };
+                scope.project_epoch = epoch_of(row.project, scope.is_member(), epoch);
+                scope
+            }))
         })
     }
 }
 
-fn full_session(store: &dyn db::Store, page: db::SessionPageFacts) -> db::Result<SessionFacts> {
-    let facts = open_session(page, |page| facts(store, page, true))?;
-    check(store, facts)
-}
-fn session_scope(store: &dyn db::Store, page: db::SessionPageFacts) -> db::Result<SessionFacts> {
-    check(store, open_session(page, |page| Ok(scope(page, true)))?)
-}
-fn check(store: &dyn db::Store, mut facts: SessionFacts) -> db::Result<SessionFacts> {
-    let project = match &facts.session.project_id {
-        Some(id) => store.project_get(id)?,
-        None => None,
-    };
-    if project.as_ref().is_some_and(|p| p.archived_at.is_some())
-        || (facts.is_member()
-            && !project.is_some_and(|p| {
-                Some(&p.owner_id) == facts.session.owner_id.as_ref() && p.root == facts.root
-            }))
-    {
-        facts.project_epoch = u64::MAX;
+/// The generation of a session, or one that never opens when its project closes it.
+fn epoch_of(project: db::SessionProject, is_member: bool, epoch: u64) -> u64 {
+    if project.is_closed(is_member) {
+        return u64::MAX;
     }
-    Ok(facts)
+    epoch
 }

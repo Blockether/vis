@@ -318,7 +318,7 @@ impl Installed {
             };
             return Ok((input, None));
         }
-        super::check_member_root(facts).map_err(|_| {
+        super::check_member_root(facts.binding()).map_err(|_| {
             ApiError::new(
                 403,
                 "session/member-folder",

@@ -450,7 +450,7 @@ impl Factories for NativeExecution {
                             model: pin.model,
                         })
                     });
-                    let project = providers::project_key(facts);
+                    let project = providers::project_key(facts.binding());
                     Arc::new(
                         providers::project::driver(&self.runtime, &provider, &project, lease).await,
                     )

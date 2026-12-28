@@ -109,15 +109,15 @@ async fn a_project_change_rejects_an_event_waiting_for_its_session() {
 }
 
 #[tokio::test]
-async fn event_session_checks_use_scope_without_loading_transcript_stats() {
-    struct ScopeOnly(SessionFacts);
-    impl Store for ScopeOnly {
-        fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+async fn event_session_checks_read_no_turns() {
+    struct FactsOnly(SessionFacts);
+    impl Store for FactsOnly {
+        fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
             Box::pin(async move { Ok((id == self.0.session.id).then(|| self.0.clone())) })
         }
     }
 
-    impl EventStore for ScopeOnly {
+    impl EventStore for FactsOnly {
         fn sessions_known(&self, ids: Vec<String>) -> StoreFuture<'_, BTreeSet<String>> {
             let known = ids.into_iter().filter(|id| *id == self.0.session.id);
             Box::pin(std::future::ready(Ok(known.collect())))
@@ -129,7 +129,7 @@ async fn event_session_checks_use_scope_without_loading_transcript_stats() {
 
     let (mut native, facts, _home) = setup().await;
     let sid = facts.session.id.clone();
-    native.store = Arc::new(ScopeOnly(facts));
+    native.store = Arc::new(FactsOnly(facts));
     assert!(native.session_exists(&sid).await.unwrap());
     assert!(!native.session_exists("unknown").await.unwrap());
     assert!(native.load_session(&sid).await.unwrap().is_some());

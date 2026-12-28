@@ -213,7 +213,7 @@ impl Team {
     async fn scope(&self, sid: &str) -> (Option<String>, Option<String>) {
         let facts = self.h.store.session_scope(sid.into()).await;
         let facts = facts.unwrap().unwrap();
-        (facts.root, facts.session.project_id)
+        (facts.root, facts.project_id)
     }
 
     fn last_scope(&self) -> (Option<String>, Option<String>) {

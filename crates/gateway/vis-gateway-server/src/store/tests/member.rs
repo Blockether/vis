@@ -135,7 +135,7 @@ async fn a_member_session_gets_no_host_secrets_and_no_mcp_servers() {
     // The owner of the gateway keeps both. This proves that the setup works.
     for (sid, is_open) in [(alice, true), (bobs, false)] {
         let rows = store.config_rows(sid.clone()).await.unwrap();
-        let facts = store.session_scope(sid).await.unwrap().unwrap();
+        let facts = store.session_get(sid).await.unwrap().unwrap();
         let owners = crate::turns::mcp_owners(&facts);
         assert_eq!((!rows.is_empty(), !owners.is_empty()), (is_open, is_open));
     }
@@ -1392,7 +1392,7 @@ async fn a_member_creates_a_session_only_in_an_own_project() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(facts.session.owner_id.as_ref(), Some(&bob));
+    assert_eq!(facts.owner_id.as_ref(), Some(&bob));
     assert_eq!(facts.root.as_ref(), Some(&his));
 
     // With two own projects the member names one.
@@ -1563,5 +1563,72 @@ async fn a_host_hears_of_a_deletion_while_the_session_is_still_there() {
         assert_eq!(heard, [("deleting", true), ("deleted", false)], "{path}");
     }
     drop((g, store));
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn the_scope_of_a_member_is_open_only_in_an_open_own_project() {
+    let home = Shadow::new();
+    let area = home.0.join("people");
+    let folder = |name: &str| {
+        let folder = area.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let (his, old) = (folder("bob"), folder("bob-old"));
+    crate::host::runtime::member::reserve(&area).unwrap();
+    let path = home.0.join("vis.mdb");
+    let bob = provision(&SqliteStore::open(&path).unwrap(), "bob").unwrap();
+    let (store, opened, worker) =
+        NativeStore::start(path.to_string_lossy().into_owned(), home.0.clone()).unwrap();
+    assert_eq!(opened.await.unwrap(), Ok(()));
+    let [open, closed, loose, intruder] = store
+        .call(move |w| {
+            let session = |owner: Option<&String>, root: &str| {
+                w.db.session_create(&db::NewSession {
+                    root: root.into(),
+                    owner_id: owner.cloned(),
+                    claimed: Some(true),
+                    ..Default::default()
+                })
+            };
+            let filed = |root: &str| {
+                let project = w.db.project_create(&db::NewProject {
+                    owner_id: Some(bob.clone()),
+                    name: "Personal".into(),
+                    root: Some(root.into()),
+                    ..Default::default()
+                })?;
+                let id = session(Some(&bob), root)?;
+                w.db.session_set_project(&id, Some(&project.id))?;
+                Ok::<_, db::Error>((id, project.id))
+            };
+            let (open, _) = filed(&his)?;
+            let (closed, archived) = filed(&old)?;
+            let archive = db::ProjectPatch {
+                archived: Some(true),
+                ..Default::default()
+            };
+            w.db.project_update(&archived, &archive)?;
+            Ok([
+                open,
+                closed,
+                session(Some(&bob), &his)?,
+                session(None, &his)?,
+            ])
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        for (id, is_open) in [(&open, true), (&closed, false), (&loose, false)] {
+            let scope = super::session_scope::scope_of(&store, id).await.unwrap();
+            assert!(scope.is_member());
+            assert_eq!(scope.project_epoch != u64::MAX, is_open);
+        }
+        // The gateway owner has no session in the folder of a member.
+        assert!(store.session_scope(intruder.clone()).await.is_err());
+        assert!(store.session_get(intruder.clone()).await.is_err());
+    }
+    drop(store);
     worker.join().unwrap();
 }

@@ -1,7 +1,7 @@
 //! A generation belongs to one session, not to the person or to the path text.
 use std::{collections::BTreeMap, sync::PoisonError, time::Duration};
 use vis_codec::lock::Lock;
-use vis_gateway_core::store::SessionFacts;
+use vis_gateway_core::store::{Binding, SessionFacts};
 
 pub(super) static HAND_OVER: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
@@ -34,7 +34,11 @@ pub(crate) fn accepts(sid: &str, epoch: u64) -> bool {
 }
 
 pub(crate) fn current(facts: &SessionFacts) -> bool {
-    accepts(&facts.session.id, facts.project_epoch)
+    is_bound(facts.binding())
+}
+
+pub(super) fn is_bound(session: Binding<'_>) -> bool {
+    accepts(session.id, session.project_epoch)
 }
 
 static DIRECT_BLOCKS: Lock<BTreeMap<String, usize>> = Lock::new(BTreeMap::new());

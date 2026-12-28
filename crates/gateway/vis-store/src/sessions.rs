@@ -120,6 +120,52 @@ pub struct DeletedSessionTree {
     pub extension_session_ids: Vec<String>,
 }
 
+/// Where a session works and whose it is. It is one small row for the checks before each work.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionScope {
+    pub state_id: Option<SessionStateId>,
+    /// The ID of the root row of the latest state.
+    pub root_id: Option<String>,
+    pub root: Option<String>,
+    pub owner_id: Option<String>,
+    pub project_id: Option<String>,
+    pub runtime_id: String,
+    pub title: Option<String>,
+    /// The provider of the model that the person chose for the session.
+    pub provider: Option<String>,
+    pub is_archived: bool,
+    pub project: SessionProject,
+}
+
+/// The project of a session, as far as it opens or closes the session for work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionProject {
+    Archived,
+    /// It has the owner and the folder of the session.
+    Own,
+    /// No project, or one with another owner or another folder.
+    Other,
+}
+
+impl SessionProject {
+    pub fn new(is_archived: bool, is_own: bool) -> Self {
+        match (is_archived, is_own) {
+            (true, _) => Self::Archived,
+            (false, true) => Self::Own,
+            (false, false) => Self::Other,
+        }
+    }
+
+    /// Whether the session takes no new work. A member works only in an own project.
+    pub fn is_closed(self, is_member: bool) -> bool {
+        match self {
+            Self::Archived => true,
+            Self::Own => false,
+            Self::Other => is_member,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionPageFacts {
     pub session: SessionRecord,

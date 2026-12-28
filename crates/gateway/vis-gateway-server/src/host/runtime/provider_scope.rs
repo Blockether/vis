@@ -522,9 +522,7 @@ impl Installed {
             ))
             .await;
         let facts = self.store.session_scope(session.into()).await?;
-        let Some(facts) =
-            facts.filter(|facts| facts.session.archived_at.is_none() && !facts.is_member())
-        else {
+        let Some(facts) = facts.filter(|facts| !facts.is_archived && !facts.is_member()) else {
             scopes.remove(session);
             return Ok(None);
         };
@@ -534,7 +532,7 @@ impl Installed {
         let root = facts.root.as_ref().map(PathBuf::from);
         let root = root.map(|root| root.canonicalize().unwrap_or(root));
         let sources = ConfigSources::from_saved(sources?.get(vis_config::SESSION_SOURCES));
-        let runtime = &facts.session.runtime_id;
+        let runtime = &facts.runtime_id;
         let (home, user) = host_roots(&self.home).map_err(|_| config_error())?;
         if !crate::host::extensions::layers(&home, &user, root.as_deref())
             .any(|(layer, path)| layer.enabled(sources) && path.is_dir())
@@ -617,7 +615,7 @@ impl Installed {
             lease: Some(lease.clone()),
         };
         let now = self.store.session_scope(session.into()).await?;
-        if now.is_none_or(|now| now.root != facts.root || now.session.archived_at.is_some()) {
+        if now.is_none_or(|now| now.root != facts.root || now.is_archived) {
             // Another request can use this catalog. It ends when it is idle.
             ended.store(true, Ordering::SeqCst);
             return Err(revoked());

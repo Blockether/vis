@@ -82,7 +82,7 @@ use vis_gateway_core::{
     extensions::ProviderDeclaration,
     ports::{Clock, Random},
     services::{Configuration, ExtensionCounts},
-    store::{ModelPin, NewSession, SessionFacts, Store},
+    store::{Binding, ModelPin, NewSession, SessionFacts, Store},
 };
 use vis_guest::jail::files::{Authority, Identity};
 #[cfg(unix)]
@@ -1706,7 +1706,7 @@ impl LazyWorker {
         // A dropped evaluation may have left a save in flight.
         take_folds(&self.folds, &self.block_folds).await;
         // A kept worker does not see that the project of a member closed meanwhile.
-        if let Err(error) = check_open_project(&self.store, &self.facts).await {
+        if let Err(error) = check_open_project(&self.store, self.facts.binding()).await {
             *slot = None;
             self.live.replace(None);
             self.prior.replace(None);
@@ -2522,7 +2522,7 @@ impl LazyWorker {
     }
 
     async fn start(&self, config: Config, shell_on: bool) -> io::Result<retained::Worker> {
-        check_open_project(&self.store, &self.facts).await?;
+        check_open_project(&self.store, self.facts.binding()).await?;
         let sandboxes = config.sandboxes().map_err(io::Error::other)?;
         let raw = config.raw();
         let package = interpreter::bind_scope(self.package.clone(), &self.home).await?;
@@ -2860,24 +2860,22 @@ pub(super) fn prepare(
 
 /// The files choose the sandbox of a session, so a member must have the folder that
 /// the host gave to this owner. Any other folder would get the sandbox of the gateway owner.
-pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
+pub(super) fn check_member_root(session: Binding<'_>) -> io::Result<()> {
     #[cfg(feature = "identity-bootstrap")]
-    let is_own = facts
+    let is_own = session
         .root
-        .as_deref()
-        .zip(facts.session.owner_id.as_deref())
+        .zip(session.owner_id)
         .is_some_and(|(root, owner)| member::belongs(root, owner));
     #[cfg(not(feature = "identity-bootstrap"))]
     let is_own = false;
     #[cfg(feature = "identity-bootstrap")]
-    let is_foreign = !facts.is_member()
-        && facts
+    let is_foreign = !session.is_member()
+        && session
             .root
-            .as_deref()
             .is_some_and(|root| member::owns(Path::new(root)));
     #[cfg(not(feature = "identity-bootstrap"))]
     let is_foreign = false;
-    if is_foreign || (facts.is_member() && !is_own) {
+    if is_foreign || (session.is_member() && !is_own) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "This session does not belong to its folder.",
@@ -2888,35 +2886,36 @@ pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
 
 /// Check the folder, and for a member also that the project of the session is still
 /// open. The facts of a session can be older than a change of its project.
-pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) -> io::Result<()> {
-    if !project_work::current(facts) {
+pub(super) async fn check_open_project(store: &dyn Store, session: Binding<'_>) -> io::Result<()> {
+    if !project_work::is_bound(session) {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
-    check_member_root(facts)?;
-    if !facts.is_member() {
+    check_member_root(session)?;
+    if !session.is_member() {
         return Ok(());
     }
     let failed = |_| io::Error::other("Cannot read the project of the session.");
     let live = store
-        .session_scope(facts.session.id.clone())
+        .session_scope(session.id.to_owned())
         .await
         .map_err(failed)?
         .filter(|live| {
-            live.root == facts.root
-                && live.session.owner_id == facts.session.owner_id
-                && live.session.project_id == facts.session.project_id
-                && project_work::current(live)
+            let live = live.binding();
+            live.root == session.root
+                && live.owner_id == session.owner_id
+                && live.project_id == session.project_id
+                && project_work::is_bound(live)
         });
-    let project = match live.and_then(|live| live.session.project_id) {
+    let project = match live.and_then(|live| live.project_id) {
         Some(id) => store.project_get(id).await.map_err(failed)?,
         None => None,
     };
     let is_open = project.is_some_and(|project| {
         project.archived_at.is_none()
-            && Some(&project.owner_id) == facts.session.owner_id.as_ref()
-            && project.root == facts.root
+            && Some(project.owner_id.as_str()) == session.owner_id
+            && project.root.as_deref() == session.root
     });
-    if is_open && project_work::current(facts) {
+    if is_open && project_work::is_bound(session) {
         return Ok(());
     }
     Err(io::Error::new(

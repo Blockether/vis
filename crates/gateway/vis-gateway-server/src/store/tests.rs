@@ -27,6 +27,7 @@ mod council_scope;
 #[cfg(feature = "identity-bootstrap")]
 mod member;
 mod session_facts;
+mod session_scope;
 
 #[test]
 fn full_disk_explains_how_to_retry() {

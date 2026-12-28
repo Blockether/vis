@@ -739,7 +739,7 @@ impl Events for NativeEvents {
 
     fn load_session<'a>(&'a self, sid: &'a str) -> ApiFuture<'a, Option<LoadedSession>> {
         Box::pin(async move {
-            let Some(facts) = self.store.session_scope(sid.to_owned()).await? else {
+            let Some(facts) = self.store.session_get(sid.to_owned()).await? else {
                 return Ok(None);
             };
             self.touch_session(sid);

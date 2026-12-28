@@ -65,6 +65,7 @@ pub trait SessionStore {
     /// The sessions of `ids` that the store has.
     fn sessions_known(&self, ids: &[String]) -> Result<BTreeSet<String>>;
     fn session_page(&self, id: &str) -> Result<Option<SessionPageFacts>>;
+    fn session_scope(&self, id: &str) -> Result<Option<SessionScope>>;
     /// The pages of a list, in the order of the list.
     fn session_pages(&self, filter: &SessionListFilter) -> Result<Vec<SessionPageFacts>>;
     fn session_resolve_id(&self, selector: &str) -> Result<Option<String>>;

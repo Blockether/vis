@@ -14,7 +14,7 @@ use vis_engine::driver::Run;
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, Configuration, Routing, ThinkingSetting},
-    store::{ModelPin, SessionFacts, Store as _},
+    store::{Binding, ModelPin, SessionFacts, Store as _},
 };
 use vis_llm::Observer;
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
@@ -222,9 +222,9 @@ fn set_app_client(
 
 /// The project of a session: its canonical root, else the session itself. Project providers
 /// keep their health under this key, so every turn of the project sees it (rule 6).
-pub(in crate::host) fn project_key(facts: &SessionFacts) -> String {
-    facts.root.as_deref().map_or_else(
-        || facts.session.id.clone(),
+pub(in crate::host) fn project_key(session: Binding<'_>) -> String {
+    session.root.map_or_else(
+        || session.id.to_owned(),
         |root| {
             let path = std::path::Path::new(root);
             path.canonicalize()
@@ -369,7 +369,7 @@ impl HostHooks for Hooks {
     fn project_key<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<String>> {
         Box::pin(async move {
             let facts = self.store.session_scope(session.into()).await?;
-            Ok(facts.as_ref().map(project_key))
+            Ok(facts.map(|facts| project_key(facts.binding())))
         })
     }
 

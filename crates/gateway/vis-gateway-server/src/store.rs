@@ -585,32 +585,30 @@ impl NativeStore {
         })
     }
 
-    /// Make an answer from the page of a session. The store thread observes a new or changed
-    /// identity, because its caches depend on it. The page of a known session is a small read.
+    /// Make an answer from the row of a session. The store thread observes a new or changed
+    /// identity, because its caches depend on it. The row of a known session is a small read.
     #[track_caller]
-    fn session<T: Send + 'static>(
+    fn session<R: context::Identified, T: Send + 'static>(
         &self,
         id: String,
-        make: fn(&dyn db::Store, db::SessionPageFacts) -> db::Result<T>,
-    ) -> StoreFuture<'_, Option<T>> {
+        make: fn(&dyn db::Store, R) -> db::Result<T>,
+    ) -> impl Future<Output = StoreResult<Option<T>>> + Send {
         let place = Location::caller();
-        Box::pin(async move {
+        async move {
             let known = self
                 .direct
-                .read(&self.home, place, |r| match r.db.session_page(&id)? {
-                    Some(page) if self.identities.has(&id, &page) => make(r.db, page).map(Some),
+                .read(&self.home, place, |r| match R::read(r.db, &id)? {
+                    Some(row) if self.identities.has(&id, &row) => make(r.db, row).map(Some),
                     _ => Ok(None),
                 });
             if let Ok(Ok(Some(answer))) = known {
                 return Ok(Some(answer));
             }
             self.call_at(place, move |w| {
-                w.session_page(&id)?
-                    .map(|page| make(&*w.db, page))
-                    .transpose()
+                w.observed(&id)?.map(|row| make(&*w.db, row)).transpose()
             })
             .await
-        })
+        }
     }
 
     #[cfg(any(
@@ -889,7 +887,7 @@ pub(crate) struct BlockInputs {
 
 impl NativeStore {
     pub(crate) fn block_inputs(&self, id: String) -> StoreFuture<'_, BlockInputs> {
-        let inputs = self.session(id, |db, page| {
+        let inputs = self.session(id, |db, page: db::SessionPageFacts| {
             let session = db.session_settings(&page.session.id)?;
             let project = if let Some(pid) = page.session.project_id {
                 db.project_get(&pid)?
@@ -1338,7 +1336,7 @@ impl Store for NativeStore {
         }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.work_facts(id, true)
+        self.work_facts(id)
     }
     fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<TurnRoute>> {
         self.read(move |r| r.db.session_route(&sid))
@@ -1346,14 +1344,14 @@ impl Store for NativeStore {
     fn session_pinned(&self, sid: String) -> StoreFuture<'_, bool> {
         self.read(move |r| r.db.session_pinned(&sid))
     }
-    fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.work_facts(id, false)
+    fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionScope>> {
+        self.work_scope(id)
     }
     fn session_is_owned(&self, id: String, owner: String) -> StoreFuture<'_, bool> {
         self.read(move |r| r.db.session_is_owned(&id, &owner))
     }
     fn session_record(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session(id, |_, page| Ok(scope(page, true)))
+        Box::pin(self.session(id, |_, page: db::SessionPageFacts| Ok(scope(page, true))))
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
         self.read(move |r| {

@@ -202,7 +202,7 @@ pub(super) fn tell_agent(gw: &Gateway, entry: &Entry, send: &Submission) {
     let turns = gw.services().turns.clone();
     let (view_id, id) = (entry.id.clone(), send.id.clone());
     gw.ports().spawner.spawn(Box::pin(async move {
-        let sent = match desk.store.session_scope(sid).await {
+        let sent = match desk.store.session_get(sid).await {
             Ok(Some(session)) => {
                 let query = Query::default();
                 let (op, turn_id) = (Operation::Submit(message), String::new());

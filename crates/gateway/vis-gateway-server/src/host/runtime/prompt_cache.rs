@@ -443,7 +443,7 @@ async fn warm_recent(host: Weak<Installed>) {
         .unwrap_or_default()
     {
         let Some(host) = host.upgrade() else { return };
-        if let Ok(Some(facts)) = store.session_scope(id).await {
+        if let Ok(Some(facts)) = store.session_get(id).await {
             let _ = host.inspect_prompt(facts, Default::default()).await;
         }
     }

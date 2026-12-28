@@ -8,7 +8,7 @@ use vis_gateway_core::{
     ApiError, Request, Response,
     ports::BoxFuture,
     services::{ApiFuture, Configuration, FileCall, FileContent, FileHost, FileReply},
-    store::{SessionFacts, Store},
+    store::{SessionScope, Store},
 };
 use vis_guest::Namespace;
 use vis_policy::{Policy, Rule};
@@ -56,11 +56,11 @@ pub(super) async fn grant(
     configuration: &Configuration,
     sid: String,
 ) -> Result<FileGrant, ApiError> {
-    let facts = session_facts(store, &sid).await?;
+    let facts = session_scope(store, &sid).await?;
     grant_for(store, configuration, sid, facts).await
 }
 
-async fn session_facts(store: &dyn Store, sid: &str) -> Result<SessionFacts, ApiError> {
+async fn session_scope(store: &dyn Store, sid: &str) -> Result<SessionScope, ApiError> {
     store
         .session_scope(sid.to_owned())
         .await?
@@ -71,9 +71,9 @@ async fn grant_for(
     store: &dyn Store,
     configuration: &Configuration,
     sid: String,
-    facts: SessionFacts,
+    facts: SessionScope,
 ) -> Result<FileGrant, ApiError> {
-    runtime::check_open_project(store, &facts)
+    runtime::check_open_project(store, facts.binding())
         .await
         .map_err(|_| denied())?;
     let is_member = facts.is_member();
@@ -222,7 +222,7 @@ impl FileHost for SessionFiles {
                 return self.picker().await?.pick(call).await;
             }
             let sid = sid.ok_or_else(unavailable)?;
-            let facts = session_facts(&*self.store, &sid).await?;
+            let facts = session_scope(&*self.store, &sid).await?;
             // These programs run on the gateway host, outside the jail.
             if facts.is_member() && matches!(call, FileCall::Open { .. } | FileCall::Openers) {
                 return Err(denied());

@@ -119,7 +119,7 @@ impl Launcher for FencedLauncher {
             // For a member this only checks the live seat; the earlier project
             // check handles store reads and the gateway owner's filesystem checks.
             if self.facts.is_member() {
-                check_member_root(&self.facts)?;
+                check_member_root(self.facts.binding())?;
             }
             self.inner.spawn(command, purpose, stdio)
         })

@@ -180,7 +180,7 @@ async fn session(
         return Err(missing());
     }
     let store = &g.services().store;
-    let session = store.session_scope(sid.to_ascii_lowercase()).await?;
+    let session = store.session_get(sid.to_ascii_lowercase()).await?;
     session.ok_or_else(missing)
 }
 

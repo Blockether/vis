@@ -62,6 +62,21 @@ const PAGE_BY_ID: Select<SessionPageFacts> =
     select!(PAGE, SESSION_FROM, PAGE_ROOT, " WHERE s.id=?1");
 const PAGE_LIST: Select<SessionPageFacts> = select!(PAGE, LIST_FROM, PAGE_ROOT, LIST_WHERE);
 
+const SCOPE: Columns<SessionScope> = columns!(SessionScope {
+    state_id: "st.id" => Cells::id_or_none,
+    root_id: "st.root_id",
+    root: "r.root",
+    owner_id: "s.owner_id",
+    project_id: "s.project_id",
+    runtime_id: "s.runtime_id",
+    title: "st.title",
+    provider: "CASE WHEN s.llm_pref_model<>'' THEN s.llm_pref_provider END",
+    is_archived: "s.archived_at IS NOT NULL",
+    project: "p.archived_at IS NOT NULL,
+        p.id IS NOT NULL AND p.owner_id IS s.owner_id AND p.root IS r.root" => session_project,
+});
+const SCOPE_BY_ID: Select<SessionScope> = select!(SCOPE, SESSION_FROM, PAGE_ROOT, " WHERE s.id=?1");
+
 const LISTED: Columns<SessionListRow> = columns!(SessionListRow {
     id: "s.id",
     channel: "s.channel",
@@ -121,6 +136,10 @@ fn goal(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionGoal>> {
 /// An origin that this gateway does not know is absent.
 fn origin(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionOrigin>> {
     cells.json_or(|origin| serde_json::from_value(origin).ok())
+}
+
+fn session_project(cells: &mut Cells<'_>) -> rusqlite::Result<SessionProject> {
+    Ok(SessionProject::new(cells.get()?, cells.get()?))
 }
 
 /// A model without its provider is no choice: the router cannot use it.
@@ -324,6 +343,10 @@ impl SessionStore for SqliteStore {
             page.team = crate::agents::team_count(db, id)?;
             Ok(Some(page))
         })
+    }
+
+    fn session_scope(&self, id: &str) -> vis_store::Result<Option<SessionScope>> {
+        self.read(|db| SCOPE_BY_ID.one(db, [id]))
     }
 
     fn session_pages(

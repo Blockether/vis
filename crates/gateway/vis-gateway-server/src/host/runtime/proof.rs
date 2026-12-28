@@ -82,7 +82,7 @@ mod session_launch {
         change: impl FnOnce(),
     ) {
         // Both factories have already passed the early check when the change happens.
-        check_open_project(store, facts).await.unwrap();
+        check_open_project(store, facts.binding()).await.unwrap();
         let launch = |with_probe: &Arc<SpawnProbe>, before_spawn: &mut dyn FnMut()| {
             Session::launch(
                 Launch {
@@ -402,11 +402,7 @@ async fn a_direct_block_discards_output_that_finishes_with_an_old_project_genera
     })
     .await;
     assert_eq!(result.unwrap_err().kind(), "session/project-changed");
-    let fresh = store
-        .session_scope(facts.session.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let fresh = store.session_get(facts.session.id).await.unwrap().unwrap();
     let response = direct_block(&fresh, async { Ok(("new output".into(), false)) }).await;
     assert_eq!(response.unwrap(), ("new output".into(), false));
     drop(store);
@@ -834,7 +830,7 @@ def token():
                 .unwrap();
             fs::write(home.join("SYSTEM.md"), "HOME-PROMPT").unwrap();
             fs::write(temp.0.join("AGENTS.md"), "PARENT-GUIDANCE").unwrap();
-            let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
+            let bobs = store.session_get(member.clone()).await.unwrap().unwrap();
             assert!(bobs.is_member() && !facts.is_member());
             let mut seen = Vec::new();
             for facts in [&facts, &bobs] {
@@ -908,7 +904,7 @@ def token():
                 |sid: String| crate::host::files::grant(&host.store, &host.configuration, sid);
             assert!(grant(facts.session.id.clone()).await.is_ok());
             assert_eq!(grant(member.clone()).await.err().unwrap().status, 403);
-            let bobs = store.session_scope(member.clone()).await.unwrap().unwrap();
+            let bobs = store.session_get(member.clone()).await.unwrap().unwrap();
             // The orphaned session is refused before a worker can even be selected.
             let error = host.worker(&bobs, "proof", None, None).await.err().unwrap();
             assert_eq!(
@@ -930,7 +926,7 @@ def token():
             let opens = |root: &Path| {
                 let mut facts = bobs.clone();
                 facts.root = Some(root.to_string_lossy().into_owned());
-                check_member_root(&facts).is_ok()
+                check_member_root(facts.binding()).is_ok()
             };
             assert_eq!(
                 [&own, &foreign, &free].map(|root| opens(root)),
@@ -938,7 +934,7 @@ def token():
             );
             // The project file picks the runtime of the owner, never of a member.
             fs::write(project.join("vis.yml"), "runtime: missing-runtime\n").unwrap();
-            let bob = store.session_scope(member.clone()).await.unwrap().unwrap();
+            let bob = store.session_get(member.clone()).await.unwrap().unwrap();
             let new = |owner: Option<String>| NewSession {
                 owner,
                 root: Some(project.to_string_lossy().into_owned()),
@@ -984,7 +980,7 @@ def token():
                 .unwrap();
             fs::write(own.join("vis.yml"), "agent_name: From project\n").unwrap();
             let bobs = store
-                .session_scope(made.facts.session.id.clone())
+                .session_get(made.facts.session.id.clone())
                 .await
                 .unwrap()
                 .unwrap();
@@ -1470,19 +1466,31 @@ async fn a_member_session_needs_an_open_project() {
     .await;
     assert_eq!(openers.unwrap_err().status, 403);
     drop(files);
-    let mut seen = vec![check_open_project(&store, &made.facts).await.is_ok()];
+    let mut seen = vec![
+        check_open_project(&store, made.facts.binding())
+            .await
+            .is_ok(),
+    ];
     archive(true).await.unwrap();
-    seen.push(check_open_project(&store, &made.facts).await.is_ok());
+    seen.push(
+        check_open_project(&store, made.facts.binding())
+            .await
+            .is_ok(),
+    );
     archive(false).await.unwrap();
-    seen.push(check_open_project(&store, &made.facts).await.is_ok());
+    seen.push(
+        check_open_project(&store, made.facts.binding())
+            .await
+            .is_ok(),
+    );
     let fresh = store
         .session_scope(made.facts.session.id.clone())
         .await
         .unwrap()
         .unwrap();
-    seen.push(check_open_project(&store, &fresh).await.is_ok());
+    seen.push(check_open_project(&store, fresh.binding()).await.is_ok());
     store.project_delete(project.id.clone()).await.unwrap();
-    seen.push(check_open_project(&store, &fresh).await.is_ok());
+    seen.push(check_open_project(&store, fresh.binding()).await.is_ok());
     assert_eq!(seen, [true, false, false, true, false]);
     drop(store);
     worker.join().unwrap();
