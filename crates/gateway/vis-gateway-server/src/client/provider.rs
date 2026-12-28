@@ -751,6 +751,39 @@ mod tests {
     }
 
     #[test]
+    fn the_help_of_status_names_the_keys_and_the_states_of_the_output() {
+        let words = ["providers", "status", "--help"].map(str::to_owned);
+        let (_, vis_cli::Command::Display(help)) = vis_cli::parse(words) else {
+            panic!("no help");
+        };
+        let words = |start: &str| -> Vec<&str> {
+            let mut lines = help.stdout.lines().map(str::trim);
+            let line = lines.find_map(|line| line.strip_prefix(start)).unwrap();
+            line.split([' ', ',', '.'])
+                .filter(|word| !["", "and", "when", "known"].contains(word))
+                .collect()
+        };
+        let status = json!({"is_authenticated":true,"error":"No answer."});
+        let status = Status::deserialize(status).unwrap();
+        let record = json!(Record::new("test", "Test", status));
+        let mut named = words("Keys: ");
+        named.sort_unstable();
+        let mut keys: Vec<_> = record.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(named, keys);
+        let states = words("state is ");
+        for state in [
+            AuthState::Degraded,
+            AuthState::Rejected,
+            AuthState::SignedOut,
+            AuthState::Unverified,
+            AuthState::Verified,
+        ] {
+            assert!(states.contains(&state.wire()), "{}", state.wire());
+        }
+    }
+
+    #[test]
     fn a_sign_in_of_a_newer_gateway_still_reads() {
         let flow = json!({"flow_id":"f","kind":"new","callback_mode":"new","purpose":"new"});
         let flow = Flow::deserialize(flow).unwrap();

@@ -146,8 +146,8 @@ pub(super) const EXTRA: &[(&[&str], &str)] = &[(
     &["providers", "status"],
     "JSON OUTPUT
   One object for a named provider, else an array with one object for each provider.
-  Keys: provider, label, authenticated, state, and source, account_type and error when known.
-  state is verified, rejected, degraded (usable; live check unavailable) or unverified.
+  Keys: provider, label, authenticated, state, and error when known.
+  state is verified, rejected, degraded (usable; live check unavailable), unverified or signed_out.
 EXIT STATUS
   With a provider name:
     0  the provider is authenticated and verified
