@@ -302,27 +302,41 @@ impl RenameWatch {
     }
 }
 
+/// How often to look for an interval without a write into an ancestor.
+const LOOKS: usize = 5;
+
 fn verify_set<'a>(
     directories: impl Iterator<Item = &'a Directory> + Clone,
     between: impl FnOnce(),
 ) -> Result<(), Invalid> {
-    // Bracket one common interval for the entire set, including ancestors.
-    // Never combine a target from one pass with protected roots from another.
-    let mut watch = RenameWatch::new()?;
-    for directory in directories.clone() {
-        watch.include(directory)?;
-    }
-    let observations = directories
-        .clone()
-        .map(Directory::observation)
-        .collect::<Result<Vec<_>, _>>()?;
-    between();
-    for (directory, before) in directories.zip(observations) {
-        if directory.observation()? != before {
-            return Err(Invalid);
+    let observe = || {
+        directories
+            .clone()
+            .map(Directory::observation)
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let mut between = Some(between);
+    for _ in 0..LOOKS {
+        // Bracket one common interval for the entire set, including ancestors.
+        // Never combine a target from one pass with protected roots from another.
+        let mut watch = RenameWatch::new()?;
+        for directory in directories.clone() {
+            watch.include(directory)?;
         }
+        let before = observe()?;
+        if let Some(between) = between.take() {
+            between();
+        }
+        let after = observe()?;
+        // A rename or another object denies at once.
+        watch.quiet()?;
+        if before == after {
+            return Ok(());
+        }
+        // Another program wrote into an ancestor, such as a home or a temporary
+        // folder. That changes its ctime too, so look at a new interval.
     }
-    watch.quiet()
+    Err(Invalid)
 }
 
 #[cfg(target_os = "linux")]
@@ -352,6 +366,27 @@ fn a_rename_and_restore_is_not_quiet() {
     let result = watch.quiet();
     std::fs::remove_dir_all(base).unwrap();
     assert!(result.is_err());
+}
+
+/// Another program can write beside the target at any time, for example in a home folder.
+#[test]
+fn a_write_beside_the_target_is_no_rename() {
+    let (_, base) = crate::host::runtime::scratch::create("vis-beside-").unwrap();
+    let base = base.canonicalize().unwrap();
+    let work = base.join("work");
+    let moved = base.join("moved");
+    std::fs::create_dir(&work).unwrap();
+    let target = Directory::pin(&work).unwrap();
+    let written = verify_set([&target].into_iter(), || {
+        std::fs::write(base.join("history"), "x").unwrap();
+    });
+    let restored = verify_set([&target].into_iter(), || {
+        std::fs::rename(&work, &moved).unwrap();
+        std::fs::rename(&moved, &work).unwrap();
+    });
+    std::fs::remove_dir_all(base).unwrap();
+    assert!(written.is_ok());
+    assert!(restored.is_err());
 }
 
 #[test]
