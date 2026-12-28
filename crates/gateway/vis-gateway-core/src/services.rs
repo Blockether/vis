@@ -280,6 +280,15 @@ pub trait Events: Send + Sync {
     fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
+    /// An automatic title belongs to the project generation that produced it.
+    fn renamed_at<'a>(
+        &'a self,
+        _session: &'a str,
+        _title: &'a str,
+        _project_epoch: u64,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
     /// The replay floor for a new snapshot.
     fn cursor(&self, session: &str) -> i64 {
         i64::try_from(self.hub().cursor(session)).unwrap_or(i64::MAX)

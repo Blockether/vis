@@ -269,6 +269,9 @@ struct Toggles {
 
 /// Whether the host gave the folder of this session to its member. The owner needs none.
 pub(super) fn has_seat(facts: &SessionFacts) -> bool {
+    if !crate::host::project_work::current(facts) {
+        return false;
+    }
     #[cfg(feature = "identity-bootstrap")]
     let belongs = crate::host::runtime::member::belongs;
     #[cfg(not(feature = "identity-bootstrap"))]

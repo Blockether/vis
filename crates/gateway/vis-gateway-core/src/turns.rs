@@ -130,7 +130,7 @@ pub trait Turns: Send + Sync {
     }
 
     /// Hold an activation for one direct block, so that its tool callbacks run.
-    fn begin_block(&self, _session: &str, _activation: &str) {}
+    fn begin_block(&self, _session: &str, _activation: &str, _epoch: u64) {}
 
     /// Release the activation that `begin_block` held.
     fn end_block(&self, _session: &str, _activation: &str) {}

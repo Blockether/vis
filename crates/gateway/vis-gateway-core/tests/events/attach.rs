@@ -40,6 +40,7 @@ impl Store for Sessions {
                 is_claimed: false,
                 was_failed: false,
                 was_interrupted: false,
+                project_epoch: 0,
                 team: vis_contract::agents::TeamCounts::default(),
             }))
         })
@@ -849,7 +850,7 @@ fn a_direct_block_holds_its_activation_while_it_runs() {
     #[derive(Default)]
     struct Held(Lock<Vec<(String, String)>>);
     impl Turns for Held {
-        fn begin_block(&self, session: &str, activation: &str) {
+        fn begin_block(&self, session: &str, activation: &str, _epoch: u64) {
             self.0.lock().push((session.into(), activation.into()));
         }
         fn end_block(&self, session: &str, activation: &str) {

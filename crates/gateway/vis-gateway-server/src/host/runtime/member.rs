@@ -53,15 +53,7 @@ static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
 /// comes back. Change it only with `PLACES` locked, or a late `bind` could pass.
 static ENDED: Lock<BTreeSet<String>> = Lock::new(BTreeSet::new());
 
-/// Shared by each hand-over to a client or a worker, exclusive for a removal.
-static HAND_OVER: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
-/// Ask for the access of a person and hand the result over in one step. A removal waits
-/// for `work`, so nothing leaves after `end` returned. `work` must not call this again.
-pub(crate) fn hand_over<T>(work: impl FnOnce() -> T) -> T {
-    let _shared = HAND_OVER.read().unwrap_or_else(PoisonError::into_inner);
-    work()
-}
+use crate::host::project_work::HAND_OVER;
 
 #[cfg(test)]
 pub(crate) fn is_handing_over() -> bool {
@@ -107,7 +99,7 @@ pub(crate) fn revoke<E>(
 fn a_removal_writes_without_stalling_another_person() {
     revoke("slow-withdrawal", || {
         let (sent, received) = std::sync::mpsc::channel();
-        std::thread::spawn(move || hand_over(|| sent.send(()).ok()));
+        std::thread::spawn(move || crate::host::hand_over(|| sent.send(()).ok()));
         received.recv_timeout(std::time::Duration::from_secs(2))
     })
     .unwrap();

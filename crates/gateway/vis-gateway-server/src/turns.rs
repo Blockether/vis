@@ -45,8 +45,10 @@ pub(crate) mod usage;
 mod voice;
 use crate::{events::NativeEvents, server::NativeRandom, store::NativeStore};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::collections::HashSet;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -320,12 +322,14 @@ pub(crate) fn has_access(owner: Option<&str>) -> bool {
 
 impl ActiveRun {
     /// Whether the person of this run still has access to the gateway.
-    fn has_access(&self) -> bool {
-        has_access(self.owner.as_deref())
+    fn has_access(&self, sid: &str) -> bool {
+        crate::host::project_work::accepts(sid, self.project_epoch)
+            && has_access(self.owner.as_deref())
     }
 }
 
 struct ActiveRun {
+    project_epoch: u64,
     /// The owner row of the session. A removal of the person stops the run by it.
     owner: Option<String>,
     automation: bool,
@@ -384,13 +388,21 @@ struct Inner {
     tasks: Lock<JoinSet<()>>,
     runs: Lock<Runs>,
     /// Activations of direct blocks (POST /v1/sessions/:sid/run), as (session, activation).
-    blocks: Lock<HashSet<(String, String)>>,
+    blocks: Lock<HashMap<(String, String), u64>>,
     owner: vis_store::PendingOwner,
     waiting_for_owner: AtomicBool,
     titling: Arc<vis_engine::title::Titling>,
 }
 #[derive(Clone)]
 pub(crate) struct NativeTurns(Arc<Inner>);
+
+#[derive(Default)]
+pub(crate) struct WeakTurns(Weak<Inner>);
+impl WeakTurns {
+    pub(crate) fn upgrade(&self) -> Option<NativeTurns> {
+        self.0.upgrade().map(NativeTurns)
+    }
+}
 impl NativeTurns {
     pub(crate) fn with_factories(
         store: Arc<NativeStore>,
@@ -398,7 +410,7 @@ impl NativeTurns {
         clock: Arc<dyn WallClock>,
         factories: Arc<dyn Factories>,
     ) -> Self {
-        Self(Arc::new(Inner {
+        let turns = Self(Arc::new(Inner {
             store,
             events,
             owner: vis_store::PendingOwner {
@@ -417,7 +429,46 @@ impl NativeTurns {
             blocks: Default::default(),
             waiting_for_owner: AtomicBool::new(false),
             titling: Arc::default(),
-        }))
+        }));
+        turns
+            .0
+            .store
+            .turns
+            .replace(WeakTurns(Arc::downgrade(&turns.0)));
+        turns
+    }
+
+    pub(crate) async fn stop_project(&self, ids: &[String]) -> Result<(), ApiError> {
+        let active = {
+            let runs = self.0.runs.lock();
+            ids.iter()
+                .filter_map(|sid| runs.active.get(sid).map(|run| run.cancel.clone()))
+                .collect::<Vec<_>>()
+        };
+        for cancel in active {
+            cancel.stop();
+        }
+        for sid in ids {
+            self.end_work(None, sid).await?;
+        }
+        // Never abandon a checkpoint while its driver can still settle it.
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            for sid in ids {
+                let state = self.session(sid);
+                loop {
+                    let slot = state.lock().await;
+                    if !self.0.runs.lock().active.contains_key(sid) {
+                        break;
+                    }
+                    let changed = slot.changed.clone();
+                    let wait = changed.notified();
+                    drop(slot);
+                    wait.await;
+                }
+            }
+        })
+        .await
+        .map_err(|_| ApiError::new(409, "project-busy", "The previous work is still stopping."))
     }
     /// Stop all work of a removed person.
     #[cfg(feature = "identity-bootstrap")]
@@ -451,7 +502,7 @@ impl NativeTurns {
         }
         for sid in ids {
             // One session that fails must not keep the others alive.
-            if let Err(error) = self.end_work(owner, &sid).await {
+            if let Err(error) = self.end_work(Some(owner), &sid).await {
                 glog!(session = sid; "Cannot stop the work of a removed person: {error:?}");
                 result = Err(error);
             }
@@ -460,16 +511,18 @@ impl NativeTurns {
     }
 
     /// Empty the queue of the session and stop its turn, if it belongs to `owner`.
-    #[cfg(feature = "identity-bootstrap")]
-    async fn end_work(&self, owner: &str, sid: &str) -> Result<(), ApiError> {
+    async fn end_work(&self, owner: Option<&str>, sid: &str) -> Result<(), ApiError> {
         let Some(facts) = self.0.store.session_record(sid.to_owned()).await? else {
             return Ok(());
         };
-        if facts.session.owner_id.as_deref() != Some(owner) {
+        if owner.is_some() && facts.session.owner_id.as_deref() != owner {
             return Ok(());
         }
         let state = self.session(sid);
         let mut slot = state.lock().await;
+        if let Some(task) = slot.prediction.take() {
+            task.abort();
+        }
         let saved = async {
             self.load(&mut slot, sid).await?;
             let mut queue = slot.queue.clone();
@@ -737,7 +790,12 @@ impl NativeTurns {
         let sid = facts.session.id.clone();
         // Both normal launches and recovered turns pass through this boundary.
         if let Some(gw) = self.gateway() {
-            execution.provider = guard::guarded(execution.provider, Arc::downgrade(&gw), &sid);
+            execution.provider = guard::guarded(
+                execution.provider,
+                Arc::downgrade(&gw),
+                &sid,
+                facts.project_epoch,
+            );
         }
         if facts.is_member() {
             execution.provider = guard::private(execution.provider);
@@ -753,6 +811,7 @@ impl NativeTurns {
             runs.active.insert(
                 sid.clone(),
                 ActiveRun {
+                    project_epoch: facts.project_epoch,
                     owner: facts.session.owner_id.clone(),
                     automation: turn.input.automation,
                     turn_id: turn.turn_id.clone(),
@@ -773,6 +832,7 @@ impl NativeTurns {
                 let mut slot = state.lock().await;
                 if slot.queue.running() != Some(&id) || slot.live.is_some() {
                     this.0.runs.lock().remove(&sid, &run_id);
+                    slot.changed.notify_waiters();
                     return;
                 }
                 if slot
@@ -1073,6 +1133,7 @@ impl NativeTurns {
                 // A drain that sees no active run also sees each parked one.
                 let mut runs = this.0.runs.lock();
                 runs.remove(&sid, &run_id);
+                slot.changed.notify_waiters();
                 runs.parked = runs.parked.saturating_add(usize::from(parked));
             }
             let (landing, count, content) = match result {
@@ -1156,13 +1217,13 @@ impl NativeTurns {
                 if predict && restart::has_seat(&facts) && landing == Landing::Completed && slot.queue.running().is_none()
                     && answer.is_some() && let Some(sample) = policy.sample.take()
                 {
-                    slot.prediction = this.predict(&sid, &id, sample);
+                    slot.prediction = this.predict(&sid, facts.project_epoch, &id, sample);
                 }
             }
             slot.finish_settlement();
             drop(slot);
             // Only a successful turn earns the cosmetic model call.
-            this.title_after_turn(&sid, request, answer.unwrap_or_default(), model_turn && landing == Landing::Completed && restart::has_seat(&facts));
+            this.title_after_turn(&sid, facts.project_epoch, request, answer.unwrap_or_default(), model_turn && landing == Landing::Completed && restart::has_seat(&facts));
             if let (Some(agent), Some(gw)) = (child, this.gateway()) {
                 let status = match landing {
                     Landing::UserCancelled => AgentStatus::Cancelled,
@@ -1647,8 +1708,11 @@ impl Turns for NativeTurns {
         self.0.suspended.lock().contains_key(sid)
     }
 
-    fn begin_block(&self, sid: &str, activation: &str) {
-        self.0.blocks.lock().insert((sid.into(), activation.into()));
+    fn begin_block(&self, sid: &str, activation: &str, epoch: u64) {
+        self.0
+            .blocks
+            .lock()
+            .insert((sid.into(), activation.into()), epoch);
     }
 
     fn end_block(&self, sid: &str, activation: &str) {
@@ -1664,13 +1728,12 @@ impl Turns for NativeTurns {
             .lock()
             .active
             .get(sid)
-            .is_some_and(|active| active.turn_id == activation && active.has_access())
-            || self
-                .0
-                .blocks
-                .lock()
-                .iter()
-                .any(|(session, held)| session == sid && held == activation)
+            .is_some_and(|active| active.turn_id == activation && active.has_access(sid))
+            || self.0.blocks.lock().iter().any(|((session, held), epoch)| {
+                session == sid
+                    && held == activation
+                    && crate::host::project_work::accepts(sid, *epoch)
+            })
     }
 
     fn council_source(&self, sid: &str, activation: &str) -> Option<CouncilOrigin> {
@@ -1682,7 +1745,7 @@ impl Turns for NativeTurns {
         runs.active
             .iter()
             // A stopped turn reads no more pings, although its tool can still unwind.
-            .filter(|(_, run)| !run.cancel.stopped())
+            .filter(|(sid, run)| !run.cancel.stopped() && run.has_access(sid))
             .filter_map(|(sid, run)| {
                 Some(council::Member {
                     session_id: sid.clone(),
@@ -2591,13 +2654,17 @@ impl NativeTurns {
             .filter(|active| {
                 active.turn_id == run.turn_id && active.run_id == run.run_id && !active.landed
             })
-            .map(|active| active.owner.clone());
-        let Some(owner) = current else {
+            .map(|active| (active.owner.clone(), active.project_epoch));
+        let Some((owner, epoch)) = current else {
             return Err(RunError::StaleRun);
         };
         // The work of a removed person stays silent. An error here would also stop the
         // driver before the end of the turn, which everybody must still see.
-        let is_open = has_access(owner.as_deref());
+        let access = || {
+            crate::host::project_work::accepts(&run.session_id, epoch)
+                && has_access(owner.as_deref())
+        };
+        let is_open = access();
         if !is_open && event.turn_end().is_none() {
             return Ok(());
         }
@@ -2608,17 +2675,13 @@ impl NativeTurns {
         }
         // Ask again when the event leaves: the access can end while it waits.
         let keep = |event: &mut Payload| {
-            if has_access(owner.as_deref()) {
+            if access() {
                 return true;
             }
             let Some(end) = event.turn_end() else {
                 return false;
             };
-            let mut end = end.clone();
-            end.content = None;
-            end.steps = Default::default();
-            end.error = None;
-            *event = end.into();
+            *event = vis_contract::event::TurnEnded::new(end.turn_id.clone(), end.status).into();
             true
         };
         let is_kept = !matches!(event, Payload::TurnProgress(_));
@@ -3797,7 +3860,7 @@ mod tests {
         let events = Arc::new(NativeEvents::new(store.clone(), clock.clone()));
         let turns = NativeTurns::with_factories(store, events, clock, Arc::new(NoExecution));
         let before = turns.active_activation(&sid, "block");
-        turns.begin_block(&sid, "block");
+        turns.begin_block(&sid, "block", 0);
         let held = (
             turns.active_activation(&sid, "block"),
             turns.active_activation(&sid, "other"),
@@ -3906,6 +3969,7 @@ mod tests {
         turns.0.runs.lock().active.insert(
             sid.clone(),
             ActiveRun {
+                project_epoch: 0,
                 owner: None,
                 automation: false,
                 turn_id: run.turn_id.clone(),

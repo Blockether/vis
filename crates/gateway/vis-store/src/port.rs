@@ -149,6 +149,8 @@ pub trait NavigationStore {
     fn space_add_session(&self, id: &str, sid: &str) -> Result<bool>;
     fn space_remove_session(&self, id: &str, sid: &str) -> Result<bool>;
     fn space_session_ids(&self, id: &str) -> Result<Vec<String>>;
+    /// Local sessions whose current directory moves with this project root.
+    fn sessions_at_root(&self, root: &str) -> Result<Vec<String>>;
     fn project_session_ids(&self, id: &str) -> Result<Vec<String>>;
     fn session_read_marks(&self, reader: &str) -> Result<BTreeMap<String, i64>>;
     fn session_seed_read_marks(

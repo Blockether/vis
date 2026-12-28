@@ -1232,6 +1232,7 @@ fn check_tool_fields(automation: bool) {
                 h.turns.0.runs.lock().active.insert(
                     leader.into(),
                     ActiveRun {
+                        project_epoch: 0,
                         owner: None,
                         automation: true,
                         turn_id: "team".into(),
@@ -1782,10 +1783,10 @@ fn title_after_cancellation_keeps_the_opening_topic() {
         let opening = "The session froze";
         h.turns.title_at_start(&sid, opening, true).await;
         h.turns
-            .title_after_turn(&sid, opening.into(), String::new(), false);
+            .title_after_turn(&sid, 0, opening.into(), String::new(), false);
         h.turns.title_at_start(&sid, "OPRAW!P", true).await;
         h.turns
-            .title_after_turn(&sid, "OPRAW!P".into(), String::new(), true);
+            .title_after_turn(&sid, 0, "OPRAW!P".into(), String::new(), true);
         h.until(async || title(&h, &sid).await == "Frozen session")
             .await;
         {
@@ -2534,6 +2535,83 @@ fn a_member_does_not_read_the_message_of_a_provider_that_fails() {
 
 #[cfg(feature = "identity-bootstrap")]
 #[test]
+fn a_project_change_stops_old_work_without_removing_the_person() {
+    run(async {
+        for archive in [false, true] {
+            let home = Home::new();
+            let script = Arc::new(Script::default());
+            script.hold("First.");
+            script.reply("Fresh.");
+            let h = Harness::start(
+                &home,
+                Scripted {
+                    script: script.clone(),
+                    titles: false,
+                },
+                "{}",
+            )
+            .await;
+            let sid = if archive {
+                member_session(&home.db(), &member_folder(&home).to_string_lossy()).1
+            } else {
+                h.session(None).await
+            };
+            let before = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+            let pid = before.session.project_id.as_ref().unwrap();
+            let project = format!("/v1/projects/{pid}");
+            let turns = format!("/v1/sessions/{sid}/turns");
+            let first = h.submit(&sid, json!({"request":"work"})).await;
+            let tid = first["turn_id"].as_str().unwrap();
+            h.until(async || script.calls.lock().len() == 1).await;
+            h.submit(&sid, json!({"request":"waiting"})).await;
+            let patch = async |body| {
+                let (code, response) = h.call("PATCH", &project, body).await;
+                assert_eq!(code, 200, "{response}");
+            };
+            patch(json!({"name":"New title"})).await;
+            assert!(h.turns.active_activation(&sid, tid));
+            let next = home.0.join("next");
+            std::fs::create_dir(&next).unwrap();
+            if archive {
+                assert_ne!(h.call("PATCH", &project, json!({"root":next})).await.0, 200);
+                assert!(h.turns.active_activation(&sid, tid));
+                patch(json!({"archived":true})).await;
+            } else {
+                patch(json!({"root":next})).await;
+            }
+            assert!(
+                !h.turns.active_activation(&sid, tid),
+                "old activation: archive={archive}"
+            );
+            assert!(h.host.released.lock().contains(&sid));
+            script.release.notify_one();
+            h.until(async || status(&h, &sid, tid).await == "cancelled")
+                .await;
+            if archive {
+                assert_eq!(
+                    h.call("POST", &turns, json!({"request":"late"})).await.0,
+                    403
+                );
+                patch(json!({"archived":false})).await;
+            }
+            assert!(!restart::has_seat(&before), "old rights revived");
+            let fresh = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+            assert!(restart::has_seat(&fresh));
+            if !archive {
+                assert_eq!(fresh.root.as_deref(), next.to_str());
+            }
+            let last = h.submit(&sid, json!({"request":"fresh"})).await;
+            let last = last["turn_id"].as_str().unwrap();
+            h.until(async || status(&h, &sid, last).await == "completed")
+                .await;
+            assert_eq!(script.calls.lock().len(), 2);
+            h.stop().await;
+        }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
 fn a_removed_person_leaves_no_running_or_waiting_work() {
     run(async {
         let home = Home::new();
@@ -2983,6 +3061,104 @@ fn the_agent_of_a_removed_person_stops_while_the_store_hangs() {
 
 #[cfg(feature = "identity-bootstrap")]
 #[test]
+fn a_project_change_invalidates_blocks_and_unassigned_sessions_at_the_same_root() {
+    run(async {
+        let home = Home::new();
+        let h = Harness::start(
+            &home,
+            Scripted {
+                script: Arc::new(Script::default()),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(None).await;
+        let loose = h.session(None).await;
+        let facts = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+        let pid = facts.session.project_id.unwrap();
+        use vis_store::NavigationStore as _;
+        home.db().session_set_project(&loose, None).unwrap();
+        let old = h.store.session_scope(loose.clone()).await.unwrap().unwrap();
+        assert!(old.session.project_id.is_none());
+        h.turns.begin_block(&sid, "old-block", facts.project_epoch);
+        assert!(h.turns.active_activation(&sid, "old-block"));
+        let next = home.0.join("next");
+        std::fs::create_dir(&next).unwrap();
+        let (code, response) = h
+            .call(
+                "PATCH",
+                &format!("/v1/projects/{pid}"),
+                json!({"root":next}),
+            )
+            .await;
+        assert_eq!(code, 200, "{response}");
+        let fresh = h.store.session_scope(loose.clone()).await.unwrap().unwrap();
+        assert_eq!(fresh.root.as_deref(), next.to_str());
+        assert_eq!(
+            (
+                h.turns.active_activation(&sid, "old-block"),
+                restart::has_seat(&old)
+            ),
+            (false, false)
+        );
+        h.turns.end_block(&sid, "old-block");
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_project_change_before_recovery_discards_old_checkpoints() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        let start = async || {
+            Harness::start(
+                &home,
+                Scripted {
+                    script: script.clone(),
+                    titles: false,
+                },
+                "{}",
+            )
+            .await
+        };
+        let h = start().await;
+        let sid = h.session(None).await;
+        let pid = h
+            .store
+            .session_scope(sid.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .session
+            .project_id
+            .unwrap();
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        h.submit(&sid, json!({"request":"waiting"})).await;
+        h.stop().await;
+        let h = start().await;
+        h.store.disown_pending_turns().await.unwrap();
+        assert_eq!(h.store.pending_turns().await.unwrap().turns.len(), 2);
+        let project = format!("/v1/projects/{pid}");
+        for archived in [true, false] {
+            let (code, response) = h
+                .call("PATCH", &project, json!({"archived":archived}))
+                .await;
+            assert_eq!(code, 200, "{response}");
+        }
+        assert!(h.store.pending_turns().await.unwrap().turns.is_empty());
+        Turns::restore(&h.turns).await.unwrap();
+        assert_eq!(script.calls.lock().len(), 1);
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
 fn a_restart_resumes_no_work_of_a_person_without_access() {
     use crate::host::runtime::member;
     run(async {
@@ -3034,6 +3210,52 @@ fn a_restart_resumes_no_work_of_a_person_without_access() {
             h.stop().await;
             member::forget_test_binding(&folder);
         }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_stored_mention_alone_never_wakes_a_live_member_on_restart() {
+    use vis_store::CouncilStore as _;
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        let start = async || {
+            Harness::start(
+                &home,
+                Scripted {
+                    script: script.clone(),
+                    titles: false,
+                },
+                "{}",
+            )
+            .await
+        };
+        let h = start().await;
+        let folder = member_folder(&home);
+        let (_, sid) = member_session(&home.db(), folder.to_str().unwrap());
+        let sender = h.session(None).await;
+        let entry = vis_store::NewCouncilEntry {
+            activation_id: "old".into(),
+            title: Some("Wake".into()),
+            content: "old mention".into(),
+            fingerprint: "fingerprint".into(),
+            ..vis_store::NewCouncilEntry::new("g".into(), sender, "old".into())
+        };
+        home.db()
+            .council_insert(&entry, std::slice::from_ref(&sid), false)
+            .unwrap();
+        assert_eq!(home.db().council_pending(&sid, "g", 1).unwrap().len(), 1);
+        h.stop().await;
+        let h = start().await;
+        h.store.disown_pending_turns().await.unwrap();
+        Turns::restore(&h.turns).await.unwrap();
+        let facts = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+        assert!(restart::has_seat(&facts));
+        assert!(!h.turns.has_pending_turn(&sid).await.unwrap());
+        assert!(script.calls.lock().is_empty());
+        h.stop().await;
+        crate::host::runtime::member::forget_test_binding(&folder);
     });
 }
 

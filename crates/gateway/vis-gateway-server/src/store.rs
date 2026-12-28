@@ -50,6 +50,7 @@ pub(crate) mod folds;
 ))]
 pub(crate) mod guest_files;
 mod image_replay;
+mod project_change;
 pub(crate) use delivered::Untold;
 pub(crate) use image_replay::ImageReplay;
 mod direct;
@@ -304,6 +305,7 @@ enum Job {
 
 #[derive(Clone)]
 pub(crate) struct NativeStore {
+    pub(crate) turns: std::sync::Arc<vis_codec::lock::Lock<crate::turns::WeakTurns>>,
     public: context::Public,
     shells: context::ShellSamples,
     identities: context::Identities,
@@ -440,6 +442,7 @@ impl NativeStore {
     fn handle(jobs: mpsc::Sender<Job>, home: PathBuf) -> Self {
         Self {
             jobs,
+            turns: Default::default(),
             public: Default::default(),
             shells: Default::default(),
             identities: Default::default(),
@@ -768,6 +771,7 @@ fn project(mut p: db::ProjectRecord) -> Project {
 fn scope(page: db::SessionPageFacts, is_claimed: bool) -> SessionFacts {
     let session = page.session;
     SessionFacts {
+        project_epoch: crate::host::project_work::generation(&session.id),
         last_activity_ms: session.created_at,
         answer_count: 0,
         turn_count: 0,
@@ -1277,20 +1281,10 @@ impl Store for NativeStore {
         })
     }
     fn project_patch(&self, id: String, patch: ProjectPatch) -> StoreFuture<'_, Option<Project>> {
-        changed(self.call(move |w| {
-            if let Some(root) = patch.root.as_deref()
-                && let Some(before) = w.db.project_get(&id)?
-            {
-                w.keep_apart(&before.owner_id, Some(root))?;
-            }
-            Ok(w.db.project_update(&id, &patch)?.map(project))
-        }))
+        self.change_project(id, Some(patch))
     }
     fn project_delete(&self, id: String) -> StoreFuture<'_, ()> {
-        changed(self.call(move |w| {
-            w.db.project_delete(&id)?;
-            Ok(())
-        }))
+        Box::pin(async move { self.change_project(id, None).await.map(drop) })
     }
     fn project_members(&self, id: String) -> StoreFuture<'_, Vec<String>> {
         self.read(move |r| r.db.project_session_ids(&id))
@@ -1350,9 +1344,7 @@ impl Store for NativeStore {
         }))
     }
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session(id, |db, page| {
-            open_session(page, |page| facts(db, page, true))
-        })
+        self.work_facts(id, true)
     }
     fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<TurnRoute>> {
         self.read(move |r| r.db.session_route(&sid))
@@ -1361,9 +1353,7 @@ impl Store for NativeStore {
         self.read(move |r| r.db.session_pinned(&sid))
     }
     fn session_scope(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
-        self.session(id, |_, page| {
-            open_session(page, |page| Ok(scope(page, true)))
-        })
+        self.work_facts(id, false)
     }
     fn session_is_owned(&self, id: String, owner: String) -> StoreFuture<'_, bool> {
         self.read(move |r| r.db.session_is_owned(&id, &owner))
@@ -1678,6 +1668,21 @@ impl Store for NativeStore {
             w.session_facts(&id)
         })
     }
+    fn session_auto_title(
+        &self,
+        id: String,
+        title: String,
+        project_epoch: u64,
+    ) -> StoreFuture<'_, bool> {
+        self.call(move |w| {
+            crate::host::hand_over(|| {
+                if !crate::host::project_work::accepts(&id, project_epoch) {
+                    return Ok(false);
+                }
+                w.db.session_update_title(&id, Some(&title))
+            })
+        })
+    }
     fn session_change_root(
         &self,
         id: String,
@@ -1983,6 +1988,126 @@ fn failed_note_writes_expire_cached_rows_and_reads_retry() {
     assert!(views.app_notes(sid).is_err());
     fs::write(path, b"[]").unwrap();
     assert!(views.app_notes(sid).unwrap().1.is_empty());
+}
+
+#[cfg(test)]
+mod title_races {
+    use super::*;
+    use crate::{events::NativeEvents, host::project_work};
+    use std::{
+        cell::Cell,
+        sync::Arc,
+        task::{Context, Waker},
+    };
+    use vis_engine::title::Titling;
+    use vis_gateway_core::{
+        Config, Gateway, Ports,
+        ports::Readiness,
+        services::{Events, Services},
+        testing::{CountedIds, InlineSpawner, ManualClock},
+    };
+
+    async fn title_session() -> (NativeStore, Gateway, SessionFacts, thread::JoinHandle<()>) {
+        let (store, opened, worker) =
+            NativeStore::start(":memory:".into(), std::env::temp_dir()).unwrap();
+        opened.await.unwrap().unwrap();
+        let facts = store
+            .session_create(NewSession::default())
+            .await
+            .unwrap()
+            .facts;
+        let clock = Arc::new(ManualClock::default());
+        let events = Arc::new(NativeEvents::new(Arc::new(store.clone()), clock.clone()));
+        events.created(&facts);
+        let gateway = Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock,
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: Arc::new(store.clone()),
+                events,
+                ..Services::default()
+            },
+        );
+        (store, gateway, facts, worker)
+    }
+
+    #[tokio::test]
+    async fn automatic_title_cannot_write_after_waiting_on_the_store_thread() {
+        let (store, gateway, facts, worker) = title_session().await;
+        let sid = &facts.session.id;
+        let epoch = facts.project_epoch;
+        let (started, waiting) = oneshot::channel();
+        let (resume, held) = oneshot::channel::<()>();
+        let block = Cell::new(Some((started, held)));
+        let checks = Cell::new(0);
+        let titling = Titling::default();
+        let title = titling.at_start(&gateway, (sid, epoch), "Opening topic", |sid, epoch| {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                let (started, held) = block.take().unwrap();
+                let mut pending = store.call(move |_| {
+                    started.send(()).unwrap();
+                    held.blocking_recv().unwrap();
+                    Ok(())
+                });
+                // Queue a write ahead of the title; its completion need not be polled.
+                assert!(
+                    pending
+                        .as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+            }
+            project_work::accepts(sid, epoch)
+        });
+        let change = async {
+            waiting.await.unwrap();
+            drop(project_work::Fence::close(vec![sid.clone()]).unwrap());
+            resume.send(()).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(title, change)
+        })
+        .await
+        .unwrap();
+        let saved = store.session_get(sid.clone()).await.unwrap().unwrap();
+        drop(gateway);
+        drop(store);
+        worker.join().unwrap();
+        assert_eq!(saved.session.title, facts.session.title);
+    }
+
+    #[tokio::test]
+    async fn automatic_title_cannot_publish_with_a_new_project_generation() {
+        let (store, gateway, facts, worker) = title_session().await;
+        let sid = &facts.session.id;
+        let epoch = facts.project_epoch;
+        let checks = Cell::new(0);
+        let before = gateway.services().events.hub().head(sid);
+        Titling::default()
+            .at_start(&gateway, (sid, epoch), "Opening topic", |sid, epoch| {
+                checks.set(checks.get() + 1);
+                let accepted = project_work::accepts(sid, epoch);
+                if checks.get() == 3 {
+                    // The write succeeded and the caller's check passed, but the event has not begun.
+                    drop(project_work::Fence::close(vec![sid.to_owned()]).unwrap());
+                }
+                accepted
+            })
+            .await;
+        let after = gateway.services().events.hub().head(sid);
+        let saved = store.session_get(sid.clone()).await.unwrap().unwrap();
+        drop(gateway);
+        drop(store);
+        worker.join().unwrap();
+        assert_eq!(saved.session.title.as_deref(), Some("Opening topic"));
+        assert_eq!(after, before);
+    }
 }
 
 #[cfg(test)]

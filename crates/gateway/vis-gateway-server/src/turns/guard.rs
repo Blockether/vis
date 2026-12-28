@@ -3,6 +3,7 @@
 //! a value stored after it reached the transcript, a session title or an MCP sampling
 //! request. Markers stay as they are.
 
+use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
@@ -20,6 +21,7 @@ pub(crate) struct Guarded {
     inner: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: String,
+    epoch: u64,
     sampling: bool,
 }
 
@@ -28,8 +30,9 @@ pub(crate) fn guarded(
     provider: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: &str,
+    epoch: u64,
 ) -> Arc<dyn Provider> {
-    wrap(provider, gateway, sid, false)
+    wrap(provider, gateway, sid, epoch, false)
 }
 
 /// The server supplies all text of a sampling request, including the system prompt.
@@ -37,17 +40,20 @@ pub(crate) fn sampling(
     provider: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: &str,
+    epoch: u64,
 ) -> Arc<dyn Provider> {
-    wrap(provider, gateway, sid, true)
+    wrap(provider, gateway, sid, epoch, true)
 }
 
 fn wrap(
     provider: Arc<dyn Provider>,
     gateway: Weak<Gateway>,
     sid: &str,
+    epoch: u64,
     sampling: bool,
 ) -> Arc<dyn Provider> {
     Arc::new(Guarded {
+        epoch,
         sampling,
         inner: provider,
         gateway,
@@ -72,8 +78,71 @@ impl Provider for Guarded {
             if gw.secrets().lock().revision() != revision {
                 mask(&gw, &self.sid, &mut call).await?;
             }
-            self.inner.request(call).await
+            let mut request = while_current(&self.sid, self.epoch, || self.inner.request(call))
+                .ok_or_else(project_changed)?;
+            let inner = poll_fn(|cx| {
+                while_current(&self.sid, self.epoch, || request.as_mut().poll(cx))
+                    .unwrap_or_else(|| Poll::Ready(Err(project_changed())))
+            })
+            .await?;
+            Ok(Box::pin(ProjectStream {
+                inner: Some(inner),
+                sid: self.sid.clone(),
+                epoch: self.epoch,
+            }) as Stream)
         })
+    }
+}
+
+/// Serialize each synchronous handover with a project change. Pending work
+/// leaves the lock before the executor waits for its next wakeup.
+fn while_current<T>(sid: &str, epoch: u64, work: impl FnOnce() -> T) -> Option<T> {
+    crate::host::hand_over(|| crate::host::project_work::accepts(sid, epoch).then(work))
+}
+
+fn project_changed() -> StreamFailure {
+    StreamFailure {
+        code: Some("project-changed".into()),
+        message: "The project changed while the model request was running.".into(),
+        status: None,
+        reached_output: false,
+    }
+}
+
+/// The driver only starts its transport when the stream is polled.
+struct ProjectStream {
+    inner: Option<Stream>,
+    sid: String,
+    epoch: u64,
+}
+
+impl ProviderStream for ProjectStream {
+    fn observe_input(self: Pin<&mut Self>, observer: InputObserver) {
+        let this = self.get_mut();
+        if let Some(inner) = &mut this.inner {
+            let _ = while_current(&this.sid, this.epoch, || {
+                inner.as_mut().observe_input(observer)
+            });
+        }
+    }
+
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<ProviderFrame>> {
+        let this = self.get_mut();
+        let Some(inner) = &mut this.inner else {
+            return Poll::Ready(None);
+        };
+        match while_current(&this.sid, this.epoch, || inner.as_mut().poll_frame(cx)) {
+            Some(Poll::Ready(None)) => {
+                this.inner = None;
+                Poll::Ready(None)
+            }
+            Some(frame) => frame,
+            None => {
+                // Drop pending transport work outside the handover lock.
+                this.inner = None;
+                Poll::Ready(Some(ProviderFrame::Failure(project_changed())))
+            }
+        }
     }
 }
 
@@ -354,7 +423,7 @@ mod tests {
         }
         let gateway = without_a_store();
         let call = call_with(CanonicalRequest::default());
-        let provider = guarded(Arc::new(Closed), Arc::downgrade(&gateway), "sid");
+        let provider = guarded(Arc::new(Closed), Arc::downgrade(&gateway), "sid", 0);
         let refusal = provider.request(call).await.err().unwrap();
         assert_eq!(refusal.code.as_deref(), Some("secrets-unavailable"));
     }
@@ -413,8 +482,90 @@ mod tests {
 
     /// What the provider gets for these tool results.
     async fn sent(results: &[&str], is_found_elsewhere: bool) -> String {
-        let turns = Arc::new(Finds::default());
-        let gateway = Arc::new(Gateway::with_services(
+        dispatch(results, is_found_elsewhere, false).await
+    }
+
+    struct Deferred(bool);
+
+    impl Provider for Deferred {
+        fn request(&self, _: CallRequest) -> BoxFuture<'_, Result<Stream, StreamFailure>> {
+            Box::pin(async move {
+                if self.0 {
+                    tokio::task::yield_now().await;
+                }
+                Ok(Box::pin(Deferred(false)) as Stream)
+            })
+        }
+    }
+
+    impl ProviderStream for Deferred {
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<ProviderFrame>> {
+            if !self.0 {
+                self.0 = true;
+                return Poll::Pending;
+            }
+            Poll::Ready(Some(ProviderFrame::Reply(Box::default())))
+        }
+    }
+
+    fn close(sid: &str) {
+        drop(crate::host::project_work::Fence::close(vec![sid.to_owned()]).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_project_change_rejects_a_pending_provider_future() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        let sid = "pending-provider-future";
+        let provider = guarded(Arc::new(Deferred(true)), Arc::downgrade(&gateway), sid, 0);
+        let mut future = provider.request(call_with(CanonicalRequest::default()));
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(future.as_mut().poll(&mut cx).is_pending());
+        close(sid);
+        let Poll::Ready(Err(failure)) = future.as_mut().poll(&mut cx) else {
+            panic!("a revoked provider future was polled again");
+        };
+        assert_eq!(failure, project_changed());
+    }
+
+    #[tokio::test]
+    async fn a_project_change_rejects_initial_and_pending_provider_streams() {
+        let gateway = gateway_with_jail(Arc::new(Finds::default()));
+        for (sid, poll_before_change) in
+            [("before-stream-poll", false), ("after-stream-poll", true)]
+        {
+            let provider = guarded(Arc::new(Deferred(false)), Arc::downgrade(&gateway), sid, 0);
+            let mut stream = provider
+                .request(call_with(CanonicalRequest::default()))
+                .await
+                .unwrap();
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            if poll_before_change {
+                assert!(stream.as_mut().poll_frame(&mut cx).is_pending());
+            }
+            close(sid);
+            assert_eq!(
+                stream.as_mut().poll_frame(&mut cx),
+                Poll::Ready(Some(ProviderFrame::Failure(project_changed())))
+            );
+            assert_eq!(stream.as_mut().poll_frame(&mut cx), Poll::Ready(None));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_project_change_rejects_the_old_provider() {
+        assert!(dispatch(&["private"], false, true).await.is_empty());
+        assert!(
+            dispatch(&["private"], false, false)
+                .await
+                .contains("private")
+        );
+    }
+
+    fn gateway_with_jail(turns: Arc<Finds>) -> Arc<Gateway> {
+        Arc::new(Gateway::with_services(
             vis_gateway_core::Config::default(),
             vis_gateway_core::Ports {
                 clock: Arc::new(ManualClock::default()),
@@ -424,10 +575,15 @@ mod tests {
             vis_gateway_core::ports::Readiness::Ready,
             Services {
                 store: Arc::new(Jailed),
-                turns: turns.clone(),
+                turns,
                 ..Services::default()
             },
-        ));
+        ))
+    }
+
+    async fn dispatch(results: &[&str], is_found_elsewhere: bool, stale: bool) -> String {
+        let turns = Arc::new(Finds::default());
+        let gateway = gateway_with_jail(turns.clone());
         if is_found_elsewhere {
             turns.0.set(Arc::downgrade(&gateway)).unwrap();
         }
@@ -444,7 +600,16 @@ mod tests {
             ..CanonicalRequest::default()
         };
         let sent = Arc::new(Sent::default());
-        let provider = guarded(sent.clone(), Arc::downgrade(&gateway), "sid");
+        let sid = if stale { "stale-provider" } else { "sid" };
+        let provider = guarded(
+            sent.clone(),
+            Arc::downgrade(&gateway),
+            sid,
+            crate::host::project_work::generation(sid),
+        );
+        if stale {
+            drop(crate::host::project_work::Fence::close(vec![sid.to_owned()]).unwrap());
+        }
         drop(provider.request(call_with(request)).await);
         sent.0.lock().clone()
     }

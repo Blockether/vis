@@ -64,6 +64,49 @@ async fn setup() -> (NativeEvents, SessionFacts, Home) {
 }
 
 #[tokio::test]
+async fn a_project_change_stops_progress_waiting_for_the_leader() {
+    let (native, facts, _home) = setup().await;
+    let leader = facts.session.id;
+    let child = format!("child-{leader}");
+    let lock = native.lock(&leader);
+    let order = lock.lock().await;
+    let mut event = std::pin::pin!(CHILD.scope(
+        (child.clone(), 0),
+        native.publish_view(Some(&leader), 900, question(&leader, "old"), true)
+    ));
+    assert!(
+        std::future::poll_fn(|cx| std::task::Poll::Ready(event.as_mut().poll(cx).is_pending()))
+            .await
+    );
+    drop(crate::host::project_work::Fence::close(vec![child]).unwrap());
+    drop(order);
+    event.await.unwrap();
+    assert!(!native.awaiting(&leader));
+}
+
+#[tokio::test]
+async fn a_project_change_rejects_an_event_waiting_for_its_session() {
+    let (native, facts, _home) = setup().await;
+    let sid = facts.session.id;
+    let lock = native.lock(&sid);
+    let order = lock.lock().await;
+    let mut event = std::pin::pin!(native.publish(&sid, question(&sid, "old"), true));
+    assert!(
+        std::future::poll_fn(|cx| std::task::Poll::Ready(event.as_mut().poll(cx).is_pending()))
+            .await
+    );
+    drop(crate::host::project_work::Fence::close(vec![sid.clone()]).unwrap());
+    drop(order);
+    event.await.unwrap();
+    assert!(!native.awaiting(&sid));
+    native
+        .publish(&sid, question(&sid, "new"), true)
+        .await
+        .unwrap();
+    assert!(native.awaiting(&sid));
+}
+
+#[tokio::test]
 async fn event_session_checks_use_scope_without_loading_transcript_stats() {
     struct ScopeOnly(SessionFacts);
     impl Store for ScopeOnly {
@@ -393,6 +436,35 @@ async fn deletion_reclaims_session_usage_and_keeps_fleet_totals() {
     assert_eq!(metrics["turns_total"], 164);
     assert_eq!(metrics["sessions_tracked"], 0);
     assert!(rows.is_empty());
+}
+
+#[tokio::test]
+async fn a_project_change_settles_the_hub_without_old_output() {
+    let (native, facts, _home) = setup().await;
+    let sid = &facts.session.id;
+    native
+        .publish(
+            sid,
+            payload(Kind::TurnStarted, json!({"turn_id":"t"})),
+            true,
+        )
+        .await
+        .unwrap();
+    let cursor = native.hub.turn_start_seq(sid, "t").unwrap();
+    let _fence = crate::host::project_work::Fence::close(vec![sid.clone()]).unwrap();
+    let mut end = TurnEnded::new("t".into(), TurnSettledStatus::Cancelled);
+    end.error = Some("old output".into());
+    native.publish(sid, end.into(), true).await.unwrap();
+    assert!(native.hub.head(sid).unwrap() > cursor);
+    let mut stream = native
+        .hub
+        .subscribe_raw((sid.clone(), cursor as i64), 900, None);
+    assert_eq!(next(&mut stream)["type"], "subscription.ready");
+    let frame = next(&mut stream);
+    assert_eq!(frame["status"], "cancelled");
+    assert!(!frame.to_string().contains("old output"));
+    drop(stream);
+    assert!(native.release_session(sid));
 }
 
 #[tokio::test]

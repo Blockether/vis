@@ -77,6 +77,8 @@ pub struct ModelPin {
 
 #[derive(Clone, Debug)]
 pub struct SessionFacts {
+    /// Host-local generation of the project binding. Not a wire field.
+    pub project_epoch: u64,
     pub session: SessionRecord,
     /// The directory of the session.
     pub root: Option<String>,
@@ -345,6 +347,7 @@ pub trait Store: Send + Sync {
         session_create(input: NewSession) -> SessionCreation;
         session_pin_model(id: String, pin: ModelPref) -> ();
         session_patch(id: String, patch: SessionPatch) -> Option<SessionFacts>;
+        session_auto_title(id: String, title: String, project_epoch: u64) -> bool;
         session_change_root(id: String, root: String) -> Option<SessionFacts>;
         session_delete(id: String) -> Vec<String>;
         session_context(id: String) -> Option<SessionContext>;

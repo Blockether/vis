@@ -33,7 +33,11 @@ pub(crate) mod store_cleanup;
 
 #[cfg(windows)]
 use crate::compat::fs::{DirBuilderExt, canonicalize};
-use crate::{host::extensions::PackageLayer, policy_settings, server::NativeRandom};
+use crate::{
+    host::{extensions::PackageLayer, project_work},
+    policy_settings,
+    server::NativeRandom,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -102,6 +106,41 @@ use crate::store::{
     guest_files::{Active as AttachmentOwner, GuestFiles},
     turns::OpenRequest,
 };
+
+fn project_changed() -> ApiError {
+    ApiError::new(
+        409,
+        "session/project-changed",
+        "The project of this session changed. Run the block again in an open project.",
+    )
+}
+
+fn check_project_generation(facts: &SessionFacts) -> Result<(), ApiError> {
+    project_work::current(facts)
+        .then_some(())
+        .ok_or_else(project_changed)
+}
+
+async fn direct_block(
+    facts: &SessionFacts,
+    work: impl std::future::Future<Output = Result<(String, bool), ApiError>>,
+) -> Result<(String, bool), ApiError> {
+    let _active = project_work::DirectBlock::begin(facts).ok_or_else(project_changed)?;
+    // The select owns the work, so it drops before the acknowledgement.
+    let result = tokio::select! {
+        biased;
+        // Dropping the work also drops its invocation guard and stops the old worker.
+        () = project_work::changed(&facts.session.id, facts.project_epoch) => {
+            return Err(project_changed());
+        }
+        result = work => result,
+    };
+    // The generation may have changed during the last poll of the block.
+    project_work::hand_over(|| {
+        check_project_generation(facts)?;
+        result
+    })
+}
 
 /// Keep a session's gate alive only while a load holds or awaits it.
 #[derive(Default)]
@@ -570,7 +609,16 @@ impl Installed {
         id: String,
         source: String,
     ) -> Result<(String, bool), ApiError> {
-        let worker = self.worker(&facts, &id, None, None).await?.ok_or_else(|| {
+        direct_block(&facts, self.evaluate_block(&facts, id, source)).await
+    }
+
+    async fn evaluate_block(
+        self: &Arc<Self>,
+        facts: &SessionFacts,
+        id: String,
+        source: String,
+    ) -> Result<(String, bool), ApiError> {
+        let worker = self.worker(facts, &id, None, None).await?.ok_or_else(|| {
             ApiError::new(
                 503,
                 "runtime-unavailable",
@@ -581,7 +629,7 @@ impl Installed {
             .evaluate(
                 Invocation {
                     run: vis_engine::driver::Run {
-                        session_id: facts.session.id,
+                        session_id: facts.session.id.clone(),
                         turn_id: id.clone(),
                         run_id: id.clone(),
                     },
@@ -647,7 +695,9 @@ impl Installed {
         let gateway = self.gateway.lock().clone();
 
         let base = self.prompt_base(facts).await?;
-        let (lease, prior) = self.retained.checkout(&facts.session.id);
+        let (lease, prior) = project_work::hand_over(|| {
+            check_project_generation(facts).map(|()| self.retained.checkout(&facts.session.id))
+        })?;
         // A block run without a turn uses the kept worker too. Each run saves the state.
         let sources = base.sources;
         let extends = package.descriptor().roles.contains(&Role::Extension);
@@ -1216,8 +1266,18 @@ impl Drop for LazyWorker {
             self.prior.get_mut().take()
         };
         if let Some(entry) = entry {
-            self.lease.park(entry);
-            self.lease.arm();
+            // Do not put an old worker back into the idle pool after a fence.
+            let stale = project_work::hand_over(|| {
+                if project_work::current(&self.facts) {
+                    self.lease.park(entry);
+                    None
+                } else {
+                    Some(entry)
+                }
+            });
+            if stale.is_none() {
+                self.lease.arm();
+            }
         }
     }
 }
@@ -1615,9 +1675,7 @@ impl LazyWorker {
         // A dropped evaluation may have left a save in flight.
         take_folds(&self.folds, &self.block_folds).await;
         // A kept worker does not see that the project of a member closed meanwhile.
-        if self.facts.is_member()
-            && let Err(error) = check_open_project(&self.store, &self.facts).await
-        {
+        if let Err(error) = check_open_project(&self.store, &self.facts).await {
             *slot = None;
             self.live.replace(None);
             self.prior.replace(None);
@@ -2620,15 +2678,26 @@ impl LazyWorker {
             other_callbacks: None,
             skills: Some(self.skills.clone()),
         };
-        let session = Session::start(
+        let start = Session::start(
             scope,
             ports,
             factory,
             descriptor,
             self.tool_name.clone(),
             Object::from_iter([("timeout_ms".into(), 300_000.into())]),
-        )
-        .await
+        );
+        let session = if self.live_turn {
+            start.await
+        } else {
+            let starting = project_work::DirectBlock::begin(&self.facts)
+                .ok_or_else(|| io::Error::other(project_changed().message()))?;
+            // Launch uses a blocking thread. If the block drops the join, let this
+            // task finish and drop the orphaned session before acknowledging.
+            let (session, _starting) = tokio::spawn(async move { (start.await, starting) })
+                .await
+                .map_err(io::Error::other)?;
+            session
+        }
         .map_err(|fault| start_fault("Start worker", fault))?;
         let filesystem_roots = if can_read {
             let mut rows = vec![Root {
@@ -2764,6 +2833,9 @@ pub(super) fn check_member_root(facts: &SessionFacts) -> io::Result<()> {
 /// Check the folder, and for a member also that the project of the session is still
 /// open. The facts of a session can be older than a change of its project.
 pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) -> io::Result<()> {
+    if !crate::host::project_work::current(facts) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
     check_member_root(facts)?;
     if !facts.is_member() {
         return Ok(());
@@ -2773,7 +2845,12 @@ pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) 
         .session_scope(facts.session.id.clone())
         .await
         .map_err(failed)?
-        .filter(|live| live.root == facts.root && live.session.owner_id == facts.session.owner_id);
+        .filter(|live| {
+            live.root == facts.root
+                && live.session.owner_id == facts.session.owner_id
+                && live.session.project_id == facts.session.project_id
+                && crate::host::project_work::current(live)
+        });
     let project = match live.and_then(|live| live.session.project_id) {
         Some(id) => store.project_get(id).await.map_err(failed)?,
         None => None,
@@ -2783,7 +2860,7 @@ pub(super) async fn check_open_project(store: &dyn Store, facts: &SessionFacts) 
             && Some(&project.owner_id) == facts.session.owner_id.as_ref()
             && project.root == facts.root
     });
-    if is_open {
+    if is_open && crate::host::project_work::current(facts) {
         return Ok(());
     }
     Err(io::Error::new(

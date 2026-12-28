@@ -271,7 +271,7 @@ fn run_block<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a,
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot make a block ID."))?;
         let turns = g.services().turns.as_ref();
         let sid = facts.session.id.clone();
-        turns.begin_block(&sid, &activation);
+        turns.begin_block(&sid, &activation, facts.project_epoch);
         let _held = BlockHold {
             turns,
             sid: &sid,

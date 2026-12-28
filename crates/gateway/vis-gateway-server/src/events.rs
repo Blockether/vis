@@ -160,6 +160,11 @@ pub(crate) struct NativeEvents {
     pub(crate) turn_slots: TurnSlots,
 }
 
+tokio::task_local! {
+    // The source of a team update can change while the leader's publication waits.
+    static CHILD: (String, u64);
+}
+
 // The leader's publication checks its own row again after the asynchronous fanout.
 fn forward_progress(owner: Option<&str>, tracks: impl FnOnce() -> bool) -> bool {
     crate::turns::has_access(owner) && tracks()
@@ -341,9 +346,10 @@ impl NativeEvents {
         is_kept: bool,
         keep: impl FnOnce(&mut Payload) -> bool + Send,
     ) -> Result<(), SequenceError> {
+        let epoch = crate::host::project_work::generation(sid);
         let lock = self.lock(sid);
         let order = lock.lock().await;
-        self.publish_locked(order, sid, payload, is_kept, keep)
+        self.publish_locked(order, sid, payload, is_kept, epoch, keep)
             .await
     }
 
@@ -355,6 +361,7 @@ impl NativeEvents {
         sid: &str,
         mut payload: Payload,
         is_kept: bool,
+        epoch: u64,
         keep: impl FnOnce(&mut Payload) -> bool + Send,
     ) -> Result<(), SequenceError> {
         if let Payload::TurnStarted(start) = &mut payload {
@@ -379,9 +386,11 @@ impl NativeEvents {
             if !keep(&mut payload) {
                 return Ok(None);
             }
-            if !owner
-                .as_ref()
-                .is_ok_and(|row| crate::turns::has_access(row.as_deref()))
+            // The hub must retire the old turn even while the project is closed.
+            if !crate::host::project_work::accepts(sid, epoch)
+                || !owner
+                    .as_ref()
+                    .is_ok_and(|row| crate::turns::has_access(row.as_deref()))
             {
                 let Some(end) = payload.turn_end() else {
                     return Ok(None);
@@ -397,7 +406,12 @@ impl NativeEvents {
         };
         drop(order);
         if let (Some(gw), Some(progress)) = (gateway, progress)
-            && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, progress).await
+            && let Err(error) = CHILD
+                .scope(
+                    (sid.to_owned(), epoch),
+                    vis_gateway_core::agents::child_progress(&gw, sid, progress),
+                )
+                .await
         {
             glog!(session = sid; "Cannot publish child progress: {error:?}");
         }
@@ -572,6 +586,7 @@ impl Events for NativeEvents {
 
     fn block_activity<'a>(&'a self, sid: &'a str, new: BlockActivity) -> ApiFuture<'a, ()> {
         Box::pin(async move {
+            let epoch = crate::host::project_work::generation(sid);
             let Some(steps) = self.steps.lock().get(sid).cloned() else {
                 return Ok(());
             };
@@ -581,13 +596,15 @@ impl Events for NativeEvents {
                 return Ok(());
             };
             let change = crate::host::hand_over(|| {
-                if !crate::turns::has_access(owner.as_deref()) {
+                if !crate::host::project_work::accepts(sid, epoch)
+                    || !crate::turns::has_access(owner.as_deref())
+                {
                     return None;
                 }
                 steps.lock().activity(new.position, new.index, new.activity)
             });
             if let Some(change) = change {
-                self.publish_locked(order, sid, change.event, true, |_| true)
+                self.publish_locked(order, sid, change.event, true, epoch, |_| true)
                     .await
                     .map_err(|_| {
                         ApiError::new(500, "internal-error", "The event sequence is unavailable.")
@@ -608,7 +625,15 @@ impl Events for NativeEvents {
             let failed =
                 || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
             if let Some(sid) = sid {
-                let sent = self.publish(sid, payload, durable).await;
+                let sent = self
+                    .publish_if(sid, payload, durable, |_| {
+                        CHILD
+                            .try_with(|(source, epoch)| {
+                                crate::host::project_work::accepts(source, *epoch)
+                            })
+                            .unwrap_or(true)
+                    })
+                    .await;
                 return sent.map_err(|_| failed());
             }
             self.hub
@@ -751,9 +776,22 @@ impl Events for NativeEvents {
     }
 
     fn renamed<'a>(&'a self, sid: &'a str, title: &'a str) -> BoxFuture<'a, ()> {
+        self.renamed_at(sid, title, crate::host::project_work::generation(sid))
+    }
+
+    fn renamed_at<'a>(
+        &'a self,
+        sid: &'a str,
+        title: &'a str,
+        project_epoch: u64,
+    ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let updated = Payload::SessionTitleUpdated(TitleUpdated::new(title.to_owned()));
-            let _ = self.publish(sid, updated, true).await;
+            let lock = self.lock(sid);
+            let order = lock.lock().await;
+            let _ = self
+                .publish_locked(order, sid, updated, true, project_epoch, |_| true)
+                .await;
         })
     }
 

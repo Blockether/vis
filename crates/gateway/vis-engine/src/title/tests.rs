@@ -2,6 +2,123 @@ use super::*;
 use serde_json::Map;
 
 #[test]
+fn a_title_that_arrives_after_the_project_changes_is_not_saved() {
+    use std::{
+        pin::Pin,
+        sync::atomic::{AtomicBool, Ordering},
+        task::{Context, Waker},
+    };
+    use vis_gateway_core::{
+        Config, Ports,
+        ports::Readiness,
+        services::Services,
+        store::{Store, StoreFuture},
+        testing::{CountedIds, InlineSpawner, ManualClock},
+    };
+    use vis_llm_providers::{canonical::StreamFailure, ports::BoxFuture};
+
+    #[derive(Default)]
+    struct Titles {
+        moved: AtomicBool,
+        written: Lock<Vec<String>>,
+    }
+    impl Store for Titles {
+        fn session_auto_title(&self, _: String, title: String, _: u64) -> StoreFuture<'_, bool> {
+            Box::pin(async move {
+                self.written.lock().push(title);
+                Ok(true)
+            })
+        }
+    }
+    struct Answer(bool);
+    impl Provider for Answer {
+        fn request(
+            &self,
+            _: CallRequest,
+        ) -> BoxFuture<'_, Result<Pin<Box<dyn crate::driver::ProviderStream>>, StreamFailure>>
+        {
+            Box::pin(async {
+                Ok(Box::pin(Self(false)) as Pin<Box<dyn crate::driver::ProviderStream>>)
+            })
+        }
+    }
+    impl crate::driver::ProviderStream for Answer {
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<ProviderFrame>> {
+            if !self.0 {
+                self.0 = true;
+                return Poll::Pending;
+            }
+            Poll::Ready(Some(ProviderFrame::Reply(Box::new(FinalResponse {
+                parts: vec![
+                    Content::Text {
+                        text: r#"{"title":"Late title"}"#.into(),
+                    }
+                    .into(),
+                ],
+                ..FinalResponse::default()
+            }))))
+        }
+    }
+    let titles = Arc::new(Titles::default());
+    let gw = Arc::new(Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Arc::new(ManualClock::default()),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: titles.clone(),
+            ..Services::default()
+        },
+    ));
+    let titler = Titler {
+        provider: Arc::new(Answer(false)),
+        fleet: vec![vis_llm_providers::router::Provider {
+            id: "openai".into(),
+            label: String::new(),
+            base_url: None,
+            models: vec![vis_llm_providers::catalog::Model {
+                name: "gpt-6-luna".into(),
+                ..Default::default()
+            }],
+            reachable: true,
+            available: true,
+            managed: false,
+            shared: None,
+            reasoning_level: None,
+            reasoning_effort: None,
+            accounts: Vec::new(),
+        }],
+    };
+    let titling = Arc::new(Titling::default());
+    let access = titles.clone();
+    let mut work = pin!(titling.after_turn(
+        gw,
+        Some(titler),
+        ("sid".into(), 0),
+        "…".into(),
+        String::new(),
+        move |_, _| { !access.moved.load(Ordering::SeqCst) }
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(work.as_mut().poll(&mut cx).is_pending());
+    titles.moved.store(true, Ordering::SeqCst);
+    assert!(work.as_mut().poll(&mut cx).is_ready());
+    assert!(
+        titles
+            .written
+            .lock()
+            .iter()
+            .all(|title| title != "Late title")
+    );
+}
+
+#[test]
 fn next_prompt_is_short_optional_and_not_a_command() {
     for model in ["gpt-6-luna", "claude-haiku-5-5", "deepseek-v4-flash"] {
         assert!(small_model(model));

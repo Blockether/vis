@@ -1,0 +1,122 @@
+//! A generation belongs to one session, not to the person or to the path text.
+use std::{collections::BTreeMap, sync::PoisonError, time::Duration};
+use vis_codec::lock::Lock;
+use vis_gateway_core::store::SessionFacts;
+
+pub(super) static HAND_OVER: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+pub(crate) fn hand_over<T>(work: impl FnOnce() -> T) -> T {
+    let _shared = HAND_OVER.read().unwrap_or_else(PoisonError::into_inner);
+    work()
+}
+
+// Even generations are open. Odd generations belong only to cleanup.
+static GENERATIONS: Lock<BTreeMap<String, u64>> = Lock::new(BTreeMap::new());
+
+static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub(crate) async fn changed(sid: &str, epoch: u64) {
+    loop {
+        let notice = CHANGED.notified();
+        if !accepts(sid, epoch) {
+            return;
+        }
+        notice.await;
+    }
+}
+
+pub(crate) fn generation(sid: &str) -> u64 {
+    GENERATIONS.lock().get(sid).copied().unwrap_or_default()
+}
+
+pub(crate) fn accepts(sid: &str, epoch: u64) -> bool {
+    epoch.is_multiple_of(2) && generation(sid) == epoch
+}
+
+pub(crate) fn current(facts: &SessionFacts) -> bool {
+    accepts(&facts.session.id, facts.project_epoch)
+}
+
+static DIRECT_BLOCKS: Lock<BTreeMap<String, usize>> = Lock::new(BTreeMap::new());
+static DIRECT_BLOCKS_DRAINED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Held until pending block work and its worker have been dropped.
+pub(super) struct DirectBlock(String);
+
+impl DirectBlock {
+    pub(super) fn begin(facts: &SessionFacts) -> Option<Self> {
+        hand_over(|| {
+            if !current(facts) {
+                return None;
+            }
+            let sid = facts.session.id.clone();
+            *DIRECT_BLOCKS.lock().entry(sid.clone()).or_default() += 1;
+            Some(Self(sid))
+        })
+    }
+}
+
+impl Drop for DirectBlock {
+    fn drop(&mut self) {
+        let mut blocks = DIRECT_BLOCKS.lock();
+        let Some(count) = blocks.get_mut(&self.0) else {
+            return;
+        };
+        *count -= 1;
+        if *count == 0 {
+            blocks.remove(&self.0);
+            drop(blocks);
+            DIRECT_BLOCKS_DRAINED.notify_waiters();
+        }
+    }
+}
+
+/// Held from before cancellation through the write on the store thread.
+pub(crate) struct Fence(pub(crate) Vec<String>);
+
+impl Fence {
+    pub(crate) async fn drain_direct_blocks(&self) -> Result<(), tokio::time::error::Elapsed> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let drained = DIRECT_BLOCKS_DRAINED.notified();
+                let pending = {
+                    let blocks = DIRECT_BLOCKS.lock();
+                    self.0.iter().any(|id| blocks.contains_key(id))
+                };
+                if !pending {
+                    return;
+                }
+                drained.await;
+            }
+        })
+        .await
+    }
+
+    pub(crate) fn close(ids: Vec<String>) -> Option<Self> {
+        let _alone = HAND_OVER.write().unwrap_or_else(PoisonError::into_inner);
+        let mut rows = GENERATIONS.lock();
+        if ids
+            .iter()
+            .any(|id| rows.get(id).is_some_and(|n| !n.is_multiple_of(2)))
+        {
+            return None;
+        }
+        for id in &ids {
+            *rows.entry(id.clone()).or_default() += 1;
+        }
+        drop(rows);
+        CHANGED.notify_waiters();
+        Some(Self(ids))
+    }
+}
+
+impl Drop for Fence {
+    fn drop(&mut self) {
+        let mut rows = GENERATIONS.lock();
+        for id in &self.0 {
+            if let Some(epoch) = rows.get_mut(id) {
+                *epoch += 1;
+            }
+        }
+    }
+}

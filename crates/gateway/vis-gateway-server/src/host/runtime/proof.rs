@@ -4,6 +4,208 @@ use super::*;
 
 mod reload_stress;
 
+#[tokio::test]
+async fn a_direct_block_rejects_stale_project_facts_before_selecting_a_worker() {
+    use crate::host::project_work::Fence;
+
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), temp.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let host =
+        Arc::new(Installed::discover(temp.0.clone(), Default::default(), store.clone()).await);
+    let made = store.session_create(NewSession::default()).await.unwrap();
+    let sid = &made.facts.session.id;
+    drop(Fence::close(vec![sid.clone()]).unwrap());
+
+    let error = host
+        .run_block(made.facts, "old-block".into(), "pass".into())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), "session/project-changed");
+    drop(host);
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_direct_block_drops_pending_work_when_its_project_changes() {
+    use crate::host::project_work::Fence;
+    use tokio::sync::oneshot;
+
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), temp.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let facts = store
+        .session_create(NewSession::default())
+        .await
+        .unwrap()
+        .facts;
+    let (started, running) = oneshot::channel();
+    let (release, held) = oneshot::channel::<()>();
+    let block = direct_block(&facts, async move {
+        started.send(()).unwrap();
+        held.await.unwrap();
+        Ok(("old output".into(), false))
+    });
+    let close = async {
+        running.await.unwrap();
+        Fence::close(vec![facts.session.id.clone()]).unwrap()
+    };
+    let (result, _fence) = tokio::join!(tokio::time::timeout(Duration::from_secs(2), block), close);
+    assert_eq!(
+        result.unwrap().unwrap_err().kind(),
+        "session/project-changed"
+    );
+    assert!(release.send(()).is_err(), "the old work is still alive");
+    drop(store);
+    worker.join().unwrap();
+}
+
+async fn project_block_facts(store: &NativeStore) -> (String, SessionFacts) {
+    use vis_contract::projects::NewProject;
+
+    let project = store
+        .project_create(NewProject {
+            name: "Project".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let facts = store
+        .session_create(NewSession {
+            project_id: Some(project.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .facts;
+    (project.id, facts)
+}
+
+#[tokio::test]
+async fn a_direct_block_acknowledges_cleanup_before_the_project_is_archived() {
+    use tokio::sync::oneshot;
+    use vis_contract::projects::ProjectPatch;
+
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), temp.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let (project_id, facts) = project_block_facts(&store).await;
+    let (started, running) = oneshot::channel();
+    let (release, held) = oneshot::channel::<()>();
+    {
+        let mut block = std::pin::pin!(direct_block(&facts, async move {
+            started.send(()).unwrap();
+            held.await.unwrap();
+            Ok(("old output".into(), false))
+        }));
+        tokio::select! {
+            result = &mut block => panic!("Block ended before the project change: {result:?}"),
+            result = running => result.unwrap(),
+        }
+        let mut archive = store.project_patch(
+            project_id,
+            ProjectPatch {
+                archived: Some(true),
+                ..Default::default()
+            },
+        );
+        // Keep the block unpolled while the patch closes its fence.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::select! {
+                () = project_work::changed(&facts.session.id, facts.project_epoch) => {},
+                result = &mut archive => panic!("Archive ended before the block acknowledged: {result:?}"),
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut archive)
+                .await
+                .is_err(),
+            "The archive did not wait for the block to acknowledge cleanup"
+        );
+        assert_eq!(block.await.unwrap_err().kind(), "session/project-changed");
+        assert!(release.send(()).is_err(), "The old work is still alive");
+        tokio::time::timeout(Duration::from_secs(2), archive)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_direct_block_without_an_acknowledgement_prevents_the_archive() {
+    use vis_contract::projects::ProjectPatch;
+    use vis_gateway_core::store::StoreError;
+
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), temp.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let (project_id, facts) = project_block_facts(&store).await;
+    let starting = project_work::DirectBlock::begin(&facts).unwrap();
+    let patch = ProjectPatch {
+        archived: Some(true),
+        ..Default::default()
+    };
+    let error = tokio::time::timeout(
+        Duration::from_secs(12),
+        store.project_patch(project_id.clone(), patch.clone()),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error, StoreError::Failed);
+    let project = store
+        .project_get(project_id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(project.archived_at.is_none());
+
+    drop(starting);
+    let project = store
+        .project_patch(project_id, patch)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(project.archived_at.is_some());
+    drop(store);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_direct_block_discards_output_that_finishes_with_an_old_project_generation() {
+    use crate::host::project_work::Fence;
+
+    let temp = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), temp.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let facts = store
+        .session_create(NewSession::default())
+        .await
+        .unwrap()
+        .facts;
+    let result = direct_block(&facts, async {
+        drop(Fence::close(vec![facts.session.id.clone()]).unwrap());
+        Ok(("old output".into(), false))
+    })
+    .await;
+    assert_eq!(result.unwrap_err().kind(), "session/project-changed");
+    let fresh = store
+        .session_scope(facts.session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let response = direct_block(&fresh, async { Ok(("new output".into(), false)) }).await;
+    assert_eq!(response.unwrap(), ("new output".into(), false));
+    drop(store);
+    worker.join().unwrap();
+}
+
 #[test]
 fn startup_deadline_is_visible_in_the_tool_result() {
     let cause = runtime::Fault {
@@ -1066,9 +1268,15 @@ async fn a_member_session_needs_an_open_project() {
     seen.push(check_open_project(&store, &made.facts).await.is_ok());
     archive(false).await.unwrap();
     seen.push(check_open_project(&store, &made.facts).await.is_ok());
+    let fresh = store
+        .session_scope(made.facts.session.id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    seen.push(check_open_project(&store, &fresh).await.is_ok());
     store.project_delete(project.id.clone()).await.unwrap();
-    seen.push(check_open_project(&store, &made.facts).await.is_ok());
-    assert_eq!(seen, [true, false, true, false]);
+    seen.push(check_open_project(&store, &fresh).await.is_ok());
+    assert_eq!(seen, [true, false, false, true, false]);
     drop(store);
     worker.join().unwrap();
     let _ = std::fs::remove_dir_all(&base);

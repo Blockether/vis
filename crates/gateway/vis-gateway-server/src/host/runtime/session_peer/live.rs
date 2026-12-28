@@ -263,6 +263,8 @@ impl Peer {
             .map_err(|error| io::Error::other(error.envelope().to_string()))?;
         let lease = host.lease.clone();
         let owner = host.facts.session.owner_id.clone();
+        let sid = host.facts.session.id.clone();
+        let epoch = host.facts.project_epoch;
         let (bridge, scope) = callbacks::start(callbacks::Ports {
             gateway: host.gateway.clone(),
             session: self.scope.session.clone(),
@@ -278,7 +280,10 @@ impl Peer {
             scope,
             catalog,
             // A callback asks before its work and again before its reply.
-            current: Arc::new(move || may_answer(&lease, owner.as_deref())),
+            current: Arc::new(move || {
+                crate::host::project_work::accepts(&sid, epoch)
+                    && may_answer(&lease, owner.as_deref())
+            }),
         }));
         self.relay.set(Some(bridge));
         Ok(())

@@ -38,13 +38,8 @@ mod providers;
 pub(crate) mod runtime;
 pub(crate) mod vc;
 
-#[cfg(feature = "identity-bootstrap")]
-pub(crate) use runtime::member::hand_over;
-
-#[cfg(not(feature = "identity-bootstrap"))]
-pub(crate) fn hand_over<T>(work: impl FnOnce() -> T) -> T {
-    work()
-}
+pub(crate) mod project_work;
+pub(crate) use project_work::hand_over;
 
 use crate::{
     config::NativeConfigFiles,
@@ -485,6 +480,7 @@ impl Factories for NativeExecution {
                         provider.clone(),
                         self.gateway.lock().clone(),
                         &facts.session.id,
+                        facts.project_epoch,
                     ),
                     route: route.clone(),
                     // Its own run keeps the provider state of the turn.

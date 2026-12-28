@@ -16,10 +16,7 @@ use std::{
     task::Poll,
 };
 use vis_codec::lock::Lock;
-use vis_gateway_core::{
-    Gateway,
-    store::{SessionPatch, SettingOwner},
-};
+use vis_gateway_core::{Gateway, store::SettingOwner};
 use vis_llm_providers::canonical::{
     CanonicalRequest, Content, FinalResponse, Message, MessageKind, Role, Route,
 };
@@ -136,19 +133,27 @@ async fn current(gw: &Gateway, sid: &str) -> Option<String> {
         .and_then(|facts| facts.session.title)
 }
 
-async fn set_title(gw: &Gateway, sid: &str, title: String) -> bool {
+async fn set_title(
+    gw: &Gateway,
+    (sid, epoch): (&str, u64),
+    title: String,
+    accepts: &impl Fn(&str, u64) -> bool,
+) -> bool {
+    if !accepts(sid, epoch) {
+        return false;
+    }
     let services = gw.services();
     match services
         .store
-        .session_patch(sid.into(), SessionPatch::Title(title.clone()))
+        .session_auto_title(sid.into(), title.clone(), epoch)
         .await
     {
-        Ok(Some(_)) => {
-            services.events.renamed(sid, &title).await;
-            true
+        Ok(true) if accepts(sid, epoch) => {
+            services.events.renamed_at(sid, &title, epoch).await;
+            accepts(sid, epoch)
         }
-        // A failed write keeps the existing title.
-        Ok(None) | Err(_) => false,
+        // A failed write keeps the existing title. An obsolete task drops its notice.
+        Ok(_) | Err(_) => false,
     }
 }
 
@@ -171,27 +176,29 @@ impl Titling {
     async fn pass(
         &self,
         gw: &Gateway,
-        sid: &str,
+        session: (&str, u64),
         settings: &Settings,
         source: &str,
-        titler: Option<Titler>,
-        reply: &str,
+        model: Option<(Titler, &str)>,
+        accepts: &impl Fn(&str, u64) -> bool,
     ) {
+        let (sid, epoch) = session;
         let current = current(gw, sid).await;
         let local = local_title(settings, source);
         let previous = usable(current.as_deref());
         if previous.is_none()
             && let Some(local) = local.clone()
-            && set_title(gw, sid, local).await
+            && set_title(gw, session, local, accepts).await
         {
             self.mark(sid, true);
         }
         // A cancelled turn can leave a title from an earlier request.
         let previous = previous.filter(|title| Some(*title) != local.as_deref());
-        if let Some(titler) = titler
+        if let Some((titler, reply)) = model
+            && accepts(sid, epoch)
             && let Some(title) =
                 model_title(gw, &titler, settings, sid, source, previous, reply).await
-            && set_title(gw, sid, title).await
+            && set_title(gw, session, title, accepts).await
         {
             self.mark(sid, false);
         }
@@ -199,11 +206,25 @@ impl Titling {
 
     /// Title the session at the start of a normal model turn (not a slash
     /// command, a Council turn or a resumed turn). Local only.
-    pub async fn at_start(&self, gw: &Gateway, sid: &str, request: &str) {
+    pub async fn at_start(
+        &self,
+        gw: &Gateway,
+        session: (&str, u64),
+        request: &str,
+        accepts: impl Fn(&str, u64) -> bool,
+    ) {
+        let (sid, epoch) = session;
         let settings = settings(gw, sid).await;
-        if settings.mode() != "disabled" && self.needs_title(gw, sid).await {
-            self.pass(gw, sid, &settings, &title_source(request), None, "")
-                .await;
+        if settings.mode() != "disabled" && accepts(sid, epoch) && self.needs_title(gw, sid).await {
+            self.pass(
+                gw,
+                session,
+                &settings,
+                &title_source(request),
+                None,
+                &accepts,
+            )
+            .await;
         }
     }
 
@@ -213,21 +234,23 @@ impl Titling {
         self: &Arc<Self>,
         gw: Arc<Gateway>,
         titler: Option<Titler>,
-        sid: String,
+        (sid, epoch): (String, u64),
         request: String,
         reply: String,
+        accepts: impl Fn(&str, u64) -> bool + Send + Sync + 'static,
     ) -> impl Future<Output = ()> + 'static {
         let this = Arc::clone(self);
         async move {
             let settings = settings(&gw, &sid).await;
-            if settings.mode() == "llm" && this.needs_title(&gw, &sid).await {
+            if settings.mode() == "llm" && accepts(&sid, epoch) && this.needs_title(&gw, &sid).await
+            {
                 this.pass(
                     &gw,
-                    &sid,
+                    (&sid, epoch),
                     &settings,
                     &title_source(&request),
-                    titler,
-                    &reply,
+                    titler.map(|titler| (titler, reply.as_str())),
+                    &accepts,
                 )
                 .await;
             }

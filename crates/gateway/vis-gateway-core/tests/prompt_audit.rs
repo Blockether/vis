@@ -58,6 +58,7 @@ fn facts(id: &str) -> SessionFacts {
         is_claimed: false,
         was_failed: false,
         was_interrupted: false,
+        project_epoch: 0,
         team: vis_contract::agents::TeamCounts::default(),
     }
 }

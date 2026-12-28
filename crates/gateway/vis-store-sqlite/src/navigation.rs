@@ -305,6 +305,14 @@ impl NavigationStore for SqliteStore {
         self.read(|db| rows(db, SPACE_MEMBERS, [id], |r| r.get(0)))
     }
 
+    fn sessions_at_root(&self, root: &str) -> vis_store::Result<Vec<String>> {
+        self.read(|db| rows(db,
+            "SELECT s.id FROM session_soul s JOIN session_state st ON st.id=(
+             SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
+             JOIN session_root r ON r.id=st.root_id WHERE r.root=?1 AND coalesce(s.owner_id,'local')='local'",
+            [root], |r| r.get(0)))
+    }
+
     fn project_session_ids(&self, id: &str) -> vis_store::Result<Vec<String>> {
         self.read(|db| {
             rows(
