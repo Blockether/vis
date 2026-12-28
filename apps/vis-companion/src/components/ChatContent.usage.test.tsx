@@ -108,6 +108,25 @@ describe('goal usage footer', () => {
     }
   });
 
+  // User report: a lone fork icon stood under a provider error that had produced nothing.
+  it('offers no fork under a turn that holds only an error', () => {
+    const failed: HeldTurn = {
+      ...goalTurn, status: 'error',
+      ...storyTrace([{ status: 'failed', error: { message: 'Model unavailable' } }]),
+      content: [{ id: 'failure', type: 'error', code: 'provider_model_unavailable', message: 'Model unavailable' }],
+    };
+    const view = render(<AssistantMessage turn={failed} onFork={() => {}} />);
+    expect(view.queryByRole('button', { name: 'Fork from this turn' })).toBeNull();
+    expect(view.container.querySelector('footer')).toHaveTextContent('openai/gpt-test');
+
+    // Work before the error is worth a fork, also when its steps are not loaded yet.
+    const worked = storyTrace([{ blocks: [{ code: 'check()' }] }, { status: 'failed' }]);
+    view.rerender(<AssistantMessage turn={{ ...failed, ...worked }} onFork={() => {}} />);
+    expect(view.getByRole('button', { name: 'Fork from this turn' })).toBeVisible();
+    view.rerender(<AssistantMessage turn={{ ...failed, ...worked, steps: worked.steps.slice(1) }} onFork={() => {}} />);
+    expect(view.getByRole('button', { name: 'Fork from this turn' })).toBeVisible();
+  });
+
   it('shows the measured generation rate before cost on a completed reply', () => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, request: 'Hello', tokens_per_second: 42.56 }} />);
     expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70, 42.6 tok/s, ~$0.0123');

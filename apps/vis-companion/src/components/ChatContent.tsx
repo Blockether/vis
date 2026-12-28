@@ -4676,6 +4676,13 @@ function answerMetadata(turn: HeldTurn, streaming: boolean, cancelled: boolean) 
   return { inFlight, meta, fallbackNote };
 }
 
+/** The turn holds only its error: no answer, call, file or prose that a fork could keep. */
+function failedWithoutWork(turn: HeldTurn): boolean {
+  return !!turn.content?.length && turn.content.every((block) => block.type === 'error') &&
+    turn.steps.length >= turn.revisions.length &&
+    turn.steps.every((step) => !step.blocks.length && !step.attachments?.length && !step.assistant_prose && !step.user_input?.length);
+}
+
 type AnswerContent = ReturnType<typeof answerContent>;
 type AnswerMetadata = ReturnType<typeof answerMetadata>;
 
@@ -4784,8 +4791,9 @@ function AssistantFooter({ metadata, copyText, base, onFork, isForking = false, 
 export const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageProps) {
   const {
     turn, streaming = false, isNewTurn = false, whole = false, searching = false, client, sid, liveViews,
-    onOpenAttachment, onFork, isForking, team, agentName, startedAt, phaseInFooter,
+    onOpenAttachment, isForking, team, agentName, startedAt, phaseInFooter,
   } = props;
+  const onFork = failedWithoutWork(turn) ? undefined : props.onFork;
   const answer = answerContent(turn, streaming);
   const { cancelled, copyText } = answer;
   const [hadAnswer] = useState(!isNewTurn && answer.shownBlocks.length > 0);
