@@ -67,6 +67,13 @@ function show(
   );
 }
 
+/** Make the tabs wider than their strip, as a narrow panel does. */
+function overflowTabs() {
+  const strip = screen.getByRole("tablist");
+  Object.defineProperties(strip, { clientWidth: { value: 200, configurable: true }, scrollWidth: { value: 400, configurable: true } });
+  fireEvent.scroll(strip);
+}
+
 describe("FilePanel", () => {
   it("scrolls the tab strip to reveal the whole selected file in either direction", () => {
     const client = gateway();
@@ -96,9 +103,12 @@ describe("FilePanel", () => {
     expect(strip.scrollLeft).toBe(60);
   });
 
-  it("lists open files and selects a tab by path", async () => {
+  // User report: the list of files stood in the bar while each tab was in view.
+  it("lists open files only when the tabs do not fit, and selects a tab by path", async () => {
     const onSelect = vi.fn();
     show(gateway(), [{ path: APP }, { path: NOTES }], APP, { onSelect });
+    expect(screen.queryByRole("button", { name: "List open files" })).toBeNull();
+    overflowTabs();
     const menu = screen.getByRole("button", { name: "List open files" });
     expect(menu.textContent).toBe("");
     expect(menu.querySelector("svg")).toBeInTheDocument();
@@ -221,15 +231,21 @@ describe("FilePanel", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /NOTES\.md/ }));
     expect(onSelect).toHaveBeenCalledWith(NOTES);
+    // User report: the cross of a tab was too big and touched the name.
+    expect(screen.getByRole("button", { name: "Close NOTES.md" })).toHaveClass("[&_svg]:size-(--vis-icon-chip)", "mx-(--layout-compact)");
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;
     const finder = await within(bar).findByRole("button", { name: "Open in Finder" });
     expect(finder.textContent).toBe("");
-    // User report: the gaps between the icons of this bar were not equal. A chevron
-    // is narrower than the other glyphs, so it gives back its empty sides.
-    expect(within(bar).getByRole("button", { name: "Open in" })).toHaveClass("narrow-glyph");
-    expect(within(bar).getByRole("button", { name: "List open files" })).toHaveClass("narrow-glyph");
+    // User report: the chevron stood as far from its folder as another control. The two
+    // are one control: close together and in one colour.
+    const arrow = within(bar).getByRole("button", { name: "Open in" });
+    expect(arrow.parentElement).toHaveClass("gap-(--layout-xs)", "text-accent-ink");
+    expect(arrow.parentElement).not.toHaveClass("icon-row");
+    for (const control of [finder, arrow]) expect(control).toHaveClass("text-accent-ink", "after:w-full");
+    // A narrow glyph gives back its empty sides, so the gaps of the bar look equal.
+    expect(arrow).toHaveClass("narrow-glyph");
     expect(within(bar).getByRole("button", { name: "Close files" })).toHaveClass("narrow-glyph");
     fireEvent.click(finder);
     await waitFor(() =>

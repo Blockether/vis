@@ -363,6 +363,7 @@ export function FilePanel({
                     size="sm"
                     aria-label={`Close ${name}`}
                     className={cn(
+                      "mx-(--layout-compact) [&_svg]:size-(--vis-icon-chip)",
                       !isSelected &&
                         "mouse:opacity-0 mouse:group-hover:opacity-100 mouse:focus-visible:opacity-100",
                     )}
@@ -377,7 +378,7 @@ export function FilePanel({
           {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 bg-dialog-hint/40" />}
         </div>
         {tabArrow(false)}
-        {files.length > 1 && (
+        {files.length > 1 && overflow && (
           <DropdownMenu label="List open files" align="end"
             className="narrow-glyph text-dialog-hint"
             icon={<ChevronIcon open className="size-(--vis-icon-action)" />}
