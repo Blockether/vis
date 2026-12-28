@@ -5,6 +5,15 @@
 
    Two densities: a finger is the default, and `mouse` (see `index.css`) is the tight one. */
 @layer base {
+  /* A phone draws the icons of the transcript and its status line one step smaller. */
+  .transcript-column, [data-live-phase] {
+    @variant max-sm {
+      --vis-icon-action: --spacing(4);
+      --vis-icon-row: --spacing(3.5);
+      --vis-icon-mark: --spacing(3);
+    }
+  }
+
   :root {
     /* === Icons === */
     /* A control whose whole face is an icon: header, composer, dialog. */

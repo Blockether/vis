@@ -64,8 +64,8 @@
    Use viewport width even when a tablet has a mouse attached. */
 @layer components {
   /*                    Phone     Tablet       Desktop */
-  .type-request, .type-answer, .type-progress, .type-composer, .type-transcript,
-  .type-turn-meta { @apply text-body; }
+  .type-request, .type-answer, .type-progress, .type-composer, .type-transcript { @apply text-body; }
+  .type-turn-meta     { @apply text-ui sm:text-body; }
   .type-thinking      { @apply text-ui; }
 
   .type-eyebrow       { @apply text-chip; }
@@ -79,19 +79,22 @@
   .type-tally         { @apply text-meta; }
 }
 
-/* The transcript reads at one size: replies, steps, their tabs, Activity and badges. */
+/* Around the prose the transcript has one size: steps, their tabs, Activity, badges, stamps and
+   footers. A phone reads it one step below the prose, a wider screen at the size of the prose. */
 .transcript-column {
-  --text-chip: var(--text-body);
-  --text-chip--line-height: var(--text-body--line-height);
-  --text-meta: var(--text-body);
-  --text-meta--line-height: var(--text-body--line-height);
-  --text-ui: var(--text-body);
-  --text-ui--line-height: var(--text-body--line-height);
+  --text-chip: var(--text-ui);
+  --text-chip--line-height: var(--text-ui--line-height);
+  --text-meta: var(--text-ui);
+  --text-meta--line-height: var(--text-ui--line-height);
+  @variant sm {
+    --text-ui: var(--text-body);
+    --text-ui--line-height: var(--text-body--line-height);
+  }
 }
 
 /* The digest uses a shared collapsible trigger with its own default size. */
 @layer utilities {
-  [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-body; line-height: var(--text-body--line-height); }
+  [data-digest-row] :is([data-step-digest], [data-count-pair], .type-tally, time) { @apply text-ui; line-height: var(--text-ui--line-height); }
 }
 
 /* Code reads at 13/20, one step above the body text. */

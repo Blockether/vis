@@ -62,7 +62,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
   }, [ready, state]);
   if (state === 'messages') {
     return (
-      <div className="mx-auto max-w-3xl p-(--layout-lg)">
+      <div className="transcript-column mx-auto max-w-3xl p-(--layout-lg)">
         <UserMessage>{'How do I filter files?\n```js\nfiles.filter(test)\n```'}</UserMessage>
         <AssistantMessage turn={{ turn_id: 'filter', ...storyTrace(), content: [
           { id: 'example', type: 'prose', markdown: 'Use `filter` with a predicate.\n\n```js\nfiles.filter(test)\n```\n\n- Matches\n\n| File |\n| --- |\n| main.js |\n\n- Done\n  - Nested\n    1. Check\n       - File\n         - Name\n\n       | File |\n       | --- |\n       | main.js |' },
@@ -72,7 +72,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
   }
   if (state === 'visualization') {
     return (
-      <div className="mx-auto max-w-3xl p-(--layout-lg)">
+      <div className="transcript-column mx-auto max-w-3xl p-(--layout-lg)">
         <AssistantMessage client={client} sid="look" turn={{ turn_id: 'previews', ...storyTrace(previews), content: [
           { id: 'answer', type: 'prose', markdown: 'Both drafts are above.' },
         ] }} />
@@ -82,7 +82,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
   const live = state === 'live';
   const steps = state === 'failed' ? failures : (live ? runCases.live : runCases.settled) as unknown as Step[];
   return (
-    <div className="mx-auto max-w-3xl p-(--layout-lg)">
+    <div className="transcript-column mx-auto max-w-3xl p-(--layout-lg)">
       <StepTrace whole live={live} steps={steps} />
     </div>
   );

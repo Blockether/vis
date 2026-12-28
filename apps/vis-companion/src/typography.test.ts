@@ -66,11 +66,14 @@ it('defines every typography role used by the app', () => {
 
 // User report: the steps, their tabs and Activity each had another size than the reply.
 it('reads the whole transcript at one size', () => {
-  const column = /\.transcript-column\s*\{([^}]*)\}/.exec(catalog)?.[1] ?? '';
-  for (const name of ['chip', 'meta', 'ui']) {
-    expect(column).toContain(`--text-${name}: var(--text-body);`);
-    expect(column).toContain(`--text-${name}--line-height: var(--text-body--line-height);`);
+  const column = /\.transcript-column\s*\{([^}]*\{[^}]*\}[^}]*)\}/.exec(catalog)?.[1] ?? '';
+  for (const name of ['chip', 'meta']) {
+    expect(column).toContain(`--text-${name}: var(--text-ui);`);
+    expect(column).toContain(`--text-${name}--line-height: var(--text-ui--line-height);`);
   }
+  // User report: on a phone the steps, times and footers were a little too large.
+  expect(column).toMatch(/@variant sm \{\s*--text-ui: var\(--text-body\);/);
+  expect(catalog).toMatch(/\.type-turn-meta\s*\{ @apply text-ui sm:text-body; \}/);
 });
 
 it('keeps label weight stable when controls change state', () => {

@@ -36,7 +36,8 @@ try {
     // Text is 16px of ink in a taller line, so rounding moves a gap by one pixel at most.
     const slack = 1;
     // Two closed steps with no text between them stand 26px apart, title to title.
-    const closedSteps = 10;
+    // A phone sets the title in smaller ink, so the same rows stand 2px further apart there.
+    const closedSteps = device === 'phone' ? 12 : 10;
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=visualization&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="visualization"]');
     await page.evaluate(() => document.fonts.ready);
@@ -98,13 +99,13 @@ try {
       block: await metrics('.type-answer pre code'),
       requestBlock: await metrics('.type-request pre code'),
     };
-    // Prose has the body size (`src/typography.css`). Code blocks are one step smaller.
+    // Prose has the body size (`src/typography.css`). On a phone code blocks are one step smaller.
     const body = ['12px', '18px'];
     assert.deepEqual(samples.inline, samples.answer);
     assert.ok(await page.locator('.type-answer p code').first().evaluate((node) =>
       getComputedStyle(node).fontFamily === getComputedStyle(node.parentElement).fontFamily),
     `${device}: inline code changed the prose font`);
-    assert.deepEqual(samples.block, ['11px', '16px']);
+    assert.deepEqual(samples.block, device === 'phone' ? ['11px', '16px'] : body);
     // A request is Markdown with the look of an answer.
     assert.deepEqual(samples.requestBlock, samples.block);
     assert.deepEqual(samples.request, body);
