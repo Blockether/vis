@@ -132,9 +132,7 @@ fn remote_names(
         super::escaped(id)
     );
     let super::Inventory { servers } = endpoint.get(&path)?;
-    let own = servers
-        .iter()
-        .filter(|row| super::is_defined_in(row, scope));
+    let own = servers.iter().filter(|row| row.source == scope.name());
     Ok(own
         .map(|row| vis_gateway_core::mcp::canonical_name(&row.name))
         .collect())
