@@ -233,7 +233,9 @@ function silenceCut({ step, energy, quiet: pause }: Loudness, rate: number): num
   if (energy.length - end < SILENCE_SECONDS * 50) return 0;
   const heard = Math.max(quiet, step * STOP_QUIET_RMS ** 2);
   if (energy.filter((e) => e > heard).length < LEAST_VOICED_STEPS) return 0;
-  const cut = Math.floor((end + energy.length) / 2) * step;
+  // The middle of the first 1.5 s, not of all the quiet: how much of it the last frame brought is chance, and the gateway
+  // reads the phrase before this cut arrives.
+  const cut = (end + Math.floor((SILENCE_SECONDS * 50) / 2)) * step;
   return cut >= FIRST_PREVIEW_SECONDS * rate ? cut : 0;
 }
 

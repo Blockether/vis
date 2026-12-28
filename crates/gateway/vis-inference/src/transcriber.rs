@@ -230,6 +230,22 @@ impl Transcriber {
     /// `lead` is the audio just before `pcm` in the same recording. It gives context, and its words are left out.
     pub(crate) fn finish(
         &self,
+        audio: (&[f32], &[f32]),
+        live: Option<&str>,
+        session: &SpeechSession,
+        language: &SpeechLanguage,
+        lexicon: &Lexicon,
+    ) -> Result<AsrResult, String> {
+        let reading = self.read_final(audio, live, session, language, lexicon)?;
+        if *language == SpeechLanguage::Learned {
+            self.languages.learn(session, &reading);
+        }
+        Ok(reading)
+    }
+
+    /// `finish` without learning from it.
+    pub(crate) fn read_final(
+        &self,
         (lead, pcm): (&[f32], &[f32]),
         live: Option<&str>,
         session: &SpeechSession,
@@ -259,7 +275,6 @@ impl Transcriber {
         {
             let reading = asr::without_lead(read(&[lead, pcm].concat(), expected)?, lead, pcm);
             if asr::covers(&reading.text, live) {
-                self.languages.learn(session, &reading);
                 return Ok(reading);
             }
         }
@@ -273,7 +288,6 @@ impl Transcriber {
                 ..recovered
             };
         }
-        self.languages.learn(session, &reading);
         Ok(reading)
     }
 

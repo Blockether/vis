@@ -158,10 +158,64 @@ impl std::fmt::Debug for Remote {
     }
 }
 
+/// A reading of a phrase that was made before its cut.
+#[derive(Debug)]
+pub struct Draft {
+    samples: usize,
+    live: Option<String>,
+    /// What the session expected to hear. A draft in other languages is stale.
+    expected: Option<live_language::Expected>,
+    reading: AsrResult,
+}
+
+impl Draft {
+    /// The final would read the same audio in the same way.
+    fn fits(
+        &self,
+        samples: usize,
+        live: Option<&str>,
+        expected: Option<&live_language::Expected>,
+    ) -> bool {
+        self.samples == samples
+            && self.live.as_deref() == live
+            && self.expected.as_ref() == expected
+    }
+}
+
 impl NativeInference {
     /// Uploads, dictation and voice sessions learn the spoken languages together.
     pub fn bind_spoken_languages(&self, store: impl SpokenLanguageStore + 'static) {
         self.work.asr.languages.bind(store);
+    }
+
+    /// The final of a phrase before its cut arrives. It changes nothing: `finish_dictation` uses it when
+    /// the cut takes this audio and the speaker saw this text.
+    pub async fn draft_dictation(
+        &self,
+        id: String,
+        (lead, pcm): (Vec<i16>, Vec<i16>),
+        session: SpeechSession,
+    ) -> Result<Draft, ApiError> {
+        let worker = self.work.clone();
+        blocking(move || {
+            let samples = pcm.len();
+            let live = worker.asr.peek_preview(&id, samples);
+            let expected = worker.asr.languages.expected(&session);
+            let reading = worker.asr.read_final(
+                (&wire_samples(lead), &wire_samples(pcm)),
+                live.as_deref(),
+                &session,
+                &SpeechLanguage::Learned,
+                &worker.lexicon,
+            )?;
+            Ok(Draft {
+                samples,
+                live,
+                expected,
+                reading,
+            })
+        })
+        .await
     }
 
     /// Finish a prefix of the microphone stream at its native 16 kHz rate. `next` is the phrase after it:
@@ -172,6 +226,7 @@ impl NativeInference {
         (lead, pcm): (Vec<i16>, Vec<i16>),
         session: SpeechSession,
         next: Option<String>,
+        draft: Option<Draft>,
     ) -> Result<Transcribed, ApiError> {
         let worker = self.work.clone();
         blocking(move || {
@@ -185,12 +240,16 @@ impl NativeInference {
                     ..Transcribed::default()
                 });
             }
-            let samples = |pcm: Vec<i16>| -> Vec<f32> {
-                pcm.into_iter().map(|n| f32::from(n) / 32768.).collect()
-            };
+            let expected = worker.asr.languages.expected(&session);
+            if let Some(draft) = draft
+                && draft.fits(pcm.len(), live.as_deref(), expected.as_ref())
+            {
+                worker.asr.languages.learn(&session, &draft.reading);
+                return Ok(draft.reading.into());
+            }
             let language = SpeechLanguage::Learned;
             let reading = worker.asr.finish(
-                (&samples(lead), &samples(pcm)),
+                (&wire_samples(lead), &wire_samples(pcm)),
                 live.as_deref(),
                 &session,
                 &language,
@@ -445,6 +504,10 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     value
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn wire_samples(pcm: Vec<i16>) -> Vec<f32> {
+    pcm.into_iter().map(|n| f32::from(n) / 32768.).collect()
 }
 
 fn nonce() -> io::Result<String> {
@@ -792,6 +855,29 @@ impl Inference for NativeInference {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draft_is_used_only_when_the_final_would_read_the_same() {
+        let expected = |first: &str| live_language::Expected {
+            first: first.into(),
+            usual: None,
+            other: None,
+            is_latin: true,
+        };
+        let draft = Draft {
+            samples: 16000,
+            live: Some("dobra".into()),
+            expected: Some(expected("pl")),
+            reading: AsrResult::default(),
+        };
+        let polish = expected("pl");
+        assert!(draft.fits(16000, Some("dobra"), Some(&polish)));
+        assert!(!draft.fits(16320, Some("dobra"), Some(&polish)));
+        assert!(!draft.fits(16000, Some("dobra robota"), Some(&polish)));
+        // The session learned another language after the draft.
+        assert!(!draft.fits(16000, Some("dobra"), Some(&expected("de"))));
+        assert!(!draft.fits(16000, Some("dobra"), None));
+    }
     use serde_json::{Value, json};
 
     /// A download of an opt-in model that is not on disk yet takes on new terms; every

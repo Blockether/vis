@@ -188,13 +188,13 @@ impl Transcriber {
 
     pub(crate) fn take_preview(&self, id: &str, end: usize) -> Option<String> {
         let phrase = self.previews.lock().ok()?.0.remove(id)?;
-        let preview = phrase.preview.lock().ok()?;
-        preview
-            .checkpoints
-            .iter()
-            .rev()
-            .find(|(offset, _)| *offset <= end)
-            .map(|(_, text)| text.clone())
+        seen_at(&phrase.preview, end)
+    }
+
+    /// `take_preview`, but the phrase goes on.
+    pub(crate) fn peek_preview(&self, id: &str, end: usize) -> Option<String> {
+        let preview = Arc::clone(&self.previews.lock().ok()?.0.get(id)?.preview);
+        seen_at(&preview, end)
     }
 
     /// Opens the stream of a phrase before its audio comes. During a final it would wait for the model.
@@ -398,6 +398,17 @@ impl Transcriber {
         });
         Ok(vec![LiveUpdate::Opened])
     }
+}
+
+/// The text of the last reading that ends by `end`.
+fn seen_at(preview: &Mutex<Preview>, end: usize) -> Option<String> {
+    let preview = preview.lock().ok()?;
+    preview
+        .checkpoints
+        .iter()
+        .rev()
+        .find(|(offset, _)| *offset <= end)
+        .map(|(_, text)| text.clone())
 }
 
 fn readiness(ready: impl Fn(&str) -> bool) -> LiveReadiness {

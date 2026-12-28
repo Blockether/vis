@@ -8,10 +8,13 @@ use super::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, io, sync::Arc, time::Duration};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    task::JoinHandle,
+};
 use vis_contract::voice::SpeechJobSpeechSpans;
 use vis_gateway_core::ports::{Inference, SpeechSession};
-use vis_inference::NativeInference;
+use vis_inference::{Draft, NativeInference};
 
 const LIMIT: usize = 30 * 16000;
 /// 80 ms, the step of the live decoder. Smaller pieces cannot change the text.
@@ -39,6 +42,26 @@ const MAX_FINALS: usize = 2;
 /// 2 s of the phrase before. More context costs time and gives hardly better words.
 const LEAD: usize = 2 * 16000;
 
+// The client cuts by these rules (`pauseCut` and `silenceCut` in voice.ts). The gateway has the same
+// audio first, so it can read a phrase before its cut arrives.
+/// The samples of one step of 20 ms.
+const FRAME: usize = 320;
+/// Quiet steps that make a pause: 300 ms.
+const PAUSE: usize = 15;
+/// A pause ends a phrase only this many steps after its first word: 6 s.
+const PHRASE: usize = 300;
+/// The speaker is done after this many quiet steps, 1.5 s. The client cuts in their middle.
+const DONE: usize = 75;
+/// Read before that cut after this many quiet steps: 300 ms early. A shorter wait reads too often in vain.
+const LIKELY_DONE: usize = 60;
+
+/// The final of a phrase that has no cut yet.
+struct Early {
+    index: usize,
+    samples: usize,
+    work: JoinHandle<Option<Draft>>,
+}
+
 /// The end of a phrase: the client heard the speaker stop here.
 #[derive(Deserialize)]
 struct Cut {
@@ -56,6 +79,9 @@ struct Phrase {
     pcm: Vec<i16>,
     read: usize,
     shown: String,
+    /// The energy of each full step of `pcm`, and their sum.
+    energy: Vec<u64>,
+    total: u64,
 }
 
 impl Phrase {
@@ -84,6 +110,47 @@ impl Phrase {
         Some(row)
     }
 
+    /// The samples that the next cut will take, when the audio so far already tells.
+    fn early_cut(&mut self) -> Option<usize> {
+        let known = self.energy.len().saturating_mul(FRAME);
+        for step in self.pcm.get(known..)?.as_chunks::<FRAME>().0 {
+            let energy = step
+                .iter()
+                .map(|v| u64::from(v.unsigned_abs()).pow(2))
+                .sum();
+            self.energy.push(energy);
+            self.total = self.total.saturating_add(energy);
+        }
+        // Quiet is a hundredth of the mean energy.
+        let scale = u64::try_from(self.energy.len()).ok()?.saturating_mul(100);
+        let (mut first, mut voiced, mut run) = (None, 0_usize, 0_usize);
+        // The middle of the last pause that can end the phrase, and of the last one that ended.
+        let (mut pause, mut ended) = (0, 0);
+        for (i, &energy) in self.energy.iter().enumerate() {
+            if energy.saturating_mul(scale) > self.total {
+                first.get_or_insert(i);
+                voiced = voiced.saturating_add(1);
+                run = 0;
+                ended = pause;
+                continue;
+            }
+            run = run.saturating_add(1);
+            let centre = i.saturating_sub(run / 2);
+            let is_phrase = first.is_some_and(|first| centre >= PHRASE.saturating_add(first));
+            if run >= PAUSE && is_phrase {
+                pause = centre;
+            }
+        }
+        let steps = if run >= LIKELY_DONE && voiced >= 5 {
+            let spoken = self.energy.len().saturating_sub(run);
+            spoken.saturating_add(DONE / 2)
+        } else {
+            ended
+        };
+        // A cut has at least a second.
+        Some(steps.saturating_mul(FRAME)).filter(|&samples| samples >= 16000)
+    }
+
     /// Takes the audio of a final and its lead. The rest starts the next phrase.
     fn cut(&mut self, request: &[u8]) -> io::Result<(Vec<i16>, Vec<i16>)> {
         let Cut {
@@ -96,6 +163,8 @@ impl Phrase {
         self.index = self.index.saturating_add(1);
         self.read = 0;
         self.shown.clear();
+        self.energy.clear();
+        self.total = 0;
         let pcm: Vec<i16> = self.pcm.drain(..end).collect();
         let tail = pcm.get(end.saturating_sub(LEAD)..).unwrap_or_default();
         let lead = std::mem::replace(&mut self.lead, tail.to_vec());
@@ -110,6 +179,7 @@ fn phrase_id(lease: &str, index: usize) -> String {
 
 async fn finish(
     (lead, pcm): (Vec<i16>, Vec<i16>),
+    early: Option<Early>,
     port: &NativeInference,
     (lease, index): (&str, usize),
     session: SpeechSession,
@@ -117,8 +187,12 @@ async fn finish(
 ) -> io::Result<Value> {
     let end = pcm.len();
     let next = has_rest.then(|| phrase_id(lease, index.saturating_add(1)));
+    let draft = match early {
+        Some(early) => early.work.await.ok().flatten(),
+        None => None,
+    };
     let row = port
-        .finish_dictation(phrase_id(lease, index), (lead, pcm), session, next)
+        .finish_dictation(phrase_id(lease, index), (lead, pcm), session, next, draft)
         .await
         .map_err(|_| io::ErrorKind::Other)?;
     let speech = row.speech_spans.is_some_and(|spans| has_speech(&spans));
@@ -139,6 +213,7 @@ pub(super) async fn run(
     let mut phrase = Phrase::default();
     let mut reading: Option<Reading<'_>> = None;
     let mut finals: VecDeque<Final<'_>> = VecDeque::new();
+    let mut early: Option<Early> = None;
     let mut closed = lease.closed.subscribe();
     let mut code = 1000_u16;
     loop {
@@ -156,6 +231,22 @@ pub(super) async fn run(
                 let text = work.await.map_err(|_| io::ErrorKind::Other)?;
                 Ok((end, text))
             }));
+        }
+        if let Some(samples) = phrase.early_cut()
+            && early.as_ref().is_none_or(|early| {
+                (early.index, early.samples) != (phrase.index, samples) && early.work.is_finished()
+            })
+            && let Some(pcm) = phrase.pcm.get(..samples).map(<[i16]>::to_vec)
+        {
+            let (port, session) = (port.clone(), session.clone());
+            let (id, lead) = (phrase_id(&lease.id, phrase.index), phrase.lead.clone());
+            early = Some(Early {
+                index: phrase.index,
+                samples,
+                work: tokio::spawn(async move {
+                    port.draft_dictation(id, (lead, pcm), session).await.ok()
+                }),
+            });
         }
         let message = tokio::select! {
             _ = closed.changed() => break,
@@ -211,12 +302,15 @@ pub(super) async fn run(
                     let (port, lease, session) = (&port, &lease.id, session.clone());
                     let (index, has_rest) =
                         (phrase.index.saturating_sub(1), !phrase.pcm.is_empty());
+                    // A reading of other audio is of no use.
+                    let early =
+                        early.take_if(|early| (early.index, early.samples) == (index, pcm.1.len()));
                     finals.push_back(Box::pin(async move {
                         // The final covers this audio. Let its stream end and drop the text.
                         if let Some(work) = last {
                             let _ = work.await;
                         }
-                        finish(pcm, port, (lease, index), session, has_rest).await
+                        finish(pcm, early, port, (lease, index), session, has_rest).await
                     }));
                     Ok(())
                 }
@@ -242,7 +336,7 @@ pub(super) async fn run(
     drop(finals);
     let id = phrase_id(&lease.id, phrase.index);
     let _ = port
-        .finish_dictation(id, Default::default(), session, None)
+        .finish_dictation(id, Default::default(), session, None, None)
         .await;
 }
 
@@ -270,6 +364,28 @@ fn one_reading_covers_all_waiting_audio_and_a_cut_keeps_the_rest() {
     assert_eq!(phrase.lead, cut);
     // The next phrase starts with the audio after the cut.
     assert_eq!(phrase.unread().unwrap().0, 0);
+}
+
+#[test]
+fn a_cut_is_known_before_it_arrives() {
+    let mut phrase = Phrase::default();
+    let mut hear = |loud: bool, steps: usize| {
+        let sample: i16 = if loud { 3000 } else { 0 };
+        phrase
+            .append(&sample.to_le_bytes().repeat(steps * FRAME))
+            .unwrap();
+        phrase.early_cut()
+    };
+    // A short pause in a short phrase ends nothing.
+    assert_eq!(hear(true, 100), None);
+    assert_eq!(hear(false, 30), None);
+    assert_eq!(hear(true, 220), None);
+    // A pause after six seconds is a cut as soon as the speaker goes on: its middle.
+    assert_eq!(hear(false, 30), None);
+    assert_eq!(hear(true, 1), Some((350 + 14) * FRAME));
+    // A long silence is read before the client cuts in the middle of its first 1.5 s.
+    assert_eq!(hear(false, LIKELY_DONE - 1), Some((350 + 14) * FRAME));
+    assert_eq!(hear(false, 1), Some((381 + DONE / 2) * FRAME));
 }
 
 #[test]

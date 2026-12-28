@@ -703,6 +703,21 @@ it('ends a short phrase after a long silence in a room with noise', async () => 
   await recording.cancel();
 });
 
+// The gateway reads a finished phrase before its cut arrives, so the cut cannot depend on the size of the frames.
+it('cuts at one place in the silence after a phrase', async () => {
+  const offsets: number[] = [];
+  for (const frame of [0.02, 0.09, 0.17]) {
+    const feed = dictationAudio();
+    const onSegment = vi.fn(async (wav: Blob) => { offsets.push((wav.size - 44) / 2); });
+    const recording = await startWavRecording({ onSegment, onStream: () => true });
+    feed(2);
+    for (let fed = 0; fed < 1.7; fed += frame) feed(frame, 0);
+    await recording.cancel();
+  }
+  // 100 steps of speech, then 37 of the first 75 quiet ones.
+  expect(offsets).toEqual([137 * 320, 137 * 320, 137 * 320]);
+});
+
 it('does not end a phrase while the speaker goes on softly', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async (_wav: Blob) => {});
