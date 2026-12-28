@@ -1,6 +1,6 @@
 //! The file and network policy of a member's isolated project.
 use super::*;
-use std::ffi::OsString;
+use std::{collections::BTreeSet, ffi::OsString};
 
 /// The directories that hold the projects of members. They only grow: a removed
 /// person never turns such a directory into an ordinary project.
@@ -49,6 +49,39 @@ pub(crate) fn reserve(area: &Path) -> io::Result<()> {
 /// The one owner of each member project. A session of another owner gets nothing there.
 static PLACES: Lock<BTreeMap<PathBuf, String>> = Lock::new(BTreeMap::new());
 
+/// The rows of removed people. A person who joins again gets a new row, so a row never
+/// comes back. Change it only with `PLACES` locked, or a late `bind` could pass.
+static ENDED: Lock<BTreeSet<String>> = Lock::new(BTreeSet::new());
+
+/// Take the folders of `owner` away for good.
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "the identity server does not run on Windows")
+)]
+pub(crate) fn end(owner: &str) {
+    let mut places = PLACES.lock();
+    places.retain(|_, held| held != owner);
+    ENDED.lock().insert(owner.to_owned());
+}
+
+/// Whether the person of the row `owner` was removed in this run of the gateway.
+pub(crate) fn is_ended(owner: &str) -> bool {
+    ENDED.lock().contains(owner)
+}
+
+/// The row that holds the folder of the person `label`, whose folders are in `<area>/<label>`.
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "the identity server does not run on Windows")
+)]
+pub(crate) fn holder(label: &str) -> Option<String> {
+    let places = PLACES.lock();
+    let mut held = places.iter().filter(|(place, _)| {
+        place.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(label))
+    });
+    held.next().map(|(_, owner)| owner.clone())
+}
+
 #[cfg(test)]
 pub(crate) fn forget_test_binding(root: &Path) -> Option<String> {
     PLACES.lock().remove(root)
@@ -69,6 +102,9 @@ pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
         return Err(not_real());
     }
     let mut places = PLACES.lock();
+    if is_ended(owner) {
+        return Err(not_real());
+    }
     // A folder around or inside the folder of another member would open that one too.
     let is_taken = places
         .iter()
@@ -82,7 +118,7 @@ pub(crate) fn bind(root: &Path, owner: &str) -> io::Result<()> {
 
 /// Whether the host gave exactly this folder to `owner`. The text of a bound path is
 /// inside a reserved directory, so a later link there cannot make it an ordinary project.
-pub(super) fn belongs(root: &str, owner: &str) -> bool {
+pub(crate) fn belongs(root: &str, owner: &str) -> bool {
     PLACES
         .lock()
         .get(Path::new(root))

@@ -1237,6 +1237,8 @@ fn check_tool_fields(automation: bool) {
                 h.turns.0.runs.lock().active.insert(
                     leader.into(),
                     ActiveRun {
+                        #[cfg(feature = "identity-bootstrap")]
+                        owner: None,
                         automation: true,
                         turn_id: "team".into(),
                         run_id: "run".into(),
@@ -2519,6 +2521,153 @@ fn a_member_does_not_read_the_message_of_a_provider_that_fails() {
         assert_eq!(seen, [(true, false), (false, true)]);
         drop(db);
         h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_removed_person_leaves_no_running_or_waiting_work() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        script.reply("Second.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        let db = home.db();
+        let (bob, sid) = member_session(&db, &folder.to_string_lossy());
+        let id = |turn: Value| turn["turn_id"].as_str().unwrap().to_owned();
+        let first = id(h.submit(&sid, json!({"request":"work"})).await);
+        h.until(async || script.calls.lock().len() == 1).await;
+        let second = id(h.submit(&sid, json!({"request":"more"})).await);
+
+        h.turns.end_member(&bob).await.unwrap();
+        script.release.notify_one();
+        h.until(async || !matches!(&*status(&h, &sid, &first).await, "running" | "streaming"))
+            .await;
+        assert_eq!(status(&h, &sid, &first).await, "cancelled");
+        // Time for a queue that would still go on.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(script.calls.lock().len(), 1, "the queue went on");
+        let (_, rows) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}/turns?status=queued"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(rows["turns"], json!([]), "{second} still waits: {rows}");
+        // A request that was checked before the removal comes too late.
+        let path = format!("/v1/sessions/{sid}/turns");
+        let (code, late) = h.call("POST", &path, json!({"request":"late"})).await;
+        assert_eq!(code, 403, "{late}");
+        assert!(h.host.released.lock().contains(&sid), "its processes stay");
+        drop(db);
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn the_agent_of_a_removed_person_stops_while_the_store_hangs() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        script.hold("Alice.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = home.0.join("bob");
+        std::fs::create_dir(&folder).unwrap();
+        let db = home.db();
+        let (bob, sid) = member_session(&db, &folder.to_string_lossy());
+        drop(db);
+        let alice = h.session(None).await;
+        h.submit(&sid, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 1).await;
+        h.submit(&alice, json!({"request":"work"})).await;
+        h.until(async || script.calls.lock().len() == 2).await;
+        let is_stopped = |sid: &str| {
+            let runs = h.turns.0.runs.lock();
+            runs.active.get(sid).is_none_or(|run| run.cancel.stopped())
+        };
+        assert!(!is_stopped(&sid) && !is_stopped(&alice));
+
+        let (resume, wait) = std::sync::mpsc::channel();
+        let store = h.store.clone();
+        let paused = tokio::spawn(async move { store.pause(wait).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let turns = h.turns.clone();
+        let ending = tokio::spawn(async move { turns.end_member(&bob).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let stopped = (is_stopped(&sid), is_stopped(&alice));
+        let has_waited = !ending.is_finished();
+        resume.send(()).unwrap();
+        paused.await.unwrap().unwrap();
+        ending.await.unwrap().unwrap();
+        assert!(has_waited, "the store did not hang");
+        assert_eq!(stopped, (true, false), "Bob, Alice");
+        script.release.notify_one();
+        script.release.notify_one();
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_restart_resumes_no_work_of_a_person_without_access() {
+    use crate::host::runtime::member;
+    run(async {
+        // The person with access is the control: that work goes on.
+        for has_access in [false, true] {
+            let home = Home::new();
+            let factories = |script: &Arc<Script>| Scripted {
+                script: script.clone(),
+                titles: false,
+            };
+            let area = home.0.canonicalize().unwrap().join("personal");
+            let folder = area.join("bob").join("files");
+            std::fs::create_dir_all(&folder).unwrap();
+            member::reserve(&area).unwrap();
+            let script = Arc::new(Script::default());
+            script.hold("First.");
+            let h = Harness::start(&home, factories(&script), "{}").await;
+            let db = home.db();
+            let (bob, sid) = member_session(&db, folder.to_str().unwrap());
+            drop(db);
+            member::bind(&folder, &bob).unwrap();
+            h.submit(&sid, json!({"request":"work"})).await;
+            h.until(async || script.calls.lock().len() == 1).await;
+            h.submit(&sid, json!({"request":"more"})).await;
+            h.stop().await;
+
+            if !has_access {
+                member::forget_test_binding(&folder);
+            }
+            let again = Arc::new(Script::default());
+            again.reply("One.");
+            again.reply("Two.");
+            let h = Harness::start(&home, factories(&again), "{}").await;
+            // The process of the first gateway is gone.
+            h.store.disown_pending_turns().await.unwrap();
+            Turns::restore(&h.turns).await.unwrap();
+            if has_access {
+                h.until(async || !again.calls.lock().is_empty()).await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert_eq!(again.calls.lock().len(), 0);
+            }
+            h.stop().await;
+            member::forget_test_binding(&folder);
+        }
     });
 }
 

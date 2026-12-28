@@ -235,6 +235,15 @@ impl NativeStore {
         self.call(|w| w.db.list_pending_turns())
     }
 
+    /// Keep the store busy until `wait` gets a message or its sender is gone.
+    #[cfg(all(test, feature = "identity-bootstrap"))]
+    pub(crate) fn pause(&self, wait: std::sync::mpsc::Receiver<()>) -> StoreFuture<'_, ()> {
+        self.call(move |_| {
+            let _ = wait.recv();
+            Ok(())
+        })
+    }
+
     /// Give the pending turns to a process that is gone, as after a real restart.
     #[cfg(test)]
     pub(crate) fn disown_pending_turns(&self) -> StoreFuture<'_, ()> {

@@ -105,6 +105,8 @@ pub(crate) struct Site<I> {
     pub(super) projects: Option<projects::Projects>,
     pub(super) council: Option<council::Council>,
     pub(super) seats: Option<seats::Seats>,
+    /// Set by the host: stops the work of a removed person.
+    pub(super) end_work: Option<seats::EndWork>,
     pub(super) addresses: Vec<String>,
 }
 
@@ -149,6 +151,7 @@ impl<I: Installation> Site<I> {
             projects: None,
             council: None,
             seats: None,
+            end_work: None,
             addresses: Vec::new(),
         };
         if let Some(owner) = site.installation.owner()? {

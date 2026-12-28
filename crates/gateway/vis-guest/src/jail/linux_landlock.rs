@@ -1,6 +1,8 @@
 //! Compile a Linux policy for Landlock when the namespace jail is unavailable.
 
-use super::{LIB_ROOTS, LOADER_DATA, SYSTEM, collect_libraries, grant_path, resolve_missing};
+use super::{
+    LIB_ROOTS, LOADER_DATA, SYSTEM, collect_libraries, grant_path, resolve_missing, resolver_file,
+};
 use crate::jail::abi::LaunchPolicy;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -108,6 +110,8 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
         for path in paths {
             grant(&mut grants, &path, EXECUTE)?;
         }
+    } else if let Some(path) = resolver_file() {
+        grant(&mut grants, &path, 0)?;
     }
     for path in [
         "/dev/null",

@@ -510,6 +510,9 @@ fn serve(host: &Host, projects: crate::client_proof::site::projects::Projects) {
     assert!(try_serve(host, projects));
 }
 
+/// The rows whose work the host was told to stop.
+static ENDED_WORK: vis_codec::lock::Lock<Vec<String>> = vis_codec::lock::Lock::new(Vec::new());
+
 fn try_serve(host: &Host, projects: crate::client_proof::site::projects::Projects) -> bool {
     use crate::client_proof::{portal::Portal, site::council::Places};
     crate::server::identity::close();
@@ -525,6 +528,10 @@ fn try_serve(host: &Host, projects: crate::client_proof::site::projects::Project
     if site.attach(projects, places).is_err() {
         return false;
     }
+    site.on_removal(std::sync::Arc::new(|row| {
+        ENDED_WORK.lock().push(row);
+        Box::pin(async { Ok(()) })
+    }));
     crate::server::identity::install(Box::new(site));
     true
 }
@@ -1247,14 +1254,36 @@ async fn a_member_keeps_one_own_row_in_the_main_store() {
 
     // A removed person has no row, also when it was read a moment ago.
     let (store, worker) = open_main(&host, gateway).await;
+    // Known after a restart, before the first request of the person.
+    assert_eq!(member::holder(&label), Some(row.clone()));
     let (owner, member) = (login(&phone).await.unwrap(), login(&laptop).await.unwrap());
-    assert_eq!(seat(&member).await, Some(row));
+    assert_eq!(seat(&member).await, Some(row.clone()));
+    ENDED_WORK.lock().clear();
     let auth = [("authorization", owner.as_str())];
     let remove = json!({"human": hex(bob.id.as_bytes())});
-    post("people/remove", &auth, remove).await.unwrap();
+    // A store that does not answer must not keep the work of the person alive.
+    let (free, stuck) = std::sync::mpsc::channel::<()>();
+    let busy = store.call(move |_| {
+        let _ = stuck.recv();
+        Ok(())
+    });
+    let unstick = async {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ENDED_WORK.lock().is_empty() && std::time::Instant::now() < end {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let ended = ENDED_WORK.lock().clone();
+        free.send(()).unwrap();
+        ended
+    };
+    let (_, removed, ended) = tokio::join!(busy, post("people/remove", &auth, remove), unstick);
+    removed.unwrap();
+    assert_eq!(ended, [row.clone()], "the work waited for the store");
     assert_eq!(seat(&member).await, None);
+    assert_eq!(*ENDED_WORK.lock(), [row.clone()]);
+    assert!(!member::belongs(files.to_str().unwrap(), &row));
+    assert!(member::bind(&files, &row).is_err(), "a late seat");
     stop(store, worker);
-    member::forget_test_binding(&files);
     let (store, worker) = open_main(&host, gateway).await;
     assert!(member::forget_test_binding(&files).is_none());
     stop(store, worker);

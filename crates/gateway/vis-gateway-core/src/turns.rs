@@ -96,6 +96,11 @@ pub enum Inspection {
 }
 
 pub trait Turns: Send + Sync {
+    /// Stop all work in the sessions of a removed person and free their processes.
+    fn end_member(&self, _owner: String) -> ApiFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Inspect masked tool output before the provider sees it.
     fn inspect_tool<'a>(&'a self, _session: &'a str, _text: &'a str) -> ApiFuture<'a, Inspection> {
         Box::pin(async { Ok(Inspection::Pass) })

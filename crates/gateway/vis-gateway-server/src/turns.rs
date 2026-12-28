@@ -308,6 +308,9 @@ impl CouncilRun {
 }
 
 struct ActiveRun {
+    /// The owner row of the session. A removal of the person stops the run by it.
+    #[cfg(feature = "identity-bootstrap")]
+    owner: Option<String>,
     automation: bool,
     turn_id: String,
     run_id: String,
@@ -399,6 +402,92 @@ impl NativeTurns {
             titling: Arc::default(),
         }))
     }
+    /// Stop all work of a removed person.
+    #[cfg(feature = "identity-bootstrap")]
+    pub(crate) async fn end_member(&self, owner: &str) -> Result<(), ApiError> {
+        crate::host::runtime::member::end(owner);
+        // Stop the agents first and without the store, which can hang or fail.
+        let running: Vec<_> = self
+            .0
+            .runs
+            .lock()
+            .active
+            .iter()
+            .filter(|(_, run)| run.owner.as_deref() == Some(owner))
+            .map(|(sid, run)| (sid.clone(), run.cancel.clone()))
+            .collect();
+        for (sid, cancel) in running {
+            self.warmer(&sid).disarm();
+            cancel.stop();
+        }
+        let mut ids: std::collections::BTreeSet<String> =
+            self.0.sessions.lock().keys().cloned().collect();
+        let mut result = Ok(());
+        // A session without a turn in memory can still have a worker or a shell.
+        let lookup = vis_gateway_core::store::SessionLookup {
+            owner: Some(owner.to_owned()),
+            channel: None,
+        };
+        match self.0.store.session_list(lookup).await {
+            Ok(rows) => ids.extend(rows.into_iter().map(|row| row.session.id)),
+            Err(error) => result = Err(error.into()),
+        }
+        for sid in ids {
+            // One session that fails must not keep the others alive.
+            if let Err(error) = self.end_work(owner, &sid).await {
+                glog!(session = sid; "Cannot stop the work of a removed person: {error:?}");
+                result = Err(error);
+            }
+        }
+        result
+    }
+
+    /// Empty the queue of the session and stop its turn, if it belongs to `owner`.
+    #[cfg(feature = "identity-bootstrap")]
+    async fn end_work(&self, owner: &str, sid: &str) -> Result<(), ApiError> {
+        let Some(facts) = self.0.store.session_record(sid.to_owned()).await? else {
+            return Ok(());
+        };
+        if facts.session.owner_id.as_deref() != Some(owner) {
+            return Ok(());
+        }
+        let state = self.session(sid);
+        let mut slot = state.lock().await;
+        let saved = async {
+            self.load(&mut slot, sid).await?;
+            let mut queue = slot.queue.clone();
+            let mut effects = QueueEffects::default();
+            let waiting: Vec<_> = queue.queued().map(|turn| turn.turn_id.clone()).collect();
+            for id in &waiting {
+                effects.events.extend(queue.delete(id));
+            }
+            if let Some(id) = queue.running().map(str::to_owned) {
+                let stopped = queue.cancel_turn(&id, self.wall_ms());
+                effects
+                    .events
+                    .extend(stopped.map_err(|e| e.api_error(&id))?.events);
+            }
+            self.transition(&mut slot, queue, effects, &facts, state.clone())
+                .await
+        }
+        .await;
+        // The turn stops also when the store could not save the queue.
+        if let Some((_, cancel)) = &slot.live {
+            self.warmer(sid).disarm();
+            cancel.stop();
+        }
+        drop(slot);
+        if let Some(gateway) = self.gateway() {
+            gateway.services().mcp.release_session(sid).await;
+            gateway
+                .services()
+                .sessions
+                .release_session(sid.to_owned())
+                .await;
+        }
+        saved.map(drop)
+    }
+
     pub(crate) fn attach(&self, gateway: &Arc<Gateway>) {
         self.0.gateway.replace(Arc::downgrade(gateway));
         self.0.factories.attach(gateway);
@@ -648,6 +737,8 @@ impl NativeTurns {
             runs.active.insert(
                 sid.clone(),
                 ActiveRun {
+                    #[cfg(feature = "identity-bootstrap")]
+                    owner: facts.session.owner_id.clone(),
                     automation: turn.input.automation,
                     turn_id: turn.turn_id.clone(),
                     run_id: run_id.clone(),
@@ -673,6 +764,7 @@ impl NativeTurns {
                     .queue
                     .get(&id)
                     .is_some_and(|turn| turn.cancelling_at.is_some())
+                    || is_removed(&facts)
                 {
                     cancel.stop();
                 }
@@ -1174,6 +1266,9 @@ impl NativeTurns {
     ) -> Result<Option<oneshot::Receiver<()>>, ApiError> {
         let sid = &facts.session.id;
         let launch = effects.launch.as_deref().and_then(|id| queue.get(id));
+        if launch.is_some() && is_removed(facts) {
+            return Err(member_removed());
+        }
         if launch.is_some() && !self.draining() {
             self.follow_leader_root(sid).await?;
         }
@@ -1462,6 +1557,11 @@ fn edit_previews(
 }
 
 impl Turns for NativeTurns {
+    #[cfg(feature = "identity-bootstrap")]
+    fn end_member(&self, owner: String) -> ApiFuture<'_, ()> {
+        Box::pin(async move { Self::end_member(self, &owner).await })
+    }
+
     fn inspect_tool<'a>(
         &'a self,
         sid: &'a str,
@@ -1962,6 +2062,14 @@ impl NativeTurns {
         let state = self.session(&sid);
         let mut slot = Session::lock_for(&state, op).await;
         self.load(&mut slot, &sid).await?;
+        // Checked with the session locked: `end_member` empties the queue under this lock.
+        let only_reads_or_ends = matches!(
+            op,
+            Operation::List | Operation::Get | Operation::Cancel | Operation::Delete
+        );
+        if !only_reads_or_ends && is_removed(&session) {
+            return Err(member_removed());
+        }
         let now = self.wall_ms();
         let mut queue = slot.queue.clone();
         queue.set_draining(self.draining());
@@ -2203,6 +2311,23 @@ impl NativeTurns {
         }
         Ok(Response::json(status, &reply.wire()))
     }
+}
+
+/// Whether the person of this session was removed from the gateway.
+fn is_removed(facts: &SessionFacts) -> bool {
+    #[cfg(feature = "identity-bootstrap")]
+    let is_ended = crate::host::runtime::member::is_ended;
+    #[cfg(not(feature = "identity-bootstrap"))]
+    let is_ended = |_: &str| false;
+    facts.is_member() && facts.session.owner_id.as_deref().is_some_and(is_ended)
+}
+
+fn member_removed() -> ApiError {
+    ApiError::new(
+        403,
+        "member/removed",
+        "This person has no access to the gateway any more.",
+    )
 }
 
 /// What a change of the queue answers: the turn that it is about, or a receipt.
@@ -3724,6 +3849,8 @@ mod tests {
         turns.0.runs.lock().active.insert(
             sid.clone(),
             ActiveRun {
+                #[cfg(feature = "identity-bootstrap")]
+                owner: None,
                 automation: false,
                 turn_id: run.turn_id.clone(),
                 run_id: run.run_id.clone(),

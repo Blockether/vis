@@ -657,6 +657,66 @@ fn linux_jail_enforces_path_masks_and_network() {
     policy_result("userns", "PASS");
 }
 
+/// A read-only mount does not stop `connect`. A service of the host answers without a
+/// jail, so no socket of the host may be open to a command.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_jail_reaches_no_service_of_the_host() {
+    const CONNECT: &str = r#"
+import os, socket, sys
+# The jail hides the list of names, so it also tries the paths that the host reached.
+paths = open("known").read().splitlines() if os.path.exists("known") else []
+for place in ("/run", "/var/lib"):
+    for folder, _, files in os.walk(place):
+        paths += [os.path.join(folder, name) for name in files]
+for path in dict.fromkeys(paths):
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM, socket.SOCK_SEQPACKET):
+        try:
+            with socket.socket(socket.AF_UNIX, kind) as client:
+                client.settimeout(2)
+                client.connect(path)
+            print(path, file=sys.stderr)
+            break
+        except OSError:
+            pass
+"#;
+    let temp = Temp::new();
+    let root = &temp.0;
+    let Some(jail) = linux_jail(root) else { return };
+    fs::write(root.join("connect.py"), CONNECT).unwrap();
+    let host = Command::new("/usr/bin/python3")
+        .arg(root.join("connect.py"))
+        .output()
+        .unwrap();
+    // Without a service on the host the test would prove nothing.
+    if host.stderr.is_empty() {
+        missing_probe("The host has no service with a socket in /run");
+        return;
+    }
+    fs::write(root.join("known"), &host.stderr).unwrap();
+    let (status, reached) = linux_shell(
+        &jail,
+        root,
+        Profile::default(),
+        "exec /usr/bin/python3 connect.py",
+    );
+    assert!(status.success(), "{status}: {reached}");
+    assert_eq!(reached, "", "A command reached a service of the host.");
+    let reached = session_shell(&jail, root, "exec /usr/bin/python3 connect.py 2>&1");
+    assert_eq!(
+        reached, "",
+        "A session shell reached a service of the host."
+    );
+
+    // Names resolve as before, also when the file is a link to /run.
+    if let Ok(names) = fs::read_to_string("/etc/resolv.conf") {
+        let script = "/bin/cat /etc/resolv.conf > names";
+        let (status, error) = linux_shell(&jail, root, Profile::default(), script);
+        assert!(status.success(), "{status}: {error}");
+        assert_eq!(fs::read_to_string(root.join("names")).unwrap(), names);
+    }
+}
+
 /// Production code on a real kernel jail, not a model. It runs on both Linux
 /// backends. Keep it: it is evidence for the confinement matrix (VERIFY-08).
 #[cfg(target_os = "linux")]

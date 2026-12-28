@@ -15,8 +15,65 @@ use std::{
 use vis_policy::{Egress, Profile, Rule};
 
 pub(crate) const SYSTEM: &[&str] = &[
-    "/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/nix", "/run", "/var/lib",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/lib32",
+    "/etc",
+    "/opt",
+    "/nix",
+    // Tool data only. `/run` and the rest of `/var/lib` hold the sockets of host
+    // services, and a read-only mount does not stop a connection.
+    "/var/lib/dpkg",
+    "/var/lib/apt",
+    "/var/lib/rpm",
+    "/var/lib/pacman",
+    "/var/lib/alternatives",
+    "/var/lib/gems",
+    "/var/lib/ghc",
+    "/var/lib/texmf",
+    "/var/lib/snapd/snap",
+    "/var/lib/flatpak",
 ];
+/// NixOS puts its programs behind this link.
+const CURRENT_SYSTEM: &str = "/run/current-system";
+
+/// The file behind `/etc/resolv.conf` when it is in `/run`. Name resolution needs it.
+fn resolver_file() -> Option<PathBuf> {
+    let path = fs::canonicalize("/etc/resolv.conf").ok()?;
+    (path.starts_with("/run") && path.is_file()).then_some(path)
+}
+
+/// The links between `/etc/resolv.conf` and its file, such as `/run/a -> /run/b`.
+/// A missing one in the middle breaks name resolution.
+fn resolver_links(out: &mut Vec<(PathBuf, PathBuf)>) -> io::Result<()> {
+    let mut path = PathBuf::from("/etc/resolv.conf");
+    // The kernel follows at most 40 links.
+    for _ in 0..40 {
+        let Ok(target) = fs::read_link(&path) else {
+            break;
+        };
+        let mut next = PathBuf::new();
+        for part in path.parent().unwrap_or(&path).join(target).components() {
+            match part {
+                Component::ParentDir => {
+                    next.pop();
+                }
+                Component::CurDir => {}
+                part => next.push(part),
+            }
+        }
+        if !next.exists() {
+            break;
+        }
+        record_links(&next, out)?;
+        path = next;
+    }
+    Ok(())
+}
+
 const LOADER_DATA: &[&str] = &[
     "/etc/ld.so.cache",
     "/etc/localtime",
@@ -124,6 +181,18 @@ pub(super) fn compile(
     }
     if restricted {
         worker_libraries(args, &mut mounted, &mut aliases)?;
+    } else {
+        if let Some(path) = resolver_file() {
+            bind(args, "--ro-bind-try", &path, &path);
+            mounted.push(path);
+        }
+        resolver_links(&mut aliases)?;
+        let link = Path::new(CURRENT_SYSTEM);
+        if let Ok(target) = link.canonicalize()
+            && target.starts_with("/nix")
+        {
+            aliases.push((link.into(), target));
+        }
     }
     let mut read = BTreeSet::new();
     for path in &profile.read_only {

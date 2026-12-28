@@ -11,7 +11,7 @@ use super::{
         council::{Council, Places},
         people::Person,
         projects::{Caller, FileQuery, FileReply, Projects},
-        seats::{Seats, Taking},
+        seats::{EndWork, Seats, Taking},
     },
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -92,6 +92,9 @@ pub(crate) trait Portal: Send {
 
     /// Addresses for browser links, best first.
     fn reach(&mut self, addresses: Vec<String>);
+
+    /// What stops the work of a person who is removed.
+    fn on_removal(&mut self, end_work: EndWork);
 
     /// Check the login of one ordinary request.
     fn enter(&self, bearer: &Bearer) -> Result<Entrant, Invalid>;
@@ -326,6 +329,10 @@ impl<I: Installation + Send> Portal for Site<I> {
         self.addresses = addresses;
     }
 
+    fn on_removal(&mut self, end_work: EndWork) {
+        self.end_work = Some(end_work);
+    }
+
     fn enter(&self, bearer: &Bearer) -> Result<Entrant, Invalid> {
         let (state, target, _) = self.resume(&bearer.client, &bearer.ticket)?;
         let person = state
@@ -358,7 +365,13 @@ impl<I: Installation> Site<I> {
         let authority = state.authority.clone();
         self.people(target, &credential)?;
         let person = self.human(&human)?;
+        let admission = authority.registry(|roster| Ok(roster.person(person.id())?.admission));
         self.remove(target, &credential, &unhex(&human).ok_or(Invalid)?)?;
+        let label = crate::client_proof::session::label(self.gateway(), person.id());
+        let known = crate::host::runtime::member::holder(&label);
+        let seat = self.seats.as_ref().zip(admission.ok());
+        let seat = seat.map(|(seats, admission)| seats.end(admission, label));
+        let end_work = self.end_work.clone();
         // Opened after the removal, a new desk already drops the saved links of
         // this person, also when their directory is damaged.
         let council = self.council.is_some().then(|| self.council());
@@ -366,7 +379,29 @@ impl<I: Installation> Site<I> {
         let _ = self.open_shares();
         let projects = self.projects.clone();
         Ok(Box::pin(async move {
-            // Try both. One failure must not keep the other access.
+            // Try each step. One failure must not keep the other access.
+            let stop = async |row: Option<String>| match (row, &end_work) {
+                (Some(row), Some(end_work)) => {
+                    crate::host::runtime::member::end(&row);
+                    end_work(row).await
+                }
+                (Some(row), None) => {
+                    crate::host::runtime::member::end(&row);
+                    Ok(())
+                }
+                (None, _) => Ok(()),
+            };
+            // The known row ends at once: the store can be slow or closed.
+            let known = stop(known).await;
+            // A first request that ran during the removal can still have made a row.
+            let late = match seat {
+                Some(seat) => match seat.await {
+                    Ok(row) => stop(row).await,
+                    Err(closed) => Err(closed),
+                },
+                None => Ok(()),
+            };
+            let work = known.and(late);
             let links = match council {
                 Some(Ok(council)) => council.forget(person).await,
                 Some(Err(closed)) => Err(closed),
@@ -376,6 +411,7 @@ impl<I: Installation> Site<I> {
                 projects.forget(person, &authority).await?;
             }
             links?;
+            work?;
             Ok(json!({"removed": true}))
         }))
     }

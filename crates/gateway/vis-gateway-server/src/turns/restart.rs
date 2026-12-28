@@ -110,6 +110,10 @@ impl NativeTurns {
             let Some(facts) = self.0.store.session_get(sid.clone()).await? else {
                 continue;
             };
+            if !has_seat(&facts) {
+                glog!(session = sid; "The person of this session has no access. Its work stays stopped.");
+                continue;
+            }
             if let Some(recovered) = self.0.store.resume_turn(row, self.0.owner, cutoff).await? {
                 let turn = recovered.checkpoint.turn;
                 if !slot.loaded {
@@ -147,6 +151,10 @@ impl NativeTurns {
             let Some(facts) = self.0.store.session_get(sid.clone()).await? else {
                 continue;
             };
+            if !has_seat(&facts) {
+                glog!(session = sid; "The person of this session has no access. Its work stays stopped.");
+                continue;
+            }
             let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
             let state = self.session(&sid);
             let mut slot = state.lock().await;
@@ -257,4 +265,14 @@ struct Settings {
 struct Toggles {
     #[serde(deserialize_with = "foreign::filled")]
     turn_resume_limit: Option<String>,
+}
+
+/// Whether the host gave the folder of this session to its member. The owner needs none.
+fn has_seat(facts: &SessionFacts) -> bool {
+    #[cfg(feature = "identity-bootstrap")]
+    let belongs = crate::host::runtime::member::belongs;
+    #[cfg(not(feature = "identity-bootstrap"))]
+    let belongs = |_: &str, _: &str| false;
+    let folder = facts.root.as_deref().zip(facts.session.owner_id.as_deref());
+    !facts.is_member() || folder.is_some_and(|(root, owner)| belongs(root, owner))
 }

@@ -2555,7 +2555,7 @@ impl LazyWorker {
                     authority: authority.clone(),
                     temp: scratch.clone(),
                     environment: Box::new(
-                        ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
+                        ShellEnv::of(&scope, is_member).with_proxy(proxy.clone()),
                     ),
                     egress: egress::egress(proxy.as_deref()),
                 },
@@ -2578,7 +2578,7 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(
-                        ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
+                        ShellEnv::of(&scope, is_member).with_proxy(proxy.clone()),
                     ),
                     egress: egress::egress(proxy.as_deref()),
                 },
@@ -3303,14 +3303,22 @@ fn jailed_path(home: &Path) -> String {
 /// names the proxy, and it keeps the proxy open while the shell lives.
 struct ShellEnv {
     home: PathBuf,
+    is_member: bool,
     proxy: Vec<(String, String)>,
     _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl ShellEnv {
-    fn new(home: PathBuf) -> Self {
+    /// `scope.home` is the home of the gateway owner. The home of a member is the own folder.
+    fn of(scope: &Scope, is_member: bool) -> Self {
+        let home = if is_member { &scope.root } else { &scope.home };
+        Self::new(home.clone(), is_member)
+    }
+
+    fn new(home: PathBuf, is_member: bool) -> Self {
         Self {
             home,
+            is_member,
             proxy: Vec::new(),
             _keep: None,
         }
@@ -3322,6 +3330,20 @@ impl ShellEnv {
             self._keep = Some(proxy);
         }
         self
+    }
+
+    /// The variables of the gateway that a command may read. A member gets only names of
+    /// a short list: a value of the host can hold a key under any other name.
+    #[cfg(not(windows))]
+    fn inherited(&self, vars: impl Iterator<Item = (String, String)>) -> BTreeMap<String, String> {
+        vars.filter(|(key, _)| {
+            if self.is_member {
+                crate::shell_profile::is_harmless(key)
+            } else {
+                vis_guest::native::requestable_worker_env(key)
+            }
+        })
+        .collect()
     }
 }
 
@@ -3372,10 +3394,13 @@ impl vis_tools::native::Environment for ShellEnv {
             // The gateway variables that a jailed command may read: no secret,
             // proxy, loader or Vis name (`requestable_worker_env`), so `JAVA_HOME`
             // and the locale reach Bash as in a terminal.
-            let mut env: BTreeMap<String, String> = env::vars()
-                .filter(|(key, _)| vis_guest::native::requestable_worker_env(key))
-                .collect();
+            let mut env = self.inherited(env::vars());
             crate::shell_profile::extend(&mut env, &self.home);
+            if self.is_member {
+                // The profile of the owner names folders and accounts of the host.
+                env = self.inherited(env.into_iter());
+                crate::shell_profile::config_defaults(&mut env, &self.home);
+            }
             env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
             env.insert("PATH".into(), jailed_path(&self.home));
             env.extend(self.proxy.iter().cloned());
@@ -3400,6 +3425,58 @@ impl vis_tools::native::Environment for ShellEnv {
 #[cfg(test)]
 mod file_gate_tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_command_of_a_member_reads_no_variable_of_the_host() {
+        let host = [
+            ("OPENAI_KEY", "sk-host"),
+            ("GITHUB_PAT", "pat-host"),
+            ("REDIS_URL", "redis://user:pass@host"),
+            ("JAVA_HOME", "/Users/alice/java"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("LANG", "pl_PL.UTF-8"),
+            ("LC_ALL", "C"),
+            ("TERM", "xterm"),
+        ];
+        let read = |is_member| {
+            let vars = host.map(|(key, value)| (key.to_owned(), value.to_owned()));
+            let env = ShellEnv::new("/home/bob".into(), is_member).inherited(vars.into_iter());
+            env.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(read(true), ["LANG", "LC_ALL", "TERM"]);
+        assert_eq!(read(false).len(), host.len());
+
+        let scope = Scope {
+            session: "s".into(),
+            namespace: vis_tools::Namespace("s".into()),
+            root: "/personal/bob".into(),
+            scratch: None,
+            home: "/home/alice".into(),
+        };
+        assert_eq!(ShellEnv::of(&scope, true).home, Path::new("/personal/bob"));
+        assert_eq!(ShellEnv::of(&scope, false).home, Path::new("/home/alice"));
+
+        // The whole environment, with the profile and the variables of this process.
+        let caller = vis_tools::Caller {
+            session: "s".into(),
+            namespace: vis_tools::Namespace("s".into()),
+            call: None,
+        };
+        let env = ShellEnv::new("/home/bob".into(), true);
+        let env = vis_tools::native::Environment::base(&env, &caller, Path::new("/")).unwrap();
+        for (key, value) in env {
+            let is_set_here = matches!(&*key, "HOME" | "PATH" | "DEVELOPER_DIR")
+                || value.starts_with("/home/bob")
+                // Fixed defaults, never the value of the host.
+                || (key == "XDG_CONFIG_DIRS" && value == "/etc/xdg")
+                || (key == "XDG_DATA_DIRS" && value == "/usr/local/share:/usr/share");
+            assert!(
+                is_set_here || crate::shell_profile::is_harmless(&key),
+                "{key}"
+            );
+        }
+    }
 
     #[test]
     #[cfg(not(windows))]

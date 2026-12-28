@@ -64,11 +64,48 @@ pub(super) fn prepare(home: &Path, main: Option<PathBuf>) -> io::Result<Option<O
     }))
 }
 
+/// The wait before the host tries again to stop the work of a removed person.
+const STOP_AGAIN: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 10 } else { 2000 });
+
+/// Stop the work of a removed person. Nobody can remove the person again, so after a
+/// failure the host tries until it works.
+async fn stop_work(
+    gateway: std::sync::Weak<vis_gateway_core::Gateway>,
+    owner: String,
+) -> Result<(), vis_crypto::jws::Invalid> {
+    // Without a gateway nothing works any more.
+    let Some(running) = gateway.upgrade() else {
+        return Ok(());
+    };
+    let turns = running.services().turns.clone();
+    drop(running);
+    if turns.end_member(owner.clone()).await.is_ok() {
+        return Ok(());
+    }
+    drop(turns);
+    crate::server::spawn(Box::pin(async move {
+        loop {
+            tokio::time::sleep(STOP_AGAIN).await;
+            let Some(running) = gateway.upgrade() else {
+                return;
+            };
+            let turns = running.services().turns.clone();
+            drop(running);
+            if turns.end_member(owner.clone()).await.is_ok() {
+                return;
+            }
+        }
+    }));
+    Err(vis_crypto::jws::Invalid)
+}
+
 /// Give the portal the open store.
 pub(super) async fn attach(
     opening: Opening,
     store: &NativeStore,
     addresses: Vec<String>,
+    gateway: &std::sync::Arc<vis_gateway_core::Gateway>,
 ) -> io::Result<()> {
     let Opening { prepared, places } = opening;
     let (projects, admin) = prepared
@@ -83,6 +120,10 @@ pub(super) async fn attach(
             .attach(projects, places)
             .map_err(|_| io::Error::other("Cannot delete the saved shares of archived projects"))?;
         portal.reach(addresses);
+        let gateway = std::sync::Arc::downgrade(gateway);
+        portal.on_removal(std::sync::Arc::new(move |owner| {
+            Box::pin(stop_work(gateway.clone(), owner))
+        }));
     }
     Ok(())
 }
@@ -347,6 +388,58 @@ mod tests {
     };
     use vis_crypto::jws::Invalid;
 
+    #[tokio::test]
+    async fn a_failed_stop_of_a_removed_person_is_tried_again() {
+        use std::sync::atomic::AtomicUsize;
+        use vis_gateway_core::{ApiError, Config, Gateway, Ports, ports::Readiness, services};
+
+        /// The store fails twice and then works.
+        struct Flaky(AtomicUsize);
+        impl vis_gateway_core::turns::Turns for Flaky {
+            fn end_member(&self, owner: String) -> services::ApiFuture<'_, ()> {
+                Box::pin(async move {
+                    assert_eq!(owner, "bob");
+                    if self.0.fetch_add(1, Ordering::SeqCst) < 2 {
+                        return Err(ApiError::new(500, "store", "The store failed."));
+                    }
+                    Ok(())
+                })
+            }
+        }
+        let turns = Arc::new(Flaky(AtomicUsize::new(0)));
+        let gateway = Arc::new(Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Arc::new(vis_gateway_core::testing::ManualClock::default()),
+                random: Arc::new(crate::server::NativeRandom),
+                spawner: Arc::new(crate::server::NativeSpawner),
+            },
+            Readiness::Ready,
+            services::Services {
+                turns: turns.clone(),
+                ..Default::default()
+            },
+        ));
+        // The owner hears of the failure, and the host goes on alone.
+        assert!(
+            stop_work(Arc::downgrade(&gateway), "bob".into())
+                .await
+                .is_err()
+        );
+        for _ in 0..500 {
+            if turns.0.load(Ordering::SeqCst) == 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(STOP_AGAIN * 5).await;
+        assert_eq!(
+            turns.0.load(Ordering::SeqCst),
+            3,
+            "it stops after a success"
+        );
+    }
+
     struct Slow(Arc<AtomicBool>);
     impl Portal for Slow {
         fn call(&mut self, _: &str, _: Option<Bearer>, _: &[u8]) -> Result<Reply, Invalid> {
@@ -363,6 +456,8 @@ mod tests {
         }
 
         fn reach(&mut self, _: Vec<String>) {}
+
+        fn on_removal(&mut self, _: crate::client_proof::site::seats::EndWork) {}
 
         fn enter(&self, _: &Bearer) -> Result<Entrant, Invalid> {
             // The test process ends its login with this file.

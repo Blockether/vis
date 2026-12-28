@@ -52,6 +52,12 @@ fn tool_key(key: &str) -> bool {
                 )))
 }
 
+/// A variable of the host that tells a member nothing about the host.
+#[cfg(not(windows))]
+pub(crate) fn is_harmless(key: &str) -> bool {
+    key.starts_with("LC_") || matches!(key, "LANG" | "LANGUAGE" | "TZ" | "TERM" | "COLORTERM")
+}
+
 /// Both the SDK shell and reviewed extension commands use the same layout.
 /// A private home must not inherit the user's configuration paths.
 pub(crate) fn config_dirs(home: &std::path::Path) -> impl Iterator<Item = (&'static str, PathBuf)> {
@@ -69,7 +75,7 @@ pub(crate) fn config_dirs(home: &std::path::Path) -> impl Iterator<Item = (&'sta
     .map(move |(key, subdir)| (key, home.join(subdir)))
 }
 
-fn config_defaults(values: &mut Values, home: &std::path::Path) {
+pub(crate) fn config_defaults(values: &mut Values, home: &std::path::Path) {
     for (key, path) in config_dirs(home) {
         if !values
             .get(key)

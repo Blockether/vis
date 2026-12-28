@@ -382,6 +382,28 @@ mod native {
             }
         }
 
+        /// Keep `entry` of the person `member`. The removal of a person ends the seat
+        /// first and the shells after it, so a shell that opens later is closed here.
+        fn keep_for(
+            &self,
+            key: Key,
+            entry: Arc<Entry>,
+            member: Option<&str>,
+        ) -> Result<Arc<Entry>, ApiError> {
+            let entry = self.keep(key.clone(), entry)?;
+            #[cfg(feature = "identity-bootstrap")]
+            let is_open = member.is_none_or(|owner| {
+                crate::host::runtime::member::belongs(&entry.root.to_string_lossy(), owner)
+            });
+            #[cfg(not(feature = "identity-bootstrap"))]
+            let is_open = member.is_none();
+            if !is_open {
+                self.release(|opened| *opened == key);
+                return Err(denied("This session requires a confined Shell process."));
+            }
+            Ok(entry)
+        }
+
         pub(crate) fn release(&self, keep_out: impl Fn(&Key) -> bool) {
             self.0.lock().retain(|key, _| !keep_out(key));
         }
@@ -617,6 +639,11 @@ mod native {
             .store
             .session_get(session.clone())
             .await?;
+        let is_member = current.as_ref().is_some_and(|facts| facts.is_member());
+        let member = current
+            .as_ref()
+            .filter(|facts| facts.is_member())
+            .and_then(|facts| facts.session.owner_id.clone());
         let (extension, source): (Option<String>, Source) = match extra {
             Some((name, read, read_write)) => (
                 Some(name),
@@ -657,7 +684,7 @@ mod native {
                     .await
                     .map_err(|_| unavailable())?;
             let (environment, egress) = (
-                ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
+                ShellEnv::of(&scope, is_member).with_proxy(proxy.clone()),
                 crate::host::runtime::egress::egress(proxy.as_deref()),
             );
             #[cfg(unix)]
@@ -720,7 +747,7 @@ mod native {
                 scratch: scratch.clone(),
                 used: Lock::new(Instant::now()),
             });
-            host.shells.keep(key, entry)?
+            host.shells.keep_for(key, entry, member.as_deref())?
         };
         Ok(entry)
     }
@@ -813,6 +840,35 @@ mod native {
         for root in &roots {
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[cfg(all(test, unix, feature = "identity-bootstrap"))]
+    #[tokio::test]
+    async fn a_shell_that_opens_after_the_removal_of_the_person_is_closed() {
+        use crate::host::runtime::member;
+        let base = jailed_scratch().unwrap().1.canonicalize().unwrap();
+        let area = base.join("personal");
+        let files = area.join("bob").join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        member::reserve(&area).unwrap();
+        let owner = format!("row-{}", base.display());
+        member::bind(&files, &owner).unwrap();
+        let shells = Shells::default();
+        let key = |name: &str| (name.to_owned(), "session".to_owned());
+        let open = |name: &str, member: Option<&str>| {
+            shells
+                .keep_for(key(name), test_entry(&files, Instant::now()), member)
+                .is_ok()
+        };
+        assert!(open("before", Some(&owner)));
+        member::end(&owner);
+        shells.release(|_| true);
+        assert!(!open("late", Some(&owner)));
+        assert!(shells.entries("session").is_empty());
+        // The owner of the gateway has no seat that can end.
+        assert!(open("owner", None));
+        shells.release(|_| true);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     // `py.check` took 5.3 s and not 35 ms while `py.run_tests` ran in the same session.
@@ -942,7 +998,7 @@ mod tests {
             namespace: vis_tools::Namespace("sdk".into()),
             call: None,
         };
-        let env = super::super::ShellEnv::new(home.clone())
+        let env = super::super::ShellEnv::new(home.clone(), false)
             .base(&caller, &home)
             .unwrap();
         for (key, subdir) in [

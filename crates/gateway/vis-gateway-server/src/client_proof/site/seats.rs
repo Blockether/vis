@@ -5,13 +5,21 @@ use crate::{
     identity_files::bootstrap::personal::{MainPin, Membership},
     store::project_admin::ProjectStore,
 };
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 use vis_codec::{future::BoxFuture, lock::Lock};
 use vis_crypto::IdentityId;
 use vis_gateway_core::membership::Role;
 use vis_store_sqlite::SqliteStore;
 
 pub(crate) type Taking = BoxFuture<'static, Result<String, Invalid>>;
+pub(super) type Ending = BoxFuture<'static, Result<Option<String>, Invalid>>;
+/// Stops all work in the sessions of one owner row.
+pub(crate) type EndWork =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), Invalid>> + Send + Sync>;
 
 pub(crate) struct Seats {
     store: ProjectStore,
@@ -19,6 +27,8 @@ pub(crate) struct Seats {
     main: PathBuf,
     /// The checked row of each admission in this gateway run.
     held: Arc<Lock<HashMap<[u8; 32], String>>>,
+    /// The admissions that ended in this gateway run.
+    gone: Arc<Lock<HashSet<[u8; 32]>>>,
 }
 
 impl Seats {
@@ -27,6 +37,7 @@ impl Seats {
             store: projects.store.clone(),
             main,
             held: Arc::default(),
+            gone: Arc::default(),
         }
     }
 
@@ -59,8 +70,12 @@ impl Seats {
     /// person get the same row.
     pub(super) fn take(&self, pin: MainPin) -> Taking {
         let (store, main, held) = (self.store.clone(), self.main.clone(), self.held.clone());
+        let gone = self.gone.clone();
         Box::pin(async move {
             let taken = store.call(move |requests| {
+                if gone.lock().contains(&pin.admission()) {
+                    return Err(vis_store::Error::Closed);
+                }
                 let closed = |_| vis_store::Error::Closed;
                 let row = pin.row(&SqliteStore::open(&main)?).map_err(closed)?;
                 let files = pin.files().map_err(closed)?;
@@ -71,6 +86,19 @@ impl Seats {
                 Ok(row)
             });
             taken.await.map_err(|_| Invalid)
+        })
+    }
+
+    /// End the seat of a removed person and give the row that it had, if any. A first
+    /// request that still waits for the store thread gets no seat any more.
+    pub(in crate::client_proof) fn end(&self, admission: [u8; 32], label: String) -> Ending {
+        self.gone.lock().insert(admission);
+        self.held.lock().remove(&admission);
+        let store = self.store.clone();
+        Box::pin(async move {
+            // The store thread runs one job at a time: an earlier `take` is over now.
+            let row = store.call(move |_| Ok(crate::host::runtime::member::holder(&label)));
+            row.await.map_err(|_| Invalid)
         })
     }
 }
