@@ -23,6 +23,7 @@
 pub mod d1;
 pub mod d3;
 pub mod decision;
+pub mod resample;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod speaker;
 

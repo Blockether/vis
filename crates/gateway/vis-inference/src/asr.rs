@@ -15,6 +15,7 @@ pub use recording::Recording;
 use std::sync::Arc;
 use std::{borrow::Cow, path::Path};
 use vis_inference_c::Reading;
+use vis_inference_c::resample::Sinc;
 
 use crate::{
     AsrResult, ConfidenceMethod, TimedWord, TranscriptMode,
@@ -694,9 +695,7 @@ fn whole(position: f64) -> usize {
 /// Windowed-sinc resampler for audio that arrives in pieces. It keeps the input it still needs, so piece
 /// edges give the same output as one whole call.
 pub(crate) struct Resampler {
-    ratio: f64,
-    cutoff: f64,
-    width: f64,
+    sinc: Sinc,
     /// Input samples from absolute index `base`.
     buf: Vec<f32>,
     base: usize,
@@ -706,12 +705,8 @@ pub(crate) struct Resampler {
 
 impl Resampler {
     pub(crate) fn new(from: u32, to: u32) -> Self {
-        let ratio = f64::from(to) / f64::from(from);
-        let cutoff = ratio.min(1.0);
         Self {
-            ratio,
-            cutoff,
-            width: 16.0 / cutoff,
+            sinc: Sinc::new(from, to),
             buf: Vec::new(),
             base: 0,
             produced: 0,
@@ -722,37 +717,15 @@ impl Resampler {
         real(self.base + input.len())
     }
 
-    fn sample(&self, input: &[f32], t: f64) -> f32 {
-        let end = self.base + input.len();
-        let lo = whole((t - self.width).ceil()).max(self.base);
-        let hi = (whole(t + self.width) + 1).min(end);
-        (lo..hi)
-            .map(|j| {
-                let d = real(j) - t;
-                let x = std::f64::consts::PI * self.cutoff * d;
-                let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
-                let w = 0.5 + 0.5 * (std::f64::consts::PI * d / self.width).cos();
-                f64::from(input[j - self.base]) * self.cutoff * sinc * w
-            })
-            .sum::<f64>() as f32
-    }
-
     fn samples(&self, input: &[f32], limit: f64) -> Vec<f32> {
-        let mut out = Vec::new();
-        for index in self.produced.. {
-            let t = real(index) / self.ratio;
-            if t >= limit {
-                break;
-            }
-            out.push(self.sample(input, t));
-        }
-        out
+        self.sinc.run(input, self.base, self.produced, limit)
     }
 
     fn drain(&mut self, limit: f64) -> Vec<f32> {
         let out = self.samples(&self.buf, limit);
         self.produced += out.len();
-        let keep = whole(real(self.produced) / self.ratio - self.width).max(self.base);
+        let next = real(self.produced) / self.sinc.ratio();
+        let keep = whole(next - self.sinc.width()).max(self.base);
         self.buf.drain(..(keep - self.base).min(self.buf.len()));
         self.base = keep;
         out
@@ -760,16 +733,16 @@ impl Resampler {
 
     /// Adds input and returns every output sample whose window is complete.
     pub(crate) fn push(&mut self, input: &[f32]) -> Vec<f32> {
-        if self.ratio == 1.0 {
+        if self.sinc.ratio() == 1.0 {
             return input.to_vec();
         }
         self.buf.extend_from_slice(input);
-        self.drain(self.end(&self.buf) - self.width)
+        self.drain(self.end(&self.buf) - self.sinc.width())
     }
 
     /// Returns the remaining output; the missing input after the end counts as silence.
     pub(crate) fn flush(&mut self) -> Vec<f32> {
-        if self.ratio == 1.0 {
+        if self.sinc.ratio() == 1.0 {
             return Vec::new();
         }
         self.drain(self.end(&self.buf))
