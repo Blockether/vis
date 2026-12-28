@@ -75,7 +75,8 @@ def recipe(monkeypatch):
             assert counts["active"] == 0
             assert counts["cleaned"] == len(events)
             assert counts["peak"] <= 2
-            assert all(0 < remaining <= 5.0 for remaining in deadlines)
+            # A busy system can start a reader after a short deadline, so there is no lower bound.
+            assert all(remaining <= 5.0 for remaining in deadlines)
 
     with backend:
         yield SimpleNamespace(
