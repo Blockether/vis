@@ -39,6 +39,8 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
   bleed?: boolean;
   /** Put the chevron after the label. */
   inlineChevron?: boolean;
+  /** The label alone opens the body. */
+  hidesChevron?: boolean;
   /** Align the label with rows that start with a 12px mark and 8px gap. */
   alignsWithMarks?: boolean;
   /** Metadata after the chevron. */
@@ -51,6 +53,7 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
   size,
   bleed,
   inlineChevron = false,
+  hidesChevron = false,
   alignsWithMarks,
   tally,
   className,
@@ -76,9 +79,9 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
       }}
       {...props}
     >
-      {!trailingChevron && leadingChevron}
+      {!hidesChevron && !trailingChevron && leadingChevron}
       {asChild ? <Slottable>{children}</Slottable> : children}
-      {trailingChevron && trailingMark}
+      {!hidesChevron && trailingChevron && trailingMark}
       {tally}
     </ButtonBase>
   );

@@ -31,14 +31,16 @@ describe('PhaseStatus above the queue', () => {
 
 // User decision: the running line carries the queue, so a folded queue adds no row.
 describe('the queue in the running line', () => {
-  it.each([false, true])('shows the count beside the clock and opens the queue (team: %s)', (joined) => {
+  it.each([false, true])('shows the queue by its icon and name beside the clock and opens it (team: %s)', (joined) => {
     const onOpenChange = vi.fn();
     const { container } = render(<PhaseStatus model={model([{}, {}])} joined={joined}
       queue={<QueueToggle count={2} open={false} onOpenChange={onOpenChange} listId="queue" />} />);
     // By role: a control inside an aria-hidden line would not be found.
     const toggle = screen.getByRole('button', { name: 'Queued, 2', expanded: false });
     expect(container.querySelector('[data-live-phase]')).toContainElement(toggle);
-    expect(toggle).toHaveTextContent(/^2$/);
+    expect(toggle).toHaveTextContent(/^Queued$/);
+    // User request: the icon and the word only, without a chevron.
+    expect(toggle.querySelectorAll('svg')).toHaveLength(1);
     expect(toggle.querySelector('svg')).toHaveClass('lucide-list-plus');
     fireEvent.click(toggle);
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(true);

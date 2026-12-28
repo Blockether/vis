@@ -82,7 +82,7 @@ export function SteerAll({ client, sid, queued, running, onError, isShown = true
   );
 }
 
-/** The queue in the running line: its icon and the count. It opens the list under the line. */
+/** The queue in the running line: its icon and name. The label has the count. It opens the list under the line. */
 export function QueueToggle({ count, open, onOpenChange, listId }: {
   count: number;
   open: boolean;
@@ -91,11 +91,11 @@ export function QueueToggle({ count, open, onOpenChange, listId }: {
 }) {
   return (
     // The control keeps the height of the line and reaches past it for a finger.
-    <CollapsibleTrigger variant="chronology" size="lg" inlineChevron open={open} onOpenChange={onOpenChange}
-      aria-label={`Queued, ${count}`} aria-controls={listId} title="Queued messages"
+    <CollapsibleTrigger variant="chronology" size="lg" hidesChevron open={open} onOpenChange={onOpenChange}
+      aria-label={`Queued, ${count}`} aria-controls={listId} title={`Queued messages: ${count}`}
       className="relative w-auto min-h-0 mouse:min-h-0 shrink-0 text-accent-ink rhythm-trace after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] mouse:after:-inset-y-1.5">
       <ListPlus aria-hidden="true" className="size-(--vis-icon-row)" />
-      <span className={`${FOOTER_TITLE} figures-table`}>{count}</span>
+      <span className={FOOTER_TITLE}>Queued</span>
     </CollapsibleTrigger>
   );
 }
