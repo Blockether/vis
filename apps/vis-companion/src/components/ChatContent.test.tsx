@@ -69,7 +69,12 @@ describe('authentication error recovery', () => {
     );
     // User report: the card was cut into strips, and their text started at three different places.
     const card = view.getByRole('alert');
-    expect(card.querySelector('.border-t')).toBeNull();
+    // User request: one long rule, then each fact on its own line. The title keeps a small gap under it.
+    expect(card.querySelectorAll('.border-t')).toHaveLength(1);
+    const facts = card.querySelector('dl')!;
+    expect(facts).toHaveClass('border-t', '-mx-(--layout-sm)', 'grid');
+    expect(facts).not.toHaveClass('flex-wrap');
+    expect(view.getByRole('heading')).toHaveClass('mb-(--layout-xs)');
     const column = view.getByRole('heading').parentElement!;
     // User request: no Diagnostics toggle. The code shows at once, and each label is bold with a colon.
     expect(view.queryByRole('button', { name: 'Diagnostics' })).toBeNull();

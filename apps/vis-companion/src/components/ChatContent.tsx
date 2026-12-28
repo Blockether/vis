@@ -3281,7 +3281,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
       aria-labelledby={headingId}
       className="mt-(--layout-sm) mb-(--layout-md) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
     >
-      <h3 id={headingId} className="emphasis-heading text-err">
+      <h3 id={headingId} className="mb-(--layout-xs) emphasis-heading text-err">
         {title}
       </h3>
       {explanation && (
@@ -3301,7 +3301,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
       )}
 
       {facts.length > 0 && (
-        <dl className="flex flex-wrap gap-x-(--layout-md)">
+        <dl className="-mx-(--layout-sm) mt-(--layout-xs) grid border-t border-edge px-(--layout-sm) pt-(--layout-xs)">
           {facts.map(({ label, value, isError }) => (
             <div key={label} className="min-w-0">
               <dt className="inline emphasis-heading">{label}:</dt>{' '}
