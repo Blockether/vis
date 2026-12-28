@@ -176,3 +176,31 @@ impl CallContext {
         Ok(reply.is_closed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{NoticeLevel, Scope};
+    use crate::services::files::AttachmentAudience;
+    use serde_json::json;
+    use vis_contract::gateway as wire;
+
+    /// The words that authors use are their own types, so a change of the wire does not
+    /// change the public API. A new word on the wire needs a decision here.
+    #[test]
+    fn the_words_of_authors_are_the_words_of_the_wire() {
+        use NoticeLevel::{Error, Info, Success, Warn};
+        assert_eq!(
+            json!([Info, Success, Warn, Error]),
+            json!(wire::NoticeLevel::ALL)
+        );
+        assert_eq!(
+            json!([Scope::Session, Scope::Global]),
+            json!(wire::Reach::ALL)
+        );
+        use AttachmentAudience::{Both, Model, User};
+        assert_eq!(
+            json!([Both, User, Model]),
+            json!(wire::AttachmentAudience::ALL)
+        );
+    }
+}
