@@ -3,8 +3,6 @@
 
 include!("activity_gen.rs");
 
-use serde_json::Value;
-
 impl Counts {
     /// Add `change` rows of `state`. An idle row has no count.
     pub const fn amount(&mut self, state: State, change: i64) {
@@ -49,7 +47,7 @@ pub struct Record {
     pub id: String,
     pub sequence: i64,
     pub state: State,
-    pub value: Value,
+    pub value: serde_json::Value,
 }
 
 impl Projection {

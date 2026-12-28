@@ -38,10 +38,11 @@ use vis_contract::{
     },
     event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
     foreign,
-    gateway::{ModelPref, StepStatus},
+    gateway::StepStatus,
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
     refs::Ref,
+    sessions::TurnRoute,
     task::{Task, TaskKind, TaskOrigin, TaskState, TaskStatus},
 };
 
@@ -1187,12 +1188,12 @@ async fn sticky_routes(
     Ok(Some(Sticky { routes, account }))
 }
 
-fn is_same_model(route: &ModelPin, last: &ModelPref) -> bool {
+fn is_same_model(route: &ModelPin, last: &TurnRoute) -> bool {
     route.provider == last.provider && route.model == last.model
 }
 
 /// Move `last` to the front and keep the order of the rest.
-fn keep_first(routes: &mut [ModelPin], last: &ModelPref) {
+fn keep_first(routes: &mut [ModelPin], last: &TurnRoute) {
     if let Some(at) = routes.iter().position(|route| is_same_model(route, last))
         && let Some(prefix) = routes.get_mut(..=at)
     {

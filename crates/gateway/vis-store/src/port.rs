@@ -202,7 +202,7 @@ pub trait TurnStore {
     /// The route of the newest turn, when that turn started after the last model choice.
     /// The route of the newest turn that started after the last model choice. No account is the
     /// primary one of the provider.
-    fn session_route(&self, sid: &str) -> Result<Option<ModelPref>>;
+    fn session_route(&self, sid: &str) -> Result<Option<TurnRoute>>;
     /// The person chose the session's model. A spawn's own model is not a choice.
     fn session_pinned(&self, _sid: &str) -> Result<bool> {
         Ok(false)

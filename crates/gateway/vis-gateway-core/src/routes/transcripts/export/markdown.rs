@@ -1,7 +1,7 @@
 use super::*;
 use vis_contract::{
     activity::{Row, Signal, State},
-    gateway::{RequestKind, TurnCouncil},
+    gateway::{RequestKind, SubagentUsage, TurnCouncil},
 };
 
 pub(super) fn markdown(document: &Document) -> String {
@@ -140,17 +140,6 @@ struct Usage {
     reusable_prefix_estimated: bool,
     model: Option<String>,
     duration_ms: i64,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SubagentUsage {
-    agent_count: i64,
-    active_count: i64,
-    iteration_count: i64,
-    input_tokens: i64,
-    output_tokens: i64,
-    cost_usd: f64,
 }
 
 fn metrics(out: &mut String, document: &Document) {

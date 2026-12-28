@@ -20,7 +20,7 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilPublication, CouncilReplay, CouncilThread,
         NewCouncilEntry,
     },
-    gateway::{AttachmentAudience, ModelPref, Step, Turn, TurnCost, TurnRole, TurnTokens},
+    gateway::{AttachmentAudience, Step, Turn, TurnCost, TurnRole, TurnTokens},
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;
@@ -1349,7 +1349,7 @@ impl Store for NativeStore {
             open_session(page, |page| facts(db, page, true))
         })
     }
-    fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<ModelPref>> {
+    fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<TurnRoute>> {
         self.read(move |r| r.db.session_route(&sid))
     }
     fn session_pinned(&self, sid: String) -> StoreFuture<'_, bool> {

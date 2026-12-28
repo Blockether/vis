@@ -1062,7 +1062,7 @@ fn session_route_follows_the_last_model_choice_and_survives_a_fork() {
         assert!(db.turn_finish(id, &finish).unwrap());
     };
     let route = |model: &str| {
-        Some(ModelPref {
+        Some(TurnRoute {
             provider: "test".into(),
             account: None,
             model: model.into(),

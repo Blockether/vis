@@ -2608,7 +2608,7 @@ async fn a_project_is_shared_only_with_a_real_folder_outside_of_vis() {
             requests.db().project_update(
                 &moved,
                 &ProjectPatch {
-                    root: Some(Some(target.to_str().unwrap().into())),
+                    root: Some(target.to_str().unwrap().into()),
                     ..Default::default()
                 },
             )

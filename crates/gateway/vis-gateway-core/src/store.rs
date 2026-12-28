@@ -9,13 +9,14 @@ use vis_contract::{
     automations::{AutomationRecord, CallbackRecord, DueCallback, Run, RunRecord, RunStatus},
     content::Block,
     council::{CouncilEntry, CouncilPing, CouncilReplay, CouncilThread, NewCouncilEntry},
-    gateway::{ModelPref, ModelRoute, Step, StepRevision, Turn},
+    gateway::{ModelRoute, Step, StepRevision, Turn},
     open::Object,
 };
 
 pub use vis_contract::{
     gateway::{Project, Space, SpaceColor},
-    store::{ArchiveFilter, NewProject, ProjectPatch, Session, SpacePatch},
+    projects::{ArchiveFilter, NewProject, ProjectPatch, SpacePatch},
+    sessions::{Session, TurnRoute},
 };
 
 pub mod attachment;
@@ -381,7 +382,7 @@ pub trait Store: Send + Sync {
     }
 
     /// The route and account (None: primary) of the session's last turn since its model pick.
-    fn session_last_route(&self, _sid: String) -> StoreFuture<'_, Option<ModelPref>> {
+    fn session_last_route(&self, _sid: String) -> StoreFuture<'_, Option<TurnRoute>> {
         Box::pin(async { Ok(None) })
     }
 

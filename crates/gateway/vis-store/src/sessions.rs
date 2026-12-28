@@ -2,7 +2,7 @@ use crate::prelude::*;
 use vis_contract::gateway::{SessionGoal, SessionOrigin};
 pub use vis_contract::{
     gateway::ModelPref,
-    store::{ForkedFrom, Session},
+    sessions::{ForkedFrom, Session, TurnRoute},
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]

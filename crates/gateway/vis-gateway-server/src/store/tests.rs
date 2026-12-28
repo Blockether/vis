@@ -84,8 +84,11 @@ pub(super) struct Shadow(pub(super) PathBuf);
 impl Shadow {
     pub(super) fn new() -> Self {
         use vis_gateway_core::ports::Random;
-        let home =
-            std::env::temp_dir().join(format!("vis-spine-test-{}", NativeRandom.uuid().unwrap()));
+        let temp = std::env::temp_dir();
+        // The store knows the folder of a member by its real path. On macOS this one is a link.
+        #[cfg(unix)]
+        let temp = temp.canonicalize().unwrap();
+        let home = temp.join(format!("vis-spine-test-{}", NativeRandom.uuid().unwrap()));
         std::fs::create_dir(&home).unwrap();
         Self(home)
     }

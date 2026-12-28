@@ -180,3 +180,27 @@ impl ActivityStore for SqliteStore {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Counts` is also a wire type. A new name there must not lose the counts of old rows.
+    #[test]
+    fn the_stored_counts_keep_their_names() {
+        let stored = json!({
+            "state": "running",
+            "counts": { "running": 1, "succeeded": 2, "failed": 3, "cancelled": 4 },
+        });
+        let counts = Counts {
+            running: 1,
+            succeeded: 2,
+            failed: 3,
+            cancelled: 4,
+        };
+        let read = decode_metadata(&payload::pack(&stored).unwrap(), 7).unwrap();
+        assert_eq!((read.counts, read.revision), (counts, 7));
+        let written = encode_metadata(counts).unwrap();
+        assert_eq!(payload::json(&written).unwrap(), stored);
+    }
+}
