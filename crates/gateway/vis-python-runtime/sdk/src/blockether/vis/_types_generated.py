@@ -6967,6 +6967,8 @@ class ViewOpenData(TypedDict):
 class ViewPatchData(TypedDict):
     """The `data` of an event of type `view.patch`."""
 
+    is_elided: NotRequired[Literal[True]]
+    last_seq: NotRequired[int]
     schema: int
     ts: int
 

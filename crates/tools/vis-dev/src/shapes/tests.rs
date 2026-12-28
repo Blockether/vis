@@ -687,6 +687,20 @@ fn python_refuses_a_form_without_a_true_type() {
     );
 }
 
+/// The payload of `view.patch` names its fields beside a union of `required`.
+#[test]
+fn a_python_event_has_the_fields_beside_its_union() {
+    let source = python::print(&contract()).unwrap();
+    let (_, class) = source.split_once("class ViewPatchData(").unwrap();
+    let (class, _) = class.split_once("\n\n\n").unwrap();
+    for field in [
+        "is_elided: NotRequired[Literal[True]]",
+        "last_seq: NotRequired[int]",
+    ] {
+        assert!(class.contains(field), "{class}");
+    }
+}
+
 /// The places where the schema itself allows any JSON, by reason. A new open place fails the test
 /// below: give it a schema, or a reason here.
 const OPEN: &[(&str, &[&str])] = &[

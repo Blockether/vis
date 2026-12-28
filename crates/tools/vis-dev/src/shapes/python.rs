@@ -531,10 +531,10 @@ impl<'a> Printer<'a> {
         Ok((self.class(&title, &Rc::new(data), Some(&doc))?, has_turn))
     }
 
-    /// The object at `at`, or each object of its union. The fields beside a union are not read,
-    /// so `ViewPatchData` lacks `is_elided` and `last_seq`.
+    /// The object at `at`, or each object of its union.
     fn branches(&mut self, at: &At) -> Result<Vec<Rc<Schema<'a>>>> {
         let node = self.reader.schema(at)?;
+        let node = self.reader.whole(&node)?;
         let rows = match &node.union {
             Some(union) => union.branches.clone(),
             None => vec![node],
