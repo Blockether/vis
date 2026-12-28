@@ -4,21 +4,22 @@ use std::ops::Range;
 
 /// The block without the statement that holds the gist at `span`. Blank when it did nothing else.
 pub(super) fn cut(code: &str, span: &Range<usize>) -> Option<String> {
-    python(code, span).or_else(|| lisp(code, span))
+    statement(code, span).or_else(|| lisp(code, span))
 }
 
-fn python(code: &str, span: &Range<usize>) -> Option<String> {
+fn statement(code: &str, span: &Range<usize>) -> Option<String> {
     let before = code.get(..span.start)?;
     let starts = before
         .rmatch_indices([';', '\n'])
-        .map(|(at, mark)| (at + 1, mark == ";"))
+        .map(|(at, mark)| (at.saturating_add(1), mark == ";"))
         .chain([(0, false)]);
     for (at, inline) in starts {
         let mut source = code.get(at..)?;
         if inline {
             source = source.trim_start_matches([' ', '\t']);
         }
-        let Some(rest) = call(source).filter(|rest| code.len() - rest.len() > span.end) else {
+        let ends_after = |rest: &&str| code.len().saturating_sub(rest.len()) > span.end;
+        let Some(rest) = call(source).filter(ends_after) else {
             continue;
         };
         let head = code.get(..at)?;
@@ -66,12 +67,12 @@ fn lisp(code: &str, span: &Range<usize>) -> Option<String> {
     let source = code.get(at..)?;
     let end = source
         .match_indices(')')
-        .map(|(end, _)| end + 1)
+        .map(|(end, _)| end.saturating_add(1))
         .find(|end| source.get(..*end).and_then(|form| depth(form, true)) == Some(0))?;
-    if at + end <= span.end {
+    if at.saturating_add(end) <= span.end {
         return None;
     }
-    let form = source.get(1..end - 1)?;
+    let form = source.get(..end)?.strip_prefix('(')?.strip_suffix(')')?;
     let printed = ["println", "print", "prn"].into_iter().find_map(|name| {
         let rest = form.strip_prefix(name)?;
         rest.trim_start()
@@ -82,12 +83,14 @@ fn lisp(code: &str, span: &Range<usize>) -> Option<String> {
     let form = printed.unwrap_or(form);
     let form = form.strip_prefix("session/").unwrap_or(form);
     let arguments = form.strip_prefix("fold-session")?;
-    let gist = span.start.checked_sub(code.len() - code.get(at..)?.len())?;
+    let gist = span.start.checked_sub(at)?;
+    let gist_end = span.end.checked_sub(at)?;
     let offset = source.find(arguments)?;
+    let arguments_end = offset.checked_add(arguments.len())?;
     // The gist may hold any character. Around it, a paren or a reader macro is other work.
     let around = [
         source.get(offset..gist)?,
-        source.get(gist + span.len()..offset + arguments.len())?,
+        source.get(gist_end..arguments_end)?,
     ];
     if around
         .iter()
@@ -121,7 +124,7 @@ fn depth(source: &str, lisp: bool) -> Option<usize> {
         let tail = rest.get(c.len_utf8()..)?;
         rest = match c {
             '(' | '[' | '{' => {
-                depth += 1;
+                depth = depth.saturating_add(1);
                 tail
             }
             ')' | ']' | '}' => {
