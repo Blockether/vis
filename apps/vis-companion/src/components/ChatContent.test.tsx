@@ -78,8 +78,9 @@ describe('authentication error recovery', () => {
       expect(view.getByText(label)).toHaveClass('emphasis-heading');
     }
     expect(view.getByText('provider_auth')).toBeVisible();
-    // User request: a much smaller card, in caption type and only as wide as its text.
-    expect(card).toHaveClass('type-caption', 'w-fit', 'max-w-full');
+    // User request: a much smaller card in caption type, over the full width.
+    expect(card).toHaveClass('type-caption');
+    expect(card).not.toHaveClass('w-fit');
     fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
     expect(manage).toHaveBeenCalledExactlyOnceWith('anthropic-coding-plan');
     view.rerender(
@@ -88,6 +89,15 @@ describe('authentication error recovery', () => {
       </ProviderSettingsContext.Provider>,
     );
     expect(view.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+
+  // User request: the title already says that the model is unavailable, so its hint goes. Other hints stay.
+  it('drops the hint of an unavailable model only', () => {
+    const block = { id: 'f', type: 'error' as const, title: 'Failed', message: 'Failed', next_step: 'Try this.' };
+    const view = render(<ErrorBlockCard block={{ ...block, code: 'provider_model_unavailable' }} />);
+    expect(view.queryByText('Try this.')).toBeNull();
+    view.rerender(<ErrorBlockCard block={{ ...block, code: 'provider_auth' }} />);
+    expect(view.getByText('Try this.')).toBeVisible();
   });
 });
 

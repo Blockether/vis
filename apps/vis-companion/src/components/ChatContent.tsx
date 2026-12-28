@@ -3248,7 +3248,8 @@ function failureDetails(block: ErrorBlock) {
   const structuredTitle = errorText(block.title);
   const title = structuredTitle ?? 'Turn failed';
   const explanation = structuredTitle ? errorText(block.explanation) : errorText(block.message);
-  const nextStep = errorText(block.next_step);
+  // The title of an unavailable model already says what to change.
+  const nextStep = block.code === 'provider_model_unavailable' ? undefined : errorText(block.next_step);
   const provider = errorText(block.provider);
   const requestId = errorText(block.request_id);
   const logId = errorText(block.log_id);
@@ -3278,7 +3279,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-(--layout-md) flex w-fit max-w-full items-start gap-(--layout-compact) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
+      className="my-(--layout-md) flex items-start gap-(--layout-compact) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
     >
       <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center text-err">
         <AlertIcon className={iconSize.mark} />
