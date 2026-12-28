@@ -1,7 +1,7 @@
 //! A gateway request that the SDK of a worker sends through the host, and its answer.
 
 use crate::client::refusal;
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use vis_codec::base64::{base64_decode, base64_encode};
 use vis_gateway_core::{ApiError, Body, Request, Response, services::ShellCall};
@@ -228,11 +228,35 @@ pub(super) fn session_answer(reply: Response) -> Result<(u16, Value), ApiError> 
     Err(ApiError::new(status, "session-read", message))
 }
 
+/// The answer of `gateway-request_service` in `extension-host.json`.
+#[derive(Serialize)]
+struct SdkResponse {
+    status: u16,
+    headers: SdkHeaders,
+    /// The body in base64.
+    content: String,
+}
+
+/// The headers of an answer that the SDK reads.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct SdkHeaders {
+    pub(super) content_type: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) cache_control: Option<&'static str>,
+}
+
 /// The answer in the form that the SDK reads.
 pub(in crate::host::extensions) fn sdk_response(result: Result<(u16, Value), ApiError>) -> Value {
     let (status, body) = result.unwrap_or_else(|error| (error.status, error.envelope()));
-    let content = base64_encode(vis_codec::wire::canonical_json_str(&body).as_bytes());
-    json!({"status":status,"headers":{"content-type":"application/json"},"content":content})
+    json!(SdkResponse {
+        status,
+        headers: SdkHeaders {
+            content_type: "application/json",
+            cache_control: None,
+        },
+        content: base64_encode(vis_codec::wire::canonical_json_str(&body).as_bytes()),
+    })
 }
 
 #[cfg(test)]

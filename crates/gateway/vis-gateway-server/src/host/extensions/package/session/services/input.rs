@@ -2,7 +2,7 @@
 
 use super::Relay;
 use crate::host::extensions::package::gateway_call::{given, shaped};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -62,6 +62,14 @@ struct Opening {
     request: Value,
     #[serde(default, deserialize_with = "given")]
     validators: Option<Map<String, Value>>,
+}
+
+/// The answer of `input-cancel_service` to a new form and to a cancel.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum InputReply {
+    Opened { id: String },
+    Cancelled { is_cancelled: bool },
 }
 
 /// Whether a payload answers a validation. Such an answer can hold a masked text.
@@ -190,7 +198,8 @@ impl Inputs {
             }
             InputCall::Cancel { id } => {
                 let receipt = self.owned(&id, call)?;
-                Ok(json!({"is_cancelled": receipt.input.close(&gw, false).await?}))
+                let is_cancelled = receipt.input.close(&gw, false).await?;
+                Ok(json!(InputReply::Cancelled { is_cancelled }))
             }
             InputCall::Validate {
                 id,
@@ -240,7 +249,7 @@ impl Inputs {
             .open_worker_input(gw, sid, owner, request, &json!(validators))
             .await?;
         match self.register(is_owned.then(|| call.clone()), receipt, cancel) {
-            Ok(id) => Ok(json!({"id":id})),
+            Ok(id) => Ok(json!(InputReply::Opened { id })),
             Err(receipt) => {
                 relay.after_turn(gw, sid).await;
                 drop(receipt.close(gw, true).await);

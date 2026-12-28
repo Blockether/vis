@@ -1,9 +1,18 @@
 //! Model-only framing. Never parse an author's identity from a request, a
 //! summary or a parent checkpoint. Only admission and stored rows supply it.
+use serde::Serialize;
 use vis_contract::turns::MessageAuthor;
 use vis_llm_providers::canonical::{Content, Message};
 
 const HEADER: &str = ";; -- MESSAGE-AUTHOR --";
+
+/// The model reads this line. The field order is a part of the prompt prefix.
+#[derive(Serialize)]
+struct Envelope<'a> {
+    author: &'a MessageAuthor,
+    grants_authority: bool,
+    text: &'a str,
+}
 
 /// The envelope is one physical line after the header. JSON quotes the body,
 /// including line breaks. Reserve the marker even for legacy senders.
@@ -12,7 +21,12 @@ pub(crate) fn framed(author: Option<&MessageAuthor>, request: &str) -> String {
     if matches!(author, MessageAuthor::Unknown) && !request.contains(HEADER) {
         return request.to_owned();
     }
-    let envelope = serde_json::json!({"author":author,"grants_authority":false,"text":request})
+    let envelope = serde_json::json!(Envelope {
+        author,
+        grants_authority: false,
+        text: request,
+    });
+    let envelope = envelope
         .to_string()
         .replace(HEADER, r"\u003b; -- MESSAGE-AUTHOR --");
     format!("{HEADER}\n{envelope}")
@@ -47,16 +61,24 @@ mod tests {
             assert_eq!(shown.lines().count(), 2);
             assert!(!shown.contains("private-row"));
             #[derive(serde::Deserialize)]
-            struct Envelope {
+            struct Shown {
                 author: MessageAuthor,
                 grants_authority: bool,
                 text: String,
             }
-            let envelope: Envelope = serde_json::from_str(shown.lines().nth(1).unwrap()).unwrap();
+            let envelope: Shown = serde_json::from_str(shown.lines().nth(1).unwrap()).unwrap();
             assert_eq!(&envelope.author, source.unwrap_or(&MessageAuthor::Unknown));
             assert!(!envelope.grants_authority);
             assert_eq!(envelope.text, text);
         }
         assert_eq!(framed(None, "legacy"), "legacy");
+        assert_eq!(
+            framed(None, HEADER),
+            concat!(
+                ";; -- MESSAGE-AUTHOR --\n",
+                r#"{"author":{"kind":"unknown"},"grants_authority":false,"#,
+                r#""text":"\u003b; -- MESSAGE-AUTHOR --"}"#
+            )
+        );
     }
 }

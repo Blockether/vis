@@ -7,6 +7,7 @@ use crate::compat::{
     libc,
 };
 use crate::{host::spawn_blocking, server::NativeRandom, store::NativeStore};
+use serde::Serialize;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
@@ -20,7 +21,7 @@ use vis_codec::id::is_uuid;
 use vis_gateway_core::ports::Random;
 use vis_store::{CheckpointCodec, CheckpointIdentity, CheckpointProvenance, RuntimeCheckpoint};
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub(crate) struct Omission {
     pub name: String,
     pub reason: String,
@@ -595,13 +596,7 @@ fn validate_omissions(omissions: &[Omission]) -> io::Result<()> {
             return Err(io::Error::other("Invalid checkpoint omission."));
         }
         budget = budget
-            .checked_sub(
-                serde_json::to_vec(
-                    &serde_json::json!({"name": omission.name, "reason": omission.reason}),
-                )?
-                .len()
-                .saturating_add(1),
-            )
+            .checked_sub(serde_json::to_vec(omission)?.len().saturating_add(1))
             .ok_or_else(|| io::Error::other("Checkpoint omissions exceed their limit."))?;
     }
     Ok(())

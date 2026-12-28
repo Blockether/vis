@@ -228,8 +228,15 @@ pub(crate) fn release_version() -> &'static str {
     release_tag().unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
-/// The build that a loose extension worker reads from `VIS_HOST_BUILD`.
-pub(crate) fn host_build() -> serde_json::Value {
+#[derive(serde::Serialize)]
+struct HostBuild {
+    version: &'static str,
+    revision: Option<&'static str>,
+    sdk_version: &'static str,
+}
+
+/// The build that a loose extension worker reads from `VIS_HOST_BUILD`, as JSON.
+pub(crate) fn host_build() -> String {
     let revision = option_env!("VIS_BUILD_ID")
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -237,7 +244,12 @@ pub(crate) fn host_build() -> serde_json::Value {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(release_version);
-    serde_json::json!({"version":release_version(),"revision":revision,"sdk_version":sdk})
+    let build = HostBuild {
+        version: release_version(),
+        revision,
+        sdk_version: sdk,
+    };
+    serde_json::json!(build).to_string()
 }
 
 fn build_id() -> Option<String> {

@@ -1131,6 +1131,8 @@ pub(super) const SHAPES: &[Shape] = &[
         "SessionResume",
     ),
     gateway("extensions", "/$defs/sdk_event_receipt", "EventReceipt"),
+    gateway("extensions", "/$defs/sdk_state_entry", "StateEntry"),
+    gateway("extensions", "/$defs/sdk_value", "StateValue"),
     gateway("secrets", "/$defs/secret_list", "SecretList"),
     gateway("settings", "/$defs/setting_preview_result", "PreviewPlayed"),
     gateway("turns", "/$defs/upload", "Upload"),

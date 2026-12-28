@@ -162,3 +162,16 @@ pub struct ReloadedScope {
     pub failed: u64,
     pub extensions: Vec<String>,
 }
+
+/// `gateway.json` `/$defs/sdk_state_entry`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StateEntry {
+    pub found: bool,
+    pub value: Option<crate::open::Any>,
+}
+
+/// `gateway.json` `/$defs/sdk_value`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StateValue {
+    pub value: Option<crate::open::Any>,
+}

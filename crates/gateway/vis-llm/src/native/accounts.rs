@@ -4,6 +4,7 @@
 //! Order and labels live in `state.yml` under `provider_accounts`. Secrets live
 //! in `auth/<provider>/<uuid>.json`.
 
+use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs,
@@ -16,7 +17,7 @@ pub const PRIMARY_LABEL: &str = "primary";
 pub use crate::Account;
 
 /// One row of `provider_accounts.<provider>` in `state.yml`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AccountEntry {
     pub account: String,
     pub label: String,

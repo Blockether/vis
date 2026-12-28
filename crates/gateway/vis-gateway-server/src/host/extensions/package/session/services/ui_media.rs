@@ -2,8 +2,8 @@
 
 use super::contracts::{self, render};
 use crate::host::extensions::package::gateway_call::given;
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 use vis_codec::base64::{base64_decode, base64_encode};
 use vis_contract::open::or_default;
@@ -357,13 +357,41 @@ fn declared_picture(rule: &Rule, mut value: Value) -> Result<Value, String> {
     Ok(value)
 }
 
+/// The media type of raw bytes, when the caller asks for nothing else.
+#[derive(Serialize)]
+struct Found<'a> {
+    media_type: &'a str,
+}
+
+/// The `picture` of `view.json`.
+#[derive(Serialize)]
+struct Picture<'a> {
+    media_type: &'a str,
+    width: u32,
+    height: u32,
+    data: String,
+}
+
+/// The `media` of `view.json`: a link, or the data. The kind of a link can be any text, and the
+/// contract checks it.
+#[derive(Serialize)]
+struct Media<'a> {
+    kind: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_type: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<String>,
+}
+
 /// Tagged bytes: find the type from the magic number and read the dimensions.
 fn raw_picture(rule: &Rule, request: &Request) -> Result<Value, String> {
     let (encoded, bytes) = rule.raw(request)?;
     let mut types = rule.types().iter().map(String::as_str);
     let found = types.find(|kind| rule.matches(&bytes, kind));
     if !matches!(request.type_only, None | Some(Value::Bool(false))) {
-        return Ok(found.map_or(Value::Null, |kind| json!({"media_type":kind})));
+        return Ok(found.map_or(Value::Null, |media_type| json!(Found { media_type })));
     }
     let requested = rule.requested(request)?;
     let kind = found.ok_or_else(|| rule.unknown())?;
@@ -374,8 +402,12 @@ fn raw_picture(rule: &Rule, request: &Request) -> Result<Value, String> {
         ));
     }
     let (width, height) = checked_dimensions(rule, &bytes, kind)?;
-    let data = canonical_data(encoded, &bytes);
-    Ok(json!({"media_type":kind,"width":width,"height":height,"data":data}))
+    Ok(json!(Picture {
+        media_type: kind,
+        width,
+        height,
+        data: canonical_data(encoded, &bytes),
+    }))
 }
 
 fn picture(rule: &Rule, mut request: Request) -> Result<Value, String> {
@@ -444,11 +476,12 @@ fn media(rule: &Rule, request: &Request) -> Result<Value, String> {
     let url = request.url.as_deref();
     if let Some(url) = url.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
         let kind = kind.ok_or_else(|| render(&errors.url_kind, &[]))?;
-        let mut value = Map::from_iter([("kind".into(), kind), ("url".into(), json!(url))]);
-        if let Some(requested) = requested {
-            value.insert("media_type".into(), json!(requested));
-        }
-        return Ok(Value::Object(value));
+        return Ok(json!(Media {
+            kind,
+            url: Some(url),
+            media_type: requested,
+            data: None,
+        }));
     }
     let (encoded, bytes) = rule.raw(request)?;
     let found = if let Some(requested) = requested {
@@ -465,7 +498,12 @@ fn media(rule: &Rule, request: &Request) -> Result<Value, String> {
         let kind = ("kind", contracts::text(&kind, ""));
         return Err(render(&errors.kind, &[("media_type", found.into()), kind]));
     }
-    Ok(json!({"kind":found_kind,"media_type":found,"data":canonical_data(encoded, &bytes)}))
+    Ok(json!(Media {
+        kind: found_kind.into(),
+        url: None,
+        media_type: Some(found),
+        data: Some(canonical_data(encoded, &bytes)),
+    }))
 }
 
 /// The media type of the bytes. Sound and video can start with the same bytes.

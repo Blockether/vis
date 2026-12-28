@@ -1,10 +1,12 @@
 use serde_json::{Value, json};
 use std::{fs, sync::Arc};
-use vis_contract::{Method, routes::ROUTES};
+use vis_contract::{Method, extensions::StateEntry, routes::ROUTES};
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response, handler_for,
     ports::Readiness,
+    services::{ApiFuture, Services},
     testing::{CountedIds, InlineSpawner, ManualClock, ready},
+    turns::{State, StateAnswer, Turns},
 };
 
 const VERSION: &str = "26";
@@ -1023,6 +1025,94 @@ fn metrics_count_registrations_and_negotiate_prometheus() {
         proxy,
         json!({"is_enabled":false,"port":null,"allowed_domains":[],"denied_domains":[],"ports":[]})
     );
+}
+
+/// Answers an operation on the state with its own words.
+struct StateEcho;
+
+impl Turns for StateEcho {
+    fn sdk_state(&self, owner: String, op: State) -> ApiFuture<'_, StateAnswer> {
+        Box::pin(async move {
+            Ok(if let State::Get(_) = op {
+                StateAnswer::Entry(StateEntry {
+                    found: false,
+                    value: None,
+                })
+            } else {
+                json!(format!("{owner} {op:?}")).into()
+            })
+        })
+    }
+}
+
+#[test]
+fn sdk_state_reads_only_the_bodies_of_the_schema() {
+    let gateway = Gateway::with_services(
+        Config {
+            token: TOKEN.into(),
+            ..Config::default()
+        },
+        Ports {
+            clock: Arc::new(ManualClock::new(1_000)),
+            random: Arc::new(CountedIds::default()),
+            spawner: Arc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            turns: Arc::new(StateEcho),
+            ..Services::default()
+        },
+    );
+    let send = |method, path: &str, body: Option<Value>, client: Option<&str>| {
+        let mut request = header(call(method, path), "authorization", "Bearer sekret");
+        if let Some(client) = client {
+            request = header(request, "x-vis-client-id", client);
+        }
+        if let Some(body) = body {
+            request = request.with_body(body.to_string().into_bytes());
+        }
+        ready(gateway.handle(request))
+    };
+    let lease = send("POST", "/v1/clients", Some(json!({"name":"me"})), None);
+    let id = data(&lease)["client_id"].as_str().unwrap().to_owned();
+    let send = |method, path: &str, body| send(method, path, body, Some(&id));
+    let entry = send("GET", "/v1/state/me/key", None);
+    assert_eq!(data(&entry), json!({"found":false,"value":null}));
+    let (set, clear) = ("/v1/state/me/key", "/v1/state/me/actions/clear");
+    let (update, pop) = ("/v1/state/me/actions/update", "/v1/state/me/actions/pop");
+    for (method, path, body, told) in [
+        ("PUT", set, json!({"value":null}), r#"me Set("key", Null)"#),
+        ("POST", clear, json!({}), "me Clear"),
+        ("POST", update, json!({"values":{}}), "me Update({})"),
+        ("POST", pop, json!({"key":"k"}), r#"me Pop("k", Null)"#),
+        (
+            "POST",
+            pop,
+            json!({"key":"k","default":true}),
+            r#"me Pop("k", Bool(true))"#,
+        ),
+    ] {
+        let answer = send(method, path, Some(body));
+        assert_eq!(data(&answer), json!({"value":told}));
+    }
+    for (method, path, body) in [
+        ("PUT", set, json!({})),
+        ("PUT", set, json!({"value":1,"other":2})),
+        ("PUT", set, json!([1])),
+        ("POST", clear, json!({"key":"k"})),
+        ("POST", update, json!({"values":[]})),
+        ("POST", pop, json!({"key":""})),
+        ("POST", pop, json!({"key":1})),
+        ("POST", pop, json!(["k", null])),
+    ] {
+        let answer = send(method, path, Some(body));
+        assert_eq!(answer.status, 400);
+        let error = data(&answer);
+        assert_eq!(
+            error["error"]["message"],
+            "Check the SDK request arguments."
+        );
+    }
 }
 
 #[test]

@@ -46,6 +46,7 @@ use std::{
 };
 use vis_cli::{Arguments, Globals, Output};
 use vis_config::{Config, ConfigPaths, ConfigSources};
+use vis_contract::open::{Object, fields_of};
 use vis_gateway_core::ports::Random;
 use vis_guest::jail::PackageTool;
 #[cfg(unix)]
@@ -1454,7 +1455,7 @@ impl InstallHost<'_> {
         );
         #[cfg(windows)]
         let launcher = Jail::load(self.resources, &scratch.0)?;
-        let run = |command, request: Value, read: &Path, writes: Vec<PathBuf>| {
+        let run = |command, request: &Object, read: &Path, writes: Vec<PathBuf>| {
             let environment = runtime.environment(&scratch.0, &scratch.0, |_| None);
             let mut policy = Policy {
                 enabled: true,
@@ -1475,9 +1476,7 @@ impl InstallHost<'_> {
                     scratch_dir: Some(&scratch.0),
                     package_dir: Some(read),
                 },
-                request: request
-                    .as_object()
-                    .ok_or_else(|| bad("Invalid package request."))?,
+                request,
                 profile,
                 environment: &environment,
                 deadline: Instant::now() + Duration::from_secs(60),
@@ -1491,9 +1490,15 @@ impl InstallHost<'_> {
         if runtime.operation_unavailable(PackageOperation::Tool) {
             return Err(bad("The runtime package tool is not available."));
         }
+        let declared = declaration.json.as_object();
+        let declared = declared.ok_or_else(|| bad("Invalid package request."))?;
         let inspected: package_tool::InspectResult = serde_json::from_value(run(
             PackageToolCommand::Inspect,
-            json!({"root":text(source)?,"declaration":declaration.json,"implementation":implementation}),
+            &fields_of(package_tool::Inspect {
+                root: text(source)?.to_owned(),
+                declaration: declared.clone(),
+                implementation: implementation.to_owned(),
+            }),
             source,
             vec![],
         )?)?;
@@ -1502,7 +1507,10 @@ impl InstallHost<'_> {
         }
         let files: package_tool::FilesResult = serde_json::from_value(run(
             PackageToolCommand::Files,
-            json!({"root":text(source)?,"implementation":implementation}),
+            &fields_of(package_tool::Files {
+                root: text(source)?.to_owned(),
+                implementation: implementation.to_owned(),
+            }),
             source,
             vec![],
         )?)?;
@@ -1570,7 +1578,12 @@ impl InstallHost<'_> {
                 let cache = create_dir(&scratch.0.join("cache"))?;
                 let reply: package_tool::PrepareResult = serde_json::from_value(run(
                     PackageToolCommand::Prepare,
-                    json!({"snapshot":text(&prepared_root)?,"out_dir":text(&out)?,"cache_dir":text(&cache)?,"implementation":implementation}),
+                    &fields_of(package_tool::Prepare {
+                        snapshot: text(&prepared_root)?.to_owned(),
+                        out_dir: text(&out)?.to_owned(),
+                        cache_dir: text(&cache)?.to_owned(),
+                        implementation: implementation.to_owned(),
+                    }),
                     &prepared_root,
                     vec![out.clone(), cache],
                 )?)?;

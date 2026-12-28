@@ -29,7 +29,36 @@ pub struct WorkerAccess {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deny: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub network: Option<Fields>,
+    pub network: Option<NetworkAccess>,
+}
+
+/// What code in a block can reach (`network` of `runtime-session.json`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct NetworkAccess {
+    pub allowed_domains: Vec<String>,
+    pub denied_domains: Vec<String>,
+    pub exclude_domains: Vec<String>,
+    pub allow_private: bool,
+    pub inbound_ports: Vec<u16>,
+    pub rules: Vec<NetworkRule>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct NetworkRule {
+    pub host: String,
+    pub methods: Vec<String>,
+    pub ports: Vec<u16>,
+    pub allow: Vec<AllowedCall>,
+}
+
+/// A request that a rule allows. Without a path it allows each path.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct AllowedCall {
+    pub method: String,
+    pub path: Option<String>,
 }
 
 /// The place of a block in the worker context.

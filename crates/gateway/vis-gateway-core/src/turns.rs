@@ -1,8 +1,10 @@
 //! Host admission, execution and read port for session turns.
 use crate::{ApiError, Response, services::ApiFuture, store::SessionFacts};
+use serde::Serialize;
 use serde_json::Value;
 use vis_contract::{
     council::{CouncilEntry, CouncilOrigin},
+    extensions::{StateEntry, StateValue},
     nullable::Nullable,
     sessions::SessionGoal,
     turns::{Turn, TurnStatus},
@@ -196,7 +198,7 @@ pub trait Turns: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    fn sdk_state(&self, _owner: String, _op: State) -> ApiFuture<'_, Value> {
+    fn sdk_state(&self, _owner: String, _op: State) -> ApiFuture<'_, StateAnswer> {
         Box::pin(async {
             Err(ApiError::new(
                 503,
@@ -265,6 +267,30 @@ pub enum State {
     Clear,
     Update(serde_json::Map<String, Value>),
     Pop(String, Value),
+}
+
+/// The answer to an operation on the state. Only the read of one key says whether it was there.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StateAnswer {
+    Entry(StateEntry),
+    Value(StateValue),
+}
+
+impl StateAnswer {
+    pub fn into_value(self) -> Value {
+        let value = match self {
+            Self::Entry(entry) => entry.value,
+            Self::Value(answer) => answer.value,
+        };
+        value.unwrap_or_default()
+    }
+}
+
+impl From<Value> for StateAnswer {
+    fn from(value: Value) -> Self {
+        Self::Value(StateValue { value: Some(value) })
+    }
 }
 
 /// Add what a turn detail tells about a turn that ended.

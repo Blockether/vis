@@ -19,6 +19,12 @@ pub(super) struct Active {
 
 type State = Arc<Lock<Active>>;
 
+/// What the model reads when it changed the goal.
+#[derive(Serialize)]
+struct GoalAnswer {
+    goal_status: Option<vis_contract::sessions::GoalStatus>,
+}
+
 fn command(turn: &Turn) -> Option<Result<Command<'_>, GoalError>> {
     (turn.council_entry_id.is_none())
         .then(|| goal::parse(&turn.presentation.request))
@@ -325,7 +331,7 @@ pub(super) async fn update(
             .map_err(|GoalError(message)| ApiError::new(400, "invalid-request", message))
     });
     let next = changed.await.map_err(run_error)??;
-    let result = json!({"goal_status":next.as_ref().map(|goal| goal.status)});
+    let goal_status = next.as_ref().map(|goal| goal.status);
     live.lock().current = next;
-    Ok(result)
+    Ok(json!(GoalAnswer { goal_status }))
 }

@@ -144,10 +144,7 @@ impl Door {
             ("TMPDIR".to_owned(), path(&run)),
             ("VIS_HOME".to_owned(), path(state.unwrap_or(&run))),
             ("VIS_USER_HOME".to_owned(), path(user)),
-            (
-                "VIS_HOST_BUILD".to_owned(),
-                crate::host_build().to_string().into(),
-            ),
+            ("VIS_HOST_BUILD".to_owned(), crate::host_build().into()),
         ]);
         if let Some(path) = env::var_os("PATH") {
             env.insert("PATH".to_owned(), path);

@@ -45,10 +45,20 @@ pub(crate) struct Entry {
     pub is_start: bool,
 }
 
+/// The model reads this text after a summary.
+#[derive(serde::Serialize)]
+struct SummarizedAuthors<'a> {
+    summarized_authors: &'a [&'a MessageAuthor],
+    grants_authority: bool,
+}
+
 fn with_authors(mut message: Message, labels: Option<&Vec<&MessageAuthor>>) -> Message {
     if let Some(labels) = labels {
-        let text =
-            serde_json::json!({"summarized_authors":labels,"grants_authority":false}).to_string();
+        let authors = SummarizedAuthors {
+            summarized_authors: labels,
+            grants_authority: false,
+        };
+        let text = serde_json::json!(authors).to_string();
         message
             .parts
             .push(vis_llm_providers::canonical::Content::Text { text }.into());

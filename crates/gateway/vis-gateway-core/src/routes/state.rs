@@ -1,5 +1,7 @@
 use crate::{ApiError, Gateway, Method, Params, Request, Response, turns::State};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
+use vis_contract::open::Object;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/state/:owner", list),
@@ -40,6 +42,36 @@ route!(clear, Clear);
 route!(update, Update);
 route!(pop, Pop);
 
+/// `sdk_value` in `gateway.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Set {
+    value: Value,
+}
+
+/// `sdk_state_update` in `gateway.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Update {
+    values: Object,
+}
+
+/// `sdk_state_pop` in `gateway.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pop {
+    key: String,
+    #[serde(default)]
+    default: Value,
+}
+
+/// The body, when it has the shape of `T`. Serde also reads a struct from a list: refuse that.
+async fn sent<T: DeserializeOwned>(r: &Request) -> Result<Option<T>, ApiError> {
+    let body = r.body_json().await?;
+    let body = body.is_object().then(|| T::deserialize(body).ok());
+    Ok(body.flatten())
+}
+
 async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response, ApiError> {
     let caller = r
         .headers
@@ -52,36 +84,30 @@ async fn run(g: &Gateway, r: &Request, p: Params<'_>, op: Op) -> Result<Response
         let message = "Check the SDK request arguments.";
         ApiError::new(400, "invalid-request", message).public(message)
     };
-    let mut body = match op {
-        Op::Set | Op::Clear | Op::Update | Op::Pop => r
-            .body_json()
-            .await?
-            .as_object()
-            .cloned()
-            .ok_or_else(invalid)?,
-        _ => Default::default(),
-    };
     let state = match op {
         Op::List => State::List,
         Op::Get => State::Get(key),
-        Op::Set => State::Set(key, body.remove("value").ok_or_else(invalid)?),
+        Op::Set => {
+            let Set { value } = sent(r).await?.ok_or_else(invalid)?;
+            State::Set(key, value)
+        }
         Op::Delete => State::Delete(key),
-        Op::Clear => State::Clear,
-        Op::Update => State::Update(
-            body.remove("values")
-                .and_then(|v| v.as_object().cloned())
-                .ok_or_else(invalid)?,
-        ),
-        Op::Pop => State::Pop(
-            body.remove("key")
-                .and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
-                .ok_or_else(invalid)?,
-            body.remove("default").unwrap_or(Value::Null),
-        ),
+        Op::Clear => {
+            let body: Option<Object> = sent(r).await?;
+            body.filter(Object::is_empty).ok_or_else(invalid)?;
+            State::Clear
+        }
+        Op::Update => {
+            let Update { values } = sent(r).await?.ok_or_else(invalid)?;
+            State::Update(values)
+        }
+        Op::Pop => {
+            let body: Option<Pop> = sent(r).await?;
+            let body = body.filter(|body| !body.key.is_empty());
+            let Pop { key, default } = body.ok_or_else(invalid)?;
+            State::Pop(key, default)
+        }
     };
-    if !body.is_empty() {
-        return Err(invalid());
-    }
     if owner != caller {
         return Err(denied(
             "The SDK caller does not have permission for this operation.",

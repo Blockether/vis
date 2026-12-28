@@ -606,10 +606,6 @@ fn set_accounts(state: &mut Value, provider: &str, rows: &[AccountEntry]) {
     if rows.is_empty() {
         all.remove(provider);
     } else {
-        let rows: Vec<Value> = rows
-            .iter()
-            .map(|row| json!({"account": row.account, "label": row.label}))
-            .collect();
         all.insert(provider.into(), json!(rows));
     }
     if all.is_empty()

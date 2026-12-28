@@ -1,7 +1,7 @@
 //! Pull bytes from one session feed in gateway tasks.
 
-use crate::host::extensions::package::gateway_call::{given, shaped};
-use serde::Deserialize;
+use crate::host::extensions::package::gateway_call::{SdkHeaders, given, shaped};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     future::poll_fn,
@@ -77,7 +77,37 @@ struct StreamRef {
     stream: u64,
 }
 
-fn value(value: Value) -> HostResult {
+/// `gateway_stream_open_result` in `runtime-protocol.json`.
+#[derive(Serialize)]
+struct Opened {
+    stream: u64,
+    status: u16,
+    headers: SdkHeaders,
+}
+
+/// `gateway_stream_read_result` in `runtime-protocol.json`.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Read {
+    /// The next bytes in base64.
+    Chunk {
+        data: String,
+    },
+    Pending,
+    End,
+    Error {
+        error: Fault,
+    },
+}
+
+#[derive(Serialize)]
+struct Fault {
+    code: &'static str,
+    message: &'static str,
+}
+
+fn value(answer: impl Serialize) -> HostResult {
+    let value = json!(answer);
     HostResult::Value { value }
 }
 
@@ -96,8 +126,9 @@ fn unavailable() -> HostResult {
     )
 }
 
-fn terminal(code: &str, message: &str) -> Value {
-    json!({"kind":"error", "error":{"code":code,"message":message}})
+fn terminal(code: &'static str, message: &'static str) -> Read {
+    let error = Fault { code, message };
+    Read::Error { error }
 }
 
 #[cfg(test)]
@@ -146,7 +177,7 @@ impl Drop for Row {
 }
 
 impl Row {
-    fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Value, ()>>> {
+    fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Read, ()>>> {
         if self.offset == self.frame.len() {
             // read() admits a row only after its source is set.
             let Some(source) = self.source.as_mut() else {
@@ -177,7 +208,7 @@ impl Row {
             self.frame = Vec::new();
             self.offset = 0;
         }
-        Poll::Ready(Some(Ok(json!({"kind":"chunk", "data":data}))))
+        Poll::Ready(Some(Ok(Read::Chunk { data })))
     }
 }
 
@@ -338,9 +369,14 @@ impl Streams {
             row.idle_timer = Some(tokio::spawn(work).abort_handle());
         }
         reservation.keep = true;
-        value(
-            json!({"stream":id, "status":status, "headers":{"content-type":mime, "cache-control":"no-cache"}}),
-        )
+        value(Opened {
+            stream: id,
+            status,
+            headers: SdkHeaders {
+                content_type: mime,
+                cache_control: Some("no-cache"),
+            },
+        })
     }
 
     async fn read(&self, call: CallId, id: u64) -> HostResult {
@@ -379,9 +415,9 @@ impl Streams {
                 return value(chunk);
             }
             Ok(Some(Some(Err(())))) => terminal("stream-io", "The source stream failed."),
-            Ok(Some(None)) => json!({"kind":"end"}),
+            Ok(Some(None)) => Read::End,
             Ok(None) => return unavailable(),
-            Err(_) if Instant::now() < deadline => return value(json!({"kind":"pending"})),
+            Err(_) if Instant::now() < deadline => return value(Read::Pending),
             Err(_) => terminal("stream-idle", "The stream stopped sending bytes."),
         };
         table.remove(id);

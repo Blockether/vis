@@ -77,7 +77,7 @@ use vis_gateway_core::{
     secrets::Origin,
     services::{ApiFuture, Events as _},
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
-    turns::{Call, Drain, Operation, QueueEdit, Submission, Turns, terminal_fields},
+    turns::{Call, Drain, Operation, QueueEdit, StateAnswer, Submission, Turns, terminal_fields},
 };
 use vis_llm::cache_warmer::{CacheWarmer, WarmCost};
 use vis_llm_providers::{
@@ -1810,7 +1810,11 @@ impl Turns for NativeTurns {
         })
     }
 
-    fn sdk_state(&self, owner: String, op: vis_gateway_core::turns::State) -> ApiFuture<'_, Value> {
+    fn sdk_state(
+        &self,
+        owner: String,
+        op: vis_gateway_core::turns::State,
+    ) -> ApiFuture<'_, StateAnswer> {
         Box::pin(async move { Ok(self.0.store.sdk_state(owner, op).await?) })
     }
 

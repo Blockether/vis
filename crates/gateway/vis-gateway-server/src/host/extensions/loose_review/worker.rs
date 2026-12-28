@@ -13,7 +13,7 @@ use crate::host::extensions::package::{
     gateway_call::{GatewayCall, shaped},
     manifest::Permissions,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -24,6 +24,12 @@ use vis_guest::native::{CallbackCancel, HostCalls, HostFailure, HostRequest};
 use vis_policy::Policy;
 
 const REQUESTS_PER_SECOND: u8 = 64;
+
+/// The answer to `access-request_service` in `extension-host.json`.
+#[derive(Serialize)]
+struct Approval {
+    is_approved: bool,
+}
 
 fn declared_requests<'a>(
     identity: &'a Identity,
@@ -245,7 +251,7 @@ impl Launch {
             command.env("PATH", path);
         }
         // An extension worker reads the host build.
-        command.env("VIS_HOST_BUILD", crate::host_build().to_string());
+        command.env("VIS_HOST_BUILD", crate::host_build());
         let programs = access.map_or(programs, |access| &access.programs);
         if let Some(access) = access {
             command.envs(&access.environment);
@@ -350,7 +356,7 @@ impl HostCalls for Services {
                 } else {
                     self.access
                         .request(&ask.kind, &ask.name)
-                        .map(|approved| json!({"is_approved":approved}))
+                        .map(|is_approved| json!(Approval { is_approved }))
                         .map_err(|error| error.to_string())
                 }
             }

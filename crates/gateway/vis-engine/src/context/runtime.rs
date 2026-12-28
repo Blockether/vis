@@ -369,7 +369,13 @@ mod tests {
 
     #[test]
     fn worker_keeps_policy_and_clock_without_other_host_fields() -> Result<(), &'static str> {
-        let access = json!({"jailed":true,"network":{"enabled":false}});
+        let network = json!({
+            "allowed_domains":["example.org"],"denied_domains":[],"exclude_domains":[],
+            "allow_private":false,"inbound_ports":[8080],
+            "rules":[{"host":"example.org","methods":["GET"],"ports":[443],
+                "allow":[{"method":"POST","path":null}]}]
+        });
+        let access = json!({"jailed":true,"network":network});
         let mut context = worker(access, vec![])?;
         context.set_environment(linux(), "now".into());
         let view = context.runtime();
@@ -385,7 +391,7 @@ mod tests {
         assert_eq!(
             view.get("access"),
             Some(&json!({
-                "jailed":true,"network":{"enabled":false},
+                "jailed":true,"network":network,
                 "filesystem":{},"changes_require":"reload"
             }))
         );

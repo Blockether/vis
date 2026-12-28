@@ -63,13 +63,16 @@ use vis_contract::{
     context::{Environment, VersionControlKind},
     event::{NoticeLevel, Notification, Payload},
     extensions::ReloadedScope,
-    foreign,
+    foreign, open,
     runtime::{RuntimeDescriptor, RuntimeDescriptorPersistence},
     sessions::Reach,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use vis_engine::{
-    context::{Root, RootMode, RootSource, SessionContext, WorkerAccess},
+    context::{
+        AllowedCall, NetworkAccess, NetworkRule, Root, RootMode, RootSource, SessionContext,
+        WorkerAccess,
+    },
     driver::{Cancel, Invocation, Run, Tools},
     prompt,
     transcript::ToolResult,
@@ -1873,28 +1876,53 @@ fn epoch_ms() -> u64 {
         })
 }
 
+/// The part of the `after` hook payload that the `before` payload does not have.
+#[derive(Serialize)]
+struct HookEnd<'a> {
+    /// Null when the runtime did not answer.
+    result: Option<HookOutput<'a>>,
+    ended_at: u64,
+}
+
+#[derive(Serialize)]
+struct HookOutput<'a> {
+    output: Option<&'a str>,
+    error: Option<&'a str>,
+}
+
 /// Add the result of the operation to the `after` hook payload.
 fn hook_result(payload: &mut Object, result: &ToolResult) {
-    let value = if result.fatal {
-        Value::Null
-    } else {
-        json!({"output": result.stdout, "error": result.error})
+    let output = HookOutput {
+        output: result.stdout.as_deref(),
+        error: result.error.as_deref(),
     };
-    payload.insert("result".into(), value);
-    payload.insert("ended_at".into(), json!(epoch_ms()));
+    payload.extend(open::fields_of(HookEnd {
+        result: (!result.fatal).then_some(output),
+        ended_at: epoch_ms(),
+    }));
+}
+
+#[derive(Serialize)]
+struct HookStart<'a> {
+    op: &'a str,
+    args: [&'a str; 1],
+    session_id: &'a str,
+    iteration: u64,
+    call_id: &'a str,
+    started_at: u64,
 }
 
 /// The `before` payload of an operation hook: the operation, its arguments and
 /// the call identity (`extension-host.json#/$defs/hook_payload`).
 fn hook_payload(call: &Invocation) -> Object {
-    Object::from_iter([
-        ("op".into(), json!(call.call.name)),
-        ("args".into(), json!([call.source])),
-        ("session_id".into(), json!(call.run.session_id)),
-        ("iteration".into(), json!(call.iteration)),
-        ("call_id".into(), json!(call.call.id)),
-        ("started_at".into(), json!(epoch_ms())),
-    ])
+    open::fields_of(HookStart {
+        op: &call.call.name,
+        args: [&call.source],
+        session_id: &call.run.session_id,
+        iteration: call.iteration,
+        call_id: &call.call.id,
+        started_at: epoch_ms(),
+    })
 }
 
 /// A new directory for the output logs and hang evidence of one session worker:
@@ -3003,6 +3031,13 @@ fn add_worker_roots(rows: &mut Vec<Root>, temp: Vec<(PathBuf, RootMode)>, caches
     }
 }
 
+fn allowed_call(call: &vis_policy::Method) -> AllowedCall {
+    AllowedCall {
+        method: call.method.clone(),
+        path: call.path.clone(),
+    }
+}
+
 fn worker_access(policy: &Policy) -> WorkerAccess {
     let mut access = WorkerAccess {
         jailed: policy.enabled,
@@ -3022,26 +3057,20 @@ fn worker_access(policy: &Policy) -> WorkerAccess {
     }
     let net = &policy.network;
     if *net != Default::default() {
-        let rules: Vec<_> = net
-            .rules
-            .iter()
-            .map(|rule| {
-                let allow: Vec<_> = rule
-                    .allow
-                    .iter()
-                    .map(|item| json!({"method":item.method,"path":item.path}))
-                    .collect();
-                json!({"host":rule.host,"methods":rule.methods,"ports":rule.ports,"allow":allow})
-            })
-            .collect();
-        access.network = Some(Object::from_iter([
-            ("allowed_domains".into(), json!(net.allowed_domains)),
-            ("denied_domains".into(), json!(net.denied_domains)),
-            ("exclude_domains".into(), json!(net.exclude_domains)),
-            ("allow_private".into(), json!(net.allow_private)),
-            ("inbound_ports".into(), json!(net.inbound)),
-            ("rules".into(), Value::Array(rules)),
-        ]));
+        let rules = net.rules.iter().map(|rule| NetworkRule {
+            host: rule.host.clone(),
+            methods: rule.methods.clone(),
+            ports: rule.ports.clone(),
+            allow: rule.allow.iter().map(allowed_call).collect(),
+        });
+        access.network = Some(NetworkAccess {
+            allowed_domains: net.allowed_domains.clone(),
+            denied_domains: net.denied_domains.clone(),
+            exclude_domains: net.exclude_domains.clone(),
+            allow_private: net.allow_private,
+            inbound_ports: net.inbound.clone(),
+            rules: rules.collect(),
+        });
     }
     access
 }

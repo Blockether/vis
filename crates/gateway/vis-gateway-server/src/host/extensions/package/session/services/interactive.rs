@@ -7,7 +7,7 @@ use super::{
     refusal,
 };
 use crate::host::extensions::package::gateway_call::shaped;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
@@ -18,6 +18,26 @@ use vis_gateway_core::{
 };
 use vis_guest::native::{CallbackCancel, HostFailure};
 use vis_guest::{CallId, HostResult};
+
+/// The answer of `ask_service` in `extension-host.json`.
+#[derive(Serialize)]
+struct Asked {
+    status: AskStatus,
+    value: Option<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AskStatus {
+    Answered,
+    Cancelled,
+}
+
+impl Asked {
+    const fn new(status: AskStatus, value: Option<Value>) -> Self {
+        Self { status, value }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Door {
@@ -288,11 +308,11 @@ async fn run(
     };
     let answer = InputAnswer::deserialize(answer).ok();
     let Some(answer) = answer.filter(|answer| answer.is_submitted) else {
-        return Ok(json!({"status":"cancelled","value":null}));
+        return Ok(json!(Asked::new(AskStatus::Cancelled, None)));
     };
     let mut value = answer.values.and_then(|mut values| values.remove("value"));
     if question.confirms() {
         value = Some(Value::Bool(value == Some(Value::Bool(true))));
     }
-    Ok(json!({"status":"answered","value":value}))
+    Ok(json!(Asked::new(AskStatus::Answered, value)))
 }

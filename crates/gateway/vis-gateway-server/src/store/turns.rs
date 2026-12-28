@@ -1,10 +1,11 @@
 use super::{restart, *};
 #[path = "authors.rs"]
 pub(crate) mod authors;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use vis_contract::{
     calls::StoredCall,
     content::Block,
+    extensions::StateEntry,
     foreign,
     sessions::SessionGoal,
     steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
@@ -16,6 +17,7 @@ use vis_engine::{
     queue::Turn,
     transcript::{Step, ToolResult},
 };
+use vis_gateway_core::turns::StateAnswer;
 
 struct ReplayHistory {
     cursor: db::HistoryCursor,
@@ -78,6 +80,34 @@ struct LaunchIndex {
     owner_pid: Option<i64>,
 }
 
+/// The index of a sent-turn receipt.
+#[derive(Serialize)]
+struct SentIndex<'a> {
+    idempotency_key: &'a str,
+}
+
+/// The payload of a queued turn. A turn alone does not store its input.
+#[derive(Serialize)]
+struct QueuedTurn<'a> {
+    turn: &'a Turn,
+    input: &'a vis_gateway_core::turns::Submission,
+}
+
+#[derive(Deserialize)]
+struct StoredTurn {
+    turn: Turn,
+    input: vis_gateway_core::turns::Submission,
+}
+
+/// Who runs an operation of an extension (`caller_service` in `extension-host.json`).
+#[derive(Serialize)]
+pub(crate) struct ExtensionCaller {
+    session_id: String,
+    /// The position of the turn in the session.
+    turn: i64,
+    is_child: bool,
+}
+
 /// Name this process as the owner of the turn in a receipt.
 fn own(row: &mut db::NewAggregate) {
     let index = row.index_data.get_or_insert_with(|| json!({}));
@@ -108,13 +138,9 @@ pub(crate) struct Abandoned {
 }
 
 /// The turn and its input of a stored queued payload.
-pub(super) fn queued_turn(mut payload: Value) -> Option<Turn> {
-    let data = payload.as_object_mut()?;
-    let (turn, input) = data.remove("turn").zip(data.remove("input"))?;
-    let Ok(mut turn) = serde_json::from_value::<Turn>(turn) else {
-        return None;
-    };
-    turn.input = serde_json::from_value(input).ok()?;
+pub(super) fn queued_turn(payload: Value) -> Option<Turn> {
+    let StoredTurn { mut turn, input } = serde_json::from_value(payload).ok()?;
+    turn.input = input;
     Some(turn)
 }
 
@@ -134,7 +160,7 @@ fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
             .presentation
             .idempotency_key
             .as_ref()
-            .map(|key| json!({"idempotency_key":key})),
+            .map(|idempotency_key| json!(SentIndex { idempotency_key })),
         content: Some(json!(turn.wire())),
         scope: db::AggregateScope {
             session_soul_id: Some(turn.session_id.clone()),
@@ -774,7 +800,10 @@ impl NativeStore {
                 .map(|t| {
                     Ok(db::PendingTurnInput {
                         turn_id: t.turn_id.clone(),
-                        payload: json!({"turn":t,"input":t.input}),
+                        payload: json!(QueuedTurn {
+                            turn: &t,
+                            input: &t.input,
+                        }),
                     })
                 })
                 .collect::<db::Result<_>>()?;
@@ -1301,7 +1330,7 @@ impl NativeStore {
         &self,
         owner: String,
         op: vis_gateway_core::turns::State,
-    ) -> StoreFuture<'_, Value> {
+    ) -> StoreFuture<'_, StateAnswer> {
         self.call(move |worker| state(worker, format!("sdk:{owner}"), op, true))
     }
 
@@ -1312,7 +1341,11 @@ impl NativeStore {
         ),
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    pub(crate) fn extension_caller(&self, sid: String, run: Option<String>) -> StoreResult<Value> {
+    pub(crate) fn extension_caller(
+        &self,
+        sid: String,
+        run: Option<String>,
+    ) -> StoreResult<ExtensionCaller> {
         self.call_blocking(move |w| {
             let turn = match run {
                 Some(turn) => {
@@ -1322,7 +1355,11 @@ impl NativeStore {
                 None => 1,
             };
             let is_child = w.db.agent_info(&sid)?.is_some();
-            Ok(json!({"session_id":sid, "turn":turn, "is_child":is_child}))
+            Ok(ExtensionCaller {
+                session_id: sid,
+                turn,
+                is_child,
+            })
         })
     }
 
@@ -1338,7 +1375,7 @@ impl NativeStore {
         owner: String,
         op: vis_gateway_core::turns::State,
     ) -> StoreResult<Value> {
-        self.call_blocking(move |worker| state(worker, owner, op, false))
+        self.call_blocking(move |worker| Ok(state(worker, owner, op, false)?.into_value()))
     }
 }
 
@@ -1347,7 +1384,7 @@ fn state(
     owner: String,
     op: vis_gateway_core::turns::State,
     sdk: bool,
-) -> db::Result<Value> {
+) -> db::Result<StateAnswer> {
     use vis_gateway_core::turns::State;
     let root = db::AggregateFilter {
         extension_id: Some(owner),
@@ -1388,13 +1425,10 @@ fn state(
         }
         State::Get(key) => {
             let row = worker.db.extension_aggregate_get(&by_key(key))?;
-            let found = row.is_some();
-            let value = row.map(decode).transpose()?.unwrap_or_default();
-            return Ok(if sdk {
-                json!({"found":found,"value":value})
-            } else {
-                value
-            });
+            return Ok(StateAnswer::Entry(StateEntry {
+                found: row.is_some(),
+                value: row.map(decode).transpose()?,
+            }));
         }
         State::Set(key, value) => {
             save(key, value)?;
@@ -1421,7 +1455,7 @@ fn state(
             row.map(decode).transpose()?.unwrap_or(fallback)
         }
     };
-    Ok(if sdk { json!({"value":value}) } else { value })
+    Ok(value.into())
 }
 
 #[cfg(test)]
