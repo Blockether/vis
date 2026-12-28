@@ -49,18 +49,19 @@ it('moves each nested list in by one marker, whatever the marker of its item is'
 });
 
 // User report: a list right below "1." stood far away. Without an indent it is a list of its own.
-it.each(['1. One\n- a\n- b\n\n2. Two', '1. One\n\n- a\n- b\n\n2. Two', '1. One\n  - a\n  - b\n2. Two'])('keeps lists that follow each other as close as points: %j', (text) => {
+it.each(['1. One\n- a\n- b\n\n2. Two', '1. One\n\n- a\n- b\n\n2. Two', '1. One\n  - a\n  - b\n2. Two'])('keeps a list close to its number, and the next number further away: %j', (text) => {
   const style = document.createElement('style');
   style.dataset.test = '';
-  style.textContent = [...css.matchAll(/^\.markdown-list[^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
-    .filter((rule) => rule.includes('+ .markdown-list')).join('\n').replaceAll('var(--layout-hairline)', '2px');
+  style.textContent = [...css.matchAll(/^[^\s@}/*][^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
+    .filter((rule) => /\+ (ol)?\.markdown-list/.test(rule)).join('\n')
+    .replaceAll('var(--layout-hairline)', '2px').replaceAll('var(--layout-sm)', '8px');
   document.head.append(style);
   render(<Markdown>{text}</Markdown>);
   const lists = screen.getAllByRole('list');
   expect(lists).toHaveLength(3);
   for (const list of lists.slice(1)) {
     expect(list.previousElementSibling).toHaveClass('markdown-list');
-    expect(getComputedStyle(list).marginTop).toBe('2px');
+    expect(getComputedStyle(list).marginTop).toBe(list.tagName === 'OL' ? '8px' : '2px');
     expect(getComputedStyle(list.previousElementSibling!).marginBottom).toBe('0px');
   }
 });
@@ -83,4 +84,22 @@ it.each([
   expect(getComputedStyle(text).marginTop).toBe('2px');
   expect(getComputedStyle(text.previousElementSibling!).marginBottom).toBe('0px');
   expect(getComputedStyle(text).marginLeft).toBe(shift);
+});
+
+// User report: "2." stood as close to the points of "1." as they stand to each other, and a
+// point stood too far below the description of the point before it.
+it.each([
+  ['a list', '1. One\n   - a\n2. Two\n3. Three'],
+  ['a description', '- One\n\n  Text.\n- Two\n- Three'],
+])('sets the point after one with %s apart, and no other', (_, source) => {
+  const style = document.createElement('style');
+  style.dataset.test = '';
+  style.textContent = [...css.matchAll(/^[^\s@}/*][^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
+    .filter((rule) => rule.includes('.markdown-list')).join('\n').replaceAll('var(--layout-sm)', '8px');
+  document.head.append(style);
+  const { container } = render(<Markdown>{source}</Markdown>);
+  const [first, second, third] = container.querySelectorAll('.markdown-list:not(li *) > li');
+  expect(getComputedStyle(second).marginTop).toBe('8px');
+  expect(getComputedStyle(third).marginTop).not.toBe('8px');
+  expect(getComputedStyle(first.lastElementChild!).marginBottom).toMatch(/^0(px)?$/);
 });

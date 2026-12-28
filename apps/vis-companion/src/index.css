@@ -493,7 +493,21 @@ ol.markdown-list:has(> li:only-child):has(+ p + ul.markdown-list) {
 }
 
 ol.markdown-list:has(> li:only-child) + p:has(+ ul.markdown-list) {
+  margin-block: var(--layout-hairline);
+}
+
+ol.markdown-list:has(> li:only-child) + p + ul.markdown-list {
   margin-top: var(--layout-hairline);
+}
+
+/* A point with a description or a list of its own is a group. The next point stands further
+   away than the lines inside the group. */
+.markdown-list > li > p:not(:first-child):last-child {
+  margin-bottom: 0;
+}
+
+.markdown-list > li:has(> :is(p + p, .markdown-list)) + li {
+  margin-top: var(--layout-sm);
 }
 
 .markdown-list > li {
@@ -576,6 +590,11 @@ ol.markdown-list > li::before {
    lists stand as close as the points. */
 .markdown-list + .markdown-list {
   margin-top: var(--layout-hairline);
+}
+
+/* The next number after such points starts a new group. */
+ul.markdown-list + ol.markdown-list {
+  margin-top: var(--layout-sm);
 }
 
 .markdown-list:has(+ .markdown-list) {
