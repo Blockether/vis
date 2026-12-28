@@ -6,13 +6,13 @@
     reason = "The generator must stop on a contract it cannot read"
 )]
 
+use crate::route_words::{Audience, Method, RequestBody, ResponseKind, Security};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
-use vis_contract::routes::{Audience, Method, RequestBody, ResponseKind, Security};
 
 /// One path of `x-vis-routes` in `gateway.json`.
 #[derive(Debug, Deserialize)]

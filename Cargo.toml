@@ -220,6 +220,10 @@ opt-level = 3
 [profile.dev.package.crc32fast]
 opt-level = 3
 
+# `vis-gen` packs its files at the highest level: 0.3 seconds after a contract change, not 1.7.
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
 # A screenshot of a phone is scaled before a model gets it: 0.25 seconds, not 1.5.
 [profile.dev.package.image]
 opt-level = 2

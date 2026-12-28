@@ -8,3 +8,6 @@
 | `zstd` | Compress the native OpenAPI asset during generation | Build tool only |
 | `pulldown-cmark` | Parse manual Markdown with defaults off | Build tool only; already in the lock |
 | `libc` (Unix only) | Stop the gateway process group and read CPU times in `bench` | Build tool only, already in the lock |
+
+No bin here may need `vis-contract`, also not through another crate: `vis-gen` writes that crate, and must run when a
+contract change breaks it.

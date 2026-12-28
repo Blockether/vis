@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
-use vis_contract::routes::{Audience, Method};
 use vis_dev::openapi::{self, Operation, Protocol, Tag};
+use vis_dev::route_words::{Audience, Method};
 
 mod attach;
 mod config_schema;
@@ -58,8 +58,19 @@ fn contract_documents(root: &Path) -> Vec<u8> {
     serde_json::to_vec(&documents).expect("encode contract schemas")
 }
 
-fn pack(data: &[u8]) -> Vec<u8> {
-    zstd::bulk::compress(data, 19).expect("compress generated asset")
+/// Whether the file at `path` is packed.
+fn is_packed(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "zst")
+}
+
+/// Whether the text of a file says `data`. A packed file is unpacked for this: to pack `data`
+/// takes a hundred times longer.
+fn holds(path: &Path, text: &[u8], data: &[u8]) -> bool {
+    if is_packed(path) {
+        zstd::bulk::decompress(text, data.len()).is_ok_and(|text| text == data)
+    } else {
+        text == data
+    }
 }
 
 fn generate(root: &Path, check: bool) -> std::io::Result<()> {
@@ -74,7 +85,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
     };
     let openapi = openapi::generate(root, &schema);
     let etag = vis_codec::etag::strong_etag(openapi.as_bytes());
-    let asset = |path: &str| std::fs::read(root.join(path)).map(|data| pack(&data));
+    let asset = |path: &str| std::fs::read(root.join(path));
     let mut prompts = Vec::new();
     for name in ["common", "goal-rules", "goal-continuation"] {
         prompts.extend(std::fs::read(
@@ -92,7 +103,23 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join("crates/wire/vis-contract/src/limits_gen.rs"),
-            limits(&schema, &openapi::read_schema(root, "agents")).into_bytes(),
+            limit(
+                &openapi::read_schema(root, "agents"),
+                "x-vis-max-active-children",
+                "The most subagents of one leader that are queued or running at the same time.",
+                "MAX_ACTIVE_CHILDREN",
+            )
+            .into_bytes(),
+        ),
+        (
+            root.join("crates/wire/vis-codec/src/sse/limits_gen.rs"),
+            limit(
+                &schema,
+                "x-vis-sse-frame-max-bytes",
+                "The most bytes of one frame.",
+                "MAX_FRAME_BYTES",
+            )
+            .into_bytes(),
         ),
         (
             root.join("crates/wire/vis-contract/src/media_gen.rs"),
@@ -140,7 +167,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join("crates/gateway/vis-gateway-core/src/routes/openapi.gen.json.zst"),
-            pack(openapi.as_bytes()),
+            openapi.into_bytes(),
         ),
         (
             root.join("crates/gateway/vis-gateway-core/src/routes/openapi-etag.gen.txt"),
@@ -148,26 +175,26 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join("crates/gateway/vis-gateway-core/src/views/rules.gen.json.zst"),
-            pack(&view_rules::generate(
+            view_rules::generate(
                 &openapi::read_schema(root, "view"),
                 &openapi::read_schema(root, "common"),
-            )),
+            ),
         ),
         (
             root.join(
                 "crates/gateway/vis-gateway-server/src/host/extensions/package/session/loose/rules.gen.json.zst",
             ),
-            pack(&extension_schema::project(root)),
+            extension_schema::project(root),
         ),
         (
             root.join(
                 "crates/gateway/vis-gateway-server/src/host/extensions/package/session/services/contracts.gen.json.zst",
             ),
-            pack(&contract_documents(root)),
+            contract_documents(root),
         ),
         (
             root.join("crates/gateway/vis-config/src/schema.gen.json.zst"),
-            pack(&config_schema::project(root)),
+            config_schema::project(root),
         ),
         (
             root.join("crates/gateway/vis-config/src/builtins.gen.json.zst"),
@@ -175,7 +202,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join("crates/gateway/vis-gateway-core/src/routes/speech/voices.gen.json.zst"),
-            pack(&speech_catalog::generate(root)),
+            speech_catalog::generate(root),
         ),
         (
             root.join("crates/gateway/vis-store-sqlite/src/schema.gen.sql.zst"),
@@ -183,7 +210,7 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         ),
         (
             root.join("crates/gateway/vis-engine/src/prompts.gen.txt.zst"),
-            pack(&prompts),
+            prompts,
         ),
         (
             root.join("crates/gateway/vis-llm-providers/src/models.dev.gen.json.zst"),
@@ -199,15 +226,20 @@ fn generate(root: &Path, check: bool) -> std::io::Result<()> {
         shapes::typescript(root)?.into_bytes(),
     ));
     let mut stale = false;
-    for (path, text) in outputs {
+    for (path, data) in outputs {
         let current = std::fs::read(&path).unwrap_or_default();
-        if current == text {
+        if holds(&path, &current, &data) {
             continue;
         }
         if check {
             eprintln!("stale: {} (run `cargo run --bin vis-gen`)", path.display());
             stale = true;
         } else {
+            let text = if is_packed(&path) {
+                zstd::bulk::compress(&data, 19)?
+            } else {
+                data
+            };
             std::fs::write(&path, text)?;
             println!("wrote {}", path.display());
         }
@@ -286,20 +318,12 @@ fn routes(schema: &Value) -> String {
     out
 }
 
-fn limits(gateway: &Value, agents: &Value) -> String {
+/// One generated constant: a limit that `schema` names.
+fn limit(schema: &Value, key: &str, doc: &str, name: &str) -> String {
+    let number = schema.get(key).and_then(Value::as_u64).unwrap();
     format!(
         "// @generated by `cargo run --bin vis-gen`. Do not edit.\n\n\
-         /// The most subagents of one leader that are queued or running at the same time.\n\
-         pub const MAX_ACTIVE_CHILDREN: usize = {};\n\
-         pub const MAX_SSE_FRAME_BYTES: usize = {};\n",
-        agents
-            .get("x-vis-max-active-children")
-            .and_then(Value::as_u64)
-            .unwrap(),
-        gateway
-            .get("x-vis-sse-frame-max-bytes")
-            .and_then(Value::as_u64)
-            .unwrap()
+         /// {doc}\npub const {name}: usize = {number};\n"
     )
 }
 
@@ -404,4 +428,20 @@ fn contract_data(schema: &Value, voice: &Value) -> String {
     )
     .unwrap();
     out
+}
+
+#[cfg(test)]
+#[test]
+fn a_packed_file_is_compared_by_what_it_holds() {
+    let (packed, plain) = (Path::new("a.json.zst"), Path::new("a.json"));
+    // Another level gives other bytes for the same data.
+    for level in [1, 19] {
+        let text = zstd::bulk::compress(b"data data data", level).unwrap();
+        assert!(holds(packed, &text, b"data data data"));
+        assert!(!holds(packed, &text, b"data data"));
+        assert!(!holds(plain, &text, b"data data data"));
+    }
+    assert!(!holds(packed, b"", b"data"));
+    assert!(!holds(packed, b"data", b"data"));
+    assert!(holds(plain, b"data", b"data"));
 }

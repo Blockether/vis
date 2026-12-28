@@ -5,7 +5,9 @@ use serde_json::{Map, Value};
 use std::fmt::{self, Write};
 use std::sync::Arc;
 
-pub use vis_contract::MAX_SSE_FRAME_BYTES as MAX_FRAME_BYTES;
+mod limits_gen;
+
+pub use limits_gen::MAX_FRAME_BYTES;
 pub const HEARTBEAT_MS: u64 = 15_000;
 pub const HEARTBEAT: &str = ": ping\n\n";
 pub const HEADERS: [(&str, &str); 3] = [

@@ -12,6 +12,8 @@
 
 pub mod lint_ratchet;
 pub mod openapi;
+#[path = "../../../wire/vis-contract/src/routes/words.rs"]
+pub mod route_words;
 
 use std::io;
 use std::path::{Path, PathBuf};
