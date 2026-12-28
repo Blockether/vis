@@ -1,5 +1,5 @@
 //! Gemini generateContent and its streaming form.
-use super::*;
+use super::{replay::Thought, *};
 
 /// One part of a request. The field order is the order on the wire.
 #[derive(Default, Serialize)]
@@ -55,116 +55,160 @@ enum Outcome<'a> {
     Error(&'a str),
 }
 
-/// `None` when the host does not take this content. Thinking is not a part of its own.
-fn wire_part<'a>(
-    content: &'a Content,
+/// The parts of one message on the wire.
+#[derive(Clone)]
+struct Parts<'r, 'a> {
     role: Role,
-    names: &BTreeMap<&str, &'a str>,
-    cloud_code: bool,
-) -> Option<WirePart<'a>> {
-    let mut part = WirePart::default();
-    match content {
-        Content::Text { text } if !text.trim().is_empty() => part.text = Some(text),
-        Content::Image { url, .. } if !cloud_code => {
-            let inline = url
-                .strip_prefix("data:")
-                .and_then(|u| u.split_once(";base64,"));
-            match inline {
-                Some((mime_type, data)) => part.inline_data = Some(Blob { mime_type, data }),
-                None => part.file_data = Some(FileData { file_uri: url }),
-            }
-        }
-        Content::Video { media_type, data }
-        | Content::Audio { media_type, data }
-        | Content::Document {
-            media_type, data, ..
-        } if accepts_input(ApiStyle::Gemini, role, content) => {
-            part.inline_data = Some(Blob {
-                mime_type: media_type,
-                data,
-            });
-        }
-        Content::ToolCall(call) => {
-            part.function_call = Some(WireCall {
-                name: &call.name,
-                id: &call.id,
-                args: &call.input,
-            });
-        }
-        Content::ToolResult { id, text, is_error } => {
-            part.function_response = Some(WireResult {
-                id,
-                name: names.get(id.as_str()).copied().unwrap_or(id),
-                response: if *is_error {
-                    Outcome::Error(text)
-                } else {
-                    Outcome::Output(text)
-                },
-            });
-        }
-        Content::Text { .. }
-        | Content::Image { .. }
-        | Content::Video { .. }
-        | Content::Audio { .. }
-        | Content::Document { .. }
-        | Content::Thinking { .. } => return None,
-    }
-    Some(part)
+    parts: core::slice::Iter<'r, Shown<'a>>,
+    contents: &'r Contents<'a>,
+    /// A signature without a text belongs to the next part.
+    signature: Option<&'a str>,
+    /// The first call of a reply always has a signature.
+    has_call: bool,
 }
 
-fn wire_parts<'a>(
-    message: &'a Message,
-    names: &BTreeMap<&str, &'a str>,
-    cloud_code: bool,
-) -> Vec<WirePart<'a>> {
-    let mut parts = Vec::new();
-    // A signature without a text belongs to the next part.
-    let mut signature = None;
-    let assistant = message.role == Role::Assistant;
-    for p in &message.parts {
-        if let Content::Thinking {
-            text,
-            signature: Some(sign),
-            redacted: false,
-        } = &p.content
-            && assistant
-            && !sign.trim().is_empty()
-        {
-            if text.trim().is_empty() {
-                signature = Some(sign.as_str());
-            } else {
-                parts.push(WirePart {
+impl<'r> Parts<'r, '_> {
+    /// `None` when the host does not take this content. Thinking is not a part of its own.
+    fn part(&self, piece: &'r Piece<'_>) -> Option<WirePart<'r>> {
+        let mut part = WirePart::default();
+        match piece {
+            Piece::Text(text) if !text.trim().is_empty() => part.text = Some(text),
+            Piece::Media(Content::Image { url, .. }) if !self.contents.cloud_code => {
+                let inline = url
+                    .strip_prefix("data:")
+                    .and_then(|u| u.split_once(";base64,"));
+                match inline {
+                    Some((mime_type, data)) => part.inline_data = Some(Blob { mime_type, data }),
+                    None => part.file_data = Some(FileData { file_uri: url }),
+                }
+            }
+            Piece::Media(
+                Content::Video { media_type, data }
+                | Content::Audio { media_type, data }
+                | Content::Document {
+                    media_type, data, ..
+                },
+            ) => {
+                part.inline_data = Some(Blob {
+                    mime_type: media_type,
+                    data,
+                });
+            }
+            Piece::Call(call) => {
+                part.function_call = Some(WireCall {
+                    name: call.name,
+                    id: &call.id,
+                    args: call.input,
+                });
+            }
+            Piece::Result(result) => {
+                let name = self.contents.names.get(&result.id).copied();
+                part.function_response = Some(WireResult {
+                    id: &result.id,
+                    name: name.unwrap_or(&result.id),
+                    response: if result.is_error {
+                        Outcome::Error(result.text)
+                    } else {
+                        Outcome::Output(result.text)
+                    },
+                });
+            }
+            Piece::Text(_) | Piece::Media(_) | Piece::Refused | Piece::Thinking(_) => return None,
+        }
+        Some(part)
+    }
+}
+
+impl<'r> Iterator for Parts<'r, '_> {
+    type Item = WirePart<'r>;
+
+    fn next(&mut self) -> Option<WirePart<'r>> {
+        let is_reply = self.role == Role::Assistant;
+        while let Some(shown) = self.parts.next() {
+            if let Piece::Thinking(Thought {
+                text,
+                signature: Some(sign),
+                redacted: false,
+            }) = &shown.piece
+                && is_reply
+                && !sign.trim().is_empty()
+            {
+                if text.trim().is_empty() {
+                    self.signature = Some(sign);
+                    continue;
+                }
+                return Some(WirePart {
                     text: Some(text),
                     thought: true,
                     thought_signature: Some(sign),
                     ..WirePart::default()
                 });
             }
-        } else if let Some(part) = wire_part(&p.content, message.role, names, cloud_code) {
-            parts.push(WirePart {
-                thought_signature: signature.take(),
-                ..part
-            });
+            let Some(mut part) = self.part(&shown.piece) else {
+                continue;
+            };
+            part.thought_signature = self.signature.take();
+            if is_reply && part.function_call.is_some() && !self.has_call {
+                self.has_call = true;
+                part.thought_signature
+                    .get_or_insert("skip_thought_signature_validator");
+            }
+            return Some(part);
         }
-    }
-    if signature.is_some() {
-        parts.push(WirePart {
+        self.signature.take().map(|sign| WirePart {
             text: Some(""),
-            thought_signature: signature,
+            thought_signature: Some(sign),
             ..WirePart::default()
-        });
+        })
     }
-    if assistant && let Some(call) = parts.iter_mut().find(|part| part.function_call.is_some()) {
-        call.thought_signature
-            .get_or_insert("skip_thought_signature_validator");
+}
+
+impl Serialize for Parts<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.clone())
     }
-    parts
+}
+
+/// The messages of a request. The rules go into `systemInstruction`.
+pub(super) struct Contents<'a> {
+    replay: Replay<'a>,
+    /// The name of the tool of each call.
+    names: HashMap<Cow<'a, str>, &'a str>,
+    cloud_code: bool,
+}
+
+impl<'a> Contents<'a> {
+    fn iter(&self) -> impl Iterator<Item = WireContent<'_, 'a>> {
+        let turns = self.replay.turns().filter(|turn| turn.role != Role::System);
+        turns.filter_map(|turn| {
+            let parts = Parts {
+                role: turn.role,
+                parts: turn.parts.iter(),
+                contents: self,
+                signature: None,
+                has_call: false,
+            };
+            parts.clone().next()?;
+            let role = if turn.role == Role::Assistant {
+                Speaker::Model
+            } else {
+                Speaker::User
+            };
+            Some(WireContent { role, parts })
+        })
+    }
+}
+
+impl Serialize for Contents<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
 }
 
 #[derive(Serialize)]
-struct WireContent<'a> {
+struct WireContent<'r, 'a> {
     role: Speaker,
-    parts: Vec<WirePart<'a>>,
+    parts: Parts<'r, 'a>,
 }
 
 #[derive(Serialize)]
@@ -176,32 +220,24 @@ enum Speaker {
 
 /// Gemini takes all system texts in one part.
 #[derive(Serialize)]
-struct SystemInstruction {
-    parts: [SystemPart; 1],
+pub(super) struct SystemInstruction<'a> {
+    parts: [SystemPart<'a>; 1],
 }
 
 #[derive(Serialize)]
-struct SystemPart {
-    text: String,
-}
-
-/// The tools of a request and the choice of a tool.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ToolFields<'a> {
-    tools: [Functions<'a>; 1],
-    tool_config: ToolConfig<'a>,
+struct SystemPart<'a> {
+    text: Cow<'a, str>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Functions<'a> {
+pub(super) struct Functions<'a> {
     function_declarations: Vec<WireTool<'a>>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ToolConfig<'a> {
+pub(super) struct ToolConfig<'a> {
     function_calling_config: FunctionCalling<'a>,
 }
 
@@ -224,19 +260,19 @@ enum CallMode {
 #[derive(Serialize)]
 struct WireTool<'a> {
     name: &'a str,
-    parameters: Value,
+    parameters: Schema<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<&'a str>,
 }
 
 /// Gemini has its own form for the tools and for the choice of a tool.
-fn function_tools(request: &CanonicalRequest, body: &mut Object) {
+fn function_tools<'a>(request: &'a CanonicalRequest, body: &mut Fields<'a>) {
     if request.tools.is_empty() {
         return;
     }
     let tools = request.tools.iter().map(|tool| WireTool {
         name: &tool.name,
-        parameters: tool_schema(tool, false),
+        parameters: Schema::of(tool, false),
         description: tool.description.as_deref(),
     });
     let (mode, only) = match &request.tool_choice {
@@ -245,82 +281,61 @@ fn function_tools(request: &CanonicalRequest, body: &mut Object) {
         ToolChoice::Required => (CallMode::Any, None),
         ToolChoice::Named(name) => (CallMode::Any, Some([name.as_str()])),
     };
-    body.extend(fields_of(ToolFields {
-        tools: [Functions {
-            function_declarations: tools.collect(),
-        }],
-        tool_config: ToolConfig {
-            function_calling_config: FunctionCalling {
-                mode,
-                allowed_function_names: only,
-            },
-        },
-    }));
+    let function_declarations = tools.collect();
+    let functions = Functions {
+        function_declarations,
+    };
+    body.set("tools", Field::Functions([functions]));
+    let function_calling_config = FunctionCalling {
+        mode,
+        allowed_function_names: only,
+    };
+    let config = ToolConfig {
+        function_calling_config,
+    };
+    body.set("toolConfig", Field::Calling(config));
 }
 
-pub(crate) fn request_body(
-    request: &CanonicalRequest,
-    facts: &ProviderFacts,
+pub(super) fn request_body<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
     cloud_code: bool,
-) -> Object {
-    let messages = replay(request, facts, ApiStyle::Gemini);
-    let names: BTreeMap<_, _> = messages
-        .iter()
-        .flat_map(|m| &m.parts)
-        .filter_map(|p| {
-            let Content::ToolCall(c) = &p.content else {
-                return None;
-            };
-            Some((c.id.as_str(), c.name.as_str()))
-        })
-        .collect();
-    let mut system = Vec::new();
-    let mut contents = Vec::new();
-    for message in &messages {
-        if message.role == Role::System {
-            system.extend(message.parts.iter().filter_map(|p| {
-                let Content::Text { text } = &p.content else {
-                    return None;
-                };
-                (!text.trim().is_empty()).then_some(text.as_str())
-            }));
-            continue;
-        }
-        let parts = wire_parts(message, &names, cloud_code);
-        if !parts.is_empty() {
-            let role = if message.role == Role::Assistant {
-                Speaker::Model
-            } else {
-                Speaker::User
-            };
-            contents.push(WireContent { role, parts });
-        }
-    }
-    let mut body = Object::from_iter([("contents".to_owned(), json!(contents))]);
-    if !system.is_empty() {
-        let text = system.join("\n\n");
-        let parts = [SystemPart { text }];
-        body.insert(
-            "systemInstruction".into(),
-            json!(SystemInstruction { parts }),
-        );
-    }
-    let extra: Extra<'_> = view(&facts.extra_body);
-    let limit = extra.output_limit().or(request.max_tokens);
-    let mut config = match extra.generation_config {
-        Some(Value::Object(config)) => config,
-        _ => Object::new(),
+) -> Fields<'a> {
+    let replay = Replay::of(&request.messages, &request.model, facts, ApiStyle::Gemini);
+    let calls = replay.parts().iter().filter_map(|part| part.piece.call());
+    let calls = calls.map(|call| (call.id.clone(), call.name));
+    let names = calls.collect();
+    let rules = replay.turns().filter(|turn| turn.role == Role::System);
+    let mut rules = rules
+        .flat_map(|turn| texts_of(turn.parts))
+        .filter(|text| !text.trim().is_empty())
+        .peekable();
+    let system = rules.peek().is_some().then(|| lines(rules, "\n\n"));
+    let mut body = Fields::default();
+    let contents = Contents {
+        replay,
+        names,
+        cloud_code,
     };
-    optional(&mut config, "maxOutputTokens", limit);
-    optional(&mut config, "temperature", extra.temperature);
-    optional(&mut config, "thinkingConfig", extra.thinking_config);
+    body.set("contents", Field::Contents(contents));
+    if let Some(text) = system {
+        let parts = [SystemPart { text }];
+        let instruction = SystemInstruction { parts };
+        body.set("systemInstruction", Field::Instruction(instruction));
+    }
+    let extra = Extra::from(&facts.extra_body);
+    let given = extra.generation_config.and_then(Value::as_object);
+    let mut config = given.map(Fields::from).unwrap_or_default();
+    let limit = extra.output_limit().or(request.max_tokens);
+    config.set_some("maxOutputTokens", limit);
+    config.set_some("temperature", extra.temperature);
+    config.set_some("thinkingConfig", extra.thinking_config);
     if !config.is_empty() {
-        body.insert("generationConfig".into(), config.into());
+        body.set("generationConfig", Field::Fields(config));
     }
     function_tools(request, &mut body);
-    merge_extra(
-        &mut body,
-        facts,
+    body.merge(
+        &facts.extra_body,
         &[
             "tools",
             "toolConfig",
@@ -352,7 +367,10 @@ pub(crate) fn encode_component(value: &str) -> String {
     out
 }
 
-pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
+pub(super) fn request_parts<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+) -> (HttpRequest, Fields<'a>) {
     let model = request
         .model
         .strip_prefix("models/")
@@ -362,13 +380,15 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
     } else {
         "generateContent"
     };
-    post(
-        facts,
-        &format!("/models/{}:{suffix}", encode_component(model)),
-        &request_body(request, facts, false),
-        request.stream,
-        Headers::new(),
-    )
+    let path = format!("/models/{}:{suffix}", encode_component(model));
+    let wire = post_bytes(facts, &path, Vec::new(), request.stream, Headers::new());
+    (wire, request_body(request, facts, false))
+}
+
+pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
+    let (mut wire, body) = request_parts(request, facts);
+    wire.body = json_bytes(&body);
+    wire
 }
 
 /// One stream event, or a whole reply without a stream.

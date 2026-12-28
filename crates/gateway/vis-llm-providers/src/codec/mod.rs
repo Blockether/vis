@@ -1,8 +1,13 @@
 //! Pure request builders and stream reducers.
 mod arguments;
+mod body;
 mod cache_key;
-mod fields;
-pub use fields::FieldCache;
+mod refresh;
+mod replay;
+use body::{DataUrl, Field, Fields, JsonText, Schema};
+use refresh::shortest;
+pub use refresh::{Refresh, has_budget};
+use replay::{Piece, Replay, Shown, Turn, normal_id, wire_id};
 pub mod chat;
 pub mod cloud_code;
 pub mod gemini;
@@ -19,13 +24,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
-use vis_contract::{
-    foreign::{
-        count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
-    },
-    open::fields_of,
+use vis_contract::foreign::{
+    count, flag, given, list, maybe, object, present, read, rows, text, values, view, word,
 };
 
 type Object = Map<String, Value>;
@@ -291,109 +293,42 @@ fn valid_inline(data: &str) -> bool {
 }
 
 /// The options of the user that a codec gives another name or place.
-#[derive(Default, Deserialize)]
-#[serde(default)]
+#[derive(Default)]
 struct Extra<'a> {
-    #[serde(deserialize_with = "given")]
-    max_tokens: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    max_output_tokens: Option<Value>,
-    #[serde(borrow, deserialize_with = "word")]
-    reasoning_effort: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "word")]
-    verbosity: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "given")]
-    response_format: Option<Value>,
-    #[serde(rename = "generationConfig", deserialize_with = "given")]
-    generation_config: Option<Value>,
-    #[serde(deserialize_with = "given")]
-    temperature: Option<Value>,
-    #[serde(rename = "thinkingConfig", deserialize_with = "given")]
-    thinking_config: Option<Value>,
+    max_tokens: Option<&'a Value>,
+    max_output_tokens: Option<&'a Value>,
+    reasoning_effort: Option<&'a str>,
+    verbosity: Option<&'a str>,
+    response_format: Option<&'a Value>,
+    generation_config: Option<&'a Value>,
+    temperature: Option<&'a Value>,
+    thinking_config: Option<&'a Value>,
+}
+
+impl<'a> From<&'a Object> for Extra<'a> {
+    fn from(options: &'a Object) -> Self {
+        let mut extra = Self::default();
+        for (name, value) in options {
+            match name.as_str() {
+                "max_tokens" => extra.max_tokens = Some(value),
+                "max_output_tokens" => extra.max_output_tokens = Some(value),
+                "reasoning_effort" => extra.reasoning_effort = value.as_str(),
+                "verbosity" => extra.verbosity = value.as_str(),
+                "response_format" => extra.response_format = Some(value),
+                "generationConfig" => extra.generation_config = Some(value),
+                "temperature" => extra.temperature = Some(value),
+                "thinkingConfig" => extra.thinking_config = Some(value),
+                _ => {}
+            }
+        }
+        extra
+    }
 }
 
 impl Extra<'_> {
     fn output_limit(&self) -> Option<u64> {
-        let limit = self.max_output_tokens.as_ref();
-        limit.or(self.max_tokens.as_ref())?.as_u64()
+        self.max_output_tokens.or(self.max_tokens)?.as_u64()
     }
-}
-
-/// The object `key` of a request body. It replaces a value of another type.
-#[expect(
-    clippy::expect_used,
-    reason = "the line before puts an object in the field"
-)]
-fn section<'a>(body: &'a mut Object, key: &str) -> &'a mut Object {
-    let value = body.entry(key).or_insert(Value::Null);
-    if !value.is_object() {
-        *value = Object::new().into();
-    }
-    value.as_object_mut().expect("an object")
-}
-
-/// Set a field of a request body, when there is a value for it.
-fn optional(body: &mut Object, key: &str, value: Option<impl Into<Value>>) {
-    if let Some(value) = value {
-        body.insert(key.into(), value.into());
-    }
-}
-
-const SCHEMA_NAME_MAPS: [&str; 6] = [
-    "properties",
-    "patternproperties",
-    "$defs",
-    "definitions",
-    "dependentschemas",
-    "dependencies",
-];
-
-fn named_schema_map(key: &str) -> bool {
-    SCHEMA_NAME_MAPS
-        .iter()
-        .any(|name| key.eq_ignore_ascii_case(name))
-}
-
-fn tool_field(name: &str, strip_additional: bool) -> bool {
-    name.eq_ignore_ascii_case("strict")
-        || strip_additional && name.eq_ignore_ascii_case("additionalProperties")
-}
-
-/// Remove `strict` and, on request, `additionalProperties` from every schema
-/// keyword position. A key under `properties`, `patternProperties`, `$defs`,
-/// `definitions`, `dependentSchemas` or draft-07 `dependencies` is a schema
-/// NAME the caller chose, so it stays even when it reads like one of those keywords.
-fn strip_tool_fields(v: &mut Value, strip_additional: bool) {
-    strip_schema(v, strip_additional, false);
-}
-
-fn strip_schema(v: &mut Value, strip_additional: bool, names: bool) {
-    match v {
-        Value::Array(values) => values
-            .iter_mut()
-            .for_each(|v| strip_schema(v, strip_additional, names)),
-        Value::Object(fields) => {
-            if names {
-                // Each value of a name map is a schema, whatever its name.
-                fields
-                    .values_mut()
-                    .for_each(|v| strip_schema(v, strip_additional, false));
-                return;
-            }
-            fields.retain(|name, _| !tool_field(name, strip_additional));
-            fields
-                .iter_mut()
-                .for_each(|(key, v)| strip_schema(v, strip_additional, named_schema_map(key)));
-        }
-        _ => {}
-    }
-}
-
-/// The tools of a request and the choice of a tool. The field order is the order on the wire.
-#[derive(Serialize)]
-struct ToolFields<'a> {
-    tools: Vec<ToolRow<'a>>,
-    tool_choice: Choice<'a>,
 }
 
 #[derive(Serialize)]
@@ -445,31 +380,25 @@ struct Tool<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    input_schema: Option<Value>,
+    input_schema: Option<Schema<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    parameters: Option<Value>,
+    parameters: Option<Schema<'a>>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
 }
 
-/// The input schema of a tool as the providers take it.
-fn tool_schema(tool: &ToolDefinition, strip_additional: bool) -> Value {
-    let mut schema = if tool.schema.is_null() {
-        json!({"type":"object","properties":{}})
-    } else {
-        tool.schema.clone()
-    };
-    strip_tool_fields(&mut schema, strip_additional);
-    schema
-}
-
-fn tools(request: &CanonicalRequest, body: &mut Object, style: ApiStyle, strip_additional: bool) {
-    // Gemini builds its own function declarations.
-    if request.tools.is_empty() || style == ApiStyle::Gemini {
+/// The tools of a request and the choice of a tool.
+fn tools<'a>(
+    request: &'a CanonicalRequest,
+    body: &mut Fields<'a>,
+    style: ApiStyle,
+    strip_additional: bool,
+) {
+    if request.tools.is_empty() {
         return;
     }
     let tools = request.tools.iter().map(|tool| {
-        let schema = tool_schema(tool, strip_additional);
+        let schema = Schema::of(tool, strip_additional);
         let (input_schema, parameters) = if style == ApiStyle::Messages {
             (Some(schema), None)
         } else {
@@ -491,10 +420,9 @@ fn tools(request: &CanonicalRequest, body: &mut Object, style: ApiStyle, strip_a
             ToolRow::Plain(tool)
         }
     });
-    body.extend(fields_of(ToolFields {
-        tools: tools.collect(),
-        tool_choice: Choice::of(&request.tool_choice, style),
-    }));
+    body.set("tools", Field::Tools(tools.collect()));
+    let choice = Choice::of(&request.tool_choice, style);
+    body.set("tool_choice", Field::Choice(choice));
 }
 
 impl<'a> Choice<'a> {
@@ -516,222 +444,33 @@ impl<'a> Choice<'a> {
     }
 }
 
-fn merge_extra(body: &mut Object, facts: &ProviderFacts, excluded: &[&str]) {
-    body.extend(
-        facts
-            .extra_body
-            .iter()
-            .filter(|(k, _)| !excluded.contains(&k.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone())),
-    );
+pub fn json_bytes(body: &impl Serialize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1024);
+    write_json(&mut out, body);
+    out
 }
 
 #[expect(
     clippy::expect_used,
     reason = "a body has only text keys and no failing serializer"
 )]
-pub fn json_bytes(body: &impl Serialize) -> Vec<u8> {
-    serde_json::to_vec(body).expect("a JSON request body")
+fn write_json(out: &mut Vec<u8>, value: &(impl Serialize + ?Sized)) {
+    serde_json::to_writer(out, value).expect("a JSON request body");
 }
 
-fn normal_id(id: &str) -> String {
-    let mut id_clean: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if id_clean.len() > 64 {
-        // Hash the UTF-16 string with the 31-multiplier string hash, then apply Murmur3.
-        let hash = id
-            .encode_utf16()
-            .fold(0_u32, |h, c| h.wrapping_mul(31).wrapping_add(c.into()));
-        let mix = hash
-            .wrapping_mul(0xcc9e2d51)
-            .rotate_left(15)
-            .wrapping_mul(0x1b873593);
-        let mut h = (if hash == 0 {
-            0
-        } else {
-            mix.rotate_left(13).wrapping_mul(5).wrapping_add(0xe6546b64)
-        }) ^ 4;
-        if hash == 0 {
-            h = 0;
-        }
-        h = (h ^ (h >> 16)).wrapping_mul(0x85ebca6b);
-        h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);
-        h ^= h >> 16;
-        let mut digits = Vec::new();
-        loop {
-            digits.push(char::from_digit(h % 36, 36).unwrap_or('0'));
-            h /= 36;
-            if h == 0 {
-                break;
-            }
-        }
-        id_clean.truncate(53);
-        return format!(
-            "{}_{}",
-            id_clean.trim_end_matches('_'),
-            digits
-                .into_iter()
-                .rev()
-                .chain(core::iter::repeat('0'))
-                .take(10)
-                .collect::<String>()
-        );
+/// Texts with a gap between them. A single text is not copied.
+fn lines<'a>(mut texts: impl Iterator<Item = &'a str>, gap: &str) -> Cow<'a, str> {
+    let mut all = Cow::Borrowed(texts.next().unwrap_or_default());
+    for text in texts {
+        let all = all.to_mut();
+        all.push_str(gap);
+        all.push_str(text);
     }
-    let clean = id_clean.trim_end_matches('_');
-    if clean.is_empty() {
-        id.into()
-    } else {
-        clean.into()
-    }
+    all
 }
 
-fn wire_id(id: &str, style: ApiStyle) -> String {
-    if style == ApiStyle::Responses
-        && let Some((call, item)) = id.split_once('|')
-    {
-        let item = if item.starts_with("fc_") {
-            item.into()
-        } else {
-            format!("fc_{item}")
-        };
-        return format!("{}|{}", normal_id(call), normal_id(&item));
-    }
-    normal_id(id)
-}
-
-fn replay(request: &CanonicalRequest, facts: &ProviderFacts, style: ApiStyle) -> Vec<Message> {
-    replay_slice(&request.messages, &request.model, facts, style)
-}
-
-fn replay_slice(
-    input: &[Message],
-    model: &str,
-    facts: &ProviderFacts,
-    style: ApiStyle,
-) -> Vec<Message> {
-    let mut messages: Vec<_> = input
-        .iter()
-        .filter(|m| {
-            m.role != Role::Assistant
-                || !matches!(
-                    m.finish,
-                    Some(
-                        FinishReason::Incomplete
-                            | FinishReason::Refusal
-                            | FinishReason::ContentFilter
-                    )
-                ) && !matches!(&m.finish, Some(FinishReason::Other(reason)) if matches!(reason.as_str(), "aborted" | "error" | "interrupted"))
-        })
-        .cloned()
-        .collect();
-    let mut ids = BTreeMap::new();
-    for m in &mut messages {
-        let foreign = m
-            .origin
-            .as_ref()
-            .is_some_and(|o| o.provider != facts.provider || o.model != model);
-        if m.role == Role::Assistant
-            && foreign
-            && m.parts
-                .iter()
-                .any(|p| matches!(p.content, Content::Thinking { .. }))
-        {
-            m.parts
-                .retain(|p| !matches!(p.content, Content::Thinking { .. }));
-        }
-        if !m
-            .parts
-            .iter()
-            .any(|p| matches!(p.content, Content::ToolCall(_)))
-        {
-            continue;
-        }
-        for p in &mut m.parts {
-            if let Content::ToolCall(call) = &mut p.content {
-                let original = core::mem::take(&mut call.id);
-                let target = if foreign && style == ApiStyle::Responses {
-                    original
-                        .split_once('|')
-                        .map_or(original.as_str(), |(call, _)| call)
-                } else {
-                    &original
-                };
-                call.id = wire_id(target, style);
-                ids.insert(original, call.id.clone());
-            }
-        }
-    }
-    let mut results = HashSet::new();
-    for m in &mut messages {
-        if !m
-            .parts
-            .iter()
-            .any(|p| matches!(p.content, Content::ToolResult { .. }))
-        {
-            continue;
-        }
-        m.parts.retain_mut(|p| {
-            let Content::ToolResult { id, .. } = &mut p.content else {
-                return true;
-            };
-            // Replay may have dropped the assistant message that owned this result.
-            let Some(wire) = ids.get(id) else {
-                return false;
-            };
-            id.clone_from(wire);
-            results.insert(id.clone());
-            true
-        });
-    }
-    if style == ApiStyle::Gemini {
-        return messages;
-    }
-    let mut out = Vec::new();
-    let mut messages = messages.into_iter().peekable();
-    while let Some(m) = messages.next() {
-        let missing: Vec<_> = m
-            .parts
-            .iter()
-            .filter_map(|p| match &p.content {
-                Content::ToolCall(call)
-                    if m.role == Role::Assistant && !results.contains(&call.id) =>
-                {
-                    Some(Part::from(Content::ToolResult {
-                        id: call.id.clone(),
-                        text: "No result: the tool call did not complete (failed or interrupted)."
-                            .into(),
-                        is_error: true,
-                    }))
-                }
-                _ => None,
-            })
-            .collect();
-        if !m.parts.is_empty() {
-            out.push(m);
-        }
-        if !missing.is_empty() {
-            if let Some(mut m) = messages.next_if(|m| {
-                m.role == Role::User
-                    && m.parts
-                        .iter()
-                        .any(|p| matches!(p.content, Content::ToolResult { .. }))
-            }) {
-                m.parts.extend(missing);
-                out.push(m);
-            } else {
-                out.push(Message::new(Role::User, missing));
-            }
-        }
-    }
-    out
+fn texts_of<'r, 'a>(parts: &'r [Shown<'a>]) -> impl Iterator<Item = &'a str> + use<'r, 'a> {
+    parts.iter().filter_map(|part| part.piece.text())
 }
 
 /// The token counts of both OpenAI APIs and of the hosts that are compatible with one.

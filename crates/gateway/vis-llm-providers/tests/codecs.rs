@@ -1133,9 +1133,25 @@ fn claude_56_replays_signed_blocks_in_place_after_text() {
 
 #[test]
 fn claude_56_thread_history_matches_signed_replay() {
+    let mut request = CanonicalRequest {
+        model: "claude-opus-5-6".into(),
+        messages: vec![Message::new(Role::User, vec![text("Hello")])],
+        ..CanonicalRequest::default()
+    };
+    let facts = ProviderFacts {
+        provider: "anthropic".into(),
+        ..ProviderFacts::default()
+    };
+    let past = |request: &CanonicalRequest| {
+        let (_, body) = messages::prepare_request(request, &facts);
+        body.past().unwrap()
+    };
     let parts = vec![text("visible"), thinking("", "sig")];
-    let actual = messages::assistant_wire(&parts, "claude-opus-5-6").unwrap();
-    assert_eq!(actual["content"][1]["signature"], "sig");
+    let mut answered = past(&request);
+    assert!(answered.push_reply(&parts, &request.model));
+    let reply = Message::new(Role::Assistant, parts);
+    request.messages.push(reply);
+    assert_eq!(past(&request).digest(2), answered.digest(2));
 }
 
 #[test]

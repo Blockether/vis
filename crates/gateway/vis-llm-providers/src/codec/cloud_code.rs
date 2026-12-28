@@ -38,16 +38,41 @@ struct Models<'a> {
     project: &'a str,
 }
 
+/// What the envelope of a Gemini request says of the call.
+pub(super) struct Call<'a> {
+    pub project: &'a str,
+    pub model: &'a str,
+    pub uuid: &'a str,
+}
+
+impl Call<'_> {
+    pub(super) fn envelope(&self, request: Fields<'_>) -> Vec<u8> {
+        json_bytes(&Envelope {
+            project: self.project,
+            model: self.model,
+            request,
+            request_type: "agent",
+            user_agent: "antigravity",
+            request_id: self.uuid,
+        })
+    }
+}
+
 /// The envelope of a Gemini request. The field order is the order on the wire.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Envelope<'a> {
     project: &'a str,
     model: &'a str,
-    request: Object,
+    request: Fields<'a>,
     request_type: &'static str,
     user_agent: &'static str,
-    request_id: String,
+    #[serde(serialize_with = "agent_id")]
+    request_id: &'a str,
+}
+
+fn agent_id<S: serde::Serializer>(uuid: &&str, out: S) -> Result<S::Ok, S::Error> {
+    out.collect_str(&format_args!("agent-{uuid}"))
 }
 
 fn request(facts: &ProviderFacts, method: &str, body: &impl Serialize) -> HttpRequest {
@@ -156,6 +181,13 @@ pub fn fetch_models(facts: &ProviderFacts, project: &str) -> HttpRequest {
     request(facts, "fetchAvailableModels", &Models { project })
 }
 
+/// The request of a model call, without its body.
+pub(super) fn inference(facts: &ProviderFacts) -> HttpRequest {
+    let headers = Headers::from([("user-agent".into(), UA.into())]);
+    let path = "/v1internal:generateContent";
+    post_bytes(facts, path, Vec::new(), false, headers)
+}
+
 /// The host supplies a fresh UUID per call.
 pub fn build_request(
     input: &CanonicalRequest,
@@ -163,16 +195,12 @@ pub fn build_request(
     project: &str,
     uuid: &str,
 ) -> HttpRequest {
-    request(
-        facts,
-        "generateContent",
-        &Envelope {
-            project,
-            model: &input.model,
-            request: gemini::request_body(input, facts, true),
-            request_type: "agent",
-            user_agent: "antigravity",
-            request_id: format!("agent-{uuid}"),
-        },
-    )
+    let call = Call {
+        project,
+        model: &input.model,
+        uuid,
+    };
+    let mut wire = inference(facts);
+    wire.body = call.envelope(gemini::request_body(input, facts, true));
+    wire
 }

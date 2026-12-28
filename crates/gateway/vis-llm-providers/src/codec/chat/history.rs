@@ -33,10 +33,14 @@ impl History {
         }
         self.last_turn = Some(turn);
         self.messages = self.messages.saturating_add(messages.len());
-        let values = render(messages, true, "");
+        let settled = Conversation {
+            replay: Replay::settled(messages),
+            echoes: false,
+        };
         let bytes = Arc::make_mut(&mut self.bytes);
         let mut comma = !bytes.is_empty();
-        if write_values(bytes, &mut comma, &values).is_err() || bytes.len() > MAX_HISTORY_BYTES {
+        write_messages(bytes, &mut comma, &settled);
+        if bytes.len() > MAX_HISTORY_BYTES {
             self.invalidate();
         }
     }
@@ -143,19 +147,14 @@ impl HistorySpan {
     }
 }
 
-fn write_values(
-    out: &mut Vec<u8>,
-    comma: &mut bool,
-    values: &[WireMessage<'_>],
-) -> serde_json::Result<()> {
-    for value in values {
+fn write_messages(out: &mut Vec<u8>, comma: &mut bool, messages: &Conversation<'_>) {
+    for message in messages.iter() {
         if *comma {
             out.push(b',');
         }
         *comma = true;
-        serde_json::to_writer(&mut *out, value)?;
+        write_json(out, &message);
     }
-    Ok(())
 }
 
 impl Split<'_> {
@@ -166,42 +165,37 @@ impl Split<'_> {
         facts: &ProviderFacts,
         out: &mut Vec<u8>,
         comma: &mut bool,
-    ) -> serde_json::Result<()> {
-        let messages = replay_slice(messages, &self.request.model, facts, ApiStyle::Chat);
-        let wire = render(&messages, facts.disable_reasoning_echo, &facts.provider);
-        write_values(out, comma, &wire)
+    ) {
+        let live = Conversation::of(messages, &self.request.model, facts);
+        write_messages(out, comma, &live);
     }
 
-    pub(super) fn encode(
-        &self,
-        body: &Object,
-        facts: &ProviderFacts,
-    ) -> serde_json::Result<Vec<u8>> {
+    pub(super) fn encode(&self, body: &Fields<'_>, facts: &ProviderFacts) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.bytes.len().saturating_add(1024));
         out.push(b'{');
-        for (i, (key, value)) in body.iter().enumerate() {
+        for (i, (key, field)) in body.iter().enumerate() {
             if i != 0 {
                 out.push(b',');
             }
-            serde_json::to_writer(&mut out, key)?;
+            write_json(&mut out, key);
             out.push(b':');
             if key != "messages" {
-                serde_json::to_writer(&mut out, value)?;
+                write_json(&mut out, field);
                 continue;
             }
             out.push(b'[');
             let mut comma = false;
-            self.live(self.head, facts, &mut out, &mut comma)?;
+            self.live(self.head, facts, &mut out, &mut comma);
             if comma {
                 out.push(b',');
             }
             out.extend_from_slice(self.bytes);
             comma = true;
-            self.live(self.tail, facts, &mut out, &mut comma)?;
+            self.live(self.tail, facts, &mut out, &mut comma);
             out.push(b']');
         }
         out.push(b'}');
-        Ok(out)
+        out
     }
 }
 

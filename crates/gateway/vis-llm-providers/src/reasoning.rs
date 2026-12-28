@@ -26,6 +26,8 @@ pub(crate) enum Thinking {
     Adaptive {
         #[serde(skip_serializing_if = "Option::is_none")]
         display: Option<Display>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        block_binding: Option<BlockBinding>,
     },
     BetweenTools,
     Disabled,
@@ -35,6 +37,13 @@ pub(crate) enum Thinking {
         #[serde(skip_serializing_if = "Option::is_none")]
         clear_thinking: Option<bool>,
     },
+}
+
+/// What a provider does with a thinking block when the text before it changed.
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "prefix_mismatch_behavior", rename_all = "snake_case")]
+pub(crate) enum BlockBinding {
+    DropBlock,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -244,6 +253,7 @@ fn resolve(
                     } else {
                         Display::Summarized
                     }),
+                    block_binding: None,
                 });
                 let available = if offered.is_empty() {
                     &RUNGS[2..]

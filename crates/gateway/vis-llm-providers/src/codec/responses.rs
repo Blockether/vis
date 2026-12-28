@@ -1,5 +1,6 @@
 //! OpenAI Responses and the Codex HTTP dialect.
-use super::*;
+use super::{replay::Thought, *};
+use vis_codec::etag::json_sha256;
 
 fn version(model: &str) -> (u64, u64) {
     let name = model
@@ -28,34 +29,65 @@ fn version(model: &str) -> (u64, u64) {
     (0, 0)
 }
 
-fn eligible(p: &Part) -> bool {
+/// Whether the model can take a cache mark on this part.
+fn eligible(part: &Shown<'_>) -> bool {
     matches!(
-        p.content,
-        Content::Text { .. } | Content::Image { .. } | Content::ToolResult { .. }
+        part.piece,
+        Piece::Text(_) | Piece::Result(_) | Piece::Media(Content::Image { .. })
     )
+}
+
+/// The input of a request. The items are made only while they are written.
+pub(super) struct Input<'a> {
+    replay: Replay<'a>,
+    /// The place of the message that went to `instructions`.
+    rules: Option<usize>,
+    facts: &'a ProviderFacts,
+    /// The cache marks go out.
+    explicit: bool,
+    /// A message before calls has a mark of its own.
+    comments: bool,
 }
 
 /// One item of the input. The field order is the order on the wire.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum WireItem<'a> {
+enum WireItem<'r, 'a> {
     Message {
         role: Role,
-        content: Vec<WirePart>,
+        content: Parts<'r, 'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         phase: Option<Phase>,
     },
     FunctionCall {
-        call_id: &'a str,
+        call_id: &'r str,
         name: &'a str,
-        arguments: String,
+        arguments: JsonText<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        id: Option<&'a str>,
+        id: Option<&'r str>,
     },
     FunctionCallOutput {
-        call_id: &'a str,
-        output: WireOutput,
+        call_id: &'r str,
+        output: WireOutput<'a>,
     },
+    #[serde(untagged)]
+    Reasoning(Reasoning<'a>),
+}
+
+/// A reasoning item, as it came or made of a text without a signature.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reasoning<'a> {
+    Signed(Value),
+    Plain(ReasoningItem<'a>),
+}
+
+/// The parts of a message that are its content.
+#[derive(Clone, Copy)]
+struct Parts<'r, 'a> {
+    parts: &'r [Shown<'a>],
+    role: Role,
+    explicit: bool,
 }
 
 /// The mark of an assistant message that only comments on its calls.
@@ -78,85 +110,37 @@ struct Summary<'a> {
     text: &'a str,
 }
 
-/// The fields after the input. The field order is the order on the wire.
-#[derive(Serialize)]
-struct Settings {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instructions: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream: Option<bool>,
-    #[serde(flatten)]
-    codex: Option<CodexDefaults>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    prompt_cache_key: Option<String>,
-}
-
-/// What Vis asks of Codex. The options of the user can replace each field.
-#[derive(Serialize)]
-struct CodexDefaults {
-    store: bool,
-    include: [&'static str; 1],
-    reasoning: ReasoningSummary,
-    text: Verbosity,
-}
-
-#[derive(Serialize)]
-struct ReasoningSummary {
-    summary: &'static str,
-}
-
-#[derive(Serialize)]
-struct Verbosity {
-    verbosity: &'static str,
-}
-
-const CODEX_DEFAULTS: CodexDefaults = CodexDefaults {
-    store: false,
-    include: ["reasoning.encrypted_content"],
-    reasoning: ReasoningSummary { summary: "auto" },
-    text: Verbosity { verbosity: "low" },
-};
-
-/// The fields that make a request body a frame of the socket.
-#[derive(Serialize)]
-#[serde(tag = "type", rename = "response.create")]
-struct Create<'a> {
-    stream: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    previous_response_id: Option<&'a str>,
-}
-
 #[derive(Serialize)]
 #[serde(untagged)]
-enum WireOutput {
-    Text(String),
-    Parts([WirePart; 1]),
+enum WireOutput<'a> {
+    Text(&'a str),
+    Parts([WirePart<'a>; 1]),
 }
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum WirePart {
+enum WirePart<'a> {
     OutputText {
-        text: String,
+        text: &'a str,
     },
     InputText {
-        text: String,
+        text: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt_cache_breakpoint: Option<Breakpoint>,
     },
     InputImage {
-        image_url: String,
+        image_url: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
+        detail: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt_cache_breakpoint: Option<Breakpoint>,
     },
     InputAudio {
-        audio_url: String,
+        audio_url: DataUrl<'a>,
     },
     InputFile {
-        filename: String,
-        file_data: String,
+        filename: &'a str,
+        file_data: DataUrl<'a>,
     },
 }
 
@@ -209,26 +193,26 @@ impl Passage<'_> {
     }
 }
 
-fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Option<Value> {
-    let mut item = signature
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|item| view::<Item<'_>>(item).kind == "reasoning")
-        .or_else(|| {
-            (!text.trim().is_empty()).then(|| {
-                json!(ReasoningItem {
-                    summary: [Summary { text }],
-                })
-            })
-        })?;
+fn reasoning_item<'a>(thought: &Thought<'a>, stateless: bool) -> Option<Reasoning<'a>> {
+    let signed = thought
+        .signature
+        .and_then(|sign| serde_json::from_str::<Value>(sign).ok())
+        .filter(|item| view::<Item<'_>>(item).kind == "reasoning");
+    let Some(mut item) = signed else {
+        let summary = [Summary { text: thought.text }];
+        let is_empty = thought.text.trim().is_empty();
+        return (!is_empty).then_some(Reasoning::Plain(ReasoningItem { summary }));
+    };
     let known: Item<'_> = view(&item);
     let is_bare = known.summary.is_empty() && known.content.is_empty();
-    let id = known.id.map(Cow::into_owned);
+    let id = match &known.id {
+        Some(id) if !id.starts_with("rs_") => return None,
+        Some(id) => Some(normal_id(id).into_owned()),
+        None => None,
+    };
     let fields = item.as_object_mut()?;
     if let Some(id) = id {
-        if !id.starts_with("rs_") {
-            return None;
-        }
-        fields.insert("id".into(), normal_id(&id).into());
+        fields.insert("id".into(), id.into());
     }
     if stateless {
         fields.remove("id");
@@ -237,171 +221,224 @@ fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Opt
             return None;
         }
     }
-    Some(item)
+    Some(Reasoning::Signed(item))
+}
+
+impl<'a> Parts<'_, 'a> {
+    fn iter(self) -> impl Iterator<Item = WirePart<'a>> {
+        let is_reply = self.role == Role::Assistant;
+        self.parts.iter().filter_map(move |part| {
+            let prompt_cache_breakpoint = self.mark(part);
+            match part.piece {
+                Piece::Text(text) if is_reply => Some(WirePart::OutputText { text }),
+                Piece::Text(text) => Some(WirePart::InputText {
+                    text,
+                    prompt_cache_breakpoint,
+                }),
+                Piece::Media(media) => media_part(media, prompt_cache_breakpoint),
+                Piece::Call(_) | Piece::Result(_) | Piece::Thinking(_) | Piece::Refused => None,
+            }
+        })
+    }
+
+    fn mark(self, part: &Shown<'_>) -> Option<Breakpoint> {
+        let is_marked = self.explicit && part.cache.is_some() && self.role != Role::Assistant;
+        (is_marked && eligible(part)).then_some(Breakpoint::Explicit)
+    }
+}
+
+impl Serialize for Parts<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+/// `None` when the host does not take this kind of media.
+fn media_part(media: &Content, mark: Option<Breakpoint>) -> Option<WirePart<'_>> {
+    Some(match media {
+        Content::Image { url, detail } => WirePart::InputImage {
+            image_url: url,
+            detail: detail.as_deref(),
+            prompt_cache_breakpoint: mark,
+        },
+        Content::Audio { media_type, data } => WirePart::InputAudio {
+            audio_url: DataUrl { media_type, data },
+        },
+        Content::Document {
+            name,
+            media_type,
+            data,
+        } => WirePart::InputFile {
+            filename: name,
+            file_data: DataUrl { media_type, data },
+        },
+        Content::Video { .. }
+        | Content::Text { .. }
+        | Content::Thinking { .. }
+        | Content::ToolCall(_)
+        | Content::ToolResult { .. } => return None,
+    })
+}
+
+impl<'a> Input<'a> {
+    fn iter(&self) -> impl Iterator<Item = WireItem<'_, 'a>> {
+        let turns = self.replay.turns().enumerate();
+        let turns = turns.filter(|(at, _)| Some(*at) != self.rules);
+        turns.flat_map(|(_, turn)| self.items(turn))
+    }
+
+    /// The items of one message: its thoughts, its content, its calls and its results.
+    fn items<'r>(&'r self, turn: Turn<'r, 'a>) -> impl Iterator<Item = WireItem<'r, 'a>> {
+        let role = match turn.role {
+            Role::System => Role::Developer,
+            role @ (Role::Developer | Role::User | Role::Assistant) => role,
+        };
+        let parts = Parts {
+            parts: turn.parts,
+            role,
+            explicit: self.explicit,
+        };
+        let is_reply = role == Role::Assistant;
+        let stateless = self.facts.stateless_items;
+        let echoes = is_reply && !self.facts.disable_reasoning_echo;
+        let thoughts = turn.parts.iter().filter(move |_| echoes);
+        let thoughts = thoughts.filter_map(|part| part.piece.thought());
+        let thoughts = thoughts.filter_map(move |thought| reasoning_item(thought, stateless));
+        let calls = turn.parts.iter().filter_map(|part| part.piece.call());
+        let calls = calls.map(move |call| {
+            let (call_id, id) = match call.id.split_once('|') {
+                Some((call_id, id)) => (call_id, Some(id)),
+                None => (call.id.as_ref(), None),
+            };
+            WireItem::FunctionCall {
+                call_id,
+                name: call.name,
+                arguments: JsonText(call.input),
+                id: id.filter(|_| !stateless),
+            }
+        });
+        let outputs = turn.parts.iter().filter_map(move |part| {
+            let result = part.piece.result()?;
+            let text = result.text;
+            let marked = parts.mark(part).map(|mark| {
+                WireOutput::Parts([WirePart::InputText {
+                    text,
+                    prompt_cache_breakpoint: Some(mark),
+                }])
+            });
+            let id = result.id.as_ref();
+            Some(WireItem::FunctionCallOutput {
+                call_id: id.split_once('|').map_or(id, |(call, _)| call),
+                output: marked.unwrap_or(WireOutput::Text(text)),
+            })
+        });
+        let is_comment = is_reply && self.comments && calls.clone().next().is_some();
+        let message = parts.iter().next().map(|_| WireItem::Message {
+            role,
+            content: parts,
+            phase: is_comment.then_some(Phase::Commentary),
+        });
+        let thoughts = thoughts.map(WireItem::Reasoning);
+        thoughts.chain(message).chain(calls).chain(outputs)
+    }
+
+    /// Whether the input has at least this many items.
+    fn has(&self, count: usize) -> bool {
+        count
+            .checked_sub(1)
+            .is_none_or(|last| self.iter().nth(last).is_some())
+    }
+}
+
+impl Serialize for Input<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+pub(super) fn is_codex(facts: &ProviderFacts) -> bool {
+    facts.codex
+        || facts.provider == "openai-codex"
+        || facts.base_url.contains("chatgpt.com/backend-api")
+        || responses_path(facts).contains("/codex/responses")
+}
+
+fn responses_path(facts: &ProviderFacts) -> &str {
+    facts.responses_path.as_deref().unwrap_or("/responses")
 }
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
-    let (mut http, body) = request_parts(request, facts, None);
+    let replay = Replay::of(
+        &request.messages,
+        &request.model,
+        facts,
+        ApiStyle::Responses,
+    );
+    let (mut http, body) = request_parts(request, facts, replay);
     http.body = json_bytes(&body);
     http
 }
 
-fn request_parts(
-    request: &CanonicalRequest,
-    facts: &ProviderFacts,
-    tail: Option<Vec<Message>>,
-) -> (HttpRequest, Object) {
-    let path = facts.responses_path.as_deref().unwrap_or("/responses");
-    let codex = facts.codex
-        || facts.provider == "openai-codex"
-        || facts.base_url.contains("chatgpt.com/backend-api")
-        || path.contains("/codex/responses");
-    let model_version = version(&request.model);
-    let explicit = !codex && !facts.disable_explicit_cache && model_version >= (5, 6);
-    let mut messages = tail.unwrap_or_else(|| replay(request, facts, ApiStyle::Responses));
-    if explicit
-        && let Some(message) = messages
-            .iter_mut()
-            .rev()
-            .skip(request.aside)
-            .filter(|m| m.role != Role::Assistant && m.parts.iter().any(eligible))
-            .nth(1)
-        && let Some(part) = message.parts.iter_mut().rev().find(|p| eligible(p))
-    {
+/// Mark the last part before the newest message that the next request keeps.
+fn mark_prefix(replay: &mut Replay<'_>, aside: usize) {
+    let mut seen = 0_usize;
+    let parts = replay.last_mut(aside, |turn| {
+        let is_input = turn.role != Role::Assistant && turn.parts.iter().any(eligible);
+        seen = seen.saturating_add(usize::from(is_input));
+        is_input && seen == 2
+    });
+    if let Some(part) = parts.and_then(|parts| parts.iter_mut().rev().find(|p| eligible(p))) {
         part.cache = Some(CacheTtl::FiveMinutes);
     }
-    let mut input = Vec::new();
-    let mut instructions = None;
-    for message in messages {
-        let mut role = message.role;
-        if role == Role::System && model_version < (6, 2) && instructions.is_none() {
-            instructions = Some(
-                message
-                    .parts
-                    .iter()
-                    .filter_map(|p| match &p.content {
-                        Content::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-            continue;
-        }
-        if role == Role::System {
-            role = Role::Developer;
-        }
-        let mut content = Vec::new();
-        let mut calls = Vec::new();
-        let mut outputs = Vec::new();
-        for p in message.parts {
-            let marked = explicit && p.cache.is_some() && role != Role::Assistant && eligible(&p);
-            let prompt_cache_breakpoint = marked.then_some(Breakpoint::Explicit);
-            content.push(match p.content {
-                Content::Text { text } if role == Role::Assistant => WirePart::OutputText { text },
-                Content::Text { text } => WirePart::InputText {
-                    text,
-                    prompt_cache_breakpoint,
-                },
-                Content::Image { url, detail } => WirePart::InputImage {
-                    image_url: url,
-                    detail,
-                    prompt_cache_breakpoint,
-                },
-                Content::Audio {
-                    ref media_type,
-                    ref data,
-                } if accepts_provider_input(
-                    ApiStyle::Responses,
-                    if codex { "openai-codex" } else { "" },
-                    role,
-                    &p.content,
-                ) =>
-                {
-                    WirePart::InputAudio {
-                        audio_url: format!("data:{media_type};base64,{data}"),
-                    }
-                }
-                Content::Document {
-                    ref name,
-                    ref media_type,
-                    ref data,
-                } if accepts_input(ApiStyle::Responses, role, &p.content) => WirePart::InputFile {
-                    filename: name.clone(),
-                    file_data: format!("data:{media_type};base64,{data}"),
-                },
-                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
-                    continue;
-                }
-                Content::Thinking {
-                    text, signature, ..
-                } => {
-                    if role == Role::Assistant
-                        && !facts.disable_reasoning_echo
-                        && let Some(item) = reasoning_item(&text, signature, facts.stateless_items)
-                    {
-                        input.push(item);
-                    }
-                    continue;
-                }
-                Content::ToolCall(call) => {
-                    let (call_id, id) = call
-                        .id
-                        .split_once('|')
-                        .map_or((call.id.as_str(), None), |(a, b)| (a, Some(b)));
-                    calls.push(json!(WireItem::FunctionCall {
-                        call_id,
-                        name: &call.name,
-                        arguments: call.input.to_string(),
-                        id: id.filter(|_| !facts.stateless_items),
-                    }));
-                    continue;
-                }
-                Content::ToolResult { id, text, .. } => {
-                    let output = if marked {
-                        WireOutput::Parts([WirePart::InputText {
-                            text,
-                            prompt_cache_breakpoint,
-                        }])
-                    } else {
-                        WireOutput::Text(text)
-                    };
-                    outputs.push(json!(WireItem::FunctionCallOutput {
-                        call_id: id.split_once('|').map_or(id.as_str(), |(call, _)| call),
-                        output,
-                    }));
-                    continue;
-                }
-            });
-        }
-        if !content.is_empty() {
-            let is_commentary = role == Role::Assistant
-                && !calls.is_empty()
-                && (codex || facts.provider == "openai")
-                && model_version >= (5, 3);
-            input.push(json!(WireItem::Message {
-                role,
-                content,
-                phase: is_commentary.then_some(Phase::Commentary),
-            }));
-        }
-        input.extend(calls);
-        input.extend(outputs);
+}
+
+fn request_parts<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+    mut replay: Replay<'a>,
+) -> (HttpRequest, Fields<'a>) {
+    let codex = is_codex(facts);
+    let model_version = version(&request.model);
+    let explicit = !codex && !facts.disable_explicit_cache && model_version >= (5, 6);
+    if explicit {
+        mark_prefix(&mut replay, request.aside);
     }
-    let mut body = Object::from_iter([
-        ("model".to_owned(), json!(request.model)),
-        ("input".to_owned(), Value::Array(input)),
-    ]);
-    let stream = codex || stream_requested(request, facts);
-    body.extend(fields_of(Settings {
-        instructions: instructions.filter(|s| !s.trim().is_empty()),
-        stream: stream.then_some(true),
-        codex: codex.then_some(CODEX_DEFAULTS),
-        prompt_cache_key: cache_key::cache_key(request),
-    }));
-    merge_extra(
-        &mut body,
+    let rules = (model_version < (6, 2))
+        .then(|| replay.turns().position(|turn| turn.role == Role::System))
+        .flatten();
+    let instructions = rules
+        .and_then(|at| replay.turns().nth(at))
+        .map(|turn| lines(texts_of(turn.parts), "\n"))
+        .filter(|text| !text.trim().is_empty());
+    let mut body = Fields::default();
+    body.set("model", request.model.as_str());
+    let input = Input {
+        replay,
+        rules,
         facts,
+        explicit,
+        comments: (codex || facts.provider == "openai") && model_version >= (5, 3),
+    };
+    body.set("input", Field::Input(input));
+    body.set_some("instructions", instructions);
+    let stream = codex || stream_requested(request, facts);
+    body.set_some("stream", stream.then_some(true));
+    if codex {
+        // What Vis asks of Codex. The options of the user can replace each field.
+        body.set("store", false);
+        body.set("include", Field::Include(["reasoning.encrypted_content"]));
+        body.set_in("reasoning", "summary", "auto");
+        body.set_in("text", "verbosity", "low");
+    }
+    let key = cache_key::cache_key(request);
+    // The ChatGPT backend keys cache affinity on `session-id`, not on `prompt_cache_key`.
+    let mut defaults = Headers::new();
+    if codex && let Some(key) = &key {
+        defaults.insert("session-id".into(), key.clone());
+    }
+    body.set_some("prompt_cache_key", key);
+    body.merge(
+        &facts.extra_body,
         &[
             "tools",
             "tool_choice",
@@ -415,84 +452,57 @@ fn request_parts(
             "messages",
         ],
     );
-    let extra: Extra<'_> = view(&facts.extra_body);
+    let extra = Extra::from(&facts.extra_body);
     if !codex {
         let limit = extra.output_limit().or(request.max_tokens);
-        optional(&mut body, "max_output_tokens", limit);
+        body.set_some("max_output_tokens", limit);
     }
-    let effort = extra.reasoning_effort.as_deref();
+    let effort = extra.reasoning_effort;
     if let Some(effort) = effort.or(request.reasoning_effort.as_deref()) {
-        section(&mut body, "reasoning").insert("effort".into(), effort.into());
+        body.set_in("reasoning", "effort", effort);
     }
     text_options(&mut body, extra.verbosity, extra.response_format);
     if codex {
-        body.insert("stream".into(), true.into());
+        body.set("stream", true);
     }
-    tools(
-        request,
-        &mut body,
-        ApiStyle::Responses,
-        codex || facts.strip_additional_properties,
-    );
-    // The ChatGPT backend keys cache affinity on `session-id`, not on `prompt_cache_key`.
-    let mut defaults = Headers::new();
-    if codex && let Some(key) = cache_key::cache_key(request) {
-        defaults.insert("session-id".into(), key);
-    }
+    let strip = codex || facts.strip_additional_properties;
+    tools(request, &mut body, ApiStyle::Responses, strip);
+    let path = responses_path(facts);
     (
         inference_post_bytes(request, facts, path, Vec::new(), stream, defaults),
         body,
     )
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct TextOptions<'a> {
-    #[serde(borrow, deserialize_with = "word")]
-    verbosity: Option<Cow<'a, str>>,
-    #[serde(deserialize_with = "given")]
-    format: Option<Value>,
-}
-
 /// The `response_format` of Chat Completions. The Responses API has it in `text.format`.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ChatFormat<'a> {
-    #[serde(rename = "type", borrow, deserialize_with = "text")]
-    kind: Cow<'a, str>,
-    #[serde(deserialize_with = "given")]
-    json_schema: Option<Value>,
-}
-
-fn text_format(chat: Value) -> Option<Value> {
-    let format: ChatFormat<'_> = view(&chat);
-    match format.kind.as_ref() {
-        "json_schema" => {
-            let Some(Value::Object(mut fields)) = format.json_schema else {
-                return None;
-            };
-            fields.insert("type".into(), format.kind.into());
-            Some(fields.into())
+fn text_format(chat: &Value) -> Option<Field<'_>> {
+    let format = Fields::from(chat.as_object()?);
+    match format.given("type")?.as_str()? {
+        kind @ "json_schema" => {
+            let mut fields = Fields::from(format.given("json_schema")?.as_object()?);
+            fields.set("type", kind);
+            Some(Field::Fields(fields))
         }
-        "json_object" | "text" => Some(chat),
+        "json_object" | "text" => Some(chat.into()),
         _ => None,
     }
 }
 
-fn text_options(body: &mut Object, verbosity: Option<Cow<'_, str>>, chat: Option<Value>) {
-    let given: TextOptions<'_> = body.get("text").map(view).unwrap_or_default();
-    let verbosity = verbosity
-        .or(given.verbosity)
-        .map(|word| word.to_ascii_lowercase())
-        .filter(|word| matches!(word.as_str(), "low" | "medium" | "high"));
-    let format = given
-        .format
-        .filter(Value::is_object)
-        .or_else(|| text_format(chat?));
-    if verbosity.is_some() || format.is_some() {
-        let text = section(body, "text");
-        optional(text, "verbosity", verbosity);
-        optional(text, "format", format);
+fn text_options<'a>(body: &mut Fields<'a>, verbosity: Option<&'a str>, chat: Option<&'a Value>) {
+    let given = body.given("text").and_then(Value::as_object);
+    let given = given.map(Fields::from).unwrap_or_default();
+    let default = matches!(body.get("text"), Some(Field::Fields(_))).then_some("low");
+    let word = verbosity
+        .or_else(|| given.given("verbosity")?.as_str())
+        .or(default);
+    let words = ["low", "medium", "high"];
+    let verbosity = word.and_then(|word| words.into_iter().find(|w| w.eq_ignore_ascii_case(word)));
+    if let Some(verbosity) = verbosity {
+        body.set_in("text", "verbosity", verbosity);
+    }
+    let is_set = given.given("format").is_some_and(Value::is_object);
+    if !is_set && let Some(format) = chat.and_then(text_format) {
+        body.set_in("text", "format", format);
     }
 }
 
@@ -500,11 +510,44 @@ const TURN_STATE: &str = "x-codex-turn-state";
 
 /// The host gives each physical connection a new, session-local generation.
 /// Keep this request and its cursor in memory only.
-pub struct CodexSocketRequest {
+pub struct CodexSocketRequest<'a> {
     headers: Headers,
-    input: Vec<Value>,
-    stable: Object,
+    input: SocketInput<'a>,
+    stable: Fields<'a>,
+    /// The digest of the stable fields.
+    digest: [u8; 32],
     scope: SocketScope,
+}
+
+/// The user can give an input of their own.
+enum SocketInput<'a> {
+    Talk(Input<'a>),
+    Given(&'a [Value]),
+}
+
+/// The input from an item on.
+pub(super) struct Rest<'a> {
+    input: &'a SocketInput<'a>,
+    start: usize,
+}
+
+impl SocketInput<'_> {
+    /// Whether the input has at least this many items.
+    fn has(&self, count: usize) -> bool {
+        match self {
+            Self::Talk(input) => input.has(count),
+            Self::Given(items) => items.len() >= count,
+        }
+    }
+}
+
+impl Serialize for Rest<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        match self.input {
+            SocketInput::Talk(input) => out.collect_seq(input.iter().skip(self.start)),
+            SocketInput::Given(items) => out.collect_seq(items.iter().skip(self.start)),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -519,11 +562,12 @@ struct SocketScope {
 
 pub struct CodexCursor {
     scope: SocketScope,
-    stable: Object,
+    /// The digest of the stable fields.
+    stable: [u8; 32],
     response_id: String,
 }
 
-impl core::fmt::Debug for CodexSocketRequest {
+impl core::fmt::Debug for CodexSocketRequest<'_> {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         out.debug_struct("CodexSocketRequest")
             .finish_non_exhaustive()
@@ -536,25 +580,27 @@ impl core::fmt::Debug for CodexCursor {
     }
 }
 
-impl CodexSocketRequest {
-    pub fn new(request: &CanonicalRequest, facts: &ProviderFacts, generation: u64) -> Option<Self> {
+impl<'a> CodexSocketRequest<'a> {
+    pub fn new(
+        request: &'a CanonicalRequest,
+        facts: &'a ProviderFacts,
+        generation: u64,
+    ) -> Option<Self> {
         if !facts.codex && facts.provider != "openai-codex" {
             return None;
         }
-        Self::from_parts(
-            request,
-            facts,
-            generation,
-            request_parts(request, facts, None),
-        )
+        let style = ApiStyle::Responses;
+        let replay = Replay::of(&request.messages, &request.model, facts, style);
+        let parts = request_parts(request, facts, replay);
+        Self::from_parts(request, facts, generation, parts)
     }
 
     /// The caller has verified the canonical prefix, including the last assistant.
     /// Normalize its calls together with the new results. Encoding the prefix
     /// alone would synthesize errors for every still outstanding call.
     pub fn resume(
-        request: &CanonicalRequest,
-        facts: &ProviderFacts,
+        request: &'a CanonicalRequest,
+        facts: &'a ProviderFacts,
         cursor: &CodexCursor,
         assistant: usize,
     ) -> Option<Self> {
@@ -593,35 +639,29 @@ impl CodexSocketRequest {
         if !pending.is_empty() {
             return None;
         }
-        let mut messages = replay_slice(tail, &request.model, facts, ApiStyle::Responses);
-        if messages.first()?.role != Role::Assistant {
+        let mut replay = Replay::of(tail, &request.model, facts, ApiStyle::Responses);
+        if replay.turns().next()?.role != Role::Assistant {
             return None;
         }
-        messages.remove(0);
         // Earlier models require the instructions on every request.
-        if version(&request.model) < (6, 2)
-            && let Some(system) = request
-                .messages
-                .iter()
-                .find(|m| m.role == Role::System && !m.parts.is_empty())
-        {
-            messages.insert(0, system.clone());
-        }
+        let mut rules = request.messages.iter();
+        let rules = rules.find(|m| m.role == Role::System && !m.parts.is_empty());
+        replay.replace_first(rules.filter(|_| version(&request.model) < (6, 2)));
         let form = Self::from_parts(
             request,
             facts,
             cursor.scope.generation,
-            request_parts(request, facts, Some(messages)),
+            request_parts(request, facts, replay),
         )?;
-        (form.scope == cursor.scope && form.stable == cursor.stable && !form.input.is_empty())
+        (form.scope == cursor.scope && form.digest == cursor.stable && form.input.has(1))
             .then_some(form)
     }
 
     fn from_parts(
-        request: &CanonicalRequest,
-        facts: &ProviderFacts,
+        request: &'a CanonicalRequest,
+        facts: &'a ProviderFacts,
         generation: u64,
-        (http, mut stable): (HttpRequest, Object),
+        (http, mut stable): (HttpRequest, Fields<'a>),
     ) -> Option<Self> {
         let url = if let Some(tail) = http.url.strip_prefix("https://") {
             format!("wss://{tail}")
@@ -647,7 +687,12 @@ impl CodexSocketRequest {
             input_override: facts.extra_body.contains_key("input"),
             generation,
         };
-        let Value::Array(input) = stable.remove("input")? else {
+        let input = stable.remove("input")?;
+        let input = if let Some(given) = input.given() {
+            SocketInput::Given(given.as_array()?)
+        } else if let Field::Input(input) = input {
+            SocketInput::Talk(input)
+        } else {
             return None;
         };
         for key in [
@@ -661,6 +706,7 @@ impl CodexSocketRequest {
         Some(Self {
             headers,
             input,
+            digest: json_sha256(&stable),
             stable,
             scope,
         })
@@ -684,40 +730,29 @@ impl CodexSocketRequest {
         turn_state: Option<&str>,
         warmup: bool,
     ) -> Vec<u8> {
-        self.cached_frame(continuation, turn_state, warmup, &mut FieldCache::default())
-    }
-
-    pub fn cached_frame(
-        &self,
-        continuation: Option<(&CodexCursor, usize)>,
-        turn_state: Option<&str>,
-        warmup: bool,
-        cache: &mut FieldCache,
-    ) -> Vec<u8> {
-        let mut body = self.stable.clone();
-        let next = continuation
-            .filter(|(cursor, _)| {
-                !warmup && cursor.scope == self.scope && cursor.stable == self.stable
-            })
-            .and_then(|(cursor, start)| Some((cursor, self.input.get(start..)?)));
-        let input = next.map_or(self.input.as_slice(), |(_, suffix)| suffix);
-        let previous_response_id = next.map(|(cursor, _)| cursor.response_id.as_str());
-        body.extend(fields_of(Create {
-            stream: true,
-            previous_response_id,
-        }));
-        body.insert("input".into(), input.to_vec().into());
+        let next = continuation.filter(|(cursor, start)| {
+            !warmup
+                && cursor.scope == self.scope
+                && cursor.stable == self.digest
+                && self.input.has(*start)
+        });
+        let mut body = self.stable.view();
+        body.set("type", "response.create");
+        body.set("stream", true);
+        let id = next.map(|(cursor, _)| cursor.response_id.as_str());
+        body.set_some("previous_response_id", id);
+        let rest = Rest {
+            input: &self.input,
+            start: next.map_or(0, |(_, start)| start),
+        };
+        body.set("input", Field::Rest(rest));
         if let Some(turn_state) = turn_state {
-            section(&mut body, "client_metadata").insert(TURN_STATE.into(), turn_state.into());
+            body.set_in("client_metadata", TURN_STATE, turn_state);
         }
         if warmup {
-            body.insert("generate".into(), false.into());
+            body.set("generate", false);
         }
-        #[expect(
-            clippy::expect_used,
-            reason = "a JSON map with string keys always serializes"
-        )]
-        cache.encode(&body).expect("JSON response.create frame")
+        json_bytes(&body)
     }
 
     pub fn cursor(&self, result: &FinalResponse) -> Option<CodexCursor> {
@@ -726,7 +761,7 @@ impl CodexSocketRequest {
         }
         Some(CodexCursor {
             scope: self.scope.clone(),
-            stable: self.stable.clone(),
+            stable: self.digest,
             response_id: result
                 .continuation
                 .response_id

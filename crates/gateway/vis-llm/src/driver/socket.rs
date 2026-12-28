@@ -21,7 +21,7 @@ impl Drop for OpenSocket {
     }
 }
 impl Saved {
-    fn open(form: &CodexSocketRequest, socket: OpenSocket, generation: u64, now: u64) -> Self {
+    fn open(form: &CodexSocketRequest<'_>, socket: OpenSocket, generation: u64, now: u64) -> Self {
         Self {
             url: form.url().into(),
             headers: form.headers().clone(),
@@ -105,12 +105,12 @@ fn retried(error: &Failed) -> bool {
 
 /// The engine stamps a reply with its route, finish reason and local
 /// provenance after the driver saves it. Only accept that exact reply.
-fn continuation(
+fn continuation<'a>(
     socket: &Saved,
     turn: &str,
-    request: &CanonicalRequest,
-    facts: &ProviderFacts,
-) -> Option<CodexSocketRequest> {
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+) -> Option<CodexSocketRequest<'a>> {
     let cursor = socket.cursor.as_ref()?;
     let (saved, prefix) = socket.history.split_last()?;
     if socket.turn != turn {
@@ -177,14 +177,11 @@ impl ModelDriver {
                 socket.turn_state = None;
             }
             let started = self.now();
-            let frame = self.0.with_fields(|fields| {
-                form.cached_frame(
-                    socket.cursor.as_ref().filter(|_| resumed).map(|c| (c, 0)),
-                    socket.turn_state.as_deref(),
-                    false,
-                    fields,
-                )
-            });
+            let frame = form.frame(
+                socket.cursor.as_ref().filter(|_| resumed).map(|c| (c, 0)),
+                socket.turn_state.as_deref(),
+                false,
+            );
             slot.encoded(self.now().saturating_sub(started));
             if let Some(stats) = &slot.traffic {
                 stats.lock().request(true, &frame, frame.len(), self.now());
@@ -209,14 +206,14 @@ impl ModelDriver {
     }
 
     /// The request form for a live socket that still fits, else for a new generation.
-    fn socket_form(
+    fn socket_form<'a>(
         &self,
         existing: &mut Option<Saved>,
         turn: &str,
-        request: &CanonicalRequest,
-        facts: &ProviderFacts,
+        request: &'a CanonicalRequest,
+        facts: &'a ProviderFacts,
         now: u64,
-    ) -> Option<(u64, CodexSocketRequest, bool)> {
+    ) -> Option<(u64, CodexSocketRequest<'a>, bool)> {
         if let Some(entry) = existing.as_ref()
             && now.saturating_sub(entry.opened) < SOCKET_AGE
         {
@@ -259,7 +256,7 @@ impl ModelDriver {
         &self,
         session: &str,
         mut socket: Saved,
-        form: &CodexSocketRequest,
+        form: &CodexSocketRequest<'_>,
         request: &CanonicalRequest,
         reply: &FinalResponse,
     ) {
@@ -317,7 +314,7 @@ impl ModelDriver {
     async fn connect(
         &self,
         port: &dyn WebSocketPort,
-        form: &CodexSocketRequest,
+        form: &CodexSocketRequest<'_>,
         timeout: Timeouts,
         retries: &mut u32,
         session: &str,

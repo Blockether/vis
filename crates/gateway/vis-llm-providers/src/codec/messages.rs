@@ -1,6 +1,9 @@
 //! Anthropic Messages and the exact input count request.
-use super::*;
-use crate::reasoning::Thinking;
+use super::{replay::Thought, *};
+use crate::reasoning::{BlockBinding, Thinking};
+
+mod thread;
+pub use thread::{Change, Link, Past, bypasses_threads};
 
 pub const COUNT_TIMEOUT_MS: u64 = 10_000;
 /// Messages requires `max_tokens`. This is what a model with an unknown maximum gets.
@@ -92,46 +95,48 @@ impl From<CacheTtl> for CacheControl {
     }
 }
 
-#[derive(Serialize)]
-struct WireMessage<'a> {
+/// The messages of a request. The rules go into `system`.
+pub(super) struct Conversation<'a> {
+    replay: Replay<'a>,
+    /// This model takes back each signed thinking block in its place.
+    preserve: bool,
+}
+
+/// One message on the wire.
+#[derive(Clone, Copy)]
+struct WireMessage<'r, 'a> {
     role: Role,
-    content: WireContent<'a>,
+    blocks: Blocks<'r, 'a>,
+    /// All that the message has. It then goes out without a list.
+    text: Option<&'r str>,
+}
+
+/// The parts of one message. The blocks are made only while they are written.
+#[derive(Clone, Copy)]
+struct Blocks<'r, 'a> {
+    parts: &'r [Shown<'a>],
+    preserve: bool,
+    without: Without,
+}
+
+/// What a request in a thread leaves out of a message.
+#[derive(Clone, Copy, Default)]
+struct Without {
+    marks: bool,
+    thinking: bool,
+}
+
+#[derive(Serialize)]
+struct Written<'r, 'a> {
+    role: Role,
+    content: WireContent<'r, 'a>,
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum WireContent<'a> {
-    Text(&'a str),
-    Blocks(Vec<MarkedBlock<'a>>),
-}
-
-/// The blocks that need no context of their message.
-fn plain(content: &Content) -> Option<WireBlock<'_>> {
-    Some(match content {
-        Content::Text { text } => WireBlock::Text { text },
-        Content::ToolCall(call) => WireBlock::ToolUse {
-            id: &call.id,
-            name: &call.name,
-            input: &call.input,
-        },
-        Content::ToolResult { id, text, is_error } => WireBlock::ToolResult {
-            tool_use_id: id,
-            content: text,
-            is_error: *is_error,
-        },
-        Content::Image { .. }
-        | Content::Audio { .. }
-        | Content::Video { .. }
-        | Content::Document { .. }
-        | Content::Thinking { .. } => return None,
-    })
-}
-
-/// Encode the blocks with the same fields in Messages requests and stored cache rows.
-#[inline(never)]
-#[must_use]
-pub fn plain_block(content: &Content) -> Option<Value> {
-    plain(content).map(|block| json!(block))
+enum WireContent<'r, 'a> {
+    Text(&'r str),
+    Blocks(Blocks<'r, 'a>),
 }
 
 fn image_source(url: &str) -> Source<'_> {
@@ -144,66 +149,190 @@ fn image_source(url: &str) -> Source<'_> {
     }
 }
 
-fn blocks(role: Role, parts: &[Part], preserve: bool) -> Vec<MarkedBlock<'_>> {
-    let mut leading = true;
-    parts
-        .iter()
-        .filter_map(|p| {
-            let block = match &p.content {
-                Content::Thinking {
-                    text,
-                    signature,
-                    redacted,
-                } => {
-                    let sign = signature.as_deref().filter(|s| !s.trim().is_empty());
-                    match (leading || preserve, redacted, sign) {
-                        (true, true, Some(data)) => WireBlock::RedactedThinking { data },
-                        (true, false, Some(signature)) => WireBlock::Thinking {
-                            thinking: text,
-                            signature,
-                        },
-                        _ => WireBlock::Text { text },
-                    }
-                }
-                Content::Image { url, .. } => {
-                    leading = false;
-                    WireBlock::Image {
-                        source: image_source(url),
-                    }
-                }
-                Content::Document {
-                    name,
-                    media_type,
-                    data,
-                } if accepts_input(ApiStyle::Messages, role, &p.content) => {
-                    leading = false;
-                    WireBlock::Document {
-                        title: name,
-                        source: Source::Base64 { media_type, data },
-                    }
-                }
-                Content::Audio { .. } | Content::Video { .. } | Content::Document { .. } => {
-                    return None;
-                }
-                content @ (Content::Text { .. }
-                | Content::ToolCall(..)
-                | Content::ToolResult { .. }) => {
-                    leading = false;
-                    plain(content)?
-                }
+fn thinking_block<'a>(thought: &Thought<'a>, is_kept: bool) -> WireBlock<'a> {
+    let sign = thought.signature.filter(|s| !s.trim().is_empty());
+    match (is_kept, thought.redacted, sign) {
+        (true, true, Some(data)) => WireBlock::RedactedThinking { data },
+        (true, false, Some(signature)) => WireBlock::Thinking {
+            thinking: thought.text,
+            signature,
+        },
+        _ => WireBlock::Text { text: thought.text },
+    }
+}
+
+/// `None` when the host does not take this kind of media.
+fn media_block(media: &Content) -> Option<WireBlock<'_>> {
+    if let Content::Document {
+        name,
+        media_type,
+        data,
+    } = media
+    {
+        return Some(WireBlock::Document {
+            title: name,
+            source: Source::Base64 { media_type, data },
+        });
+    }
+    let Content::Image { url, .. } = media else {
+        return None;
+    };
+    Some(WireBlock::Image {
+        source: image_source(url),
+    })
+}
+
+impl<'r, 'a> Blocks<'r, 'a> {
+    fn iter(self) -> impl Iterator<Item = MarkedBlock<'r>> {
+        let mut leading = true;
+        self.parts.iter().filter_map(move |part| {
+            let is_thinking = matches!(part.piece, Piece::Thinking(_));
+            let block = match &part.piece {
+                Piece::Thinking(thought) => thinking_block(thought, leading || self.preserve),
+                Piece::Media(media) => media_block(media)?,
+                Piece::Refused => return None,
+                Piece::Text(text) => WireBlock::Text { text },
+                Piece::Call(call) => WireBlock::ToolUse {
+                    id: &call.id,
+                    name: call.name,
+                    input: call.input,
+                },
+                Piece::Result(result) => WireBlock::ToolResult {
+                    tool_use_id: &result.id,
+                    content: result.text,
+                    is_error: result.is_error,
+                },
             };
-            if matches!(block, WireBlock::Text { text } if text.trim().is_empty()) {
+            leading &= is_thinking;
+            let is_unwanted = match block {
+                WireBlock::Text { text } => text.trim().is_empty(),
+                WireBlock::Thinking { .. } | WireBlock::RedactedThinking { .. } => {
+                    self.without.thinking
+                }
+                WireBlock::ToolUse { .. }
+                | WireBlock::ToolResult { .. }
+                | WireBlock::Image { .. }
+                | WireBlock::Document { .. } => false,
+            };
+            if is_unwanted {
                 return None;
             }
-            let mark = p
-                .cache
-                .filter(|_| !matches!(p.content, Content::Thinking { .. }));
+            let mark = part.cache.filter(|_| !self.without.marks && !is_thinking);
             Some(MarkedBlock {
                 block,
                 cache_control: mark.map(CacheControl::from),
             })
         })
-        .collect()
+    }
+
+    /// The shortest lifetime of the marks.
+    fn ttl(self) -> Option<CacheTtl> {
+        shortest(self.iter().filter_map(|block| match block.cache_control? {
+            CacheControl::Ephemeral { ttl: Some(_) } => Some(CacheTtl::OneHour),
+            CacheControl::Ephemeral { ttl: None } => Some(CacheTtl::FiveMinutes),
+        }))
+    }
+
+    /// The text, when it is all that the message has.
+    fn lone_text(self) -> Option<&'r str> {
+        let mut blocks = self.iter();
+        match (blocks.next()?, blocks.next()) {
+            (
+                MarkedBlock {
+                    block: WireBlock::Text { text },
+                    cache_control: None,
+                },
+                None,
+            ) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for Blocks<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+impl<'r, 'a> WireMessage<'r, 'a> {
+    /// `None` when nothing of the message goes out.
+    fn of(turn: Turn<'r, 'a>, preserve: bool) -> Option<Self> {
+        let blocks = Blocks {
+            parts: turn.parts,
+            preserve,
+            without: Without::default(),
+        };
+        blocks.iter().next()?;
+        let mut parts = turn.parts.iter();
+        let thinks = parts.any(|part| matches!(part.piece, Piece::Thinking(_)));
+        let text = blocks.lone_text().filter(|_| !thinks);
+        Some(Self {
+            role: turn.role,
+            blocks,
+            text,
+        })
+    }
+}
+
+impl Serialize for WireMessage<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        let blocks = WireContent::Blocks(self.blocks);
+        Written {
+            role: self.role,
+            content: self.text.map_or(blocks, WireContent::Text),
+        }
+        .serialize(out)
+    }
+}
+
+impl<'a> Conversation<'a> {
+    fn iter(&self) -> impl Iterator<Item = WireMessage<'_, 'a>> {
+        let turns = self.replay.turns().filter(|turn| !is_rule(turn.role));
+        turns.filter_map(|turn| {
+            let preserve = self.preserve && turn.role == Role::Assistant;
+            WireMessage::of(turn, preserve)
+        })
+    }
+}
+
+impl Conversation<'_> {
+    pub(super) fn ttl(&self) -> Option<CacheTtl> {
+        shortest(self.iter().filter_map(|message| message.blocks.ttl()))
+    }
+}
+
+impl Serialize for Conversation<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+fn is_rule(role: Role) -> bool {
+    matches!(role, Role::System | Role::Developer)
+}
+
+/// The rules with a cache mark. Without a mark they go out as one text.
+pub(super) struct System<'a>(Vec<Shown<'a>>);
+
+impl System<'_> {
+    pub(super) fn ttl(&self) -> Option<CacheTtl> {
+        self.blocks().ttl()
+    }
+
+    fn blocks(&self) -> Blocks<'_, '_> {
+        Blocks {
+            parts: &self.0,
+            preserve: false,
+            without: Without::default(),
+        }
+    }
+}
+
+impl Serialize for System<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        self.blocks().serialize(out)
+    }
 }
 
 /// Routes that bind signed blocks to the preceding conversation.
@@ -213,44 +342,7 @@ pub fn preserves_thinking(provider: &str, model: &str) -> bool {
         && matches!(model, "claude-opus-5-6" | "claude-sonnet-5-6")
 }
 
-/// Encode accepted assistant parts for the thread history check.
-#[must_use]
-pub fn assistant_wire(parts: &[Part], model: &str) -> Option<Value> {
-    message_wire(
-        Role::Assistant,
-        parts,
-        preserves_thinking("anthropic", model),
-    )
-}
-
-fn message_wire(role: Role, parts: &[Part], preserve: bool) -> Option<Value> {
-    let blocks = blocks(role, parts, preserve);
-    let thinks = |p: &Part| matches!(p.content, Content::Thinking { .. });
-    let content = match blocks.as_slice() {
-        [] => return None,
-        [
-            MarkedBlock {
-                block: WireBlock::Text { text },
-                cache_control: None,
-            },
-        ] if !parts.iter().any(thinks) => WireContent::Text(text),
-        _ => WireContent::Blocks(blocks),
-    };
-    Some(json!(WireMessage { role, content }))
-}
-
-/// What Vis reads of a body after the options of the user are in it.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Options<'a> {
-    #[serde(borrow, deserialize_with = "text")]
-    service_tier: Cow<'a, str>,
-    #[serde(deserialize_with = "count")]
-    max_tokens: Option<u64>,
-    #[serde(borrow, deserialize_with = "object")]
-    thinking: ThinkingOption<'a>,
-}
-
+/// What Vis reads of the `thinking` that the user set.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct ThinkingOption<'a> {
@@ -258,127 +350,128 @@ struct ThinkingOption<'a> {
     kind: Cow<'a, str>,
     #[serde(deserialize_with = "count")]
     budget_tokens: Option<u64>,
-    #[serde(deserialize_with = "given")]
-    block_binding: Option<Value>,
-}
-
-/// What a provider does with a thinking block when the text before it changed.
-#[derive(Serialize)]
-#[serde(tag = "prefix_mismatch_behavior", rename_all = "snake_case")]
-enum BlockBinding {
-    DropBlock,
 }
 
 /// Vis can fold earlier tool results. Keep matching signatures across folds.
 /// Keep the thread identity stable from the first adaptive request.
-fn bind_thinking(body: &mut Object, signed_history: bool) {
-    if signed_history && body.get("thinking").is_none_or(Value::is_null) {
-        let thinking = Thinking::Adaptive { display: None };
-        body.insert("thinking".into(), json!(thinking));
+fn bind_thinking(body: &mut Fields<'_>, signed_history: bool) {
+    let is_unset = matches!(body.get("thinking"), None | Some(Field::Given(Value::Null)));
+    if signed_history && is_unset {
+        body.set("thinking", adaptive(None));
     }
-    if let Some(Value::Object(thinking)) = body.get_mut("thinking")
-        && view::<ThinkingOption<'_>>(&*thinking).kind == "adaptive"
-    {
-        thinking
-            .entry("block_binding")
-            .or_insert_with(|| json!(BlockBinding::DropBlock));
-    }
-}
-
-/// A thinking budget needs more room than itself. An effort goes with adaptive thinking only.
-fn fit_thinking(body: &mut Object, effort: Option<&str>) {
-    let options: Options<'_> = view(&*body);
-    let budget = options.thinking.budget_tokens.filter(|n| *n > 0);
-    match options.thinking.kind.as_ref() {
-        "enabled" => {
-            let max = options.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
-            let room = budget.map(|budget| max.max(budget.saturating_add(1024)));
-            optional(body, "max_tokens", room);
+    match body.get("thinking") {
+        Some(Field::Thinking(Thinking::Adaptive { .. })) => {
+            body.set("thinking", adaptive(Some(BlockBinding::DropBlock)));
         }
-        "adaptive" => {
-            if let Some(effort) = effort {
-                section(body, "output_config").insert("effort".into(), effort.into());
-            }
+        Some(Field::Given(Value::Object(given)))
+            if !given.contains_key("block_binding")
+                && view::<ThinkingOption<'_>>(given).kind == "adaptive" =>
+        {
+            let binding = Field::Binding(BlockBinding::DropBlock);
+            body.set_in("thinking", "block_binding", binding);
         }
         _ => {}
     }
 }
 
-/// The fields after the messages. The field order is the order on the wire.
-#[derive(Serialize)]
-struct Settings {
-    max_tokens: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thinking: Option<Thinking>,
+fn adaptive(block_binding: Option<BlockBinding>) -> Thinking {
+    Thinking::Adaptive {
+        display: None,
+        block_binding,
+    }
 }
 
-fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
+/// A thinking budget needs more room than itself. An effort goes with adaptive thinking only.
+fn fit_thinking<'a>(body: &mut Fields<'a>, given: Option<&Value>, effort: Option<&'a str>) {
+    let (is_adaptive, budget) = match body.get("thinking") {
+        Some(Field::Thinking(Thinking::Adaptive { .. })) => (true, None),
+        Some(Field::Thinking(Thinking::Enabled { budget_tokens, .. })) => (false, *budget_tokens),
+        Some(Field::Given(_) | Field::Fields(_)) => {
+            let given: ThinkingOption<'_> = given.map(view).unwrap_or_default();
+            let budget = given.budget_tokens.filter(|_| given.kind == "enabled");
+            (given.kind == "adaptive", budget)
+        }
+        _ => (false, None),
+    };
+    if let Some(budget) = budget.filter(|budget| *budget > 0) {
+        let max = match body.get("max_tokens") {
+            Some(Field::Number(max)) => Some(*max),
+            Some(Field::Given(max)) => max.as_u64(),
+            _ => None,
+        };
+        let room = max.unwrap_or(DEFAULT_MAX_TOKENS);
+        body.set("max_tokens", room.max(budget.saturating_add(1024)));
+    }
+    if is_adaptive && let Some(effort) = effort {
+        body.set_in("output_config", "effort", effort);
+    }
+}
+
+fn thinking_field(thinking: &AnthropicThinking) -> Thinking {
+    match thinking {
+        AnthropicThinking::Adaptive => adaptive(None),
+        AnthropicThinking::Budget(budget) => Thinking::Enabled {
+            budget_tokens: Some(*budget),
+            clear_thinking: None,
+        },
+        AnthropicThinking::Disabled => Thinking::Disabled,
+    }
+}
+
+fn is_signed(part: &Shown<'_>) -> bool {
+    matches!(part.piece, Piece::Thinking(Thought { signature: Some(sign), .. }) if !sign.trim().is_empty())
+}
+
+/// The rules of the request, after the identity of Claude Code.
+fn system<'a>(facts: &'a ProviderFacts, replay: &Replay<'a>) -> Option<Field<'a>> {
+    let mut parts = Vec::new();
+    if let Some(identity) = &facts.anthropic_identity {
+        let is_marked = replay.parts().iter().any(|part| part.cache.is_some());
+        parts.push(Shown {
+            piece: Piece::Text(identity),
+            cache: (!is_marked).then_some(CacheTtl::FiveMinutes),
+        });
+    }
+    for turn in replay.turns().filter(|turn| is_rule(turn.role)) {
+        parts.extend_from_slice(turn.parts);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    if parts.iter().any(|part| part.cache.is_some()) {
+        return Some(Field::Blocks(System(parts)));
+    }
+    Some(Field::Text(lines(texts_of(&parts), "\n")))
+}
+
+fn shape<'a>(request: &'a CanonicalRequest, facts: &'a ProviderFacts) -> Fields<'a> {
     let preserve = preserves_thinking(&facts.provider, &request.model);
-    let mut messages = replay(request, facts, ApiStyle::Messages);
-    let signed_history = preserve && messages.iter().any(|m| m.role == Role::Assistant && m.parts.iter().any(|p| matches!(&p.content, Content::Thinking { signature: Some(s), .. } if !s.trim().is_empty())));
+    let mut replay = Replay::of(&request.messages, &request.model, facts, ApiStyle::Messages);
+    let is_signed_reply =
+        |turn: Turn<'_, '_>| turn.role == Role::Assistant && turn.parts.iter().any(is_signed);
+    let signed_history = preserve && replay.turns().any(is_signed_reply);
     // A session owns its rolling markers. Direct calls mark the last system block by default.
     if (facts.anthropic_auto_cache || request.cache_key.is_none())
-        && !messages
-            .iter()
-            .flat_map(|m| &m.parts)
-            .any(|p| p.cache.is_some())
-        && let Some(last) = messages
-            .iter_mut()
-            .rfind(|m| m.role == Role::System)
-            .and_then(|m| m.parts.last_mut())
+        && !replay.parts().iter().any(|part| part.cache.is_some())
+        && let Some(last) = replay
+            .last_mut(0, |turn| turn.role == Role::System)
+            .and_then(<[_]>::last_mut)
     {
         last.cache = Some(CacheTtl::FiveMinutes);
     }
-    let mut system = Vec::new();
-    let mut content = Vec::new();
-    if let Some(identity) = &facts.anthropic_identity {
-        let mut part = Part::from(Content::Text {
-            text: identity.clone(),
-        });
-        if !messages
-            .iter()
-            .flat_map(|m| &m.parts)
-            .any(|p| p.cache.is_some())
-        {
-            part.cache = Some(CacheTtl::FiveMinutes);
-        }
-        system.push(part);
-    }
-    for message in messages {
-        if matches!(message.role, Role::System | Role::Developer) {
-            system.extend(message.parts);
-            continue;
-        }
-        if let Some(wire) = message_wire(
-            message.role,
-            &message.parts,
-            preserve && message.role == Role::Assistant,
-        ) {
-            content.push(wire);
-        }
-    }
-    let mut body = Object::from_iter([
-        ("model".to_owned(), json!(request.model)),
-        ("messages".to_owned(), Value::Array(content)),
-    ]);
-    let thinking = facts.anthropic_thinking.as_ref();
-    body.extend(fields_of(Settings {
-        max_tokens: request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
-        stream: stream_requested(request, facts).then_some(true),
-        thinking: thinking.map(|thinking| match thinking {
-            AnthropicThinking::Adaptive => Thinking::Adaptive { display: None },
-            AnthropicThinking::Budget(budget) => Thinking::Enabled {
-                budget_tokens: Some(*budget),
-                clear_thinking: None,
-            },
-            AnthropicThinking::Disabled => Thinking::Disabled,
-        }),
-    }));
-    merge_extra(
-        &mut body,
-        facts,
+    let system = system(facts, &replay);
+    let mut body = Fields::default();
+    body.set("model", request.model.as_str());
+    let messages = Conversation { replay, preserve };
+    body.set("messages", Field::Messages(messages));
+    let limit = request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+    body.set("max_tokens", limit);
+    let is_stream = stream_requested(request, facts);
+    body.set_some("stream", is_stream.then_some(true));
+    let thinking = facts.anthropic_thinking.as_ref().map(thinking_field);
+    body.set_some("thinking", thinking);
+    body.merge(
+        &facts.extra_body,
         &[
             "system",
             "tools",
@@ -393,40 +486,25 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Object {
         facts.provider.as_str(),
         "zai" | "zai-coding-plan" | "zai-coding"
     ) {
-        optional(
-            &mut body,
-            "reasoning_effort",
-            facts.extra_body.get("reasoning_effort").cloned(),
-        );
+        let effort = facts.extra_body.get("reasoning_effort");
+        body.set_some("reasoning_effort", effort);
     }
-    let tier = view::<Options<'_>>(&body).service_tier;
-    if matches!(tier.as_ref(), "priority" | "ultrafast") {
+    let tier = body.given("service_tier").and_then(Value::as_str);
+    if matches!(tier, Some("priority" | "ultrafast")) {
         body.remove("service_tier");
     }
     if preserve {
         bind_thinking(&mut body, signed_history);
     }
-    fit_thinking(&mut body, request.reasoning_effort.as_deref());
+    let given = facts.extra_body.get("thinking");
+    fit_thinking(&mut body, given, request.reasoning_effort.as_deref());
     tools(
         request,
         &mut body,
         ApiStyle::Messages,
         facts.strip_additional_properties,
     );
-    if !system.is_empty() {
-        let system = if system.iter().any(|p| p.cache.is_some()) {
-            json!(blocks(Role::System, &system, false))
-        } else {
-            let texts = system.iter().filter_map(|p| {
-                let Content::Text { text } = &p.content else {
-                    return None;
-                };
-                Some(text.as_str())
-            });
-            json!(texts.collect::<Vec<_>>().join("\n"))
-        };
-        body.insert("system".into(), system);
-    }
+    body.set_some("system", system);
     body
 }
 
@@ -437,24 +515,88 @@ struct CacheMark<'a> {
     ttl: Cow<'a, str>,
 }
 
-fn has_long_cache(fields: &Object) -> bool {
-    fn within(value: &Value) -> bool {
-        let mut rows = value.as_array().into_iter().flatten();
-        rows.any(within) || value.as_object().is_some_and(has_long_cache)
+/// Whether some JSON of the caller has a mark of an hour.
+fn holds_long_cache(value: &Value) -> bool {
+    match value {
+        Value::Array(rows) => rows.iter().any(holds_long_cache),
+        Value::Object(fields) => {
+            let mark = fields.get("cache_control");
+            mark.is_some_and(|mark| view::<CacheMark<'_>>(mark).ttl == "1h")
+                || fields.values().any(holds_long_cache)
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
     }
-    let mark = fields.get("cache_control");
-    mark.is_some_and(|mark| view::<CacheMark<'_>>(mark).ttl == "1h") || fields.values().any(within)
 }
 
-fn build(
-    request: &CanonicalRequest,
-    facts: &ProviderFacts,
+fn is_long(block: &MarkedBlock<'_>) -> bool {
+    matches!(
+        block.cache_control,
+        Some(CacheControl::Ephemeral { ttl: Some(_) })
+    ) || matches!(block.block, WireBlock::ToolUse { input, .. } if holds_long_cache(input))
+}
+
+fn has_long_cache(body: &Fields<'_>, request: &CanonicalRequest) -> bool {
+    body.iter().any(|(name, field)| match field {
+        Field::Given(mark) if name == "cache_control" => {
+            view::<CacheMark<'_>>(*mark).ttl == "1h" || holds_long_cache(mark)
+        }
+        Field::Given(value) => holds_long_cache(value),
+        Field::Messages(messages) => messages
+            .iter()
+            .any(|message| message.blocks.iter().any(|block| is_long(&block))),
+        Field::Blocks(system) => system.blocks().iter().any(|block| is_long(&block)),
+        Field::Tools(_) => request
+            .tools
+            .iter()
+            .any(|tool| holds_long_cache(&tool.schema)),
+        Field::Fields(fields) => has_long_cache(fields, request),
+        _ => false,
+    })
+}
+
+/// The body of a request before its bytes. The choice of a thread comes first, so that a
+/// short continuation never encodes the history.
+pub struct Body<'a>(Fields<'a>);
+
+impl core::fmt::Debug for Body<'_> {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.debug_struct("Body").finish_non_exhaustive()
+    }
+}
+
+impl Body<'_> {
+    pub fn encode(&self) -> Vec<u8> {
+        json_bytes(&self.0)
+    }
+
+    fn has_binding(&self) -> bool {
+        let Some(thinking) = self.0.get("thinking") else {
+            return false;
+        };
+        if let Field::Thinking(thinking) = thinking {
+            return matches!(
+                thinking,
+                Thinking::Adaptive {
+                    block_binding: Some(_),
+                    ..
+                }
+            );
+        }
+        if let Field::Fields(thinking) = thinking {
+            return thinking.get("block_binding").is_some();
+        }
+        self.0
+            .given("thinking")
+            .is_some_and(|thinking| thinking.get("block_binding").is_some())
+    }
+}
+
+fn build<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
     is_count: bool,
-) -> (HttpRequest, Object) {
-    let mut body = shape(request, facts);
-    let extended = has_long_cache(&body);
-    let fallback = body.contains_key("fallbacks");
-    let binding = view::<Options<'_>>(&body).thinking.block_binding;
+) -> (HttpRequest, Body<'a>) {
+    let mut body = Body(shape(request, facts));
     let mut headers = Headers::from([("anthropic-version".into(), "2023-06-01".into())]);
     let mut beta = String::new();
     for (enabled, value) in [
@@ -462,9 +604,9 @@ fn build(
             facts.anthropic_identity.is_some(),
             "claude-code-20250219,oauth-2025-04-20",
         ),
-        (binding.is_some(), "thinking-binding-controls-2026-08-01"),
-        (fallback, FALLBACK_BETA),
-        (extended, TTL_BETA),
+        (body.has_binding(), "thinking-binding-controls-2026-08-01"),
+        (body.0.get("fallbacks").is_some(), FALLBACK_BETA),
+        (has_long_cache(&body.0, request), TTL_BETA),
     ] {
         if enabled {
             if !beta.is_empty() {
@@ -478,9 +620,9 @@ fn build(
     }
     if is_count {
         // Keep the prepared input. The count endpoint does not take generation options.
-        body.retain(|key, _| {
+        body.0.retain(|name| {
             matches!(
-                key.as_str(),
+                name,
                 "model"
                     | "messages"
                     | "system"
@@ -507,30 +649,30 @@ fn build(
     (wire, body)
 }
 
-/// Thread selection must run before serialization so a delta never encodes the history.
-pub fn prepare_request(
-    request: &CanonicalRequest,
-    facts: &ProviderFacts,
-) -> (HttpRequest, Map<String, Value>) {
-    build(request, facts, false)
+pub(super) fn request_parts<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+) -> (HttpRequest, Fields<'a>) {
+    let (wire, Body(fields)) = build(request, facts, false);
+    (wire, fields)
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "a JSON map with string keys always serializes"
-)]
-pub fn encode_body(body: &Map<String, Value>, cache: &mut FieldCache) -> Vec<u8> {
-    cache.encode(body).expect("JSON Messages body")
+/// The request without its bytes, and the body that makes them.
+pub fn prepare_request<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+) -> (HttpRequest, Body<'a>) {
+    build(request, facts, false)
 }
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
     let (mut wire, body) = build(request, facts, false);
-    wire.body = json_bytes(&body);
+    wire.body = body.encode();
     wire
 }
 pub fn build_count_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
     let (mut wire, body) = build(request, facts, true);
-    wire.body = json_bytes(&body);
+    wire.body = body.encode();
     wire
 }
 pub fn parse_count_response(status: u16, body: &[u8]) -> Option<u64> {

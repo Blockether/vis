@@ -5,39 +5,30 @@ mod history;
 
 pub use history::{History, HistorySpan};
 
-/// The fields after the messages. The field order is the order on the wire.
 #[derive(Serialize)]
-struct Settings<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_effort: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_completion_tokens: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_tokens: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    prompt_cache_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream_options: Option<StreamOptions>,
+pub(super) struct StreamOptions {
+    include_usage: bool,
 }
 
-#[derive(Serialize)]
-struct StreamOptions {
-    include_usage: bool,
+/// The messages of a request.
+#[derive(Default)]
+pub(super) struct Conversation<'a> {
+    replay: Replay<'a>,
+    /// The host takes back the thinking.
+    echoes: bool,
 }
 
 /// The field order is the order on the wire.
 #[derive(Serialize)]
-struct WireMessage<'a> {
+struct WireMessage<'r, 'a> {
     role: Sender,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tool_call_id: Option<&'a str>,
-    content: WireContent<'a>,
+    tool_call_id: Option<&'r str>,
+    content: WireContent<'r, 'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_content: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    tool_calls: Vec<WireCall<'a>>,
+    reasoning_content: Option<Reasoning<'r, 'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_calls: Option<Calls<'r, 'a>>,
 }
 
 /// A message of the history, or the result of one call.
@@ -51,10 +42,19 @@ enum Sender {
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum WireContent<'a> {
-    Text(&'a str),
-    Parts(Vec<WirePart<'a>>),
+enum WireContent<'r, 'a> {
+    Text(&'r str),
+    Parts(Parts<'r, 'a>),
 }
+
+/// The parts of a message that are its content.
+struct Parts<'r, 'a>(&'r [Shown<'a>]);
+
+/// The calls of a message.
+struct Calls<'r, 'a>(&'r [Shown<'a>]);
+
+/// The thoughts of a message as one text.
+struct Reasoning<'r, 'a>(&'r [Shown<'a>]);
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -68,9 +68,16 @@ enum WirePart<'a> {
 
 #[derive(Serialize)]
 struct Link<'a> {
-    url: Cow<'a, str>,
+    url: Address<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Address<'a> {
+    Url(&'a str),
+    Data(DataUrl<'a>),
 }
 
 #[derive(Serialize)]
@@ -82,7 +89,7 @@ struct Recording<'a> {
 #[derive(Serialize)]
 struct Attachment<'a> {
     filename: &'a str,
-    file_data: String,
+    file_data: DataUrl<'a>,
 }
 
 #[derive(Serialize)]
@@ -97,115 +104,164 @@ struct WireCall<'a> {
 #[derive(Serialize)]
 struct WireFunction<'a> {
     name: &'a str,
-    arguments: String,
+    arguments: JsonText<'a>,
 }
 
-fn render<'a>(
-    messages: &'a [Message],
-    disable_reasoning_echo: bool,
-    provider: &str,
-) -> Vec<WireMessage<'a>> {
-    let mut wire = Vec::new();
-    for message in messages {
-        let mut content = Vec::new();
-        let mut thinking = Vec::new();
-        let mut tool_calls = Vec::new();
-        let mut results = Vec::new();
-        for part in &message.parts {
-            match &part.content {
-                Content::Thinking {
-                    text,
-                    redacted: false,
-                    ..
-                } if !disable_reasoning_echo && !text.trim().is_empty() => {
-                    thinking.push(text.as_str());
-                }
-                Content::Thinking { .. } => {}
-                Content::ToolCall(call) => tool_calls.push(WireCall {
-                    id: &call.id,
-                    kind: "function",
-                    function: WireFunction {
-                        name: &call.name,
-                        arguments: call.input.to_string(),
-                    },
-                }),
-                Content::ToolResult { id, text, .. } => results.push(WireMessage {
-                    role: Sender::Tool,
-                    tool_call_id: Some(id),
-                    content: WireContent::Text(text),
-                    reasoning_content: None,
-                    tool_calls: Vec::new(),
-                }),
-                shown @ (Content::Text { .. }
-                | Content::Image { .. }
-                | Content::Audio { .. }
-                | Content::Video { .. }
-                | Content::Document { .. }) => {
-                    content.extend(wire_part(shown, message.role, provider));
-                }
-            }
-        }
-        if !content.is_empty() || !thinking.is_empty() || !tool_calls.is_empty() {
-            let content = match content.as_slice() {
-                [] => WireContent::Text(""),
-                [WirePart::Text { text }] => WireContent::Text(text),
-                _ => WireContent::Parts(content),
-            };
-            wire.push(WireMessage {
-                role: Sender::Message(message.role),
-                tool_call_id: None,
-                content,
-                reasoning_content: (!thinking.is_empty()).then(|| thinking.join("\n")),
-                tool_calls,
-            });
-        }
-        wire.extend(results);
+impl<'a> Parts<'_, 'a> {
+    fn iter(&self) -> impl Iterator<Item = WirePart<'a>> {
+        self.0.iter().filter_map(|part| match part.piece {
+            Piece::Text(text) => Some(WirePart::Text { text }),
+            Piece::Media(media) => media_part(media),
+            Piece::Call(_) | Piece::Result(_) | Piece::Thinking(_) | Piece::Refused => None,
+        })
     }
-    wire
 }
 
-/// `None` when the host does not take this content.
-fn wire_part<'a>(content: &'a Content, role: Role, provider: &str) -> Option<WirePart<'a>> {
-    let style = ApiStyle::Chat;
-    Some(match content {
-        Content::Text { text } => WirePart::Text { text },
+impl Serialize for Parts<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+impl<'r> Calls<'r, '_> {
+    fn iter(&self) -> impl Iterator<Item = WireCall<'r>> {
+        let calls = self.0.iter().filter_map(|part| part.piece.call());
+        calls.map(|call| WireCall {
+            id: &call.id,
+            kind: "function",
+            function: WireFunction {
+                name: call.name,
+                arguments: JsonText(call.input),
+            },
+        })
+    }
+}
+
+impl Serialize for Calls<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+impl<'a> Reasoning<'_, 'a> {
+    fn iter(&self) -> impl Iterator<Item = &'a str> {
+        let thoughts = self.0.iter().filter_map(|part| part.piece.thought());
+        let shown = thoughts.filter(|thought| !thought.redacted && !thought.text.trim().is_empty());
+        shown.map(|thought| thought.text)
+    }
+}
+
+impl core::fmt::Display for Reasoning<'_, '_> {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for (at, text) in self.iter().enumerate() {
+            if at != 0 {
+                out.write_str("\n")?;
+            }
+            out.write_str(text)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for Reasoning<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_str(self)
+    }
+}
+
+/// The message itself, then the results of the calls before it.
+fn wire_messages<'r, 'a>(
+    turn: Turn<'r, 'a>,
+    echoes: bool,
+) -> impl Iterator<Item = WireMessage<'r, 'a>> + use<'r, 'a> {
+    let results = turn.parts.iter().filter_map(|part| part.piece.result());
+    let results = results.map(|result| WireMessage {
+        role: Sender::Tool,
+        tool_call_id: Some(&result.id),
+        content: WireContent::Text(result.text),
+        reasoning_content: None,
+        tool_calls: None,
+    });
+    own_message(turn, echoes).into_iter().chain(results)
+}
+
+/// `None` when the turn has only results.
+fn own_message<'r, 'a>(turn: Turn<'r, 'a>, echoes: bool) -> Option<WireMessage<'r, 'a>> {
+    let parts = Parts(turn.parts);
+    let mut shown = parts.iter();
+    let content = match (shown.next(), shown.next()) {
+        (None, _) => None,
+        (Some(WirePart::Text { text }), None) => Some(WireContent::Text(text)),
+        _ => Some(WireContent::Parts(Parts(turn.parts))),
+    };
+    let reasoning = Reasoning(turn.parts);
+    let reasoning = (echoes && reasoning.iter().next().is_some()).then_some(reasoning);
+    let has_calls = Calls(turn.parts).iter().next().is_some();
+    let calls = has_calls.then_some(Calls(turn.parts));
+    if content.is_none() && reasoning.is_none() && calls.is_none() {
+        return None;
+    }
+    Some(WireMessage {
+        role: Sender::Message(turn.role),
+        tool_call_id: None,
+        content: content.unwrap_or(WireContent::Text("")),
+        reasoning_content: reasoning,
+        tool_calls: calls,
+    })
+}
+
+impl<'a> Conversation<'a> {
+    fn of(messages: &'a [Message], model: &str, facts: &ProviderFacts) -> Self {
+        Self {
+            replay: Replay::of(messages, model, facts, ApiStyle::Chat),
+            echoes: !facts.disable_reasoning_echo,
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = WireMessage<'_, 'a>> {
+        let turns = self.replay.turns();
+        turns.flat_map(|turn| wire_messages(turn, self.echoes))
+    }
+}
+
+impl Serialize for Conversation<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
+/// `None` when the content is no media.
+fn media_part(media: &Content) -> Option<WirePart<'_>> {
+    Some(match media {
         Content::Image { url, detail } => WirePart::ImageUrl {
             image_url: Link {
-                url: url.into(),
+                url: Address::Url(url),
                 detail: detail.as_deref(),
             },
         },
-        Content::Audio { media_type, data } if accepts_input(style, role, content) => {
-            WirePart::InputAudio {
-                input_audio: Recording {
-                    format: chat_audio_format(media_type),
-                    data,
-                },
-            }
-        }
-        Content::Video { media_type, data }
-            if accepts_provider_input(style, provider, role, content) =>
-        {
-            WirePart::VideoUrl {
-                video_url: Link {
-                    url: format!("data:{media_type};base64,{data}").into(),
-                    detail: None,
-                },
-            }
-        }
+        Content::Audio { media_type, data } => WirePart::InputAudio {
+            input_audio: Recording {
+                format: chat_audio_format(media_type),
+                data,
+            },
+        },
+        Content::Video { media_type, data } => WirePart::VideoUrl {
+            video_url: Link {
+                url: Address::Data(DataUrl { media_type, data }),
+                detail: None,
+            },
+        },
         Content::Document {
             name,
             media_type,
             data,
-        } if accepts_input(style, role, content) => WirePart::File {
+        } => WirePart::File {
             file: Attachment {
                 filename: name,
-                file_data: format!("data:{media_type};base64,{data}"),
+                file_data: DataUrl { media_type, data },
             },
         },
-        Content::Audio { .. }
-        | Content::Video { .. }
-        | Content::Document { .. }
+        Content::Text { .. }
         | Content::Thinking { .. }
         | Content::ToolCall(_)
         | Content::ToolResult { .. } => return None,
@@ -216,64 +272,66 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
     build_request_with_history(request, facts, None)
 }
 
+pub(super) fn request_parts<'a>(
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+) -> (HttpRequest, Fields<'a>) {
+    let messages = Conversation::of(&request.messages, &request.model, facts);
+    parts_with(messages, request, facts)
+}
+
+/// The request without its bytes, and the body with these messages.
+fn parts_with<'a>(
+    messages: Conversation<'a>,
+    request: &'a CanonicalRequest,
+    facts: &'a ProviderFacts,
+) -> (HttpRequest, Fields<'a>) {
+    let mut body = Fields::default();
+    body.set("model", request.model.as_str());
+    body.set("messages", Field::Chat(messages));
+    let effort = request.reasoning_effort.as_deref();
+    body.set_some("reasoning_effort", effort);
+    let limit = if facts.completion_token_limit {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    body.set_some(limit, request.max_tokens);
+    body.set_some("prompt_cache_key", cache_key::cache_key(request));
+    let is_stream = stream_requested(request, facts);
+    body.set_some("stream", is_stream.then_some(true));
+    if is_stream && !facts.disable_stream_usage {
+        let include_usage = true;
+        body.set(
+            "stream_options",
+            Field::Usage(StreamOptions { include_usage }),
+        );
+    }
+    body.merge(&facts.extra_body, &["tools", "tool_choice"]);
+    if facts.disable_stream_usage {
+        body.remove("stream_options");
+    }
+    let strip = facts.strip_additional_properties;
+    tools(request, &mut body, ApiStyle::Chat, strip);
+    let path = "/chat/completions";
+    let headers = Headers::new();
+    let wire = inference_post_bytes(request, facts, path, Vec::new(), is_stream, headers);
+    (wire, body)
+}
+
 pub fn build_request_with_history(
     request: &CanonicalRequest,
     facts: &ProviderFacts,
     history: Option<&HistorySpan>,
 ) -> HttpRequest {
-    let history = history.and_then(|history| history.split(request, facts));
-    let render_messages = || {
-        json!(render(
-            &replay(request, facts, ApiStyle::Chat),
-            facts.disable_reasoning_echo,
-            &facts.provider
-        ))
-    };
-    let messages = history
-        .as_ref()
-        .map_or_else(render_messages, |_| Value::Null);
-    let mut body = Object::from_iter([
-        ("model".to_owned(), json!(request.model)),
-        ("messages".to_owned(), messages),
-    ]);
-    let is_stream = stream_requested(request, facts);
-    let has_new_limit = facts.completion_token_limit;
-    body.extend(fields_of(Settings {
-        reasoning_effort: request.reasoning_effort.as_deref(),
-        max_completion_tokens: request.max_tokens.filter(|_| has_new_limit),
-        max_tokens: request.max_tokens.filter(|_| !has_new_limit),
-        prompt_cache_key: cache_key::cache_key(request),
-        stream: is_stream.then_some(true),
-        stream_options: (is_stream && !facts.disable_stream_usage).then_some(StreamOptions {
-            include_usage: true,
-        }),
-    }));
-    merge_extra(&mut body, facts, &["tools", "tool_choice"]);
-    if facts.disable_stream_usage {
-        body.remove("stream_options");
+    if let Some(split) = history.and_then(|history| history.split(request, facts)) {
+        let (mut wire, body) = parts_with(Conversation::default(), request, facts);
+        wire.body = split.encode(&body, facts);
+        return wire;
     }
-    tools(
-        request,
-        &mut body,
-        ApiStyle::Chat,
-        facts.strip_additional_properties,
-    );
-    let body = match history.map(|history| history.encode(&body, facts)) {
-        Some(Ok(bytes)) => bytes,
-        Some(Err(_)) => {
-            body.insert("messages".into(), render_messages());
-            json_bytes(&body)
-        }
-        None => json_bytes(&body),
-    };
-    inference_post_bytes(
-        request,
-        facts,
-        "/chat/completions",
-        body,
-        is_stream,
-        Headers::new(),
-    )
+    let (mut wire, body) = request_parts(request, facts);
+    wire.body = json_bytes(&body);
+    wire
 }
 
 /// One stream event, or a whole reply without a stream.

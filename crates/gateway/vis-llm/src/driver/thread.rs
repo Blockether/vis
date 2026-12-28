@@ -1,11 +1,11 @@
 //! An Anthropic thread is an optional cache of canonical session history.
 use super::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, json};
-use std::borrow::Cow;
-use vis_codec::etag::sha256_hex;
-use vis_contract::foreign;
-use vis_llm_providers::ports::HttpRequest;
+use vis_codec::etag::hex;
+use vis_llm_providers::{
+    codec::messages::{Body, Change, Link, Past},
+    ports::HttpRequest,
+};
 
 /// Saved thread cursors: a cache of session history, not a store.
 /// The host removes a saved cursor before returning it. A failure is a cache miss.
@@ -40,7 +40,6 @@ const TTL: u64 = 300_000;
 /// The form of a saved cursor.
 const VERSION: u8 = 1;
 const MAX_SESSIONS: usize = 32;
-const MAX_HISTORY_BYTES: usize = 256 * 1024;
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -53,69 +52,51 @@ pub(super) struct Pool {
 struct State {
     touched: u64,
     identity: Identity,
+    /// `None` when the store has it.
     cursor: Option<Cursor>,
     disabled: bool,
     invalid_thinking: usize,
     refused: Vec<Refused>,
 }
 
-#[derive(PartialEq)]
+/// Digests of what must stay the same in a thread. The headers can have a key.
+#[derive(Clone, Copy, PartialEq)]
 struct Identity {
-    url: String,
-    headers: Headers,
-    fields: Fields,
+    /// The URL, the headers and the fields that a thread keeps.
+    all: [u8; 32],
+    /// The system prompt and the tools.
+    standing: [u8; 32],
 }
 
-/// The fields that must stay as they are in a thread. The digest depends on their order.
-#[derive(PartialEq, Serialize)]
-struct Fields {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    system: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tools: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tool_choice: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thinking: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    context_management: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    output_config: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cache_control: Option<Value>,
-}
-
-/// The `thread` field of a request.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Link<'a> {
-    Create,
-    Continue { previous_message_id: &'a str },
-}
-
-struct Cursor {
+/// The end of a thread at the provider.
+#[derive(Clone)]
+struct Thread {
     id: String,
-    history: Vec<Value>,
+    /// How many messages it has.
+    count: usize,
     replayed: bool,
     paused: bool,
 }
 
+struct Cursor {
+    thread: Thread,
+    history: Past,
+}
+
 struct Refused {
-    prefix: Vec<Value>,
+    prefix: Past,
     start: usize,
 }
 
-pub(super) struct Plan {
+pub(super) struct Plan<'a> {
     identity: Identity,
-    body: Map<String, Value>,
-    starting_history: Vec<Value>,
+    body: Body<'a>,
+    past: Past,
     invalid_thinking: usize,
     refuse_from: usize,
     refused: Vec<Refused>,
     invalid_input: bool,
-    delta: Option<(usize, Cursor)>,
+    delta: Option<Thread>,
     disabled: bool,
     replayed: bool,
     bypass: bool,
@@ -151,52 +132,34 @@ impl Pool {
         self.durable.as_ref().map(|(store, _)| store.clone())
     }
 
-    #[cfg(test)]
-    fn plan(&self, session: &str, wire: &HttpRequest, now: u64) -> Option<Plan> {
-        self.plan_body(session, wire, serde_json::from_slice(&wire.body).ok()?, now)
-    }
-
-    /// Whether a request with these fields goes out in full, without a thread. Only such a
-    /// request can be sent again to refresh its prefix.
-    pub(super) fn is_bypassed(body: &Map<String, Value>) -> bool {
-        body.get("thread").is_some_and(Value::is_null) || body.contains_key("fallbacks")
-    }
-
-    pub(super) fn plan_body(
+    /// How to send this request. `past` has the messages of `body`.
+    pub(super) fn plan<'a>(
         &self,
         session: &str,
         wire: &HttpRequest,
-        mut body: Map<String, Value>,
+        mut body: Body<'a>,
+        past: Past,
         now: u64,
-    ) -> Option<Plan> {
-        let bypass = Self::is_bypassed(&body);
-        body.remove("thread");
-        if bypass {
-            self.states.lock().remove(session);
-        }
-        let starting_history: Vec<_> = body
-            .get("messages")?
-            .as_array()?
-            .iter()
-            .map(comparable)
-            .collect();
+    ) -> Plan<'a> {
+        let bypass = body.take_bypass();
         let identity = Identity {
-            url: wire.url.clone(),
-            headers: wire.headers.clone(),
-            fields: Fields::of(&body),
+            all: body.identity(wire),
+            standing: body.standing(),
+        };
+        let mut plan = Plan {
+            identity,
+            body,
+            past,
+            invalid_thinking: 0,
+            refuse_from: 0,
+            refused: Vec::new(),
+            invalid_input: false,
+            delta: None,
+            disabled: bypass,
+            replayed: false,
+            bypass,
         };
         let found = self.states.lock().remove(session);
-        let previous_prefix_changed = found.as_ref().is_some_and(|s| {
-            let (old, new) = (&s.identity.fields, &identity.fields);
-            old.system != new.system || old.tools != new.tools
-        });
-        let invalid_thinking = if previous_prefix_changed {
-            starting_history.len()
-        } else {
-            found.as_ref().map_or(0, |s| s.invalid_thinking)
-        };
-        let mut state = found
-            .filter(|state| state.identity == identity && now.saturating_sub(state.touched) < TTL);
         let durable = self
             .durable
             .as_ref()
@@ -205,89 +168,74 @@ impl Pool {
             let row = store.take(session)?;
             let age = clock.wall_ms().checked_sub(row.at);
             let fresh = age.is_some_and(|age| u64::try_from(age).is_ok_and(|age| age < TTL));
-            (!bypass && fresh && row.version == VERSION).then_some(row)
+            (fresh && row.version == VERSION).then_some(row)
         });
-        let invalid_thinking = if saved
-            .as_ref()
-            .is_some_and(|row| row.standing != identity.standing())
-        {
-            starting_history.len()
-        } else {
-            invalid_thinking
-        };
-        let disabled = bypass || state.as_ref().is_some_and(|s| s.disabled);
-        let matching = saved.filter(|row| !disabled && row.identity == identity.digest());
-        let cursor = if durable.is_some() {
-            // No in-memory copy may bypass the durable consume operation.
-            matching
+        if bypass {
+            return plan;
+        }
+        let standing = |state: &State| state.identity.standing != identity.standing;
+        let is_new_prefix = found.as_ref().is_some_and(standing)
+            || saved
                 .as_ref()
-                .and_then(|row| Cursor::restore(row, &starting_history))
+                .is_some_and(|row| row.standing != hex(&identity.standing));
+        plan.invalid_thinking = if is_new_prefix {
+            plan.past.len()
         } else {
-            state.as_mut().and_then(|state| state.cursor.take())
+            found.as_ref().map_or(0, |state| state.invalid_thinking)
         };
-        let invalid_input = !disabled
-            && cursor.as_ref().map_or_else(
-                || starting_history.is_empty() || matching.as_ref().is_some_and(|row| row.paused),
-                |cursor| {
-                    let matches = starting_history.starts_with(&cursor.history);
-                    if cursor.paused {
-                        !matches || starting_history.len() != cursor.history.len()
+        let mut state = found
+            .filter(|state| state.identity == identity && now.saturating_sub(state.touched) < TTL);
+        plan.disabled = state.as_ref().is_some_and(|s| s.disabled);
+        let row = saved.filter(|row| !plan.disabled && row.identity == hex(&identity.all));
+        // No in-memory copy may bypass the durable consume operation.
+        let (thread, matches) = if durable.is_some() {
+            let thread = row
+                .as_ref()
+                .and_then(|row| Thread::restore(row, &plan.past));
+            (thread, true)
+        } else {
+            let cursor = state.as_ref().and_then(|state| state.cursor.as_ref());
+            let matches = cursor.is_some_and(|cursor| plan.past.starts_with(&cursor.history));
+            (cursor.map(|cursor| cursor.thread.clone()), matches)
+        };
+        plan.invalid_input = !plan.disabled
+            && match &thread {
+                None => plan.past.is_empty() || row.as_ref().is_some_and(|row| row.paused),
+                Some(thread) => {
+                    let is_all = plan.past.len() == thread.count;
+                    if thread.paused {
+                        !matches || !is_all
                     } else {
-                        matches && starting_history.len() == cursor.history.len()
+                        matches && is_all
                     }
-                },
-            );
-        if invalid_input {
+                }
+            };
+        if plan.invalid_input {
             // Nothing was sent. A valid continuation can still consume this cursor.
-            if let (Some((store, _)), Some(row)) = (durable, matching) {
+            if let (Some((store, _)), Some(row)) = (durable, row) {
                 store.put(session, &row);
             }
-            if let Some(mut state) = state {
-                state.cursor = cursor;
+            if let Some(state) = state {
                 self.states.lock().insert(session.into(), state);
             }
-            return Some(Plan {
-                identity,
-                body,
-                starting_history,
-                invalid_thinking,
-                refuse_from: 0,
-                refused: Vec::new(),
-                invalid_input,
-                delta: None,
-                disabled,
-                replayed: false,
-                bypass,
-            });
+            return plan;
         }
-        let refused = state.map_or_else(Vec::new, |s| s.refused);
-        let delta = cursor.and_then(|cursor| {
-            let count = cursor.history.len();
-            (!disabled && starting_history.starts_with(&cursor.history)).then_some((count, cursor))
-        });
-        let refuse_from = delta.as_ref().map_or_else(
-            || starting_history.len().saturating_sub(1),
-            |(count, _)| *count,
-        );
-        Some(Plan {
-            identity,
-            body,
-            starting_history,
-            invalid_thinking,
-            refuse_from,
-            refused,
-            invalid_input,
-            delta,
-            disabled,
-            replayed: false,
-            bypass,
-        })
+        plan.refused = state
+            .as_mut()
+            .map(|state| core::mem::take(&mut state.refused))
+            .unwrap_or_default();
+        plan.delta = thread.filter(|_| !plan.disabled && matches);
+        plan.refuse_from = plan
+            .delta
+            .as_ref()
+            .map_or(plan.past.len().saturating_sub(1), |thread| thread.count);
+        plan
     }
 
     pub(super) fn accept(
         &self,
         session: &str,
-        plan: Plan,
+        plan: Plan<'_>,
         reply: Option<&FinalResponse>,
         was_refused: bool,
         now: u64,
@@ -295,71 +243,32 @@ impl Pool {
         if plan.bypass {
             return;
         }
-        let mut refused = plan.refused;
-        let cursor = if was_refused {
-            if small_history(&plan.starting_history) {
-                if refused.len() == 2 {
-                    refused.remove(0);
+        let mut state = State {
+            touched: now,
+            identity: plan.identity,
+            cursor: None,
+            disabled: plan.disabled,
+            invalid_thinking: plan.invalid_thinking,
+            refused: plan.refused,
+        };
+        if was_refused {
+            if plan.past.is_small() {
+                if state.refused.len() == 2 {
+                    state.refused.remove(0);
                 }
-                refused.push(Refused {
-                    prefix: plan.starting_history,
+                state.refused.push(Refused {
+                    prefix: plan.past,
                     start: plan.refuse_from,
                 });
             }
-            None
-        } else if plan.disabled {
-            None
-        } else {
-            reply.and_then(|reply| {
-                let id = reply
-                    .continuation
-                    .response_id
-                    .as_ref()
-                    .filter(|id| !id.is_empty())?;
-                let paused = reply.continuation.raw_finish_reason.as_deref() == Some("pause_turn");
-                if !paused
-                    && !matches!(
-                        reply.finish,
-                        Some(
-                            FinishReason::Stop | FinishReason::ToolCalls | FinishReason::MaxTokens
-                        )
-                    )
-                {
-                    return None;
-                }
-                let model = plan.identity.fields.model();
-                let mut answered = reply.route.iter().zip(model);
-                if answered.any(|(route, model)| route.model != model) {
-                    return None;
-                }
-                // Compare the caller's transcript, not the cleaned replay body.
-                let mut history = plan.starting_history;
-                if let Some(assistant) =
-                    messages::assistant_wire(&reply.parts, model.unwrap_or_default())
-                {
-                    history.push(comparable(&assistant));
-                } else if !paused {
-                    return None;
-                }
-                small_history(&history).then(|| Cursor {
-                    id: id.clone(),
-                    history,
-                    replayed: plan.replayed,
-                    paused,
-                })
-            })
-        };
-        let state = State {
-            touched: now,
-            identity: plan.identity,
-            cursor,
-            disabled: plan.disabled,
-            invalid_thinking: plan.invalid_thinking,
-            refused,
-        };
+        } else if !plan.disabled
+            && let Some(reply) = reply
+        {
+            state.cursor = Cursor::of(reply, plan.past, plan.body.model(), plan.replayed);
+        }
         if let Some((store, clock)) = &self.durable
             && store.accepts(session)
-            && let Some(cursor) = &state.cursor
+            && let Some(cursor) = state.cursor.take()
             && let Some(row) = cursor.snapshot(&state.identity, clock.wall_ms())
         {
             store.put(session, &row);
@@ -377,86 +286,75 @@ impl Pool {
     }
 }
 
-impl Fields {
-    fn of(body: &Map<String, Value>) -> Self {
-        let field = |key| body.get(key).cloned();
-        Self {
-            model: field("model"),
-            system: field("system"),
-            tools: field("tools"),
-            tool_choice: field("tool_choice"),
-            thinking: field("thinking"),
-            context_management: field("context_management"),
-            output_config: field("output_config"),
-            cache_control: field("cache_control"),
-        }
-    }
-
-    fn model(&self) -> Option<&str> {
-        self.model.as_ref()?.as_str()
-    }
-}
-
-impl Identity {
-    fn standing(&self) -> String {
-        let fields = json!([self.fields.system, self.fields.tools]).to_string();
-        sha256_hex(fields.as_bytes())
-    }
-
-    fn digest(&self) -> String {
-        // Fixed wire fields include all headers. Never save their original values.
-        let bytes = json!([self.url, self.headers, self.fields]).to_string();
-        sha256_hex(bytes.as_bytes())
-    }
-}
-
-fn history_digest(history: &[Value]) -> Option<String> {
-    let encoded = serde_json::to_string(history).ok()?;
-    (encoded.len() <= MAX_HISTORY_BYTES).then(|| sha256_hex(encoded.as_bytes()))
-}
-
-impl Cursor {
+impl Thread {
     fn valid_id(id: &str) -> bool {
         !id.is_empty() && id.len() <= 512 && id.bytes().all(|byte| byte.is_ascii_graphic())
     }
 
-    fn snapshot(&self, identity: &Identity, now: i64) -> Option<ThreadCursor> {
-        if !Self::valid_id(&self.id) {
-            return None;
-        }
-        Some(ThreadCursor {
-            version: VERSION,
-            at: now,
-            identity: identity.digest(),
-            count: self.history.len(),
-            history: history_digest(&self.history)?,
-            standing: identity.standing(),
-            id: self.id.clone(),
-            replayed: self.replayed,
-            paused: self.paused,
-        })
-    }
-
-    fn restore(row: &ThreadCursor, history: &[Value]) -> Option<Self> {
-        let prefix = history.get(..row.count)?;
-        if prefix.is_empty() || !Self::valid_id(&row.id) || row.history != history_digest(prefix)? {
+    fn restore(row: &ThreadCursor, past: &Past) -> Option<Self> {
+        if row.count == 0 || !Self::valid_id(&row.id) || row.history != past.digest(row.count)? {
             return None;
         }
         Some(Self {
             id: row.id.clone(),
-            history: prefix.to_vec(),
+            count: row.count,
             replayed: row.replayed,
             paused: row.paused,
         })
     }
 }
 
-fn small_history(history: &[Value]) -> bool {
-    history
-        .iter()
-        .map(|message| message.to_string().len())
-        .sum::<usize>()
-        <= MAX_HISTORY_BYTES
+impl Cursor {
+    /// The cursor after this reply to the messages in `past`.
+    fn of(reply: &FinalResponse, past: Past, model: Option<&str>, replayed: bool) -> Option<Self> {
+        let id = reply.continuation.response_id.as_ref();
+        let id = id.filter(|id| !id.is_empty())?;
+        let paused = reply.continuation.raw_finish_reason.as_deref() == Some("pause_turn");
+        if !paused
+            && !matches!(
+                reply.finish,
+                Some(FinishReason::Stop | FinishReason::ToolCalls | FinishReason::MaxTokens)
+            )
+        {
+            return None;
+        }
+        let mut answered = reply.route.iter().zip(model);
+        if answered.any(|(route, model)| route.model != model) {
+            return None;
+        }
+        // Compare the caller's transcript, not the cleaned replay body.
+        let mut history = past;
+        if !history.push_reply(&reply.parts, model.unwrap_or_default()) && !paused {
+            return None;
+        }
+        history.is_small().then(|| Self {
+            thread: Thread {
+                id: id.clone(),
+                count: history.len(),
+                replayed,
+                paused,
+            },
+            history,
+        })
+    }
+
+    fn snapshot(self, identity: &Identity, now: i64) -> Option<ThreadCursor> {
+        let Self { thread, history } = self;
+        if !Thread::valid_id(&thread.id) {
+            return None;
+        }
+        Some(ThreadCursor {
+            version: VERSION,
+            at: now,
+            identity: hex(&identity.all),
+            count: thread.count,
+            history: history.digest(thread.count)?,
+            standing: hex(&identity.standing),
+            id: thread.id,
+            replayed: thread.replayed,
+            paused: thread.paused,
+        })
+    }
 }
 
 fn ask_for_threads(headers: &mut Headers) {
@@ -470,7 +368,7 @@ fn ask_for_threads(headers: &mut Headers) {
     beta.push_str(BETA);
 }
 
-impl Plan {
+impl Plan<'_> {
     pub(super) fn invalid_input(&self) -> bool {
         self.invalid_input
     }
@@ -480,108 +378,42 @@ impl Plan {
         self.bypass
     }
 
-    #[cfg(test)]
-    fn wire(&self, original: &HttpRequest) -> HttpRequest {
-        self.encode(original, &mut FieldCache::default())
-    }
-
-    /// The body without the prefix of the thread: its system, its tools and its first
-    /// `count` messages.
-    fn continuation(&self, count: usize, id: &str) -> Map<String, Value> {
-        let fields = self.body.iter();
-        let mut fields: Map<_, _> = fields
-            .filter(|(key, _)| !matches!(key.as_str(), "system" | "tools"))
-            .map(|(key, value)| {
-                let value = if key == "messages" {
-                    let new = value.as_array().and_then(|rows| rows.get(count..));
-                    Value::Array(new.unwrap_or_default().to_vec())
-                } else {
-                    value.clone()
-                };
-                (key.clone(), value)
-            })
-            .collect();
-        let link = Link::Continue {
-            previous_message_id: id,
-        };
-        fields.insert("thread".into(), json!(link));
-        fields
-    }
-
-    /// How many leading messages lose their thinking blocks.
-    fn stale_thinking(&self) -> usize {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Thinking<'a> {
-            #[serde(borrow, deserialize_with = "foreign::object")]
-            block_binding: Binding<'a>,
-        }
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Binding<'a> {
-            #[serde(borrow, deserialize_with = "foreign::text")]
-            prefix_mismatch_behavior: Cow<'a, str>,
-        }
-        let fields = &self.identity.fields;
-        let thinking = fields.thinking.as_ref();
-        let thinking: Thinking<'_> = thinking.map(foreign::view).unwrap_or_default();
-        // A fold can replace messages at the old indices. Let the binding
-        // check remove exactly the blocks that no longer match.
-        let is_bound =
-            messages::preserves_thinking("anthropic", fields.model().unwrap_or_default())
-                && thinking.block_binding.prefix_mismatch_behavior == "drop_block";
-        if is_bound { 0 } else { self.invalid_thinking }
-    }
-
-    pub(super) fn encode(&self, original: &HttpRequest, cache: &mut FieldCache) -> HttpRequest {
-        let mut wire = original.clone();
-        let mut body = if let Some((count, cursor)) = &self.delta {
-            self.continuation(*count, &cursor.id)
-        } else {
-            self.body.clone()
-        };
-        // `plan` accepts only an object body with a message array.
-        let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
-            return wire;
-        };
-        if self.delta.is_none() && !self.bypass {
-            let invalid_thinking = self.stale_thinking();
-            let refused = &self.refused;
-            let original = &self.starting_history;
-            let mut index = 0;
-            messages.retain_mut(|message| {
-                let i = index;
-                index += 1;
-                if refused.iter().any(|r| {
-                    i >= r.start
-                        && i <= r.prefix.len()
-                        && original.len() > r.prefix.len()
-                        && original.starts_with(&r.prefix)
-                }) {
-                    return false;
-                }
-                if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
-                    if i < self.refuse_from && (self.replayed || invalid_thinking != 0) {
-                        remove_markers(blocks);
-                    }
-                    if i < invalid_thinking {
-                        blocks.retain(|block| {
-                            let block: Block<'_> = foreign::view(block);
-                            !matches!(&*block.kind, "thinking" | "redacted_thinking")
-                        });
-                    }
-                }
-                true
-            });
-            if !self.disabled {
-                body.insert("thread".into(), json!(Link::Create));
-            }
-        }
+    /// Give `wire` the body and the headers of this attempt.
+    pub(super) fn write(&self, wire: &mut HttpRequest) {
         if !self.disabled {
             ask_for_threads(&mut wire.headers);
         }
-        wire.body = messages::encode_body(&body, cache);
-        wire
+        wire.body = match &self.delta {
+            Some(thread) => self.body.encode_next(thread.count, &thread.id),
+            None if self.bypass => self.body.encode(),
+            None => self.body.encode_changed(&self.change()),
+        };
+    }
+
+    /// How the full request differs from the one that the caller made.
+    fn change(&self) -> Change<'static> {
+        // A fold can replace messages at the old indices. Let the binding
+        // check remove exactly the blocks that no longer match.
+        let thoughtless = if self.body.drops_stale_thinking() {
+            0
+        } else {
+            self.invalid_thinking
+        };
+        let dropped = self
+            .refused
+            .iter()
+            .filter(|r| self.past.len() > r.prefix.len() && self.past.starts_with(&r.prefix))
+            .map(|r| r.start..=r.prefix.len());
+        Change {
+            link: (!self.disabled).then_some(Link::Create),
+            unmarked: if self.replayed || thoughtless != 0 {
+                self.refuse_from
+            } else {
+                0
+            },
+            thoughtless,
+            dropped: dropped.collect(),
+        }
     }
 
     pub(super) fn recover(&mut self, action: Repair) -> bool {
@@ -589,7 +421,7 @@ impl Plan {
             return false;
         }
         if action == Repair::Disable
-            || (action == Repair::Miss && self.delta.as_ref().is_some_and(|(_, c)| c.replayed))
+            || (action == Repair::Miss && self.delta.as_ref().is_some_and(|thread| thread.replayed))
         {
             self.disabled = true;
         } else if self.delta.is_none() {
@@ -601,67 +433,71 @@ impl Plan {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Block<'a> {
-    #[serde(rename = "type", borrow, deserialize_with = "foreign::text")]
-    kind: Cow<'a, str>,
-}
-
-/// A block that has only a text.
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum Lone {
-    Text { text: String },
-}
-
-/// Cache markers are wire hints, not new messages. Tool arguments stay as they are.
-fn remove_markers(blocks: &mut [Value]) {
-    for fields in blocks.iter_mut().filter_map(Value::as_object_mut) {
-        fields.remove("cache_control");
-    }
-}
-
-/// The message as the next request compares it.
-fn comparable(message: &Value) -> Value {
-    let mut message = message.clone();
-    if let Some(content) = message.get_mut("content")
-        && let Some(blocks) = content.as_array_mut()
-    {
-        remove_markers(blocks);
-        if let [block] = blocks.as_slice()
-            && let Ok(Lone::Text { text }) = Lone::deserialize(block)
-        {
-            *content = text.into();
-        }
-    }
-    message
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    use vis_llm_providers::{canonical::Part, ports::Method};
+    use vis_llm_providers::canonical::{Message, Part, Role, ToolDefinition};
 
-    fn wire(messages: Value) -> HttpRequest {
-        HttpRequest {
-            method: Method::Post,
-            url: "http://loopback.test/v1/messages".into(),
-            headers: Headers::from([("anthropic-beta".into(), "cache-beta".into())]),
-            body: json!({"model":"test", "system":"system", "tools":[{"name":"run"}], "messages":messages}).to_string().into_bytes(),
+    /// One request with the options of its provider.
+    #[derive(Clone)]
+    struct Call {
+        request: CanonicalRequest,
+        facts: ProviderFacts,
+    }
+
+    fn text(role: Role, text: &str) -> Message {
+        Message::new(role, vec![Content::Text { text: text.into() }.into()])
+    }
+
+    fn tool(name: &str) -> ToolDefinition {
+        ToolDefinition {
+            name: name.into(),
+            description: None,
+            schema: json!({"type":"object"}),
         }
     }
 
-    fn input() -> Value {
-        json!([{"role":"user","content":"first"}])
+    fn call(messages: Vec<Message>) -> Call {
+        let mut all = vec![text(Role::System, "system")];
+        all.extend(messages);
+        Call {
+            request: CanonicalRequest {
+                model: "test".into(),
+                messages: all,
+                tools: vec![tool("run")],
+                cache_key: Some("key".into()),
+                ..CanonicalRequest::default()
+            },
+            facts: ProviderFacts {
+                provider: "anthropic".into(),
+                base_url: "http://loopback.test/v1".into(),
+                headers: Headers::from([("anthropic-beta".into(), "cache-beta".into())]),
+                ..ProviderFacts::default()
+            },
+        }
     }
 
-    fn request_with_delta() -> Value {
-        json!([
-            {"role":"user","content":[{"type":"text","text":"first","cache_control":{"type":"ephemeral"}}]},
-            {"role":"assistant","content":"reply"},
-            {"role":"user","content":"next"},
+    fn input() -> Call {
+        call(vec![text(Role::User, "first")])
+    }
+
+    /// The first message has a cache mark, as the newest one of the request before it.
+    fn next() -> Call {
+        let mut first = text(Role::User, "first");
+        first.parts.first_mut().unwrap().cache = Some(CacheTtl::FiveMinutes);
+        call(vec![
+            first,
+            text(Role::Assistant, "reply"),
+            text(Role::User, "next"),
+        ])
+    }
+
+    /// The talk that ends with the paused reply.
+    fn resumed() -> Call {
+        call(vec![
+            text(Role::User, "first"),
+            text(Role::Assistant, "reply"),
         ])
     }
 
@@ -679,8 +515,34 @@ mod tests {
         }
     }
 
-    fn body(wire: HttpRequest) -> Value {
-        serde_json::from_slice(&wire.body).unwrap()
+    fn paused() -> FinalResponse {
+        let mut paused = accepted();
+        paused.continuation.raw_finish_reason = Some("pause_turn".into());
+        paused
+    }
+
+    impl Call {
+        fn plan(&self, pool: &Pool, session: &str, now: u64) -> Plan<'_> {
+            let (wire, body) = messages::prepare_request(&self.request, &self.facts);
+            let past = body.past().unwrap();
+            pool.plan(session, &wire, body, past, now)
+        }
+
+        fn wire(&self, plan: &Plan<'_>) -> HttpRequest {
+            let (mut wire, _) = messages::prepare_request(&self.request, &self.facts);
+            plan.write(&mut wire);
+            wire
+        }
+
+        fn body(&self, plan: &Plan<'_>) -> Value {
+            serde_json::from_slice(&self.wire(plan).body).unwrap()
+        }
+
+        /// Send the first request of a thread and get `reply`.
+        fn answered(&self, pool: &Pool, reply: &FinalResponse, now: u64) {
+            let plan = self.plan(pool, "a", now);
+            pool.accept("a", plan, Some(reply), false, now);
+        }
     }
 
     #[derive(Default)]
@@ -716,32 +578,22 @@ mod tests {
         ] {
             let saved = Arc::new(Saved::default());
             let first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
-            let mut input = wire(input());
-            input
-                .headers
-                .insert("x-api-key".into(), "sample-key".into());
-            let plan = first.plan("a", &input, 0).unwrap();
-            first.accept("a", plan, Some(&accepted()), false, 0);
-            let mut next = wire(request_with_delta());
-            next.headers.insert(
-                "x-api-key".into(),
-                if case == "account" {
-                    "another"
-                } else {
-                    "sample-key"
-                }
-                .into(),
-            );
+            let key = |call: &mut Call, key: &str| {
+                call.facts.headers.insert("x-api-key".into(), key.into());
+            };
+            let mut input = input();
+            key(&mut input, "sample-key");
+            input.answered(&first, &accepted(), 0);
+            let mut next = next();
+            let is_other = case == "account";
+            key(&mut next, if is_other { "another" } else { "sample-key" });
             if case == "history" {
-                let mut value = body(next.clone());
-                value["messages"][0]["content"][0]["text"] = json!("changed");
-                next.body = value.to_string().into_bytes();
+                next.request.messages[1] = text(Role::User, "changed");
             }
             let restarted = Pool::persistent(saved.clone(), Arc::new(Time(wall)));
-            let plan = restarted.plan("a", &next, 0).unwrap();
-            let send = body(plan.wire(&next));
+            let plan = next.plan(&restarted, "a", 0);
             assert_eq!(
-                send["thread"]["type"],
+                next.body(&plan)["thread"]["type"],
                 if case == "match" {
                     "continue"
                 } else {
@@ -753,22 +605,42 @@ mod tests {
         }
     }
 
+    /// A gateway of an earlier version saved this row. Its digests must stay the same, or a
+    /// restart loses each thread.
+    #[test]
+    fn a_saved_cursor_keeps_its_digests() {
+        let saved = Arc::new(Saved::default());
+        let pool = Pool::persistent(saved.clone(), Arc::new(Time(9)));
+        input().answered(&pool, &accepted(), 0);
+        let row = saved.take("a").unwrap();
+        assert_eq!(
+            json!(row),
+            json!({
+                "version": 1,
+                "at": 9,
+                "identity": "73e3a48444f63df557b0ecd8bb8ee1e09f695c362e2fe1b180c1fd7ce9088a11",
+                "count": 2,
+                "history": "0b310d509594e4c733d146286e8110e92f96e53dff178e3ab5ee73565204320f",
+                "standing": "6aa7d1a8b2a8693f47220dfc76134d62aa03606baf2ecccf5fdfe529131de72e",
+                "id": "message_1",
+                "replayed": false,
+                "paused": false,
+            })
+        );
+    }
+
     #[test]
     fn a_rejected_resume_does_not_consume_a_saved_pause() {
         let saved = Arc::new(Saved::default());
         let first = Pool::persistent(saved.clone(), Arc::new(Time(9)));
-        let plan = first.plan("a", &wire(input()), 0).unwrap();
-        let mut paused = accepted();
-        paused.continuation.raw_finish_reason = Some("pause_turn".into());
-        first.accept("a", plan, Some(&paused), false, 0);
+        input().answered(&first, &paused(), 0);
         let restarted = Pool::persistent(saved.clone(), Arc::new(Time(10)));
-        let wrong = wire(json!([{"role":"user","content":"wrong history"}]));
-        assert!(restarted.plan("a", &wrong, 0).unwrap().invalid_input());
-        let resume =
-            wire(json!([{"role":"user","content":"first"},{"role":"assistant","content":"reply"}]));
-        let plan = restarted.plan("a", &resume, 0).unwrap();
+        let wrong = call(vec![text(Role::User, "wrong history")]);
+        assert!(wrong.plan(&restarted, "a", 0).invalid_input());
+        let resume = resumed();
+        let plan = resume.plan(&restarted, "a", 0);
         assert!(!plan.invalid_input());
-        let send = body(plan.wire(&resume));
+        let send = resume.body(&plan);
         assert_eq!(send["thread"]["previous_message_id"], "message_1");
         assert_eq!(send["messages"], json!([]));
         assert!(saved.take("a").is_none());
@@ -777,18 +649,16 @@ mod tests {
     #[test]
     fn creates_then_sends_only_the_verified_suffix() {
         let pool = Pool::default();
-        let original = wire(input());
-        let plan = pool.plan("a", &original, 0).unwrap();
-        let first = plan.wire(&original);
+        let original = input();
+        let plan = original.plan(&pool, "a", 0);
         assert_eq!(
-            first.headers["anthropic-beta"],
+            original.wire(&plan).headers["anthropic-beta"],
             format!("cache-beta,{BETA}")
         );
-        assert_eq!(body(first)["thread"], json!({"type":"create"}));
+        assert_eq!(original.body(&plan)["thread"], json!({"type":"create"}));
         pool.accept("a", plan, Some(&accepted()), false, 0);
-        let next = wire(request_with_delta());
-        let plan = pool.plan("a", &next, 1).unwrap();
-        let delta = body(plan.wire(&next));
+        let next = next();
+        let delta = next.body(&next.plan(&pool, "a", 1));
         assert_eq!(
             delta["thread"],
             json!({"type":"continue", "previous_message_id":"message_1"})
@@ -797,8 +667,8 @@ mod tests {
         assert!(delta.get("system").is_none());
         assert!(delta.get("tools").is_none());
         // A cancelled or rejected attempt cannot send the same cursor again.
-        let plan = pool.plan("a", &next, 2).unwrap();
-        assert_eq!(body(plan.wire(&next))["thread"]["type"], "create");
+        let plan = next.plan(&pool, "a", 2);
+        assert_eq!(next.body(&plan)["thread"]["type"], "create");
     }
 
     #[test]
@@ -811,75 +681,58 @@ mod tests {
             "another-session",
         ] {
             let pool = Pool::default();
-            let original = wire(input());
-            let plan = pool.plan("a", &original, 0).unwrap();
-            pool.accept("a", plan, Some(&accepted()), false, 0);
-            let mut next = wire(request_with_delta());
-            let mut fields = body(next.clone());
-            if case == "different-system" {
-                fields["system"] = json!("changed");
+            input().answered(&pool, &accepted(), 0);
+            let mut next = next();
+            match case {
+                "different-system" => next.request.messages[0] = text(Role::System, "changed"),
+                "changed-history" => next.request.messages[1] = text(Role::User, "changed"),
+                "different-key" => {
+                    let headers = &mut next.facts.headers;
+                    headers.insert("x-api-key".into(), "another-key".into());
+                }
+                _ => {}
             }
-            if case == "different-key" {
-                next.headers
-                    .insert("x-api-key".into(), "another-key".into());
-            }
-            if case == "changed-history" {
-                fields["messages"][0]["content"][0]["text"] = json!("changed");
-            }
-            next.body = fields.to_string().into_bytes();
-            let plan = pool
-                .plan(
-                    if case == "another-session" { "b" } else { "a" },
-                    &next,
-                    if case == "elapsed" { TTL } else { 1 },
-                )
-                .unwrap();
-            assert_eq!(body(plan.wire(&next))["thread"]["type"], "create", "{case}");
+            let session = if case == "another-session" { "b" } else { "a" };
+            let now = if case == "elapsed" { TTL } else { 1 };
+            let plan = next.plan(&pool, session, now);
+            assert_eq!(next.body(&plan)["thread"]["type"], "create", "{case}");
         }
     }
 
     #[test]
     fn recover_miss_with_full_history_and_unsupported_without_beta() {
         let pool = Pool::default();
-        let original = wire(input());
-        let plan = pool.plan("a", &original, 0).unwrap();
-        pool.accept("a", plan, Some(&accepted()), false, 0);
-        let next = wire(request_with_delta());
-        let mut plan = pool.plan("a", &next, 1).unwrap();
+        input().answered(&pool, &accepted(), 0);
+        let next = next();
+        let mut plan = next.plan(&pool, "a", 1);
         assert!(plan.recover(Repair::Miss));
         assert!(!plan.recover(Repair::Miss));
-        let replay = body(plan.wire(&next));
-        let mut full = request_with_delta();
-        full[0]["content"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("cache_control");
+        let replay = next.body(&plan);
+        let full = json!([
+            {"role":"user","content":[{"type":"text","text":"first"}]},
+            {"role":"assistant","content":"reply"},
+            {"role":"user","content":"next"},
+        ]);
         assert_eq!(replay["messages"], full);
         assert_eq!(replay["thread"]["type"], "create");
         assert!(plan.recover(Repair::Disable));
-        let bypass = plan.wire(&next);
-        assert_eq!(bypass.headers, next.headers);
-        assert_eq!(body(bypass)["messages"], full);
+        assert_eq!(next.wire(&plan).headers["anthropic-beta"], "cache-beta");
+        assert_eq!(next.body(&plan)["messages"], full);
         pool.accept("a", plan, Some(&accepted()), false, 1);
-        let plan = pool.plan("a", &next, 2).unwrap();
-        assert_eq!(plan.wire(&next), next);
+        let plan = next.plan(&pool, "a", 2);
+        let direct = messages::build_request(&next.request, &next.facts);
+        assert_eq!(next.wire(&plan), direct);
     }
 
     #[test]
     fn pause_validates_empty_delta_without_consuming_cursor_on_bad_input() {
         let pool = Pool::default();
-        let original = wire(input());
-        let plan = pool.plan("a", &original, 0).unwrap();
-        let mut paused = accepted();
-        paused.continuation.raw_finish_reason = Some("pause_turn".into());
-        pool.accept("a", plan, Some(&paused), false, 0);
-        let next = wire(request_with_delta());
-        assert!(pool.plan("a", &next, 1).unwrap().invalid_input());
-        let resume =
-            wire(json!([{"role":"user","content":"first"},{"role":"assistant","content":"reply"}]));
-        let plan = pool.plan("a", &resume, 2).unwrap();
+        input().answered(&pool, &paused(), 0);
+        assert!(next().plan(&pool, "a", 1).invalid_input());
+        let resume = resumed();
+        let plan = resume.plan(&pool, "a", 2);
         assert!(!plan.invalid_input());
-        let resumed = body(plan.wire(&resume));
+        let resumed = resume.body(&plan);
         assert_eq!(resumed["thread"]["previous_message_id"], "message_1");
         assert_eq!(resumed["messages"], json!([]));
     }
@@ -887,47 +740,49 @@ mod tests {
     #[test]
     fn refusal_does_not_continue_and_removes_matching_refused_span() {
         let pool = Pool::default();
-        let first = wire(input());
-        let plan = pool.plan("a", &first, 0).unwrap();
-        pool.accept("a", plan, Some(&accepted()), false, 0);
-        let refusal = wire(request_with_delta());
-        let plan = pool.plan("a", &refusal, 1).unwrap();
-        assert_eq!(body(plan.wire(&refusal))["thread"]["type"], "continue");
+        input().answered(&pool, &accepted(), 0);
+        let refusal = next();
+        let plan = refusal.plan(&pool, "a", 1);
+        assert_eq!(refusal.body(&plan)["thread"]["type"], "continue");
         pool.accept("a", plan, None, true, 1);
-        let mut next = request_with_delta();
-        next.as_array_mut().unwrap().extend([
-            json!({"role":"assistant","content":"refusal"}),
-            json!({"role":"user","content":"different"}),
+        let mut next = next();
+        next.request.messages.extend([
+            text(Role::Assistant, "refusal"),
+            text(Role::User, "different"),
         ]);
-        let next = wire(next);
-        let plan = pool.plan("a", &next, 2).unwrap();
-        let replay = body(plan.wire(&next));
+        let replay = next.body(&next.plan(&pool, "a", 2));
         assert_eq!(replay["thread"]["type"], "create");
         assert_eq!(replay["messages"].as_array().unwrap().len(), 3);
         assert_eq!(replay["messages"][2]["content"], "different");
     }
 
+    fn thinking(text: &str, signature: &str) -> Part {
+        Part::from(Content::Thinking {
+            text: text.into(),
+            signature: Some(signature.into()),
+            redacted: text.is_empty(),
+        })
+    }
+
     #[test]
     fn bound_threads_leave_prefix_validation_to_claude_after_folding() {
         let pool = Pool::default();
-        let mut http = wire(request_with_delta());
-        let mut fields = body(http.clone());
-        fields["model"] = json!("claude-opus-5-6");
-        fields["thinking"] =
-            json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}});
+        let mut next = next();
+        next.request.model = "claude-opus-5-6".into();
+        next.facts.anthropic_thinking = Some(vis_llm_providers::codec::AnthropicThinking::Adaptive);
         for n in 0..2 {
-            fields["system"] = json!(format!("prompt {n}"));
-            http.body = fields.to_string().into_bytes();
-            let plan = pool.plan("a", &http, n).unwrap();
-            pool.accept("a", plan, Some(&accepted()), false, n);
+            next.request.messages[0] = text(Role::System, &format!("prompt {n}"));
+            next.answered(&pool, &accepted(), n);
         }
-        fields["messages"][0]["content"] = json!("summary");
-        fields["messages"][1]["content"] =
-            json!([{"type":"thinking","signature":"new"},{"type":"text","text":"done"}]);
-        http.body = fields.to_string().into_bytes();
-        let plan = pool.plan("a", &http, 2).unwrap();
+        next.request.messages[1] = text(Role::User, "summary");
+        let done = Part::from(Content::Text {
+            text: "done".into(),
+        });
+        let parts = vec![thinking("thought", "new"), done];
+        next.request.messages[2] = Message::new(Role::Assistant, parts);
+        let plan = next.plan(&pool, "a", 2);
         assert_eq!(
-            body(plan.wire(&http))["messages"][1]["content"][0]["signature"],
+            next.body(&plan)["messages"][1]["content"][0]["signature"],
             "new"
         );
     }
@@ -935,28 +790,20 @@ mod tests {
     #[test]
     fn free_fields_keep_the_cursor_but_new_tools_remove_old_signatures() {
         let pool = Pool::default();
-        let original = wire(input());
         for changed in ["max_tokens", "tools"] {
-            let plan = pool.plan("a", &original, 0).unwrap();
-            pool.accept("a", plan, Some(&accepted()), false, 0);
-            let next = wire(request_with_delta());
-            let mut fields = body(next.clone());
+            input().answered(&pool, &accepted(), 0);
+            let mut next = next();
             if changed == "tools" {
-                fields["tools"] = json!([{"name":"new-tool"}]);
-                fields["messages"][1]["content"] = json!([
-                    {"type":"thinking","thinking":"old","signature":"sig"},
-                    {"type":"redacted_thinking","data":"old"},
-                    {"type":"text","text":"reply"}
-                ]);
+                next.request.tools = vec![tool("new-tool")];
+                let reply = Part::from(Content::Text {
+                    text: "reply".into(),
+                });
+                let parts = vec![thinking("old", "sig"), thinking("", "old"), reply];
+                next.request.messages[2] = Message::new(Role::Assistant, parts);
             } else {
-                fields["max_tokens"] = json!(100);
+                next.request.max_tokens = Some(100);
             }
-            let next = HttpRequest {
-                body: fields.to_string().into_bytes(),
-                ..next
-            };
-            let plan = pool.plan("a", &next, 1).unwrap();
-            let planned = body(plan.wire(&next));
+            let planned = next.body(&next.plan(&pool, "a", 1));
             if changed == "tools" {
                 assert_eq!(planned["thread"]["type"], "create");
                 assert_eq!(
@@ -973,13 +820,24 @@ mod tests {
     #[test]
     fn explicit_null_removes_the_thread_field_without_enabling_the_beta() {
         let pool = Pool::default();
-        let mut original = wire(input());
-        let mut fields = body(original.clone());
-        fields["thread"] = Value::Null;
-        original.body = fields.to_string().into_bytes();
-        let plan = pool.plan("a", &original, 0).unwrap();
-        let output = plan.wire(&original);
-        assert_eq!(output.headers, original.headers);
-        assert!(body(output).get("thread").is_none());
+        let mut original = input();
+        let options = &mut original.facts.extra_body;
+        options.insert("thread".into(), Value::Null);
+        let plan = original.plan(&pool, "a", 0);
+        let output = original.wire(&plan);
+        assert_eq!(output.headers["anthropic-beta"], "cache-beta");
+        assert!(original.body(&plan).get("thread").is_none());
+    }
+
+    #[test]
+    fn a_long_history_starts_no_thread() {
+        let saved = Arc::new(Saved::default());
+        let pool = Pool::persistent(saved.clone(), Arc::new(Time(9)));
+        let long = "long ".repeat(60_000);
+        let long = call(vec![text(Role::User, &long), text(Role::User, "more")]);
+        long.answered(&pool, &accepted(), 0);
+        assert!(saved.take("a").is_none());
+        let plan = long.plan(&pool, "a", 1);
+        assert_eq!(long.body(&plan)["messages"].as_array().unwrap().len(), 2);
     }
 }

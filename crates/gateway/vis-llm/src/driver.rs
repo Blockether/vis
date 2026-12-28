@@ -43,9 +43,7 @@ use vis_llm_providers::{
         StreamEvent, StreamFailure, TerminalKind,
     },
     catalog::{self, Catalog, Model},
-    codec::{
-        FieldCache, ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses,
-    },
+    codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
     context::{self, ContextOverflow},
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
@@ -290,7 +288,6 @@ struct Driver {
     socket: Option<Arc<dyn vis_llm_providers::ports::WebSocketPort>>,
     #[cfg(any(test, feature = "websocket"))]
     sockets: Lock<socket::Pool>,
-    fields: Lock<FieldCache>,
     prefixes: Lock<traffic::Prefixes>,
     threads: thread::Pool,
     observer: Arc<dyn Observer>,
@@ -321,15 +318,6 @@ struct Learned {
 }
 
 impl Driver {
-    /// Encode a request with the fields of the last one. The cache is out of its lock
-    /// meanwhile, so a large body of one session never stops another session.
-    fn with_fields<R>(&self, encode: impl FnOnce(&mut FieldCache) -> R) -> R {
-        let mut fields = self.fields.take();
-        let encoded = encode(&mut fields);
-        self.fields.set(fields);
-        encoded
-    }
-
     /// Take one usage sample. The next prediction uses it.
     fn learn(&self, route: &str, request: &CanonicalRequest, estimate: u64, input: u64) {
         let learned = &self.calibration;
@@ -448,7 +436,6 @@ impl ModelDriver {
             socket: None,
             #[cfg(any(test, feature = "websocket"))]
             sockets: Lock::default(),
-            fields: Lock::default(),
             prefixes: Lock::default(),
             threads: thread::Pool::default(),
             observer: Arc::new(()),
@@ -2184,19 +2171,14 @@ impl ModelDriver {
             ApiStyle::Chat => chat::build_request_with_history(request, facts, chat_history),
             ApiStyle::Messages => {
                 let (mut wire, body) = messages::prepare_request(request, facts);
-                if facts.provider == "anthropic"
+                let has_threads = facts.provider == "anthropic"
                     && facts.anthropic_identity.is_none()
-                    && !session_id.is_empty()
-                    && body.get("messages").is_some_and(Value::is_array)
-                {
-                    plan = self
-                        .0
-                        .threads
-                        .plan_body(session_id, &wire, body, self.now());
+                    && !session_id.is_empty();
+                if let Some(past) = has_threads.then(|| body.past()).flatten() {
+                    let threads = &self.0.threads;
+                    plan = Some(threads.plan(session_id, &wire, body, past, self.now()));
                 } else {
-                    wire.body = self
-                        .0
-                        .with_fields(|fields| messages::encode_body(&body, fields));
+                    wire.body = body.encode();
                 }
                 wire
             }
@@ -2231,7 +2213,8 @@ impl ModelDriver {
         }
         let result = loop {
             let started = self.now();
-            let next = self.0.with_fields(|fields| pending.encode(&wire, fields));
+            let mut next = wire.clone();
+            pending.write(&mut next);
             slot.encoded(self.now().saturating_sub(started));
             let result = self
                 .send_wire(next, style, request, facts, slot, timeouts)
