@@ -84,7 +84,9 @@ async fn run(
     let report = scratch
         .path()
         .join(if junit { "report.xml" } else { "report.json" });
-    let mut argv = argv(root, name, options, &report)?;
+    let coverage = Coverage::new(root, name, options, scratch.path())?;
+    let measured = coverage.as_ref().and_then(Coverage::folder);
+    let mut argv = argv(root, name, options, &report, measured)?;
     // Jest and Vitest run Node themselves, so the selected one goes first on PATH.
     let ((), launch) = vis_lang::join(
         crate::repl::warm(cx, root),
@@ -141,7 +143,84 @@ async fn run(
         counted.is_passed = false;
         counted.output = format!("{}\n{}", details(), counted.output);
     }
+    if let Some(coverage) = coverage {
+        coverage.add_to(&mut counted, root, name);
+    }
     Ok(counted)
+}
+
+/// The coverage of one run: the folder for the report, or why there is none.
+enum Coverage {
+    Folder(PathBuf),
+    Missing(String),
+}
+
+impl Coverage {
+    /// The report in the folder, as Jest, Vitest and Bun name it.
+    const REPORT: &str = "lcov.info";
+
+    fn new(root: &Path, name: &str, options: &Options, scratch: &Path) -> Result<Option<Self>> {
+        if !options.has_coverage {
+            return Ok(None);
+        }
+        if name == "vitest" && !has_vitest_coverage(root) {
+            return Ok(Some(Self::Missing(
+                "Vitest needs the package @vitest/coverage-v8 in the version of vitest. Add it to devDependencies.".into(),
+            )));
+        }
+        let folder = scratch.join("coverage");
+        vis_lang::fs::create_dir(&folder)?;
+        Ok(Some(Self::Folder(folder)))
+    }
+
+    fn folder(&self) -> Option<&Path> {
+        match self {
+            Self::Folder(folder) => Some(folder),
+            Self::Missing(_) => None,
+        }
+    }
+
+    fn add_to(self, counted: &mut TestResult, root: &Path, name: &str) {
+        let read = match self {
+            Self::Folder(folder) => vis_lang::fs::read_to_string(folder.join(Self::REPORT))
+                .map_err(|_| format!("{name} wrote no coverage report.")),
+            Self::Missing(why) => Err(why),
+        };
+        match read {
+            Ok(report) => {
+                let is_source = |path: &str| !is_test_file(path);
+                let found = vis_lang::coverage::lcov(&report, root, "javascript", is_source);
+                counted.coverage = Some(found);
+            }
+            Err(why) => {
+                let output = &mut counted.output;
+                output.push_str(&format!("\n{} {why}", vis_lang::NO_COVERAGE));
+            }
+        }
+    }
+}
+
+/// Vitest measures with a package of its own. Plug'n'Play has no folder to look in.
+fn has_vitest_coverage(root: &Path) -> bool {
+    root.ancestors().any(|folder| {
+        let packages = folder.join("node_modules/@vitest");
+        packages.join("coverage-v8").entry_exists()
+            || packages.join("coverage-istanbul").entry_exists()
+            || folder.join(".pnp.cjs").entry_exists()
+    })
+}
+
+/// Whether coverage leaves the file out: a test, or a package.
+fn is_test_file(path: &str) -> bool {
+    let mut folders = path.split('/');
+    let name = folders.next_back().unwrap_or_default();
+    [".test.", ".spec."].iter().any(|part| name.contains(part))
+        || folders.any(|folder| {
+            matches!(
+                folder,
+                "test" | "tests" | "__tests__" | "__mocks__" | "node_modules"
+            )
+        })
 }
 
 /// The canonical call arguments, checked before anything starts.
@@ -151,6 +230,7 @@ struct Options {
     keyword: String,
     max_failures: i64,
     timeout: Duration,
+    has_coverage: bool,
     /// `auto`, `node` or `bun` as the caller asked; empty when unset.
     requested: String,
 }
@@ -163,7 +243,7 @@ impl Options {
         for key in fields.keys() {
             if !matches!(
                 key.as_str(),
-                "paths" | "cwd" | "keyword" | "max_failures" | "timeout" | "runtime"
+                "paths" | "cwd" | "keyword" | "max_failures" | "timeout" | "runtime" | "coverage"
             ) {
                 return Err(fault(format!("Unknown test argument {key}")));
             }
@@ -182,6 +262,7 @@ impl Options {
             timeout: args.timeout(TIMEOUT)?,
             paths: args.paths,
             keyword: args.keyword,
+            has_coverage: args.coverage,
             requested: args.runtime,
         })
     }
@@ -234,17 +315,29 @@ fn binary(root: &Path, name: &str) -> Result<String> {
 }
 
 /// The arguments of one run, picked by the chosen runner.
-fn argv(root: &Path, name: &str, options: &Options, report: &Path) -> Result<Vec<String>> {
+/// With `coverage`, the runner also writes an lcov report into that folder.
+fn argv(
+    root: &Path,
+    name: &str,
+    options: &Options,
+    report: &Path,
+    coverage: Option<&Path>,
+) -> Result<Vec<String>> {
     Ok(match name {
-        "vitest" => vitest_argv(root, options, report)?,
-        "jest" => jest_argv(root, options, report)?,
-        "bun" => bun_argv(options, report),
-        _ => node_argv(root, options, report)?,
+        "vitest" => vitest_argv(root, options, report, coverage)?,
+        "jest" => jest_argv(root, options, report, coverage)?,
+        "bun" => bun_argv(options, report, coverage),
+        _ => node_argv(root, options, report, coverage)?,
     })
 }
 
 /// node:test has no failure limit, so it runs every test.
-fn node_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String>> {
+fn node_argv(
+    root: &Path,
+    options: &Options,
+    report: &Path,
+    coverage: Option<&Path>,
+) -> Result<Vec<String>> {
     let mut argv: Vec<String> = [
         "node",
         "--test",
@@ -256,6 +349,12 @@ fn node_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String
     .map(|word| (*word).to_owned())
     .collect();
     argv.push(format!("--test-reporter-destination={}", report.display()));
+    if let Some(folder) = coverage {
+        let report = folder.join(Coverage::REPORT);
+        argv.push("--experimental-test-coverage".to_owned());
+        argv.push("--test-reporter=lcov".to_owned());
+        argv.push(format!("--test-reporter-destination={}", report.display()));
+    }
     if !options.keyword.is_empty() {
         argv.push(format!("--test-name-pattern={}", options.keyword));
     }
@@ -263,13 +362,18 @@ fn node_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String
     Ok(argv)
 }
 
-fn bun_argv(options: &Options, report: &Path) -> Vec<String> {
+fn bun_argv(options: &Options, report: &Path, coverage: Option<&Path>) -> Vec<String> {
     let mut argv = vec![
         "bun".to_owned(),
         "test".to_owned(),
         "--reporter=junit".to_owned(),
         format!("--reporter-outfile={}", report.display()),
     ];
+    if let Some(folder) = coverage {
+        argv.push("--coverage".to_owned());
+        argv.push("--coverage-reporter=lcov".to_owned());
+        argv.push(format!("--coverage-dir={}", folder.display()));
+    }
     if options.max_failures != 0 {
         argv.push(format!("--bail={}", options.max_failures));
     }
@@ -302,7 +406,12 @@ fn jest_major(program: &Path) -> u32 {
     major.parse().unwrap_or(u32::MAX)
 }
 
-fn jest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String>> {
+fn jest_argv(
+    root: &Path,
+    options: &Options,
+    report: &Path,
+    coverage: Option<&Path>,
+) -> Result<Vec<String>> {
     let program = binary(root, "jest")?;
     let major = jest_major(Path::new(&program));
     let output = if major < 18 {
@@ -310,11 +419,19 @@ fn jest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String
     } else {
         "--outputFile"
     };
-    let mut argv = vec![
-        program,
-        "--json".to_owned(),
-        format!("{output}={}", report.display()),
-    ];
+    let mut argv = vec![program];
+    if let Some(folder) = coverage {
+        argv.push("--coverage".to_owned());
+        // An older Jest writes lcov by default. The limits are for a run of all tests.
+        if major >= 20 {
+            argv.push("--coverageReporters=lcovonly".to_owned());
+            argv.push("--coverageThreshold={}".to_owned());
+        }
+        argv.push(format!("--coverageDirectory={}", folder.display()));
+    }
+    // `--coverageReporters` takes each word up to the next option, so a path never follows it.
+    argv.push("--json".to_owned());
+    argv.push(format!("{output}={}", report.display()));
     // Jest runs no test when it does not know an option.
     if major >= 20 {
         argv.push("--ci".to_owned());
@@ -337,7 +454,12 @@ fn jest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String
     Ok(argv)
 }
 
-fn vitest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String>> {
+fn vitest_argv(
+    root: &Path,
+    options: &Options,
+    report: &Path,
+    coverage: Option<&Path>,
+) -> Result<Vec<String>> {
     let mut argv = vec![
         binary(root, "vitest")?,
         "run".to_owned(),
@@ -345,6 +467,22 @@ fn vitest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<Stri
         "--reporter=json".to_owned(),
         format!("--outputFile.json={}", report.display()),
     ];
+    if let Some(folder) = coverage {
+        argv.extend(
+            [
+                "--coverage.enabled=true",
+                "--coverage.reporter=lcovonly",
+                "--coverage.reportOnFailure=true",
+                // The limits of the project are for a run of all tests.
+                "--coverage.thresholds.lines=0",
+                "--coverage.thresholds.branches=0",
+                "--coverage.thresholds.functions=0",
+                "--coverage.thresholds.statements=0",
+            ]
+            .map(str::to_owned),
+        );
+        argv.push(format!("--coverage.reportsDirectory={}", folder.display()));
+    }
     if options.max_failures != 0 {
         argv.push(format!("--bail={}", options.max_failures));
     }
@@ -1479,7 +1617,7 @@ TypeError: boom
             if matches!(name, "vitest" | "jest") {
                 std::fs::write(bin.join(name), "").unwrap();
             }
-            let args = argv(root, name, &selected, &root.join("report")).unwrap();
+            let args = argv(root, name, &selected, &root.join("report"), None).unwrap();
             assert_eq!(args.last().unwrap(), "./one.test.js");
             if name == "node" {
                 assert!(args.contains(&"--test-name-pattern=works".into()));
@@ -1530,8 +1668,65 @@ TypeError: boom
             ),
         ] {
             std::fs::write(modules.join("jest/package.json"), manifest).unwrap();
-            let args = argv(project.path(), "jest", &limited, Path::new("r")).unwrap();
+            let args = argv(project.path(), "jest", &limited, Path::new("r"), None).unwrap();
             assert_eq!(args[1..], expected, "{manifest}");
+        }
+    }
+
+    #[test]
+    fn each_runner_writes_its_coverage_as_lcov() {
+        let project = Project::new("{}");
+        let modules = project.path().join("node_modules");
+        std::fs::create_dir_all(modules.join(".bin")).unwrap();
+        std::fs::create_dir_all(modules.join("jest")).unwrap();
+        for name in ["jest", "vitest"] {
+            std::fs::write(modules.join(".bin").join(name), "").unwrap();
+        }
+        let asked = options(json!({"coverage": true, "paths": ["a.test.js"]})).unwrap();
+        let args = |name: &str| {
+            let folder = Some(Path::new("c"));
+            argv(project.path(), name, &asked, Path::new("r"), folder).unwrap()
+        };
+        let has = |name: &str, wanted: &[&str]| {
+            let args = args(name);
+            for word in wanted {
+                assert!(args.iter().any(|arg| arg == word), "{word}: {args:?}");
+            }
+        };
+        let report = Path::new("c").join("lcov.info");
+        let node = format!("--test-reporter-destination={}", report.display());
+        has("node", &["--experimental-test-coverage", &node]);
+        has("bun", &["--coverage", "--coverage-dir=c"]);
+        has("vitest", &["--coverage.reportsDirectory=c"]);
+        has(
+            "jest",
+            &["--coverageReporters=lcovonly", "--coverageDirectory=c"],
+        );
+        // An option with a list would take the path too.
+        assert_eq!(args("jest").last().unwrap(), "a.test.js");
+        assert!(
+            !args("jest").ends_with(&["--coverageReporters=lcovonly".into(), "a.test.js".into()])
+        );
+        std::fs::write(modules.join("jest/package.json"), r#"{"version":"19.0.2"}"#).unwrap();
+        let old = args("jest").join(" ");
+        assert!(
+            old.contains("--coverage --coverageDirectory=c --json"),
+            "{old}"
+        );
+    }
+
+    #[test]
+    fn tests_and_packages_are_not_measured() {
+        for path in [
+            "test/a.js",
+            "src/a.test.ts",
+            "src/__tests__/b.js",
+            "node_modules/x/y.js",
+        ] {
+            assert!(is_test_file(path), "{path}");
+        }
+        for path in ["src/test.js", "src/latest/a.js", "index.mjs"] {
+            assert!(!is_test_file(path), "{path}");
         }
     }
 
@@ -1619,6 +1814,7 @@ TypeError: boom
                 ..Options::default()
             },
             Path::new("/work/report.xml"),
+            None,
         );
         assert_eq!(argv[0], "bun");
         assert!(argv.contains(&"--bail=2".to_owned()));

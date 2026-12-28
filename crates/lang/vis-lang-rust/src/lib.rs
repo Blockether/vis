@@ -15,6 +15,7 @@
 mod cargo_json;
 mod cargo_tools;
 mod checks;
+mod coverage;
 mod errors;
 mod ipc;
 #[expect(

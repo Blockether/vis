@@ -55,6 +55,15 @@ The first line of the result names what ran, for example `Checked by tsc + npm r
 Errors come first, then warnings. Repeats of one finding share a row. A warning
 `check/coverage` names a check that the project expects and that did not run.
 
+`run_tests(coverage=True)` also measures coverage, in each language. The result shows the share of
+lines that ran and the files with the largest gaps. `result.coverage` has all files. If there is no
+coverage, the tests still run and the result says why:
+
+- `py` needs coverage.py, and Vis can install it.
+- Vitest needs `@vitest/coverage-v8` in the project. Jest, Bun and Node measure on their own.
+- Rust needs the rustup component `llvm-tools`. Vis installs it when the session may write to the
+  folder of rustup. The first run builds the packages of the workspace once more.
+
 `format` writes the files you name in `paths`. Without `paths`, `rs.format(dry=True)`,
 `py.format(dry=True)` and `clj.format(dry=True)` check the whole project, like
 `cargo fmt --check`. `rs.format` also shows the lines that would change.

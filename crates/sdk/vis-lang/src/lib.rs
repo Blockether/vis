@@ -21,6 +21,7 @@
 #[cfg(feature = "assets")]
 mod assets;
 mod changes;
+pub mod coverage;
 mod edits;
 pub mod fs;
 mod join;
@@ -45,7 +46,7 @@ pub use join::{join, join_all};
 #[cfg(feature = "manifest")]
 pub use manifest::tool_row;
 pub use prepare::{Prepared, Recipe, prepare};
-pub use present::{Present, Presented, elapsed_label, present, time_reply};
+pub use present::{NO_COVERAGE, Present, Presented, elapsed_label, present, time_reply};
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
 pub use repl::{abbreviate_home, tail_lines};
 pub use results::*;

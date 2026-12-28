@@ -165,6 +165,13 @@
               "type": "integer"
             },
             {
+              "default": false,
+              "doc": "Also measure coverage: lines, branches and gaps. Bun gives no branches. Vitest needs @vitest/coverage-v8.",
+              "name": "coverage",
+              "required": false,
+              "type": "boolean"
+            },
+            {
               "default": 900,
               "doc": "Seconds before the run is abandoned.",
               "name": "timeout",

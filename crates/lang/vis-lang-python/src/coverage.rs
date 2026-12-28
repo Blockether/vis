@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_extension::{CallContext, Error};
-use vis_lang::fs::PathExt as _;
+use vis_lang::{coverage::source_line, fs::PathExt as _};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -81,8 +81,6 @@ pub(crate) async fn read(cx: &CallContext, handle: &str) -> Result<Value, Error>
 
 /// The temporary report inside a single run.
 pub const REPORT: &str = "coverage.json";
-/// How much of a line's text a gap keeps.
-pub const DETAIL_LIMIT: usize = 100;
 
 /// The JSON report of coverage.py. Only the keys that the tool reads.
 #[derive(Debug, Default, Deserialize)]
@@ -135,50 +133,14 @@ pub fn is_test_file(path: &str) -> bool {
             .any(|part| *part == "test" || *part == "tests")
 }
 
-/// The lines of a measured file, or none when it cannot be read.
-#[must_use]
-pub fn source(root: &Path, path: &str) -> Vec<String> {
-    vis_lang::fs::read_to_string(root.join(path))
-        .map(|text| text.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
-}
-
-/// Line `line` of a file, stripped and clipped, or an empty string.
-#[must_use]
-pub fn text(lines: &[String], line: usize) -> String {
-    let found = line
-        .checked_sub(1)
-        .and_then(|at| lines.get(at))
-        .map_or("", |found| found.trim());
-    crate::errors::clip(found, DETAIL_LIMIT)
-}
-
 /// Each run of statements that never ran, as one gap.
 fn line_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
-    let missing = &info.missing_lines;
-    let mut statements = info.executed_lines.clone();
-    statements.extend(missing);
-    statements.sort_unstable();
-    statements.dedup();
-    let mut gaps = Vec::new();
-    let mut current: Vec<i64> = Vec::new();
-    for line in statements.into_iter().chain(std::iter::once(-1)) {
-        if missing.contains(&line) {
-            current.push(line);
-            continue;
-        }
-        if let (Some(first), Some(last)) = (current.first(), current.last()) {
-            let start = usize::try_from(*first).unwrap_or(0);
-            gaps.push(CoverageGap {
-                line: u32::try_from(*first).unwrap_or(0),
-                end_line: u32::try_from(*last).unwrap_or(0),
-                kind: GapKind::Line,
-                detail: text(lines, start),
-            });
-            current.clear();
-        }
-    }
-    gaps
+    let ran = info.executed_lines.iter().map(|line| (*line, true));
+    let missing = info.missing_lines.iter().map(|line| (*line, false));
+    // A line in both lists is missing.
+    let statements: BTreeMap<i64, bool> = ran.chain(missing).collect();
+    let place = |(line, has_run)| Some((u32::try_from(line).ok()?, has_run));
+    vis_lang::coverage::line_gaps(statements.into_iter().filter_map(place), lines)
 }
 
 /// Each branch that never ran from a line that did, as `12 -> 14: source`.
@@ -192,14 +154,12 @@ fn branch_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
             } else {
                 end.to_string()
             };
+            let line = u32::try_from(start).unwrap_or(0);
             CoverageGap {
-                line: u32::try_from(start).unwrap_or(0),
-                end_line: u32::try_from(start).unwrap_or(0),
+                line,
+                end_line: line,
                 kind: GapKind::Branch,
-                detail: format!(
-                    "{start} -> {target}: {}",
-                    text(lines, usize::try_from(start).unwrap_or(0))
-                ),
+                detail: format!("{start} -> {target}: {}", source_line(lines, line)),
             }
         })
         .collect()
@@ -230,7 +190,7 @@ pub fn of(data: &Measured, root: &Path, report: &str) -> CoverageResult {
         if is_test_file(&name) {
             continue;
         }
-        let lines = source(root, path);
+        let lines = vis_lang::coverage::source(&root.join(path));
         let mut gaps = line_gaps(info, &lines);
         gaps.extend(branch_gaps(info, &lines));
         gaps.sort_by_key(|gap| (gap.line, gap.kind != GapKind::Line));

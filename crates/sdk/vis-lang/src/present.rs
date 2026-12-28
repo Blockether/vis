@@ -1,7 +1,7 @@
 //! The text of a result. The fields of the result stay beside it for a program.
 use crate::results::{
-    BuildResult, Diagnostic, FormatResult, Level, LintResult, ReplResult, ReplSession, TestFailure,
-    TestResult,
+    BuildResult, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind, Level,
+    LintResult, ReplResult, ReplSession, TestFailure, TestResult,
     grouped::{DiagnosticSite, Group, TestSite, group},
 };
 use serde::{Deserialize, Serialize, de::IgnoredAny};
@@ -102,6 +102,17 @@ impl Present for TestResult {
         if !self.is_passed {
             append_log(&mut text, &self.output, !has_rows);
         }
+        if let Some(coverage) = &self.coverage {
+            append_coverage(&mut text, coverage);
+        } else if let Some(why) = self
+            .output
+            .lines()
+            .find(|line| line.starts_with(NO_COVERAGE))
+            && !text.contains(why)
+        {
+            text.push('\n');
+            text.push_str(why);
+        }
         time_first_line(&mut text, self.duration_ms);
         text
     }
@@ -148,6 +159,60 @@ impl Present for ReplResult {
 impl Present for ReplSession {
     fn text(&self) -> String {
         format!("{} · {}", self.language, self.state)
+    }
+}
+
+/// The start of the output line that says why a run has no coverage.
+pub const NO_COVERAGE: &str = "No coverage:";
+
+/// The share that ran, then the least covered files with the lines that never ran.
+fn append_coverage(text: &mut String, coverage: &CoverageResult) {
+    const FILES: usize = 5;
+    const PLACES: usize = 6;
+    if coverage.total == 0 {
+        text.push_str(&format!(
+            "\n{NO_COVERAGE} the run measured no source file. Look at the coverage settings of the project."
+        ));
+        return;
+    }
+    text.push_str(&format!(
+        "\nCoverage: {:.1}% of {} ({}/{})",
+        coverage.percent(),
+        coverage.unit,
+        coverage.covered,
+        coverage.total
+    ));
+    if let Some(percent) = coverage.branch_percent() {
+        text.push_str(&format!(
+            ", {percent:.1}% of branches ({}/{})",
+            coverage.branches_covered, coverage.branches_total
+        ));
+    }
+    let is_partial = |file: &&FileCoverage| file.covered < file.total;
+    for file in coverage.files.iter().filter(is_partial).take(FILES) {
+        text.push_str(&format!("\n{:.1}% {}", file.percent(), file.path));
+        let mut places: Vec<_> = file
+            .gaps
+            .iter()
+            .filter(|gap| gap.kind != GapKind::Branch && gap.line != 0)
+            .map(|gap| match gap.end_line {
+                end if end > gap.line => format!("{}-{end}", gap.line),
+                _ => gap.line.to_string(),
+            })
+            .collect();
+        let left = hidden(places.len(), PLACES);
+        places.truncate(PLACES);
+        if !places.is_empty() {
+            text.push_str(&format!(" never ran: {}", places.join(", ")));
+        }
+        if let Some(left) = left {
+            text.push_str(&format!(" and {left} more"));
+        }
+    }
+    if let Some(left) = hidden(coverage.files.iter().filter(is_partial).count(), FILES) {
+        text.push_str(&format!(
+            "\n… {left} more files in result[\"coverage\"][\"files\"]"
+        ));
     }
 }
 

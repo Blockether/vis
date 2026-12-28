@@ -2,6 +2,7 @@
 use crate::{
     cargo_json::{self, Event, Metadata, Reason, TargetKind},
     checks::{Found, diagnostics, directory, findings},
+    coverage::{self, Coverage, Meter},
     errors::failed,
     toolchain,
 };
@@ -10,7 +11,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool, schemars};
 use vis_lang::{
-    BuildArtifact, BuildResult, Declaration, LintResult, Presenter, Signal, TestFailure,
+    BuildArtifact, BuildResult, Declaration, LintResult, Prepared, Presenter, Signal, TestFailure,
     TestResult, ToolRun, run, tool_row,
 };
 
@@ -195,13 +196,9 @@ impl CargoArgs {
     }
 }
 
-#[derive(Debug, Default, Deserialize, ExtensionArgs)]
-struct TestArgs {
-    #[serde(flatten)]
-    cargo: CargoArgs,
-    /// Test target roots relative to cwd (e.g. src/lib.rs or tests/start.rs) from one package.
-    #[serde(default)]
-    paths: vis_lang::OneOrMany,
+/// Which tests of the built targets run.
+#[derive(Debug, Default, Deserialize, ExtensionArgs, schemars::JsonSchema)]
+struct Filter {
     /// Run tests whose name contains this text. Cargo still builds all test targets: add paths
     /// to build one.
     #[serde(default)]
@@ -209,9 +206,24 @@ struct TestArgs {
     /// Match the full test name instead of a substring.
     #[serde(default)]
     exact: bool,
+}
+
+#[derive(Debug, Default, Deserialize, ExtensionArgs)]
+struct TestArgs {
+    #[serde(flatten)]
+    cargo: CargoArgs,
+    /// Test target roots relative to cwd (e.g. src/lib.rs or tests/start.rs) from one package.
+    #[serde(default)]
+    paths: vis_lang::OneOrMany,
+    #[serde(flatten)]
+    filter: Filter,
     /// Continue with the remaining test binaries after a failure.
     #[serde(default)]
     no_fail_fast: bool,
+    /// Also measure coverage: the lines of the tested packages that ran, and the gaps. The first
+    /// run builds the packages of the workspace once more.
+    #[serde(default)]
+    coverage: bool,
 }
 
 impl TestArgs {
@@ -270,7 +282,9 @@ impl TestArgs {
     }
 
     fn argv(&self) -> Result<Vec<String>, Error> {
-        if self.keyword.starts_with('-') || (self.exact && self.keyword.is_empty()) {
+        if self.filter.keyword.starts_with('-')
+            || (self.filter.exact && self.filter.keyword.is_empty())
+        {
             return Err(failed(
                 "Pass a test name as keyword; exact requires a keyword",
             ));
@@ -286,9 +300,9 @@ impl TestArgs {
         if self.no_fail_fast {
             argv.push("--no-fail-fast".into());
         }
-        if !self.keyword.is_empty() {
-            argv.extend(["--".into(), self.keyword.clone()]);
-            if self.exact {
+        if !self.filter.keyword.is_empty() {
+            argv.extend(["--".into(), self.filter.keyword.clone()]);
+            if self.filter.exact {
                 argv.push("--exact".into());
             }
         }
@@ -361,14 +375,33 @@ impl Tool for TestTool {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
             let attempt = async || run_tests(cx, &args).await;
-            let ((done, asked), prepared) = toolchain::ready(cx, &args.cargo.cwd, attempt).await?;
-            let result = test_result(&done);
+            let (tested, prepared) = toolchain::ready(cx, &args.cargo.cwd, attempt).await?;
+            let Tested {
+                done,
+                asked,
+                coverage,
+            } = tested;
+            let mut result = test_result(&done);
+            // A run without a test has nothing to measure.
+            let tools = if let Some(coverage) = coverage.filter(|_| result.total > 0) {
+                let cwd = directory(cx, &args.cargo.cwd).await?;
+                let is_workspace = args.cargo.workspace;
+                let run = coverage::Finished {
+                    cwd: &cwd,
+                    done: &done,
+                    asked: &asked,
+                    is_workspace,
+                };
+                coverage.add_to(cx, &run, &mut result).await
+            } else {
+                Prepared::Ready
+            };
             let headline = headline(&args, &asked, &done, &result);
             let mut shown = vis_lang::present(result);
             if let Some(headline) = headline {
                 replace_headline(&mut shown.text, &headline);
             }
-            vis_extension::encode_result(shown.noted(&prepared))
+            vis_extension::encode_result(shown.noted(&tools).noted(&prepared))
         })
     }
 }
@@ -394,8 +427,16 @@ fn scope_args(argv: &mut Vec<String>, flags: impl IntoIterator<Item = String>) {
     argv.splice(pos..pos, flags);
 }
 
-/// Run the tests. Also returns the names of the packages that the command selects.
-async fn run_tests(cx: &CallContext, args: &TestArgs) -> Result<(ToolRun, Vec<String>), Error> {
+/// A finished test run.
+struct Tested {
+    done: ToolRun,
+    /// The names of the packages that the command selects.
+    asked: Vec<String>,
+    /// How to read its coverage, if the call wants it.
+    coverage: Option<Coverage>,
+}
+
+async fn run_tests(cx: &CallContext, args: &TestArgs) -> Result<Tested, Error> {
     let mut argv = args.argv()?;
     let cwd = directory(cx, &args.cargo.cwd).await?;
     if !args.paths.0.is_empty() {
@@ -414,8 +455,23 @@ async fn run_tests(cx: &CallContext, args: &TestArgs) -> Result<(ToolRun, Vec<St
     }
     let limit = crate::tools::limit(args.cargo.timeout)?;
     let asked = asked_packages(&argv);
-    let done = run(cx, argv).cwd(cwd).timeout(limit).await?;
-    Ok((args.cargo.checked_target(done)?, asked))
+    let coverage = if args.coverage {
+        Some(Coverage::new(cx, &cwd).await?)
+    } else {
+        None
+    };
+    let meter = coverage.as_ref().and_then(Coverage::meter);
+    scope_args(&mut argv, meter.map(Meter::flags).unwrap_or_default());
+    let mut cargo = run(cx, argv).cwd(cwd).timeout(limit);
+    if let Some((name, value)) = meter.map(Meter::env) {
+        cargo = cargo.env(name, value);
+    }
+    let done = args.cargo.checked_target(cargo.await?)?;
+    Ok(Tested {
+        done,
+        asked,
+        coverage,
+    })
 }
 
 fn asked_packages(argv: &[String]) -> Vec<String> {
@@ -442,11 +498,11 @@ fn headline(
             &compile_errors(&CargoOutput::parse(&done.out).messages),
         );
     }
-    if args.keyword.is_empty() || result.skipped > 0 {
+    if args.filter.keyword.is_empty() || result.skipped > 0 {
         return None;
     }
-    let keyword = &args.keyword;
-    Some(if args.exact {
+    let keyword = &args.filter.keyword;
+    Some(if args.filter.exact {
         format!("No tests ran: no test has the full name {keyword:?}.")
     } else {
         format!("No tests ran: no test matches the keyword {keyword:?}.")
@@ -914,7 +970,10 @@ mod tests {
         }
         assert!(
             TestArgs {
-                keyword: "--list".into(),
+                filter: Filter {
+                    keyword: "--list".into(),
+                    ..Filter::default()
+                },
                 ..Default::default()
             }
             .argv()

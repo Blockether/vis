@@ -31,6 +31,16 @@ after Cargo builds the targets. Builds and tests use the project's target
 directory, and Cargo lets one of them build at a time across sessions. Checks use
 `checks` inside that directory, so they do not wait for a build or a test run.
 
+## Coverage
+
+`rs.run_tests(coverage=True)` measures the lines of the tested packages. The code is in
+`src/coverage.rs`. A small wrapper adds `-C instrument-coverage` to the packages of the workspace
+only, so Cargo builds no dependency again. The programs go to `coverage` inside the target
+directory. The tools need the rustup component `llvm-tools` and install it once. Without it the
+tests run, and the result says why there is no coverage.
+
+The numbers are those of `cargo llvm-cov`, but doctests count too. Stable Rust measures no branches.
+
 ## REPL
 
 The driver builds REPL dependencies in its own scratch directory. A second

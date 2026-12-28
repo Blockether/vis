@@ -342,6 +342,58 @@ async fn a_member_of_a_workspace_installs_at_the_root() {
 }
 
 #[tokio::test]
+async fn coverage_names_the_lines_that_never_ran() {
+    let place = Place::new("coverage");
+    place.write("package.json", r#"{"type": "module"}"#);
+    place.write(
+        "lib.js",
+        "export function sign(n) {\n  return n > 0;\n}\nexport function unused() {\n  return 1;\n}\n",
+    );
+    place.write(
+        "lib.test.js",
+        "import test from 'node:test';\nimport { sign } from './lib.js';\ntest('a', () => { sign(1); });\n",
+    );
+    session(async |host| {
+        let given = json!({"coverage": true, "runtime": "node"});
+        let measured = call(host, &place.0, "run_tests", given).await;
+        let coverage = &measured.answer["value"]["coverage"];
+        assert_eq!(coverage["files"].as_array().unwrap().len(), 1, "{coverage}");
+        assert_eq!(
+            (&coverage["covered"], &coverage["total"]),
+            (&json!(4), &json!(6))
+        );
+        let text = measured.text();
+        assert!(text.contains("Coverage: 66.7% of lines (4/6)"), "{text}");
+        assert!(text.contains("lib.js never ran: 5-6"), "{text}");
+        let plain = call(host, &place.0, "run_tests", json!({"runtime": "node"})).await;
+        assert!(
+            plain.answer["value"]
+                .get("coverage")
+                .is_none_or(Value::is_null)
+        );
+        assert!(!plain.text().contains("overage"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn vitest_without_its_coverage_package_still_runs_the_tests() {
+    let place = Place::with_npm("no-coverage");
+    place.write("package.json", VITEST);
+    session(async |host| {
+        let done = call(host, &place.0, "run_tests", json!({"coverage": true})).await;
+        let text = done.text();
+        assert!(text.contains("1 passed"), "{text}");
+        assert!(
+            text.contains("No coverage: Vitest needs the package @vitest/coverage-v8"),
+            "{text}"
+        );
+        assert!(!done.ran.iter().any(|argv| argv.contains("--coverage")));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn findings_in_files_that_git_ignores_are_not_findings_of_the_project() {
     let place = Place::new("ignored");
     let work = place.0.join("work");

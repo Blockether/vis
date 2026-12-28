@@ -1,9 +1,9 @@
 //! The text of each result of a language tool, as an agent and a user read it.
 use serde_json::{Value, json};
 use vis_lang::{
-    BuildArtifact, BuildResult, CoverageResult, Diagnostic, FileCoverage, FormatResult, Level,
-    LintResult, Present, ReplResult, ReplSession, TestFailure, TestResult, elapsed_label, present,
-    time_reply,
+    BuildArtifact, BuildResult, CoverageGap, CoverageResult, Diagnostic, FileCoverage,
+    FormatResult, GapKind, Level, LintResult, Present, ReplResult, ReplSession, TestFailure,
+    TestResult, elapsed_label, present, time_reply,
 };
 
 /// The answer of the tool. Beside its text it is the plain result, field for field.
@@ -301,29 +301,61 @@ fn a_run_without_a_verdict_shows_why() {
             "ż".repeat(288)
         )
     );
-    // A run that passed has no log, also when its result keeps one.
+    // A run that passed has no log. Only the reason for missing coverage shows.
     let passed = TestResult {
-        output: "No coverage: missing plugin".into(),
+        output: "log\nNo coverage: missing plugin\nmore".into(),
         ..tests(2, 0, vec![])
     };
-    assert_eq!(text(passed), "2 passed · 840ms");
+    assert_eq!(
+        text(passed),
+        "2 passed · 840ms\nNo coverage: missing plugin"
+    );
 }
 
 #[test]
-fn coverage_stays_beside_the_text() {
-    let file = FileCoverage {
-        path: "a.py".into(),
-        covered: 1,
-        total: 2,
-        ..FileCoverage::default()
+fn coverage_shows_its_share_and_the_least_covered_files() {
+    let file = |path: &str, covered, gaps: &[(u32, u32)]| FileCoverage {
+        path: path.into(),
+        covered,
+        total: 9,
+        branches_covered: 1,
+        branches_total: 2,
+        gaps: gaps
+            .iter()
+            .map(|&(line, end_line)| CoverageGap {
+                line,
+                end_line,
+                kind: GapKind::Line,
+                ..CoverageGap::default()
+            })
+            .collect(),
     };
-    let result = TestResult {
-        coverage: Some(CoverageResult::of("rust", "lines", vec![file], "r".into())),
+    let result = |files| TestResult {
+        coverage: Some(CoverageResult::of("rust", "lines", files, "r".into())),
         ..tests(1, 0, vec![])
     };
-    let answer = shown(result);
-    assert_eq!(answer["text"], "1 passed · 840ms");
+    let long: Vec<_> = (1..9).map(|line| (line, line)).collect();
+    let answer = shown(result(vec![
+        file("full.py", 9, &[]),
+        file("a.py", 7, &[(3, 3), (5, 8)]),
+        file("b.py", 1, &long),
+    ]));
+    assert_eq!(
+        answer["text"],
+        "1 passed · 840ms\n\
+         Coverage: 63.0% of lines (17/27), 50.0% of branches (3/6)\n\
+         11.1% b.py never ran: 1, 2, 3, 4, 5, 6 and 2 more\n\
+         77.8% a.py never ran: 3, 5-8"
+    );
     assert_eq!(answer["coverage"]["files"][0]["covered"], 1);
+    let nothing = text(result(vec![]));
+    assert!(
+        nothing.contains("\nNo coverage: the run measured no source file."),
+        "{nothing}"
+    );
+    let many = (0..7).map(|at| file(&format!("{at}.py"), 2, &[]));
+    let text = text(result(many.collect()));
+    assert!(text.ends_with("4.py\n… 2 more files in result[\"coverage\"][\"files\"]"));
 }
 
 #[test]

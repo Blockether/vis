@@ -26,6 +26,7 @@ fn declaration_names_the_js_tools_without_implementations() {
             "cwd",
             "keyword",
             "max_failures",
+            "coverage",
             "timeout",
             "runtime"
         ]

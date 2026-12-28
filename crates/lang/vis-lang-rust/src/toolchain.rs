@@ -6,6 +6,7 @@
 use crate::{checks::directory, errors::failed};
 use std::{
     collections::HashMap,
+    path::Path,
     sync::LazyLock,
     time::{Duration, Instant},
 };
@@ -131,6 +132,42 @@ pub(crate) async fn ready<T>(
     let execute = async |argv: Argv| run(cx, argv).cwd(&cwd).timeout(INSTALL_TIMEOUT).await;
     let prepared = install(missing, &place, started, is_on, execute).await?;
     Ok((attempt().await?, prepared))
+}
+
+/// Install a component that `folder` of a toolchain lacks. rustup names a toolchain after its
+/// folder in `toolchains`.
+pub(crate) async fn component(
+    cx: &CallContext,
+    cwd: &Path,
+    folder: &Path,
+    component: &str,
+) -> Result<Prepared, Error> {
+    let started = Instant::now();
+    let name = folder.ancestors().find_map(|at| {
+        let is_toolchain = at.parent()?.file_name()? == "toolchains";
+        is_toolchain.then(|| at.file_name())?
+    });
+    let Some(name) = name.map(|name| name.to_string_lossy().into_owned()) else {
+        return Err(failed(format!(
+            "{} has no {component}, and rustup did not install this Rust. Install the LLVM tools the way this Rust was installed.",
+            folder.display()
+        )));
+    };
+    let missing = Missing::Download {
+        what: format!("{component} of the toolchain {name}"),
+        install: words(&[
+            "rustup",
+            "component",
+            "add",
+            "--toolchain",
+            &name,
+            component,
+        ]),
+    };
+    let is_on = cx.setting_or(SETTING, true).await?;
+    let place = cwd.to_string_lossy();
+    let execute = async |argv: Argv| run(cx, argv).cwd(cwd).timeout(INSTALL_TIMEOUT).await;
+    install(missing, &place, started, is_on, execute).await
 }
 
 /// The end of the last install, and why it failed.

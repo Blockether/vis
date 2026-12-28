@@ -43,6 +43,8 @@ struct Args {
     max_failures: Option<Value>,
     timeout: Option<Value>,
     #[serde(deserialize_with = "or_default")]
+    coverage: bool,
+    #[serde(deserialize_with = "or_default")]
     lint: Option<bool>,
     #[serde(deserialize_with = "or_default")]
     runtime: String,
