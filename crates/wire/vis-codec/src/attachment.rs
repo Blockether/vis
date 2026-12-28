@@ -36,7 +36,7 @@ pub fn pack(data: &[u8]) -> Packed<'_> {
     if data.len() >= MIN_BYTES
         && let Ok(frame) = compression::compress(data)
         && (frame.len() as u64) * 100 <= (100 - MIN_SAVING_PERCENT) * (data.len() as u64)
-        && compression::decompress(&frame, data.len()).is_ok_and(|decoded| decoded == data)
+        && compression::is_frame_of(&frame, data)
     {
         return Packed {
             codec: ZSTD,

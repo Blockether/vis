@@ -3824,6 +3824,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vis-contract",
+ "vis-testkit",
 ]
 
 [[package]]

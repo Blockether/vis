@@ -22,15 +22,17 @@ Apple M4 Max arm64, Rust 1.100.1, release profile, best of 7 runs.
 
 ## Zstandard
 
-The codec compresses the embedded assets and the session snapshot payload. The store keeps plain TEXT and JSON. The `zstd` CLI can recover the exact input from encoder output.
+The codec compresses the embedded assets, session snapshots, requests to providers and the rows of the store from 1 KiB. The `zstd` CLI can recover the exact input from encoder output.
 
 `ruzstd` 0.9.1 omits the size in its header. The codec adds it without changing blocks or checksum. The decoder checks size and window limits before allocation, then length, checksum and frame end.
 
-Apple M4 Max arm64, Rust 1.100.1, release profile, 20 runs after three warmups, 1 MiB of session-like JSON.
+Each thread keeps one encoder and one decoder. The matcher of the codec (`compression/blocks.rs`) finds the same matches as the one of `ruzstd` with a table of the size of the payload, so the frames have the same bytes.
+
+Apple M4 Max arm64, Rust 1.101.0, release profile, 20 runs after three warmups, 1 MiB of session-like JSON.
 
 | Encoder | Frame bytes | Percent of input | Encode | Decode |
 | --- | ---: | ---: | ---: | ---: |
-| `ruzstd` fastest | 138,732 | 13.23% | 5.983 ms | 1.920 ms |
+| `ruzstd` fastest | 138,732 | 13.23% | 2.704 ms | 0.896 ms |
 
 ```sh
 cargo run -j3 --release -p vis-codec --example measure_zstd -- target/codec-pure

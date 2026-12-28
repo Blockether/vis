@@ -16,6 +16,7 @@ parking_lot = "=0.12.5"
 [dev-dependencies]
 # The replay of the fuzz targets reads the types of the contract.
 vis-contract = { path = "../vis-contract" }
+vis-testkit = { path = "../../testkit" }
 
 [lints]
 workspace = true

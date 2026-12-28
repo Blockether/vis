@@ -1,7 +1,17 @@
 //! One content-sized Zstandard frame. The default encoder and the decoder are pure Rust.
 
-use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
-use std::fmt;
+mod blocks;
+
+use blocks::{BLOCK, Blocks};
+use ruzstd::{
+    decoding::{BlockDecodingStrategy, FrameDecoder},
+    encoding::{CompressionLevel, FrameCompressor},
+};
+use std::{
+    cell::Cell,
+    fmt,
+    io::{self, Cursor, Write},
+};
 
 const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 pub const MAX_EXPANDED_BYTES: usize = i32::MAX as usize;
@@ -44,33 +54,64 @@ pub fn compress(data: &[u8]) -> Result<Vec<u8>, Error> {
     compress_rust(data)
 }
 
+type Encoder = FrameCompressor<Cursor<Vec<u8>>, Vec<u8>, Blocks>;
+
+/// A thread keeps the copy of its last payload up to this size.
+const KEPT_BYTES: usize = 256 * 1024;
+
+thread_local! {
+    // The encoder and the decoder make hundreds of tables. Each thread makes them once.
+    static ENCODER: Cell<Option<Box<Encoder>>> = const { Cell::new(None) };
+    static DECODER: Cell<Option<Box<FrameDecoder>>> = const { Cell::new(None) };
+}
+
 fn compress_rust(data: &[u8]) -> Result<Vec<u8>, Error> {
-    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
-    let mut frame = compress_to_vec(data, CompressionLevel::Fastest);
-    // The encoder writes a window descriptor but no size or dictionary id.
-    // Install a sized frame header. The blocks and content checksum do not change.
+    let mut encoder = ENCODER.take().unwrap_or_else(|| {
+        let blocks = Blocks::default();
+        Box::new(Encoder::new_with_matcher(blocks, CompressionLevel::Fastest))
+    });
+    let mut blocks = encoder.replace_matcher(Blocks::default());
+    blocks.start(data.len());
+    encoder.replace_matcher(blocks);
+    let mut source = encoder.take_source().unwrap_or_default().into_inner();
+    source.clear();
+    source.extend_from_slice(data);
+    encoder.set_source(Cursor::new(source));
+    // Room for the larger header, and for the usual size of a frame of JSON.
+    encoder.set_drain(Vec::with_capacity((data.len() / 3).saturating_add(64)));
+    encoder.compress();
+    let frame = encoder.take_drain().unwrap_or_default();
+    if data.len() > KEPT_BYTES {
+        encoder.take_source();
+    }
+    ENCODER.set(Some(encoder));
+    with_size(frame, data.len())
+}
+
+/// The encoder writes a window descriptor but no size or dictionary id.
+/// Install a sized frame header. The blocks and content checksum do not change.
+fn with_size(mut frame: Vec<u8>, n: usize) -> Result<Vec<u8>, Error> {
     if frame.len() < 6 || !frame.starts_with(&MAGIC) || frame[4] & !4 != 0 {
         return Err(Error::Compress);
     }
-    let n = data.len();
     let window = window_size(frame[5]);
     let single_segment = n as u64 <= window;
     if single_segment {
         frame[4] |= 0x20;
     }
-    let size = match n {
-        0..=255 => vec![n as u8],
+    let (size, width) = match n {
+        0..=255 => (n, 1),
         256..=65_791 => {
             frame[4] |= 0x40;
-            ((n - 256) as u16).to_le_bytes().to_vec()
+            (n - 256, 2)
         }
         _ => {
             frame[4] |= 0x80;
-            (n as u32).to_le_bytes().to_vec()
+            (n, 4)
         }
     };
     let index = if single_segment { 5 } else { 6 };
-    frame.splice(index..6, size);
+    frame.splice(index..6, size.to_le_bytes().into_iter().take(width));
     Ok(frame)
 }
 
@@ -113,37 +154,101 @@ fn header(frame: &[u8]) -> Result<(u64, u64), Error> {
 /// Expand exactly one frame. Check the content size and bound the decoder's
 /// window before allocation. Do not copy more than the declared size.
 pub fn decompress(frame: &[u8], max_size: usize) -> Result<Vec<u8>, Error> {
-    let (size, window) = header(frame)?;
-    let limit = max_size.min(MAX_EXPANDED_BYTES);
-    if size > limit as u64 {
-        return Err(Error::TooLarge { size, limit });
+    let bounds = Bounds::read(frame, max_size)?;
+    // A few bytes can declare any size, so the first request follows the bytes that are there.
+    let likely = BLOCK.max(frame.len().saturating_mul(32));
+    let mut out = Vec::with_capacity(likely.min(bounds.size as usize));
+    expand(frame, &bounds, &mut out)?;
+    Ok(out)
+}
+
+/// Whether `frame` is one frame that expands to exactly `data`.
+pub fn is_frame_of(frame: &[u8], data: &[u8]) -> bool {
+    let mut rest = Rest(data);
+    Bounds::read(frame, data.len()).is_ok_and(|bounds| expand(frame, &bounds, &mut rest).is_ok())
+        && rest.0.is_empty()
+}
+
+/// Compares what is written to it with the bytes that must come.
+struct Rest<'a>(&'a [u8]);
+
+impl Write for Rest<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .strip_prefix(bytes)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        Ok(bytes.len())
     }
-    // A standard frame can have a window larger than its content, especially
-    // for small payloads. Bound overhead independently of the output limit.
-    let window_limit = (limit as u64).max(128 * 1024);
-    if window > window_limit {
-        return Err(Error::TooLarge {
-            size: window,
-            limit: window_limit as usize,
-        });
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
-    let mut input = frame;
-    let mut reader = FrameDecoder::new();
-    reader.set_max_window_size(window_limit);
+}
+
+/// What a frame declares, inside the limits of the caller.
+struct Bounds {
+    size: u64,
+    window: u64,
+    max_window: u64,
+}
+
+impl Bounds {
+    fn read(frame: &[u8], max_size: usize) -> Result<Self, Error> {
+        let (size, window) = header(frame)?;
+        let limit = max_size.min(MAX_EXPANDED_BYTES);
+        if size > limit as u64 {
+            return Err(Error::TooLarge { size, limit });
+        }
+        // A standard frame can have a window larger than its content, especially
+        // for small payloads. Bound overhead independently of the output limit.
+        let limit = limit.max(BLOCK);
+        let max_window = limit as u64;
+        if window > max_window {
+            return Err(Error::TooLarge {
+                size: window,
+                limit,
+            });
+        }
+        Ok(Self {
+            size,
+            window,
+            max_window,
+        })
+    }
+}
+
+fn expand(frame: &[u8], bounds: &Bounds, out: &mut impl Write) -> Result<(), Error> {
+    let mut reader = DECODER.take().unwrap_or_default();
+    reader.set_max_window_size(bounds.max_window);
+    read_blocks(&mut reader, frame, bounds.size, out)?;
+    // A thread does not keep a large window, nor a decoder that stopped in a frame.
+    if bounds.window <= BLOCK as u64 {
+        DECODER.set(Some(reader));
+    }
+    Ok(())
+}
+
+fn read_blocks(
+    reader: &mut FrameDecoder,
+    mut input: &[u8],
+    size: u64,
+    out: &mut impl Write,
+) -> Result<(), Error> {
     reader.init(&mut input).map_err(|_| Error::InvalidFrame)?;
-    let mut out = Vec::with_capacity((size as usize).min(128 * 1024));
+    let mut left = size;
     while !reader.is_finished() {
         reader
             .decode_blocks(&mut input, BlockDecodingStrategy::UptoBlocks(1))
             .map_err(|_| Error::InvalidFrame)?;
-        if reader.can_collect() as u64 > size - out.len() as u64 {
-            return Err(Error::SizeMismatch);
-        }
+        left = left
+            .checked_sub(reader.can_collect() as u64)
+            .ok_or(Error::SizeMismatch)?;
         reader
-            .collect_to_writer(&mut out)
+            .collect_to_writer(&mut *out)
             .map_err(|_| Error::InvalidFrame)?;
     }
-    if out.len() as u64 != size {
+    if left != 0 {
         return Err(Error::SizeMismatch);
     }
     if !input.is_empty() {
@@ -154,7 +259,7 @@ pub fn decompress(frame: &[u8], max_size: usize) -> Result<Vec<u8>, Error> {
     {
         return Err(Error::InvalidChecksum);
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Expand a small asset packed by vis-gen.
@@ -169,6 +274,10 @@ pub fn embedded(frame: &'static [u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_testkit::heap::{Counting, used};
+
+    #[global_allocator]
+    static HEAP: Counting = Counting;
 
     #[test]
     fn content_size_boundaries_and_empty_frame() {
@@ -180,6 +289,80 @@ mod tests {
             let frame = compress(&data).unwrap();
             assert_eq!(decompress(&frame, n).unwrap(), data);
         }
+    }
+
+    /// Bytes with repeats of many lengths, noise and long runs.
+    fn mixed(n: usize) -> Vec<u8> {
+        let mut state = 0x9E37_79B9_u32;
+        let mut out = Vec::with_capacity(n + 64);
+        while out.len() < n {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            match state >> 30 {
+                0 => out.extend_from_slice(&state.to_le_bytes()),
+                1 => out.extend_from_slice(format!("{{\"id\":{},\"at\":", state >> 20).as_bytes()),
+                2 => out.extend(std::iter::repeat_n(b' ', (state >> 24) as usize & 31)),
+                _ => {
+                    let from = (state >> 8) as usize % (out.len() + 1);
+                    let to = out.len().min(from + (state >> 26) as usize);
+                    out.extend_from_within(from..to);
+                }
+            }
+        }
+        out.truncate(n);
+        out
+    }
+
+    /// Stored frames and embedded assets are compared as bytes, so the blocks are the ones of `ruzstd`.
+    #[test]
+    fn a_used_encoder_writes_the_same_blocks_as_a_new_one() {
+        let around = |n: usize| [n - 1, n, n + 1];
+        let mut sizes: Vec<_> = (0..64).chain((64..12_000).step_by(397)).collect();
+        sizes.extend([BLOCK, 2 * BLOCK, 3 * BLOCK].into_iter().flat_map(around));
+        sizes.extend([2 * BLOCK + 9_000, 700_001, 30]);
+        for n in sizes {
+            let mut one_byte = mixed(n);
+            let last = n.saturating_sub(BLOCK);
+            one_byte[last..].fill(7);
+            for data in [mixed(n), one_byte] {
+                let theirs =
+                    ruzstd::encoding::compress_to_vec(&data[..], CompressionLevel::Fastest);
+                assert_eq!(
+                    compress(&data).unwrap(),
+                    with_size(theirs, n).unwrap(),
+                    "{n}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_belongs_to_its_bytes_only() {
+        let data = mixed(300_000);
+        let frame = compress(&data).unwrap();
+        assert!(is_frame_of(&frame, &data));
+        assert!(!is_frame_of(&frame, &data[1..]));
+        assert!(!is_frame_of(&frame, &data[..data.len() - 1]));
+        for at in [0, 131_072, 299_999] {
+            let mut other = data.clone();
+            other[at] ^= 1;
+            assert!(!is_frame_of(&frame, &other), "{at}");
+        }
+        assert!(is_frame_of(&frame, &data), "a failure leaves no trace");
+    }
+
+    /// The gateway packs each step and each request, most of them smaller than 10 KiB.
+    #[test]
+    fn a_thread_uses_its_tables_again() {
+        let data = mixed(10_000);
+        let frame = compress(&data).unwrap();
+        assert_eq!(decompress(&frame, data.len()).unwrap(), data);
+        let (_, write) = used(|| compress(&data));
+        // `ruzstd` asks for 130 KiB for each frame.
+        assert!(write.bytes <= 270_000 && write.requests <= 200, "{write:?}");
+        let (_, read) = used(|| decompress(&frame, data.len()));
+        assert_eq!((read.requests, read.bytes), (1, data.len()));
+        let (_, check) = used(|| is_frame_of(&frame, &data));
+        assert_eq!(check.requests, 0);
     }
 
     #[test]
