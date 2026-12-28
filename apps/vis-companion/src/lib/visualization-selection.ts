@@ -1,5 +1,5 @@
-export type VisualPick = {variant: number; label: string; path: string; comment: string};
-type PickMessage = Omit<VisualPick, 'comment' | 'variant'> & {box: {left: number; top: number; bottom: number}};
+export type VisualPick = {variant: number; label: string; path: string; comment: string; comment_group?: string};
+type PickMessage = Omit<VisualPick, 'comment' | 'variant' | 'comment_group'> & {box: {left: number; top: number; bottom: number}};
 
 export function isVisualPick(value: unknown): value is PickMessage {
   const item = value as PickMessage;
@@ -60,7 +60,7 @@ export const VISUALIZATION_SELECTION = `
       const index = Array.prototype.indexOf.call(el.parentElement.children, el) + 1;
       parts.unshift(el.localName + ':nth-child(' + index + ')');
     }
-    const label = node.getAttribute('aria-label') || node.getAttribute('alt') || node.title
+    const label = node.getAttribute('aria-label') || node.getAttribute('alt') || node.title || node.getAttribute('placeholder')
       || node.innerText || node.textContent;
     return {label: (String(label || '').trim().replace(/\\s+/g, ' ') || node.localName).slice(0, 80),
       path: parts.join(' > ').slice(-320)};

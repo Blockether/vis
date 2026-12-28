@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/uuid';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { designPrompt, previewEdits, PreviewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { useBackLayer } from '../lib/edge-back';
@@ -80,8 +81,11 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   const [allPicks, setPicks] = useState<VisualPick[]>([]);
   const variant = controls?.active ?? 0;
   const picks = useMemo(() => allPicks.filter(pick => pick.variant === variant), [allPicks, variant]);
-  const [editor, setEditor] = useState<{path: string; frame: HTMLIFrameElement; box: {left: number; top: number; bottom: number}}>();
-  const current = picks.find(pick => pick.path === editor?.path);
+  const [editor, setEditor] = useState<{id: string; members: VisualPick[]; frame: HTMLIFrameElement; box: {left: number; top: number; bottom: number}}>();
+  const current = editor?.members[0];
+  const selected = useMemo(() => editor
+    ? [...picks.filter(pick => !editor.members.some(item => item.path === pick.path)), ...editor.members]
+    : picks, [picks, editor]);
   const viewport = useSandboxViewport();
   const [known] = useState(() => fill ? undefined : visualizationHeight(heightKey));
   const [height, setHeight] = useState(known ?? 320);
@@ -167,9 +171,9 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     if (!element || !ready) return;
     const accent = getComputedStyle(element).getPropertyValue('--color-accent-ink');
     element.contentWindow?.postMessage({
-      visualPicking: picking, accent, paths: picks.map(pick => pick.path),
+      visualPicking: picking, accent, paths: selected.map(pick => pick.path),
     }, '*');
-  }, [ready, picking, picks]);
+  }, [ready, picking, selected]);
 
   useEffect(() => {
     const element = frame.current;
@@ -182,10 +186,18 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
       const pick = event.data?.visualPick;
       if (!isVisualPick(pick)) return;
       const {label, path, box} = pick;
-      if (!picks.some(item => item.path === path)) {
-        edits.edit({variant, label, path, comment: ''});
-      }
-      setEditor({path, frame: element, box});
+      const saved = picks.find(item => item.path === path);
+      const id = saved?.comment_group ?? randomUuid();
+      setEditor(open => {
+        if (open?.members.some(item => item.path === path)) return open;
+        if (open && !saved) {
+          const member = {variant, label, path, comment: open.members[0].comment, comment_group: open.id};
+          return {...open, members: [...open.members, member], box};
+        }
+        const members = saved?.comment_group ? picks.filter(item => item.comment_group === id)
+          : [saved ?? {variant, label, path, comment: ''}];
+        return {id, members, frame: element, box};
+      });
     };
     window.addEventListener('message', receive);
     return () => {
@@ -219,21 +231,26 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
         </div>
       </div>
       {editor && current && (
-        <VisualizationComment key={current.path} pick={current} frame={editor.frame} box={editor.box}
+        <VisualizationComment key={editor.id} pick={current} members={editor.members} frame={editor.frame} box={editor.box}
           close={() => setEditor(undefined)}
-          change={comment => edits.edit({...current, comment})}
-          remove={() => {
-            edits.edit({variant, path: current.path, remove: true});
-            setEditor(undefined);
+          unselect={path => {
+            const members = editor.members.filter(item => item.path !== path);
+            if (current.comment) edits.edit({variant, path, remove: true});
+            setEditor(members.length ? {...editor, members} : undefined);
+          }}
+          change={comment => {
+            for (const member of editor.members) {
+              edits.edit({...member, comment, comment_group: editor.id});
+            }
           }} />
       )}
       <VisualizationControls view={controls ?? emptyView} expand={expand} collapse={onClose}
-        picking={picking} picks={picks} togglePicking={() => setPicking(!picking)}
+        picking={picking} picks={selected} togglePicking={() => setPicking(!picking)}
         edit={edits.edit}
         prepare={prepare && controls ? () => {
           const name = controls.variants[controls.active] || source.replace(/\.visualize\.html$/, '');
-          const label = picks.length ? picks.map(pick => pick.label).join(', ') : name;
-          prepare(designPrompt(source, controls, picks), label);
+          const label = selected.length ? selected.map(pick => pick.label).join(', ') : name;
+          prepare(designPrompt(source, controls, selected), label);
           setPicking(false);
           onClose?.();
         } : undefined} />

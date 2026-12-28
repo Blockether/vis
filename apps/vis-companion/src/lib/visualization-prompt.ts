@@ -30,9 +30,20 @@ export function designPrompt(source: string, view: VisualControls, picks: Visual
   }
   if (picks.length) {
     lines.push('Selected elements:');
+    const groups = new Map<string | VisualPick, VisualPick[]>();
     for (const pick of picks) {
-      lines.push('- ' + quote(pick.label) + ' ' + quote(pick.path));
-      if (pick.comment.trim()) lines.push('  Comment: ' + quote(pick.comment.trim()));
+      const key = pick.comment_group ?? pick;
+      const members = groups.get(key) ?? [];
+      members.push(pick);
+      groups.set(key, members);
+    }
+    for (const members of groups.values()) {
+      const comment = members[0].comment.trim();
+      if (members.length > 1) lines.push('- Group:');
+      for (const pick of members) {
+        lines.push((members.length > 1 ? '  - ' : '- ') + quote(pick.label) + ' ' + quote(pick.path));
+      }
+      if (comment) lines.push('  Comment: ' + quote(comment));
     }
   }
   return lines.join('\n');
@@ -72,11 +83,12 @@ function decode(saved: unknown) {
     const { variant, group, field, value } = edit;
     if (Number.isInteger(variant) && variant >= 0 && variant < 64) {
       if ('path' in edit) {
-        const {path, label, comment} = edit;
+        const {path, label, comment, comment_group} = edit;
         if (typeof path === 'string' && path.length && path.length <= 320
           && typeof label === 'string' && label.length && label.length <= 80
           && typeof comment === 'string' && Array.from(comment).length <= 2000) {
-          applyEdit(changes, {variant, path, label, comment});
+          const grouped = typeof comment_group === 'string' && comment_group.length > 0 && comment_group.length <= 64;
+          applyEdit(changes, {variant, path, label, comment, ...(grouped && {comment_group})});
         }
       } else changes.set('variant', { variant });
     } else if (Number.isSafeInteger(group) && group >= 0 && Number.isInteger(field) && field >= 0 && field < 12

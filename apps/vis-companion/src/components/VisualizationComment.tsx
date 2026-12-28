@@ -1,21 +1,22 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MENU_WIDTH } from './ui/menu-sizes';
 import { layoutViewport } from '../lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { hasHardwarePointer } from '../lib/pointer';
 import type { VisualPick } from '../lib/visualization-selection';
-import { TrashIcon } from './icons';
+import { CloseIcon } from './icons';
 import { DraftEditor } from './ReviewDraft';
 import { Button } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
 
-export function VisualizationComment({ pick, frame, box, change, close, remove }: {
+export function VisualizationComment({ pick, members, unselect, frame, box, change, close }: {
   pick: VisualPick;
+  members: VisualPick[];
+  unselect: (path: string) => void;
   frame: HTMLIFrameElement;
   box: { left: number; top: number; bottom: number };
   change: (comment: string) => void;
   close: () => void;
-  remove: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<MenuPosition | null>(null);
@@ -42,10 +43,31 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
     };
   }, [frame, box]);
 
-  const cancel = pick.comment ? close : remove;
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (event.target !== frame && event.target instanceof Node && !panel.current?.contains(event.target)) close();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [close, frame]);
   return (
-    <Popover open onOpenChange={cancel}>
-      <PopoverContent ref={panel} size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
+    <Popover open onOpenChange={close}>
+      <PopoverContent passive ref={panel} size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
+        <div className="flex gap-(--layout-xs) overflow-x-auto pb-(--layout-sm)">
+          {members.map(item => (
+            <div key={item.path} title={item.label}
+              className="flex min-h-6 max-w-full shrink-0 items-center gap-(--layout-hairline) border border-accent-ink px-(--layout-xs)">
+              <code className="type-control-caption casing-heading emphasis-strong text-accent-ink">{item.path.split(' > ').at(-1)?.split(/[:#]/)[0]}</code>
+              <span className="flex min-w-0 type-selection-label text-muted">(<span className="max-w-16 truncate">{item.label}</span>)</span>
+              <span className="shrink-0 border-l border-edge-strong pl-(--layout-hairline)">
+                <Button nativeClick variant="ghost" size="icon" type="button" aria-label={`Unselect ${item.label}`}
+                  onClick={() => unselect(item.path)}>
+                  <CloseIcon className="size-(--vis-icon-action)" />
+                </Button>
+              </span>
+            </div>
+          ))}
+        </div>
         <DraftEditor
           memoryId={`visualization:${pick.variant}:${pick.path}`}
           label="Element comment"
@@ -54,18 +76,11 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
           saved={pick.comment}
           submitLabel={pick.comment ? 'Save' : 'Comment'}
           maxLength={2000}
-          action={pick.comment && (
-            <Button nativeClick type="button" variant="ghost" size="icon" className="enabled:hover:text-err-ink" onClick={remove}
-              aria-label="Remove selection" title="Remove selection">
-              <TrashIcon className="size-(--vis-icon-action)" />
-            </Button>
-          )}
           onSave={async body => {
             if (body) change(body);
-            else remove();
             return {status: 'saved'};
           }}
-          onCancel={cancel}
+          onCancel={close}
           onClose={close}
         />
       </PopoverContent>

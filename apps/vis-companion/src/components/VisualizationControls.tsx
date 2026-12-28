@@ -59,23 +59,25 @@ type SelectionProps = {
 
 function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionProps) {
   return (
-    <div className="flex icon-row">
+    <div className="selection-actions">
       {prepare && (
         <>
           <Button variant="ghost" size="icon"
             aria-label="Add to prompt" title="Add to prompt" onClick={prepare} disabled={picking && !picks.length}>
             <PreviewBarIcon name="comment" />
           </Button>
-          <Button variant="ghost" size="icon" className="aria-pressed:text-accent-ink"
-            aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
-            <PreviewBarIcon name="select" />
-          </Button>
-          {picks.length > 0 && (
-            <span aria-live="polite" title={picks.map(pick => pick.label).join(', ')}
-              className="self-center face-app type-media-caption figures-table text-accent-ink">
-              {picks.length}<span className="sr-only"> selected</span>
-            </span>
-          )}
+          <div className="counted-icon">
+            <Button variant="ghost" size="icon" className="aria-pressed:text-accent-ink"
+              aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
+              <PreviewBarIcon name="select" />
+            </Button>
+            {picks.length > 0 && (
+              <span aria-live="polite" title={picks.map(pick => pick.label).join(', ')}
+                className="self-center face-app type-media-caption figures-table text-accent-ink">
+                {picks.length}<span className="sr-only"> selected</span>
+              </span>
+            )}
+          </div>
         </>
       )}
     </div>

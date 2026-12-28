@@ -154,6 +154,7 @@
 @utility type-picture-count { @apply text-body; }
 @utility type-review-note { @apply text-body; }
 @utility type-secondary { @apply text-meta lg:text-ui; }
+@utility type-selection-label { @apply text-ui mouse:text-[9px]; }
 @utility type-session-badge { @apply text-chip; }
 @utility type-session-caption { @apply text-meta; }
 @utility type-session-copy { @apply text-body; }

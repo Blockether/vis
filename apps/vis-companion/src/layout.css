@@ -353,6 +353,16 @@
   }
 }
 
+/* The count belongs to its icon. Only the space between actions extends the hit area. */
+@utility selection-actions {
+  @apply flex items-center icon-row;
+}
+
+@utility counted-icon {
+  @apply flex items-center icon-row;
+  column-gap: var(--layout-xs);
+}
+
 /* A chevron or a cross leaves 6 of 24 units of its icon empty on each side, other glyphs
    about 2. It gives back the difference, so the gaps of a bar look equal. */
 @utility narrow-glyph { margin-inline: calc(var(--vis-icon-action) * -4 / 24); }

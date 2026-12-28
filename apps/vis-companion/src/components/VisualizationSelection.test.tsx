@@ -51,6 +51,19 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   expect(comment().nextElementSibling).toBe(submit);
   expect(comment()).toHaveAttribute('rows', '1');
   await user.type(comment(), 'Make smaller');
+  const pause = {visualPick: {label: 'Pause', path: 'button#pause', box}};
+  send(pause);
+  expect(comment()).toHaveValue('Make smaller');
+  const cross = screen.getByRole('button', {name: 'Unselect Pause'});
+  const chip = cross.parentElement!.parentElement!;
+  expect(within(chip).getByText('button')).toHaveClass('type-control-caption', 'casing-heading', 'emphasis-strong', 'text-accent-ink');
+  expect(chip).toHaveTextContent('(Pause)');
+  expect(within(chip).getByText('Pause').parentElement).toHaveClass('type-selection-label');
+  expect(chip.lastElementChild).toHaveClass('border-l');
+  expect(bar.getByText('2').parentElement).toBe(pick.parentElement);
+  expect(pick.parentElement).not.toContainElement(bar.getByRole('button', {name: 'Add to prompt'}));
+  await user.click(cross);
+  send(pause);
   act(() => frame.parentElement!.dispatchEvent(new Event('scroll')));
   expect(comment()).toHaveValue('Make smaller');
   expect(screen.queryByRole('button', {name: 'Remove selection'})).toBeNull();
@@ -64,7 +77,7 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   expect(comment()).toHaveValue('Make smaller');
   await user.type(comment(), ' discarded');
   expect(screen.queryByRole('button', {name: 'Cancel'})).toBeNull();
-  expect(screen.getByRole('button', {name: 'Remove selection'})).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Remove selection'})).toBeNull();
   await user.keyboard('{Escape}');
   send(data);
   expect(comment()).toHaveValue('Make smaller');
@@ -74,12 +87,12 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   send(title);
   expect(screen.queryByRole('button', {name: 'Remove selection'})).toBeNull();
   await user.click(screen.getByRole('dialog').parentElement!);
-  expect(bar.getByText('2')).toBeVisible();
+  expect(bar.getByText('3')).toBeVisible();
   send(title);
   await user.type(comment(), 'Smaller{Control>}{Enter}{/Control}');
   send(title);
   expect(comment()).toHaveValue('Smaller');
-  const remove = screen.getByRole('button', {name: 'Remove selection'});
+  const remove = screen.getByRole('button', {name: 'Unselect Title'});
   expect(remove).not.toHaveClass('border-r');
   fireEvent.pointerDown(remove, {button: 0, clientX: 0, clientY: 0});
   fireEvent.pointerUp(remove, {button: 0, clientX: 0, clientY: 0});
@@ -87,7 +100,8 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   await user.click(remove);
   expect(prepare).not.toHaveBeenCalled();
   await user.click(bar.getByRole('button', {name: 'Add to prompt'}));
-  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*"Play".*"button#play".*Make smaller please.*"Next".*"button#next".*Move right/s), expect.stringContaining('Play'));
+  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*"Play".*"button#play".*"Pause".*Make smaller please.*"Next".*"button#next".*Move right/s), expect.stringContaining('Play'));
+  expect(prepare.mock.calls[0][0].match(/Make smaller please/g)).toHaveLength(1);
   expect(prepare.mock.calls[0][0]).not.toContain('Title');
   send({visualControls: {...controls, active: 1}});
   expect(screen.queryByText('Play')).toBeNull();
@@ -187,8 +201,10 @@ it('reopens the saved comment only on its variant with no local cache', async ()
   vi.stubGlobal('fetch', async () => new Response('<button>Play</button>'));
   const user = userEvent.setup();
   const prepare = vi.fn();
-  const pick = {variant: 1, path: 'button#play', label: 'Play', comment: 'Use green'};
-  const remote = vi.fn().mockResolvedValue({edits: [{variant: 1}, pick]});
+  const pick = {variant: 1, path: 'button#play', label: 'Play', comment: 'Use green', comment_group: 'buttons'};
+  const pause = {...pick, label: 'Pause', path: 'button#pause'};
+  const other = {...pick, label: 'Title', path: 'h1', comment_group: 'heading'};
+  const remote = vi.fn().mockResolvedValue({edits: [{variant: 1}, pick, pause, other]});
   const key = 'selection-reopen';
   localStorage.removeItem('vis.visualization.' + key);
   const view = render(<VisualizationPrompt.Provider value={prepare}>
@@ -210,9 +226,14 @@ it('reopens the saved comment only on its variant with no local cache', async ()
   await user.click(screen.getByRole('button', {name: 'Select elements'}));
   await send({visualPick: {path: pick.path, label: pick.label, box: {left: 0, top: 0, bottom: 20}}});
   expect(screen.getByRole('textbox', {name: 'Element comment'})).toHaveValue('Use green');
-  await user.click(screen.getByRole('button', {name: 'Remove selection'}));
+  expect(screen.getByRole('button', {name: 'Unselect Pause'})).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Unselect Title'})).toBeNull();
+  await user.click(screen.getByRole('button', {name: 'Unselect Play'}));
+  expect(screen.getByRole('textbox', {name: 'Element comment'})).toHaveValue('Use green');
+  await user.click(screen.getByRole('button', {name: 'Unselect Pause'}));
+  expect(screen.queryByRole('textbox')).toBeNull();
   view.unmount();
-  expect(remote).toHaveBeenLastCalledWith([{variant: 1}]);
+  expect(remote).toHaveBeenLastCalledWith([{variant: 1}, other]);
   localStorage.removeItem('vis.visualization.' + key);
 });
 
