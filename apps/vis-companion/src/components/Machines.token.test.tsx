@@ -27,7 +27,7 @@ async function pair(payload: string, onAdd = vi.fn(async () => {})) {
   render(<AddMachine onAdd={onAdd} />);
   fireEvent.change(screen.getByRole('textbox', { name: 'Pairing link or machine address' }), { target: { value: payload } });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /^Pair$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Connect$/ }));
   });
   return onAdd;
 }

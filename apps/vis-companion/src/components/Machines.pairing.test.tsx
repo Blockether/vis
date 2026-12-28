@@ -63,14 +63,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Paste the scanned payload and press Pair, the way the QR path lands. */
+/** Paste the scanned payload and press Connect, the way the QR path lands. */
 async function pair(onAdd = vi.fn(async () => {})) {
   const view = render(<AddMachine onAdd={onAdd} />);
   fireEvent.change(screen.getByRole('textbox', { name: 'Pairing link or machine address' }), {
     target: { value: PAYLOAD },
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /^Pair$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Connect$/ }));
   });
   return { ...view, onAdd };
 }

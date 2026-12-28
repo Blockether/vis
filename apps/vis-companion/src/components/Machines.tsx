@@ -34,7 +34,6 @@ import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import {
   HelpIcon,
-  PairIcon,
   ScanPairingIcon,
   StopIcon,
   ChevronIcon,
@@ -1001,7 +1000,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
     await tryConn({ url: address, token: token.trim() || undefined, label: hostOf(address) });
   }
 
-  const action = person ? 'Review invitation' : initialAddress ? 'Connect' : 'Pair';
+  const action = person ? 'Review invitation' : 'Connect';
   const secondsLeft = run
     ? Math.max(
         0,
@@ -1081,11 +1080,9 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
       )}
 
       <div className="mt-(--layout-md) flex items-center icon-row">
-        {initialAddress && (
-          <Button size="sm" onClick={add} disabled={busy || !payload.trim()}>
-            {busy ? 'Connecting…' : action}
-          </Button>
-        )}
+        <Button size="sm" onClick={add} disabled={busy || !payload.trim()}>
+          {busy ? 'Connecting…' : action}
+        </Button>
         {canScan && (
           <Button
             variant="ghost"
@@ -1096,17 +1093,6 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             disabled={busy}
           >
             <ScanPairingIcon className={iconSize.action} />
-          </Button>
-        )}
-        {!initialAddress && (
-          <Button
-            size="icon"
-            aria-label={busy ? 'Connecting…' : action}
-            title={action}
-            onClick={add}
-            disabled={busy || !payload.trim()}
-          >
-            {busy ? <Spinner variant="accent" /> : <PairIcon className={iconSize.action} />}
           </Button>
         )}
       </div>

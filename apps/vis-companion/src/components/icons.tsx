@@ -247,10 +247,6 @@ export function MachineIcon({ className }: { className?: string }) {
   return <Mark icon={Monitor} className={className} />;
 }
 
-export function PairIcon({ className }: { className?: string }) {
-  return <Mark icon={ArrowRight} className={className} />;
-}
-
 export function InfoIcon({ className }: { className?: string }) {
   return <Mark icon={Info} className={className} />;
 }

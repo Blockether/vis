@@ -39,7 +39,7 @@ function type(value: string) {
 
 async function pair() {
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /^Pair$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Connect$/ }));
   });
 }
 
@@ -150,10 +150,13 @@ it('keeps pairing available while the terminal instructions are folded', () => {
   expect(field()).toBeVisible();
 });
 
-it('uses named icon controls for pairing on touch screens', () => {
+it('shows Connect alongside QR and help icons on touch screens', () => {
   pointing('coarse');
   render(<AddMachine onAdd={vi.fn()} />);
-  for (const name of ['Pair', 'Scan QR', 'How to get a pairing link']) {
+  const connect = screen.getByRole('button', { name: 'Connect' });
+  expect(connect).toHaveTextContent('Connect');
+  expect(connect).toBeDisabled();
+  for (const name of ['Scan QR', 'How to get a pairing link']) {
     const button = screen.getByRole('button', { name });
     expect(button.querySelector('svg')).not.toBeNull();
     expect(button.textContent).toBe('');
