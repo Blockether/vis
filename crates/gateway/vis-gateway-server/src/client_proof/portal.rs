@@ -1,5 +1,6 @@
 //! JSON operations of one activated gateway. The HTTP layer checks the origin
 //! and hides the reason of every refusal.
+mod chat;
 mod council;
 pub(crate) mod pages;
 use super::{
@@ -67,6 +68,7 @@ pub(crate) type Later = vis_codec::future::BoxFuture<'static, Result<Value, Inva
 
 pub(crate) enum Reply {
     Ready(Value),
+    Chat(vis_codec::future::BoxFuture<'static, Result<(Value, chat::Delivery), Invalid>>),
     Later(Later),
     File(vis_codec::future::BoxFuture<'static, Result<(Value, FilePermit), Invalid>>),
 }
@@ -309,6 +311,11 @@ impl<I: Installation + Send> Portal for Site<I> {
         body: &[u8],
     ) -> Result<Reply, Invalid> {
         let reply = match (operation.strip_prefix("projects"), bearer) {
+            (None, Some(bearer)) if operation.starts_with("chat/") => self.chat_call(
+                operation.strip_prefix("chat/").ok_or(Invalid)?,
+                &bearer,
+                body,
+            ),
             (None, Some(bearer)) if operation.starts_with("council") => self
                 .council_call(
                     operation.strip_prefix("council").ok_or(Invalid)?,
@@ -325,6 +332,11 @@ impl<I: Installation + Send> Portal for Site<I> {
         let pending = self.outstanding.clone();
         Ok(match reply {
             Reply::Later(work) => Reply::Later(Box::pin(async move {
+                let result = work.await;
+                drop(pending);
+                result
+            })),
+            Reply::Chat(work) => Reply::Chat(Box::pin(async move {
                 let result = work.await;
                 drop(pending);
                 result

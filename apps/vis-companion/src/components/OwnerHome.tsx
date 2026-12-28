@@ -1,5 +1,6 @@
 import { type ComponentProps, useEffect, useState } from 'react';
 import { openSessions } from '../lib/identity-attach';
+import { SharedSpaceChatButton } from './SharedSpaceChat';
 import type { Call } from '../lib/identity-client';
 import { councilAccess, councilLinks, type Attach } from '../lib/identity-council';
 import { ownerDevices } from '../lib/identity-devices';
@@ -76,6 +77,7 @@ export function OwnerHome(props: Props) {
         setUnopened(null);
         openSessions().catch(() => setUnopened('sessions'));
       }}>Open sessions</Button>
+      <SharedSpaceChatButton />
       <Button nativeClick onClick={() => setInvite(invitations(call, machine))}>Invite person</Button>
       <Button nativeClick variant="outline" onClick={() => {
         setUnopened(null);

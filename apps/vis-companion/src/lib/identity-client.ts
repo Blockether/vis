@@ -28,7 +28,7 @@ export function fromHex(text: string): Uint8Array {
 /** The gateway answered and said no. A lost connection is a different error. */
 export class Refused extends Error {}
 
-async function send(operation: string, body: object, signal: AbortSignal, bearer?: string, receiveTime?: ReceiveTime): Promise<unknown> {
+async function send(operation: string, body: object, signal: AbortSignal | undefined, bearer?: string, receiveTime?: ReceiveTime): Promise<unknown> {
   const timed = operation === 'login/begin' || operation === 'join/begin' || operation === 'invite';
   const sample = timed && receiveTime && captureGatewayTime();
   const response = await fetch(`/v1/identity/${operation}`, {
@@ -39,7 +39,7 @@ async function send(operation: string, body: object, signal: AbortSignal, bearer
   if (response.status === 403) throw new Refused('Request refused');
   if (!response.ok) throw new Error('Request failed');
   const reply: unknown = await response.json();
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if (sample) receiveTime?.(sample(response.headers.get('x-vis-gateway-time-ms'), response.headers.get('x-vis-gateway-work-ms')));
   return reply;
 }
@@ -305,10 +305,10 @@ async function renew(module: WebAssembly.Module, dead: string | null): Promise<s
 }
 
 /** The login that all tabs of this browser share. Pass a `refused` one to replace it. */
-export function sharedLogin(module: WebAssembly.Module, refused: string | null = null): Promise<string> {
+export function sharedLogin(module: WebAssembly.Module, refused: string | null = null, confirmedEnded = false): Promise<string> {
   let dead: string | null = null;
   if (refused && held?.bearer !== refused) ended.add(refused);
-  if (held && held.bearer === refused && Date.now() - held.since >= YOUNG_MS) {
+  if (held && held.bearer === refused && (confirmedEnded || Date.now() - held.since >= YOUNG_MS)) {
     ended.add(refused);
     dead = refused;
     held = null;
@@ -331,7 +331,7 @@ export async function signIn(module: WebAssembly.Module, signal: AbortSignal): P
     try {
       return await send(operation, body, signal, bearer, receiveTime);
     } catch (error) {
-      if (!(error instanceof Refused) || await isLive(bearer, signal)) throw error;
+      if (!(error instanceof Refused) || await isIdentityLoginLive(bearer, signal).catch(() => true)) throw error;
       // A restarted gateway forgot the login. Another tab can still hold it.
       const next = await sharedLogin(module, bearer);
       if (next === bearer) throw error;
@@ -341,13 +341,13 @@ export async function signIn(module: WebAssembly.Module, signal: AbortSignal): P
 }
 
 /** The gateway refuses a call and an ended login in the same way. This call only reads the login. */
-async function isLive(bearer: string, signal: AbortSignal): Promise<boolean> {
+export async function isIdentityLoginLive(bearer: string, signal?: AbortSignal): Promise<boolean> {
   try {
     await send('session', {}, signal, bearer);
     return true;
   } catch (error) {
-    // Without an answer the first refusal stands.
-    return !(error instanceof Refused);
+    if (error instanceof Refused) return false;
+    throw error;
   }
 }
 

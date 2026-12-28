@@ -1,5 +1,6 @@
 import { hidesSession, hidesProject, useRemovals } from './sessions/background-delete';
 import { PeopleButton } from '../components/PeopleButton';
+import { SharedSpaceChatButton } from '../components/SharedSpaceChat';
 import { ExportChoices } from '../components/SessionExportMenu';
 import { SessionImport } from '../components/SessionImport';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -643,6 +644,7 @@ function MachineBar({ view }: { view: SessionsView }) {
           </span>
         )}
         {picked && <PeopleButton url={picked.conn.url} />}
+        {picked && clientFor(picked.conn).isSignedIn && <SharedSpaceChatButton key={picked.conn.id} />}
         {machineActions}
       </div>
     </div>

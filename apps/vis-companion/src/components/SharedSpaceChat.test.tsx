@@ -1,0 +1,344 @@
+// @vitest-environment jsdom
+
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PIN, READER, ROLE } from '../lib/identity-transport';
+import { mockGateway, reply, type GatewayCall } from '../test-gateway';
+
+let GatewayClient: typeof import('../lib/gateway').GatewayClient;
+let listSharedSpaces: typeof import('../lib/identity-chat').listSharedSpaces;
+let SessionAttachments: typeof import('./SessionAttachments').SessionAttachments;
+let SharedSpaceChatButton: typeof import('./SharedSpaceChat').SharedSpaceChatButton;
+let MemberHome: typeof import('./MemberHome').MemberHome;
+let offered: string;
+
+const session = 'bob-private-session';
+const file = { name: 'memo.txt', size: 8, media_type: 'text/plain' };
+const scope = { id: 'team', name: 'Team room', publish: true };
+const reader = { id: 'office', name: 'Read only', publish: false };
+const sender = { id: 2, sender: 'Bob', mine: true, sent_at: 3000 };
+const older = { id: 1, sender: 'Alice', mine: false, sent_at: 2000 };
+const deleted = { ...sender, file: undefined };
+const credential = `Vis-Identity ${'ab'.repeat(32)}.${'ef'.repeat(64)}`;
+const button = (name: string) => screen.getByRole('button', { name });
+const click = (name: string) => fireEvent.click(button(name));
+
+beforeEach(async () => {
+  // A new tab has no cached login or channel from the previous test.
+  vi.resetModules();
+  [{ GatewayClient }, { listSharedSpaces }, { SessionAttachments }, { SharedSpaceChatButton }, { MemberHome }] = await Promise.all([
+    import('../lib/gateway'), import('../lib/identity-chat'), import('./SessionAttachments'), import('./SharedSpaceChat'), import('./MemberHome'),
+  ]);
+  offered = credential;
+  // The other signed-in browser tab hands over its current login. No keys or own modules are mocked.
+  vi.stubGlobal('BroadcastChannel', class {
+    onmessage?: (event: { data: unknown }) => void;
+    postMessage(data: object) {
+      if ('dead' in data) queueMicrotask(() => this.onmessage?.({ data: { bearer: offered, since: Date.now() } }));
+    }
+  });
+  localStorage.setItem(PIN, 'cd'.repeat(32));
+  localStorage.setItem(ROLE, 'member');
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
+
+function gateway(chat: (call: GatewayCall) => unknown) {
+  return mockGateway({
+    identitySigner: new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
+    identityChat: call => {
+      expect(call.origin).toBe(location.origin);
+      expect(call.headers.get('authorization')).toBe(credential);
+      expect(call.headers.get('content-type')).toBe('application/json');
+      expect(call.init).toMatchObject({ credentials: 'omit', redirect: 'error', mode: 'same-origin', cache: 'no-store' });
+      return chat(call);
+    },
+    transcript: { offset: 0, total: 1, turns: [{ turn_id: 'failed-turn', status: 'failed', attachments: [
+      { id: 'stored-file', source: 'user', filename: file.name, size: file.size, media_type: file.media_type },
+    ] }] },
+  });
+}
+
+async function openShare(sid = session) {
+  const panel = render(<SessionAttachments client={new GatewayClient({ url: location.origin })} sid={sid} onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Share memo.txt to Space' }));
+  return panel;
+}
+
+async function selectAttachment() {
+  const panel = await openShare();
+  const review = await screen.findByRole('button', { name: 'Review for Team room' });
+  expect(screen.queryByRole('button', { name: 'Review for Read only' })).toBeNull();
+  fireEvent.click(review);
+  return panel;
+}
+
+it('takes a stored file from a failed turn, reconfirms the changed audience, then shows ordered chat', async () => {
+  let reviews = 0;
+  const server = gateway(({ params, body }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope, reader] };
+      case 'review':
+        expect(body).toEqual({ space: 'team', session, turn: 'failed-turn', attachment: 'stored-file' });
+        if (++reviews === 1) return reply(403, { message: 'private refusal detail' });
+        return { ...file, space: 'team', ticket: `ticket-${reviews - 1}`, audience: reviews === 2 ? ['Bob', 'Alice'] : ['Bob', 'Eve'] };
+      case 'send': return reviews === 2 ? reply(403, { message: 'private refusal detail' }) : { id: sender.id };
+      case 'history': return (body as { after?: number }).after === 1
+        ? { messages: [{ ...sender, file }], more: false } : { messages: [older], more: true };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  await selectAttachment();
+  const dlg = within(screen.getByRole('dialog', { name: 'Share to Space' }));
+  expect(await dlg.findByRole('alert')).toHaveTextContent('No share was sent');
+  expect(dlg.queryByText('private refusal detail')).toBeNull();
+  click('Review again');
+  expect(await dlg.findByText('Alice')).toBeVisible();
+  expect(dlg.getByRole('heading', { name: 'Share to Team room' })).toHaveFocus();
+  expect(dlg.getByText('Bob')).toBeVisible();
+  expect(dlg.getByText(file.name)).toBeVisible();
+  expect(dlg.getByText('text/plain')).toBeVisible();
+  expect(server.to('identityChat').map(call => call.params.action)).toEqual(['list', 'review', 'review']);
+  click('Confirm and share file');
+  expect(await dlg.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  expect(dlg.queryByText('private refusal detail')).toBeNull();
+  click('Start a new review…');
+  click('Discard saved retry and review again');
+  expect(await dlg.findByText('Eve')).toBeVisible();
+  expect(dlg.queryByText('Alice')).toBeNull();
+  expect(server.to('identityChat').filter(call => call.params.action === 'send')).toHaveLength(1);
+  click('Confirm and share file');
+  const chat = within(await screen.findByRole('region', { name: 'Chat in Team room' }));
+  expect(await chat.findByRole('button', { name: 'Download memo.txt' })).toBeVisible();
+  expect(chat.getAllByRole('listitem').map(node => node.querySelector('bdi')?.textContent)).toEqual(['Alice', 'Bob']);
+  expect(server.to('identityChat').slice(-4).map(({ params, body }) => [params.action, body])).toEqual([
+    ['review', { space: 'team', session, turn: 'failed-turn', attachment: 'stored-file' }],
+    ['send', { ticket: 'ticket-2' }], ['history', { space: 'team' }], ['history', { space: 'team', after: 1 }],
+  ]);
+  expect(server.to('turnAttachment')).toHaveLength(0);
+});
+
+it('retries an uncertain send with the same ticket after a gateway restart', async () => {
+  let receipt: { id: number } | undefined;
+  let login = credential;
+  const renewed = `Vis-Identity ${'ab'.repeat(32)}.${'01'.repeat(64)}`;
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'review': return { ...file, space: scope.id, ticket: 'reviewed-ticket', audience: ['Bob'] };
+      case 'send':
+        receipt = { id: sender.id };
+        throw new TypeError('Network interrupted');
+      case 'history': return { messages: [{ ...sender, file }], more: false };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  await selectAttachment();
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm and share file' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  // The gateway lost its login and review cache, but kept the send receipt.
+  login = renewed;
+  offered = renewed;
+  let starting = true;
+  server.answer({
+    identitySession: ({ body }) => {
+      expect(body).toEqual({});
+      return starting ? reply(503) : reply(403);
+    },
+    identityChat: ({ headers, params, body }) => {
+      if (headers.get('authorization') !== login) return reply(403);
+      if (params.action === 'send' && (body as { ticket?: string }).ticket === 'reviewed-ticket') return receipt;
+      if (params.action === 'history') return { messages: [{ ...sender, file }], more: false };
+      throw new Error('Unexpected request');
+    },
+  });
+  click('Retry same share');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  starting = false;
+  click('Retry same share');
+  expect(await screen.findByRole('button', { name: 'Download memo.txt' })).toBeVisible();
+  expect(server.to('identitySession').map(call => call.headers.get('authorization'))).toEqual([credential, credential]);
+  expect(server.to('identityChat').filter(call => call.params.action === 'send').map(call => [call.headers.get('authorization'), call.body]))
+    .toEqual([credential, credential, credential, renewed].map(bearer => [bearer, { ticket: 'reviewed-ticket' }]));
+  expect(server.to('identityChat').filter(call => call.params.action === 'review')).toHaveLength(1);
+});
+
+it('resumes the same ticket after closing in flight and reloading, without sending automatically', async () => {
+  let first = true;
+  let listTeam = true;
+  let attempted: AbortSignal | undefined;
+  const alternate = { ...scope, id: 'alternate', name: 'Another room' };
+  const server = gateway(({ params, init }) => {
+    switch (params.action) {
+      case 'list': return { spaces: listTeam ? [scope, alternate] : [alternate] };
+      case 'review': return { ...file, space: scope.id, ticket: 'saved-ticket', audience: ['Bob'] };
+      case 'send':
+        if (!first) return { id: sender.id };
+        first = false;
+        attempted = init.signal ?? undefined;
+        return new Promise(() => {});
+      case 'history': return { messages: [{ ...sender, file }], more: false };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  localStorage.setItem(READER, 'bob');
+  const panel = await selectAttachment();
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm and share file' }));
+  await vi.waitFor(() => expect(attempted).toBeDefined());
+  panel.unmount();
+  expect(attempted?.aborted).toBe(true);
+  vi.resetModules();
+  ({ SessionAttachments } = await import('./SessionAttachments'));
+
+  const otherSource = await openShare('different-session');
+  expect(await screen.findByRole('button', { name: 'Review for Team room' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Resume share for Team room' })).toBeNull();
+  otherSource.unmount();
+  localStorage.setItem(READER, 'other-reader');
+  const otherReader = await openShare();
+  expect(await screen.findByRole('button', { name: 'Review for Team room' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Resume share for Team room' })).toBeNull();
+  otherReader.unmount();
+  localStorage.setItem(READER, 'bob');
+  listTeam = false;
+  const resumed = await openShare();
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume share for Team room' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  expect(server.to('identityChat').filter(call => call.params.action === 'send')).toHaveLength(1);
+  click('Choose another Space');
+  expect(await screen.findByRole('button', { name: 'Review for Another room' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Review for Team room' })).toBeNull();
+  click('Resume share for Team room');
+  click('Retry same share');
+  expect(await screen.findByRole('button', { name: 'Download memo.txt' })).toBeVisible();
+  expect(server.to('identityChat').filter(call => call.params.action === 'send').map(call => call.body))
+    .toEqual([{ ticket: 'saved-ticket' }, { ticket: 'saved-ticket' }]);
+  expect(server.to('identityChat').filter(call => call.params.action === 'review')).toHaveLength(1);
+  resumed.unmount();
+  listTeam = true;
+  await openShare();
+  expect(await screen.findByRole('button', { name: 'Review for Team room' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Resume share for Team room' })).toBeNull();
+});
+
+it('keeps an ambiguous 403 with a live login until a warned, explicit discard', async () => {
+  let reviews = 0;
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'review': return { ...file, space: scope.id, ticket: `ticket-${++reviews}`, audience: ['Bob'] };
+      case 'send': return reply(403);
+      default: throw new Error('Unexpected request');
+    }
+  });
+  server.answer({ identitySession: { human: [] } });
+  const panel = await selectAttachment();
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm and share file' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  expect(server.to('identitySession')).toHaveLength(1);
+  panel.unmount();
+  await openShare();
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume share for Team room' }));
+  click('Retry same share');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm whether the file was shared');
+  click('Start a new review…');
+  expect(screen.getByRole('alert')).toHaveTextContent('may create a duplicate');
+  expect(server.to('identityChat').filter(call => call.params.action === 'review')).toHaveLength(1);
+  click('Keep saved retry');
+  expect(button('Retry same share')).toBeVisible();
+  click('Start a new review…');
+  click('Discard saved retry and review again');
+  expect(await screen.findByRole('button', { name: 'Confirm and share file' })).toBeVisible();
+  expect(server.to('identityChat').filter(call => call.params.action === 'review')).toHaveLength(2);
+  expect(server.to('identityChat').filter(call => call.params.action === 'send').map(call => call.body))
+    .toEqual([{ ticket: 'ticket-1' }, { ticket: 'ticket-1' }]);
+});
+
+it('does not send if the retry ticket cannot be saved', async () => {
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'review': return { ...file, space: scope.id, ticket: 'unsaved-ticket', audience: ['Bob'] };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  await selectAttachment();
+  const confirm = await screen.findByRole('button', { name: 'Confirm and share file' });
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Storage full', 'QuotaExceededError'); });
+  fireEvent.click(confirm);
+  expect(screen.getByRole('alert')).toHaveTextContent('No new request was sent');
+  expect(server.to('identityChat').map(call => call.params.action)).toEqual(['list', 'review']);
+});
+
+it('opens existing chat as a read-only recipient, safely renders bytes, and refreshes on reconnect', async () => {
+  let withdrawn = false;
+  const server = gateway(({ params }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [reader] };
+      case 'history': return { messages: [{ ...sender, mine: false, file: withdrawn ? undefined : file }], more: false };
+      case 'open': return withdrawn ? reply(403) : { data: btoa('<b>hi</b') };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  server.answer({ identitySession: { human: [] } });
+  render(<MemberHome call={async operation => {
+    if (operation === 'personal') return { id: 'personal', total: 0, sessions: [] };
+    if (operation === 'projects') return { projects: [] };
+    throw new Error('Unexpected request');
+  }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Shared Space chat' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Read only' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview memo.txt' }));
+  expect(await screen.findByText('<b>hi</b')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Withdraw…' })).toBeNull();
+  withdrawn = true;
+  click('Download memo.txt');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not download');
+  expect(server.to('identityChat').filter(call => call.params.action === 'open').map(call => call.body))
+    .toEqual([{ space: 'office', id: 2 }, { space: 'office', id: 2 }]);
+  expect(server.to('identitySession').map(call => call.headers.get('authorization'))).toEqual([credential]);
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByText('File withdrawn')).toBeVisible();
+  expect(screen.queryByText('<b>hi</b')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Download memo.txt' })).toBeNull();
+});
+
+it('confirms withdrawal, keeps the trace, and discards a late open response', async () => {
+  let finish: (value: object) => void = () => {};
+  let opened: AbortSignal | null | undefined;
+  let withdrawn = false;
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const server = gateway(({ params, init }) => {
+    switch (params.action) {
+      case 'list': return { spaces: [scope] };
+      case 'history': return { messages: [withdrawn ? deleted : { ...sender, file }], more: false };
+      case 'open':
+        opened = init.signal;
+        return new Promise(resolve => { finish = resolve; });
+      case 'withdraw':
+        withdrawn = true;
+        return { withdrawn: true };
+      default: throw new Error('Unexpected request');
+    }
+  });
+  render(<SharedSpaceChatButton />);
+  click('Shared Space chat');
+  fireEvent.click(await screen.findByRole('button', { name: 'Team room' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Download memo.txt' }));
+  click('Withdraw…');
+  expect(screen.getByText(/Previously downloaded copies remain/)).toBeVisible();
+  expect(server.to('identityChat').some(call => call.params.action === 'withdraw')).toBe(false);
+  click('Withdraw for everyone');
+  expect(await screen.findByText('File withdrawn')).toBeVisible();
+  expect(opened?.aborted).toBe(true);
+  await act(async () => finish({ data: btoa('<b>hi</b') }));
+  expect(download).not.toHaveBeenCalled();
+  expect(server.to('identityChat').slice(-2).map(({ params, body }) => [params.action, body]))
+    .toEqual([['withdraw', { space: 'team', id: 2 }], ['history', { space: 'team' }]]);
+});
+
+it('never sends a chat request without a signed-in identity', async () => {
+  localStorage.removeItem(PIN);
+  const server = gateway(() => { throw new Error('Unexpected request'); });
+  await expect(listSharedSpaces(new AbortController().signal)).rejects.toThrow();
+  expect(server.to('identityChat')).toHaveLength(0);
+});

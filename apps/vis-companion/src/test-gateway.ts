@@ -2,8 +2,8 @@ import { afterEach } from 'vitest';
 
 /**
  * The routes that tests answer, by the `GatewayClient` method that calls them. This is the
- * only place in a test that spells a path. `test-gateway.test.ts` checks each one against
- * the contract.
+ * only place in a test that spells a path. `test-gateway.test.ts` checks the public paths
+ * against the contract and keeps private paths outside it.
  */
 export const ROUTES = {
   activityExport: 'GET /v1/sessions/:sid/activity/:aid/export',
@@ -42,6 +42,9 @@ export const ROUTES = {
   health: 'GET /healthz',
   importSession: 'POST /v1/sessions/actions/import',
   importSpeechVoice: 'POST /v1/speech/voices',
+  identityChat: 'POST /v1/identity/chat/:action',
+  identitySession: 'POST /v1/identity/session',
+  identitySigner: 'GET /v1/identity/signer',
   listProjectCatalog: 'GET /v1/projects',
   listSessions: 'GET /v1/sessions',
   listSpaces: 'GET /v1/spaces',
@@ -150,7 +153,7 @@ const matchers = (Object.keys(ROUTES) as RouteName[]).map((name) => {
 
 /** Names one request, also one that did not go through `fetch`, such as an upload. */
 export function gatewayCall(input: RequestInfo | URL, init: RequestInit = {}): GatewayCall {
-  const url = new URL(input instanceof Request ? input.url : String(input));
+  const url = new URL(input instanceof Request ? input.url : String(input), globalThis.location?.origin);
   const method = init.method ?? 'GET';
   const base = {
     origin: url.origin,

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { STORY_GOAL } from '../dev/story-data';
 import { onSpaceChange } from '../lib/space-changes';
 import { SessionHeader } from './SessionHeader';
+import { GatewayClient } from '../lib/gateway';
+import { mockGateway } from '../test-gateway';
 import type { SessionGoal } from '../lib/wire.generated';
 import { spaceRow, sessionRow } from '../test-wire';
 
@@ -15,6 +17,11 @@ const model = {
 } as const;
 
 describe('SessionHeader', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   // User request: like Codex, the session menu opens from a down chevron beside the title,
   // always shown, not from a trailing kebab. A press on the title opens it too.
   it('opens the session menu from a down chevron beside the title', () => {
@@ -30,6 +37,71 @@ describe('SessionHeader', () => {
     fireEvent.click(title);
     const menu = screen.getByRole('dialog', { name: 'Session actions' });
     expect(menu.style.getPropertyValue('--menu-left')).toBe('320px');
+  });
+
+  it('lists sent files from failed and older turns using only transcript and authenticated bytes', async () => {
+    const createUrl = vi.fn<(blob: Blob) => string>(() => 'blob:sent-file');
+    const revokeUrl = vi.fn();
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = createUrl;
+      static revokeObjectURL = revokeUrl;
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const gateway = mockGateway({
+      transcript: ({ query }) => query.offset === '0'
+        ? { offset: 0, total: 2, turns: [{ turn_id: 'old', attachments: [
+          { id: 'page', source: 'user', filename: 'page.html', media_type: 'text/html' },
+        ] }] }
+        : { offset: 1, total: 2, turns: [{ turn_id: 'failed', status: 'failed', attachments: [
+          { id: 'memo', source: 'user', filename: 'memo.txt', media_type: 'text/plain' },
+          { id: 'photo', source: 'user', filename: 'photo.png', media_type: 'image/png' },
+          { id: 'tool', source: 'tool', filename: 'tool.txt', media_type: 'text/plain' },
+          { id: 'hidden', source: 'user', audience: 'model', filename: 'internal.txt', media_type: 'text/plain' },
+        ] }] },
+      turnAttachment: ({ params }) => {
+        const type = params.aid === 'photo' ? 'image/png' : params.aid === 'page' ? 'text/html' : 'text/plain';
+        return new Response('<script>stored bytes</script>', { headers: { 'Content-Type': type } });
+      },
+    });
+    const client = new GatewayClient({ url: 'https://attachments.example.test', token: 'test-token' });
+    client.rememberSentAttachments(model.sessionId, 'failed', [
+      { id: 'memo', filename: 'memo.txt', media_type: 'text/plain', base64: 'b3B0aW1pc3RpYw==' },
+    ]);
+    const view = render(<SessionHeader model={model} commands={{}} sentAttachments={client} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Session actions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Attachments' }));
+    const sheet = screen.getByRole('dialog', { name: 'Attachments' });
+    await within(sheet).findByText('memo.txt');
+    expect(within(sheet).getByText('page.html')).toBeInTheDocument();
+    expect(within(sheet).queryByText('tool.txt')).toBeNull();
+    expect(within(sheet).queryByText('internal.txt')).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: 'Preview page.html' })).toBeNull();
+    expect(gateway.to('turnAttachment')).toHaveLength(0);
+
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Preview memo.txt' }));
+    expect(await within(sheet).findByText('<script>stored bytes</script>')).toBeInTheDocument();
+    expect(sheet.querySelector('script, iframe')).toBeNull();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Preview photo.png' }));
+    expect(await within(sheet).findByRole('img', { name: 'photo.png' })).toHaveAttribute('src', 'blob:sent-file');
+    expect(createUrl.mock.calls[0]?.[0].type).toBe('image/png');
+
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Download page.html' }));
+    expect(await within(sheet).findByText('Download requested.')).toBeInTheDocument();
+    expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe('page.html');
+    const downloaded = createUrl.mock.calls[1]?.[0];
+    expect(downloaded?.type).toBe('application/octet-stream');
+    expect(await downloaded?.text()).toBe('<script>stored bytes</script>');
+    expect(gateway.to('turnAttachment').map(({ headers, params }) => ({ auth: headers.get('authorization'), ...params }))).toEqual([
+      { auth: 'Bearer test-token', sid: model.sessionId, tid: 'failed', aid: 'memo' },
+      { auth: 'Bearer test-token', sid: model.sessionId, tid: 'failed', aid: 'photo' },
+      { auth: 'Bearer test-token', sid: model.sessionId, tid: 'old', aid: 'page' },
+    ]);
+    expect(gateway.calls.map(({ route }) => route)).toEqual(['transcript', 'transcript', 'turnAttachment', 'turnAttachment', 'turnAttachment']);
+    expect(gateway.to('transcript').every(({ query }) => query.attachments === 'descriptors')).toBe(true);
+
+    view.rerender(<SessionHeader model={{ ...model, sessionId: 'stale' }} commands={{}} sentAttachments={client} />);
+    expect(screen.queryByRole('dialog', { name: 'Attachments' })).toBeNull();
+    expect(revokeUrl).toHaveBeenCalledWith('blob:sent-file');
   });
 
   it('aligns the right edges when the menu cannot fit to the right', () => {

@@ -2,10 +2,14 @@ import { expect, it } from 'vitest';
 import gatewaySchema from '../../../contract/schema/gateway.json';
 import { mockGateway, reply, ROUTES } from './test-gateway';
 
-it('names only routes that the contract has', () => {
+it('names contract routes and keeps private identity routes out of the public contract', () => {
   const served = new Set(gatewaySchema['x-vis-routes'].flatMap(({ path, operations }) =>
     Object.keys(operations).map((method) => `${method.toUpperCase()} ${path}`)));
-  expect(Object.values(ROUTES).filter((route) => !served.has(route))).toEqual([]);
+  const { identityChat, identitySession, identitySigner, ...published } = ROUTES;
+  expect(Object.values(published).filter((route) => !served.has(route))).toEqual([]);
+  expect(served.has(identitySigner)).toBe(false);
+  expect(served.has(identitySession)).toBe(false);
+  expect([...served].some(route => route.startsWith(identityChat.replace(':action', '')))).toBe(false);
 });
 
 it('answers by route name and tells what was asked', async () => {

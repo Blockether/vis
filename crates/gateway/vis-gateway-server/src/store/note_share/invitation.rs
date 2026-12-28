@@ -145,6 +145,12 @@ impl Connection {
             .map(|(id, _)| id.as_str())
             .ok_or(Error::Closed)
     }
+    pub(super) fn selected_projects(&self) -> impl Iterator<Item = (&str, &Approval)> {
+        self.selected
+            .iter()
+            .filter_map(|(id, _)| Some((id.as_str(), self.projects.0.get(id)?)))
+    }
+
     pub fn destinations(&self) -> &[(String, u64)] {
         &self.selected
     }

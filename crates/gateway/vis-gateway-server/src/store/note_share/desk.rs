@@ -122,7 +122,10 @@ fn reader<'a>(main: &'a SqliteStore, owner: HumanId, row: &'a Row<'_>) -> Assign
 
 /// Owned by the store thread. Joined links and sent files are durable. Open
 /// invitations and reviews end when the gateway stops.
+#[path = "chat.rs"]
+pub(crate) mod chat;
 pub(crate) struct Desk {
+    chat: chat::Chat,
     host: Genesis,
     owner: HumanId,
     main: SqliteStore,
@@ -148,6 +151,7 @@ impl Desk {
         person: impl Fn(&[u8; 32]) -> std::result::Result<Option<HumanId>, Invalid>,
     ) -> Result<Self> {
         let mut desk = Self {
+            chat: Default::default(),
             host,
             owner,
             main,
@@ -538,6 +542,7 @@ impl Desk {
 
     /// Drop every link of a removed person.
     pub(crate) fn forget(&mut self, person: IdentityId) -> Result<()> {
+        self.chat.invalidate();
         self.links.retain(|_, link| link.seat.person.id() != person);
         self.spaces
             .delete_links_of(person.as_bytes())
@@ -567,6 +572,7 @@ impl Desk {
             let used = linked(Some(connection));
             connection.keep_approved(&approvals(&self.main, &used, false)?);
             if connection.destinations().len() != used.len() {
+                self.chat.invalidate();
                 changed.push(id.clone());
             }
         }
@@ -585,6 +591,9 @@ impl Desk {
         action: Action<'_>,
     ) -> Result<Reply> {
         let link = self.links.get_mut(session).ok_or(Error::Closed)?;
+        if matches!(action, Action::Replace(..) | Action::Decide(..)) {
+            self.chat.invalidate();
+        }
         let projects = approvals(&self.main, &linked(link.connection.as_ref()), true)?;
         let (author, owner) = rows(&self.host, self.owner, &link.seat);
         let participants = Participants {

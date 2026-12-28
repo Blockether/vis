@@ -510,8 +510,13 @@ where
         .as_mut()
         .map(|portal| portal.call(operation, bearer, &body));
     // The portal is released here. Later work never holds it.
+    let mut chat = None;
     let mut permit = None;
     let value = match result {
+        Some(Ok(Reply::Chat(work))) => work.await.map(|(value, approval)| {
+            chat = Some(approval);
+            value
+        }),
         Some(Ok(Reply::Ready(value))) => Ok(value),
         Some(Ok(Reply::File(work))) => work.await.map(|(value, approval)| {
             permit = Some(approval);
@@ -532,6 +537,12 @@ where
     };
     let bytes = value.to_string().into_bytes();
     let body = match permit {
+        None if chat.is_some() => {
+            let mut pending = Some(bytes);
+            Body::from_poll(move |_| {
+                std::task::Poll::Ready(pending.take().and_then(|b| chat.as_ref()?.deliver(b)))
+            })
+        }
         None => Body::Bytes(bytes),
         Some(approval) => {
             let mut pending = Some(bytes);

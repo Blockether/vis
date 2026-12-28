@@ -2680,6 +2680,10 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     .unwrap();
     let one = json!({"session": made["session"]});
 
+    assert_eq!(
+        post("chat/list", &bob_auth, json!({})).await.unwrap(),
+        json!({"spaces":[]})
+    );
     // Bob invites. Only Alice can answer, and nobody reads without a login.
     assert!(post("council", &[], json!({})).await.is_none());
     assert!(post("council/check", &auth, one.clone()).await.is_none());
@@ -2728,6 +2732,122 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
         .unwrap();
     assert_eq!(state, json!({"state": "joined"}));
 
+    let room = post("chat/list", &bob_auth, json!({})).await.unwrap()["spaces"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let row = seat(&member).await.unwrap();
+    let (sid, turn, file) = store
+        .call(move |mut requests| {
+            let db = requests.db();
+            let p = db
+                .project_list(Some(&row), vis_store::ArchiveFilter::Exclude)?
+                .remove(0);
+            let sid = db.session_create(&NewSession {
+                owner_id: Some(row),
+                root: p.root.unwrap(),
+                claimed: Some(true),
+                ..Default::default()
+            })?;
+            db.session_set_project(&sid, Some(&p.id))?;
+            let turn = db.turn_create(&vis_store::NewTurn {
+                session_id: sid.clone(),
+                attachments: vec![vis_store::NewAttachment {
+                    filename: Some("chosen.txt".into()),
+                    media_type: "text/plain".into(),
+                    base64: Some("SGVsbG8=".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })?;
+            let file = db.turns_attachments(
+                std::slice::from_ref(&turn),
+                &vis_store::AttachmentReadOptions {
+                    inline_limit: Some(-1),
+                    attachment_id: None,
+                },
+            )?[&turn][0]
+                .info
+                .id
+                .clone();
+            Ok((sid, turn, file))
+        })
+        .await
+        .unwrap();
+    let source = json!({"space":room,"session":sid,"turn":turn,"attachment":file});
+    assert!(post("chat/review", &auth, source.clone()).await.is_none());
+    let review = post("chat/review", &bob_auth, source.clone())
+        .await
+        .unwrap();
+    assert_eq!(review["size"], 5);
+    assert_eq!(review["audience"].as_array().unwrap().len(), 2);
+    let confirm = json!({"ticket":review["ticket"]});
+    assert!(post("chat/send", &auth, confirm.clone()).await.is_none());
+    let receipt = post("chat/send", &bob_auth, confirm.clone()).await.unwrap();
+    assert_eq!(
+        post("chat/send", &bob_auth, confirm).await.unwrap(),
+        receipt
+    );
+    let item = json!({"id":receipt["id"],"space":room});
+    let history = json!({"space":room});
+    let page = post("chat/history", &auth, history.clone()).await.unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page["messages"][0]["file"]["name"], "chosen.txt");
+    assert!(!page.to_string().contains(&sid));
+    assert_eq!(
+        post("chat/open", &auth, item.clone()).await.unwrap()["data"],
+        "SGVsbG8="
+    );
+    assert!(post("chat/withdraw", &auth, item.clone()).await.is_none());
+    {
+        use vis_store::SessionStore;
+        let label = crate::client_proof::session::label(gateway, bob.id);
+        let dir = fs::read_dir(&host.root)
+            .unwrap()
+            .map(|e| e.unwrap().path().join("personal").join(&label))
+            .find(|p| p.is_dir())
+            .unwrap();
+        let personal = vis_store_sqlite::SqliteStore::open(dir.join("sessions")).unwrap();
+        let pending = crate::server::identity::prepared_body(
+            hyper::Request::post("/v1/identity/chat/open")
+                .header("host", "vis.test")
+                .header("content-type", "application/json")
+                .header("authorization", owner.as_str())
+                .body(http_body_util::Full::new(hyper::body::Bytes::from(
+                    item.to_string(),
+                )))
+                .unwrap(),
+        )
+        .await;
+        let linked = made["session"].as_str().unwrap();
+        personal.session_set_archived(linked, true).unwrap();
+        assert!(pending.await.is_empty());
+        personal.session_set_archived(linked, false).unwrap();
+    }
+    let prepared = crate::server::identity::prepared_body(
+        hyper::Request::post("/v1/identity/chat/open")
+            .header("host", "vis.test")
+            .header("content-type", "application/json")
+            .header("authorization", owner.as_str())
+            .body(http_body_util::Full::new(hyper::body::Bytes::from(
+                item.to_string(),
+            )))
+            .unwrap(),
+    )
+    .await;
+    post("chat/withdraw", &bob_auth, item.clone())
+        .await
+        .unwrap();
+    assert!(prepared.await.is_empty());
+    assert!(post("chat/open", &auth, item).await.is_none());
+    let trace = post("chat/history", &auth, history).await.unwrap();
+    assert_eq!(trace["messages"][0]["id"], receipt["id"]);
+    assert!(!trace.to_string().contains("chosen.txt"));
+    let next = post("chat/review", &bob_auth, source).await.unwrap();
+    let retry = json!({"ticket":next["ticket"]});
+    let next = post("chat/send", &bob_auth, retry.clone()).await.unwrap();
+    let shared_item = json!({"id":next["id"],"space":room});
+    let reconnect = json!({"space":room,"after":receipt["id"]});
     // An open invitation from another session must not block this link.
     let second = post(
         "personal/session",
@@ -2843,6 +2963,36 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     };
     assert_eq!(records(), 1);
 
+    let catch_up = post("chat/history", &auth, reconnect.clone())
+        .await
+        .unwrap();
+    assert_eq!(catch_up["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(catch_up["messages"][0]["id"], next["id"]);
+    assert_eq!(
+        post("chat/open", &auth, shared_item.clone()).await.unwrap()["data"],
+        "SGVsbG8="
+    );
+    let repeated = post("chat/send", &bob_auth, retry).await;
+    let pending = crate::server::identity::prepared_body(
+        hyper::Request::post("/v1/identity/chat/open")
+            .header("host", "vis.test")
+            .header("content-type", "application/json")
+            .header("authorization", member.as_str())
+            .body(http_body_util::Full::new(hyper::body::Bytes::from(
+                shared_item.to_string(),
+            )))
+            .unwrap(),
+    )
+    .await;
+    let linked = chat.clone();
+    store
+        .call(move |mut requests| {
+            requests.db().session_set_archived(&linked, true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!((pending.await.is_empty(), repeated), (true, Some(next)));
     let delayed = crate::server::identity::delayed_save(&member);
     // Removal ends the link, the file, the project share with its record, and the login.
     post("people/remove", &auth, json!({"human": bob_id}))
@@ -2891,6 +3041,8 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     );
     let returned = login(&laptop).await.unwrap();
     let fresh = [("authorization", returned.as_str())];
+    assert!(post("chat/history", &fresh, reconnect).await.is_none());
+    assert!(post("chat/open", &fresh, shared_item).await.is_none());
     assert!(
         post("personal", &bob_auth, json!({"offset":0}))
             .await

@@ -1,3 +1,5 @@
+import type { GatewayClient } from '../lib/gateway';
+import { SessionAttachments } from './SessionAttachments';
 import { SessionSpaceActions, type SessionSpaces } from './SessionSpaceActions';
 import { GoalList } from './GoalList';
 import { StateIcon } from './StateIcon';
@@ -195,11 +197,14 @@ export function SessionHeader({
   model,
   commands,
   panel,
+  sentAttachments,
   apps,
 }: {
   navigation?: ReactNode;
   model: SessionHeaderModel;
   commands: SessionHeaderCommands;
+  /** The signed-in connection for reading and sharing sent files from this session. */
+  sentAttachments?: GatewayClient;
   /** The right sidebar of this session. */
   panel?: { isOpen: boolean; onToggle: () => void };
   /** The apps of this session. The session menu has one row with the name of each app. */
@@ -226,6 +231,10 @@ export function SessionHeader({
   /** Where the session's own menu hangs, and `null` while it is closed. */
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const kebab = useRef<HTMLButtonElement>(null);
+  const [attachmentSession, setAttachmentSession] = useState<{ client: GatewayClient; sid: string } | null>(null);
+  if (attachmentSession && (attachmentSession.sid !== model.sessionId || attachmentSession.client !== sentAttachments)) {
+    setAttachmentSession(null);
+  }
   // The session apps command opens this menu: the app rows are in it.
   const asked = apps?.asked ?? 0;
   const answered = useRef(asked);
@@ -347,9 +356,23 @@ export function SessionHeader({
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
           <SessionMenuLinks {...{ commands, closeMenu, setRenaming, apps }} />
+          {sentAttachments && (
+            <DropdownMenuItem
+              size="sm"
+              title="Attachments"
+              icon={<ClipIcon className="size-(--vis-icon-row)" />}
+              onSelect={() => {
+                closeMenu();
+                setAttachmentSession({ client: sentAttachments, sid: model.sessionId });
+              }}
+            />
+          )}
           <SessionMenuArtifacts {...{ model, produced, closeMenu, commands, shortId, copy, copySessionId }} />
           <SessionMenuActions {...{ commands, kebab, openMenu, closeMenu, deleteArmed, setDeleteArmed }} />
         </DropdownMenuContent></DropdownMenu>
+      )}
+      {attachmentSession && (
+        <SessionAttachments {...attachmentSession} onClose={() => setAttachmentSession(null)} />
       )}
     </header>
   );

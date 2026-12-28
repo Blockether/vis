@@ -300,6 +300,7 @@ it('reads a stored member preview through the signed session attachment route', 
   gateway.mockImplementation(async (input, init) => {
     const call = gatewayCall(new URL(input, location.origin), init);
     if (call.route === 'turnAttachment' && call.headers.get('authorization')?.startsWith('Vis-Identity ')) {
+      if (call.params.aid === 'missing') return Response.json({ error: { type: 'not-found' } }, { status: 404 });
       return new Response('Device notes', { headers: { 'Content-Type': 'text/plain' } });
     }
     return fallback(input, init);
@@ -312,6 +313,9 @@ it('reads a stored member preview through the signed session attachment route', 
   const preview = gateway.mock.calls.map(([url, init]) => gatewayCall(new URL(url, location.origin), init))
     .find(({ route }) => route === 'turnAttachment');
   expect(preview?.params).toEqual({ sid: 's', tid: 't', aid: 'a' });
+  await expect(client.fetchAttachmentBlob('s', 't', 'missing')).rejects.toMatchObject({ status: 404 });
+  expect(gateway.mock.calls.map(([url, init]) => gatewayCall(new URL(url, location.origin), init))
+    .some(({ route }) => route === 'turnAttachments')).toBe(false);
 });
 
 it('asks as a member only for what the gateway gives a member', async () => {

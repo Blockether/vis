@@ -9,7 +9,7 @@ const QUEUED = {
 };
 
 /** What the session screen offers and asks for when `isMember` says who reads it. */
-async function open(isMember: boolean) {
+async function open(isMember: boolean, isSignedIn = true) {
   const asked = {
     router: vi.fn(() => Promise.resolve([])),
     markSessionRead: vi.fn(() => Promise.resolve(null)),
@@ -20,6 +20,7 @@ async function open(isMember: boolean) {
     session: sessionFixture({ turn_count: 1 }),
     client: {
       isMember,
+      isSignedIn,
       ...asked,
       transcript: () => Promise.resolve([turn]),
       cachedTranscript: () => [turn],
@@ -31,7 +32,9 @@ async function open(isMember: boolean) {
   await screen.findByText('Second question');
   fireEvent.change(screen.getByRole('textbox', { name: /message/i }), { target: { value: '/' } });
   const has = (name: string | RegExp) => screen.queryAllByRole('button', { name, hidden: true }).length > 0; // The queue is folded.
+  fireEvent.click(screen.getByRole('button', { name: /^Session actions/ }));
   return {
+    attachments: has('Attachments'),
     model: has('Change provider and model'),
     remove: has('Delete queued message 1'),
     edit: has('Edit queued message 1'),
@@ -41,14 +44,18 @@ async function open(isMember: boolean) {
 }
 
 it('offers a guest only what the gateway lets a guest do', async () => {
-  expect(await open(true)).toEqual({ model: false, remove: false, edit: false, fork: false, asked: [] });
+  expect(await open(true)).toEqual({ attachments: true, model: false, remove: false, edit: false, fork: false, asked: [] });
   expect(screen.getByRole('textbox', { name: /message/i })).toBeEnabled();
 });
 
-it('offers the owner everything', async () => {
+it('offers the signed-in owner attachments and the session controls', async () => {
   const seen = await open(false);
-  expect(seen).toMatchObject({ model: true, remove: true, edit: true });
+  expect(seen).toMatchObject({ attachments: true, model: true, remove: true, edit: true });
   expect(seen.asked).not.toEqual([]);
+});
+
+it('does not offer sent attachments to the token-based operator', async () => {
+  expect(await open(false, false)).toMatchObject({ attachments: false });
 });
 
 it.each(['/goal pause', '/help', '!ls'])('keeps the command %s of a guest and says why', async (text) => {

@@ -4951,8 +4951,9 @@ export class GatewayClient {
     id: string,
     signal?: AbortSignal,
     size = 0,
+    options?: { storedOnly?: boolean },
   ): Promise<Blob> {
-    const payload = await this.readTurnAttachment(sid, tid, id, signal, size);
+    const payload = await this.readTurnAttachment(sid, tid, id, signal, size, options?.storedOnly);
     return 'response' in payload ? payload.response.blob() : attachmentPayloadBlob(payload);
   }
 
@@ -4962,17 +4963,18 @@ export class GatewayClient {
     id: string,
     signal: AbortSignal | undefined,
     size: number,
+    storedOnly = false,
   ): Promise<{ response: Response } | InlineAttachmentPayload> {
-    const own = this.cachedSentAttachments(sid, tid)?.find((row) => row.id === id);
+    const own = storedOnly ? undefined : this.cachedSentAttachments(sid, tid)?.find((row) => row.id === id);
     if (own?.base64) return { base64: own.base64, media_type: own.media_type };
     const turn = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
     try {
       return { response: await this.sessionFile(`${turn}/${encodeURIComponent(id)}`, { signal }) };
     } catch (error) {
       const type = (error as { body?: { error?: { type?: unknown } } }).body?.error?.type;
-      if (!(error instanceof GatewayError && error.status === 404 && type === 'not-found')) throw error;
+      if (this.isMember || !(error instanceof GatewayError && error.status === 404 && type === 'not-found')) throw error;
     }
-    // An older gateway returns the bytes as base64 in JSON.
+    // Only the owner can use the older gateway's base64 route.
     const res = (
       await this.requestFull<{ attachments?: HeldAttachment[] }>(
         'GET',
@@ -6333,10 +6335,11 @@ export class GatewayClient {
     query: Record<string, number>,
     signal?: AbortSignal,
     urgent = false,
+    iterationLimit = TURN_STEP_LIMIT,
   ): Promise<TranscriptPage> {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) search.set(key, String(value));
-    search.set('iteration_limit', String(TURN_STEP_LIMIT));
+    search.set('iteration_limit', String(iterationLimit));
     search.set('attachments', 'descriptors');
     const suffix = search.toString();
     const response = await this.request<Partial<Transcript>>(
@@ -6356,6 +6359,14 @@ export class GatewayClient {
       offset,
       hasMore: typeof response.has_more === 'boolean' ? response.has_more : offset > 0,
     };
+  }
+
+  /** Page through sent attachment descriptors without changing the open transcript window. */
+  transcriptAttachmentPage(sid: string, before: number | undefined, signal: AbortSignal): Promise<TranscriptPage> {
+    const limit = before === undefined ? TRANSCRIPT_PAGE : Math.min(before, TRANSCRIPT_PAGE);
+    const query: Record<string, number> = { limit };
+    if (before !== undefined) query.offset = before - limit;
+    return this.fetchTranscriptPage(sid, query, signal, true, 1);
   }
 
   /** Read one durable Activity window without adding it to the transcript cache. */

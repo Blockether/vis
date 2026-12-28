@@ -185,6 +185,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
         navigation={navigation}
         model={headerModel}
         commands={headerCommands}
+        sentAttachments={client.isSignedIn ? client : undefined}
         panel={client.isMember ? undefined : { isOpen: isPanelOpen, onToggle: togglePanel }}
         apps={
           menuApps.length > 0

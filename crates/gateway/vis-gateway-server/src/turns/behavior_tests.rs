@@ -2184,6 +2184,128 @@ fn member_session(db: &vis_store_sqlite::SqliteStore, root: &str) -> (String, St
 
 #[cfg(feature = "identity-bootstrap")]
 #[test]
+fn a_member_attachment_survives_a_missing_provider_and_restart() {
+    struct NoProvider;
+    impl Factories for NoProvider {
+        fn build<'a>(
+            &'a self,
+            _: &'a SessionFacts,
+            _: &'a Turn,
+            _: CacheWarmer,
+        ) -> ApiFuture<'a, Execution> {
+            Box::pin(async {
+                Err(ApiError::new(
+                    503,
+                    "provider-unavailable",
+                    "No provider configured.",
+                ))
+            })
+        }
+    }
+    run(async {
+        let home = Home::on_disk();
+        let folder = member_folder(&home);
+        let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+        let start = || {
+            Harness::start_with(&home, NoProvider, "{}", |_| {
+                (Arc::new(TestRouting), Services::default().providers)
+            })
+        };
+        let ask = async |h: &Harness, method: &str, path: String, data: Vec<u8>, expected: u16| {
+            let mut request = Request::new(method, &path)
+                .with_member(&bob)
+                .with_body(data);
+            request
+                .headers
+                .insert("x-vis-protocol", crate::client::PROTOCOL.to_string());
+            let response = h.gateway.handle(request).await;
+            let Body::Bytes(bytes) = response.body else {
+                panic!("no bytes")
+            };
+            assert_eq!(
+                response.status,
+                expected,
+                "{}",
+                String::from_utf8_lossy(&bytes)
+            );
+            bytes
+        };
+        let base = format!("/v1/sessions/{sid}");
+        let submit = async |h: &Harness, expected: u16| {
+            let original = b"private device memo";
+            let upload = ask(
+                h,
+                "POST",
+                format!("{base}/attachments?filename=memo.txt&media_type=text%2Fplain"),
+                original.to_vec(),
+                201,
+            )
+            .await;
+            let upload: Value = serde_json::from_slice(&upload).unwrap();
+            ask(
+            h,
+            "POST",
+            format!("{base}/turns"),
+            serde_json::to_vec(
+                &json!({"request":"Describe","attachments":[{"upload_id":upload["upload_id"]}]}),
+            )
+            .unwrap(),
+            expected,
+        ).await
+        };
+        let h = start().await;
+        submit(&h, 503).await;
+        h.stop().await;
+        let h = Harness::start(
+            &home,
+            Scripted {
+                script: Arc::new(Script::default()),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let page = ask(&h, "GET", format!("{base}/transcript"), vec![], 200).await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&page).unwrap()["turns"],
+            json!([])
+        );
+        let turn = submit(&h, 202).await;
+        let turn: Value = serde_json::from_slice(&turn).unwrap();
+        let tid = turn["turn_id"].as_str().unwrap();
+        h.until(async || status(&h, &sid, tid).await == "failed")
+            .await;
+        h.stop().await;
+        let h = start().await;
+        let page = ask(
+            &h,
+            "GET",
+            format!("{base}/transcript?limit=24&iteration_limit=1&attachments=descriptors"),
+            vec![],
+            200,
+        )
+        .await;
+        let page: Value = serde_json::from_slice(&page).unwrap();
+        let file = &page["turns"][0]["attachments"][0];
+        assert_eq!(file["filename"], "memo.txt");
+        assert_eq!(file["source"], "user");
+        assert_ne!(file["audience"], "model");
+        let id = file["id"].as_str().unwrap();
+        let saved = ask(
+            &h,
+            "GET",
+            format!("{base}/turns/{tid}/attachments/{id}"),
+            vec![],
+            200,
+        )
+        .await;
+        assert_eq!(saved, b"private device memo");
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
 fn a_member_talks_to_the_agent_only_in_an_own_session() {
     run(async {
         let home = Home::new();

@@ -1,5 +1,6 @@
 //! Private host inventory. Only explicit owner provisioning grants initial membership.
 //! Do not expose this inventory to sessions or derive it from their groups.
+pub mod chat;
 #[cfg(feature = "authority")]
 pub mod council;
 #[cfg(feature = "authority")]
@@ -39,8 +40,10 @@ impl Spaces {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS space (
             id BLOB PRIMARY KEY CHECK(length(id)=16), gateway TEXT NOT NULL
-        ) STRICT;",
+        ) STRICT;
+         PRAGMA secure_delete=ON;",
         )?;
+        db.execute_batch(chat::SCHEMA)?;
         #[cfg(feature = "authority")]
         {
             db.execute_batch(membership::SCHEMA)?;

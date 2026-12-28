@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { sessionTitle } from '../lib/draft-messages';
 import type { Call } from '../lib/identity-client';
 import { openSessions } from '../lib/identity-attach';
+import { SharedSpaceChatButton } from './SharedSpaceChat';
 import { memberCouncil, type LinkState } from '../lib/identity-council';
 import {
   createPersonalSession, personal, personalHistory, projectHistory, projects, projectSessions,
@@ -182,6 +183,7 @@ export function MemberHome({ call }: { call: Call }) {
       {refresh}
       {access === 'failed' && <output>Shared projects unavailable. Refresh to try again.</output>}
       <Button nativeClick variant="outline" onClick={openOwn}>Open sessions</Button>
+      <SharedSpaceChatButton />
       {groups.map(({ id, name, personal: own, sessions }) => (
         <section key={id} aria-label={name} ref={own ? personalGroup : undefined} tabIndex={own ? -1 : undefined}>
           <h2 className="type-navigation-title"><bdi>{name}</bdi></h2>

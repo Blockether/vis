@@ -94,7 +94,7 @@ pub(crate) fn display_allowed(name: &str) -> bool {
 }
 
 impl State {
-    fn name(&self, person: IdentityId) -> Option<String> {
+    pub(crate) fn name(&self, person: IdentityId) -> Option<String> {
         self.profile_name(person, self.people.human(person)?)
     }
 

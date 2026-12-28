@@ -48,13 +48,13 @@ export function within<T>(work: Promise<T>, signal?: AbortSignal | null): Promis
 }
 
 /** The credential of this browser, or null when the gateway does not accept it. */
-export async function identityLogin(refused: string | null = null): Promise<string | null> {
+export async function identityLogin(refused: string | null = null, confirmedEnded = false): Promise<string | null> {
   if (performance.now() - refusedAt < REFUSED_MS) return null;
   // The signer loads only in a browser that joined a gateway.
   const [{ sharedLogin }, { loadSigner }] = await Promise.all([import('./identity-client'), import('./identity-attach')]);
   try {
     signer ??= within(loadSigner(), AbortSignal.timeout(SIGNER_MS));
-    return await sharedLogin(await signer, refused);
+    return await sharedLogin(await signer, refused, confirmedEnded);
   } catch (error) {
     signer = null;
     // A lost connection says nothing about the login.
@@ -64,8 +64,8 @@ export async function identityLogin(refused: string | null = null): Promise<stri
   }
 }
 
-/** `fetch` with the login. The gateway refuses an ended login before it acts, so ask once more. */
-export async function signedFetch(url: string, init: RequestInit): Promise<Response> {
+/** `fetch` with the login. Private routes need a probe to distinguish an ended login from a denial. */
+export async function signedFetch(url: string, init: RequestInit, access: 'ordinary' | 'private' = 'ordinary'): Promise<Response> {
   const send = (login: string | null) => {
     init.signal?.throwIfAborted();
     const headers = new Headers(init.headers);
@@ -74,8 +74,18 @@ export async function signedFetch(url: string, init: RequestInit): Promise<Respo
     return fetch(url, { ...init, headers, cache: 'no-store', ...login && { redirect: 'error' as const } });
   };
   const login = await within(identityLogin(), init.signal);
+  if (access === 'private' && !login?.startsWith('Vis-Identity ')) return new Response(null, { status: 401 });
   const response = await send(login);
-  if (response.status !== 401 || !login) return response;
+  if (!login) return response;
+  if (access === 'private' && response.status === 403) {
+    const { isIdentityLoginLive } = await import('./identity-client');
+    if (await isIdentityLoginLive(login, init.signal ?? undefined)) return response;
+    response.body?.cancel().catch(() => {});
+    // The probe proved this specific login ended, even if it was obtained moments ago.
+    const next = await within(identityLogin(login, true), init.signal);
+    return next && next !== login ? send(next) : new Response(null, { status: 401 });
+  }
+  if (response.status !== 401) return response;
   const next = await within(identityLogin(login), init.signal);
   if (!next || next === login) return response;
   response.body?.cancel().catch(() => {});
