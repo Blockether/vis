@@ -481,10 +481,10 @@ mod fingerprint_tests {
             Role::Assistant,
             contents.into_iter().map(Part::from).collect(),
         );
-        whole.origin = Some(Route {
+        whole.origin = Some(Arc::new(Route {
             provider: "p".into(),
             model: "m".into(),
-        });
+        }));
         whole.finish = Some(FinishReason::Other("late".into()));
         messages.push(whole);
         messages

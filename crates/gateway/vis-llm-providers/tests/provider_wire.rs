@@ -413,7 +413,7 @@ fn gemini_signatures_replay_on_the_originating_parts() {
     input.messages.push(Message {
         role: Role::Assistant,
         parts: result.parts.into(),
-        origin: result.route,
+        origin: result.route.map(Into::into),
         finish: result.finish,
     });
     input.messages.push(Message::new(

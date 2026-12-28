@@ -497,7 +497,7 @@ impl ThreadSample {
             assistant: Message {
                 role: Role::Assistant,
                 parts: reply.parts.clone().into(),
-                origin: Some(route),
+                origin: Some(route.into()),
                 finish: reply.finish.clone(),
             }
             .with_kind(MessageKind::AssistantResponse),

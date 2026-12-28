@@ -245,7 +245,7 @@ fn model_route(route: &vis_llm_providers::canonical::Route) -> db::ModelRoute {
 
 fn routing(step: &Step) -> Option<db::Routing> {
     let selected = step.selected_route.as_ref();
-    let actual = step.assistant.origin.as_ref();
+    let actual = step.assistant.origin.as_deref();
     Some(db::Routing {
         selected: selected.map(model_route),
         actual: actual.or(selected).map(model_route),

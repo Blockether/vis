@@ -2565,7 +2565,7 @@ impl NativeTurns {
         let route = step
             .assistant
             .origin
-            .as_ref()
+            .as_deref()
             .or(step.selected_route.as_ref())?;
         let pricing = |route: &canonical::Route| self.0.factories.pricing(route);
         let mut total = step.usage.as_ref().and_then(|usage| {

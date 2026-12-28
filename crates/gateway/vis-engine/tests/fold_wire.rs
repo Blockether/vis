@@ -116,7 +116,7 @@ fn a_mixed_fold_leaves_the_replayed_call_and_its_result_says_so() {
                 provider: provider.into(),
                 model: model.into(),
             };
-            steps[1].assistant.origin = Some(route.clone());
+            steps[1].assistant.origin = Some(route.clone().into());
             let signed =
                 project_history(&[], &steps, 1, Some(&route), std::slice::from_ref(&intent));
             assert_eq!(signed[1].parts[0].content, reasoning);
@@ -186,7 +186,7 @@ fn rescue(route: &Route) -> Checkpoint {
         redacted: false,
     };
     let mut steps = step("call_a", Some(thinking));
-    steps[0].origin = Some(route.clone());
+    steps[0].origin = Some(route.clone().into());
     Checkpoint {
         route: route.clone(),
         context: Namespace::from_material(&route.provider, "fixed rules"),

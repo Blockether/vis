@@ -1129,10 +1129,11 @@ impl<P: Policy> Driver<'_, P> {
         elapsed_ms: u64,
     ) -> Result<Settled, RunError> {
         normalize_calls(&mut reply.parts);
+        let route = reply.route.as_ref().or(request.route.as_ref());
         let mut assistant = Message {
             role: Role::Assistant,
             parts: reply.parts.clone().into(),
-            origin: reply.route.clone().or_else(|| request.route.clone()),
+            origin: route.cloned().map(Arc::new),
             finish: reply.finish.clone(),
         };
         let calls = self.invocations(&assistant);

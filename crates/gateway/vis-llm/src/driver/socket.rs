@@ -268,7 +268,7 @@ impl ModelDriver {
         socket.history.push(Message {
             role: Role::Assistant,
             parts: reply.parts.clone().into(),
-            origin: reply.route.clone(),
+            origin: reply.route.clone().map(Arc::new),
             finish: reply.finish.clone(),
         });
         self.0

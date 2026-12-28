@@ -441,7 +441,7 @@ async fn restores_the_thread_suffix_in_a_new_native_host() {
     let assistant = Message {
         role: Role::Assistant,
         parts: reply.parts.into(),
-        origin: reply.route,
+        origin: reply.route.map(Into::into),
         finish: reply.finish,
     };
     let next = hub();

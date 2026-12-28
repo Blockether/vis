@@ -39,7 +39,7 @@ fn talk() -> Vec<Message> {
             Role::Assistant,
             vec![text("I look."), Content::ToolCall(call).into()],
         );
-        reply.origin = Some(route());
+        reply.origin = Some(route().into());
         reply.finish = Some(FinishReason::ToolCalls);
         let result = Content::ToolResult {
             id,
@@ -61,7 +61,7 @@ fn sent(messages: Vec<Message>) -> Checkpoint {
     }
 }
 
-/// Each step saves its request. A copy of the messages there costs more than the text.
+/// Each turn saves its last request. A copy of the messages there costs more than the text.
 #[test]
 fn a_saved_request_copies_no_message() {
     let sent = sent(talk());
@@ -81,7 +81,7 @@ fn a_resumed_request_shares_the_text_of_its_messages() {
     };
     let (resumed, heap) = used(|| sent.resume(target, &history).unwrap());
     assert_eq!(resumed.kept, history.len());
-    assert!(heap.requests <= 2 * STEPS + 30, "{heap:?}");
+    assert!(heap.requests <= 20, "{heap:?}");
 }
 
 /// The first request after a start measures each message of the history.
@@ -89,7 +89,7 @@ fn a_resumed_request_shares_the_text_of_its_messages() {
 fn a_fingerprint_keeps_no_text() {
     let messages = talk();
     let (_, heap) = used(|| messages.iter().map(fingerprint).count());
-    assert!(heap.requests <= 3 * messages.len(), "{heap:?}");
+    assert!(heap.requests <= messages.len(), "{heap:?}");
 }
 
 /// A long answer arrives in thousands of pieces. A copy of the text for each piece takes

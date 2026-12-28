@@ -267,7 +267,7 @@ impl Prepared<'_> {
             Message {
                 role: Role::Assistant,
                 parts: reply.parts.clone().into(),
-                origin: Some(self.route.clone()),
+                origin: Some(self.route.clone().into()),
                 finish: reply.finish.clone(),
             }
             .with_kind(MessageKind::AssistantResponse),

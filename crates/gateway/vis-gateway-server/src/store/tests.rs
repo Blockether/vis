@@ -3482,7 +3482,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
         usage,
     }]);
     let mut assistant = text_message(Role::Assistant, "Done.");
-    assistant.origin = Some(route.clone());
+    assistant.origin = Some(route.clone().into());
     turns
         .write(
             &run,
@@ -3664,7 +3664,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         model: model.into(),
     };
     let mut assistant = text_message(Role::Assistant, "Done.");
-    assistant.origin = Some(route("second"));
+    assistant.origin = Some(route("second").into());
     let retry = json!({"event/type":"llm.routing/provider-retry","provider":"test",
         "status":429,"error":"Too many requests","at-ms":5});
     let run = Run {

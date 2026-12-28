@@ -1386,7 +1386,7 @@ fn paired_result_continues_the_stamped_assistant_reply() {
     answer.origin = Some(Route {
         provider: "openai-codex".into(),
         model: "gpt-6.2-sol".into(),
-    });
+    }.into());
     answer.finish = Some(FinishReason::ToolCalls);
     history.push(answer);
     history.push(Message::new(

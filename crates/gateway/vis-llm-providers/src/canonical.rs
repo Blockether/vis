@@ -171,7 +171,7 @@ struct Measured {
 #[derive(Debug)]
 struct Named {
     role: Role,
-    origin: Option<Route>,
+    origin: Option<Arc<Route>>,
     finish: Option<FinishReason>,
     fingerprint: Fingerprint,
 }
@@ -341,7 +341,7 @@ pub struct Message {
     pub role: Role,
     pub parts: Parts,
     /// Stamp provider output before adding it to the transcript.
-    pub origin: Option<Route>,
+    pub origin: Option<Arc<Route>>,
     pub finish: Option<FinishReason>,
 }
 

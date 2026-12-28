@@ -220,7 +220,7 @@ impl Step {
             || self
                 .selected_route
                 .as_ref()
-                .zip(self.assistant.origin.as_ref())
+                .zip(self.assistant.origin.as_deref())
                 .is_some_and(|(selected, actual)| selected != actual)
     }
 
@@ -248,7 +248,7 @@ impl Step {
             }
             .to_string()
         });
-        let origin = self.assistant.origin.as_ref();
+        let origin = self.assistant.origin.as_deref();
         let route = origin.or(self.selected_route.as_ref());
         let model = route.map(|route| route.model.clone());
         let stored = |form: &Form| {
@@ -310,7 +310,7 @@ impl Step {
     pub fn replay(&self, target: Option<&Route>, old_turn: Option<u64>) -> Vec<Message> {
         let mut out = self.input.clone();
         let mut assistant = self.assistant.clone();
-        let same_route = target.is_some() && assistant.origin.as_ref() == target;
+        let same_route = target.is_some() && assistant.origin.as_deref() == target;
         if old_turn.is_some() || !same_route {
             out.retain(|message| message.parts.kind() != Some(MessageKind::PressureHint));
         }
@@ -882,7 +882,7 @@ mod tests {
             provider: "anthropic-coding-plan".into(),
             model: "claude-opus-5-6".into(),
         };
-        step.assistant.origin = Some(route.clone());
+        step.assistant.origin = Some(route.clone().into());
         step.input
             .push(text_message(Role::User, "pressure").with_kind(MessageKind::PressureHint));
         let has_hint = |target, turn| {
@@ -916,7 +916,7 @@ mod tests {
             provider: "anthropic".into(),
             model: "test".into(),
         };
-        step.assistant.origin = Some(route.clone());
+        step.assistant.origin = Some(route.clone().into());
         step.assistant.parts.insert(
             0,
             Content::Text {
@@ -1143,7 +1143,7 @@ mod tests {
             model: "model".into(),
         };
         let mut folded = tool_step();
-        folded.assistant.origin = Some(route.clone());
+        folded.assistant.origin = Some(route.clone().into());
         folded.assistant.parts.insert(
             0,
             Content::Thinking {
@@ -1287,7 +1287,7 @@ mod tests {
             provider: "p".into(),
             model: "m".into(),
         };
-        step.assistant.origin = Some(route.clone());
+        step.assistant.origin = Some(route.clone().into());
         step.assistant.parts.insert(
             0,
             Content::Thinking {
