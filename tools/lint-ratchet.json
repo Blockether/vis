@@ -12,7 +12,7 @@
     },
     "clippy::arithmetic_side_effects": {
       "vis-cli": 2,
-      "vis-codec": 21,
+      "vis-codec": 19,
       "vis-config": 11,
       "vis-dev": 2,
       "vis-engine": 56,
@@ -167,7 +167,7 @@
     },
     "clippy::excessive_nesting": {
       "vis-cli": 5,
-      "vis-codec": 7,
+      "vis-codec": 6,
       "vis-config": 18,
       "vis-dev": 9,
       "vis-engine": 36,
@@ -197,7 +197,7 @@
     },
     "clippy::indexing_slicing": {
       "vis-cli": 1,
-      "vis-codec": 19,
+      "vis-codec": 16,
       "vis-dev": 1,
       "vis-gateway-core": 2,
       "vis-guest": 5,
@@ -360,7 +360,6 @@
       "vis-schema": 1
     },
     "clippy::wildcard_enum_match_arm": {
-      "vis-codec": 2,
       "vis-config": 4,
       "vis-dev": 4,
       "vis-engine": 11,
@@ -409,7 +408,7 @@
     },
     "clippy::arithmetic_side_effects": {
       "vis-cli": 2,
-      "vis-codec": 21,
+      "vis-codec": 19,
       "vis-config": 11,
       "vis-dev": 2,
       "vis-engine": 56,
@@ -558,7 +557,7 @@
     },
     "clippy::excessive_nesting": {
       "vis-cli": 5,
-      "vis-codec": 7,
+      "vis-codec": 6,
       "vis-config": 18,
       "vis-dev": 9,
       "vis-engine": 36,
@@ -588,7 +587,7 @@
     },
     "clippy::indexing_slicing": {
       "vis-cli": 1,
-      "vis-codec": 19,
+      "vis-codec": 16,
       "vis-dev": 1,
       "vis-gateway-core": 2,
       "vis-guest": 5,
@@ -750,7 +749,6 @@
       "vis-schema": 1
     },
     "clippy::wildcard_enum_match_arm": {
-      "vis-codec": 2,
       "vis-config": 4,
       "vis-dev": 4,
       "vis-engine": 11,
@@ -798,7 +796,7 @@
     },
     "clippy::arithmetic_side_effects": {
       "vis-cli": 2,
-      "vis-codec": 21,
+      "vis-codec": 19,
       "vis-config": 11,
       "vis-dev": 2,
       "vis-engine": 56,
@@ -948,7 +946,7 @@
     },
     "clippy::excessive_nesting": {
       "vis-cli": 5,
-      "vis-codec": 7,
+      "vis-codec": 6,
       "vis-config": 18,
       "vis-dev": 8,
       "vis-engine": 36,
@@ -978,7 +976,7 @@
     },
     "clippy::indexing_slicing": {
       "vis-cli": 1,
-      "vis-codec": 19,
+      "vis-codec": 16,
       "vis-dev": 1,
       "vis-gateway-core": 2,
       "vis-guest": 1,
@@ -1142,7 +1140,6 @@
       "vis-schema": 1
     },
     "clippy::wildcard_enum_match_arm": {
-      "vis-codec": 2,
       "vis-config": 4,
       "vis-dev": 4,
       "vis-engine": 11,

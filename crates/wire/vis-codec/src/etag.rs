@@ -87,11 +87,56 @@ pub fn json_sha256(value: &(impl Serialize + ?Sized)) -> [u8; 32] {
 
 /// Give the JSON text of `value` to `out` in large pieces. `out` must take all bytes.
 pub fn json_into<W: Write>(value: &(impl Serialize + ?Sized), out: W) -> W {
-    // The encoder writes many texts of one byte, and each call of a hash has a fixed cost.
-    let mut out = std::io::BufWriter::with_capacity(4096, out);
-    drop(serde_json::to_writer(&mut out, value));
-    drop(out.flush());
-    out.into_parts().0
+    let mut pieces = Pieces {
+        held: [0; 4096],
+        len: 0,
+        out,
+    };
+    drop(serde_json::to_writer(&mut pieces, value));
+    drop(pieces.flush());
+    pieces.out
+}
+
+/// The encoder writes many texts of one byte, and each call of a hash has a fixed cost. This
+/// writer collects them without the heap: most values that get a hash are short.
+struct Pieces<W> {
+    held: [u8; 4096],
+    len: usize,
+    out: W,
+}
+
+impl<W: Write> Pieces<W> {
+    #[cold]
+    fn pass(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.flush()?;
+        if bytes.len() < self.held.len() {
+            return self.write_all(bytes);
+        }
+        self.out.write_all(bytes)
+    }
+}
+
+impl<W: Write> Write for Pieces<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.write_all(bytes).map(|()| bytes.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let end = self.len.saturating_add(bytes.len());
+        let Some(room) = self.held.get_mut(self.len..end) else {
+            return self.pass(bytes);
+        };
+        room.copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let held = self.held.get(..self.len).unwrap_or_default();
+        self.len = 0;
+        self.out.write_all(held)
+    }
 }
 
 struct Digest(Sha256);
@@ -175,8 +220,10 @@ mod tests {
     #[test]
     fn the_digest_of_a_value_is_the_digest_of_its_text() {
         let long = "ż\"\n".repeat(5_000);
+        let rows: Vec<_> = (0..3000).map(|n| "x".repeat(n)).collect();
         for value in [
             serde_json::json!({"b": [1.50, null, long], "a": {}}),
+            serde_json::json!(rows),
             "x".into(),
         ] {
             let text = value.to_string();
