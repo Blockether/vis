@@ -827,16 +827,12 @@ function ModelsSection({ model }: { model: MachineSectionsModel }) {
 }
 
 function Reconnect({ gateway, onReconnect }: Pick<MachineSettingsProps, 'gateway' | 'onReconnect'>) {
-  if (!onReconnect) return <Text as="p" variant="description">Open Add machine to update the token.</Text>;
+  const tokenNote = gateway.token ? 'This machine rejected the saved bearer token.' : 'No bearer token is saved for this machine.';
+  if (!onReconnect) return <Text as="p" variant="description">{tokenNote} Open Add machine to update the token.</Text>;
   return (
-    <>
-      <Text as="p" variant="description">
-        Enter a bearer token or paste a pairing link in the address field.
-      </Text>
-      <div className="w-full text-left">
-        <AddMachine key={gateway.url} initialAddress={gateway.url} onAdd={onReconnect} />
-      </div>
-    </>
+    <div className="w-full text-left">
+      <AddMachine key={gateway.url} initialAddress={gateway.url} tokenNote={tokenNote} onAdd={onReconnect} />
+    </div>
   );
 }
 
@@ -855,9 +851,6 @@ function MachineGroups({ model, reconnect }: { model: MachineSectionsModel; reco
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
         <ConnectionPanel machine={machineLabel(model.gateway)}>
-          <Text as="p" variant="description">
-            {model.gateway.token ? 'This machine rejected the saved bearer token.' : 'No bearer token is saved for this machine.'}
-          </Text>
           {reconnect}
         </ConnectionPanel>
       ) : groups === null ? (

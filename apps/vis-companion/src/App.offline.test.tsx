@@ -14,7 +14,12 @@ import { reply } from './test-gateway';
 it('offers the serving gateway token field immediately on first refusal', async () => {
   const view = renderApp({ machines: [{ url: location.origin, requireFirstToken: true }] });
   try {
-    expect(await screen.findByText('No bearer token is saved for this machine.')).toBeVisible();
+    const note = await screen.findByText('No bearer token is saved for this machine.');
+    expect(note).toHaveClass('type-caption', 'italic', 'mt-(--layout-md)');
+    expect(screen.getByRole('button', { name: 'Connect' })).toAppearBefore(note);
+    expect(note).toAppearBefore(screen.getByRole('button', { name: 'Scan QR Code' }));
+    expect(screen.getByText(/paste a pairing link in the address field/)).toHaveTextContent(/field\.\s*\*/);
+    expect(screen.getByLabelText('Bearer token')).toHaveAccessibleDescription('No bearer token is saved for this machine.');
     expect(screen.getByLabelText('Pairing link or machine address')).toHaveValue(location.origin);
     expect(screen.getByLabelText('Bearer token')).toHaveValue('');
   } finally {

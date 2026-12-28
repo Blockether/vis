@@ -780,6 +780,7 @@ export type ReviewInvitation = (scan: string, signal: AbortSignal) => Promise<En
 type ConnectionFormProps = {
   onInvite?: ReviewInvitation;
   initialAddress?: string;
+  tokenNote?: string;
   onAdd: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
 };
 
@@ -827,7 +828,7 @@ async function readClipboardImage(): Promise<Blob | undefined> {
   }
 }
 
-function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: ConnectionFormProps & {
+function ConnectionForm({ onAdd, initialAddress = '', tokenNote, onInvite, review }: ConnectionFormProps & {
   review: (scan: string) => Promise<boolean>;
 }) {
   const [payload, setPayload] = useState(initialAddress);
@@ -836,6 +837,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const helpId = useId();
+  const tokenHint = useId();
   const cameraHint = useId();
   const imageHint = useId();
   const [helpOpen, setHelpOpen] = useState(false);
@@ -953,6 +955,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   const link = parsePairingUrl(payload);
   const address = link ? null : normalizeGatewayUrl(payload);
   const asksToken = !link && !person;
+  const showNote = tokenNote && asksToken && payload.trim() === initialAddress;
 
   function checkInvitation(scan: string) {
     setPayload('');
@@ -1037,6 +1040,11 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         event.preventDefault();
         void add();
       }}>
+        {initialAddress && (
+          <p className="mb-(--layout-gap) type-transcript text-dialog-hint">
+            Enter a bearer token or paste a pairing link in the address field.{showNote && <sup aria-hidden="true">*</sup>}
+          </p>
+        )}
         <Input
           actionOutside
           action={(
@@ -1077,6 +1085,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
             type="password"
             autoComplete="off"
             aria-label="Bearer token"
+            aria-describedby={showNote ? tokenHint : undefined}
             disabled={busy}
             placeholder="Bearer token"
             value={token}
@@ -1092,6 +1101,11 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         <Button className="mt-(--layout-md)" type="submit" nativeClick disabled={busy}>
           {busy ? 'Connecting…' : action}
         </Button>
+        {showNote && (
+          <p id={tokenHint} className="mt-(--layout-md) type-caption italic text-dialog-hint">
+            <span aria-hidden="true">* </span>{tokenNote}
+          </p>
+        )}
       </form>
       {run && (
         <PairingProgress
