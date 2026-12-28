@@ -260,11 +260,11 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         at={at}
         // A fixed height: a switch of provider moves no row. A phone has taller rows, so
         // it needs more.
-        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
+        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] border-l-0 type-detail text-fg"
       >
         {/* Above both columns: it searches every provider. */}
         <SearchInput
-          className="shrink-0 border-b border-edge focus-within:border-accent-edge pointer-coarse:h-(--vis-touch-target)"
+          className="picker-search picker-edge shrink-0 pointer-coarse:h-(--vis-touch-target)"
           clearLabel="Clear model search"
           onClear={() => setQuery('')}
           // A touch screen would raise its keyboard over the list; a tap on
@@ -279,14 +279,14 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         />
         <div className="picker-body">
           <nav aria-label="Providers" className="picker-column">
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{rows.map(columnItem)}</div>
+            <div className="picker-edge flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{rows.map(columnItem)}</div>
             {onManageProvider && (
               <ButtonBase
                 type="button"
                 aria-label="Add provider"
                 title="Add provider"
                 onClick={() => manage()}
-                className="app-focus-ring picker-add"
+                className="app-focus-ring picker-add picker-edge"
               >
                 <PlusIcon className="size-(--vis-icon-row)" />
                 <span className="truncate max-sm:hidden">Add provider</span>

@@ -223,6 +223,27 @@
   }
 }
 
+/* The left edge of the picker. The popover leaves it out, so the bar of the open provider can
+   cover it: a border of the popover showed as a light hair beside the bar. */
+@utility picker-edge {
+  box-shadow: inset 1px 0 var(--color-edge);
+}
+
+/* The search wears the tone of the foot, so the two frame the lists. */
+@utility picker-search {
+  background: color-mix(in oklab, var(--color-accent-edge) 12%, var(--color-panel));
+  border-bottom: 1px solid color-mix(in oklab, var(--color-accent-edge) 45%, var(--color-panel));
+
+  &:focus-within {
+    background: color-mix(in oklab, var(--color-accent-edge) 18%, var(--color-panel));
+    border-bottom-color: var(--color-accent-edge);
+  }
+
+  & .rail-icon {
+    color: var(--color-accent-ink);
+  }
+}
+
 @utility picker-provider {
   position: relative;
   display: flex;
@@ -255,10 +276,10 @@
 
   &[aria-pressed='true'] {
     background: var(--color-panel);
-    box-shadow: inset 3px 0 var(--color-accent-edge);
+    box-shadow: inset 4px 0 var(--color-accent-edge);
 
     &::before {
-      inset-inline: 3px 0;
+      inset-inline: 4px 0;
       background: var(--picker-rule);
     }
   }
