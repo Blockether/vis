@@ -103,3 +103,21 @@ it.each([
   expect(getComputedStyle(third).marginTop).not.toBe('8px');
   expect(getComputedStyle(first.lastElementChild!).marginBottom).toMatch(/^0(px)?$/);
 });
+
+// User report: with "---" between them, "1." and "2." are lists of their own, and "2." stood
+// as close to the points of "1." as the points to each other.
+it.each([
+  ['a list', '1. One\n   - a\n\n---\n\n2. Two', '8px'],
+  ['a description', '1. One\n\n   Text.\n\n---\n\n2. Two', '8px'],
+  ['one line', '1. One\n\n---\n\n2. Two', '2px'],
+])('sets the next list apart after a last point with %s', (_, source, space) => {
+  const style = document.createElement('style');
+  style.dataset.test = '';
+  style.textContent = [...css.matchAll(/^[^\s@}/*][^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
+    .filter((rule) => rule.includes('.markdown-list')).join('\n')
+    .replaceAll('var(--layout-hairline)', '2px').replaceAll('var(--layout-sm)', '8px');
+  document.head.append(style);
+  const { container } = render(<Markdown>{source}</Markdown>);
+  const second = container.querySelectorAll('.markdown-list:not(li *)')[1];
+  expect(getComputedStyle(second).marginTop).toBe(space);
+});

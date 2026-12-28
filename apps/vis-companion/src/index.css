@@ -593,7 +593,8 @@ ol.markdown-list > li::before {
 }
 
 /* The next number after such points starts a new group. */
-ul.markdown-list + ol.markdown-list {
+ul.markdown-list + ol.markdown-list,
+.markdown-list:has(> li:last-child > :is(p + p, .markdown-list)) + .markdown-list {
   margin-top: var(--layout-sm);
 }
 
