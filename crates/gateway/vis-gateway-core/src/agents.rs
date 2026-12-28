@@ -38,7 +38,7 @@ use vis_contract::{
     },
     event::{BlockUpdated, Payload, StepTextField, StepUpdated, TaskChanged},
     foreign,
-    gateway::StepStatus,
+    gateway::{ModelPref, StepStatus},
     ids::{AgentRef, SessionId, TurnId},
     nullable::Nullable,
     refs::Ref,
@@ -530,8 +530,11 @@ async fn spawn_route(
 ) -> Result<ModelPin, ApiError> {
     let sid = &parent.session.id;
     let configured = configured_routes(gw, sid, "subagent_models").await?;
-    if let Some(pair) = configured.and_then(|routes| routes.into_iter().next()) {
-        return Ok(pair);
+    if let Some(first) = configured.and_then(|routes| routes.into_iter().next()) {
+        return Ok(ModelPin {
+            provider: first.provider,
+            model: first.model,
+        });
     }
     let session = &parent.session;
     let pair = context.route.clone().or_else(|| {
@@ -1015,17 +1018,20 @@ struct Routing<'a> {
     #[serde(borrow, deserialize_with = "foreign::word")]
     preset: Option<Cow<'a, str>>,
     #[serde(deserialize_with = "foreign::list")]
-    custom: Option<Vec<Pair>>,
+    custom: Option<Vec<Entry>>,
 }
 
 /// One entry of a priority list.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
-struct Pair {
+struct Entry {
     #[serde(deserialize_with = "foreign::filled")]
     provider: Option<String>,
     #[serde(deserialize_with = "foreign::filled")]
     model: Option<String>,
+    /// The only account that can run the entry. Absent: each account of the provider.
+    #[serde(deserialize_with = "foreign::filled")]
+    account: Option<String>,
 }
 
 impl Routing<'_> {
@@ -1034,8 +1040,8 @@ impl Routing<'_> {
     }
 }
 
-fn priority_list(setting: &Value) -> Vec<Pair> {
-    static PRESETS: LazyLock<BTreeMap<String, Vec<Pair>>> = LazyLock::new(|| {
+fn priority_list(setting: &Value) -> Vec<Entry> {
+    static PRESETS: LazyLock<BTreeMap<String, Vec<Entry>>> = LazyLock::new(|| {
         serde_json::from_slice(&vis_codec::compression::embedded(include_bytes!(
             "model-presets.gen.json.zst"
         )))
@@ -1050,13 +1056,14 @@ fn priority_list(setting: &Value) -> Vec<Pair> {
     PRESETS.get(preset).cloned().unwrap_or_default()
 }
 
-/// The provider and model pairs of a routing setting, in order.
-pub(crate) fn listed_pairs(setting: &Value) -> Vec<ModelPin> {
+/// The entries of a routing setting that name a model, in order.
+pub(crate) fn listed_models(setting: &Value) -> Vec<ModelPref> {
     let list = priority_list(setting).into_iter();
-    list.filter_map(|pair| {
-        Some(ModelPin {
-            provider: pair.provider?,
-            model: pair.model?,
+    list.filter_map(|entry| {
+        Some(ModelPref {
+            provider: entry.provider?,
+            model: entry.model?,
+            account: entry.account,
         })
     })
     .collect()
@@ -1066,26 +1073,29 @@ pub(crate) fn listed_pairs(setting: &Value) -> Vec<ModelPin> {
 fn ordered_routes(
     setting: &Value,
     rows: &[RouteRow],
-    ready: impl Fn(&str) -> bool,
-) -> Vec<ModelPin> {
+    ready: impl Fn(&str, Option<&str>) -> bool,
+) -> Vec<ModelPref> {
     let mut listed = Vec::new();
     let mut live = Vec::new();
     // A list names one provider for many models.
     let mut checked = BTreeMap::new();
-    for pair in listed_pairs(setting) {
-        let Some(row) = rows.iter().find(|row| row.provider == pair.provider) else {
+    for entry in listed_models(setting) {
+        let Some(row) = rows.iter().find(|row| row.provider == entry.provider) else {
             continue;
         };
-        if !row.is_usable || !row.models.contains(&pair.model) {
+        // The row has the sign-in of the primary. `ready` checks the one of a named account.
+        let is_usable = row.is_usable || entry.account.is_some();
+        if !is_usable || !row.models.contains(&entry.model) {
             continue;
         }
+        let ready = || ready(&entry.provider, entry.account.as_deref());
         if *checked
-            .entry(pair.provider.clone())
-            .or_insert_with(|| ready(&pair.provider))
+            .entry((entry.provider.clone(), entry.account.clone()))
+            .or_insert_with(ready)
         {
-            live.push(pair.clone());
+            live.push(entry.clone());
         }
-        listed.push(pair);
+        listed.push(entry);
     }
     if live.is_empty() { listed } else { live }
 }
@@ -1094,7 +1104,7 @@ async fn configured_routes(
     gw: &Gateway,
     sid: &str,
     key: &str,
-) -> Result<Option<Vec<ModelPin>>, ApiError> {
+) -> Result<Option<Vec<ModelPref>>, ApiError> {
     let Some(setting) = crate::routes::settings::effective_setting(gw, Some(sid), key).await?
     else {
         return Ok(None);
@@ -1102,7 +1112,7 @@ async fn configured_routes(
     if priority_list(&setting).is_empty() {
         return Ok(None);
     }
-    let wanted = listed_pairs(&setting);
+    let wanted = listed_models(&setting);
     let rows = gw.services().routing.route_rows(sid, &wanted).await?;
     scoped_routes(gw, &setting, &rows, sid).await
 }
@@ -1114,11 +1124,15 @@ pub(crate) async fn scoped_routes(
     setting: &Value,
     rows: &[RouteRow],
     sid: &str,
-) -> Result<Option<Vec<ModelPin>>, ApiError> {
+) -> Result<Option<Vec<ModelPref>>, ApiError> {
     let routing = &gw.services().routing;
     let blocked = routing.project_blocked(sid).await?;
-    let routes = ordered_routes(setting, rows, |id| {
-        !blocked.contains(id) && routing.route_available(id)
+    let routes = ordered_routes(setting, rows, |provider, account| {
+        !blocked.contains(provider)
+            && account.map_or_else(
+                || routing.route_available(provider),
+                |account| routing.account_available(provider, account),
+            )
     });
     if routes.is_empty() && foreign::view::<Routing<'_>>(setting).is_custom() {
         return Err(ApiError::new(
@@ -1133,22 +1147,23 @@ pub(crate) async fn scoped_routes(
 /// Routes in priority order, and the account the first runs on (None: its primary).
 #[derive(Debug)]
 pub struct Sticky {
-    pub routes: Vec<ModelPin>,
+    pub routes: Vec<ModelPref>,
     pub account: Option<String>,
 }
 
 impl Sticky {
-    /// The `model_priority` list. A named account comes first, then the same model on
-    /// every account, so a spent account still falls back to the others (rule 2).
+    /// The `model_priority` list. The account of the session comes first, then the same model
+    /// on every account, so a spent account still falls back to the others (rule 2). An entry
+    /// that names its account has no others.
     pub fn priority(&self) -> Value {
-        let mut list: Vec<Value> = self.routes.iter().map(|route| json!(route)).collect();
-        if let (Some(account), Some(first)) = (&self.account, self.routes.first()) {
-            list.insert(
-                0,
-                json!({"provider":first.provider,"account":account,"model":first.model}),
-            );
-        }
-        Value::Array(list)
+        let first = self.routes.first().filter(|first| first.account.is_none());
+        let kept = first
+            .zip(self.account.clone())
+            .map(|(first, account)| ModelPref {
+                account: Some(account),
+                ..first.clone()
+            });
+        json!(kept.iter().chain(&self.routes).collect::<Vec<_>>())
     }
 }
 
@@ -1169,32 +1184,44 @@ async fn sticky_routes(
         return Ok(None);
     };
     let store = &gw.services().store;
+    let routing = &gw.services().routing;
     let mut last = store.session_last_route(sid.into()).await?;
     if let Some(route) = &last {
-        keep_first(&mut routes, route);
+        keep_first(&mut routes, route, |provider| {
+            routing.primary_account(provider)
+        });
     } else if let Some(leader) = leader {
         last = store.session_last_route(leader.into()).await?;
     }
-    let account = last
-        .filter(|last| {
-            routes
-                .first()
-                .is_some_and(|first| is_same_model(first, last))
-        })
-        .and_then(|last| {
-            let is_free = |id: &String| gw.services().routing.account_available(&last.provider, id);
+    let account = routes.first().and_then(|first| {
+        first.account.clone().or_else(|| {
+            let last = last.filter(|last| is_same_model(first, last))?;
+            let is_free = |id: &String| routing.account_available(&last.provider, id);
             last.account.filter(is_free)
-        });
+        })
+    });
     Ok(Some(Sticky { routes, account }))
 }
 
-fn is_same_model(route: &ModelPin, last: &TurnRoute) -> bool {
-    route.provider == last.provider && route.model == last.model
+fn is_same_model(entry: &ModelPref, last: &TurnRoute) -> bool {
+    entry.provider == last.provider && entry.model == last.model
 }
 
-/// Move `last` to the front and keep the order of the rest.
-fn keep_first(routes: &mut [ModelPin], last: &TurnRoute) {
-    if let Some(at) = routes.iter().position(|route| is_same_model(route, last))
+/// Move the entry that `last` ran on to the front and keep the order of the rest. An entry that
+/// names another account stays in its place. `last` without an account ran on the primary.
+fn keep_first(
+    routes: &mut [ModelPref],
+    last: &TurnRoute,
+    primary: impl Fn(&str) -> Option<String>,
+) {
+    let is_kept = |entry: &ModelPref| {
+        is_same_model(entry, last)
+            && entry.account.as_ref().is_none_or(|id| {
+                let ran_on = last.account.clone().or_else(|| primary(&last.provider));
+                ran_on.as_ref() == Some(id)
+            })
+    };
+    if let Some(at) = routes.iter().position(is_kept)
         && let Some(prefix) = routes.get_mut(..=at)
     {
         prefix.rotate_right(1);
@@ -2430,10 +2457,7 @@ mod tests {
 
     #[test]
     fn a_sticky_account_leads_and_keeps_the_same_model_on_the_other_accounts() {
-        let pin = |provider: &str, model: &str| ModelPin {
-            provider: provider.into(),
-            model: model.into(),
-        };
+        let pin = |provider: &str, model: &str| ModelPref::new(provider.into(), model.into());
         let mut sticky = Sticky {
             routes: vec![pin("p", "astra"), pin("q", "opus")],
             account: Some("b".into()),
@@ -2448,6 +2472,53 @@ mod tests {
             sticky.priority(),
             json!([{"provider":"p","model":"astra"},{"provider":"q","model":"opus"}])
         );
+    }
+
+    #[test]
+    fn a_setting_can_limit_an_entry_to_one_account() {
+        let on = |account: &str, model: &str| ModelPref {
+            account: Some(account.into()),
+            ..ModelPref::new("p".into(), model.into())
+        };
+        let each = |model: &str| ModelPref::new("p".into(), model.into());
+        let setting = json!({"mode":"custom","custom":[
+            {"provider":"p","model":"astra","account":"b"}, {"provider":"p","model":"opus"}]});
+        let row = |is_usable| RouteRow {
+            provider: "p".into(),
+            is_usable,
+            models: vec!["astra".into(), "opus".into()],
+        };
+        let routes = |spent: Option<&str>, is_usable| {
+            ordered_routes(&setting, &[row(is_usable)], |_, id| {
+                id != spent || spent.is_none()
+            })
+        };
+        assert_eq!(routes(None, true), [on("b", "astra"), each("opus")]);
+        assert_eq!(routes(Some("b"), true), [each("opus")]);
+        // The sign-in of the primary says nothing of account `b`.
+        assert_eq!(routes(None, false), [on("b", "astra")]);
+
+        // An entry for one account has no entry for the others behind it.
+        let sticky = Sticky {
+            routes: routes(None, true),
+            account: Some("b".into()),
+        };
+        assert_eq!(sticky.priority(), json!([on("b", "astra"), each("opus")]));
+
+        // A session stays on an entry only when that entry allows its account.
+        let last = |account: Option<&str>| TurnRoute {
+            provider: "p".into(),
+            model: "astra".into(),
+            account: account.map(Into::into),
+        };
+        let kept = |account: Option<&str>| {
+            let mut routes = [each("opus"), on("a", "astra"), on("b", "astra")];
+            keep_first(&mut routes, &last(account), |_| Some("a".into()));
+            routes[0].clone()
+        };
+        assert_eq!(kept(Some("b")), on("b", "astra"));
+        assert_eq!(kept(None), on("a", "astra"));
+        assert_eq!(kept(Some("c")), each("opus"));
     }
 
     #[test]
@@ -2616,8 +2687,8 @@ mod tests {
                     let fleet = json!({"providers":[{"id":provider,"models":models}]});
                     let routes = ordered_routes(
                         &setting,
-                        &RouteRow::from_snapshot(&fleet, &listed_pairs(&setting)),
-                        |_| true,
+                        &RouteRow::from_snapshot(&fleet, &listed_models(&setting)),
+                        |_, _| true,
                     );
                     assert_eq!(routes[0].model, *models.last().unwrap());
                     assert_eq!(routes.len(), models.len());
@@ -2641,8 +2712,8 @@ mod tests {
             assert_eq!(
                 ordered_routes(
                     &setting,
-                    &RouteRow::from_snapshot(&fleet, &listed_pairs(&setting)),
-                    |_| true
+                    &RouteRow::from_snapshot(&fleet, &listed_models(&setting)),
+                    |_, _| true
                 )[0]
                 .model,
                 model
@@ -2653,16 +2724,16 @@ mod tests {
             {"provider":"openai-codex","model":"gpt-6-luna"}]});
         let routes = ordered_routes(
             &custom,
-            &RouteRow::from_snapshot(&fleet, &listed_pairs(&custom)),
-            |id| id != "other",
+            &RouteRow::from_snapshot(&fleet, &listed_models(&custom)),
+            |id, _| id != "other",
         );
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].model, "gpt-6-luna");
         assert_eq!(
             ordered_routes(
                 &custom,
-                &RouteRow::from_snapshot(&fleet, &listed_pairs(&custom)),
-                |_| false
+                &RouteRow::from_snapshot(&fleet, &listed_models(&custom)),
+                |_, _| false
             )[0]
             .model,
             "local"
@@ -2711,7 +2782,7 @@ mod tests {
             ready(scoped_routes(
                 &gw,
                 &setting,
-                &RouteRow::from_snapshot(&fleet, &listed_pairs(&setting)),
+                &RouteRow::from_snapshot(&fleet, &listed_models(&setting)),
                 sid,
             ))
             .unwrap()

@@ -20,7 +20,7 @@ use vis_contract::{
     config::Sandbox,
     event::Payload,
     foreign,
-    gateway::{QueuePaused, SessionRole, Turn},
+    gateway::{ModelPref, QueuePaused, SessionRole, Turn},
     open::or_default,
     provider::AuthStatus,
     settings::{SettingScope, SettingsExtension},
@@ -63,7 +63,7 @@ pub struct RouteRow {
 
 impl RouteRow {
     /// The rows of a whole catalog snapshot, with the models that `wanted` names.
-    pub fn from_snapshot(snapshot: &Value, wanted: &[ModelPin]) -> Vec<Self> {
+    pub fn from_snapshot(snapshot: &Value, wanted: &[ModelPref]) -> Vec<Self> {
         let Catalog { providers } = foreign::view(snapshot);
         let rows = providers.into_iter();
         rows.filter_map(|row| {
@@ -141,7 +141,7 @@ pub trait Routing: Send + Sync {
     fn route_rows<'a>(
         &'a self,
         session: &'a str,
-        wanted: &'a [ModelPin],
+        wanted: &'a [ModelPref],
     ) -> ApiFuture<'a, Vec<RouteRow>> {
         Box::pin(async move {
             let snapshot = self.snapshot_scoped(Probe::None, session).await?;
@@ -154,9 +154,14 @@ pub trait Routing: Send + Sync {
         true
     }
 
-    /// Report whether one account of a provider has quota now. Do not probe it.
+    /// Report whether one account of a provider is signed in and has quota now. Do not probe it.
     fn account_available(&self, _provider: &str, _account: &str) -> bool {
         true
+    }
+
+    /// The id of the account that a route without an account runs on.
+    fn primary_account(&self, _provider: &str) -> Option<String> {
+        None
     }
 
     /// Project providers of a session that cannot take a turn now (rule 6). Their health

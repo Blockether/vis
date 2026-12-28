@@ -1,5 +1,5 @@
 use super::{
-    common::{invalid, not_found, path_id, with_account},
+    common::{invalid, not_found, path_id},
     providers, sessions,
 };
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vis_contract::foreign;
+use vis_contract::{foreign, gateway::ModelPref};
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/models", providers::catalog),
@@ -70,8 +70,11 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             };
             host.session_pin(found.session.id.clone(), pin.clone(), account.clone())
                 .await?;
-            pin.map(|pin| with_account(json!(pin), account))
-                .unwrap_or_default()
+            json!(pin.map(|pin| ModelPref {
+                provider: pin.provider,
+                model: pin.model,
+                account,
+            }))
         };
         Ok(Response::json(
             200,
@@ -102,7 +105,10 @@ async fn preview_default(
         let Some(first) = sticky.routes.into_iter().next() else {
             return Ok(Value::Null);
         };
-        return Ok(with_account(json!(first), sticky.account));
+        return Ok(json!(ModelPref {
+            account: sticky.account,
+            ..first
+        }));
     }
     let configured = g.services().providers.session_default(facts).await?;
     if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
@@ -127,7 +133,7 @@ async fn creation_snapshot(
         .await?;
     let rows = crate::services::RouteRow::from_snapshot(
         &fleet,
-        &crate::agents::listed_pairs(&settings.routing),
+        &crate::agents::listed_models(&settings.routing),
     );
     let default = if let Some(routes) =
         crate::agents::scoped_routes(g, &settings.routing, &rows, &facts.session.id).await?
@@ -135,11 +141,12 @@ async fn creation_snapshot(
         routes.into_iter().next()
     } else {
         let configured = g.services().providers.session_default(facts).await?;
-        if settings.fallback {
+        let next = if settings.fallback {
             router.preview_fallback(configured.as_ref()).or(configured)
         } else {
             configured
-        }
+        };
+        next.map(|pin| ModelPref::new(pin.provider, pin.model))
     };
     let detail = match (&facts.session.model_pref, &default) {
         (Some(pref), _) => model_detail(&fleet, &pref.provider, &pref.model),

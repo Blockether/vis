@@ -51,7 +51,7 @@ use vis_llm_providers::{
     limits::{RateWindow, rate_windows},
     ports::{BoxFuture, ClockPort, Headers, HttpPort, HttpRequest, TimerPort},
     presets::{ApiStyle, CodexTier, preset, prompt_cache_ttl},
-    router::{self, Admission, Health, Pick, ProbeCache, ProbeKey, RoutePolicy},
+    router::{self, Accounts, Admission, Health, Listed, Pick, ProbeCache, ProbeKey, RoutePolicy},
     sse::{Event, Reader},
 };
 
@@ -1374,6 +1374,22 @@ impl ModelDriver {
         }
     }
 
+    /// An entry of the priority list for the router. No account in it means each account of the
+    /// provider, not the primary as in a route. The id of the primary means the primary.
+    fn allowed_routes(&self, entry: &input::Priority<'_>) -> Option<Listed> {
+        let provider = entry.provider.as_deref()?;
+        let accounts = match entry.account.as_deref() {
+            None => Accounts::Each,
+            Some(id) if self.account_id(provider, None).as_deref() == Some(id) => Accounts::Primary,
+            Some(id) => Accounts::Named(id.into()),
+        };
+        Some(Listed {
+            provider: provider.into(),
+            model: entry.model.as_deref()?.into(),
+            accounts,
+        })
+    }
+
     /// No other route can serve the call after this failure.
     fn ends_routing(&self, failed: &Failed) -> bool {
         let class = &failed.class;
@@ -1399,7 +1415,10 @@ impl ModelDriver {
         }
         let features = Features::of(call);
         // A managed turn names its routes in priority order; only those run.
-        let models = features.priority();
+        let entries = features.model_priority.iter();
+        let models: Vec<_> = entries
+            .filter_map(|entry| self.allowed_routes(entry))
+            .collect();
         self.check_chosen(call, &features)?;
         // The route runs on the pinned account, else on the account that the first
         // priority entry names for it: the account the session stays on (rule 3).
@@ -1413,7 +1432,10 @@ impl ModelDriver {
                     models
                         .first()
                         .filter(|m| m.provider == r.provider && m.model == r.model)
-                        .and_then(|m| m.account.as_deref())
+                        .and_then(|m| match &m.accounts {
+                            Accounts::Named(id) => Some(id.as_str()),
+                            Accounts::Each | Accounts::Primary => None,
+                        })
                 })
                 .filter(|id| self.account_id(&r.provider, None).as_deref() != Some(*id))
                 .map(Into::into),

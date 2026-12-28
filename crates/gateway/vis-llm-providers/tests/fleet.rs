@@ -12,8 +12,8 @@ use vis_llm_providers::{
     limits::{empty_report, parse_usage, present_report, rate_windows, reset_credit_detail},
     presets::{ApiStyle, PRESETS, effective_base, picker, preset},
     router::{
-        Admission, Health, Pick, Probe, ProbeCache, ProbeKey, Provider, RoutePolicy,
-        VERDICT_FRESH_MS, candidates, fleet_row, model_key, selections,
+        Accounts, Admission, Health, Listed, Pick, Probe, ProbeCache, ProbeKey, Provider,
+        RoutePolicy, VERDICT_FRESH_MS, candidates, fleet_row, model_key, selections,
     },
 };
 use vis_testkit::assert_schema;
@@ -600,17 +600,21 @@ fn subagent_models_run_in_priority_order_and_nothing_else() {
         account: None,
         model: m.into(),
     };
-    let models = [pick("c", "three"), pick("a", "one")];
+    let routes = [pick("c", "three"), pick("a", "one")];
+    let models = [
+        entry("c", Accounts::Each, "three"),
+        entry("a", Accounts::Each, "one"),
+    ];
     let ordered = candidates(
         &fleet,
         &DefaultModels::default(),
         &RoutePolicy {
-            pin: Some(&models[0]),
+            pin: Some(&routes[0]),
             models: &models,
             ..RoutePolicy::default()
         },
     );
-    assert_eq!(ordered, models.to_vec());
+    assert_eq!(ordered, routes);
 }
 
 #[test]
@@ -765,6 +769,78 @@ fn route(provider: &str, account: Option<&str>, model: &str) -> Pick {
     }
 }
 
+fn entry(provider: &str, accounts: Accounts, model: &str) -> Listed {
+    Listed {
+        provider: provider.into(),
+        model: model.into(),
+        accounts,
+    }
+}
+
+/// An entry that names an account gives its model to no other one, pinned or not. After its
+/// account the next entry is next, and an entry without an account still lists each account.
+#[test]
+fn a_priority_entry_can_limit_its_model_to_one_account() {
+    let mut codex = provider("p", &["astra", "opus"]);
+    codex.accounts = vec!["b".into()];
+    let fleet = [codex, provider("q", &["other"])];
+    let ordered = |pin: Option<&Pick>, models: &[Listed]| {
+        let defaults = DefaultModels {
+            default_provider: Some("q".into()),
+            ..DefaultModels::default()
+        };
+        let policy = RoutePolicy {
+            pin,
+            models,
+            ..RoutePolicy::default()
+        };
+        candidates(&fleet, &defaults, &policy)
+    };
+    let b = || Accounts::Named("b".into());
+    let opus = [route("p", None, "opus"), route("p", Some("b"), "opus")];
+    for (accounts, account) in [(b(), Some("b")), (Accounts::Primary, None)] {
+        let astra = route("p", account, "astra");
+        let models = [
+            entry("p", accounts, "astra"),
+            entry("p", Accounts::Each, "opus"),
+        ];
+        let expected = [vec![astra.clone()], opus.to_vec()].concat();
+        assert_eq!(ordered(Some(&astra), &models), expected);
+        let expected = [vec![route("q", None, "other")], expected].concat();
+        assert_eq!(ordered(None, &models), expected);
+    }
+
+    // The default model gets no account that its entry does not allow.
+    let gone = Accounts::Named("gone".into());
+    let models = [
+        entry("q", gone, "other"),
+        entry("p", Accounts::Each, "opus"),
+    ];
+    assert_eq!(ordered(None, &models), opus);
+
+    // Two accounts of one model keep their places in the list.
+    let models = [
+        entry("p", b(), "astra"),
+        entry("q", Accounts::Each, "other"),
+        entry("p", Accounts::Primary, "astra"),
+    ];
+    let pin = route("p", Some("b"), "astra");
+    let expected = [
+        pin.clone(),
+        route("q", None, "other"),
+        route("p", None, "astra"),
+    ];
+    assert_eq!(ordered(Some(&pin), &models), expected);
+
+    // Without an account in the list, a pin still goes first and its other accounts follow.
+    let models = [
+        entry("p", Accounts::Each, "opus"),
+        entry("p", Accounts::Each, "astra"),
+    ];
+    let expected = [vec![pin.clone(), route("p", None, "astra")], opus.to_vec()].concat();
+    assert_eq!(ordered(Some(&pin), &models), expected);
+}
+
 /// Rule 2: the same model on the next account before the next model.
 #[test]
 fn candidates_try_the_same_model_on_the_next_account_first() {
@@ -788,7 +864,10 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
         default_provider: Some("q".into()),
         ..DefaultModels::default()
     };
-    let models = [route("p", None, "opus"), route("q", None, "other")];
+    let models = [
+        entry("p", Accounts::Each, "opus"),
+        entry("q", Accounts::Each, "other"),
+    ];
     let listed = candidates(
         &fleet,
         &defaults,
@@ -808,9 +887,9 @@ fn candidates_try_the_same_model_on_the_next_account_first() {
 
     // A session that fell back to account b stays there; the primary is next.
     let sticky = [
-        route("p", Some("b"), "astra"),
-        route("p", None, "astra"),
-        route("p", None, "opus"),
+        entry("p", Accounts::Named("b".into()), "astra"),
+        entry("p", Accounts::Each, "astra"),
+        entry("p", Accounts::Each, "opus"),
     ];
     let kept = candidates(
         &fleet,

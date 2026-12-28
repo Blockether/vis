@@ -15,16 +15,6 @@ pub(super) fn answer(status: u16, data: impl Serialize + 'static) -> Result<Resp
     ))
 }
 
-/// `value` with `account` set when there is one. A value that is no object becomes one.
-pub(super) fn with_account(value: Value, account: Option<String>) -> Value {
-    let Some(account) = account else {
-        return value;
-    };
-    let mut map = value.as_object().cloned().unwrap_or_default();
-    map.insert("account".into(), Value::String(account));
-    Value::Object(map)
-}
-
 pub(super) fn validated(request: &Request, payload: &Value, parts: &Value) -> Response {
     let etag =
         vis_codec::etag::weak_etag_bytes(vis_codec::wire::canonical_json_str(parts).as_bytes());

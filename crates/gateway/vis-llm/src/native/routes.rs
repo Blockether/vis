@@ -18,6 +18,7 @@ use vis_codec::lock::Lock;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider},
     foreign,
+    gateway::ModelPref,
     nullable::Nullable,
     provider::{
         AuthState, AuthStatus, CatalogModel, LimitsReport, ProviderAccount, ReportStatus,
@@ -1009,7 +1010,19 @@ impl Routing for Routes {
     }
 
     fn account_available(&self, provider: &str, account: &str) -> bool {
-        self.driver.account_available(provider, Some(account))
+        let Ok(account) = self.account(provider, account.into()) else {
+            return false;
+        };
+        let account = account.as_deref();
+        let status = self
+            .driver
+            .probe_status(&router::account_key(provider, account));
+        status.is_none_or(|status| status.is_usable())
+            && self.driver.account_available(provider, account)
+    }
+
+    fn primary_account(&self, provider: &str) -> Option<String> {
+        self.driver.account_id(provider, None)
     }
 
     fn project_blocked<'a>(&'a self, session: &'a str) -> ApiFuture<'a, BTreeSet<String>> {
@@ -1050,7 +1063,7 @@ impl Routing for Routes {
     fn route_rows<'a>(
         &'a self,
         session: &'a str,
-        wanted: &'a [ModelPin],
+        wanted: &'a [ModelPref],
     ) -> ApiFuture<'a, Vec<RouteRow>> {
         Box::pin(async move {
             let mut project = self.hooks.project_fleet(session, Probe::None).await?;

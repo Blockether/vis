@@ -9,7 +9,7 @@ use vis_contract::{
     provider::Pricing,
 };
 use vis_engine::driver::CallRequest;
-use vis_llm_providers::{canonical::Route, router::Pick};
+use vis_llm_providers::canonical::Route;
 
 /// `router.rate_limit`.
 #[derive(Default, Deserialize)]
@@ -73,8 +73,9 @@ fn rates<'de, D: Deserializer<'de>>(
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Features<'a> {
+    /// The routes of a managed turn, the first one first.
     #[serde(borrow, deserialize_with = "rows")]
-    model_priority: Vec<Priority<'a>>,
+    pub(super) model_priority: Vec<Priority<'a>>,
     /// The Vis id of the account that the person chose.
     #[serde(borrow, deserialize_with = "word")]
     pub(super) pin_account: Option<Cow<'a, str>>,
@@ -97,13 +98,13 @@ pub(super) struct Features<'a> {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Priority<'a> {
+pub(super) struct Priority<'a> {
     #[serde(borrow, deserialize_with = "word")]
-    provider: Option<Cow<'a, str>>,
+    pub(super) provider: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "word")]
-    account: Option<Cow<'a, str>>,
+    pub(super) account: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "word")]
-    model: Option<Cow<'a, str>>,
+    pub(super) model: Option<Cow<'a, str>>,
 }
 
 impl<'a> Features<'a> {
@@ -120,19 +121,6 @@ impl<'a> Features<'a> {
             && self.model_priority.is_empty()
             && self.provider_fallback != Some(false);
         call.route.as_ref().filter(|_| is_chosen)
-    }
-
-    /// The routes of a managed turn, the first one first.
-    pub(super) fn priority(&self) -> Vec<Pick> {
-        let rows = self.model_priority.iter();
-        rows.filter_map(|row| {
-            Some(Pick {
-                provider: row.provider.as_deref()?.into(),
-                account: row.account.as_deref().map(Into::into),
-                model: row.model.as_deref()?.into(),
-            })
-        })
-        .collect()
     }
 }
 

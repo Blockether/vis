@@ -123,6 +123,41 @@ pub fn selections(fleet: &[Provider], defaults: &DefaultModels) -> (Option<Pick>
     (primary, fallback)
 }
 
+/// One entry of a priority list: a model and the accounts that can run it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listed {
+    pub provider: String,
+    pub model: String,
+    pub accounts: Accounts,
+}
+
+/// The accounts of a provider that a priority entry allows. In a [`Pick`] no account means the
+/// primary, so an entry cannot be a `Pick`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Accounts {
+    /// Each account of the provider, in account order.
+    Each,
+    Primary,
+    /// The fallback account with this id.
+    Named(String),
+}
+
+impl Listed {
+    fn is_for(&self, route: &Pick) -> bool {
+        self.provider == route.provider && self.model == route.model
+    }
+
+    /// Whether the entry is for the account of `route` alone.
+    fn names(&self, route: &Pick) -> bool {
+        let is_account = match &self.accounts {
+            Accounts::Each => false,
+            Accounts::Primary => route.account.is_none(),
+            Accounts::Named(id) => route.account.as_ref() == Some(id),
+        };
+        is_account && self.is_for(route)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RoutePolicy<'a> {
     pub pin: Option<&'a Pick>,
@@ -135,8 +170,8 @@ pub struct RoutePolicy<'a> {
     pub excluded_models: BTreeSet<Pick>,
     pub needs_tools: bool,
     pub needs_vision: bool,
-    /// Subagent routes in priority order. Not empty: only the pin and these routes run.
-    pub models: &'a [Pick],
+    /// Entries in priority order. Not empty: only the pin and the routes that they allow run.
+    pub models: &'a [Listed],
 }
 
 pub fn candidates(
@@ -218,6 +253,9 @@ fn account_routes(
 ) -> Vec<(usize, usize, Pick)> {
     let pinned_model = first.is_some_and(|pin| pin.same_model(group));
     let pin_account = first.and_then(|pin| pin.account.as_ref());
+    // Entries for the pinned model limit it to their accounts too.
+    let is_limited = !policy.models.is_empty()
+        && (!pinned_model || policy.models.iter().any(|m| m.is_for(group)));
     let mut routes = Vec::new();
     let all = core::iter::once(None).chain(accounts.iter().map(Some));
     for (ai, account) in all.enumerate() {
@@ -229,17 +267,16 @@ fn account_routes(
         if policy.fallback == Some(false) && !pinned {
             continue;
         }
-        // An entry that names an account lists only that account.
-        let listed = policy.models.iter().position(|m| *m == pick).or_else(|| {
-            policy
-                .models
-                .iter()
-                .position(|m| m.account.is_none() && m.same_model(&pick))
+        let named = policy.models.iter().position(|m| m.names(&pick));
+        let listed = named.or_else(|| {
+            let mut entries = policy.models.iter();
+            entries.position(|m| m.accounts == Accounts::Each && m.is_for(&pick))
         });
-        if !policy.models.is_empty() && !pinned_model && listed.is_none() {
+        let is_pin = pinned && policy.pin.is_some();
+        if is_limited && !is_pin && listed.is_none() {
             continue;
         }
-        let root = if pinned_model {
+        let root = if pinned || (pinned_model && named.is_none()) {
             0
         } else if let Some(at) = listed {
             at.saturating_add(1)

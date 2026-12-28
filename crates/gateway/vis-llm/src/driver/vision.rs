@@ -116,7 +116,7 @@ fn vision_routes(
     config: &Configured,
     fleet: &[router::Provider],
     primary: &Pick,
-    allowed: &[Pick],
+    allowed: &[Listed],
     fallback: bool,
 ) -> Vec<Pick> {
     let mut helpers = router::candidates(
@@ -184,7 +184,7 @@ impl ModelDriver {
         config: &Configured,
         fleet: &[router::Provider],
         pin: Option<&Pick>,
-        allowed: &[Pick],
+        allowed: &[Listed],
     ) -> Option<CallRequest> {
         let features = Features::of(call);
         if features.vision_fallback_describe == Some(false)

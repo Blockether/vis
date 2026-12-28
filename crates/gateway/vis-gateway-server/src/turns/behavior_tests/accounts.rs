@@ -248,6 +248,69 @@ async fn turn(h: &Harness, fake: &Fake, sid: &str, text: &str) -> Vec<String> {
     fake.sent()
 }
 
+/// A gateway with the models `first` and `second` of the fake provider.
+async fn start(home: &Home, fake: &Arc<Fake>, settings: &str) -> (Harness, Arc<ModelDriver>) {
+    let config = Configured {
+        providers: vec![Definition {
+            id: "test".into(),
+            base_url: Some("https://fake.invalid/v1".into()),
+            models: vec![
+                vis_llm_providers::catalog::Model::from_name("first"),
+                vis_llm_providers::catalog::Model::from_name("second"),
+            ],
+            ..Definition::default()
+        }],
+        ..Configured::default()
+    };
+    let port = || fake.clone();
+    let driver = ModelDriver::builder(config, port(), port(), port(), port()).build();
+    let driver = Arc::new(driver);
+    let h = Harness::start_with(home, Driven(driver.clone()), settings, |store| {
+        let host = Arc::new(Host(driver.clone(), fake.clone(), store));
+        (host.clone(), host)
+    })
+    .await;
+    (h, driver)
+}
+
+async fn last_route(h: &Harness, sid: &str) -> (String, Option<String>) {
+    let route = h.store.session_last_route(sid.into()).await;
+    let route = route.unwrap().unwrap();
+    (route.model, route.account)
+}
+
+/// An entry of a models setting that names an account runs on no other one. When its quota is
+/// gone, the next entry takes the turn, not the same model on another account.
+#[test]
+fn a_models_entry_with_an_account_runs_only_on_that_account() {
+    for (named, other, kept) in [(B, A, Some(B)), (A, B, None)] {
+        run(async {
+            let home = Home::new();
+            let fake = Arc::new(Fake::default());
+            *fake.added.lock() = Some("work".into());
+            let settings = format!(
+                "toggles:\n  model_routing: {{mode: custom, preset: balanced, custom: [{{provider: test, model: first, account: {named}}}, {{provider: test, model: second}}]}}\n"
+            );
+            let (h, _) = start(&home, &fake, &settings).await;
+            let sid = h.session(Some("Limited")).await;
+            assert_eq!(turn(&h, &fake, &sid, "one").await, [named]);
+            let kept = kept.map(str::to_owned);
+            assert_eq!(last_route(&h, &sid).await, ("first".into(), kept));
+            let path = format!("/v1/sessions/{sid}?include=model");
+            let (_, row) = h.call("GET", &path, json!(null)).await;
+            assert_eq!(
+                row["model_settings"]["default"],
+                json!({"provider":"test","model":"first","account":named})
+            );
+
+            fake.spent.lock().insert(named.into());
+            assert_eq!(turn(&h, &fake, &sid, "two").await, [named, other]);
+            assert_eq!(last_route(&h, &sid).await.0, "second");
+            h.stop().await;
+        });
+    }
+}
+
 /// Rules 2, 3 and 5 over HTTP: A refuses with quota -> the same model on B; the session
 /// stays on B, also after A resets; a pin on A runs on A; Auto goes back to the top.
 #[test]
@@ -255,38 +318,8 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
     run(async {
         let home = Home::new();
         let fake = Arc::new(Fake::default());
-        let config = Configured {
-            providers: vec![Definition {
-                id: "test".into(),
-                base_url: Some("https://fake.invalid/v1".into()),
-                models: vec![
-                    vis_llm_providers::catalog::Model::from_name("first"),
-                    vis_llm_providers::catalog::Model::from_name("second"),
-                ],
-                ..Definition::default()
-            }],
-            ..Configured::default()
-        };
-        let driver = Arc::new(
-            ModelDriver::builder(
-                config,
-                fake.clone(),
-                fake.clone(),
-                fake.clone(),
-                fake.clone(),
-            )
-            .build(),
-        );
-        let h = Harness::start_with(
-            &home,
-            Driven(driver.clone()),
-            "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n",
-            |store| {
-                let host = Arc::new(Host(driver.clone(), fake.clone(), store));
-                (host.clone(), host)
-            },
-        )
-        .await;
+        let settings = "toggles:\n  model_routing: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n";
+        let (h, driver) = start(&home, &fake, settings).await;
 
         // Add account B with a label and sign in to it on its own path.
         let (code, added) = h
@@ -314,16 +347,7 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
         // Rule 2: A refuses with quota, the same model runs on B.
         fake.spent.lock().insert(A.into());
         assert_eq!(turn(&h, &fake, &sid, "one").await, [A, B]);
-        let route = h
-            .store
-            .session_last_route(sid.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (route.model.as_str(), route.account.as_deref()),
-            ("first", Some(B))
-        );
+        assert_eq!(last_route(&h, &sid).await, ("first".into(), Some(B.into())));
         // Rule 3: the next turn stays on B.
         assert_eq!(turn(&h, &fake, &sid, "two").await, [B]);
         // Clients show the account the session runs on: the default names B.

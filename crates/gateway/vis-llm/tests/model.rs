@@ -1594,6 +1594,13 @@ async fn account_routes_add_sign_in_read_and_sign_out_one_account() {
     assert_eq!(start["kind"], "api-key");
     let done = on(complete(&start, "two")).await.unwrap();
     assert_eq!(done["status"], "ok");
+    // A models setting can name each of the two accounts, but not one that is gone.
+    let primary = hub.routing.primary_account(id).unwrap();
+    assert_ne!(primary, account);
+    let gone = "00000000-0000-4000-8000-000000000000";
+    let named = [primary.as_str(), account.as_str(), gone];
+    let free = named.map(|account| hub.routing.account_available(id, account));
+    assert_eq!(free, [true, true, false]);
     let file = vis_llm::native::accounts::file(home.path(), id, &account);
     assert!(fs::read_to_string(&file).unwrap().contains("two"));
     assert!(

@@ -33,6 +33,8 @@ spreads load across accounts.
 2. **Same model first.** When an account cannot serve a turn, try the same model on the next
    account of the same provider. Leave the model only when no account of that provider can
    serve it: `astra@primary -> astra@fallback -> opus@primary -> ...`
+   An entry of a models setting that names an account keeps its model on that account. The
+   next entry follows it: `astra@work -> opus@primary -> ...`
 3. **A session keeps its route while it works.** Prompt caches and thread state belong to one
    account. A session reuses its last route `{provider, account, model}` until that route
    fails. New sessions and new subagents start at the top of the order.
@@ -97,8 +99,9 @@ that `route_available` rejects.
 - Built: `Pick {provider, account, model}`, account None = primary. `router::Provider.accounts`
   lists the fallback accounts from `Credentials::accounts`. `candidates` expands each model
   into one route per account and sorts by pin or list position, then model, then account
-  (rule 2). A priority entry without `account` lists every account of its model; with one,
-  only that account. So `ordered_routes` needs no expansion of its own.
+  (rule 2). A priority entry is a `Listed`, not a `Pick`: its `Accounts` say `Each`, `Primary`
+  or `Named`. An entry without `account` lists every account of its model; with one, only that
+  account, also when its model is the pinned one. So `ordered_routes` needs no expansion.
 - Built: health and quota key on the account id, the primary's too (`provider@uuid`), so a
   new account order moves no state. Only credentials without accounts (project, test) key on
   `provider`. A usage report blocks the current primary. A quota refusal blocks a whole

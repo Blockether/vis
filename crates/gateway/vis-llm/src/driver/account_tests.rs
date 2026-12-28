@@ -410,6 +410,40 @@ fn a_pinned_account_goes_first() {
     assert!(reply.is_ok_and(|reply| reply.continuation.account.is_none()));
 }
 
+/// An entry of the priority list that names an account runs on no other one; the primary's id
+/// means the primary. An entry without an account runs on each account of the provider.
+#[test]
+fn a_priority_entry_with_an_account_never_runs_on_another() {
+    let entry = |model: &str, account: Option<&str>| {
+        let mut entry = serde_json::json!({"provider":"p","model":model});
+        if let Some(account) = account {
+            entry["account"] = account.into();
+        }
+        entry
+    };
+    for (account, sent) in [
+        (Some("b"), vec!["B/astra", "A/opus"]),
+        (Some("a"), vec!["A/astra", "B/opus"]),
+        (None, vec!["A/astra", "B/astra"]),
+    ] {
+        let accounts = Arc::new(Accounts::default());
+        let spent = sent[0].to_owned();
+        accounts.spent.lock().insert(spent);
+        let driver = driver_for(&accounts, "p");
+        let list = serde_json::json!([entry("astra", account), entry("opus", None)]);
+        let call = CallRequest {
+            route: Some(Route {
+                provider: "p".into(),
+                model: "astra".into(),
+            }),
+            turn_features: serde_json::from_value(serde_json::json!({"model_priority": list})).ok(),
+            ..call()
+        };
+        assert!(ready(driver.run(&call, &Slot::silent())).is_ok());
+        assert_eq!(*accounts.sent.lock(), sent, "{account:?}");
+    }
+}
+
 /// A call that the person's chosen model answers, with a tool as each turn has.
 fn chosen(provider: &str, model: &str) -> CallRequest {
     let mut call = CallRequest {
