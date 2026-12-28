@@ -673,7 +673,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     assert!(raw.len() > MAX_FRAME_BYTES);
     let publish = |kind, body: Value| {
         let payload = vis_events::Payload::read(kind, &body).unwrap();
-        hub.publish(&sid, 1, &payload, true).unwrap().seq()
+        hub.publish(&sid, 1, payload, true).unwrap().seq()
     };
     let seq = publish(
         Kind::BlockUpdated,

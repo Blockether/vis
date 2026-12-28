@@ -246,9 +246,9 @@ pub trait Events: Send + Sync {
             let failed =
                 |_| ApiError::new(500, "internal-error", "The event sequence is unavailable.");
             let Some(sid) = sid else {
-                return hub.publish_fleet(None, ts, &payload).map_err(failed);
+                return hub.publish_fleet(None, ts, payload).map_err(failed);
             };
-            let sent = hub.publish(sid, ts, &payload, durable);
+            let sent = hub.publish(sid, ts, payload, durable);
             sent.map(|_| ()).map_err(failed)
         })
     }

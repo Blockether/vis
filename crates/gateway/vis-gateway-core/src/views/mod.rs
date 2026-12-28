@@ -55,8 +55,9 @@ use vis_contract::{
     nullable::Nullable,
     open::or_default,
     view::{
-        LivePatch, LiveResult, LiveView, Placement, ViewEnding, ViewEvent, ViewEventKind,
-        ViewEvents, ViewPicture, ViewReadiness, ViewState, ViewStatus, ViewWatch, ViewWatchReply,
+        LivePatch, LiveResult, LiveView, LiveViewSummary, Placement, ViewEnding, ViewEvent,
+        ViewEventKind, ViewEvents, ViewPicture, ViewReadiness, ViewState, ViewStatus, ViewWatch,
+        ViewWatchReply,
     },
 };
 
@@ -816,14 +817,9 @@ fn summarize(mut view: LiveView) -> Value {
     if !view.is_app() {
         return view.into_json();
     }
+    // The summary has no body, so do not copy it.
     view.nodes.clear();
-    (view.log, view.submissions, view.agent_note) = (None, None, None);
-    let mut row = json!(view);
-    if let Some(fields) = row.as_object_mut() {
-        fields.shift_remove("nodes");
-        fields.insert("is_summary".into(), json!(true));
-    }
-    row
+    json!(LiveViewSummary(&view))
 }
 
 pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {

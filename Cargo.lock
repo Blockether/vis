@@ -3679,6 +3679,7 @@ dependencies = [
  "parking_lot",
  "ring",
  "ruzstd",
+ "serde",
  "serde_json",
  "vis-contract",
 ]

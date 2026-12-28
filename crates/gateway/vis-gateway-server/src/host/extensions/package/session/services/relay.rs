@@ -414,7 +414,7 @@ mod tests {
             durable: bool,
         ) -> vis_gateway_core::services::ApiFuture<'a, ()> {
             let _turn = self.1.lock();
-            let sent = self.0.publish(sid.unwrap(), ts, &payload, durable);
+            let sent = self.0.publish(sid.unwrap(), ts, payload, durable);
             sent.unwrap();
             Box::pin(std::future::ready(Ok(())))
         }
@@ -455,8 +455,8 @@ mod tests {
         let mut open = std::collections::BTreeSet::new();
         let page = gw.services().events.hub().raw_since(SID, 0, 1);
         for event in &page.events {
-            let id = event["view_id"].as_str().unwrap();
-            if event["type"] == "view.open" {
+            let id = event.payload().view_id().unwrap();
+            if event.kind() == vis_events::Kind::ViewOpen {
                 open.insert(id);
             } else {
                 open.remove(id);
@@ -534,7 +534,7 @@ mod tests {
         let events = &gw.services().events;
         let hub = events.hub();
         let turn = Payload::TurnStarted(TurnStarted::new("turn".into()));
-        hub.publish(sid, 1, &turn, true).unwrap();
+        hub.publish(sid, 1, turn, true).unwrap();
 
         let weak = Arc::downgrade(&gw);
         let relay = Relay::default();
@@ -567,12 +567,13 @@ mod tests {
         assert!(close.as_mut().poll(&mut cx).is_pending());
         assert_eq!(events.cursor(sid), cursor);
         let end = TurnEnded::new("turn".into(), TurnSettledStatus::Cancelled);
-        hub.publish(sid, 1, &end.into(), true).unwrap();
+        hub.publish(sid, 1, Payload::from(end), true).unwrap();
         ready(close);
-        let page = hub.raw_since(sid, cursor, 1);
-        assert_eq!(page.events.len(), 3);
-        assert_eq!(page.events[0]["type"], "turn.cancelled");
-        for (closed, id) in page.events[1..].iter().zip([&input, &live["view_id"]]) {
+        let page = json!(hub.raw_since(sid, cursor, 1));
+        let events = page["events"].as_array().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["type"], "turn.cancelled");
+        for (closed, id) in events[1..].iter().zip([&input, &live["view_id"]]) {
             assert_eq!(closed["type"], "view.close");
             assert_eq!(&closed["view_id"], id);
             assert_eq!(closed["result"]["reason"], "interrupted");

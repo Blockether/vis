@@ -183,72 +183,40 @@ fn sse_event(bytes: &[u8]) -> sse::Event {
 }
 
 #[test]
-fn sse_frame_limit_matches_contract_and_multibyte_property() {
+fn an_sse_frame_ends_at_the_limit_of_the_contract() {
     let schema =
         wire::parse_json(include_str!("../../../../contract/schema/gateway.json")).unwrap();
     assert_eq!(schema["x-vis-sse-frame-max-bytes"], sse::MAX_FRAME_BYTES);
+    let encode = |text: &str| sse::encode_json("block.updated", Some(42), &json!({"text":text}));
+    let base = encode("").unwrap().len();
     for text in ["a", "é", "界", "😀", "\n\t\""] {
-        for offset in [-1, 0, 1] {
-            let mut event = json!({"schema":1,"seq":42,"ts":1,"type":"block.updated","session_id":"s1","turn_id":"t1","step_id":"t1:1","stdout":""});
-            let base = sse::encode_frame(&event).unwrap().bytes.len();
-            let available = (sse::MAX_FRAME_BYTES as isize + offset) as usize - base;
-            event["stdout"] = json!(text);
-            let unit = sse::encode_frame(&event).unwrap().bytes.len() - base;
-            event["stdout"] = json!(text.repeat(available / unit) + &"x".repeat(available % unit));
-            let frame = sse::encode_frame(&event).unwrap();
-            assert!(frame.bytes.len() <= sse::MAX_FRAME_BYTES);
-            assert_eq!(frame.elided, offset > 0);
-            let frame_event = sse_event(&frame.bytes);
-            assert_eq!(&*frame_event.id, "42");
-            let body = wire::parse_json(&frame_event.data).unwrap();
-            if offset <= 0 {
-                assert_eq!(body, event);
-                assert_eq!(
-                    frame.bytes.len(),
-                    (sse::MAX_FRAME_BYTES as isize + offset) as usize
-                );
-            } else {
-                assert_eq!(
-                    body,
-                    json!({"schema":1,"seq":42,"ts":1,"type":"event.elided","session_id":"s1","turn_id":"t1","step_id":"t1:1","event_type":"block.updated","reason":"frame_size"})
-                );
-            }
-        }
+        let unit = encode(text).unwrap().len() - base;
+        let room = sse::MAX_FRAME_BYTES - base;
+        let full = text.repeat(room / unit) + &"x".repeat(room % unit);
+        let frame = encode(&full).unwrap();
+        assert_eq!(frame.len(), sse::MAX_FRAME_BYTES);
+        let event = sse_event(&frame);
+        assert_eq!((&*event.id, &*event.event), ("42", "block.updated"));
+        assert_eq!(wire::parse_json(&event.data).unwrap()["text"], full);
+        assert_eq!(encode(&(full + "x")), Err(sse::Error::FrameTooLarge));
     }
 }
 
 #[test]
-fn sse_repair_markers_keep_routing_identity() {
+fn a_large_job_frame_keeps_the_id_when_it_fits() {
     let large = "界".repeat(sse::MAX_FRAME_BYTES / 3);
-    let event = json!({"seq":43,"ts":1,"type":"view.patch","session_id":"s1","turn_id":large,"view_id":large});
-    let repaired = sse::encode_frame(&event).unwrap();
-    assert_eq!(
-        wire::parse_json(&sse_event(&repaired.bytes).data).unwrap(),
-        json!({"seq":43,"ts":1,"schema":1,"event_type":"view.patch","type":"event.elided","reason":"frame_size","session_id":"s1"})
-    );
-    let irreducible = json!({"seq":43,"type":"view.patch","session_id":large});
-    assert_eq!(
-        sse::encode_frame(&irreducible),
-        Err(sse::Error::InvalidRepairMarker)
-    );
-    let fleet = sse::encode_frame(
-        &json!({"cursor":7,"scope":"fleet","type":"subscription.ready","large":large}),
-    )
-    .unwrap();
-    let event = sse_event(&fleet.bytes);
-    assert_eq!(&*event.id, "");
-    let body = wire::parse_json(&event.data).unwrap();
-    assert_eq!(body["seq"], 7);
-    assert!(body.get("cursor").is_none());
-    for name in ["voice.job", "speech.job"] {
-        let bytes = sse::encode_job_frame(name, &json!({"id":"job-1","is_done":true,"text":large}))
-            .unwrap();
-        assert_eq!(sse_event(&bytes).data, r#"{"id":"job-1","is_elided":true}"#);
-        let bytes = sse::encode_job_frame(name, &json!({"id":large,"is_done":true})).unwrap();
-        assert_eq!(sse_event(&bytes).data, r#"{"is_elided":true}"#);
-        let bytes = sse::encode_job_frame(name, &json!({"id":"job-1","is_done":true})).unwrap();
-        assert_eq!(sse_event(&bytes).data, r#"{"id":"job-1","is_done":true}"#);
-        assert!(bytes.starts_with(format!("event: {name}\ndata: ").as_bytes()));
+    let encode = |id: &str, text: &str| {
+        let job = json!({"id":id,"is_done":true,"text":text});
+        sse::encode_job_frame("voice.job", Some(id), &job).unwrap()
+    };
+    for (id, text, data) in [
+        ("job-1", "a", r#"{"id":"job-1","is_done":true,"text":"a"}"#),
+        ("job-1", &*large, r#"{"id":"job-1","is_elided":true}"#),
+        (&*large, "a", r#"{"is_elided":true}"#),
+    ] {
+        let bytes = encode(id, text);
+        assert_eq!(sse_event(&bytes).data, data);
+        assert!(bytes.starts_with(b"event: voice.job\ndata: "));
     }
 }
 
@@ -271,21 +239,10 @@ fn sse_events_share_the_committed_id() {
 
 #[test]
 fn sse_decoder_handles_all_chunk_edges() {
-    let encoded = sse::encode(
-        Some("update"),
-        Some("7"),
-        Some("λ\r\n😀"),
-        Some(120),
-        &["ping"],
-    )
-    .unwrap();
-    let mut stream = b"\xef\xbb\xbf".to_vec();
-    stream.extend_from_slice(
-        String::from_utf8(encoded)
-            .unwrap()
-            .replace('\n', "\r\n")
-            .as_bytes(),
-    );
+    let mut stream =
+        "\u{feff}retry: 120\r\n: ping\r\nid: 7\r\nevent: update\r\ndata: λ\r\ndata: 😀\r\n\r\n"
+            .as_bytes()
+            .to_vec();
     stream.extend_from_slice(b"id: ignored\0\rdata: later\r\rdata:\n\nid:\n\ndata: unfinished");
     let expected = vec![
         sse::Item::Retry(120),
@@ -324,9 +281,5 @@ fn sse_decoder_handles_all_chunk_edges() {
     assert_eq!(
         bounded.push(b"data: xyz\n\n"),
         Err(sse::Error::FrameTooLarge)
-    );
-    assert_eq!(
-        sse::encode(None, None, None, None, &["ping"]).unwrap(),
-        sse::HEARTBEAT.as_bytes()
     );
 }

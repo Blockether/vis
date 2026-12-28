@@ -53,7 +53,16 @@ pub(crate) fn text<'a>(row: &'a Row<'_>, col: &str) -> rusqlite::Result<Option<C
 }
 
 pub(crate) fn json(row: &Row<'_>, col: &str) -> rusqlite::Result<Option<Value>> {
+    read(row, col, |text| serde_json::from_slice(text))
+}
+
+/// The value that `parse` makes of the JSON text of a packed column.
+pub(crate) fn read<T>(
+    row: &Row<'_>,
+    col: &str,
+    parse: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+) -> rusqlite::Result<Option<T>> {
     text(row, col)?
-        .map(|text| serde_json::from_slice(&text).map_err(|error| column_error(row, col, error)))
+        .map(|text| parse(&text).map_err(|error| column_error(row, col, error)))
         .transpose()
 }

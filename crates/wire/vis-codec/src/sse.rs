@@ -1,9 +1,11 @@
 //! Gateway SSE frames and an incremental EventSource parser.
 
-use crate::wire::write_canonical;
-use serde_json::{Map, Value};
-use std::fmt::{self, Write};
-use std::sync::Arc;
+use serde::Serialize;
+use std::{
+    fmt,
+    io::{self, Write},
+    sync::Arc,
+};
 
 mod limits_gen;
 
@@ -18,231 +20,74 @@ pub const HEADERS: [(&str, &str); 3] = [
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    InvalidField,
     FrameTooLarge,
-    InvalidRepairMarker,
-    Wire(crate::wire::Error),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidField => out.write_str("Invalid SSE field"),
             Self::FrameTooLarge => out.write_str("SSE frame exceeds its byte limit"),
-            Self::InvalidRepairMarker => {
-                out.write_str("SSE repair marker has invalid routing fields")
-            }
-            Self::Wire(e) => e.fmt(out),
         }
     }
 }
 impl std::error::Error for Error {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Frame {
-    pub bytes: Vec<u8>,
-    pub elided: bool,
-}
-
 #[derive(Default)]
-struct Bounded(String);
+struct Bounded(Vec<u8>);
 
 impl Write for Bounded {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        if text.len() > MAX_FRAME_BYTES - self.0.len() {
-            return Err(fmt::Error);
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.len().saturating_add(bytes.len()) > MAX_FRAME_BYTES {
+            return Err(io::ErrorKind::FileTooLarge.into());
         }
-        self.0.push_str(text);
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
-fn prefix(out: &mut Bounded, event: Option<&str>, id: Option<&str>) -> Result<(), Error> {
-    if event.is_some_and(|s| s.contains(['\n', '\r']))
-        || id.is_some_and(|s| s.contains(['\n', '\r', '\0']))
-    {
-        return Err(Error::InvalidField);
-    }
-    (|| {
+/// Encode one event with `body` as its JSON. The limit includes the id, the name and the final
+/// empty line, before compression.
+pub fn encode_json(
+    event: &str,
+    id: Option<u64>,
+    body: &(impl Serialize + ?Sized),
+) -> Result<Vec<u8>, Error> {
+    let write = || -> io::Result<Vec<u8>> {
+        let mut out = Bounded::default();
         if let Some(id) = id {
             writeln!(out, "id: {id}")?;
         }
-        if let Some(event) = event {
-            writeln!(out, "event: {event}")?;
-        }
-        Ok(())
-    })()
-    .map_err(|_: fmt::Error| Error::FrameTooLarge)
-}
-
-fn bounded_json(event: &str, id: Option<&str>, body: &Value) -> Result<Vec<u8>, Error> {
-    let mut out = Bounded::default();
-    prefix(&mut out, Some(event), id)?;
-    out.write_str("data: ")
-        .and_then(|_| write_canonical(&mut out, body))
-        .and_then(|_| out.write_str("\n\n"))
-        .map_err(|_| Error::FrameTooLarge)?;
-    Ok(out.0.into_bytes())
-}
-
-/// Encode generic SSE fields. Split each data/comment value at line endings.
-/// `None` data is not an event; `Some("")` dispatches an empty event.
-pub fn encode(
-    event: Option<&str>,
-    id: Option<&str>,
-    data: Option<&str>,
-    retry: Option<u64>,
-    comments: &[&str],
-) -> Result<Vec<u8>, Error> {
-    let mut out = Bounded::default();
-    prefix(&mut out, event, id)?;
-    (|| {
-        if let Some(retry) = retry {
-            writeln!(out, "retry: {retry}")?;
-        }
-        for (marker, text) in comments
-            .iter()
-            .copied()
-            .map(|s| (": ", s))
-            .chain(data.map(|s| ("data: ", s)))
-        {
-            let mut rest = text;
-            while let Some((line, tail)) = rest.split_once(['\n', '\r']) {
-                writeln!(out, "{marker}{line}")?;
-                rest = if rest.as_bytes().get(line.len()) == Some(&b'\r') {
-                    tail.strip_prefix('\n').unwrap_or(tail)
-                } else {
-                    tail
-                };
-            }
-            writeln!(out, "{marker}{rest}")?;
-        }
-        out.write_char('\n')
-    })()
-    .map_err(|_| Error::FrameTooLarge)?;
-    Ok(out.0.into_bytes())
-}
-
-fn truthy(value: &Value) -> bool {
-    !matches!(value, Value::Null | Value::Bool(false))
-}
-
-fn cursor(event: &Value) -> Option<&Value> {
-    event
-        .get("seq")
-        .filter(|v| truthy(v))
-        .or_else(|| event.get("cursor").filter(|v| truthy(v)))
-}
-
-fn session_frame(event: &Value) -> Result<Vec<u8>, Error> {
-    let scalar_text = |value: &Value| match value {
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
+        write!(out, "event: {event}\ndata: ")?;
+        serde_json::to_writer(&mut out, body)?;
+        out.write_all(b"\n\n")?;
+        Ok(out.0)
     };
-    let id = (event.get("scope").and_then(Value::as_str) != Some("fleet"))
-        .then(|| cursor(event))
-        .flatten();
-    let id_scalar = id.and_then(scalar_text);
-    let id = id.and_then(Value::as_str).or(id_scalar.as_deref());
-    bounded_json(
-        event
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or(Error::InvalidField)?,
-        id,
-        event,
-    )
-}
-
-fn repair_marker(event: &Value) -> Value {
-    const ROUTING: [&str; 5] = ["session_id", "turn_id", "step_id", "view_id", "scope"];
-    let mut marker: Map<_, _> = ROUTING
-        .into_iter()
-        .filter_map(|key| event.get(key).map(|v| (key.into(), v.clone())))
-        .collect();
-    // `step.updated` has the step id inside its step.
-    if let Some(id) = event.get("step").and_then(|step| step.get("id")) {
-        marker.insert("step_id".into(), id.clone());
-    }
-    marker.insert(
-        "schema".into(),
-        event.get("schema").cloned().unwrap_or(Value::from(1)),
-    );
-    marker.insert("seq".into(), cursor(event).cloned().unwrap_or(Value::Null));
-    marker.insert(
-        "ts".into(),
-        event
-            .get("ts")
-            .filter(|v| truthy(v))
-            .or_else(|| event.get("server_time_ms").filter(|v| truthy(v)))
-            .cloned()
-            .unwrap_or(Value::from(0)),
-    );
-    marker.insert("type".into(), Value::from("event.elided"));
-    marker.insert(
-        "event_type".into(),
-        event.get("type").cloned().unwrap_or_default(),
-    );
-    marker.insert("reason".into(), Value::from("frame_size"));
-    Value::Object(marker)
-}
-
-/// Encode a canonical session or fleet event. The limit includes the id,
-/// header, escaping, and final empty line, before compression.
-pub fn encode_frame(event: &Value) -> Result<Frame, Error> {
-    let elided = event.get("type").and_then(Value::as_str) == Some("event.elided");
-    match session_frame(event) {
-        Ok(bytes) => return Ok(Frame { bytes, elided }),
-        Err(Error::FrameTooLarge) => (),
-        Err(e) => return Err(e),
-    }
-    let mut marker = if elided {
-        event.clone()
-    } else {
-        repair_marker(event)
-    };
-    let bytes = match session_frame(&marker) {
-        Ok(bytes) => bytes,
-        Err(Error::FrameTooLarge) => {
-            let map = marker.as_object_mut().ok_or(Error::InvalidRepairMarker)?;
-            map.shift_remove("view_id");
-            map.shift_remove("turn_id");
-            map.shift_remove("step_id");
-            session_frame(&marker).map_err(|_| Error::InvalidRepairMarker)?
-        }
-        Err(_) => return Err(Error::InvalidRepairMarker),
-    };
-    Ok(Frame {
-        bytes,
-        elided: true,
-    })
-}
-
-/// Frame a bounded, already encoded signal without a replay cursor.
-pub fn encode_signal_frame(json: &str) -> Result<Vec<u8>, Error> {
-    encode(Some("signal"), None, Some(json), None, &[])
+    write().map_err(|_| Error::FrameTooLarge)
 }
 
 /// Render current job state. If it does not fit, emit its id and repair flag,
 /// or only the repair flag if the id is also too large.
-pub fn encode_job_frame(event: &str, job: &Value) -> Result<Vec<u8>, Error> {
-    match bounded_json(event, None, job) {
-        Err(Error::FrameTooLarge) => {
-            let mut marker = Map::new();
-            if let Some(id) = job.get("id") {
-                marker.insert("id".into(), id.clone());
-            }
-            marker.insert("is_elided".into(), Value::Bool(true));
-            match bounded_json(event, None, &Value::Object(marker)) {
-                Err(Error::FrameTooLarge) => {
-                    bounded_json(event, None, &serde_json::json!({"is_elided": true}))
-                }
-                result => result,
-            }
-        }
-        result => result,
+pub fn encode_job_frame(
+    event: &str,
+    id: Option<&str>,
+    job: &(impl Serialize + ?Sized),
+) -> Result<Vec<u8>, Error> {
+    #[derive(Serialize)]
+    struct Marker<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<&'a str>,
+        is_elided: bool,
     }
+    let marker = |id| {
+        let is_elided = true;
+        encode_json(event, None, &Marker { id, is_elided })
+    };
+    encode_json(event, None, job)
+        .or_else(|_| marker(id))
+        .or_else(|_| marker(None))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

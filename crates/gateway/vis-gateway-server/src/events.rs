@@ -354,7 +354,7 @@ impl NativeEvents {
             .filter(|gw| gw.team().tracks_progress(sid))
             .and_then(|_| vis_gateway_core::agents::progress(&payload));
         let is_member = self.is_member(sid).await;
-        self.admit(sid, &payload, is_kept, is_member)?;
+        self.admit(sid, payload, is_kept, is_member)?;
         drop(order);
         if let (Some(gw), Some(progress)) = (gateway, progress)
             && let Err(error) = vis_gateway_core::agents::child_progress(&gw, sid, progress).await
@@ -385,11 +385,12 @@ impl NativeEvents {
     }
 
     /// Publish the end of a session, then drop what the host keeps of it.
-    async fn end_session(&self, sid: &str, deleted: &Payload) {
+    async fn end_session(&self, sid: &str) {
+        let deleted = Arc::new(Payload::SessionDeleted(SessionDeleted {}));
         let lock = self.lock(sid);
         let _guard = lock.lock().await;
         let is_member = self.is_member(sid).await;
-        let _ = self.admit(sid, deleted, false, is_member);
+        let _ = self.admit(sid, deleted.clone(), false, is_member);
         if !is_member {
             let now = self.clock.wall_ms();
             let _ = self.hub.publish_fleet(Some(sid), now, deleted);
@@ -406,25 +407,27 @@ impl NativeEvents {
     fn admit(
         &self,
         sid: &str,
-        payload: &Payload,
+        payload: impl Into<Arc<Payload>>,
         is_kept: bool,
         is_member: bool,
     ) -> Result<(), SequenceError> {
+        let payload = payload.into();
         let now = self.clock.wall_ms();
         if is_member {
             // News of the whole host is only for its owner.
-            let is_host_news = matches!(payload, Payload::ExtensionsReloaded(_))
-                || matches!(payload, Payload::Notification(notice)
+            let is_host_news = matches!(&*payload, Payload::ExtensionsReloaded(_))
+                || matches!(&*payload, Payload::Notification(notice)
                     if notice.scope == vis_contract::sessions::Reach::Global);
             if is_host_news {
                 return Ok(());
             }
-            self.hub.publish_private(sid, now, payload, is_kept)?;
-            self.update_fleet(sid, now, payload, true);
+            self.hub
+                .publish_private(sid, now, payload.clone(), is_kept)?;
+            self.update_fleet(sid, now, &payload, true);
             return Ok(());
         }
         let event = self.hub.publish(sid, now, payload, is_kept)?;
-        self.update_fleet(sid, now, payload, false);
+        self.update_fleet(sid, now, event.payload(), false);
         if let Some(gateway) = self.push.lock().upgrade() {
             crate::push::on_event(gateway, &event);
         }
@@ -440,7 +443,7 @@ impl NativeEvents {
         }
         for (sid, status) in changed {
             let status = Payload::SessionStatus(status);
-            let _ = self.hub.publish_fleet(Some(&sid), now, &status);
+            let _ = self.hub.publish_fleet(Some(&sid), now, status);
         }
     }
 
@@ -452,7 +455,7 @@ impl NativeEvents {
             let _order = lock.lock().await;
             let end = self.dead_turn_end(&sid, &tid).await;
             let is_member = self.is_member(&sid).await;
-            if let Err(error) = self.admit(&sid, &end.into(), true, is_member) {
+            if let Err(error) = self.admit(&sid, Payload::from(end), true, is_member) {
                 glog!(session = sid; "Cannot publish the end of turn {tid}: {error:?}");
             }
         }
@@ -546,7 +549,7 @@ impl Events for NativeEvents {
                 return sent.map_err(|_| failed());
             }
             self.hub
-                .publish_fleet(None, ts, &payload)
+                .publish_fleet(None, ts, payload.clone())
                 .map_err(|_| failed())?;
             if payload.kind() == Kind::ExtensionsReloaded {
                 for sid in self.hub.tracked_sessions() {
@@ -680,7 +683,7 @@ impl Events for NativeEvents {
         });
         let _ = self
             .hub
-            .publish_fleet(Some(&session.id), self.clock.wall_ms(), &created);
+            .publish_fleet(Some(&session.id), self.clock.wall_ms(), created);
     }
 
     fn renamed<'a>(&'a self, sid: &'a str, title: &'a str) -> BoxFuture<'a, ()> {
@@ -701,9 +704,8 @@ impl Events for NativeEvents {
 
     fn deleted<'a>(&'a self, sessions: &'a [String]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let deleted = Payload::SessionDeleted(SessionDeleted {});
             for sid in sessions {
-                self.end_session(sid, &deleted).await;
+                self.end_session(sid).await;
             }
         })
     }

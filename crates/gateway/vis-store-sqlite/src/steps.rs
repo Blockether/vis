@@ -50,23 +50,16 @@ fn bare(row: StepRevision) -> Step {
 }
 
 fn record(r: &Row<'_>, turn: &str) -> rusqlite::Result<StepRecord> {
-    let view = packed_json::json(r, "view")?;
-    Ok(match view.and_then(StepRecord::read) {
-        Some(record) => record,
-        None => bare(revision(r, turn)?).into(),
+    Ok(match packed_json::read(r, "view", StepRecord::from_json)? {
+        Some(Some(record)) => record,
+        _ => bare(revision(r, turn)?).into(),
     })
 }
 
 /// The step that a client gets. The calls that wait show only when the step is closed.
 fn step(r: &Row<'_>, row: &StepRevision) -> rusqlite::Result<Option<Step>> {
-    let Some(text) = packed_json::text(r, "view")? else {
-        return Ok(None);
-    };
-    if let Ok(step) = serde_json::from_slice(&text) {
-        return Ok(Some(step));
-    }
-    let step = packed_json::json(r, "view")?.and_then(Step::read);
-    Ok(Some(step.unwrap_or_else(|| bare(row.clone()))))
+    let step = packed_json::read(r, "view", Step::from_json)?;
+    Ok(step.map(|step| step.unwrap_or_else(|| bare(row.clone()))))
 }
 
 /// Close a step that no gateway runs any more.

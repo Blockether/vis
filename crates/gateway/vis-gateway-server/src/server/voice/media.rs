@@ -31,6 +31,7 @@ use vis_contract::{
         VoiceUtterance,
     },
     foreign,
+    ids::TurnId,
     steps::StepUserInput,
     turns::TurnStatus,
     voice::{
@@ -41,7 +42,6 @@ use vis_contract::{
         VoiceStateUtterance as Utterance,
     },
 };
-use vis_events::Event as Published;
 use vis_gateway_core::{
     Body, Gateway,
     ports::{Inference, LiveUpdate, LiveWork},
@@ -726,12 +726,9 @@ impl Media {
         self.abort_output("output_overflow", events).await;
     }
 
-    async fn turn_event(&mut self, event: &Published, events: &mut Events) -> Result<()> {
-        let Some(payload) = event.payload() else {
-            return Ok(());
-        };
-        let (name, turn) = (event.kind().wire(), event.turn_id().unwrap_or_default());
-        let turn = turn.as_ref();
+    async fn turn_event(&mut self, payload: &Payload, events: &mut Events) -> Result<()> {
+        let name = payload.kind().wire();
+        let turn = payload.turn_id().map(TurnId::as_str).unwrap_or_default();
         let is_owned = self.turns.contains_key(turn);
         match payload {
             Payload::SessionDeleted(_) => self.lease.close("session_deleted"),
@@ -739,18 +736,19 @@ impl Media {
                 ViewClosed::Input { view_id, .. }
                 | ViewClosed::Live(ViewClosedLive { view_id, .. }),
             ) => {
-                self.views.remove(&view_id);
+                self.views.remove(view_id);
             }
             Payload::ViewOpen(ViewOpened::Input { view_id, .. }) => {
                 // The event names no turn. A session runs one, so that one asks.
                 let Some(owner) = self.lease.state().running_turn_id else {
                     return Ok(());
                 };
-                self.hold_view(view_id, owner.as_str())?;
+                self.hold_view(view_id.clone(), owner.as_str())?;
             }
             Payload::StepUpdated(updated) => {
-                let received = updated.step.user_input.unwrap_or_default();
-                if !task_steered(&mut self.turns, turn, updated.step.position, &received) {
+                let step = &updated.step;
+                let received = step.user_input.as_deref().unwrap_or_default();
+                if !task_steered(&mut self.turns, turn, step.position, received) {
                     return Ok(());
                 }
             }
@@ -776,7 +774,7 @@ impl Media {
                 self.abort_turn(turn, name, events).await;
             }
             Payload::TurnCompleted(end) => {
-                self.speak_answer(turn, end.content.unwrap_or_default(), events)
+                self.speak_answer(turn, end.content.clone().unwrap_or_default(), events)
                     .await?;
                 self.set_agent(turn, Agent::Terminal);
                 self.views.retain(|_, owner| owner != turn);
@@ -1147,10 +1145,7 @@ pub(super) async fn run(
                     None => Err(ENGINE_FAILED),
                 },
                 event = poll_fn(|cx| subscription.poll_event(cx, media.gateway.ports().clock.wall_ms())) => match event {
-                    Some(event) => match Published::from_wire(event) {
-                        Some(event) => media.turn_event(&event, &mut events).await,
-                        None => Ok(()),
-                    },
+                    Some(event) => media.turn_event(event.payload(), &mut events).await,
                     None => Err(Fault("event_overflow", "The voice connection is too slow")),
                 },
                 update = media.output.next(&port, &lease) => {
@@ -1309,15 +1304,14 @@ mod tests {
         let open = Payload::read(vis_events::Kind::ViewOpen, &open).unwrap();
         let close = json!({"kind":"input","view_id":"question","result":{"reason":"submitted"}});
         let close = Payload::read(vis_events::Kind::ViewClose, &close).unwrap();
-        for (seq, payload, agent) in [
-            (1, started, Agent::Running),
-            (2, open, Agent::WaitingForInput),
-            (3, close, Agent::Running),
+        for (payload, agent) in [
+            (started, Agent::Running),
+            (open, Agent::WaitingForInput),
+            (close, Agent::Running),
         ] {
-            let event = Published::new(sid, seq, 1, &payload);
-            let sent = media.turn_event(&event, &mut Events::new()).await;
+            let sent = media.turn_event(&payload, &mut Events::new()).await;
             assert!(sent.is_ok());
-            assert_eq!(media.lease.state().agent, agent, "event {seq}");
+            assert_eq!(media.lease.state().agent, agent, "{payload:?}");
         }
     }
 

@@ -7,7 +7,7 @@ use vis_contract::{
     content::Block,
     event::{BlockUpdated, StepText, StepUpdated},
     sessions::SessionGoal,
-    steps::{Step, StepRevision},
+    steps::{Step, StepRecord, StepRevision},
 };
 
 fn fixture(name: &str) -> Value {
@@ -177,4 +177,32 @@ fn a_goal_without_a_limit_says_null() {
         "created_at":1,"updated_at":1,
         "history":[{"status":"active","changed_at":1,"actor":"user","reason":"goal_set"}]});
     same::<SessionGoal>(&goal);
+}
+
+#[test]
+fn a_stored_record_reads_the_same_from_text() {
+    let block = json!({"id":"t:1:0","index":0,"status":"running"});
+    let step = json!({"id":"t:1","position":1,"revision":3,"status":"running","blocks":[block]});
+    let with = |key: &str, value: Value| {
+        let mut record = step.clone();
+        record[key] = value;
+        record
+    };
+    for record in [
+        step.clone(),
+        with("waiting", json!([block])),
+        // Older shapes: one field, one block and the waiting calls do not fit.
+        with("thinking", json!(7)),
+        with("blocks", json!([block, {"id":"t:1:1"}])),
+        with("waiting", json!([block, {"id":"t:1:1"}])),
+        with("waiting", json!(null)),
+        json!({"id":"t:1"}),
+        json!([]),
+    ] {
+        let text = serde_json::to_vec(&record).unwrap();
+        let held = StepRecord::from_json(&text).unwrap();
+        assert_eq!(held, StepRecord::read(record.clone()), "{record}");
+        assert_eq!(Step::from_json(&text).unwrap(), Step::read(record));
+    }
+    assert!(StepRecord::from_json(b"{").is_err());
 }

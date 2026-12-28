@@ -1,5 +1,9 @@
 use super::*;
 
+fn attached_event(attached: SessionAttached) -> Frame {
+    Frame::stream(None, Payload::SessionAttached(Box::new(attached)))
+}
+
 fn override_limits(case: &Value) -> AttachLimits {
     let mut limits = AttachLimits::default();
     macro_rules! fields {
@@ -27,11 +31,7 @@ fn contract_attach_stream_fixture() {
         let limits = override_limits(case);
         let mut step = None;
         for raw in case["log"].as_array().unwrap() {
-            LiveTurn::apply(
-                &mut step,
-                &Arc::new(Event::from_wire(raw.clone()).unwrap()),
-                limits,
-            );
+            LiveTurn::apply(&mut step, &event(raw), limits);
         }
         assert_eq!(
             json!(step.as_deref().map(LiveTurn::transcript)),
@@ -59,7 +59,7 @@ fn contract_attach_stream_fixture() {
             let stored = given["stored"].as_array()?.iter();
             Some(
                 stored
-                    .map(|row| (row["seq"].as_u64().unwrap(), row.clone()))
+                    .map(|row| (row["seq"].as_u64().unwrap(), Frame::from(&event(row))))
                     .collect(),
             )
         });
@@ -69,10 +69,10 @@ fn contract_attach_stream_fixture() {
             epoch,
             head,
             0,
-            Deserialize::deserialize(&given["state"]).unwrap(),
+            serde_json::from_value(given["state"].clone()).unwrap(),
             missed,
         );
-        let mut frame = frame(Kind::SessionAttached, &attached);
+        let mut frame = json!(attached_event(attached));
         vis_testkit::assert_schema("gateway", "session_attached", &frame);
         frame
             .as_object_mut()
@@ -156,7 +156,7 @@ fn snapshot_plus_tail_matches_full_replay_for_interleavings() {
                 )
             };
             let event = hub
-                .publish(sid, seq, &Payload::read(kind, &body).unwrap(), true)
+                .publish(sid, seq, Payload::read(kind, &body).unwrap(), true)
                 .unwrap();
             LiveTurn::apply(&mut full, &event, AttachLimits::default());
             if seq == cut {
@@ -205,21 +205,17 @@ fn seed_preserves_maximum_length_identity_and_correlation() {
     let body = json!({"turn_id":"漢".repeat(1024),"idempotency_key":"字".repeat(1024),
             "created_at":0,"started_at":1,"request_kind":"council",
             "display_request":"請".repeat(80_000),"request":"a".repeat(80_000)});
-    let payload = Payload::read(Kind::TurnStarted, &body).unwrap();
-    let sid = "00000000-0000-0000-0000-000000000001";
-    let frame = Arc::new(Event::new(sid, 42, 1, &payload));
-    let (seed, len, truncated) = super::seed(&frame, limits.max_seed_bytes).unwrap();
-    assert!(truncated);
-    assert_eq!(len, bytes(seed.as_wire()));
-    assert!(len <= limits.max_seed_bytes);
-    for key in IDENTITY
-        .into_iter()
-        .chain(["started_at", "idempotency_key"])
-    {
-        assert_eq!(seed.as_wire()[key], frame.as_wire()[key], "{key}");
+    let start: TurnStarted = serde_json::from_value(body).unwrap();
+    let (seed, is_truncated) = super::seed(&start, limits.max_seed_bytes);
+    assert!(is_truncated);
+    assert!(json_len(&seed) <= limits.max_seed_bytes);
+    // The texts take the room that is left.
+    assert!(json_len(&seed) > limits.max_seed_bytes / 2);
+    let (cut, whole) = (json!(seed), json!(start));
+    for key in ["turn_id", "created_at", "started_at", "idempotency_key"] {
+        assert_eq!(cut[key], whole[key], "{key}");
     }
-    let payload = seed.payload().unwrap();
-    vis_testkit::assert_schema("gateway", "turn_started_payload", &json!(payload));
+    vis_testkit::assert_schema("gateway", "turn_started_payload", &cut);
 }
 
 #[test]
@@ -264,7 +260,7 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
         .publish(
             "A",
             1,
-            &Payload::read(
+            Payload::read(
                 Kind::TurnQueued,
                 &json!({"turn_id":"large","request":"r".repeat(1_100_000),"deliver":"turn_end"}),
             )
@@ -276,15 +272,15 @@ fn a_queued_large_live_event_does_not_keep_its_body_alive() {
     let reference = Arc::downgrade(&large);
     drop(large);
     let title = Payload::SessionTitleUpdated(TitleUpdated::new("Next".into()));
-    hub.publish("A", 2, &title, true).unwrap();
+    hub.publish("A", 2, title, true).unwrap();
     assert!(reference.upgrade().is_none());
     let Poll::Ready(Some(AttachItem::Reference(body, marker))) = stream.poll_item(&mut cx) else {
         panic!("expected a reference, not a queued event body")
     };
     assert!(body.upgrade().is_none());
     assert_eq!(marker.seq(), seq);
-    assert_eq!(marker.as_wire()["event_type"], "turn.queued");
-    assert!(bytes(marker.as_wire()) < 1024);
+    assert_eq!(json!(marker)["event_type"], "turn.queued");
+    assert!(json_len(&marker) < 1024);
 }
 
 fn step_cases() -> Vec<Value> {
@@ -292,14 +288,19 @@ fn step_cases() -> Vec<Value> {
     fixture["cases"].as_array().unwrap().clone()
 }
 
-fn event(raw: &Value) -> Arc<Event> {
-    Arc::new(Event::from_wire(raw.clone()).unwrap())
+/// An event from its JSON, with the envelope.
+fn event(raw: &Value) -> Event {
+    let kind = Kind::from_wire(raw["type"].as_str().unwrap()).unwrap();
+    let payload = Payload::read(kind, raw).unwrap();
+    let number = |key: &str| raw[key].as_u64().unwrap();
+    let sid = raw["session_id"].as_str().unwrap();
+    Event::new(sid, number("seq"), number("ts"), payload)
 }
 
 fn revisions(steps: &Value) -> Vec<StepRevision> {
     let steps = steps.as_array().unwrap().iter();
     steps
-        .map(|step| StepRevision::deserialize(step).unwrap())
+        .map(|step| serde_json::from_value(step.clone()).unwrap())
         .collect()
 }
 
@@ -389,8 +390,7 @@ fn a_lost_event_never_gives_a_wrong_open_step() {
 fn long_turn(positions: u64, code: usize) -> Arc<LiveTurn> {
     let mut state = None;
     let mut feed = |kind, body: Value| {
-        let payload = Payload::read(kind, &body).unwrap();
-        let event = Arc::new(Event::new("A", 1, 1, &payload));
+        let event = Event::new("A", 1, 1, Payload::read(kind, &body).unwrap());
         LiveTurn::apply(&mut state, &event, AttachLimits::default());
     };
     feed(
@@ -431,14 +431,15 @@ fn an_open_step_that_does_not_fit_is_absent_and_its_revision_stays() {
         let turn = long_turn(positions, limits.max_step_bytes - 1000).transcript();
         assert!(turn.open_step.is_some());
         let attached = attached_frame(limits, &request, "epoch", 1, 1, Some(turn), None);
-        let frame = frame(Kind::SessionAttached, &attached);
+        let frame = attached_event(attached);
+        assert!(!frame.encode().unwrap().1);
+        let frame = json!(frame);
         vis_testkit::assert_schema("gateway", "session_attached", &frame);
         assert_eq!(frame["turn"].get("open_step").is_some(), is_sent);
         assert_eq!(
             frame["turn"]["steps"].as_array().unwrap().len() as u64,
             positions
         );
-        assert!(!vis_codec::sse::encode_frame(&frame).unwrap().elided);
     }
 }
 
@@ -459,17 +460,15 @@ fn an_elided_step_frame_names_its_turn_and_step() {
                 "block":{"id":"t:3:0","index":0,"status":"running","code":large}}),
         ),
     ] {
-        let event = Event::new("A", 7, 1, &Payload::read(kind, &body).unwrap());
-        let frame = vis_codec::sse::encode_frame(event.as_wire()).unwrap();
-        assert!(frame.elided);
-        let mut items = vis_codec::sse::Decoder::default()
-            .push(&frame.bytes)
-            .unwrap();
+        let event = Event::new("A", 7, 1, Payload::read(kind, &body).unwrap());
+        let (bytes, is_elided) = Frame::from(&event).encode().unwrap();
+        assert!(is_elided);
+        let mut items = vis_codec::sse::Decoder::default().push(&bytes).unwrap();
         let Some(vis_codec::sse::Item::Event(sent)) = items.pop() else {
             panic!("expected one event")
         };
         let sent: Value = serde_json::from_str(&sent.data).unwrap();
-        for marker in [&sent, event.replay_elision().as_wire()] {
+        for marker in [&sent, &json!(event.replay_elision())] {
             assert_eq!(marker["type"], "event.elided");
             assert_eq!(marker["event_type"], kind.wire());
             assert_eq!(marker["turn_id"], "t");

@@ -34,7 +34,7 @@ fn publish_title(gw: &Gateway, sid: &str, title: &str) -> u64 {
         .publish(
             sid,
             1,
-            &vis_events::Payload::SessionTitleUpdated(vis_contract::event::TitleUpdated::new(
+            vis_events::Payload::SessionTitleUpdated(vis_contract::event::TitleUpdated::new(
                 title.into(),
             )),
             true,

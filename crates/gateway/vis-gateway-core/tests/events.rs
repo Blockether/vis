@@ -110,7 +110,7 @@ fn title(text: &str) -> Payload {
 
 fn emit(gw: &Gateway, sid: &str) {
     gw.events()
-        .publish(sid, 10_000, &title("Ready"), true)
+        .publish(sid, 10_000, title("Ready"), true)
         .unwrap();
 }
 

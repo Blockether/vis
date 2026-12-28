@@ -13,6 +13,7 @@ use miniz_oxide::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     pin::Pin,
     sync::Arc,
@@ -484,7 +485,8 @@ pub fn events_since<'a>(
             gw.events().raw_since(&sid, cursor, ts)
         };
         drop(loaded);
-        let bytes = vis_codec::wire::canonical_json_str(&page.into_wire()).into_bytes();
+        let bytes = serde_json::to_vec(&page)
+            .map_err(|_| ApiError::new(500, "internal-error", "Cannot write the events."))?;
         Ok(Response::bytes(200, "application/json", bytes))
     })
 }
@@ -734,7 +736,9 @@ impl Stream for IdleStream {
 /// The part of a job row that ends its stream.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct JobEnd {
+struct JobEnd<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    id: Option<Cow<'a, str>>,
     #[serde(deserialize_with = "foreign::flag")]
     is_done: Option<bool>,
 }
@@ -762,9 +766,9 @@ impl Stream for JobFrames {
             self.closed = true;
             return Poll::Ready(None);
         };
-        let JobEnd { is_done } = foreign::view(&job);
+        let JobEnd { id, is_done } = foreign::view(&job);
         self.closed = is_done == Some(true);
-        let encoded = self.kind.frame(&job).ok();
+        let encoded = sse::encode_job_frame(self.kind.name(), id.as_deref(), &job).ok();
         self.closed |= encoded.is_none();
         Poll::Ready(encoded)
     }
@@ -783,7 +787,7 @@ impl Stream for ViewStream {
     type Item = Vec<u8>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if let Some(event) = self.pending.pop_front() {
-            return Poll::Ready(sse::encode_job_frame("view.event", &json!(event)).ok());
+            return Poll::Ready(sse::encode_job_frame("view.event", None, &event).ok());
         }
         if self.closed {
             return Poll::Ready(None);
@@ -804,7 +808,7 @@ impl Stream for ViewStream {
         self.closed = page.is_open != Some(true);
         self.pending.extend(page.events);
         match self.pending.pop_front() {
-            Some(event) => Poll::Ready(sse::encode_job_frame("view.event", &json!(event)).ok()),
+            Some(event) => Poll::Ready(sse::encode_job_frame("view.event", None, &event).ok()),
             None => Poll::Ready(Some(sse::HEARTBEAT.as_bytes().to_vec())),
         }
     }

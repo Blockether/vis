@@ -102,7 +102,7 @@ fn next(sub: &mut Subscription) -> Value {
     else {
         panic!("expected a subscription frame")
     };
-    frame
+    json!(frame)
 }
 
 struct FleetClock;
@@ -548,7 +548,8 @@ async fn a_dead_turn_ends_with_its_closed_steps() {
     let [end] = page.events.as_slice() else {
         panic!("expected one event: {:?}", page.events)
     };
-    assert_schema("gateway.json", "session_event", end);
+    let end = json!(end);
+    assert_schema("gateway.json", "session_event", &end);
     assert_eq!(end["type"], "turn.interrupted");
     assert_eq!(end["turn_id"], json!(tid));
     assert_eq!(end["status"], "interrupted");
@@ -638,8 +639,9 @@ async fn concurrent_publishers_share_one_session_sequence() {
     );
     a.and(b).and(c).unwrap();
     // The numbers start at the start of the process.
-    let page = native.hub.raw_since(sid, 900, 900);
-    let seqs: Vec<_> = page.events.iter().map(|event| &event["seq"]).collect();
+    let page = json!(native.hub.raw_since(sid, 900, 900));
+    let events = page["events"].as_array().unwrap();
+    let seqs: Vec<_> = events.iter().map(|event| &event["seq"]).collect();
     assert_eq!(seqs, [901, 902, 903]);
     assert_eq!(native.cursor(sid), 903);
 }
@@ -719,7 +721,7 @@ async fn extension_reload_reaches_fleet_and_replays_for_each_session() {
     assert_eq!(frame["session_id"], *sid);
     assert_eq!(frame["reload_id"], id);
     for (id, cursor) in [(sid.as_str(), 0), (idle, 900)] {
-        let page = native.hub.raw_since(id, cursor, 900).into_wire();
+        let page = json!(native.hub.raw_since(id, cursor, 900));
         let events = page["events"].as_array().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["type"], "extensions.reloaded");
@@ -757,7 +759,7 @@ async fn inline_view_events_replay_but_app_events_do_not() {
     }
     let page = native.hub.raw_since(sid, 900, 900);
     assert_eq!(page.events.len(), 1);
-    assert_eq!(page.events[0]["view"], live);
+    assert_eq!(json!(page.events[0])["view"], live);
 }
 
 fn turn(sid: &str, id: &str) -> Turn {
@@ -906,9 +908,10 @@ async fn a_task_that_starts_during_the_load_is_newer_than_the_snapshot() {
         ));
         native.attach_push(&g);
         assert!(native.load_session(&sid).await.unwrap().is_some());
-        let page = native.hub.tasks_since(&sid, -1, 900).unwrap();
-        assert_eq!(page.events[0]["tasks"], json!(rows));
-        assert!(page.events[0]["tasks_seq"].as_u64() < native.hub.head(&sid));
+        let page = json!(native.hub.tasks_since(&sid, -1, 900).unwrap());
+        let ready = &page["events"][0];
+        assert_eq!(ready["tasks"], json!(rows));
+        assert!(ready["tasks_seq"].as_u64() < native.hub.head(&sid));
     }
 }
 

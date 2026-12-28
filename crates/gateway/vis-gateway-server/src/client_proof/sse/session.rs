@@ -106,7 +106,7 @@ impl<R: Approved> Attachment<'_, R> {
                 self.check(self.target)?;
                 Ok(move || {
                     self.hub
-                        .publish(&self.sid, at, &payload, true)
+                        .publish(&self.sid, at, payload, true)
                         .map_err(|_| Invalid)?;
                     Ok(())
                 })

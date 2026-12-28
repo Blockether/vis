@@ -116,24 +116,27 @@ fn each_payload_keeps_its_json_and_matches_the_schema() {
         ) {
             continue;
         }
-        let event = Event::new(SID, 7, 11, &payload);
+        let event = Event::new(SID, 7, 11, payload.clone());
         assert_eq!(
             (event.kind(), event.sid(), event.seq(), event.ts()),
             (kind, SID, 7, 11)
         );
-        assert_eq!(event.payload(), Some(payload));
-        assert_schema("gateway.json", "session_event", event.as_wire());
-        assert_eq!(Event::from_wire(event.as_wire().clone()), Some(event));
+        assert_eq!(event.payload(), &payload);
+        let wire = json!(event);
+        assert_schema("gateway.json", "session_event", &wire);
+        // No key of the payload comes twice, once more from the envelope.
+        let text = serde_json::to_string(&event).unwrap();
+        assert_eq!(text.len(), wire.to_string().len(), "{name}");
+        assert_eq!(
+            payload.turn_id().map(|id| id.as_str()),
+            wire["turn_id"].as_str()
+        );
+        assert_eq!(payload.view_id(), wire["view_id"].as_str());
     }
     let elision = json!({"id":"job-1", "is_elided":true});
     assert_schema("gateway.json", "job_event_payload", &elision);
     for kind in [JobKind::Voice, JobKind::Speech] {
         assert_schema("gateway.json", "job_event_type", &json!(kind.name()));
-        assert!(
-            kind.frame(&elision)
-                .unwrap()
-                .starts_with(format!("event: {}\n", kind.name()).as_bytes())
-        );
     }
     assert_schema("gateway.json", "push_event_type", &json!(TURN_END_PUSH));
 }
@@ -141,8 +144,11 @@ fn each_payload_keeps_its_json_and_matches_the_schema() {
 #[test]
 fn a_gap_has_no_rewind_cursor_and_matches_the_event_schema() {
     let gap = Event::gap(SID, 1, 2);
-    assert!(gap.as_wire().get("cursor").is_none());
-    assert_schema("gateway.json", "session_event", gap.as_wire());
-    let gap = gap.payload().unwrap();
-    assert_schema("gateway.json", "event_elided_payload", &json!(gap));
+    assert!(json!(gap).get("cursor").is_none());
+    assert_schema("gateway.json", "session_event", &json!(gap));
+    assert_schema(
+        "gateway.json",
+        "event_elided_payload",
+        &json!(gap.payload()),
+    );
 }

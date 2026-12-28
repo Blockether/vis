@@ -580,7 +580,9 @@ pub(super) fn events<'a>(
                 Poll::Ready(Some(job)) => {
                     done = job.is_done;
                     tick = None;
-                    return Poll::Ready(sse::encode_job_frame(batch_event(dir), &json!(job)).ok());
+                    return Poll::Ready(
+                        sse::encode_job_frame(batch_event(dir), Some(&job.id), &job).ok(),
+                    );
                 }
                 Poll::Ready(None) => return Poll::Ready(None),
                 Poll::Pending => {}

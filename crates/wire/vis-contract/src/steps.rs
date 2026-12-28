@@ -65,6 +65,14 @@ impl Step {
         }
     }
 
+    /// Read the JSON of a stored step. Only a step of an older shape goes through `read`.
+    pub fn from_json(text: &[u8]) -> serde_json::Result<Option<Self>> {
+        if let Ok(step) = serde_json::from_slice(text) {
+            return Ok(Some(step));
+        }
+        serde_json::from_slice(text).map(Self::read)
+    }
+
     /// Read a step that an older gateway stored. A field that does not have the present shape
     /// is left out, so that one bad field never hides the step.
     #[must_use]
@@ -132,6 +140,27 @@ impl From<Step> for StepRecord {
 }
 
 impl StepRecord {
+    /// Read the JSON of a stored record. Only a record of an older shape goes through `read`.
+    pub fn from_json(text: &[u8]) -> serde_json::Result<Option<Self>> {
+        #[derive(Default, serde::Deserialize)]
+        struct Rest {
+            #[serde(default)]
+            waiting: Vec<StepBlock>,
+        }
+        if let Ok(step) = serde_json::from_slice::<Step>(text) {
+            // `close` turns each waiting call into a block.
+            let rest = if step.status == StepStatus::Running {
+                serde_json::from_slice(text)
+            } else {
+                Ok(Rest::default())
+            };
+            if let Ok(Rest { waiting }) = rest {
+                return Ok(Some(Self { step, waiting }));
+            }
+        }
+        serde_json::from_slice(text).map(Self::read)
+    }
+
     /// Read a stored record, as `Step::read`.
     #[must_use]
     pub fn read(mut value: Value) -> Option<Self> {

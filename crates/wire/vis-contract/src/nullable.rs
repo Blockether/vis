@@ -25,6 +25,16 @@ impl<T> Nullable<T> {
         }
     }
 
+    /// The value, to change it.
+    #[must_use]
+    pub const fn value_mut(&mut self) -> Option<&mut T> {
+        if let Self::Value(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
     /// `None` for an absent field, else its value or null.
     #[must_use]
     pub fn given(self) -> Option<Option<T>> {

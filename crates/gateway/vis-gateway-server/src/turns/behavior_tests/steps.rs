@@ -113,9 +113,9 @@ fn sent(h: &Harness, sid: &str, kind: &str) -> Vec<Value> {
 fn collect(sub: &mut vis_events::Subscription, kind: &str) -> Vec<Value> {
     let mut found = Vec::new();
     let mut cx = Context::from_waker(std::task::Waker::noop());
-    while let Poll::Ready(Some(value)) = sub.poll_event(&mut cx, 1_000) {
-        if value["type"] == kind {
-            found.push(value);
+    while let Poll::Ready(Some(frame)) = sub.poll_event(&mut cx, 1_000) {
+        if frame.kind().wire() == kind {
+            found.push(json!(frame));
         }
     }
     found

@@ -1,7 +1,7 @@
 //! Offline Proptest 1.11.0 (alloc), ChaCha [42; 32], Vec(0..10, 12..49).
 //! Compare each prefix with an ordered list, recomputing wire sizes from scratch.
-use super::{Entry, Event, Kind, Limits, Payload, Session, Value};
-use serde_json::json;
+use super::{Entry, Event, Kind, Limits, Payload, Session};
+use serde_json::{Value, json};
 
 #[derive(Default)]
 struct Log {
@@ -11,11 +11,7 @@ struct Log {
 }
 
 fn size(row: &Value) -> usize {
-    // The only non-ASCII scalar in this corpus is escaped on the wire.
-    serde_json::to_string(row)
-        .unwrap()
-        .replace('é', r"\u00e9")
-        .len()
+    row.to_string().len()
 }
 
 impl Log {
@@ -49,7 +45,7 @@ impl Log {
                 "block":{"id":format!("T:1:{}", op - 4),"index":op - 4,"status":"running"}}),
         };
         let payload = Payload::read(kind, &body).unwrap();
-        let event = Event::new("A", self.head, 1, &payload);
+        let event = Event::new("A", self.head, 1, payload);
         session.accept(&Entry::new(event.clone(), matches!(op, 0 | 9)), limits);
         if op == 6 {
             return;
@@ -57,7 +53,7 @@ impl Log {
         if matches!(op, 3..=5) {
             self.rows.retain(|(key, _)| *key != op);
         }
-        self.rows.push((op, event.as_wire().clone()));
+        self.rows.push((op, json!(event)));
         self.trim(limits.ring_count, limits.ring_bytes);
     }
 
@@ -67,8 +63,8 @@ impl Log {
             let gap = session.since("A", 0, 1, limits);
             assert_eq!(gap.cursor, self.floor);
             assert_eq!(gap.events.len(), 1);
-            assert_eq!(gap.events[0]["seq"], self.floor);
-            assert_eq!(gap.events[0]["type"], Kind::EventElided.wire());
+            assert_eq!(gap.events[0].kind(), Kind::EventElided);
+            assert_eq!(json!(gap.events[0])["seq"], self.floor);
             after = self.floor;
         }
         let mut remaining = self.rows.as_slice();
@@ -85,7 +81,7 @@ impl Log {
                 budget -= cost;
                 expected.push(row.clone());
             }
-            assert_eq!(page.events, expected);
+            assert_eq!(json!(page.events), json!(expected));
             remaining = &remaining[expected.len()..];
             if remaining.is_empty() {
                 assert_eq!(page.cursor, self.head);

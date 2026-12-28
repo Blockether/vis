@@ -26,7 +26,7 @@ pub(crate) enum AttachItem {
     Detail(Box<SessionDetail>),
     Live(Arc<Event>),
     Reference(Weak<Event>, Event),
-    Fleet(Arc<Value>),
+    Fleet(Frame),
     Snapshot(Capture),
     Forget(String),
 }
@@ -536,8 +536,8 @@ impl Hub {
             let mut queue = queue.lock();
             match message {
                 Message::Session(event) => wakes.extend(queue.offer_session(event, reference)),
-                Message::Fleet(value) if queue.fleet => {
-                    wakes.extend(queue.push(0, AttachItem::Fleet(value.clone())))
+                Message::Fleet(frame) if queue.fleet => {
+                    wakes.extend(queue.push(0, AttachItem::Fleet(frame.clone())))
                 }
                 Message::Fleet(_) => (),
             }

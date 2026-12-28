@@ -1,5 +1,6 @@
 //! Vis wire JSON dialects. Plain JSON objects keep their supplied order.
 
+use serde::Serialize;
 use serde_json::{Map, Number, Value};
 use std::{
     cmp::Ordering,
@@ -92,6 +93,22 @@ pub fn to_wire(value: &EngineValue) -> Result<Value, Error> {
 /// Normalize and write an engine value as Vis wire JSON.
 pub fn json_str(value: &EngineValue) -> Result<String, Error> {
     Ok(canonical_json_str(&to_wire(value)?))
+}
+
+/// The bytes of the JSON text of `value`, without the text itself.
+pub fn json_len(value: &(impl Serialize + ?Sized)) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
 }
 
 /// Write an already normalized value without sorting keys or rewriting them.

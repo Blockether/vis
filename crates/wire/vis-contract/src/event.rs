@@ -20,6 +20,40 @@ impl Payload {
             None
         }
     }
+
+    /// The step that the event changes.
+    #[must_use]
+    pub const fn step_id(&self) -> Option<&crate::ids::StepId> {
+        if let Self::StepUpdated(event) = self {
+            Some(&event.step.id)
+        } else if let Self::BlockUpdated(event) = self {
+            Some(&event.step_id)
+        } else if let Self::StepText(event) = self {
+            Some(&event.step_id)
+        } else {
+            None
+        }
+    }
+
+    /// The view that the event opens, changes or closes.
+    #[must_use]
+    pub fn view_id(&self) -> Option<&str> {
+        if let Self::ViewOpen(
+            ViewOpened::Input { view_id, .. } | ViewOpened::Live { view_id, .. },
+        ) = self
+        {
+            Some(view_id)
+        } else if let Self::ViewPatch(ViewPatched { view_id, .. }) = self {
+            Some(view_id)
+        } else if let Self::ViewClose(
+            ViewClosed::Input { view_id, .. } | ViewClosed::Live(ViewClosedLive { view_id, .. }),
+        ) = self
+        {
+            Some(view_id)
+        } else {
+            None
+        }
+    }
 }
 
 /// The status of a turn names the event of its end.

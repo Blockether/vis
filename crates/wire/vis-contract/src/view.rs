@@ -50,6 +50,23 @@ impl LiveView {
     }
 }
 
+/// An app without its body: `view.json` `/$defs/live_view_summary`.
+#[derive(Clone, Copy, Debug)]
+pub struct LiveViewSummary<'a>(pub &'a LiveView);
+
+impl serde::Serialize for LiveViewSummary<'_> {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        let mut view = serde_json::to_value(self.0).map_err(serde::ser::Error::custom)?;
+        if let Some(fields) = view.as_object_mut() {
+            for body in ["nodes", "log", "submissions", "agent_note"] {
+                fields.remove(body);
+            }
+            fields.insert("is_summary".into(), true.into());
+        }
+        view.serialize(out)
+    }
+}
+
 impl From<LiveResult> for LiveClose {
     fn from(result: LiveResult) -> Self {
         Self {

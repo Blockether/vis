@@ -1,20 +1,20 @@
-//! The events of the session log: an envelope and the payload that the contract gives each kind.
+//! The events of the session log, and the frames that carry them to a client.
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use std::borrow::Cow;
+use serde::{Serialize, Serializer};
+use std::sync::Arc;
+use vis_codec::sse;
 use vis_contract::{
     agents::{Agent, TeamClock},
-    event::{EventElided, EventElidedReason, SubscriptionReady, TurnProgress},
-    foreign,
+    event::{
+        EventElided, EventElidedReason, EventElidedScope, SubscriptionReady, TurnProgress,
+        ViewOpened,
+    },
     sessions::SessionGoal,
-    steps::StepStatus,
     task::Task,
+    view::LiveViewSummary,
 };
 
 pub use vis_contract::event::{Kind, Payload};
-
-type Fields = Map<String, Value>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JobKind {
@@ -29,63 +29,17 @@ impl JobKind {
             Self::Voice => "voice.job",
         }
     }
-
-    pub fn frame(self, job: &Value) -> Result<Vec<u8>, vis_codec::sse::Error> {
-        vis_codec::sse::encode_job_frame(self.name(), job)
-    }
 }
 
 pub const TURN_END_PUSH: &str = "turn.end";
 
-/// Canonical session event.
+/// An event of the session log.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
-    wire: Value,
-    // Read once from `wire`: the hub asks for them many times under its lock.
-    envelope: Envelope,
-}
-
-/// The keys that every event has beside its payload.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct Envelope {
-    schema: u64,
+    sid: Arc<str>,
     seq: u64,
     ts: u64,
-    session_id: String,
-    #[serde(rename = "type")]
-    kind: Kind,
-}
-
-/// What a frame is about. A frame of another shape is about nothing.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Subject<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    pub turn_id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    step_id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    pub view_id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    step: Part<'a>,
-    #[serde(borrow, deserialize_with = "foreign::object")]
-    pub block: Part<'a>,
-}
-
-/// A step or a block by its id.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct Part<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    pub id: Option<Cow<'a, str>>,
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    status: Option<Cow<'a, str>>,
-}
-
-impl Part<'_> {
-    pub(crate) fn is_running(&self) -> bool {
-        self.status.as_deref() == Some(StepStatus::Running.wire())
-    }
+    payload: Arc<Payload>,
 }
 
 /// A clock tick says only that time went by.
@@ -93,120 +47,234 @@ pub(crate) const fn is_tick(progress: &TurnProgress) -> bool {
     progress.silent_ms.is_some() || progress.busy_ms.is_some() || progress.deadline_in_ms.is_some()
 }
 
-/// The payload as the fields of a frame.
-fn fields(payload: &impl Serialize) -> Fields {
-    match serde_json::to_value(payload) {
-        Ok(Value::Object(fields)) => fields,
-        // Each payload of the contract is an object.
-        _ => Fields::new(),
-    }
-}
-
-/// A frame of a stream that is no event of the session log.
-pub(crate) fn frame(kind: Kind, payload: &impl Serialize) -> Value {
-    let mut frame = fields(payload);
-    frame.insert("type".into(), json!(kind));
-    Value::Object(frame)
-}
-
-/// A frame of the fleet stream. Its numbers are not those of a session.
-pub(crate) fn fleet_frame(sid: Option<&str>, seq: u64, ts: u64, payload: &Payload) -> Value {
-    let mut frame = fields(payload);
-    frame.insert("schema".into(), json!(1));
-    frame.insert("type".into(), json!(payload.kind()));
-    if let Some(sid) = sid {
-        frame.insert("session_id".into(), json!(sid));
-    }
-    frame.insert("seq".into(), json!(seq));
-    frame.insert("ts".into(), json!(ts));
-    frame.insert("scope".into(), json!("fleet"));
-    Value::Object(frame)
-}
-
 impl Event {
-    pub fn new(sid: &str, seq: u64, ts: u64, payload: &Payload) -> Self {
-        let kind = payload.kind();
-        let mut wire = fields(payload);
-        wire.insert("schema".into(), json!(1));
-        wire.insert("seq".into(), json!(seq));
-        wire.insert("ts".into(), json!(ts));
-        wire.insert("session_id".into(), json!(sid));
-        wire.insert("type".into(), json!(kind));
+    pub fn new(sid: &str, seq: u64, ts: u64, payload: impl Into<Arc<Payload>>) -> Self {
         Self {
-            wire: Value::Object(wire),
-            envelope: Envelope {
-                schema: 1,
-                seq,
-                ts,
-                session_id: sid.to_owned(),
-                kind,
-            },
+            sid: sid.into(),
+            seq,
+            ts,
+            payload: payload.into(),
         }
     }
 
-    pub fn from_wire(wire: Value) -> Option<Self> {
-        let envelope = Envelope::deserialize(&wire).ok()?;
-        let is_whole = envelope.schema == 1 && !envelope.session_id.is_empty();
-        is_whole.then_some(Self { wire, envelope })
-    }
-
-    pub fn as_wire(&self) -> &Value {
-        &self.wire
-    }
-
-    pub fn into_wire(self) -> Value {
-        self.wire
-    }
-
     pub fn seq(&self) -> u64 {
-        self.envelope.seq
+        self.seq
     }
 
     pub fn ts(&self) -> u64 {
-        self.envelope.ts
+        self.ts
     }
 
     pub fn sid(&self) -> &str {
-        &self.envelope.session_id
+        &self.sid
     }
 
     pub fn kind(&self) -> Kind {
-        self.envelope.kind
+        self.payload.kind()
     }
 
-    /// `None` when the event does not fit the contract.
-    pub fn payload(&self) -> Option<Payload> {
-        Payload::read(self.kind(), &self.wire).ok()
+    pub fn payload(&self) -> &Payload {
+        &self.payload
     }
 
-    /// The id of the turn that the event names.
-    pub fn turn_id(&self) -> Option<Cow<'_, str>> {
-        self.subject().turn_id
-    }
-
-    pub(crate) fn subject(&self) -> Subject<'_> {
-        foreign::view(&self.wire)
-    }
-
+    /// The marker that stands for this event when the log no longer gives it.
     pub(crate) fn replay_elision(&self) -> Self {
-        let subject = self.subject();
-        let step = subject.step_id.or(subject.step.id);
-        let marker = EventElided {
-            turn_id: subject.turn_id.map(|id| id.as_ref().into()),
-            step_id: step.map(|id| id.as_ref().into()),
-            view_id: subject.view_id.map(Cow::into_owned),
-            ..EventElided::new(
-                self.kind().wire().to_owned(),
-                EventElidedReason::ReplayUnavailable,
-            )
-        };
-        let marker = Payload::EventElided(marker);
-        Self::new(self.sid(), self.seq(), self.ts(), &marker)
+        let marker = elision(&self.payload, EventElidedReason::ReplayUnavailable);
+        Self::new(&self.sid, self.seq, self.ts, marker)
     }
 
     pub fn gap(sid: &str, seq: u64, ts: u64) -> Self {
         let gap = EventElided::new("replay".to_owned(), EventElidedReason::ReplayUnavailable);
-        Self::new(sid, seq, ts, &Payload::EventElided(gap))
+        Self::new(sid, seq, ts, Payload::EventElided(gap))
+    }
+}
+
+/// The marker names what the client reads again.
+fn elision(payload: &Payload, reason: EventElidedReason) -> Payload {
+    Payload::EventElided(EventElided {
+        turn_id: payload.turn_id().cloned(),
+        step_id: payload.step_id().cloned(),
+        view_id: payload.view_id().map(str::to_owned),
+        ..EventElided::new(payload.kind().wire().to_owned(), reason)
+    })
+}
+
+/// Whose numbers a frame has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Origin {
+    Session {
+        seq: u64,
+        ts: u64,
+    },
+    /// The stream of the whole gateway. Its numbers are no cursor of a session.
+    Fleet {
+        seq: u64,
+        ts: u64,
+    },
+    /// The stream itself, for example its first frame.
+    Stream,
+}
+
+/// What a stream sends: an event, or news of the stream itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    origin: Origin,
+    sid: Option<Arc<str>>,
+    payload: Arc<Payload>,
+    /// The app of a `view.open` goes without its body.
+    is_summary: bool,
+}
+
+impl From<&Event> for Frame {
+    fn from(event: &Event) -> Self {
+        let Event {
+            sid,
+            seq,
+            ts,
+            payload,
+        } = event.clone();
+        Self {
+            origin: Origin::Session { seq, ts },
+            sid: Some(sid),
+            payload,
+            is_summary: false,
+        }
+    }
+}
+
+impl Frame {
+    pub(crate) fn fleet(sid: Option<&str>, seq: u64, ts: u64, payload: Arc<Payload>) -> Self {
+        Self {
+            origin: Origin::Fleet { seq, ts },
+            sid: sid.map(Into::into),
+            payload,
+            is_summary: false,
+        }
+    }
+
+    pub(crate) fn stream(sid: Option<&str>, payload: Payload) -> Self {
+        Self {
+            origin: Origin::Stream,
+            sid: sid.map(Into::into),
+            payload: Arc::new(payload),
+            is_summary: false,
+        }
+    }
+
+    pub fn payload(&self) -> &Payload {
+        &self.payload
+    }
+
+    pub(crate) fn payload_mut(&mut self) -> &mut Payload {
+        Arc::make_mut(&mut self.payload)
+    }
+
+    pub(crate) fn summarize(&mut self) {
+        self.is_summary = true;
+    }
+
+    pub(crate) fn sid(&self) -> Option<&Arc<str>> {
+        self.sid.as_ref()
+    }
+
+    /// The number that a client gives to continue after this frame.
+    fn cursor(&self) -> Option<u64> {
+        match (self.origin, &*self.payload) {
+            (Origin::Session { seq, .. }, _) => Some(seq),
+            (Origin::Stream, Payload::SubscriptionReady(ready)) => Some(ready.cursor),
+            (Origin::Stream, Payload::SessionAttached(attached)) => Some(attached.seq),
+            (Origin::Stream | Origin::Fleet { .. }, _) => None,
+        }
+    }
+
+    /// The bytes for the client, and whether they are only a marker. A frame above the limit
+    /// becomes the marker that names what to read again.
+    pub(crate) fn encode(&self) -> Result<(Vec<u8>, bool), sse::Error> {
+        let encode = |frame: &Self| sse::encode_json(frame.kind().wire(), frame.cursor(), frame);
+        match encode(self) {
+            Err(sse::Error::FrameTooLarge) => {
+                let marker = Self {
+                    origin: self.origin,
+                    sid: self.sid.clone(),
+                    payload: elision(&self.payload, EventElidedReason::FrameSize).into(),
+                    is_summary: false,
+                };
+                Ok((encode(&marker)?, true))
+            }
+            bytes => Ok((bytes?, self.kind() == Kind::EventElided)),
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.payload.kind()
+    }
+}
+
+/// A frame on the wire: the keys that each event has, and the fields of its payload.
+#[derive(Serialize)]
+struct Wire<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ts: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+    #[serde(rename = "type")]
+    kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<EventElidedScope>,
+    #[serde(flatten)]
+    body: Body<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Body<'a> {
+    Whole(&'a Payload),
+    /// `view.open` of an app without its body.
+    Summary {
+        kind: &'static str,
+        view_id: &'a str,
+        view: LiveViewSummary<'a>,
+    },
+}
+
+impl Serialize for Frame {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        let (numbers, scope) = match self.origin {
+            Origin::Session { seq, ts } => (Some((seq, ts)), None),
+            Origin::Fleet { seq, ts } => (Some((seq, ts)), Some(EventElidedScope::Fleet)),
+            Origin::Stream => (None, None),
+        };
+        let body = if self.is_summary
+            && let Payload::ViewOpen(ViewOpened::Live { view_id, view }) = &*self.payload
+        {
+            Body::Summary {
+                kind: "live",
+                view_id,
+                view: LiveViewSummary(view),
+            }
+        } else {
+            Body::Whole(&self.payload)
+        };
+        Wire {
+            schema: numbers.map(|_| 1),
+            seq: numbers.map(|(seq, _)| seq),
+            ts: numbers.map(|(_, ts)| ts),
+            session_id: self.sid.as_deref(),
+            kind: self.kind(),
+            scope,
+            body,
+        }
+        .serialize(out)
+    }
+}
+
+impl Serialize for Event {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        Frame::from(self).serialize(out)
     }
 }
 
@@ -224,10 +292,6 @@ pub struct ReadyMetadata {
 }
 
 /// The first frame of a raw stream, and the page that repairs the Task rows.
-pub(crate) fn ready_frame(sid: &str, ready: &SubscriptionReady) -> Value {
-    let mut ready = frame(Kind::SubscriptionReady, ready);
-    if let Some(fields) = ready.as_object_mut() {
-        fields.insert("session_id".into(), json!(sid));
-    }
-    ready
+pub(crate) fn ready_frame(sid: &str, ready: SubscriptionReady) -> Frame {
+    Frame::stream(Some(sid), Payload::SubscriptionReady(ready))
 }

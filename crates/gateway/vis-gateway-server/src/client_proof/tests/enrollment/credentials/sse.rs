@@ -35,7 +35,7 @@ impl Replay {
     fn publish(&self, title: &str) {
         let updated = TitleUpdated::new(title.into());
         let updated = Payload::SessionTitleUpdated(updated);
-        self.hub.publish(SID, 100, &updated, true).unwrap();
+        self.hub.publish(SID, 100, updated, true).unwrap();
     }
 }
 impl Feed for Replay {

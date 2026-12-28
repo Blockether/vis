@@ -1,22 +1,17 @@
 //! Bounded state of a running turn for attach.
 
-use crate::{
-    Event, Kind, Payload,
-    event::{frame, is_tick},
-};
+use crate::{Event, Frame, Kind, Payload, event::is_tick};
 
 #[cfg(test)]
 mod fixtures;
-use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{borrow::Cow, sync::Arc};
-use vis_codec::wire::canonical_json_len;
+use std::sync::Arc;
+use vis_codec::wire::json_len;
 use vis_contract::{
     event::{
         BlockUpdated, SessionAttached, StepText, StepTextField, StepUpdated, TurnProgress,
         TurnStarted,
     },
-    foreign,
     ids::StepId,
     sessions::AttachTranscript,
     steps::{Step, StepBlock, StepRevision, StepStatus, TraceRun},
@@ -48,28 +43,14 @@ impl Default for AttachLimits {
     }
 }
 
-/// The kind of event that a frame has. An elided frame names the one that it stands for.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Named<'a> {
-    #[serde(borrow, rename = "type", deserialize_with = "foreign::text")]
-    name: Cow<'a, str>,
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    event_type: Cow<'a, str>,
-}
-
-pub(crate) fn stream_frame(frame: &Value) -> bool {
-    let named: Named<'_> = foreign::view(frame);
-    let name = if named.name == Kind::EventElided.wire() {
-        named.event_type
+/// An event of a running turn. A client reads the turn instead of a lost one.
+pub(crate) fn is_turn_stream(payload: &Payload) -> bool {
+    let kind = if let Payload::EventElided(marker) = payload {
+        Kind::from_wire(&marker.event_type)
     } else {
-        named.name
+        Some(payload.kind())
     };
-    Kind::from_wire(&name).is_some_and(Kind::is_turn_stream) || name.starts_with("chunk.")
-}
-
-pub(crate) fn bytes(frame: &Value) -> usize {
-    canonical_json_len(frame)
+    kind.is_some_and(Kind::is_turn_stream)
 }
 
 /// The HTTP turn request must fit the scalar bounds on the emitted start.
@@ -98,167 +79,75 @@ pub fn valid_attach_start_input(input: &Value) -> bool {
         && input.get("attachments").is_none_or(data)
 }
 
-const IDENTITY: [&str; 7] = [
-    "schema",
-    "seq",
-    "ts",
-    "session_id",
-    "type",
-    "turn_id",
-    "created_at",
-];
-
-fn keep_identity(frame: &Value, correlation: bool) -> Value {
-    Value::Object(
-        IDENTITY
-            .into_iter()
-            .chain(["started_at"])
-            .chain(correlation.then_some("idempotency_key"))
-            .filter_map(|key| frame.get(key).map(|value| (key.into(), value.clone())))
-            .collect(),
-    )
-}
-
-fn prefix_len(text: &str, budget: usize) -> usize {
-    text.floor_char_boundary(budget)
-}
-
+/// The width of a character in a JSON text.
 fn escaped_width(ch: char) -> usize {
     match ch {
-        '"' | '\\' | '/' | '\u{8}' | '\t' | '\n' | '\u{c}' | '\r' => 2,
+        '"' | '\\' | '\u{8}' | '\t' | '\n' | '\u{c}' | '\r' => 2,
         ch if ch < ' ' => 6,
-        ch if ch.is_ascii() => 1,
-        ch if ch.len_utf16() == 1 => 6,
-        _ => 12,
+        ch => ch.len_utf8(),
     }
 }
 
-fn cut_prefix(value: &mut Value, budget: usize) {
-    let Some(text) = value.as_str() else { return };
+fn cut_prefix(text: &mut String, budget: usize) {
     let mut used = 0_usize;
-    let end = text
-        .char_indices()
-        .find_map(|(i, ch)| {
-            used = used.saturating_add(escaped_width(ch));
-            (used > budget).then_some(i)
-        })
-        .unwrap_or(text.len());
-    if end < text.len()
-        && let Some(prefix) = text.get(..end)
-    {
-        *value = Value::String(prefix.into());
+    let end = text.char_indices().find_map(|(at, ch)| {
+        used = used.saturating_add(escaped_width(ch));
+        (used > budget).then_some(at)
+    });
+    if let Some(end) = end {
+        text.truncate(end);
     }
 }
 
-fn seed(frame: &Arc<Event>, cap: usize) -> Option<(Arc<Event>, usize, bool)> {
-    let size = bytes(frame.as_wire());
+type SeedText = fn(&mut TurnStarted) -> Option<&mut String>;
+/// The long texts of a start, in the order in which `seed` cuts them.
+const SEED_TEXTS: [SeedText; 4] = [
+    |start| Some(&mut start.council.value_mut()?.content),
+    |start| start.council.value_mut()?.title.value_mut(),
+    |start| start.request.value_mut(),
+    |start| start.display_request.value_mut(),
+];
+
+/// The start of a turn in at most `cap` bytes, and whether that needed a cut.
+fn seed(start: &TurnStarted, cap: usize) -> (TurnStarted, bool) {
+    let mut size = json_len(start);
+    let mut seed = start.clone();
     if size <= cap {
-        return Some((frame.clone(), size, false));
+        return (seed, false);
     }
-    let mut value = frame.as_wire().clone();
-    let size = drop_inline_media(&mut value, size);
-    let size = drop_council_entries(&mut value, size, cap);
-    let size = cut_texts(&mut value, size, cap);
-    let size = drop_attachments(&mut value, size, cap);
-    let mut size = cut_other_fields(&mut value, size, cap)?;
-    if size > cap {
-        value = keep_identity(frame.as_wire(), true);
-        size = bytes(&value);
+    if let Some(council) = seed.council.value_mut() {
+        council.entries = None;
+        size = json_len(&seed);
     }
-    if size > cap {
-        value = keep_identity(frame.as_wire(), false);
-        size = bytes(&value);
-    }
-    Some((Arc::new(Event::from_wire(value)?), size, true))
-}
-
-fn drop_inline_media(value: &mut Value, size: usize) -> usize {
-    let Some(items) = value.get_mut("attachments").and_then(Value::as_array_mut) else {
-        return size;
-    };
-    for item in items.iter_mut().filter_map(Value::as_object_mut) {
-        item.shift_remove("base64");
-        item.shift_remove("data_url");
-    }
-    bytes(value)
-}
-
-fn drop_council_entries(value: &mut Value, size: usize, cap: usize) -> usize {
-    if size <= cap {
-        return size;
-    }
-    let Some(council) = value.get_mut("council").and_then(Value::as_object_mut) else {
-        return size;
-    };
-    council.shift_remove("entries");
-    bytes(value)
-}
-
-fn cut_texts(value: &mut Value, mut size: usize, cap: usize) -> usize {
-    for (parent, key) in [
-        (Some("council"), "content"),
-        (Some("council"), "title"),
-        (None, "request"),
-        (None, "display_request"),
-    ] {
+    for text in SEED_TEXTS {
         if size <= cap {
             break;
         }
-        let parent = match parent {
-            Some(parent) => value.get_mut(parent),
-            None => Some(&mut *value),
-        };
-        let Some(text) = parent.and_then(|parent| parent.get_mut(key)) else {
-            continue;
-        };
-        let available = bytes(text)
-            .saturating_add(cap)
-            .saturating_sub(size.saturating_add(2));
-        cut_prefix(text, available);
-        size = bytes(value);
-    }
-    size
-}
-
-fn drop_attachments(value: &mut Value, mut size: usize, cap: usize) -> usize {
-    if size <= cap {
-        return size;
-    }
-    let Some(items) = value.get_mut("attachments").and_then(Value::as_array_mut) else {
-        return size;
-    };
-    while size > cap
-        && let Some(item) = items.pop()
-    {
-        size = size.saturating_sub(bytes(&item).saturating_add(usize::from(!items.is_empty())));
-    }
-    size
-}
-
-fn cut_long_strings(value: &mut Value) {
-    match value {
-        Value::String(s) => s.truncate(prefix_len(s, 1024)),
-        Value::Object(map) => map.values_mut().for_each(cut_long_strings),
-        Value::Array(values) => values.iter_mut().for_each(cut_long_strings),
-        Value::Null | Value::Bool(_) | Value::Number(_) => (),
-    }
-}
-
-fn cut_other_fields(value: &mut Value, size: usize, cap: usize) -> Option<usize> {
-    if size <= cap {
-        return Some(size);
-    }
-    for (key, field) in value.as_object_mut()? {
-        let kept = IDENTITY.contains(&key.as_str())
-            || matches!(
-                key.as_str(),
-                "started_at" | "idempotency_key" | "council" | "attachments"
-            );
-        if !kept {
-            cut_long_strings(field);
+        if let Some(text) = text(&mut seed) {
+            let room = json_len(text).saturating_add(cap);
+            cut_prefix(text, room.saturating_sub(size.saturating_add(2)));
+            size = json_len(&seed);
         }
     }
-    Some(bytes(value))
+    while size > cap
+        && let Some(files) = &mut seed.attachments
+        && let Some(file) = files.pop()
+    {
+        let comma = usize::from(!files.is_empty());
+        size = size.saturating_sub(json_len(&file).saturating_add(comma));
+    }
+    if size > cap {
+        seed = TurnStarted {
+            created_at: start.created_at,
+            started_at: start.started_at,
+            idempotency_key: start.idempotency_key.clone(),
+            ..TurnStarted::new(start.turn_id.clone())
+        };
+    }
+    if json_len(&seed) > cap {
+        seed.idempotency_key = None;
+    }
+    (seed, true)
 }
 
 /// Put the revision of one step at its position.
@@ -305,60 +194,46 @@ impl LiveTurn {
         }
     }
 
-    fn start(event: &Arc<Event>, limits: AttachLimits) -> Option<Self> {
-        let (seeded, _, is_start_truncated) = seed(event, limits.max_seed_bytes)?;
-        // The start of an older gateway can have a field that does not fit. Its turn runs too.
-        let start = TurnStarted::deserialize(seeded.as_wire());
-        let bare = || Some(TurnStarted::new(event.turn_id()?.as_ref().into()));
-        Some(Self {
-            start: start.ok().or_else(bare)?,
+    fn start(start: &TurnStarted, limits: AttachLimits) -> Self {
+        let (start, is_start_truncated) = seed(start, limits.max_seed_bytes);
+        Self {
+            start,
             is_start_truncated,
             steps: Vec::new(),
             step: None,
             progress: None,
             max_step_bytes: limits.max_step_bytes,
-        })
+        }
     }
 
-    pub fn apply(state: &mut Option<Arc<Self>>, event: &Arc<Event>, limits: AttachLimits) {
-        if event.kind() == Kind::TurnStarted {
-            if let Some(turn) = Self::start(event, limits) {
-                *state = Some(Arc::new(turn));
+    pub fn apply(state: &mut Option<Arc<Self>>, event: &Event, limits: AttachLimits) {
+        let payload = event.payload();
+        if let Payload::TurnStarted(start) = payload {
+            *state = Some(Arc::new(Self::start(start, limits)));
+        } else if let Payload::SessionDeleted(_) = payload {
+            *state = None;
+        } else if let Some(held) = state
+            && payload.turn_id() == Some(&held.start.turn_id)
+        {
+            if payload.turn_end().is_some() {
+                *state = None;
+            } else if payload.kind().is_turn_stream() {
+                Arc::make_mut(held).follow(payload);
             }
-            return;
-        }
-        if event.kind() == Kind::SessionDeleted {
-            *state = None;
-            return;
-        }
-        let kind = event.kind();
-        let turn = event.turn_id();
-        let Some(held) = state
-            .as_mut()
-            .filter(|s| Some(s.turn_id()) == turn.as_deref())
-        else {
-            return;
-        };
-        if kind.is_terminal() {
-            *state = None;
-        } else if kind.is_turn_stream()
-            && let Some(payload) = event.payload()
-        {
-            Arc::make_mut(held).follow(payload);
         }
     }
 
-    fn follow(&mut self, payload: Payload) {
+    fn follow(&mut self, payload: &Payload) {
         if let Payload::StepUpdated(event) = payload {
-            self.updated(event);
+            self.updated(event.clone());
         } else if let Payload::BlockUpdated(event) = payload {
-            self.changed(Change::from(event));
+            self.changed(Change::from(event.clone()));
         } else if let Payload::StepText(event) = payload {
-            self.changed(Change::from(event));
+            self.changed(Change::from(event.clone()));
         } else if let Payload::TurnProgress(progress) = payload
-            && !is_tick(&progress)
+            && !is_tick(progress)
         {
-            self.progress = Some(progress);
+            self.progress = Some(progress.clone());
         }
     }
 
@@ -386,7 +261,7 @@ impl LiveTurn {
 
     pub fn transcript(&self) -> AttachTranscript {
         let running = |step: &&Step| step.status == StepStatus::Running;
-        let fits = |step: &&Step| bytes(&json!(step)) <= self.max_step_bytes;
+        let fits = |step: &&Step| json_len(step) <= self.max_step_bytes;
         AttachTranscript {
             is_start_truncated: self.is_start_truncated.then_some(true),
             open_step: self.step.as_ref().filter(running).filter(fits).cloned(),
@@ -504,12 +379,12 @@ pub fn attached_frame(
     head: u64,
     ts: u64,
     turn: Option<AttachTranscript>,
-    missed: Option<Vec<(u64, Value)>>,
+    missed: Option<Vec<(u64, Frame)>>,
 ) -> SessionAttached {
-    let prefix = format!("id: {head}\nevent: session.attached\ndata: \n\n");
+    let around =
+        format!("id: {head}\nevent: session.attached\ndata: ,\"type\":\"session.attached\"\n\n");
     let fits = |attached: &SessionAttached| {
-        let frame = frame(Kind::SessionAttached, attached);
-        bytes(&frame).saturating_add(prefix.len()) <= limits.max_sse_frame_bytes
+        json_len(attached).saturating_add(around.len()) <= limits.max_sse_frame_bytes
     };
     let mut attached = SessionAttached {
         session_id: request.session_id.as_str().into(),
@@ -525,13 +400,14 @@ pub fn attached_frame(
     if let Some(mut rows) = missed {
         let after = request.resume.as_ref().map(|(after, _)| *after);
         rows.retain(|(seq, row)| {
-            !stream_frame(row) && after.is_some_and(|after| *seq > after && *seq <= head)
+            !is_turn_stream(row.payload())
+                && after.is_some_and(|after| *seq > after && *seq <= head)
         });
         if rows.len() <= limits.max_missed_events
-            && rows.iter().map(|(_, row)| bytes(row)).sum::<usize>() <= limits.max_missed_bytes
+            && rows.iter().map(|(_, row)| json_len(row)).sum::<usize>() <= limits.max_missed_bytes
         {
             rows.sort_unstable_by_key(|(seq, _)| *seq);
-            attached.missed = Some(rows.into_iter().map(|(_, row)| row).collect());
+            attached.missed = Some(rows.iter().map(|(_, row)| json!(row)).collect());
             attached.reset = false;
             if !fits(&attached) {
                 attached.missed = None;

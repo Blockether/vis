@@ -1,19 +1,18 @@
 use crate::{
-    AttachLimits, Attachment, Event, Kind, LiveTurn, Subscription,
-    attach::{attached_frame, bytes},
-    event::frame,
+    AttachLimits, Attachment, Event, Frame, LiveTurn, Payload, Subscription,
+    attach::attached_frame,
     hub::attach::{AttachItem, Capture},
     outbound::{Outbound, strip_live_close_picture},
 };
 use futures_core::Stream;
-use serde_json::Value;
 use std::{
     fmt,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
 };
-use vis_codec::{future::BoxFuture, sse};
+use vis_codec::{future::BoxFuture, sse, wire::json_len};
+use vis_contract::nullable::Nullable;
 
 pub type Sleep = BoxFuture<'static, ()>;
 
@@ -83,19 +82,18 @@ impl<T> Sse<T> {
     }
 }
 
-// A source of stream values: a session subscription or an Attach reader.
+// A source of frames: a session subscription or an Attach reader.
 trait Source: Sized {
-    fn poll_value(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Value>>;
+    fn poll_frame(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Frame>>;
     fn frame_elided(&mut self) {}
 }
 
 impl Source for Subscription {
-    fn poll_value(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Value>> {
-        stream.source.poll_event(cx, now).map(|event| {
-            event.map(|mut event| {
-                strip_live_close_picture(&mut event);
-                event
-            })
+    fn poll_frame(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Frame>> {
+        stream.source.poll_event(cx, now).map(|frame| {
+            let mut frame = frame?;
+            strip_live_close_picture(&mut frame);
+            Some(frame)
         })
     }
 }
@@ -115,7 +113,7 @@ impl fmt::Debug for AttachSource {
 }
 
 impl Source for AttachSource {
-    fn poll_value(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Value>> {
+    fn poll_frame(stream: &mut Sse<Self>, cx: &mut Context<'_>, now: u64) -> Poll<Option<Frame>> {
         loop {
             let item = stream.source.attachment.poll_item(cx);
             let Poll::Ready(Some(item)) = item else {
@@ -126,16 +124,17 @@ impl Source for AttachSource {
                     stream.source.outbound.forget_session(&sid);
                     None
                 }
-                AttachItem::Ready(ready) => Some(frame(Kind::StreamReady, &ready)),
-                AttachItem::Detail(detail) => Some(frame(Kind::SessionDetail, &*detail)),
+                AttachItem::Ready(ready) => Some(Frame::stream(None, Payload::StreamReady(ready))),
+                AttachItem::Detail(detail) => {
+                    Some(Frame::stream(None, Payload::SessionDetail(*detail)))
+                }
                 AttachItem::Snapshot(capture) => Some(stream.snapshot(&capture, now)),
-                AttachItem::Fleet(frame) => Some(stream.project((*frame).clone())),
-                AttachItem::Live(event) => Some(stream.project(event.as_wire().clone())),
+                AttachItem::Fleet(frame) => Some(stream.project(frame)),
+                AttachItem::Live(event) => Some(stream.project(Frame::from(&*event))),
                 AttachItem::Reference(reference, fallback) => {
-                    let event = reference
-                        .upgrade()
-                        .map_or_else(|| fallback.into_wire(), |event| event.as_wire().clone());
-                    Some(stream.project(event))
+                    let event = reference.upgrade();
+                    let event = event.as_deref().unwrap_or(&fallback);
+                    Some(stream.project(Frame::from(event)))
                 }
             };
             if let Some(frame) = next {
@@ -155,17 +154,17 @@ impl Sse<AttachSource> {
         self
     }
 
-    fn project(&mut self, mut event: Value) -> Value {
+    fn project(&mut self, mut frame: Frame) -> Frame {
         // An account belongs to the owner of the gateway.
         if self.source.is_of_member
-            && event.get("type").and_then(Value::as_str) == Some(Kind::SessionModelUpdated.wire())
-            && let Some(model) = event.as_object_mut()
+            && matches!(frame.payload(), Payload::SessionModelUpdated(_))
+            && let Payload::SessionModelUpdated(model) = frame.payload_mut()
         {
-            model.remove("account");
+            model.account = Nullable::Absent;
         }
         let is_app = self.source.is_app.clone();
         self.source.outbound.transform(
-            event,
+            frame,
             self.source.options.summarize_app_opens,
             self.source.options.elide_app_patches,
             |sid, id| is_app(sid, id),
@@ -191,12 +190,12 @@ impl Sse<AttachSource> {
         &mut self,
         rows: Vec<Arc<Event>>,
         limits: AttachLimits,
-    ) -> Option<Vec<(u64, Value)>> {
+    ) -> Option<Vec<(u64, Frame)>> {
         let mut size = 0_usize;
         let mut projected = Vec::new();
         for row in rows {
-            let event = self.project(row.as_wire().clone());
-            size = size.saturating_add(bytes(&event));
+            let event = self.project(Frame::from(&*row));
+            size = size.saturating_add(json_len(&event));
             if size > limits.max_missed_bytes {
                 return None;
             }
@@ -205,7 +204,7 @@ impl Sse<AttachSource> {
         Some(projected)
     }
 
-    fn snapshot(&mut self, capture: &Capture, now: u64) -> Value {
+    fn snapshot(&mut self, capture: &Capture, now: u64) -> Frame {
         let sid = &capture.request.session_id;
         let limits = AttachLimits::default();
         let epoch = self.source.attachment.epoch();
@@ -228,7 +227,7 @@ impl Sse<AttachSource> {
         if let Some(turn) = &attached.turn {
             self.source.outbound.prime_session(sid, turn);
         }
-        frame(Kind::SessionAttached, &attached)
+        Frame::stream(None, Payload::SessionAttached(Box::new(attached)))
     }
 }
 
@@ -243,14 +242,14 @@ impl<T: Source + Unpin> Stream for Sse<T> {
             return Poll::Ready(Some(initial));
         }
         let now = self.clock.wall_ms();
-        match T::poll_value(&mut self, cx, now) {
-            Poll::Ready(Some(event)) => {
+        match T::poll_frame(&mut self, cx, now) {
+            Poll::Ready(Some(frame)) => {
                 self.heartbeat = None;
-                if let Ok(frame) = sse::encode_frame(&event) {
-                    if frame.elided {
+                if let Ok((bytes, is_elided)) = frame.encode() {
+                    if is_elided {
                         self.source.frame_elided();
                     }
-                    return Poll::Ready(Some(frame.bytes));
+                    return Poll::Ready(Some(bytes));
                 }
                 self.closed = true;
                 return Poll::Ready(None);

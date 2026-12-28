@@ -13,7 +13,7 @@ use vis_gateway_core::{
 };
 
 pub(crate) fn on_event(gateway: Arc<Gateway>, event: &Event) {
-    let Some(subject) = event.payload().and_then(subject) else {
+    let Some(subject) = subject(event.payload()) else {
         return;
     };
     let sid = event.sid().to_owned();
@@ -66,9 +66,9 @@ enum Subject {
     Turn(Box<TurnEnded>),
 }
 
-fn subject(payload: Payload) -> Option<Subject> {
+fn subject(payload: &Payload) -> Option<Subject> {
     if let Payload::ViewOpen(ViewOpened::Input { view, .. }) = payload {
-        return Some(Subject::Question(view.into()));
+        return Some(Subject::Question(view.clone().into()));
     }
     let (Payload::TurnCompleted(end) | Payload::TurnFailed(end) | Payload::TurnInterrupted(end)) =
         payload
@@ -76,7 +76,7 @@ fn subject(payload: Payload) -> Option<Subject> {
         return None;
     };
     let is_quiet = end.request_kind == Some(RequestKind::Council) || end.subagent == Some(true);
-    (!is_quiet).then(|| Subject::Turn(end.into()))
+    (!is_quiet).then(|| Subject::Turn(end.clone().into()))
 }
 
 async fn turn_alert(gateway: &Gateway, sid: &str, end: Box<TurnEnded>) -> Alert {

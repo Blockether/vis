@@ -1,8 +1,7 @@
 use crate::{
-    Event, Kind, Limits, Page, Payload, ReadyMetadata,
+    Event, Frame, Kind, Limits, Page, Payload, ReadyMetadata,
     replay::{Entry, Plan, Session},
 };
-use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Weak},
@@ -374,11 +373,12 @@ impl Hub {
         &self,
         sid: &str,
         ts: u64,
-        payload: &Payload,
+        payload: impl Into<Arc<Payload>>,
         store: bool,
     ) -> Result<Arc<Event>, SequenceError> {
-        let event = self.publish_private(sid, ts, payload, store)?;
-        if let Payload::SessionTitleUpdated(title) = payload
+        let payload = payload.into();
+        let event = self.publish_private(sid, ts, payload.clone(), store)?;
+        if let Payload::SessionTitleUpdated(title) = &*payload
             && title.titled_session_id.is_none()
         {
             // A fleet error cannot undo a session publication.
@@ -392,7 +392,7 @@ impl Hub {
         &self,
         sid: &str,
         ts: u64,
-        payload: &Payload,
+        payload: impl Into<Arc<Payload>>,
         store: bool,
     ) -> Result<Arc<Event>, SequenceError> {
         let seq = self
@@ -442,7 +442,7 @@ impl Hub {
         &self,
         sid: Option<&str>,
         ts: u64,
-        payload: &Payload,
+        payload: impl Into<Arc<Payload>>,
     ) -> Result<(), SequenceError> {
         let wakes = {
             let mut state = self.state.lock();
@@ -451,8 +451,7 @@ impl Hub {
                 .checked_add(1)
                 .ok_or(SequenceError::Exhausted)?;
             state.fleet_seq = seq;
-            let frame = crate::event::fleet_frame(sid, seq, ts, payload);
-            let message = Message::Fleet(Arc::new(frame));
+            let message = Message::Fleet(Frame::fleet(sid, seq, ts, payload.into()));
             Self::offer_attach(&mut state, &message, None)
         };
         wake(wakes);
@@ -502,7 +501,7 @@ impl Hub {
                 &sid,
                 u64::try_from(cursor).unwrap_or_default().saturating_add(1),
                 ts,
-                &Payload::SessionDeleted(SessionDeleted {}),
+                Payload::SessionDeleted(SessionDeleted {}),
             )),
         };
         let known = matches!(open, Open::Replay(_));
@@ -597,7 +596,7 @@ fn wake(wakers: Vec<Waker>) {
 #[derive(Clone, Debug)]
 enum Message {
     Session(Arc<Event>),
-    Fleet(Arc<Value>),
+    Fleet(Frame),
 }
 
 #[derive(Debug, Default)]
@@ -627,15 +626,15 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    fn dedup(&mut self, event: &Event) -> Option<Value> {
+    fn dedup(&mut self, event: &Event) -> Option<Frame> {
         if event.seq() <= self.last {
             return None;
         }
         self.last = event.seq();
-        Some(event.as_wire().clone())
+        Some(event.into())
     }
 
-    pub fn poll_event(&mut self, cx: &mut Context<'_>, ts: u64) -> Poll<Option<Value>> {
+    pub fn poll_event(&mut self, cx: &mut Context<'_>, ts: u64) -> Poll<Option<Frame>> {
         loop {
             if self.queue.lock().closed {
                 return Poll::Ready(None);
@@ -679,22 +678,22 @@ impl Subscription {
         }
     }
 
-    fn poll_open(&mut self, open: Open, ts: u64) -> Option<Value> {
+    fn poll_open(&mut self, open: Open, ts: u64) -> Option<Frame> {
         match open {
             Open::Deleted(event) => {
                 self.queue.lock().closed = true;
-                Some(event.into_wire())
+                Some(Frame::from(&event))
             }
             Open::Replay(mut plan) => {
                 self.last = plan.cursor;
-                let ready = std::mem::take(&mut plan.ready);
+                let ready = plan.ready.take();
                 self.open = Some(Open::Continuation(plan));
-                Some(ready)
+                ready
             }
             Open::Continuation(mut plan) => {
                 if let Some(gap) = plan.gap.take() {
                     self.last = gap.seq();
-                    return Some(gap.into_wire());
+                    return Some(Frame::from(&gap));
                 }
                 let page = plan.pages.pop_front()?;
                 let Some(frames) = page.read(self.limits) else {

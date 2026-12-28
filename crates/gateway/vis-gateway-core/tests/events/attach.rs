@@ -104,7 +104,7 @@ fn selector(session: &str, id: u64) -> Value {
 fn publish(gw: &Gateway, sid: &str, kind: Kind, payload: Value, store: bool) -> u64 {
     let payload = Payload::read(kind, &payload).unwrap();
     gw.events()
-        .publish(sid, 10_000, &payload, store)
+        .publish(sid, 10_000, payload, store)
         .unwrap()
         .seq()
 }
@@ -176,7 +176,7 @@ fn sends_open_step_before_detail_and_changes_watches() {
         .publish_fleet(
             Some(B),
             10_000,
-            &Payload::SessionCreated(SessionCreated::default()),
+            Payload::SessionCreated(SessionCreated::default()),
         )
         .unwrap();
     assert_eq!(wire(&mut stream)["scope"], "fleet");
@@ -293,7 +293,7 @@ fn fleet_and_session_share_the_owner_connection() {
     for (live, turn) in [(true, json!(TURN)), (false, Value::Null)] {
         let status = json!({"is_live":live,"is_awaiting_input":false,"awaiting_input_count":0,"current_turn_id":turn});
         let status = Payload::read(Kind::SessionStatus, &status).unwrap();
-        gw.events().publish_fleet(Some(B), 10_000, &status).unwrap();
+        gw.events().publish_fleet(Some(B), 10_000, status).unwrap();
         let status = wire(&mut stream);
         assert_eq!(status["type"], "session.status");
         assert_eq!(status["scope"], "fleet");
@@ -423,11 +423,11 @@ fn a_delete_removes_the_sink() {
     wire(&mut stream);
     wire(&mut stream);
     gw.events()
-        .publish(A, 1, &Payload::SessionDeleted(SessionDeleted {}), true)
+        .publish(A, 1, Payload::SessionDeleted(SessionDeleted {}), true)
         .unwrap();
     assert_eq!(wire(&mut stream)["type"], "session.deleted");
     let raw = gw.events().raw_since(A, 0, 1000);
-    assert_eq!(raw.events[0]["type"], "session.deleted");
+    assert_eq!(raw.events[0].kind(), Kind::SessionDeleted);
     let reply = json_body(control(&gw, &hello, json!({"attach":[selector(A,2)]})));
     assert_eq!(reply["missing"], json!([A]));
     assert!(poll(&mut stream).is_pending());
@@ -763,7 +763,7 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
                 start.insert("turn_id".into(), json!(TURN));
                 let start = Payload::read(Kind::TurnStarted, &Value::Object(start)).unwrap();
                 self.hub
-                    .publish(&call.session.session.id, 0, &start, true)
+                    .publish(&call.session.session.id, 0, start, true)
                     .unwrap();
                 Ok(Response::json(202, &json!({"turn_id":TURN})))
             })
@@ -831,7 +831,7 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
         let seed = &snap["turn"]["start"];
         assert_eq!(seed["turn_id"], json_body(response)["turn_id"]);
         assert_eq!(seed["idempotency_key"], key);
-        assert!(vis_codec::wire::canonical_json_len(seed) <= 65_536);
+        assert!(seed.to_string().len() <= 65_536);
         assert!(seed["request"].as_str().unwrap().len() < count);
         vis_testkit::assert_schema("gateway", "turn_started_payload", seed);
         wire(&mut stream);
@@ -903,7 +903,7 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
         events: hub.clone(),
         ..Default::default()
     });
-    let evicted = hub.publish(A, 0, &title("1"), true).unwrap();
+    let evicted = hub.publish(A, 0, title("1"), true).unwrap();
     let weak = Arc::downgrade(&evicted);
     drop(evicted);
     let (mut stream, hello) = start(&gw, false, None);
@@ -922,13 +922,7 @@ fn a_queued_capture_does_not_keep_evicted_frames_alive() {
         );
     }
     assert!(weak.upgrade().is_none());
-    assert_eq!(
-        hub.raw_since(A, 1, 0).into_wire()["events"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    assert_eq!(hub.raw_since(A, 1, 0).events.len(), 2);
     let snap = wire(&mut stream);
     assert_eq!(snap["reset"], true);
     assert_eq!(snap["seq"], 1);
@@ -1048,7 +1042,8 @@ fn live_close_loses_only_the_picture_on_attach_and_raw_sockets() {
     let snapshot = wire(&mut first);
     assert_eq!(snapshot["reset"], false);
     check(&snapshot["missed"][0]);
-    assert_eq!(gw.events().raw_since(A, 0, 0).events[0]["result"], result);
+    let page = json!(gw.events().raw_since(A, 0, 0));
+    assert_eq!(page["events"][0]["result"], result);
 }
 
 #[test]

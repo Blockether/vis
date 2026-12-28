@@ -308,7 +308,7 @@ impl Stream for TopicStream {
             return Poll::Ready(None);
         }
         if let Some(signal) = row.queue.pop_front() {
-            let frame = vis_codec::sse::encode_signal_frame(&json!(signal).to_string()).ok();
+            let frame = vis_codec::sse::encode_json("signal", None, &signal).ok();
             return Poll::Ready(frame);
         }
         *self.waiter.lock() = Some(cx.waker().clone());

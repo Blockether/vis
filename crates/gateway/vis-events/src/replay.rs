@@ -1,14 +1,19 @@
 use crate::{
-    AUDIT_AFTER_MS, Event, Kind, Payload, ReadyMetadata,
+    AUDIT_AFTER_MS, Event, Frame, Kind, Payload, ReadyMetadata,
     event::{is_tick, ready_frame},
 };
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Weak},
     time::Instant,
 };
-use vis_contract::event::SubscriptionReady;
+use vis_codec::wire::json_len;
+use vis_contract::{
+    event::{SubscriptionReady, TurnDeleted},
+    ids::{BlockId, TurnId},
+    steps::StepStatus,
+};
 
 #[cfg(test)]
 mod properties;
@@ -41,29 +46,23 @@ impl Default for Limits {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Page {
-    pub events: Vec<Value>,
+    pub events: Vec<Frame>,
     pub cursor: u64,
 }
 
-impl Page {
-    pub fn into_wire(self) -> Value {
-        json!({"events": self.events, "cursor": self.cursor})
-    }
-}
-
 #[derive(Debug)]
-pub(crate) struct Frame {
+pub(crate) struct Kept {
     pub event: Arc<Event>,
     bytes: usize,
 }
 
-impl Frame {
+impl Kept {
     /// The frame that the ring keeps of `event`, if it keeps one.
     fn retained(event: &Arc<Event>, store: bool) -> Option<Arc<Self>> {
         let event = retained(event.clone(), store)?;
-        let bytes = vis_codec::wire::canonical_json_len(event.as_wire());
+        let bytes = json_len(&*event);
         Some(Arc::new(Self { event, bytes }))
     }
 
@@ -87,7 +86,7 @@ impl Frame {
 #[derive(Debug)]
 pub(crate) struct ReplayPage {
     // Do not keep retired frames alive. Check the whole page before sending it.
-    frames: Vec<Weak<Frame>>,
+    frames: Vec<Weak<Kept>>,
 }
 
 impl ReplayPage {
@@ -102,7 +101,8 @@ impl ReplayPage {
 #[derive(Debug)]
 pub(crate) struct Plan {
     pub sid: String,
-    pub ready: Value,
+    /// The first frame, until it is sent.
+    pub ready: Option<Frame>,
     pub gap: Option<Event>,
     pub cursor: u64,
     pub through: u64,
@@ -114,17 +114,16 @@ pub(crate) struct Plan {
 pub(crate) struct Entry {
     pub event: Arc<Event>,
     pub bytes: usize,
-    frame: Option<Arc<Frame>>,
+    frame: Option<Arc<Kept>>,
 }
 
 impl Entry {
     pub(crate) fn new(event: Event, store: bool) -> Self {
         let event = Arc::new(event);
-        let frame = Frame::retained(&event, store);
-        let bytes = frame.as_ref().map_or_else(
-            || vis_codec::wire::canonical_json_len(event.as_wire()),
-            |frame| frame.bytes,
-        );
+        let frame = Kept::retained(&event, store);
+        let bytes = frame
+            .as_ref()
+            .map_or_else(|| json_len(&*event), |frame| frame.bytes);
         Self {
             event,
             bytes,
@@ -138,21 +137,20 @@ impl Entry {
 enum Slot {
     Progress,
     /// A running block. A client that misses a change of the block reads the step.
-    Block(Option<String>),
+    Block(BlockId),
 }
 
 impl Slot {
     fn of(event: &Event) -> Option<Self> {
-        let kind = event.kind();
-        if kind == Kind::TurnProgress {
-            return Some(Self::Progress);
+        if let Payload::TurnProgress(_) = event.payload() {
+            Some(Self::Progress)
+        } else if let Payload::BlockUpdated(change) = event.payload()
+            && change.block.status == StepStatus::Running
+        {
+            Some(Self::Block(change.block.id.clone()))
+        } else {
+            None
         }
-        if kind != Kind::BlockUpdated {
-            return None;
-        }
-        let block = event.subject().block;
-        let slot = || Self::Block(block.id.as_deref().map(str::to_owned));
-        block.is_running().then(slot)
     }
 }
 
@@ -164,35 +162,45 @@ pub(crate) struct Session {
     pub live_turn: Option<Arc<crate::LiveTurn>>,
     pub attach_deleted: bool,
     pub last_publish: Option<Instant>,
-    ring: VecDeque<Arc<Frame>>,
+    ring: VecDeque<Arc<Kept>>,
     /// The sequence number of the frame that the ring keeps for each slot.
     slots: HashMap<Slot, u64>,
     bytes: usize,
-    running: Option<(String, u64)>,
+    running: Option<(TurnId, u64)>,
 }
 
-fn is_terminal(event: &Event) -> bool {
-    event.kind().is_terminal()
-}
-
+/// The event as the ring keeps it, if it keeps one.
 fn retained(event: Arc<Event>, store: bool) -> Option<Arc<Event>> {
-    let kind = event.kind();
-    let materialized = || {
-        if kind == Kind::TurnProgress {
-            matches!(event.payload(), Some(Payload::TurnProgress(progress)) if !is_tick(&progress))
-        } else {
-            kind == Kind::BlockUpdated && event.subject().block.id.is_some()
-        }
-    };
-    if store || materialized() {
-        Some(event)
-    } else if kind.wire().starts_with("turn.queued") {
-        let mut body = event.as_wire().clone();
-        body.as_object_mut()?.shift_remove("attachments");
-        Event::from_wire(body).map(Arc::new)
-    } else {
-        None
+    if store {
+        return Some(event);
     }
+    if let Payload::TurnQueuedDeleted(deleted) = event.payload() {
+        let short = TurnDeleted {
+            attachments: None,
+            ..deleted.clone()
+        };
+        let short = Payload::TurnQueuedDeleted(short);
+        return Some(Arc::new(Event::new(
+            event.sid(),
+            event.seq(),
+            event.ts(),
+            short,
+        )));
+    }
+    let is_kept = if let Payload::TurnProgress(progress) = event.payload() {
+        !is_tick(progress)
+    } else {
+        matches!(
+            event.payload(),
+            Payload::BlockUpdated(_)
+                | Payload::TurnQueued(_)
+                | Payload::TurnQueuedDrained(_)
+                | Payload::TurnQueuedMoved(_)
+                | Payload::TurnQueuedSent(_)
+                | Payload::TurnQueuedUpdated(_)
+        )
+    };
+    is_kept.then_some(event)
 }
 
 impl Session {
@@ -241,7 +249,7 @@ impl Session {
 
     pub fn turn_start_seq(&self, id: &str) -> Option<u64> {
         let (turn, seq) = self.running.as_ref()?;
-        (turn == id).then_some(*seq)
+        (turn.as_str() == id).then_some(*seq)
     }
 
     pub(crate) fn park_turn(&mut self, turn: &str, start_seq: u64) {
@@ -257,13 +265,13 @@ impl Session {
         self.last_publish = Some(Instant::now());
         crate::LiveTurn::apply(&mut self.live_turn, event, crate::AttachLimits::default());
         self.attach_deleted |= event.kind() == Kind::SessionDeleted;
-        if event.kind() == Kind::TurnStarted {
-            self.running = event.turn_id().map(|id| (id.into_owned(), event.seq()));
-        } else if is_terminal(event)
+        if let Payload::TurnStarted(start) = event.payload() {
+            self.running = Some((start.turn_id.clone(), event.seq()));
+        } else if let Some(end) = event.payload().turn_end()
             && self
                 .running
                 .as_ref()
-                .is_some_and(|(id, _)| event.turn_id().as_deref() == Some(id))
+                .is_some_and(|(id, _)| *id == end.turn_id)
         {
             self.running = None;
         }
@@ -272,7 +280,7 @@ impl Session {
         }
     }
 
-    fn retain(&mut self, frame: Arc<Frame>, limits: Limits) {
+    fn retain(&mut self, frame: Arc<Kept>, limits: Limits) {
         // Sequence numbers only grow, so the ring is sorted by them.
         if let Some(slot) = Slot::of(&frame.event)
             && let Some(old) = self.slots.insert(slot, frame.event.seq())
@@ -308,7 +316,7 @@ impl Session {
         let missed = self.ring.iter().map(|frame| &frame.event).filter(|event| {
             event.seq() > after
                 && event.seq() <= head
-                && !crate::attach::stream_frame(event.as_wire())
+                && !crate::attach::is_turn_stream(event.payload())
         });
         for event in missed {
             if events.len() == limit {
@@ -319,11 +327,11 @@ impl Session {
         Some(events)
     }
 
-    fn window(&self, after: u64) -> Vec<&Arc<Frame>> {
+    fn window(&self, after: u64) -> Vec<&Arc<Kept>> {
         self.ring.iter().filter(|f| f.event.seq() > after).collect()
     }
 
-    fn select<'a>(frames: &'a [&Arc<Frame>], limits: Limits) -> &'a [&'a Arc<Frame>] {
+    fn select<'a>(frames: &'a [&Arc<Kept>], limits: Limits) -> &'a [&'a Arc<Kept>] {
         let mut bytes = 0;
         let n = frames
             .iter()
@@ -336,7 +344,7 @@ impl Session {
         frames.get(..n).unwrap_or(frames)
     }
 
-    fn page(&self, frames: &[&Arc<Frame>], limits: Limits) -> Page {
+    fn page(&self, frames: &[&Arc<Kept>], limits: Limits) -> Page {
         let selected = Self::select(frames, limits);
         let cursor = if selected.len() < frames.len() {
             selected.last().map_or(self.head, |f| f.event.seq())
@@ -345,7 +353,7 @@ impl Session {
         };
         let events = selected
             .iter()
-            .map(|f| f.original_or_marker(limits).as_wire().clone())
+            .map(|f| Frame::from(&*f.original_or_marker(limits)))
             .collect();
         Page { events, cursor }
     }
@@ -361,7 +369,7 @@ impl Session {
             self.floor
         };
         Page {
-            events: vec![Event::gap(sid, cursor, ts).into_wire()],
+            events: vec![Frame::from(&Event::gap(sid, cursor, ts))],
             cursor,
         }
     }
@@ -387,7 +395,7 @@ impl Session {
             ..SubscriptionReady::new(cursor, None, self.running.is_some(), ts, None)
         };
         Page {
-            events: vec![ready_frame(sid, &ready)],
+            events: vec![ready_frame(sid, ready)],
             cursor,
         }
     }
@@ -404,7 +412,7 @@ impl Session {
             audit_after_ms: Some(AUDIT_AFTER_MS),
             ..SubscriptionReady::new(cursor, turn.map(Into::into), turn.is_some(), ts, goal)
         };
-        let ready = ready_frame(sid, &ready);
+        let ready = Some(ready_frame(sid, ready));
         let gap = inside.is_none().then(|| Event::gap(sid, self.head, ts));
         let mut pages = VecDeque::new();
         let mut remaining = window.as_slice();

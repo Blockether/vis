@@ -795,9 +795,9 @@ fn a_retired_worker_closes_only_its_inline_views() {
     drop(first);
     ready(worker.close_inline(&g, sid)).unwrap();
     ready(worker.close_inline(&g, sid)).unwrap();
-    let page = g.services().events.hub().raw_since(sid, cursor, 1);
-    let closes: Vec<_> = page
-        .events
+    let page = json!(g.services().events.hub().raw_since(sid, cursor, 1));
+    let events = page["events"].as_array().unwrap();
+    let closes: Vec<_> = events
         .iter()
         .filter(|e| e["type"] == "view.close")
         .collect();
@@ -830,8 +830,9 @@ fn a_close_gives_the_owner_its_text_for_the_model() {
     let closed = live(json!({"op":"close","view_id":id,"ending":ending}));
     assert_schema("gateway", "sdk_view_status", &closed);
     assert_eq!(closed["result"], "12 files, no findings.");
-    let page = g.services().events.hub().raw_since(sid, cursor, 1);
-    let shown = page.events.iter().find(|e| e["type"] == "view.close");
+    let page = json!(g.services().events.hub().raw_since(sid, cursor, 1));
+    let events = page["events"].as_array().unwrap();
+    let shown = events.iter().find(|e| e["type"] == "view.close");
     assert_eq!(shown.unwrap()["result"]["summary"], "Scanned");
     let state = live(json!({"op":"state","view_id":id}));
     assert_eq!(state["result"]["summary"], "Scanned");
