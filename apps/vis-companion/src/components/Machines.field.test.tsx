@@ -179,9 +179,20 @@ it.each(['fine', 'coarse'] as const)('shows Connect and QR with a %s pointer', (
   expect(field()).toBeRequired();
   fireEvent.click(connect);
   expect(fetch).not.toHaveBeenCalled();
-  for (const name of ['Scan QR', 'How to get a pairing link']) {
-    const button = screen.getByRole('button', { name });
-    expect(button.querySelector('svg')).not.toBeNull();
-    expect(button.textContent).toBe('');
-  }
+  const scan = screen.getByRole('button', { name: 'Scan QR Code' });
+  expect(scan).toHaveTextContent('Scan QR Code');
+  expect(scan.querySelector('svg')).not.toBeNull();
+  expect(scan.closest('form')).toBeNull();
+  const help = screen.getByRole('button', { name: 'How to get a pairing link' });
+  expect(help.querySelector('svg')).not.toBeNull();
+  expect(help.textContent).toBe('');
+});
+
+it('replaces the manual form while scanning and restores the address on cancel', async () => {
+  render(<AddMachine onAdd={vi.fn()} />);
+  type('localhost:7890');
+  fireEvent.click(screen.getByRole('button', { name: 'Scan QR Code' }));
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  expect(field()).toHaveValue('localhost:7890');
 });

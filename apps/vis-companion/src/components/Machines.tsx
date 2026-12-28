@@ -1,3 +1,4 @@
+import { QrScannerView } from './QrScannerView';
 import { iconSize } from '@/components/ui/classes';
 import { keyed } from '../lib/keyed';
 import { SaveIndicator } from '@/components/ui/save-status';
@@ -518,33 +519,6 @@ export function MachineRows({
 }
 
 /**
- * The wait BEFORE the camera: the scanner is a lazy chunk, so on a cold tap
- * there is a fetch between "Scan QR" and the scanner's own first frame. With a
- * `null` fallback that fetch was a blank screen with nothing on it at all — the
- * first of the silences this pairing flow was reported for. The scanner narrates
- * every wait it owns; this narrates the one before it exists.
- */
-function ScannerOpening({ onCancel }: { onCancel: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black">
-      <div className="grid flex-1 place-items-center px-(--layout-xxl)" role="status" aria-live="polite">
-        <div className="flex flex-col items-center gap-(--layout-gap) text-center">
-          <span className="face-app type-display text-accent">
-            <Spinner />
-          </span>
-          <p className="face-app type-detail text-white">Opening the scanner…</p>
-        </div>
-      </div>
-      <div className="border-t border-edge-strong bg-panel px-(--layout-safe-left-md) pb-(--layout-safe-bottom-md) pr-(--layout-safe-right-md) pt-(--layout-md)">
-        <Button variant="outline" className="w-full" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/**
  * One advertised address of the machine being paired, and the last thing this
  * device learned about it. `probing` is a fact with an age like any other
  * verdict here — it is what the panel is counting down against.
@@ -1002,29 +976,30 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
       )
     : 0;
 
+  const cancelScan = () => setScanning(false);
+  if (scanning) return (
+    <Suspense fallback={<QrScannerView phase="opening" onCancel={cancelScan} />}>
+      <QrScanner
+        onResult={(raw) => {
+          setScanning(false);
+          if (isPersonInvitation(raw)) {
+            void checkInvitation(raw);
+            return;
+          }
+          const conn = parsePairing(raw);
+          if (!conn) {
+            setMsg({ kind: 'err', text: 'QR is not a Vis pairing code' });
+            return;
+          }
+          void tryConn(conn);
+        }}
+        onCancel={cancelScan}
+      />
+    </Suspense>
+  );
+
   return (
     <div className="@container min-w-0">
-      {scanning && (
-        <Suspense fallback={<ScannerOpening onCancel={() => setScanning(false)} />}>
-          <QrScanner
-            onResult={(raw) => {
-              setScanning(false);
-              if (isPersonInvitation(raw)) {
-                void checkInvitation(raw);
-                return;
-              }
-              const conn = parsePairing(raw);
-              if (!conn) {
-                setMsg({ kind: 'err', text: 'QR is not a Vis pairing code' });
-                return;
-              }
-              void tryConn(conn);
-            }}
-            onCancel={() => setScanning(false)}
-          />
-        </Suspense>
-      )}
-
       <form onSubmit={(event) => {
         event.preventDefault();
         void add();
@@ -1080,22 +1055,9 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
           />
         )}
 
-        <div className="mt-(--layout-md) flex items-center icon-row">
-          <Button type="submit" nativeClick disabled={busy}>
-            {busy ? 'Connecting…' : action}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            aria-label="Scan QR"
-            title="Scan QR"
-            onClick={() => setScanning(true)}
-            disabled={busy}
-          >
-            <ScanPairingIcon className={iconSize.action} />
-          </Button>
-        </div>
+        <Button className="mt-(--layout-md)" type="submit" nativeClick disabled={busy}>
+          {busy ? 'Connecting…' : action}
+        </Button>
       </form>
       {run && (
         <PairingProgress
@@ -1111,6 +1073,16 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         </div>
       )}
       <PairHelp id={helpId} open={helpOpen} />
+      <div className="my-(--layout-lg) flex items-center gap-(--layout-md) type-navigation-detail text-dialog-hint">
+        <span className="flex-1 border-t border-edge-strong" />
+        or
+        <span className="flex-1 border-t border-edge-strong" />
+      </div>
+      <Button variant="outline" type="button" className="inline-flex items-center gap-(--layout-gap)"
+        onClick={() => setScanning(true)} disabled={busy}>
+        <ScanPairingIcon className={iconSize.action} />
+        Scan QR Code
+      </Button>
     </div>
   );
 }
