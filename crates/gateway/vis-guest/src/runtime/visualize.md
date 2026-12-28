@@ -83,6 +83,8 @@ Use two or more top-level sibling sections. No wrapper around the sections.
 Give each a short, distinct name and a similar height. Change the layout or
 interaction meaningfully. Companion adds named variant buttons and
 keeps local state while switching. Do not draw another picker.
+Put layouts to choose from in these sections, never in a Tweak select: only
+sections get the arrows in the preview bar.
 
 ## Design settings
 
