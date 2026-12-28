@@ -6,8 +6,8 @@ use super::{
     Applicant, ClientPurpose, IdentityId, Invalid, Invitation, Mode, PairingRegistry, Parties,
     Surface, Target,
 };
-pub use reconnect::restore_browser;
-use std::collections::BTreeMap;
+pub(in crate::client_proof) use reconnect::restore_browser;
+use std::{collections::BTreeMap, sync::Mutex};
 use vis_codec::etag::{sha256, sha256_hex};
 use vis_gateway_core::membership::{Action, Actor, Role, allows};
 use vis_store_sqlite::admission::{self, Decision, Ledger, Outcome, Scope};
@@ -17,6 +17,11 @@ use vis_store_sqlite::admission::{self, Decision, Ledger, Outcome, Scope};
 pub trait Policy: PairingRegistry {
     fn current_owner(&self) -> Result<IdentityId, Invalid>;
     fn active(&self, human: IdentityId) -> Result<bool, Invalid>;
+
+    /// True only for the original browser of a prior, inactive admission.
+    fn may_return(&self, _target: Target) -> bool {
+        false
+    }
 }
 
 /// Bob computes this locally over the exact bytes he sent. Only show it
@@ -88,6 +93,7 @@ impl Offer {
         Ok(Review {
             offer: self,
             applicant,
+            unprojected: Mutex::new(None),
         })
     }
 }
@@ -96,6 +102,13 @@ impl Offer {
 pub struct Review {
     offer: Offer,
     applicant: Applicant,
+    unprojected: Mutex<Option<ApprovalKind>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::client_proof) enum ApprovalKind {
+    First,
+    Repeat,
 }
 
 /// The exact prompt shown to the authenticated owner, including a request
@@ -207,7 +220,10 @@ impl Review {
     ) -> Result<Prompt, Invalid> {
         self.check(parties, policy)?;
         ledger
-            .available(&self.decision(Outcome::Declined))
+            .available(
+                &self.decision(Outcome::Declined),
+                policy.may_return(self.prompt().target),
+            )
             .map_err(|_| Invalid)?
             .then(|| self.prompt())
             .ok_or(Invalid)
@@ -237,10 +253,20 @@ impl Review {
             return Err(Invalid);
         }
         let pins = (outcome != Outcome::Declined).then(|| pins(&self.applicant.record));
+        let repeat = policy.may_return(shown.target);
+        let mut unprojected = self.unprojected.lock().map_err(|_| Invalid)?;
         ledger
-            .decide(&self.decision(outcome), pins.as_ref(), || {
+            .decide(&self.decision(outcome), pins.as_ref(), repeat, || {
                 self.check(parties, policy).is_ok()
             })
-            .map_err(|_| Invalid)
+            .map_err(|_| Invalid)?;
+        *unprojected = pins.map(|_| {
+            if repeat {
+                ApprovalKind::Repeat
+            } else {
+                ApprovalKind::First
+            }
+        });
+        Ok(())
     }
 }

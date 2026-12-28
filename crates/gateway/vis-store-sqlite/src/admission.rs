@@ -1,5 +1,5 @@
-//! Private, append-only admission decisions. A positive row is the initial
-//! membership grant, not proof of current access. Revocation is separate.
+//! Private, append-only admission decisions. A positive row records owner
+//! approval, not proof of current access. Revocation is separate.
 //! Use a dedicated, independently protected Anchor for this gateway only.
 mod pins;
 #[cfg(test)]
@@ -103,15 +103,18 @@ impl std::fmt::Debug for Ledger {
     }
 }
 
-fn available(db: &Connection, decision: &Decision) -> Result<bool> {
+fn available(db: &Connection, decision: &Decision, returning: bool) -> Result<bool> {
     Ok(!db.query_row(
         "SELECT EXISTS(SELECT 1 FROM admission WHERE invitation=?1 OR request=?4
-         OR (outcome<>0 AND (human IN (?2,?3) OR client IN (?2,?3))))",
+         OR (outcome<>0 AND (human IN (?2,?3) OR client IN (?2,?3))
+             AND NOT (?5 AND human=?2 AND client=?3)))
+         OR (?5 AND NOT EXISTS(SELECT 1 FROM admission WHERE outcome<>0 AND human=?2 AND client=?3))",
         params![
             decision.invitation,
             decision.human,
             decision.client,
-            decision.request
+            decision.request,
+            returning,
         ],
         |r| r.get::<_, bool>(0),
     )?)
@@ -144,13 +147,14 @@ impl Ledger {
         })
     }
 
-    /// Advisory only. Never authorize from a preflight result.
-    pub fn available(&self, decision: &Decision) -> Result<bool> {
+    /// Advisory only. The host can consider an exact historical pair only
+    /// after confirming removal. Never authorize from a preflight result.
+    pub fn available(&self, decision: &Decision, returning: bool) -> Result<bool> {
         let tx = self.db.unchecked_transaction()?;
         if decision.scope != self.scope || !self.anchor.current(seal(&tx, self.scope)?) {
             return Err(denied());
         }
-        available(&tx, decision)
+        available(&tx, decision, returning)
     }
 
     pub fn decision(&self, invitation: Id) -> Result<Decision> {
@@ -190,6 +194,7 @@ impl Ledger {
         &mut self,
         d: &Decision,
         pins: Option<&Pins>,
+        returning: bool,
         current: impl Fn() -> bool,
     ) -> Result<()> {
         let tx = self
@@ -199,7 +204,7 @@ impl Ledger {
         if d.scope != self.scope
             || d.human == self.scope.owner
             || !self.anchor.current(prior)
-            || !available(&tx, d)?
+            || !available(&tx, d, returning)?
             || !current()
         {
             return Err(denied());

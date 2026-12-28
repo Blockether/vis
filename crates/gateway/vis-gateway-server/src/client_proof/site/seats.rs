@@ -17,8 +17,9 @@ use vis_store_sqlite::SqliteStore;
 
 pub(crate) type Taking = BoxFuture<'static, Result<String, Invalid>>;
 /// Stops all work in the sessions of one owner row.
+pub(crate) type Stopped = Box<dyn FnOnce() + Send>;
 pub(crate) type EndWork =
-    Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), Invalid>> + Send + Sync>;
+    Arc<dyn Fn(String, Stopped) -> BoxFuture<'static, Result<(), Invalid>> + Send + Sync>;
 
 pub(crate) struct Seats {
     store: ProjectStore,
@@ -144,10 +145,7 @@ impl<I: super::Installation> super::Site<I> {
                 .people()
                 .into_iter()
                 .filter(|(_, role)| matches!(role, Role::Admin | Role::Member))
-                .map(|(human, role)| {
-                    let admission = roster.person(human)?.admission;
-                    Ok((human, Membership { role, admission }))
-                })
+                .map(|(human, _)| Ok((human, super::personal::membership(roster, human)?)))
                 .collect::<Result<Vec<_>, Invalid>>()
         })?;
         seats.restore(&state.personal, self.gateway(), people)

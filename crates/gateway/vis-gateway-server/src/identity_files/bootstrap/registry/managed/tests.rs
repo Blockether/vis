@@ -17,6 +17,7 @@ impl Host {
             member: Membership {
                 role,
                 admission: [1; 32],
+                returning: false,
             },
             grant: AtomicBool::new(granted),
             withdraw: false,

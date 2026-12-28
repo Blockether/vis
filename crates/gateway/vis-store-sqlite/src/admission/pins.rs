@@ -74,11 +74,15 @@ impl Pins {
         }
         // Missing historical ownership is not permission to reuse a component.
         let mut query = tx.prepare(
-            "SELECT pins FROM admission LEFT JOIN registration USING(invitation) WHERE outcome<>0",
+            "SELECT pins,human,client FROM admission LEFT JOIN registration USING(invitation) WHERE outcome<>0",
         )?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
             let prior = Self::decode(row.get_ref(0)?.as_blob().map_err(|_| denied())?)?;
+            let same_pair = row.get::<_, Id>(1)? == d.human && row.get::<_, Id>(2)? == d.client;
+            if same_pair && prior != *self {
+                return Err(denied());
+            }
             if prior
                 .components
                 .iter()
@@ -101,7 +105,7 @@ impl Pins {
 
 impl Ledger {
     /// A legacy approval without pins is an error, never a new or trusted client.
-    pub fn registration(&self, client: Id) -> Result<Option<(Decision, Pins)>> {
+    pub fn registration(&self, invitation: Id) -> Result<Option<(Decision, Pins)>> {
         let tx = self.db.unchecked_transaction()?;
         if !self.anchor.current(super::seal(&tx, self.scope)?) {
             return Err(denied());
@@ -109,8 +113,8 @@ impl Ledger {
         let row = tx
             .query_row(
                 "SELECT invitation,pins FROM admission LEFT JOIN registration USING(invitation)
-            WHERE client=? AND outcome<>0",
-                [client],
+            WHERE invitation=? AND outcome<>0",
+                [invitation],
                 |r| Ok((r.get::<_, Id>(0)?, r.get::<_, Vec<u8>>(1)?)),
             )
             .optional()?;

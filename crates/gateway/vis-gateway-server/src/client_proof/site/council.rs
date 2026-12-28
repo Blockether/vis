@@ -74,6 +74,10 @@ pub(crate) struct Council {
     members: Arc<Lock<Members>>,
 }
 
+#[cfg(test)]
+pub(crate) static FAIL_WITHDRAW: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 impl Council {
     pub(crate) fn new(projects: Projects, places: Places) -> Self {
         Self {
@@ -110,7 +114,7 @@ impl Council {
     }
 
     /// Give a member the rights on the own files, once for each gateway run.
-    pub(crate) async fn enter(&self, entered: Entered) -> Result<Member, Invalid> {
+    pub(crate) async fn enter(&self, entered: Entered, caller: &Caller) -> Result<Member, Invalid> {
         let Entered {
             person,
             files,
@@ -119,6 +123,10 @@ impl Council {
         } = entered;
         let owner = files.owner_pin();
         let mut admin = self.projects.admin.lock().await;
+        // A delayed request must not recreate an outbox after forget released this lock.
+        caller
+            .authority
+            .registry(|roster| roster.person(person.id()))?;
         let held = self.members.lock().open.get(&person.id()).cloned();
         if let Some(outbox) = held {
             return Ok(Member {
@@ -225,10 +233,28 @@ impl Council {
         found.map(|(_, person)| person.id()).ok_or(Invalid)
     }
 
+    pub(super) fn cleared(&self, human: IdentityId) -> Result<(), Invalid> {
+        let members = self.members.lock();
+        if members.open.contains_key(&human) || members.bound.contains_key(&human) {
+            return Err(Invalid);
+        }
+        Ok(())
+    }
+
     /// End every link and right of a removed person.
     pub(crate) async fn forget(&self, person: HumanId) -> Result<(), Invalid> {
         let mut admin = self.projects.admin.lock().await;
-        let outbox = self.members.lock().open.remove(&person.id());
+        // A partial entry can already hold the personal grant.
+        let (publication, project) = {
+            let members = self.members.lock();
+            (
+                members
+                    .open
+                    .get(&person.id())
+                    .map(|outbox| outbox.publication.clone()),
+                members.bound.get(&person.id()).cloned(),
+            )
+        };
         let ended = {
             let mut desk = self.desk.lock();
             let ended = desk.as_ref().is_none_or(|desk| {
@@ -243,10 +269,19 @@ impl Council {
         };
         // Try each one. One failure must not keep the other rights.
         let mut withdrawn = true;
-        if let Some(outbox) = outbox {
-            for project in [&outbox.publication, &outbox.project] {
-                withdrawn &= admin.withdraw(person, project).await.is_ok();
+        for project in publication.iter().chain(project.iter()) {
+            #[cfg(test)]
+            if FAIL_WITHDRAW.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                withdrawn = false;
+                continue;
             }
+            withdrawn &= admin.withdraw(person, project).await.is_ok();
+        }
+        // Keep the fence until every in-memory grant is gone.
+        if withdrawn {
+            let mut members = self.members.lock();
+            members.open.remove(&person.id());
+            members.bound.remove(&person.id());
         }
         (ended && withdrawn).then_some(()).ok_or(Invalid)
     }

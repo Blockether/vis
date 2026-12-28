@@ -343,6 +343,15 @@ impl Projects {
         self.restore(&mut admin, authority).await
     }
 
+    /// A returning person must not inherit a record that failed to delete.
+    pub(super) fn clean_for_return(&self) -> Result<(), Invalid> {
+        self.record(|saved| {
+            saved.retry();
+            Ok(())
+        })?;
+        self.check_records()
+    }
+
     /// For the owner only, after the last wait. A record that cannot be deleted could open
     /// its share after a restart, so the owner gets an error until the delete works. This
     /// list is in memory: if the gateway stops first, the share can come back.

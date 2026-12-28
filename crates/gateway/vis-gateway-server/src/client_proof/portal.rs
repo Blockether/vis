@@ -308,16 +308,34 @@ impl<I: Installation + Send> Portal for Site<I> {
         bearer: Option<Bearer>,
         body: &[u8],
     ) -> Result<Reply, Invalid> {
-        if let (Some(action), Some(bearer)) = (operation.strip_prefix("council"), &bearer) {
-            return self.council_call(action, bearer, body).map(Reply::Later);
-        }
-        match (operation.strip_prefix("projects"), bearer) {
+        let reply = match (operation.strip_prefix("projects"), bearer) {
+            (None, Some(bearer)) if operation.starts_with("council") => self
+                .council_call(
+                    operation.strip_prefix("council").ok_or(Invalid)?,
+                    &bearer,
+                    body,
+                )
+                .map(Reply::Later),
             (Some(action), Some(bearer)) => self.project(action, &bearer, body),
             (None, Some(bearer)) if operation == "people/remove" => {
                 self.remove_person(&bearer, body).map(Reply::Later)
             }
             (_, bearer) => self.answer(operation, bearer, body).map(Reply::Ready),
-        }
+        }?;
+        let pending = self.outstanding.clone();
+        Ok(match reply {
+            Reply::Later(work) => Reply::Later(Box::pin(async move {
+                let result = work.await;
+                drop(pending);
+                result
+            })),
+            Reply::File(work) => Reply::File(Box::pin(async move {
+                let result = work.await;
+                drop(pending);
+                result
+            })),
+            ready => ready,
+        })
     }
 
     fn attach(&mut self, projects: Projects, places: Places) -> Result<(), Invalid> {
@@ -391,9 +409,7 @@ impl<I: Installation> Site<I> {
         let authority = state.authority.clone();
         self.people(target, &credential)?;
         let person = self.human(&human)?;
-        let admission = authority.registry(|roster| Ok(roster.person(person.id())?.admission));
-        let label = crate::client_proof::session::label(self.gateway(), person.id());
-        let admission = admission?;
+        let (admission, label) = self.personal_removal(person.id())?;
         if let Some(seats) = &self.seats {
             seats.suspend(admission);
         }
@@ -404,6 +420,9 @@ impl<I: Installation> Site<I> {
             seats.finish_removal(admission, removal.is_ok());
         }
         let known = removal?;
+        self.drop_challenges(person.id());
+        let removing = self.removing.clone();
+        removing.lock().insert(person.id());
         let end_work = self.end_work.clone();
         // Opened after the removal, a new desk already drops the saved links of
         // this person, also when their directory is damaged.
@@ -414,8 +433,19 @@ impl<I: Installation> Site<I> {
         Ok(Box::pin(async move {
             // Try each step. One failure must not keep the other access.
             let work = match (known, end_work) {
-                (Some(row), Some(stop)) => stop(row).await,
-                _ => Ok(()),
+                (Some(row), Some(stop)) => {
+                    stop(
+                        row,
+                        Box::new(move || {
+                            removing.lock().remove(&person.id());
+                        }),
+                    )
+                    .await
+                }
+                _ => {
+                    removing.lock().remove(&person.id());
+                    Ok(())
+                }
             };
             let links = match council {
                 Some(Ok(council)) => council.forget(person).await,

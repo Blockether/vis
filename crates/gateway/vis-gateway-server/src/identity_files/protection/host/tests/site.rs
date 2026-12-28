@@ -533,7 +533,8 @@ fn try_serve(host: &Host, projects: crate::client_proof::site::projects::Project
     if site.attach(projects, places).is_err() {
         return false;
     }
-    site.on_removal(std::sync::Arc::new(|row| {
+    site.on_removal(std::sync::Arc::new(|row, stopped| {
+        stopped();
         ENDED_WORK.lock().push(row);
         Box::pin(async { Ok(()) })
     }));
@@ -1468,6 +1469,37 @@ async fn a_removed_person_loses_access_at_once_and_the_data_stays() {
             assert!(post("invite/decide", &auth, allow).await.is_none());
         }
         assert!(login(&tablet).await.is_none());
+        assert!(store().is_file());
+    }
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan": code}))
+        .await
+        .unwrap();
+    assert!(login(&laptop).await.is_none());
+    post(
+        "invite/decide",
+        &auth,
+        json!({"request":shown["request"],"allow":true}),
+    )
+    .await
+    .unwrap();
+    for round in 0..2 {
+        if round == 1 {
+            restart(&host);
+        }
+        assert_eq!(enters(&member, None).await, None);
+        let new = login(&laptop).await.unwrap();
+        let joined = enters(&new, None).await;
+        assert!(matches!(joined, Some(Entrant::Member(_))));
+        assert_ne!(joined, bobs);
+        let returned = [("authorization", new.as_str())];
+        let fresh = post("personal", &returned, first.clone()).await.unwrap();
+        assert_ne!(fresh["id"], page["id"]);
         assert!(store().is_file());
     }
 }
@@ -2504,6 +2536,22 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     assert_eq!(records().share_records().unwrap(), 1);
     assert!(post("projects", &auth, json!({})).await.is_none());
     records().refuse_share_deletes(false).unwrap();
+    // A transient failure must not require a restart to return.
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan":code}))
+        .await
+        .unwrap();
+    post(
+        "invite/decide",
+        &auth,
+        json!({"request":shown["request"],"allow":true}),
+    )
+    .await
+    .unwrap();
+    assert!(login(&laptop).await.is_some());
     post("projects", &auth, json!({})).await.unwrap();
     assert_eq!(records().share_records().unwrap(), 0);
     assert!(
@@ -2513,6 +2561,17 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     );
     let all = post("projects", &auth, json!({})).await.unwrap();
     assert_eq!(all["shares"], json!([]));
+    assert_eq!(
+        post("projects", &auth, json!({})).await.unwrap()["shares"],
+        json!([])
+    );
+    post(
+        "people/remove",
+        &auth,
+        json!({"human":hex(bob.id.as_bytes())}),
+    )
+    .await
+    .unwrap();
     crate::server::identity::close();
     drop(store);
     worker.join().unwrap();
@@ -2784,6 +2843,7 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     };
     assert_eq!(records(), 1);
 
+    let delayed = crate::server::identity::delayed_save(&member);
     // Removal ends the link, the file, the project share with its record, and the login.
     post("people/remove", &auth, json!({"human": bob_id}))
         .await
@@ -2798,6 +2858,94 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     assert!(post("council/status", &bob_auth, one).await.is_none());
     let links = post("council", &auth, json!({})).await.unwrap();
     assert_eq!(links, json!({"links": []}));
+
+    assert!(delayed.await.is_err());
+    // A fresh approval for the same pair does not restore a link or a project.
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan":code}))
+        .await
+        .unwrap();
+    post(
+        "invite/decide",
+        &auth,
+        json!({"request":shown["request"],"allow":true}),
+    )
+    .await
+    .unwrap();
+    let returned = login(&laptop).await.unwrap();
+    let fresh = [("authorization", returned.as_str())];
+    assert!(
+        post("personal", &bob_auth, json!({"offset":0}))
+            .await
+            .is_none()
+    );
+    let page = post("personal", &fresh, json!({"offset":0})).await.unwrap();
+    assert_ne!(page["id"], home["id"]);
+    let first_save = crate::server::identity::delayed_save(&returned);
+    assert_eq!(
+        post("council", &auth, json!({})).await.unwrap(),
+        json!({"links":[]})
+    );
+    assert_eq!(
+        post("projects", &auth, json!({})).await.unwrap()["shares"],
+        json!([])
+    );
+    assert!(
+        post("council/open", &fresh, json!({"session":made["session"]}))
+            .await
+            .is_none()
+    );
+    post("people/remove", &auth, json!({"human":bob_id}))
+        .await
+        .unwrap();
+
+    assert!(first_save.await.is_err());
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan":code}))
+        .await
+        .unwrap();
+    post(
+        "invite/decide",
+        &auth,
+        json!({"request":shown["request"],"allow":true}),
+    )
+    .await
+    .unwrap();
+    let third = login(&laptop).await.unwrap();
+    let again = [("authorization", third.as_str())];
+    post("council/save", &again, json!({"text":"new"}))
+        .await
+        .unwrap();
+    crate::client_proof::site::council::FAIL_WITHDRAW
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        post("people/remove", &auth, json!({"human":bob_id}))
+            .await
+            .is_none()
+    );
+    let issued = post("invite", &auth, json!({})).await.unwrap();
+    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
+        .await
+        .unwrap();
+    let shown = post("invite/scan", &auth, json!({"scan":code}))
+        .await
+        .unwrap();
+    assert!(
+        post(
+            "invite/decide",
+            &auth,
+            json!({"request":shown["request"],"allow":true})
+        )
+        .await
+        .is_none()
+    );
+    assert!(login(&laptop).await.is_none());
 
     // Removal is the first use after a start. It also ends a saved share that this
     // gateway run did not open yet.

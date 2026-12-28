@@ -93,6 +93,28 @@ impl State {
     }
 }
 
+impl<I: Installation> Site<I> {
+    pub(super) fn drop_challenges(&mut self, human: IdentityId) {
+        self.logins.retain(|login| login.target.human != human);
+    }
+
+    /// Drain earlier operations and prune saved rights while the person is absent.
+    fn ready_to_admit(&self, human: IdentityId) -> Result<(), Invalid> {
+        if self.removing.lock().contains(&human) || Arc::strong_count(&self.outstanding) != 1 {
+            return Err(Invalid);
+        }
+        if let Some(projects) = &self.projects {
+            self.open_shares()?;
+            projects.clean_for_return()?;
+            if projects.shares().iter().any(|(id, _)| *id == human) {
+                return Err(Invalid);
+            }
+            self.council()?.cleared(human)?;
+        }
+        Ok(())
+    }
+}
+
 struct Pending {
     /// Known only to the browser that proved the secret.
     attempt: [u8; 32],
@@ -119,6 +141,9 @@ pub(crate) struct Site<I> {
     pub(super) seats: Option<seats::Seats>,
     /// Set by the host: stops the work of a removed person.
     pub(super) end_work: Option<seats::EndWork>,
+    /// A return cannot race an operation admitted under the previous membership.
+    pub(super) outstanding: Arc<()>,
+    pub(super) removing: Arc<vis_codec::lock::Lock<std::collections::HashSet<IdentityId>>>,
     pub(super) addresses: Vec<String>,
 }
 
@@ -164,6 +189,8 @@ impl<I: Installation> Site<I> {
             council: None,
             seats: None,
             end_work: None,
+            outstanding: Arc::new(()),
+            removing: Default::default(),
             addresses: Vec::new(),
         };
         if let Some(owner) = site.installation.owner()? {

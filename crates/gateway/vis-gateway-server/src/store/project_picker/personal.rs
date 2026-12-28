@@ -169,6 +169,7 @@ mod tests {
             Ok(Membership {
                 role: Role::Member,
                 admission: [1; 32],
+                returning: false,
             })
         }
         fn reserve(

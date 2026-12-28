@@ -6,8 +6,7 @@ use crate::{
         authority::Client,
         credentials::Credential,
         enrollment::{Parties, Target},
-        roster::{Person, Roster},
-        session,
+        roster::Roster,
     },
     identity_files::bootstrap::personal::{Membership, Personal, Policy},
 };
@@ -23,17 +22,14 @@ const SESSIONS: u64 = 1000;
 /// Do not read the authority here: its lock is already held.
 struct Admitted<'a> {
     target: Target,
-    person: Person,
+    member: Membership,
     base: &'a Path,
 }
 
 impl Policy for Admitted<'_> {
     fn active(&self, gateway: IdentityId, human: IdentityId) -> Result<Membership, Invalid> {
         (gateway == self.target.gateway && human == self.target.human)
-            .then_some(Membership {
-                role: self.person.role,
-                admission: self.person.admission,
-            })
+            .then_some(self.member)
             .ok_or(Invalid)
     }
 
@@ -50,8 +46,8 @@ impl Policy for Admitted<'_> {
 
     /// Nothing runs in this directory yet, so only its exact place matters.
     fn isolated(&self, gateway: IdentityId, human: IdentityId, root: &Path) -> Result<(), Invalid> {
-        self.active(gateway, human)?;
-        (root == self.base.join(session::label(gateway, human)))
+        let member = self.active(gateway, human)?;
+        (root == self.base.join(member.label(gateway, human)))
             .then_some(())
             .ok_or(Invalid)
     }
@@ -81,23 +77,44 @@ impl Entry<'_> {
     }
 }
 
+pub(super) fn membership(roster: &Roster, human: IdentityId) -> Result<Membership, Invalid> {
+    let person = roster.person(human)?;
+    Ok(Membership {
+        role: person.role,
+        admission: person.admission,
+        returning: roster.returning(human),
+    })
+}
+
 impl<I: Installation> Site<I> {
+    /// Capture the seat key and runtime folder label before removing membership.
+    pub(crate) fn personal_removal(
+        &self,
+        human: IdentityId,
+    ) -> Result<([u8; 32], String), Invalid> {
+        let state = self.state.as_ref().ok_or(Invalid)?;
+        let member = state
+            .authority
+            .registry(|roster| membership(roster, human))?;
+        Ok((member.admission, member.label(self.gateway(), human)))
+    }
+
     fn entry<'a>(
         &'a self,
         target: Target,
         credential: &'a Credential,
     ) -> Result<Entry<'a>, Invalid> {
         let state = self.state.as_ref().ok_or(Invalid)?;
-        let person = state
+        let member = state
             .authority
-            .registry(|roster| roster.person(target.human))?;
+            .registry(|roster| membership(roster, target.human))?;
         Ok(Entry {
             state,
             credential,
             parties: state.people.parties(target)?,
             policy: Admitted {
                 target,
-                person,
+                member,
                 base: &state.personal,
             },
         })
@@ -128,7 +145,7 @@ impl<I: Installation> Site<I> {
             files,
             place: policy
                 .base
-                .join(session::label(target.gateway, target.human)),
+                .join(policy.member.label(target.gateway, target.human)),
             base: policy.base.to_owned(),
         })
     }
@@ -141,11 +158,11 @@ impl<I: Installation> Site<I> {
     ) -> Result<super::seats::Taking, Invalid> {
         let entry = self.entry(target, credential)?;
         let policy = &entry.policy;
-        if policy.person.role == Role::Owner {
+        if policy.member.role == Role::Owner {
             return Err(Invalid);
         }
         let seats = self.seats.as_ref().ok_or(Invalid)?;
-        if let Some(row) = seats.held(&policy.person.admission) {
+        if let Some(row) = seats.held(&policy.member.admission) {
             return Ok(Box::pin(std::future::ready(Ok(row))));
         }
         let files = Personal::enter_files(
