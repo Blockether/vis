@@ -926,6 +926,7 @@ fn migrate_attachment_metadata(db: &Connection) -> Result<()> {
         [],
         |r| r.get::<_, String>(0),
     )?;
+    let mut moved = Vec::new();
     for (key, fields) in [
         (
             "live",
@@ -956,10 +957,16 @@ fn migrate_attachment_metadata(db: &Connection) -> Result<()> {
                 SELECT id,?1,json_object(?2,{value}) FROM session_attachment WHERE {column} IS NOT NULL
                 ON CONFLICT(attachment_id,key) DO UPDATE SET value=json_patch(value,excluded.value)"),
                 [key,field])?;
-            db.execute_batch(&format!(
-                "ALTER TABLE session_attachment DROP COLUMN {column}"
-            ))?;
+            moved.push(column);
         }
+    }
+    // The empty columns stay: to drop one, SQLite copies the bytes of each attachment.
+    if !moved.is_empty() {
+        db.execute_batch(&format!(
+            "UPDATE session_attachment SET {}=NULL WHERE coalesce({}) IS NOT NULL",
+            moved.join("=NULL,"),
+            moved.join(",")
+        ))?;
     }
     db.execute_batch(
         "INSERT INTO session_attachment_meta(attachment_id,key,value)

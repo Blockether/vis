@@ -880,6 +880,132 @@ fn upgrades_generation_56_messages_to_rows_with_authors() {
     assert_eq!(saved[0], saved[1]);
 }
 
+/// The last release has these columns before `bytes`, so each dropped column copied all bytes.
+const ATTACHMENTS_47: [&str; 5] = [
+    "view_id",
+    "live_invocation_id",
+    "live_activity_id",
+    "transcription",
+    "transcription_segments",
+];
+
+/// A store of several GB must not wait, or need its size again on the disk, to lose a few old values.
+#[test]
+fn upgrades_large_steps_and_attachments_without_a_rewrite() {
+    use vis_store::{IterationStore as _, NewIteration};
+    const ROW: usize = 2 << 20;
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session.clone(),
+            user_request: Some("Question".into()),
+            status: Some(vis_store::TurnStatus::Done),
+            ..Default::default()
+        })
+        .unwrap();
+    let steps: Vec<_> = (0..4)
+        .map(|_| {
+            store
+                .iteration_append(&NewIteration {
+                    turn_id: turn.clone(),
+                    ..Default::default()
+                })
+                .unwrap()
+        })
+        .collect();
+    drop(store);
+    let db = Connection::open(temp.0.join("store.db")).unwrap();
+    db.execute_batch(MESSAGES_56).unwrap();
+    for column in ATTACHMENTS_47 {
+        db.execute_batch(&format!(
+            "ALTER TABLE session_attachment ADD COLUMN {column} TEXT"
+        ))
+        .unwrap();
+    }
+    db.execute(
+        "UPDATE session_turn_iteration SET code=hex(zeroblob(?1))",
+        [ROW / 2],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE session_turn_iteration SET code='',user_input='[{\"queued_turn_id\":\"q1\",\"request\":\"sentplum\"}]' WHERE id=?1",
+        [&steps[0]],
+    )
+    .unwrap();
+    for (position, bytes, words) in [(0, ROW, None), (1, ROW, None), (2, 1, Some("spoken"))] {
+        db.execute(
+            "INSERT INTO session_attachment(id,session_turn_soul_id,position,media_type,size_bytes,created_at,bytes,transcription)
+             VALUES(?1,?2,?1,'audio/wav',?3,1,zeroblob(?3),?4)",
+            rusqlite::params![position, turn, bytes, words],
+        )
+        .unwrap();
+    }
+    db.execute_batch(
+        "UPDATE vis_schema SET generation=47 WHERE id=1; PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let written = std::fs::metadata(temp.0.join("store.db-wal"))
+        .unwrap()
+        .len();
+    assert!(written < ROW as u64, "the upgrade wrote {written} bytes");
+    store
+        .read(|db| {
+            assert_eq!(generation(db), GENERATION);
+            let left: i64 = db.query_row(
+                "SELECT (SELECT count(user_input) FROM session_turn_iteration)
+                      + (SELECT count(transcription) FROM session_attachment)",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(left, 0, "a moved value has one home");
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches_fts(&store, "transcript_request_fts", "sentplum"));
+    let sent = |session: &str| {
+        let turn = &store.session_turns(session).unwrap()[0].meta.id;
+        let steps = store.turn_iterations(turn, Default::default()).unwrap();
+        (
+            steps[0].user_input.as_ref().unwrap()[0].request.clone(),
+            store.turn_attachments(turn).unwrap()[2]
+                .info
+                .transcription
+                .clone(),
+        )
+    };
+    let expected = ("sentplum".to_owned(), Some("spoken".to_owned()));
+    assert_eq!(sent(&session), expected);
+    let fork = store
+        .session_fork_with_state(&session, &turn, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent(&fork), expected);
+    let tree = store.snapshot_tree(&session, 8 * ROW).unwrap().unwrap();
+    let (restored, _) = store
+        .restore_snapshot(
+            &tree,
+            &vis_store::RestoreSnapshot {
+                root: "/restored".into(),
+                space_id: None,
+                key: None,
+                sha256: "test".into(),
+                is_atif: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(sent(&restored), expected);
+}
+
 #[test]
 fn upgrades_generation_31_with_display_request() {
     let temp = Temp::new();
@@ -3358,7 +3484,7 @@ fn generation_48_preserves_attachment_fields_in_metadata() {
     let id = store.turn_attachments(&tid).unwrap()[0].info.id.clone();
     store.write(|db|{
         db.execute_batch("UPDATE vis_schema SET generation=48;")?;
-        for name in ["view_id","live_invocation_id","live_activity_id","transcription","transcription_segments"] {
+        for name in ATTACHMENTS_47 {
             if !db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_attachment') WHERE name=?1)",[name],|r|r.get::<_,bool>(0))? {
                 db.execute_batch(&format!("ALTER TABLE session_attachment ADD COLUMN {name} TEXT;"))?;
             }
@@ -3390,25 +3516,17 @@ fn generation_48_preserves_attachment_fields_in_metadata() {
     );
     assert_eq!(row.kind, "doc");
     assert_eq!(row.reference.as_deref(), Some("[FILE #3]"));
-    let columns = store
-        .read(|db| {
-            rows(
-                db,
-                "SELECT name FROM pragma_table_info('session_attachment')",
-                [],
-                |r| r.get::<_, String>(0),
-            )
-        })
-        .unwrap();
-    assert_eq!(columns.last().unwrap(), "bytes");
-    for name in [
-        "view_id",
-        "live_invocation_id",
-        "live_activity_id",
-        "transcription",
-        "transcription_segments",
-    ] {
-        assert!(!columns.iter().any(|column| column == name));
+    for name in ATTACHMENTS_47 {
+        let left = store
+            .read(|db| {
+                Ok(db.query_row(
+                    &format!("SELECT count({name}) FROM session_attachment"),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(left, 0, "{name} has one home");
     }
     let iid = store
         .iteration_append(&vis_store::NewIteration {

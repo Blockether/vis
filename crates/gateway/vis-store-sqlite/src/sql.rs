@@ -37,7 +37,7 @@ INSERT INTO session_turn_soul(id,session_state_id,position,request_kind,created_
 SELECT id,session_state_id,position,request_kind,created_at,checkpoint_pruned FROM old_turn_soul ORDER BY rowid;
 DROP TABLE session_turn_council_entry;
 DROP TABLE old_turn_soul;
-ALTER TABLE session_turn_iteration DROP COLUMN user_input;";
+UPDATE session_turn_iteration SET user_input=NULL WHERE user_input IS NOT NULL;";
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -46,6 +46,7 @@ pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
     "presentation_content",
     "presentation_status",
     "presentation_repair",
+    "user_input",
 ];
 /// A generation-31 store gets `session_turn_soul.display_request` in place.
 pub(crate) const DISPLAY_REQUEST_FROM: i64 = 31;
