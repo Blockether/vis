@@ -434,7 +434,7 @@ impl Worker {
         result
     }
 
-    fn pokka_sample_path(&self, id: &str) -> std::path::PathBuf {
+    fn pokka_sample_path(&self, id: &str) -> PathBuf {
         self.assets.spoken_sample("pokka", &format!("{id}.wav"))
     }
 
