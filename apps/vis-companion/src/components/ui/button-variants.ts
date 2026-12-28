@@ -2,7 +2,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 
 import { BAND_EDGE_CLASS, iconControlClass } from './classes';
 
-const textFaces = ['default', 'outline', 'ghost', 'destructive', 'remove', 'overlay'] as const;
+const textFaces = ['default', 'outline', 'cancel', 'ghost', 'destructive', 'remove', 'overlay'] as const;
 const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
 const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
 const composerVariants = ['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const;
@@ -42,6 +42,7 @@ export const buttonVariants = cva('', {
       plain: '',
       default: '',
       outline: '',
+      cancel: '',
       ghost: '',
       destructive: '',
       remove: '',
@@ -120,6 +121,7 @@ export const buttonVariants = cva('', {
     // Keep the rest ink when a pointer stops on a button after a click. Ghost
     // brightens, and remove turns red. Destructive keeps a wash behind the ink.
     { variant: 'default', size: [...textSizes], class: ['border-accent bg-accent text-accent-foreground', dimmed] },
+    { variant: 'cancel', size: [...textSizes], class: ['border-cancel/50 bg-cancel/10 text-cancel enabled:hover:bg-cancel/20', dimmed] },
     { variant: 'outline', size: [...textSizes], class: ['border-field-edge bg-transparent text-white enabled:hover:bg-white/5', dimmed] },
     {
       variant: 'ghost', size: [...textSizes],
@@ -147,6 +149,7 @@ export const buttonVariants = cva('', {
     },
     { variant: [...textFaces], size: ['icon', 'icon-band'], class: 'type-icon-button' },
     { variant: 'default', size: [...iconSizes], class: 'bg-transparent text-accent-ink enabled:hover:text-white' },
+    { variant: 'cancel', size: [...iconSizes], class: 'bg-transparent text-cancel enabled:hover:text-white' },
     { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-accent-ink' },
     { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
     { variant: 'destructive', size: [...iconSizes], class: 'bg-transparent text-err-ink' },

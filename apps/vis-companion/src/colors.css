@@ -174,6 +174,7 @@
   --color-result-path-foreground: var(--vis-color-result-path-fg);
   /* The line between two rows that shows where a dragged row lands. */
   --color-drop-line: var(--vis-color-code-syntax-number);
+  --color-cancel: color-mix(in oklab, var(--vis-color-link-fg) 75%, var(--vis-color-fg));
   --color-link: var(--vis-color-link-fg);
   --color-link-hover: var(--vis-color-link-hover-fg);
   --color-footer: var(--vis-color-footer-fg);

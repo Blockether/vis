@@ -99,7 +99,7 @@ function Council({ call, session }: { call: Call; session: string }) {
       <pre aria-label="File preview" className="overflow-x-auto whitespace-pre-wrap">{review.text}</pre>
       <div className="flex gap-(--layout-gap)">
         <Button disabled={busy} onClick={() => send(review)}>Send to the owner</Button>
-        <Button variant="link" disabled={busy} onClick={() => cancel(review)}>Cancel</Button>
+        <Button variant="cancel" disabled={busy} onClick={() => cancel(review)}>Cancel</Button>
       </div>
     </>}
     {notice && <output>{notice}</output>}

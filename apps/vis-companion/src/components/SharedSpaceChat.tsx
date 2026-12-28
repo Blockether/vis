@@ -301,7 +301,7 @@ function ChatFile({ space, id, file, mine, onWithdrawn }: {
       <Button disabled={withdrawal === 'pending'} onClick={() => void withdraw()}>
         {withdrawal === 'pending' ? 'Withdrawing…' : 'Withdraw for everyone'}
       </Button>
-      <Button variant="ghost" disabled={withdrawal === 'pending'} onClick={() => setWithdrawal(undefined)}>Cancel</Button>
+      <Button variant="cancel" disabled={withdrawal === 'pending'} onClick={() => setWithdrawal(undefined)}>Cancel</Button>
     </div>}
   </>;
 }

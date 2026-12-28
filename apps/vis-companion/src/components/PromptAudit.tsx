@@ -638,7 +638,7 @@ function PromptFooter({
           <Button size="sm" variant="default" disabled={busy} onClick={onAccept}>
             Accept
           </Button>
-          <Button size="sm" variant="outline" onClick={onCancelAccept}>
+          <Button size="sm" variant="cancel" onClick={onCancelAccept}>
             Cancel
           </Button>
         </>

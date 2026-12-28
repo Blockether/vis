@@ -562,7 +562,7 @@ function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowM
               </Checkbox>
             </>
           )}
-          {!stopped && <Button variant="ghost" onClick={onDismiss}>Cancel</Button>}
+          {!stopped && <Button variant="cancel" onClick={onDismiss}>Cancel</Button>}
           <Button variant={stopped ? 'outline' : 'default'} disabled={disabled || (mobile && !allowMobileTest)} onClick={onStart}>
             {stopped ? 'Retry voice' : 'Start voice'}
           </Button>

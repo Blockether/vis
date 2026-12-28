@@ -230,7 +230,7 @@ function SpaceView({ sessions: initial, space, access }: { sessions: Session[]; 
       </Checkbox>
     ))}
     <Button disabled={busy || !access.replace || active.size > 100} onClick={() => void manage()}>Save sessions</Button>
-    <Button disabled={busy} onClick={() => edit(undefined)}>Cancel</Button>
+    <Button variant="cancel" disabled={busy} onClick={() => edit(undefined)}>Cancel</Button>
   </>;
   if (view === 'closed') return <>
     <output>Space unavailable</output>

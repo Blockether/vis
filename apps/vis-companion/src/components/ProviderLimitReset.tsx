@@ -171,7 +171,7 @@ function ResetConfirmation({
             <Button
               ref={dismissButton}
               size="sm"
-              variant="outline"
+              variant={notice ? 'outline' : 'cancel'}
               autoFocus
               disabled={busy}
               onClick={dismiss}

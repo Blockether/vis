@@ -816,6 +816,17 @@ export function AddMachine(props: ConnectionFormProps) {
   }} />;
 }
 
+async function readClipboardImage(): Promise<Blob | undefined> {
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find(value => value.startsWith('image/'));
+      if (type) return await item.getType(type);
+    }
+  } catch {
+    // Manual paste and file selection work without clipboard permission.
+  }
+}
+
 function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: ConnectionFormProps & {
   review: (scan: string) => Promise<boolean>;
 }) {
@@ -826,7 +837,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
   const [busy, setBusy] = useState(false);
   const helpId = useId();
   const [helpOpen, setHelpOpen] = useState(false);
-  const [scan, setScan] = useState<File | 'image' | 'camera'>();
+  const [scan, setScan] = useState<File | Promise<Blob | undefined> | 'camera'>();
   const [run, setRun] = useState<PairRun | null>(null);
   // The countdown's clock. A stated deadline that does not move is a label, not
   // a report, so this ticks only while a run is live and stops with it.
@@ -999,7 +1010,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
       : <Spinner />}>
       {scan === 'camera'
         ? <QrScanner onResult={handleQr} onCancel={cancelScan} />
-        : <QrImagePicker initialImage={scan === 'image' ? undefined : scan} onResult={handleQr} onCancel={cancelScan} />}
+        : <QrImagePicker initialImage={scan} onResult={handleQr} onCancel={cancelScan} />}
     </Suspense>
   );
 
@@ -1105,8 +1116,8 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
           <ScanPairingIcon className={iconSize.action} />
           Scan QR Code
         </Button>
-        <Button type="button" className="inline-flex items-center gap-(--layout-gap)"
-          onClick={() => setScan('image')} disabled={busy}>
+        <Button nativeClick type="button" className="inline-flex items-center gap-(--layout-gap)"
+          onClick={() => setScan(readClipboardImage())} disabled={busy}>
           <ImageIcon className={iconSize.action} />
           Paste or Drop Image
         </Button>

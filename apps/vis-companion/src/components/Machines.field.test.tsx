@@ -197,7 +197,9 @@ it('opens the image picker separately from the camera', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Paste or Drop Image' }));
   expect(await screen.findByRole('button', { name: 'Choose image' })).toBeVisible();
   expect(document.querySelector('video')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveClass('text-cancel');
+  fireEvent.click(cancel);
   expect(field()).toBeVisible();
 });
 
@@ -206,7 +208,9 @@ it('replaces the manual form while scanning and restores the address on cancel',
   type('localhost:7890');
   fireEvent.click(screen.getByRole('button', { name: 'Scan QR Code' }));
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
-  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  const cancel = await screen.findByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveClass('text-cancel');
+  fireEvent.click(cancel);
   expect(field()).toHaveValue('localhost:7890');
 });
 
@@ -219,4 +223,29 @@ it.each(['paste', 'drop'])('accepts a QR image by %s directly on the connection 
   else fireEvent.drop(field(), { dataTransfer: { files } });
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not read');
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('reads only the clipboard image immediately on click', async () => {
+  const blob = new Blob(['image'], { type: 'image/png' });
+  const getType = vi.fn().mockResolvedValue(blob);
+  const read = vi.fn().mockResolvedValue([{ types: ['text/plain', 'image/png'], getType }]);
+  vi.stubGlobal('navigator', { clipboard: { read } });
+  const bitmap = vi.fn().mockRejectedValue(new Error('Invalid image'));
+  vi.stubGlobal('createImageBitmap', bitmap);
+  render(<AddMachine onAdd={vi.fn()} />);
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Paste or Drop Image' }));
+  expect(read).toHaveBeenCalledOnce();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not read');
+  expect(getType).toHaveBeenCalledWith('image/png');
+  expect(bitmap).toHaveBeenCalledWith(blob);
+});
+
+it('allows manual input when clipboard access is denied', async () => {
+  const read = vi.fn().mockRejectedValue(new Error('Denied'));
+  vi.stubGlobal('navigator', { clipboard: { read } });
+  render(<AddMachine onAdd={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Paste or Drop Image' }));
+  expect(await screen.findByRole('button', { name: 'Choose image' })).toBeEnabled();
+  expect(read).toHaveBeenCalledOnce();
 });

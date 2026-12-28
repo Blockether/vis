@@ -79,7 +79,7 @@ export function ShareSpaceDialog({ local, owner, onClose }: { local: string; own
             <Button disabled={saving} onClick={() => void confirm(choice)}>
               {saving ? 'Saving…' : choice.shared ? 'Confirm revoke' : 'Confirm share'}
             </Button>
-            <Button variant="ghost" disabled={saving} onClick={() => setChoice(undefined)}>Cancel</Button>
+            <Button variant="cancel" disabled={saving} onClick={() => setChoice(undefined)}>Cancel</Button>
           </div>
         </> : <>
           <h3 ref={heading} tabIndex={-1} className="emphasis-strong">Chat access for <bdi>{access.name}</bdi></h3>

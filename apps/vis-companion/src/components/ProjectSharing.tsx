@@ -85,7 +85,7 @@ function SharingControls({ access }: { access: Access }) {
         <>
           <p>{person} can read the sessions and their history in {project} if you share it. No files, write access, execution or sharing.</p>
           <Button disabled={busy} onClick={() => void submit()}>Share read-only with {person}</Button>
-          <Button variant="outline" disabled={busy} onClick={() => move('closed')}>Cancel</Button>
+          <Button variant="cancel" disabled={busy} onClick={() => move('closed')}>Cancel</Button>
         </>
       )}
       {step === 'shared' && (
@@ -101,14 +101,14 @@ function SharingControls({ access }: { access: Access }) {
         <>
           <p>{person} can read and download files in {project} until the gateway restarts. Downloaded copies stay with {person}.</p>
           <Button disabled={busy} onClick={() => void submit()}>Share files with {person}</Button>
-          <Button variant="outline" disabled={busy} onClick={() => move('shared')}>Cancel</Button>
+          <Button variant="cancel" disabled={busy} onClick={() => move('shared')}>Cancel</Button>
         </>
       )}
       {step === 'confirm' && (
         <>
           <p>Remove {person}’s access to sessions and files in {project}?</p>
           <Button disabled={busy} onClick={() => void submit()}>Confirm stop sharing</Button>
-          <Button disabled={busy} onClick={() => move('shared')}>Cancel</Button>
+          <Button variant="cancel" disabled={busy} onClick={() => move('shared')}>Cancel</Button>
         </>
       )}
       <output>{message}</output>

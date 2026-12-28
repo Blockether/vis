@@ -44,7 +44,7 @@ export function QrScannerView({
       {live && <p role="status">{hint}</p>}
       {error && <p role="status" className="text-err">{error}</p>}
       <div className="flex flex-wrap gap-(--layout-md)">
-        <Button variant="outline" onClick={onCancel}>Cancel</Button>
+        <Button variant="cancel" onClick={onCancel}>Cancel</Button>
         {onPhoto && (
           <Button variant="outline" onClick={onPhoto} disabled={phase === 'busy'}>
             {phase === 'busy' ? 'Reading…' : 'Take a photo instead'}

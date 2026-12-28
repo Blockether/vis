@@ -187,7 +187,7 @@ function RecordingActions({ recording, options }: { recording: ReturnType<typeof
   const { setMinimized, capture, source, preview, saving, cancel, attach } = recording;
   return (
     <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
-      <Button type="button" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
+      <Button type="button" variant="cancel" disabled={saving} onClick={cancel}>Cancel</Button>
       {capture && source === 'audio' && (
         <Button type="button" variant="outline" onClick={() => setMinimized(true)}>Minimize recording</Button>
       )}

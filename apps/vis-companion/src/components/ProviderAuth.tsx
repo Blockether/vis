@@ -200,7 +200,7 @@ function SameAccountPanel({ auth, label }: { auth: ProviderAuth; label: string }
           A new account
         </Button>
         <Button
-          variant="outline"
+          variant="cancel"
           className="flex-1"
           onClick={() => void auth.answerSameAccount(null)}
         >
@@ -817,7 +817,7 @@ function FlowActions({ flow, showManual, auth, busy }: {
 }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
-      <Button variant="ghost" size="sm" onClick={() => void auth.cancelFlow()}>
+      <Button variant="cancel" size="sm" onClick={() => void auth.cancelFlow()}>
         Cancel
       </Button>
       {flow.kind === 'pkce' && showManual && (

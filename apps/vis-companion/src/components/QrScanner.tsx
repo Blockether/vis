@@ -16,7 +16,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { initialImage?: File }) {
+export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { initialImage?: Blob | Promise<Blob | undefined> }) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState(initialImage);
   const [error, setError] = useState('');
@@ -26,6 +26,12 @@ export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { in
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
+    if (file instanceof Promise) {
+      void file.then(image => {
+        if (!cancelled) setFile(image);
+      });
+      return () => { cancelled = true; };
+    }
     scanQrFromImage(file).then(raw => {
       if (cancelled) return;
       if (raw) decoded(raw);
@@ -42,7 +48,7 @@ export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { in
   }, [file]);
 
   function read(files: FileList) {
-    if (file) return;
+    if (file instanceof Blob) return;
     const image = Array.from(files).find(item => item.type.startsWith('image/'));
     setError(image ? '' : 'Choose an image containing a QR code.');
     setFile(image);
@@ -75,16 +81,16 @@ export function QrImagePicker({ initialImage, onCancel, onResult }: Props & { in
         read(event.dataTransfer.files);
       }}>
       <div className={`flex flex-col items-center gap-(--layout-md) border border-dashed p-(--layout-xxl) text-center ${dragging ? 'border-accent bg-panel-2' : 'border-edge-strong'}`}>
-        <p role="status">{file ? 'Reading QR code…' : 'Paste a screenshot or drop a QR code image here.'}</p>
+        <p role="status">{file instanceof Blob ? 'Reading QR code…' : 'Paste a screenshot or drop a QR code image here.'}</p>
         <input hidden ref={input} type="file" accept="image/*" aria-label="QR code image"
           onChange={event => {
             if (event.target.files?.length) read(event.target.files);
             event.target.value = '';
           }} />
-        <Button type="button" disabled={!!file} onClick={() => input.current?.click()}>Choose image</Button>
+        <Button type="button" disabled={file instanceof Blob} onClick={() => input.current?.click()}>Choose image</Button>
       </div>
       {error && <p role="alert" className="text-err">{error}</p>}
-      <Button className="self-start" variant="ghost" type="button" onClick={onCancel}>Cancel</Button>
+      <Button className="self-start" variant="cancel" type="button" onClick={onCancel}>Cancel</Button>
     </section>
   );
 }

@@ -66,7 +66,7 @@ export function OwnerDevices({ access, onBack }: { access: Access; onBack: () =>
           {leaving === client && <>
             <span>It loses access. This browser cannot be added again with the same key.</span>
             <Button nativeClick disabled={busy} onClick={() => void remove(client)}>Remove device</Button>
-            <Button nativeClick variant="outline" disabled={busy} onClick={() => setLeaving(null)}>Cancel</Button>
+            <Button nativeClick variant="cancel" disabled={busy} onClick={() => setLeaving(null)}>Cancel</Button>
           </>}
         </li>
       ))}
