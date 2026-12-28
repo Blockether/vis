@@ -19,7 +19,7 @@ use std::{
 use vis_contract::{
     agents::{Agent, AgentCreate, AgentRole, AgentStatus},
     calls::StoredCall,
-    voice::SpeechJob,
+    voice::{SpeechDirection, SpeechJob},
 };
 use vis_engine::{
     driver::{CallRequest, Invocation, Provider, ProviderFrame, ProviderStream, Tools},
@@ -27,7 +27,7 @@ use vis_engine::{
 };
 use vis_gateway_core::{
     Body, Config, Ports, Request,
-    ports::{Direction, Inference, Readiness, SpeechBatch, SpeechCatalog},
+    ports::{Inference, Readiness, SpeechBatch, SpeechCatalog},
     services::{ProviderRoutes, Routing, Services},
     store::ModelPin,
     testing::CountedIds,
@@ -669,7 +669,7 @@ pub(super) fn run<F: Future<Output = ()>>(test: F) {
 
 struct Speech;
 impl Inference for Speech {
-    fn speech_catalog(&self, _: Direction) -> ApiFuture<'_, SpeechCatalog> {
+    fn speech_catalog(&self, _: SpeechDirection) -> ApiFuture<'_, SpeechCatalog> {
         Box::pin(async {
             Ok(SpeechCatalog {
                 selected: Some("local".into()),

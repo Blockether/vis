@@ -1,15 +1,15 @@
 use super::{
-    Direction, Request, Response, SpeechEngine, SpeechModelState, SpeechModelStatus, SpeechVoices,
-    answer, json, keyword, model_of, name, noun, public_engine,
+    Request, Response, SpeechDirection, SpeechEngine, SpeechModelState, SpeechModelStatus,
+    SpeechVoices, answer, json, keyword, model_of, name, noun, public_engine,
 };
 use crate::ApiError;
 use std::collections::BTreeMap;
 use vis_contract::voice::SpeechVoice;
 
-pub(super) fn engine(req: &Request, dir: Direction) -> Result<SpeechEngine, ApiError> {
+pub(super) fn engine(req: &Request, dir: SpeechDirection) -> Result<SpeechEngine, ApiError> {
     let entries: &[(&str, &str, bool)] = match dir {
-        Direction::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
-        Direction::Synthesize => &[("zonos3-local", "ZONOS3-Mini (local)", true)],
+        SpeechDirection::Transcribe => &[("gigaam-local", "GigaAM (local)", false)],
+        SpeechDirection::Synthesize => &[("zonos3-local", "ZONOS3-Mini (local)", true)],
     };
     let id = req.query_raw("engine");
     let id = id
@@ -56,14 +56,14 @@ fn catalog() -> BTreeMap<String, Vec<SpeechVoice>> {
     serde_json::from_slice(&bytes).expect("built-in voice catalog JSON")
 }
 
-pub(super) fn model(req: &Request, dir: Direction) -> Result<Response, ApiError> {
+pub(super) fn model(req: &Request, dir: SpeechDirection) -> Result<Response, ApiError> {
     let engine = engine(req, dir)?;
     let state = SpeechModelState::new(SpeechModelStatus::Absent);
     answer(200, model_of(engine.id, state))
 }
 
 pub(super) fn voices(req: &Request) -> Result<Response, ApiError> {
-    let engine = engine(req, Direction::Synthesize)?;
+    let engine = engine(req, SpeechDirection::Synthesize)?;
     let voices = catalog().remove(&engine.id).unwrap_or_default();
     let engine = public_engine(&engine);
     answer(200, SpeechVoices { engine, voices })

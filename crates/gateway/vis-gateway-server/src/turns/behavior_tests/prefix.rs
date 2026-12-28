@@ -352,7 +352,7 @@ impl Credentials for Vendor {
 /// The speech engine: it knows the words of each recording.
 struct Words;
 impl Inference for Words {
-    fn speech_catalog(&self, _: Direction) -> ApiFuture<'_, SpeechCatalog> {
+    fn speech_catalog(&self, _: SpeechDirection) -> ApiFuture<'_, SpeechCatalog> {
         Box::pin(async {
             Ok(SpeechCatalog {
                 selected: Some("local".into()),

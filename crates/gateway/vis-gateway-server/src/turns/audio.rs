@@ -6,15 +6,15 @@ use std::{collections::BTreeMap, future::poll_fn, sync::Arc, time::Duration};
 use vis_codec::lock::Lock;
 use vis_contract::{
     event::TurnFile,
-    voice::{SpeechJob, SpeechPhase},
+    voice::{SpeechDirection, SpeechJob, SpeechPhase},
 };
 use vis_engine::media::{Media, Recording, Skipped};
-use vis_gateway_core::ports::{Direction, Inference, SpeechBatch};
+use vis_gateway_core::ports::{Inference, SpeechBatch};
 use vis_llm_providers::canonical::{Content, Message};
 
 async fn transcribe(port: &dyn Inference, wav: Vec<u8>) -> Option<SpeechJob> {
     let engine = port
-        .speech_catalog(Direction::Transcribe)
+        .speech_catalog(SpeechDirection::Transcribe)
         .await
         .ok()?
         .selected?;

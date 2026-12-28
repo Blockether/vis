@@ -137,9 +137,9 @@ pub(super) fn capabilities<'a>(
     _: Params<'a>,
 ) -> BoxFuture<'a, Result<Response, ApiError>> {
     Box::pin(async move {
-        use crate::ports::Direction;
-        let voice = super::speech::caps(gateway, Direction::Transcribe).await;
-        let speech = super::speech::caps(gateway, Direction::Synthesize).await;
+        use vis_contract::voice::SpeechDirection;
+        let voice = super::speech::caps(gateway, SpeechDirection::Transcribe).await;
+        let speech = super::speech::caps(gateway, SpeechDirection::Synthesize).await;
         Ok(Response::json(
             200,
             &json!({

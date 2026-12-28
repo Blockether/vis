@@ -7,10 +7,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use vis_codec::base64::{base64_decode, base64_encode};
-use vis_contract::foreign::{self, object, rows, text, word};
+use vis_contract::{
+    foreign::{self, object, rows, text, word},
+    voice::SpeechDirection,
+};
 use vis_gateway_core::{
     ApiError,
-    ports::{Audio, Direction, RemoteSpeech, SpeechEngine, SpeechWork},
+    ports::{Audio, RemoteSpeech, SpeechEngine, SpeechWork},
     services::ApiFuture,
 };
 use vis_llm_providers::ports::{Headers, HttpRequest, Method};
@@ -27,45 +30,45 @@ enum Api {
 }
 
 /// One provider engine: `(provider, model, direction, api, label)`.
-const ENGINES: [(&str, &str, Direction, Api, &str); 5] = [
+const ENGINES: [(&str, &str, SpeechDirection, Api, &str); 5] = [
     (
         "openai",
         "gpt-4o-mini-transcribe",
-        Direction::Transcribe,
+        SpeechDirection::Transcribe,
         Api::OpenAi,
         "OpenAI GPT-4o mini Transcribe",
     ),
     (
         "openai",
         "gpt-4o-mini-tts",
-        Direction::Synthesize,
+        SpeechDirection::Synthesize,
         Api::OpenAi,
         "OpenAI GPT-4o mini TTS",
     ),
     (
         "openai-codex",
         "transcribe",
-        Direction::Transcribe,
+        SpeechDirection::Transcribe,
         Api::ChatGpt,
         "ChatGPT dictation",
     ),
     (
         "alibaba-token-plan",
         "qwen-audio-3.0-asr-flash",
-        Direction::Transcribe,
+        SpeechDirection::Transcribe,
         Api::DashScope,
         "Qwen Audio ASR Flash",
     ),
     (
         "alibaba-token-plan",
         "qwen-audio-3.0-tts-plus",
-        Direction::Synthesize,
+        SpeechDirection::Synthesize,
         Api::DashScope,
         "Qwen Audio TTS Plus",
     ),
 ];
 
-fn engine(id: &str, direction: Direction) -> Option<(&'static str, &'static str, Api)> {
+fn engine(id: &str, direction: SpeechDirection) -> Option<(&'static str, &'static str, Api)> {
     let (provider, model) = id.split_once('/')?;
     ENGINES
         .iter()
@@ -429,7 +432,7 @@ impl Routes {
 }
 
 impl RemoteSpeech for Routes {
-    fn engines(&self, direction: Direction) -> Vec<SpeechEngine> {
+    fn engines(&self, direction: SpeechDirection) -> Vec<SpeechEngine> {
         let configured = self.definitions();
         ENGINES
             .iter()
@@ -449,7 +452,7 @@ impl RemoteSpeech for Routes {
         language: Option<String>,
     ) -> ApiFuture<'_, String> {
         Box::pin(async move {
-            let (provider, model, api) = engine(&engine_id, Direction::Transcribe)
+            let (provider, model, api) = engine(&engine_id, SpeechDirection::Transcribe)
                 .ok_or_else(|| failure("Select a known provider speech engine."))?;
             let (base_url, headers) = self.signed(provider).await?;
             let request =
@@ -460,7 +463,7 @@ impl RemoteSpeech for Routes {
 
     fn synthesize(&self, work: SpeechWork) -> ApiFuture<'_, Audio> {
         Box::pin(async move {
-            let (provider, model, api) = engine(&work.engine, Direction::Synthesize)
+            let (provider, model, api) = engine(&work.engine, SpeechDirection::Synthesize)
                 .ok_or_else(|| failure("Select a known provider speech engine."))?;
             let (base_url, headers) = self.signed(provider).await?;
             let body = self
@@ -514,16 +517,16 @@ mod tests {
     #[test]
     fn engine_ids_name_provider_model_and_direction() {
         assert_eq!(
-            engine("openai/gpt-4o-mini-transcribe", Direction::Transcribe),
+            engine("openai/gpt-4o-mini-transcribe", SpeechDirection::Transcribe),
             Some(("openai", "gpt-4o-mini-transcribe", Api::OpenAi))
         );
         assert_eq!(
-            engine("openai/gpt-4o-mini-transcribe", Direction::Synthesize),
+            engine("openai/gpt-4o-mini-transcribe", SpeechDirection::Synthesize),
             None
         );
-        assert_eq!(engine("gigaam-local", Direction::Transcribe), None);
+        assert_eq!(engine("gigaam-local", SpeechDirection::Transcribe), None);
         assert_eq!(
-            engine("openai-codex/transcribe", Direction::Transcribe).map(|e| e.2),
+            engine("openai-codex/transcribe", SpeechDirection::Transcribe).map(|e| e.2),
             Some(Api::ChatGpt)
         );
     }

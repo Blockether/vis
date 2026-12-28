@@ -21,7 +21,7 @@ use vis_contract::voice::{
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::{
-        Audio, DecisionFuture, DecisionRefusal, Direction, Inference, JobUpdates, LiveReadiness,
+        Audio, DecisionFuture, DecisionRefusal, Inference, JobUpdates, LiveReadiness,
         LocalDecision, LocalGeneration, Precision, QuestionKind, Readiness, Residency, SpeechBatch,
         SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
     },
@@ -771,7 +771,7 @@ impl Stream for Updates {
     }
 }
 impl Inference for Models {
-    fn speech_catalog(&self, _: Direction) -> ApiFuture<'_, SpeechCatalog> {
+    fn speech_catalog(&self, _: SpeechDirection) -> ApiFuture<'_, SpeechCatalog> {
         Box::pin(async {
             Ok(SpeechCatalog {
                 selected: Some("fake".into()),

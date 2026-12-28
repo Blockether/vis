@@ -7,14 +7,10 @@ use serde_json::{Value, json};
 use std::pin::Pin;
 use vis_contract::{
     gateway::DecisionModelResidency,
-    voice::{SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit},
+    voice::{
+        SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
+    },
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Transcribe,
-    Synthesize,
-}
 
 #[derive(Clone, Debug)]
 pub struct SpeechEngine {
@@ -31,7 +27,7 @@ pub struct SpeechCatalog {
 
 #[derive(Clone, Debug)]
 pub struct SpeechModel {
-    pub direction: Direction,
+    pub direction: SpeechDirection,
     pub engine: String,
     pub voice: Option<String>,
     pub license_accepted: bool,
@@ -359,7 +355,7 @@ pub type LiveUpdates = Pin<Box<dyn Stream<Item = Result<LiveUpdate, ApiError>> +
 /// own request, so no credential crosses this port.
 pub trait RemoteSpeech: Send + Sync {
     /// Engines of signed-in providers. Must not touch the network.
-    fn engines(&self, direction: Direction) -> Vec<SpeechEngine>;
+    fn engines(&self, direction: SpeechDirection) -> Vec<SpeechEngine>;
     /// The text of one WAV recording. `language` is a BCP 47 hint.
     fn transcribe(
         &self,
@@ -387,7 +383,7 @@ pub trait Inference: Send + Sync {
         unavailable()
     }
 
-    fn speech_catalog(&self, _direction: Direction) -> ApiFuture<'_, SpeechCatalog> {
+    fn speech_catalog(&self, _direction: SpeechDirection) -> ApiFuture<'_, SpeechCatalog> {
         Box::pin(async { Ok(SpeechCatalog::default()) })
     }
 

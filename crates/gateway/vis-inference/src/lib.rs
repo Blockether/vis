@@ -65,12 +65,13 @@ use std::{
     time::Instant,
 };
 use vis_contract::voice::{
-    ModelTerms, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
+    ModelTerms, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice,
+    VoiceEdit,
 };
 use vis_gateway_core::{
     ApiError,
     ports::{
-        Audio, Direction, Inference, JobUpdates, LiveReadiness, LiveUpdate, LiveUpdates, LiveWork,
+        Audio, Inference, JobUpdates, LiveReadiness, LiveUpdate, LiveUpdates, LiveWork,
         RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
         remote_engine,
     },
@@ -127,7 +128,7 @@ async fn send_spoken(rate: u32, samples: &[f32], tx: &Sender, complete: Complete
 }
 
 /// The IDs of the provider engines for one direction.
-fn engine_ids(remote: &dyn RemoteSpeech, direction: Direction) -> Vec<String> {
+fn engine_ids(remote: &dyn RemoteSpeech, direction: SpeechDirection) -> Vec<String> {
     let engines = remote.engines(direction);
     engines.into_iter().map(|engine| engine.id).collect()
 }
@@ -545,14 +546,14 @@ impl Inference for NativeInference {
         Box::pin(async move { Ok(self.decisions.residency(&model, precision)) })
     }
 
-    fn speech_catalog(&self, direction: Direction) -> ApiFuture<'_, SpeechCatalog> {
+    fn speech_catalog(&self, direction: SpeechDirection) -> ApiFuture<'_, SpeechCatalog> {
         Box::pin(async move {
             let (catalog, key): (&[(&str, &str, bool)], _) = match direction {
-                Direction::Transcribe => (
+                SpeechDirection::Transcribe => (
                     &[(asr::ENGINE, "GigaAM (local)", false)],
                     "VIS_SPEECH_TRANSCRIPTION_ENGINE",
                 ),
-                Direction::Synthesize => (
+                SpeechDirection::Synthesize => (
                     &[(zonos::ENGINE, "ZONOS3-Mini (local)", true)],
                     "VIS_SPEECH_SYNTHESIS_ENGINE",
                 ),
@@ -647,8 +648,8 @@ impl Inference for NativeInference {
         Box::pin(async {
             let mut readiness = self.work.live_readiness();
             if let Some(remote) = self.remote.0.get() {
-                readiness.asr_providers = engine_ids(remote.as_ref(), Direction::Transcribe);
-                readiness.tts_providers = engine_ids(remote.as_ref(), Direction::Synthesize);
+                readiness.asr_providers = engine_ids(remote.as_ref(), SpeechDirection::Transcribe);
+                readiness.tts_providers = engine_ids(remote.as_ref(), SpeechDirection::Synthesize);
             }
             Ok(readiness)
         })
@@ -793,7 +794,7 @@ mod tests {
     fn a_failed_provider_without_local_engines_reports_the_provider_error() {
         struct Down;
         impl RemoteSpeech for Down {
-            fn engines(&self, _: Direction) -> Vec<SpeechEngine> {
+            fn engines(&self, _: SpeechDirection) -> Vec<SpeechEngine> {
                 Vec::new()
             }
             fn transcribe(
@@ -855,7 +856,7 @@ mod tests {
         use vis_codec::lock::Lock;
         struct Live(Lock<Vec<(usize, Option<String>)>>);
         impl RemoteSpeech for Live {
-            fn engines(&self, _: Direction) -> Vec<SpeechEngine> {
+            fn engines(&self, _: SpeechDirection) -> Vec<SpeechEngine> {
                 Vec::new()
             }
             fn transcribe(
@@ -933,8 +934,8 @@ mod tests {
         use vis_codec::lock::Lock;
         struct Fake(Lock<Vec<String>>);
         impl RemoteSpeech for Fake {
-            fn engines(&self, direction: Direction) -> Vec<SpeechEngine> {
-                (direction == Direction::Synthesize)
+            fn engines(&self, direction: SpeechDirection) -> Vec<SpeechEngine> {
+                (direction == SpeechDirection::Synthesize)
                     .then(|| SpeechEngine {
                         id: "openai/gpt-4o-mini-tts".into(),
                         label: "OpenAI".into(),
@@ -970,8 +971,12 @@ mod tests {
             .unwrap();
         let (synth, asr, audio) = runtime.block_on(async {
             (
-                port.speech_catalog(Direction::Synthesize).await.unwrap(),
-                port.speech_catalog(Direction::Transcribe).await.unwrap(),
+                port.speech_catalog(SpeechDirection::Synthesize)
+                    .await
+                    .unwrap(),
+                port.speech_catalog(SpeechDirection::Transcribe)
+                    .await
+                    .unwrap(),
                 port.synthesize(SpeechWork {
                     engine: "openai/gpt-4o-mini-tts".into(),
                     voice: None,

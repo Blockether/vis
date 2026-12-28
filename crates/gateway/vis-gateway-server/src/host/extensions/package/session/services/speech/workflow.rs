@@ -410,8 +410,8 @@ mod tests {
     use vis_gateway_core::{
         Config, Ports,
         ports::{
-            Audio, Direction, Inference, Readiness, SpeechBatch, SpeechCatalog, SpeechEngine,
-            SpeechModel, SpeechWork,
+            Audio, Inference, Readiness, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel,
+            SpeechWork,
         },
         services::{ApiFuture, Services},
         testing::{CountedIds, InlineSpawner, ManualClock},
@@ -426,7 +426,7 @@ mod tests {
     }
 
     impl Inference for Speech {
-        fn speech_catalog(&self, _: Direction) -> ApiFuture<'_, SpeechCatalog> {
+        fn speech_catalog(&self, _: SpeechDirection) -> ApiFuture<'_, SpeechCatalog> {
             Box::pin(async {
                 Ok(SpeechCatalog {
                     selected: Some("fixture".into()),

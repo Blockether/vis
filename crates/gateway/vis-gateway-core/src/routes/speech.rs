@@ -4,8 +4,8 @@ use super::common::{answer, invalid, not_found, path_id};
 use crate::{
     ApiError, Body, Gateway, Method, Params, Request, Response,
     ports::{
-        Audio, DictationSession, Direction, Inference, SpeechBatch, SpeechCatalog, SpeechEngine,
-        SpeechModel, SpeechWork, VoiceClip,
+        Audio, DictationSession, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel,
+        SpeechWork, VoiceClip,
     },
     services::ApiFuture,
     views::{Exact, Sent, fields},
@@ -44,7 +44,7 @@ const INLINE_LIMIT: usize = 280;
 const TEXT_LIMIT: usize = 20_000;
 const INFERENCE_UNAVAILABLE: &str = "inference-unavailable";
 
-fn direction(req: &Request) -> Direction {
+fn direction(req: &Request) -> SpeechDirection {
     if req
         .path
         .split('/')
@@ -55,23 +55,23 @@ fn direction(req: &Request) -> Direction {
         })
         == Some("voice")
     {
-        Direction::Transcribe
+        SpeechDirection::Transcribe
     } else {
-        Direction::Synthesize
+        SpeechDirection::Synthesize
     }
 }
 
-fn noun(dir: Direction) -> &'static str {
+fn noun(dir: SpeechDirection) -> &'static str {
     match dir {
-        Direction::Synthesize => "speech synthesis",
-        Direction::Transcribe => "speech transcription",
+        SpeechDirection::Synthesize => "speech synthesis",
+        SpeechDirection::Transcribe => "speech transcription",
     }
 }
 
-fn batch_event(dir: Direction) -> &'static str {
+fn batch_event(dir: SpeechDirection) -> &'static str {
     match dir {
-        Direction::Synthesize => "speech.job",
-        Direction::Transcribe => "voice.job",
+        SpeechDirection::Synthesize => "speech.job",
+        SpeechDirection::Transcribe => "voice.job",
     }
 }
 
@@ -90,7 +90,7 @@ fn selected(cat: &SpeechCatalog) -> Option<&SpeechEngine> {
         .or_else(|| cat.engines.first())
 }
 
-pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
+pub(super) async fn caps(g: &Gateway, dir: SpeechDirection) -> Value {
     let mut engines = vec![];
     let mut chosen = None;
     let mut model = SpeechModelState::new(SpeechModelStatus::Unavailable);
@@ -106,8 +106,8 @@ pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
         }
         for engine in &cat.engines {
             let voices = match dir {
-                Direction::Synthesize => port.voices(engine.id.clone()).await.ok(),
-                Direction::Transcribe => None,
+                SpeechDirection::Synthesize => port.voices(engine.id.clone()).await.ok(),
+                SpeechDirection::Transcribe => None,
             };
             let VoiceEngine {
                 id,
@@ -122,7 +122,7 @@ pub(super) async fn caps(g: &Gateway, dir: Direction) -> Value {
             });
         }
     }
-    let synthesis = dir == Direction::Synthesize;
+    let synthesis = dir == SpeechDirection::Synthesize;
     let work = if synthesis {
         "synthesizing"
     } else {
@@ -192,7 +192,7 @@ fn keyword(value: &str) -> Option<&str> {
 async fn engine<'a>(
     g: &'a Gateway,
     req: &Request,
-    dir: Direction,
+    dir: SpeechDirection,
 ) -> Result<(&'a dyn Inference, SpeechEngine), ApiError> {
     let id = req.query_raw("engine");
     let id = id.as_deref().and_then(keyword);
@@ -260,13 +260,13 @@ pub(super) async fn check_session(
     })
 }
 
-fn model_query(dir: Direction, engine: &SpeechEngine, req: Option<&Request>) -> SpeechModel {
+fn model_query(dir: SpeechDirection, engine: &SpeechEngine, req: Option<&Request>) -> SpeechModel {
     let voice = req
-        .filter(|_| dir == Direction::Synthesize)
+        .filter(|_| dir == SpeechDirection::Synthesize)
         .and_then(|req| req.query_str("voice_id"));
     // An engine whose own assets are opt-in needs the same acceptance as a named voice,
     // so a client can accept terms before a download that starts without a voice.
-    let license_accepted = dir == Direction::Synthesize
+    let license_accepted = dir == SpeechDirection::Synthesize
         && req
             .and_then(|req| req.query_str("is_license_accepted"))
             .as_deref()
@@ -436,7 +436,7 @@ pub(super) fn submit<'a>(
         let (port, engine) = engine(g, req, dir).await?;
         let query = model_query(dir, &engine, None);
         let job = match dir {
-            Direction::Transcribe => {
+            SpeechDirection::Transcribe => {
                 check_model(port, query).await?;
                 let bytes = req.body_bytes().await?;
                 if !wav(bytes) {
@@ -459,7 +459,7 @@ pub(super) fn submit<'a>(
                 .await
                 .map_err(|e| ApiError::new(400, "transcription-failed", e.message()))?
             }
-            Direction::Synthesize => {
+            SpeechDirection::Synthesize => {
                 let work = speech_work(engine.id, fields(req.body_json().await?))?;
                 check_model(port, query).await?;
                 let failure = |e: ApiError| {
@@ -483,7 +483,7 @@ pub(super) fn submit<'a>(
     })
 }
 
-fn missing_job(dir: Direction, id: &str) -> ApiError {
+fn missing_job(dir: SpeechDirection, id: &str) -> ApiError {
     ApiError::new(404, "job-not-found", format!("unknown {} job", noun(dir))).extra("job_id", id)
 }
 
@@ -494,12 +494,8 @@ async fn job_row(g: &Gateway, id: &str) -> Result<Option<SpeechJob>, ApiError> {
     }
 }
 
-fn owns(job: &SpeechJob, dir: Direction) -> bool {
-    let own = match dir {
-        Direction::Synthesize => SpeechDirection::Synthesize,
-        Direction::Transcribe => SpeechDirection::Transcribe,
-    };
-    job.direction == Some(own)
+fn owns(job: &SpeechJob, dir: SpeechDirection) -> bool {
+    job.direction == Some(dir)
 }
 
 pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
@@ -523,7 +519,7 @@ pub(super) fn job<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFut
 fn audio<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "job-id");
-        let dir = Direction::Synthesize;
+        let dir = SpeechDirection::Synthesize;
         let row = job_row(g, &id).await?;
         let row = row
             .filter(|row| owns(row, dir))
@@ -558,8 +554,8 @@ pub(super) fn events<'a>(
         // An event producer can supply snapshots before an inference host is bound.
         if g.services().inference.is_none() && g.services().events.sources().is_some() {
             return match dir {
-                Direction::Synthesize => super::events::speech_job(g, req, p).await,
-                Direction::Transcribe => super::events::voice_job(g, req, p).await,
+                SpeechDirection::Synthesize => super::events::speech_job(g, req, p).await,
+                SpeechDirection::Transcribe => super::events::voice_job(g, req, p).await,
             };
         }
         let row = job_row(g, &id).await?;
@@ -632,7 +628,7 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
         if req.method == "GET" && g.services().inference.is_none() {
             return absent::voices(req);
         }
-        let (port, engine) = engine(g, req, Direction::Synthesize).await?;
+        let (port, engine) = engine(g, req, SpeechDirection::Synthesize).await?;
         if req.method == "GET" {
             let voices = port.voices(engine.id.clone()).await?;
             let engine = public_engine(&engine);
@@ -658,7 +654,7 @@ fn voices<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
 
 fn voice<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        let (port, engine) = engine(g, req, Direction::Synthesize).await?;
+        let (port, engine) = engine(g, req, SpeechDirection::Synthesize).await?;
         let id = path_id(p, "voice-id");
         let missing = || ApiError::new(404, "voice-not-found", "no imported voice with that id");
         if req.method == "PATCH" {
@@ -695,10 +691,10 @@ fn sample<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
     Box::pin(async move {
         let missing = || ApiError::new(404, "sample-not-found", "no sample for that voice");
         if g.services().inference.is_none() {
-            absent::engine(req, Direction::Synthesize)?;
+            absent::engine(req, SpeechDirection::Synthesize)?;
             return Err(missing());
         }
-        let (port, engine) = engine(g, req, Direction::Synthesize).await?;
+        let (port, engine) = engine(g, req, SpeechDirection::Synthesize).await?;
         let sample = port
             .voice_sample(engine.id, path_id(p, "voice-id"))
             .await
