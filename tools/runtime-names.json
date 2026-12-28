@@ -376,6 +376,7 @@
     "crates/gateway/vis-gateway-server/tests/extension_cli.rs": 1,
     "crates/gateway/vis-gateway-server/tests/start.rs": 2,
     "crates/gateway/vis-inference-c/c/Makefile.upstream": 12,
+    "crates/gateway/vis-inference-c/c/src/words.c": 1,
     "crates/gateway/vis-inference-c/c/tests/mk_tiny_model.py": 2,
     "crates/gateway/vis-inference-c/tools/convert.py": 1,
     "crates/gateway/vis-inference-c/tools/convert_gigaam.py": 1,
