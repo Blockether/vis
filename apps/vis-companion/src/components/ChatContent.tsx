@@ -2424,19 +2424,27 @@ export function QueuedPreview({ item, client, sid }: { item: QueuedTurn; client:
 }
 
 /** Never paint identity metadata or text supplied as an author name. */
-function authorLabel(author?: MessageAuthor): string {
-  if (!author || (author.kind !== 'member' && author.kind !== 'agent') || !/^[0-9a-f]{24}$/.test(author.label)) return 'Unknown author';
+function authorLabel(author?: MessageAuthor, unknown = 'Unknown author'): string {
+  if (!author || (author.kind !== 'member' && author.kind !== 'agent') || !/^[0-9a-f]{24}$/.test(author.label)) return unknown;
   return `${author.kind === 'member' ? 'Member' : 'Agent'} ${author.label.slice(0, 8)}`;
+}
+
+/** A token names no person, so a message without a name is from its reader. */
+function personLabel(author?: MessageAuthor, client?: GatewayClient): string {
+  return authorLabel(author, client?.isSignedIn ? 'Unknown author' : 'You');
 }
 
 /** One delivered message: its text, its stored pictures once read, else its chips. */
 function DeliveredMessage({
   message,
+  author,
   index,
   client,
   sid,
 }: {
   message: NonNullable<Step['user_input']>[number];
+  /** The name over this message, when the messages of the band have different authors. */
+  author?: string;
   index: number;
   client?: GatewayClient;
   sid?: string;
@@ -2451,7 +2459,7 @@ function DeliveredMessage({
     <div
       className={`min-w-0 break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
     >
-      <div className="face-app type-turn-meta emphasis-strong text-code-syntax-number" data-message-author>{authorLabel(message.author)}</div>
+      {author && <div className="face-app type-turn-meta emphasis-strong text-code-syntax-number" data-message-author>{author}</div>}
       {/* The person already saw these pictures: each is a chip in the line, like a paste. */}
       <UserMessageParts
         parts={parseUserMessage(deliveredText(message))}
@@ -2471,7 +2479,8 @@ const requestText = `block break-words type-request ${PROSE}`;
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
  * start of `step`, so they paint above that step's reasoning. They look like the
- * request bubble, under one `Queued` header with the step they reached.
+ * request bubble, under one `Queued` header with the step they reached. One author
+ * leads that header.
  */
 function DeliveredUserInputBand({
   messages,
@@ -2484,9 +2493,12 @@ function DeliveredUserInputBand({
   client?: GatewayClient;
   sid?: string;
 }) {
+  const authors = messages.map((message) => personLabel(message.author, client));
+  const only = authors.every((author) => author === authors[0]) ? authors[0] : undefined;
   return (
     <div className={`${requestBand} mb-(--layout-xs)`} data-search-side="request" data-transcript-user-input>
       <div className="mb-(--layout-hairline) flex min-h-6 items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
+        {only && <span className="text-code-syntax-number" data-message-author>{only}</span>}
         <span className="text-accent-ink">Queued</span>
         <span className="emphasis-regular text-dialog-hint"> · sent now · iter {step}</span>
       </div>
@@ -2495,6 +2507,7 @@ function DeliveredUserInputBand({
           <DeliveredMessage
             key={key}
             message={message}
+            author={only ? undefined : authors[index]}
             index={index}
             client={client}
             sid={sid}
@@ -5178,8 +5191,7 @@ function CouncilPreview({ turn }: { turn: HeldTurn }) {
 function CouncilReply({ turn, client, compact }: { turn: HeldTurn; client?: GatewayClient; compact: boolean }) {
   const { council } = turn;
   const openSession = useOpenSession();
-  const label = turn.author && authorLabel(turn.author);
-  const sender = label ? { short: label, full: label } : councilSender(council) ?? { short: 'Council', full: 'Council' };
+  const sender = councilSender(council, turn.author && authorLabel(turn.author));
   const sid = council?.author_session_id;
   const linked = openSession && sid;
   return (
@@ -5784,7 +5796,7 @@ function UserMediaAttachments({
 }
 
 function UserMessageHeading({ position, createdAt, parts, author }: {
-  author?: MessageAuthor;
+  author: string;
   position?: number;
   createdAt?: number;
   parts: UserMessagePart[];
@@ -5792,7 +5804,7 @@ function UserMessageHeading({ position, createdAt, parts, author }: {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div className="mb-(--layout-hairline) flex min-h-6 flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number">
-      <span data-message-author>{authorLabel(author)}</span>
+      <span data-message-author>{author}</span>
       <MessageActions text={userCopyText(parts)} />
       <div className="ml-auto">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
@@ -5814,7 +5826,7 @@ function UserCouncilMessageBody({ council, content }: { council?: TurnCouncil; c
     <>
       {council.entries.map((entry, index) => (
         <div key={entry.entry_id} className={index ? 'mt-(--layout-sm)' : undefined}>
-          {entry.author && <div className="face-app type-turn-meta emphasis-strong text-dialog-hint" data-message-author>{authorLabel(entry.author)}</div>}
+          {entry.author && <div className="face-app type-turn-meta emphasis-strong text-dialog-hint" data-message-author>{councilSender(entry, authorLabel(entry.author)).full}</div>}
           <CouncilRequestBody>{entry.content}</CouncilRequestBody>
         </div>
       ))}
@@ -5828,7 +5840,7 @@ type UserMessageProps = {
   attachments?: HeldAttachment[];
   position?: number;
   createdAt?: number;
-  /** With `sid` and `turnId`: reads the bytes that a transcript row left in the store. */
+  /** Tells whether the reader signs in. With `sid` and `turnId`: reads the bytes that a transcript row left in the store. */
   client?: GatewayClient;
   sid?: string;
   turnId?: string;
@@ -5850,14 +5862,14 @@ function RequestText({ parts, children }: { parts: UserMessagePart[]; children: 
  */
 export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
 
-  const { children, attachments, position, createdAt, sid, turnId, author } = props;
+  const { children, attachments, position, createdAt, client, sid, turnId, author } = props;
   const hasUserAttachments = attachments?.some((a) => (a.source ?? 'user') === 'user') ?? false;
   if (hasUserAttachments) return <RichUserMessage {...props} />;
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
     <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={author} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={personLabel(author, client)} />
       <RequestText parts={parts}>
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </RequestText>
@@ -5884,7 +5896,7 @@ function RichUserMessage({
   );
   return (
     <article className={requestArticle} data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={author} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} author={personLabel(author, client)} />
       <RichMessageBody parts={parts} attachments={userAttachments} client={client} sid={sid} turnId={turnId} />
     </article>
   );

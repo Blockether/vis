@@ -113,7 +113,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     const [request, answer] = view.container.querySelectorAll('article[data-transcript-message]');
     const requestHeader = request.firstElementChild as HTMLElement;
     expect(request.querySelectorAll('[data-message-actions]')).toHaveLength(1);
-    expect(requestHeader).toHaveTextContent(/^Unknown authorT28/);
+    expect(requestHeader).toHaveTextContent(/^YouT28/);
     expect(answer.firstElementChild).toHaveTextContent(/^VisT28/);
     // User report: the band indented its text. It bleeds to the column edge, so its text keeps the line of the answer.
     expect(request).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
@@ -126,7 +126,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(answer.firstElementChild!.querySelector('.ml-auto')).toHaveTextContent('T28');
     const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
     expect(requestHeader).toHaveClass('justify-start');
-    expect(requestActions.previousElementSibling).toHaveTextContent('Unknown author');
+    expect(requestActions.previousElementSibling).toHaveTextContent('You');
     expect(requestActions.nextElementSibling).toHaveClass('ml-auto');
     expect(requestActions.nextElementSibling).toHaveTextContent('T28');
     expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
@@ -473,7 +473,7 @@ it('keeps a request with an image in the same square column as a named reply', (
   </>);
   const [request, reply] = view.container.querySelectorAll('article[data-transcript-message]');
   expect(request).toHaveClass('bg-code', 'rounded-none');
-  expect(request.firstElementChild).toHaveTextContent('Unknown author');
+  expect(request.firstElementChild).toHaveTextContent('You');
   expect(request.querySelector('[data-search-text] .ml-auto, .rounded-2xl')).toBeNull();
   expect(request.querySelector('[data-image] [data-slot="inline-button"]')).toHaveClass('bg-accent-surface');
   expect(reply.firstElementChild).toHaveTextContent('Ada');

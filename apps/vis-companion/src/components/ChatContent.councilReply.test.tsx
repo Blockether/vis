@@ -22,13 +22,27 @@ const turn = {
 } as unknown as HeldTurn;
 
 describe('Council reply', () => {
-  it.each([false, true])('shows each Council sender alias at phone width %s', (phone) => {
+  // User report 2026-12-28: `Agent 0a4afeb4` did not tell which session wrote.
+  it('names each Council sender by the title of its session', () => {
+    const entry = authorFixture.council_entry as TurnCouncilEntry;
+    const council = { ...turn.council!, entries: [
+      { ...entry, author_title: 'Anti injection' },
+      { ...entry, entry_id: 3, author_title: 'A long title of the second sender', content: 'Second.' },
+    ] };
+    render(<AssistantMessage turn={{ ...turn, council, author: entry.author }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Anti injection' }));
+    expect([...screen.getByRole('dialog').querySelectorAll('[data-message-author]')].map(node => node.textContent)).toEqual([
+      'Anti injection', 'A long title of the second sender',
+    ]);
+  });
+
+  it.each([false, true])('shows the alias of a Council sender without a title at phone width %s', (phone) => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: phone && query === '(width < 40rem)',
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
     }));
     const entry = authorFixture.council_entry as TurnCouncilEntry;
-    const council = { ...turn.council!, author_title: 'Private session title', entries: [
+    const council = { ...turn.council!, author_title: undefined, entries: [
       entry,
       { ...entry, entry_id: 3, content: 'No verified sender.', author: { kind: 'unknown' } as const },
     ] };
@@ -39,7 +53,6 @@ describe('Council reply', () => {
       expect([...preview.querySelectorAll('[data-message-author]')].map(node => node.textContent)).toEqual([
         'Agent 0a4afeb4', 'Unknown author',
       ]);
-      expect(document.body).not.toHaveTextContent('Private session title');
     } finally {
       vi.unstubAllGlobals();
     }

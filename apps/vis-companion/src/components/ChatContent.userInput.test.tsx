@@ -9,18 +9,25 @@ import { attachmentPreview } from '../test-wire';
 import type { MessageAuthor, Step } from '../lib/wire.generated';
 import authorFixture from '../../../../contract/fixtures/message-authors.json';
 
-it.each([false, true])('labels stored and delivered authors at phone width %s', (phone) => {
+// User report 2026-12-28: with a token, each message that you sent said `Unknown author`.
+it.each([
+  { phone: false, isSignedIn: false, unnamed: 'You' },
+  { phone: true, isSignedIn: false, unnamed: 'You' },
+  { phone: false, isSignedIn: true, unnamed: 'Unknown author' },
+])('names a message without an author $unnamed when the reader signed in is $isSignedIn', ({ phone, isSignedIn, unnamed }) => {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: phone && query === '(width < 40rem)',
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
   }));
+  const client = { isSignedIn } as unknown as GatewayClient;
   try {
     const { container } = render(<>
-      <UserMessage author={authorFixture.start.author as MessageAuthor}>{authorFixture.start.request}</UserMessage>
-      <StepTrace whole steps={[authorFixture.step as Step]} />
+      <UserMessage client={client}>An old message.</UserMessage>
+      <UserMessage client={client} author={authorFixture.start.author as MessageAuthor}>{authorFixture.start.request}</UserMessage>
+      <StepTrace whole client={client} steps={[authorFixture.step as Step]} />
     </>);
     expect(Array.from(container.querySelectorAll('[data-message-author]'), node => node.textContent)).toEqual([
-      'Member 3d505643', 'Member 3d505643', 'Unknown author',
+      unnamed, 'Member 3d505643', 'Member 3d505643', unnamed,
     ]);
   } finally {
     vi.unstubAllGlobals();
@@ -94,8 +101,8 @@ describe('a queued message delivered into the turn', () => {
     // User report: the band said `step N`; the transcript counts iterations, so it says `iter N`.
     // User report: `You` sat on its own row below `Queued`; it now leads the header row.
     expect(band).toHaveClass('bg-code', 'rounded-none', 'bleed-band');
-    expect(band?.firstElementChild).toHaveTextContent(/^Queued/);
-    expect(band?.querySelector('[data-message-author]')).toHaveTextContent('Unknown author');
+    expect(band?.firstElementChild).toHaveTextContent(/^YouQueued/);
+    expect(band?.querySelectorAll('[data-message-author]')).toHaveLength(1);
     expect(band?.querySelector('.ml-auto, .text-right')).toBeNull();
     expect(band?.querySelectorAll(':scope > div')).toHaveLength(2);
     expect(band?.textContent).toContain('Also check the lint config.');

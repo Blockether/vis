@@ -2261,7 +2261,7 @@ export class GatewayClient {
   /** The walls cut from `headSpaceRows`, by root, so one head answers one page object. */
   private headWall: SpacePage | null = null;
   /** Whether this browser signs in here with its own keys. A token goes first. */
-  private readonly isSignedIn: boolean;
+  readonly isSignedIn: boolean;
   /** Whether this person is a guest. The host, its models and its settings stay closed for a guest. */
   readonly isMember: boolean;
   /** Names the saved copies of this gateway. A signed-in person has own ones. */

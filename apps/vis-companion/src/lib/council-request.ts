@@ -1,15 +1,13 @@
-import type { TurnCouncil } from './wire.generated';
+import type { TurnCouncil, TurnCouncilEntry } from './wire.generated';
 
 /** Full Council text in arrival order, or the entry from an older gateway. */
 export function councilRequestContent(council?: TurnCouncil): string | undefined {
   return council?.entries?.length ? council.entries.map(({ content }) => content).join('\n\n') : council?.content;
 }
 
-/** The sender of a Council message: the title of its session, or its short id. */
-export function councilSender(council?: TurnCouncil): { short: string; full: string } | undefined {
-  if (!council) return undefined;
-  const full = council.author_title?.trim() || council.author_session_id?.slice(0, 8) || '';
-  if (!full) return undefined;
+/** The sender of a Council message: the title of its session, else its author label, else its short id. */
+export function councilSender(council?: TurnCouncil | TurnCouncilEntry, label?: string): { short: string; full: string } {
+  const full = council?.author_title?.trim() || label || council?.author_session_id?.slice(0, 8) || 'Council';
   return { short: shortTitle(full), full };
 }
 
