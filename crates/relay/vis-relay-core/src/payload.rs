@@ -134,7 +134,7 @@ pub(super) fn notification(push: &Push<'_>, android_token: Option<&str>) -> Opti
             },
         }));
     }
-    data.shift_remove("aps");
+    data.retain(|key, _| key != "aps");
     Some(Document::Apple(Apple {
         data,
         aps: Aps {
