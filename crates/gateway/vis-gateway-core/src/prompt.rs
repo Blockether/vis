@@ -192,6 +192,19 @@ pub fn whitespace(c: char) -> bool {
     matches!(c, '\t'..='\r' | '\u{001c}'..=' ' | '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}')
 }
 
+/// True for a slash command and for a shell command.
+pub fn command_request(text: &str) -> bool {
+    let text = trim_command_start(text);
+    text.strip_prefix('/')
+        .and_then(|s| s.as_bytes().first())
+        .is_some_and(u8::is_ascii_alphabetic)
+        || text.strip_prefix('!').is_some_and(|s| !blank(s))
+}
+
+pub fn trim_command_start(text: &str) -> &str {
+    text.trim_start_matches(whitespace)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

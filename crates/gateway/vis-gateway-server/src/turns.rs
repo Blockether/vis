@@ -1035,7 +1035,7 @@ impl NativeTurns {
             // A slash command, a Council turn and a resumed turn get no title.
             let model_turn = turn.council_entry_id.is_none()
                 && execution.route.is_some()
-                && !queue::command_request(&turn.input.request);
+                && !vis_gateway_core::prompt::command_request(&turn.input.request);
             let predict = model_turn && child.is_none() && replay.is_none();
             let request = turn.input.request.clone();
             this.title_at_start(

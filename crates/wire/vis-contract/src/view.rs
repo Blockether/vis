@@ -51,19 +51,101 @@ impl LiveView {
 }
 
 /// An app without its body: `view.json` `/$defs/live_view_summary`.
-#[derive(Clone, Copy, Debug)]
-pub struct LiveViewSummary<'a>(pub &'a LiveView);
+#[derive(Clone, Debug)]
+pub struct LiveViewSummary<'a> {
+    pub view: &'a LiveView,
+    pub drafts: Vec<DraftEntry>,
+}
+
+impl<'a> From<&'a LiveView> for LiveViewSummary<'a> {
+    fn from(view: &'a LiveView) -> Self {
+        let drafts = view.drafts();
+        Self { view, drafts }
+    }
+}
 
 impl serde::Serialize for LiveViewSummary<'_> {
     fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
-        let mut view = serde_json::to_value(self.0).map_err(serde::ser::Error::custom)?;
+        let mut view = serde_json::to_value(self.view).map_err(serde::ser::Error::custom)?;
         if let Some(fields) = view.as_object_mut() {
             for body in ["nodes", "log", "submissions", "agent_note"] {
                 fields.remove(body);
             }
             fields.insert("is_summary".into(), true.into());
+            if !self.drafts.is_empty() {
+                let drafts: Vec<_> = self.drafts.iter().take(SUMMARY_DRAFTS).collect();
+                fields.insert("drafts".into(), serde_json::json!(drafts));
+            }
         }
         view.serialize(out)
+    }
+}
+
+/// The most drafts in the summary of an app.
+const SUMMARY_DRAFTS: usize = 200;
+
+impl LiveView {
+    /// The saved drafts of the people, in reading order. A closed app gives none to a message.
+    #[must_use]
+    pub fn drafts(&self) -> Vec<DraftEntry> {
+        let mut drafts = Vec::new();
+        if self.is_closed != Some(true) {
+            collect_drafts(&self.nodes, &mut drafts);
+        }
+        drafts
+    }
+}
+
+fn collect_drafts(nodes: &[serde_json::Value], found: &mut Vec<DraftEntry>) {
+    for node in nodes {
+        let has_draft = |thread: &&serde_json::Value| is_text(thread.get("draft"));
+        let threads = thread_rows(node).iter().filter(has_draft);
+        for thread in threads.filter_map(read_thread) {
+            let node_id = node.get("id").and_then(serde_json::Value::as_str);
+            found.extend(thread.into_draft(node_id.unwrap_or_default()));
+        }
+        collect_drafts(rows(node, "children"), found);
+    }
+}
+
+fn is_text(value: Option<&serde_json::Value>) -> bool {
+    value.is_some_and(serde_json::Value::is_string)
+}
+
+fn rows<'a>(node: &'a serde_json::Value, key: &str) -> &'a [serde_json::Value] {
+    let rows = node.get(key).and_then(serde_json::Value::as_array);
+    rows.map_or(&[], Vec::as_slice)
+}
+
+/// The JSON of each thread of `node`.
+fn thread_rows(node: &serde_json::Value) -> &[serde_json::Value] {
+    match node.get("type").and_then(serde_json::Value::as_str) {
+        Some("thread") => std::slice::from_ref(node),
+        Some("diff" | "canvas") => rows(node, "threads"),
+        _ => &[],
+    }
+}
+
+fn read_thread(row: &serde_json::Value) -> Option<Thread> {
+    <Thread as serde::Deserialize>::deserialize(row).ok()
+}
+
+impl Thread {
+    /// The threads of `node`: those of a diff or a canvas, or the thread node itself.
+    #[must_use]
+    pub fn all_of(node: &serde_json::Value) -> Vec<Self> {
+        thread_rows(node).iter().filter_map(read_thread).collect()
+    }
+
+    /// The saved draft. The messages of the thread are what it answers.
+    fn into_draft(self, node_id: &str) -> Option<DraftEntry> {
+        let messages: Vec<_> = self.messages.into_iter().map(|row| row.body).collect();
+        Some(DraftEntry {
+            anchor: self.anchor,
+            item_id: self.item_id,
+            quote: (!messages.is_empty()).then(|| messages.join("\n\n")),
+            ..DraftEntry::new(node_id.to_owned(), self.id, self.draft?)
+        })
     }
 }
 

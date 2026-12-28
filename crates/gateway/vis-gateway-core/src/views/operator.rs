@@ -1,7 +1,10 @@
 //! What a person does with an open view.
 
 use super::{
-    Edit, Ending, Entry, ViewRegistry, id, invalid, logic,
+    Desk, Edit, Ending, Entry, ViewRegistry,
+    comments::{COMMENTS, Place, Saved, post_drafts, save_draft, thread_nodes},
+    delivery::tell_agent,
+    id, invalid, logic,
     materialize::matches,
     node::{Kind, Node, find, flatten, submit_scope},
     nonblank,
@@ -17,8 +20,8 @@ use vis_contract::{
     open::Object,
     view::{
         EachCopy, LiveView, OperatorAction, OperatorActionActivate, OperatorActionChange,
-        OperatorActionDraft, OperatorActionSubmit, SettlementReason, Submission, SubmissionStatus,
-        SubmissionValue, ViewEvent, ViewEventKind, ViewOutcome, ViewRefusal,
+        OperatorActionDraft, OperatorActionSubmit, SettlementReason, Submission, SubmissionComment,
+        SubmissionStatus, SubmissionValue, ViewEvent, ViewEventKind, ViewOutcome, ViewRefusal,
     },
 };
 
@@ -200,15 +203,7 @@ impl ViewRegistry {
             return Err(ViewRefusal::Closed.into());
         }
         let is_app = entry.is_app();
-        let is_connect = matches!(action, OperatorAction::Connect);
-        if is_connect && is_app && entry.is_extension_owned() {
-            return if self.reconnect_extension(gw, entry).await? {
-                Ok(outcome)
-            } else {
-                Err(ViewRefusal::Disconnected.into())
-            };
-        }
-        if entry.is_stale() {
+        if entry.is_stale() && !(is_app && waits_for_owner(&action)) {
             return Err(ViewRefusal::Disconnected.into());
         }
         let act = Act {
@@ -223,14 +218,7 @@ impl ViewRegistry {
                 act.submit(request).await
             }
             OperatorAction::Interrupt(request) if !is_app => {
-                let mut ending = Ending::of(SettlementReason::Interrupted);
-                ending.note = request
-                    .note
-                    .as_deref()
-                    .and_then(nonblank)
-                    .map(str::to_owned);
-                self.close(gw, entry, ending, true).await?;
-                Ok(act.outcome)
+                act.interrupt(request.note.as_deref()).await
             }
             OperatorAction::Change(request) => act.change(request).await,
             OperatorAction::Select { node_id, item_ids } => act.select(node_id, item_ids).await,
@@ -242,9 +230,8 @@ impl ViewRegistry {
                 base_seq,
             } => act.reorder(node_id, &item_id, before_id.as_deref(), base_seq),
             OperatorAction::Shortcut { key } if is_app => act.shortcut(key),
-            OperatorAction::Draft(request) if is_app => act.draft(request),
-            // Only the owner of an extension app can come back.
-            OperatorAction::Connect if is_app => Err(ViewRefusal::Disconnected.into()),
+            OperatorAction::Draft(request) if is_app => act.draft(request).await,
+            OperatorAction::Connect if is_app => act.connect().await,
             OperatorAction::Submit(_)
             | OperatorAction::Interrupt(_)
             | OperatorAction::Shortcut { .. }
@@ -260,8 +247,6 @@ impl ViewRegistry {
             ViewRefusal::Stale
         } else if !entry.is_open() {
             ViewRefusal::Closed
-        } else if entry.is_stale() {
-            ViewRefusal::Disconnected
         } else if seq != entry.sequence() {
             ViewRefusal::Stale
         } else {
@@ -299,7 +284,7 @@ impl<'a> Act<'a> {
     ) -> Step<u64> {
         let mut refusal = ViewRefusal::Closed;
         let edit = |view: &LiveView| {
-            if base.is_some_and(|base| view.seq != base) {
+            if self.entry.is_written(id, base) {
                 refusal = ViewRefusal::Conflict;
                 return Ok(None);
             }
@@ -315,7 +300,6 @@ impl<'a> Act<'a> {
 
     async fn change(mut self, request: OperatorActionChange) -> Step<ViewOutcome> {
         let base = request.base_seq.filter(|_| self.view.is_app());
-        self.based_on(base)?;
         let id = request.node_id;
         let target = self.target(&id)?;
         if !target.kind().is_field() {
@@ -380,7 +364,7 @@ impl<'a> Act<'a> {
             };
             self.edit_node(&id, None, edit).await?;
         } else {
-            self.entry.event(event, self.now());
+            self.entry.event(&Desk::of(self.gw), event);
         }
         self.outcome.node_id = Some(id);
         Ok(self.outcome)
@@ -396,7 +380,7 @@ impl<'a> Act<'a> {
         self.based_on(Some(base))?;
         let target = find(&self.view.nodes, &id);
         let event = logic::reorder(target, &id, item, before)?;
-        self.entry.event(event, self.now());
+        self.entry.event(&Desk::of(self.gw), event);
         self.outcome.node_id = Some(id);
         Ok(self.outcome)
     }
@@ -409,26 +393,73 @@ impl<'a> Act<'a> {
         event.action.clone_from(&bound.action);
         event.node_id.clone_from(&bound.node_id);
         event.key = Some(key.clone());
-        self.entry.event(event, self.now());
+        self.entry.event(&Desk::of(self.gw), event);
         self.outcome.key = Some(key);
         Ok(self.outcome)
     }
 
-    fn draft(mut self, request: OperatorActionDraft) -> Step<ViewOutcome> {
-        self.based_on(request.base_seq)?;
-        self.target(&request.node_id)?;
-        let thread = request.thread_id.as_deref().and_then(nonblank);
-        let thread = match thread {
-            Some(id) => id.to_owned(),
-            None => id(self.gw)?,
+    /// Call the owner back. Only the one of an extension app can come.
+    async fn connect(self) -> Step<ViewOutcome> {
+        let is_back = self.entry.is_extension_owned()
+            && self.views.reconnect_extension(self.gw, self.entry).await?;
+        if is_back {
+            Ok(self.outcome)
+        } else {
+            Err(ViewRefusal::Disconnected.into())
+        }
+    }
+
+    async fn interrupt(self, note: Option<&str>) -> Step<ViewOutcome> {
+        let mut ending = Ending::of(SettlementReason::Interrupted);
+        ending.note = note.and_then(nonblank).map(str::to_owned);
+        self.views.close(self.gw, self.entry, ending, true).await?;
+        Ok(self.outcome)
+    }
+
+    async fn draft(mut self, request: OperatorActionDraft) -> Step<ViewOutcome> {
+        let id = request.node_id;
+        let place = Place {
+            thread_id: request.thread_id,
+            anchor: request.anchor,
+            item_id: request.item_id,
         };
-        let mut event = ViewEvent::of(ViewEventKind::Draft);
-        event.node_id = Some(request.node_id);
-        event.thread_id = Some(thread.clone());
-        event.item_id = request.item_id;
-        event.is_removed = Some(request.body.is_none());
-        self.entry.event(event, self.now());
-        self.outcome.thread_id = Some(thread);
+        let new_id = super::id(self.gw)?;
+        let mut refusal = ViewRefusal::Closed;
+        let mut saved = Saved::default();
+        let mut seen = None;
+        let make = |view: &LiveView| {
+            let Some(node) = find(&view.nodes, &id) else {
+                refusal = ViewRefusal::UnknownNode;
+                return Ok(None);
+            };
+            if is_revised(&[node], request.revision.as_deref()) {
+                refusal = ViewRefusal::StaleRevision;
+                return Ok(None);
+            }
+            if self.entry.is_written(&id, request.base_seq) {
+                refusal = ViewRefusal::Conflict;
+                return Ok(None);
+            }
+            saved = save_draft(node, &place, request.body.as_deref(), new_id)
+                .map_err(|why| invalid_action(self.entry.id(), &why))?;
+            seen = Some(view.seq);
+            let Some(op) = saved.op.take() else {
+                return Ok(None);
+            };
+            let mut event = ViewEvent::of(ViewEventKind::Draft);
+            event.node_id = Some(id.clone());
+            event.thread_id.clone_from(&saved.thread_id);
+            event.item_id.clone_from(&place.item_id);
+            event.is_removed = Some(request.body.is_none());
+            Ok(Some(Edit {
+                ops: vec![op],
+                event: Some(event),
+            }))
+        };
+        let seq = self.views.edit(self.gw, self.entry, make).await?;
+        self.outcome.seq = Some(seq.or(seen).ok_or(refusal)?);
+        self.outcome.thread_id = saved.thread_id;
+        self.outcome.node_id = Some(id);
         Ok(self.outcome)
     }
 
@@ -439,10 +470,11 @@ impl<'a> Act<'a> {
             return Ok(self.received(old));
         }
         let is_app = self.view.is_app();
-        self.based_on(request.base_seq.filter(|_| is_app))?;
-        let nodes = &self.view.nodes;
-        let node = request.node_id.as_deref().and_then(|id| find(nodes, id));
-        let button = node.filter(|node| node.is_submit_button());
+        let Taken {
+            button,
+            inputs,
+            threads,
+        } = Taken::of(&self.view, &request);
         if !is_app && button.is_none() {
             let why = "submit requires the node_id of a submit button";
             return Err(invalid_action(self.entry.id(), why).into());
@@ -450,14 +482,9 @@ impl<'a> Act<'a> {
         if button.is_some_and(Node::is_disabled) {
             return Err(ViewRefusal::Disabled.into());
         }
-        let scope = match button.and_then(Node::id) {
-            Some(id) => submit_scope(nodes, id).unwrap_or(nodes),
-            None if request.node_id.is_none() => nodes,
-            // Another node sends no inputs.
-            None => &[],
-        };
-        let mut inputs = flatten(scope);
-        inputs.retain(|node| node.kind().is_field());
+        if is_app {
+            check_picture(self.entry, &request, &inputs, &threads)?;
+        }
         let values = given_values(&inputs, &request.values);
         if is_missing(&inputs, &values) {
             return Err(ViewRefusal::MissingValues.into());
@@ -467,25 +494,27 @@ impl<'a> Act<'a> {
             // A secret handle needs the host. Never copy a secret into a View event or row.
             return Err(ViewRefusal::Unsupported.into());
         }
-        self.views.submit_refusal(self.entry, self.view.seq)?;
         let checked = self.checked_inputs(&inputs);
+        // The owner of an app gets the submission later, but only a running owner checks it.
+        if self.entry.is_stale() && (!is_app || !checked.is_empty()) {
+            return Err(ViewRefusal::Disconnected.into());
+        }
+        self.views.submit_refusal(self.entry, self.view.seq)?;
         if !checked.is_empty()
             && let Some(old) = self.validate(&request, key, checked, &values).await?
         {
             return Ok(self.received(old));
         }
-        let mut ops = Vec::new();
-        if let Some(button) = button
-            && let Some(id) = button.id()
-        {
-            ops.push(click(button, id));
+        let mut ops = sent_ops(button, &inputs, &values);
+        if !is_app {
+            return self.record(request, values, ops, None).await;
         }
-        for node in inputs.iter().filter(|node| !node.is_secret()) {
-            let id = node.id().unwrap_or_default();
-            let value = values.get(id).cloned().unwrap_or_default();
-            ops.push(Op::node(Verb::SetValue, id, [("value", value)]));
-        }
-        self.record(request, values, ops).await
+        let id = id(self.gw)?;
+        let posted = post_drafts(&threads, &id, self.now(), || super::id(self.gw))?;
+        ops.extend(posted.ops);
+        let receipt = self.receipt(&request, id, &values, &posted.comments);
+        let sent = Some((receipt, posted.comments));
+        self.record(request, values, ops, sent).await
     }
 
     /// The outcome of a submission that the app has.
@@ -533,7 +562,7 @@ impl<'a> Act<'a> {
         event.request_id = Some(ticket.id.clone());
         event.values = Some(values.clone());
         event.node_id.clone_from(&request.node_id);
-        entry.event(event, self.now());
+        entry.event(&Desk::of(self.gw), event);
         loop {
             let serial = entry.feed.signal.serial();
             if let Some(key) = key
@@ -544,6 +573,9 @@ impl<'a> Act<'a> {
                 return Ok(Some(old.clone()));
             }
             self.views.submit_refusal(entry, self.view.seq)?;
+            if entry.is_stale() {
+                return Err(ViewRefusal::Disconnected.into());
+            }
             let errors = ticket.errors();
             let left = deadline.saturating_sub(clock.monotonic_ms());
             if let Some(errors) = errors {
@@ -562,18 +594,19 @@ impl<'a> Act<'a> {
         }
     }
 
-    /// Record a checked submission with the changes `ops` of the picture.
+    /// Record a checked submission with the changes `ops` of the picture. An app keeps the
+    /// receipt `sent`, and its owner gets each comment.
     async fn record(
         mut self,
         request: OperatorActionSubmit,
         values: Object,
         mut ops: Vec<Op>,
+        sent: Option<(Submission, Vec<SubmissionComment>)>,
     ) -> Step<ViewOutcome> {
         let mut event = ViewEvent::of(ViewEventKind::Submit);
         event.node_id.clone_from(&request.node_id);
-        let is_app = self.view.is_app();
-        let receipt = is_app.then(|| self.receipt(&request, &values));
-        let mut receipt = receipt.transpose()?;
+        let (mut receipt, comments) = sent.unzip();
+        event.comments = comments;
         if let Some(new) = &receipt {
             event.submission_id = Some(new.id.clone());
             ops.push(Op::submission(new.clone())?);
@@ -602,6 +635,9 @@ impl<'a> Act<'a> {
             return Err(refusal.into());
         }
         self.outcome.node_id = request.node_id;
+        if let Some(sent) = receipt.as_ref().filter(|_| seq.is_some()) {
+            tell_agent(self.gw, self.entry, sent);
+        }
         if receipt.is_some() {
             self.outcome.seq = Some(seq.unwrap_or_else(|| self.entry.sequence()));
             self.outcome.submission = receipt;
@@ -612,9 +648,10 @@ impl<'a> Act<'a> {
     fn receipt(
         &self,
         request: &OperatorActionSubmit,
+        id: String,
         values: &Object,
-    ) -> Result<Submission, ApiError> {
-        let id = id(self.gw)?;
+        comments: &[SubmissionComment],
+    ) -> Submission {
         let key = request.idempotency_key.as_deref().and_then(nonblank);
         let key = key.unwrap_or(&id).to_owned();
         let now = self.now();
@@ -624,11 +661,86 @@ impl<'a> Act<'a> {
             value: Some(value.clone()).filter(|value| !value.is_null()),
         });
         receipt.values = Some(values.collect());
-        receipt.comments = Some(Vec::new());
+        receipt.comments = Some(comments.iter().take(COMMENTS).cloned().collect());
         receipt.node_id.clone_from(&request.node_id);
         receipt.revision.clone_from(&request.revision);
-        Ok(receipt)
+        receipt
     }
+}
+
+/// True for what a person can do with an app while its owner is away.
+const fn waits_for_owner(action: &OperatorAction) -> bool {
+    use OperatorAction::{Connect, Draft, Submit};
+    matches!(action, Connect | Draft(_) | Submit(_))
+}
+
+/// What a submission takes from the picture.
+struct Taken<'a> {
+    button: Option<Node<'a>>,
+    inputs: Vec<Node<'a>>,
+    /// The nodes whose drafts a Send of an app posts.
+    threads: Vec<Node<'a>>,
+}
+
+impl<'a> Taken<'a> {
+    fn of(view: &'a LiveView, request: &OperatorActionSubmit) -> Self {
+        let nodes = &view.nodes;
+        let node = request.node_id.as_deref().and_then(|id| find(nodes, id));
+        let button = node.filter(|node| node.is_submit_button());
+        let scope = match button.and_then(Node::id) {
+            Some(id) => submit_scope(nodes, id).unwrap_or(nodes),
+            None if request.node_id.is_none() => nodes,
+            // Another node sends no inputs.
+            None => &[],
+        };
+        let commented = node.filter(|node| node.kind().has_threads());
+        let mut threads = commented.map_or_else(|| thread_nodes(scope), |node| vec![node]);
+        if !view.is_app() {
+            threads.clear();
+        }
+        let mut inputs = flatten(scope);
+        inputs.retain(|node| node.kind().is_field());
+        Self {
+            button,
+            inputs,
+            threads,
+        }
+    }
+}
+
+/// Refuse a Send of what the person did not see.
+fn check_picture(
+    entry: &Entry,
+    request: &OperatorActionSubmit,
+    inputs: &[Node<'_>],
+    threads: &[Node<'_>],
+) -> Result<(), ViewRefusal> {
+    if is_revised(threads, request.revision.as_deref()) {
+        return Err(ViewRefusal::StaleRevision);
+    }
+    let mut sent = inputs.iter().chain(threads).filter_map(|node| node.id());
+    if sent.any(|id| entry.is_written(id, request.base_seq)) {
+        return Err(ViewRefusal::Conflict);
+    }
+    Ok(())
+}
+
+/// The click on the button and the values of the inputs.
+fn sent_ops(button: Option<Node<'_>>, inputs: &[Node<'_>], values: &Object) -> Vec<Op> {
+    let clicked = button.and_then(|button| Some(click(button, button.id()?)));
+    let shown = inputs.iter().filter(|node| !node.is_secret());
+    let values = shown.map(|node| {
+        let id = node.id().unwrap_or_default();
+        let value = values.get(id).cloned().unwrap_or_default();
+        Op::node(Verb::SetValue, id, [("value", value)])
+    });
+    clicked.into_iter().chain(values).collect()
+}
+
+/// True when no diff of `nodes` shows the version that the person reviewed.
+fn is_revised(nodes: &[Node<'_>], reviewed: Option<&str>) -> bool {
+    let mut shown = nodes.iter().filter_map(|node| node.revision()).peekable();
+    reviewed.is_some_and(|reviewed| shown.peek().is_some() && shown.all(|new| new != reviewed))
 }
 
 fn press(id: &str, copy: Option<EachCopy>) -> ViewEvent {

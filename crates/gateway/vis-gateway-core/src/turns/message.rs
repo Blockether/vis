@@ -52,7 +52,8 @@ impl Submission {
             return Err(invalid("invalid request"));
         }
         let message: Self = serde_json::from_value(body).map_err(|_| invalid("invalid request"))?;
-        if blank(&message.request) {
+        // The saved comments of an app can be all that a message has.
+        if blank(&message.request) && message.comments.is_empty() {
             return Err(invalid("request must be a non-blank string"));
         }
         Ok(Self {
@@ -60,6 +61,19 @@ impl Submission {
             turn_root: None,
             ..message
         })
+    }
+
+    /// Add the text of saved comments, also to what a client shows of the message.
+    pub fn add_comments(&mut self, comments: &str) {
+        let texts = [Some(&mut self.request), self.display_request.as_mut()];
+        for text in texts.into_iter().flatten() {
+            if blank(text) {
+                text.clear();
+            } else {
+                text.push_str("\n\n");
+            }
+            text.push_str(comments);
+        }
     }
 
     /// A message that a person said in a live voice session.
@@ -288,6 +302,16 @@ mod tests {
         assert!(Submission::spoken("run".into(), "key".into()).live_voice());
         let half = json!({"request":"run","turn_features":{"voice_projection":true}});
         assert!(!Submission::read(half).unwrap().live_voice());
+    }
+
+    #[test]
+    fn comments_come_after_the_text_of_a_message() {
+        let comment = json!({"view_id":"v","node_id":"n","thread_id":"t"});
+        let body = json!({"request":"  ","display_request":"shown","comments":[comment]});
+        let mut message = Submission::read(body).unwrap();
+        message.add_comments("draft");
+        assert_eq!(message.request, "draft");
+        assert_eq!(message.display_request.as_deref(), Some("shown\n\ndraft"));
     }
 
     #[test]

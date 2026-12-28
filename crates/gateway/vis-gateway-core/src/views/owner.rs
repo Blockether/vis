@@ -1,16 +1,16 @@
 //! What an app tells a person about a submission: its check, its progress and a reply.
 
 use super::{
-    Entry, Reply, ViewRegistry, id, invalid_patch,
-    node::{Kind, find},
-    nonblank,
-    ops::Op,
+    Entry, Reply, ViewRegistry, comments::answer, id, invalid_patch, node::find, nonblank, ops::Op,
     status,
 };
 use crate::{ApiError, Gateway};
 use serde::Serialize;
 use serde_json::{Value, json};
-use vis_contract::view::{LiveView, Submission, SubmissionStatus, SubmissionStep, ViewValidation};
+use vis_contract::view::{
+    LiveView, Submission, SubmissionStatus, SubmissionStep, ThreadAuthor, ThreadAuthorKind,
+    ThreadMessage, ViewValidation,
+};
 
 /// The longest message of a validator.
 const MESSAGE_CHARS: usize = 500;
@@ -36,23 +36,6 @@ struct Replied<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     submission: Option<Submission>,
     seq: u64,
-}
-
-/// A message in the thread of a node.
-#[derive(Serialize)]
-struct Message<'a> {
-    id: &'a str,
-    author: Author,
-    body: &'a str,
-    created_at: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    submission_id: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Author {
-    kind: &'static str,
-    name: String,
 }
 
 impl ViewRegistry {
@@ -129,20 +112,17 @@ impl ViewRegistry {
         let message_id = id(gw)?;
         let now = gw.ports().clock.wall_ms();
         let author = entry.record.lock().owner.name();
-        let message = Message {
-            id: &message_id,
-            author: Author {
-                kind: "extension",
-                name: author.unwrap_or_else(|| "Vis".into()),
-            },
-            body: &reply.body,
-            created_at: now,
-            submission_id: None,
+        let author = ThreadAuthor {
+            name: author.or_else(|| Some("Vis".into())),
+            ..ThreadAuthor::new(ThreadAuthorKind::Extension)
         };
-        let mut submission = None;
+        let body = reply.body.clone();
+        let message = ThreadMessage::new(message_id.clone(), author, body, now);
+        let new_id = id(gw)?;
+        let (mut submission, mut thread_id) = (None, String::new());
         let make = |view: &LiveView| {
-            let (ops, answered) = reply_ops(entry.id(), view, &reply, message)?;
-            submission = answered;
+            let ops;
+            (ops, thread_id, submission) = reply_ops(entry.id(), view, &reply, message, new_id)?;
             Ok(Some(ops.into()))
         };
         let Some(seq) = self.edit(gw, entry, make).await? else {
@@ -152,7 +132,7 @@ impl ViewRegistry {
             view_id: entry.id(),
             is_open: true,
             node_id: &reply.node_id,
-            thread_id: &reply.node_id,
+            thread_id: &thread_id,
             message_id: &message_id,
             submission,
             seq,
@@ -199,21 +179,17 @@ fn move_submission(
     Ok((row, true))
 }
 
-/// The ops that add `message` to a thread, and the submission that it answers.
+/// The ops that add `message` to a thread, the id of the thread and the submission that it answers.
 fn reply_ops(
     app: &str,
     view: &LiveView,
     reply: &Reply,
-    mut message: Message<'_>,
-) -> Result<(Vec<Op>, Option<Submission>), ApiError> {
+    mut message: ThreadMessage,
+    new_id: String,
+) -> Result<(Vec<Op>, String, Option<Submission>), ApiError> {
     let id = &reply.node_id;
     let target = find(&view.nodes, id)
         .ok_or_else(|| invalid_patch(format!("app {app} has no node {id}")))?;
-    if target.kind() != Kind::Thread || reply.is_placed {
-        return Err(invalid_patch(
-            "reply needs a thread node or a supported thread reference",
-        ));
-    }
     let mut answered = None;
     let mut receipt = None;
     if let Some(id) = &reply.submission_id {
@@ -228,11 +204,9 @@ fn reply_ops(
         }
         answered = Some(row);
     }
-    let mut messages = target.messages().to_vec();
-    messages.push(json!(message));
-    let thread = json!({"id":id,"messages":messages});
-    let op = Op::read(json!({"op":"thread","node_id":id,"thread":thread}))?;
-    let mut ops = vec![op];
+    let thread = answer(target, &reply.place, message, new_id).map_err(invalid_patch)?;
+    let thread_id = thread.id.clone();
+    let mut ops = vec![Op::thread(id, thread)];
     ops.extend(receipt);
-    Ok((ops, answered))
+    Ok((ops, thread_id, answered))
 }

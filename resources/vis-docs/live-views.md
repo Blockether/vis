@@ -951,8 +951,8 @@ async def answer_sends(app: aio.View):
                       thread_id=first["thread_id"], submission_id=event.submission_id)
 ```
 
-An agent can leave a `py3` app open without waiting. On submit, Vis sends the session the app,
-receipt, and calls to read it, without comments. If the agent is busy, Vis queues the message.
+An agent can leave a `py3` app open without waiting. On submit, Vis sends the session a message
+with the comments and values. If the agent is busy, Vis queues the message.
 
 | Stage | Meaning |
 | --- | --- |

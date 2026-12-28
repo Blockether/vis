@@ -113,6 +113,12 @@ crate::vocab::vocabulary! {
         Answered => "answered",
         Failed => "failed",
     }
+    /// `view.json` `/$defs/author/properties/kind`.
+    ThreadAuthorKind {
+        Human => "human",
+        Agent => "agent",
+        Extension => "extension",
+    }
     /// `view.json` `/$defs/tone`.
     Tone {
         Error => "error",
@@ -255,6 +261,42 @@ impl CompareRow {
             text,
             tone: None,
             language: None,
+        }
+    }
+}
+
+/// One saved thread draft of an app. `quote` holds the messages of the thread, such as a finding of
+/// a check.
+/// `view.json` `/$defs/draft_entry`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DraftEntry {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub node_id: String,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub thread_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    /// The canvas item of the thread.
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    /// Bounds: `maxLength` 20000.
+    pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+}
+
+impl DraftEntry {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(node_id: String, thread_id: String, body: String) -> Self {
+        Self {
+            node_id,
+            thread_id,
+            anchor: None,
+            item_id: None,
+            body,
+            quote: None,
         }
     }
 }
@@ -1234,6 +1276,92 @@ pub struct TallySegment {
     pub label: String,
     pub count: u64,
     pub tone: Tone,
+}
+
+/// A discussion with stable message ids. `draft` is the saved, unsent text of the human. The next
+/// message of the session takes each draft and its thread messages, and then the draft is removed.
+/// An empty draft adds the messages without a note.
+/// `view.json` `/$defs/thread`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Thread {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    /// The id of the canvas item that the thread belongs to. Only a thread of a canvas has it.
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    /// Bounds: `maxItems` 200.
+    pub messages: Vec<ThreadMessage>,
+    /// Bounds: `maxLength` 20000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_resolved: Option<bool>,
+}
+
+impl Thread {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, messages: Vec<ThreadMessage>) -> Self {
+        Self {
+            id,
+            anchor: None,
+            item_id: None,
+            messages,
+            draft: None,
+            is_resolved: None,
+        }
+    }
+}
+
+/// Who wrote a message. The host sets it from the authenticated caller; a client never sends it.
+/// `view.json` `/$defs/author`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadAuthor {
+    pub kind: ThreadAuthorKind,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl ThreadAuthor {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(kind: ThreadAuthorKind) -> Self {
+        Self { kind, name: None }
+    }
+}
+
+/// One posted message of a thread.
+/// `view.json` `/$defs/message`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ThreadMessage {
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    pub id: String,
+    pub author: ThreadAuthor,
+    /// Bounds: `minLength` 1, `maxLength` 20000.
+    pub body: String,
+    /// Bounds: `minimum` 1, `maximum` 8640000000000000.
+    pub created_at: u64,
+    /// Bounds: `minLength` 1, `pattern` `\S`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission_id: Option<String>,
+}
+
+impl ThreadMessage {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, author: ThreadAuthor, body: String, created_at: u64) -> Self {
+        Self {
+            id,
+            author,
+            body,
+            created_at,
+            submission_id: None,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/sdk_view_close`.

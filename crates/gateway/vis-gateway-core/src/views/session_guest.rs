@@ -59,7 +59,7 @@ impl ViewRegistry {
         let after = options.after.value().copied().unwrap_or_default();
         match args.operation.value().map(String::as_str) {
             Some("events") if options.public_only.value().copied().unwrap_or(true) => {
-                let mut page = entry.page(after, 0, true, &*gw.ports().clock).await;
+                let mut page = Desk::of(gw).read(&entry, after, 0, true).await;
                 page.view_id = Some(id.to_owned());
                 return Ok(json!(page));
             }

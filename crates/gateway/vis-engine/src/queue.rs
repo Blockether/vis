@@ -31,7 +31,7 @@ fn invalid(message: &'static str) -> ApiError {
     ApiError::new(400, "invalid-request", message)
 }
 
-pub(crate) use vis_gateway_core::prompt::{blank, whitespace};
+pub(crate) use vis_gateway_core::prompt::{blank, command_request, trim_command_start, whitespace};
 
 pub use vis_contract::turns::{TurnDelivery as Deliver, TurnStatus as Status};
 
@@ -437,18 +437,6 @@ pub struct SendNow {
     pub marked: Vec<String>,
     pub skipped: Vec<(String, &'static str)>,
     pub events: Vec<Payload>,
-}
-
-pub fn command_request(text: &str) -> bool {
-    let text = trim_command_start(text);
-    text.strip_prefix('/')
-        .and_then(|s| s.as_bytes().first())
-        .is_some_and(u8::is_ascii_alphabetic)
-        || text.strip_prefix('!').is_some_and(|s| !blank(s))
-}
-
-pub(crate) fn trim_command_start(text: &str) -> &str {
-    text.trim_start_matches(|c: char| blank(c.encode_utf8(&mut [0; 4])))
 }
 
 #[derive(Clone, Debug, PartialEq)]

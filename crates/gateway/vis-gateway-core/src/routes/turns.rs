@@ -1,6 +1,7 @@
 use super::common::*;
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
+    prompt::command_request,
     services::ApiFuture,
     store::SessionFacts,
     turns::{Call, Operation, Query, QueueEdit, Submission},
@@ -187,8 +188,23 @@ fn submit<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             g.ports().clock.monotonic_ms(),
             &mut message.attachments,
         )?;
+        let mut refs = std::mem::take(&mut message.comments);
+        if command_request(&message.request) {
+            // A comment is no argument of a command. The drafts stay in their app.
+            refs.clear();
+        }
+        let sid = &session.session.id;
+        let comments = g.views().comments(g, sid, &refs).await?;
+        if let Some(comments) = &comments {
+            message.add_comments(&comments.text);
+        }
         let op = Operation::Submit(Box::new(message));
-        call(g, r, session, String::new(), op).await
+        let response = call(g, r, session, String::new(), op).await?;
+        // The turn has the comments, so the app shows them as sent.
+        if let Some(comments) = comments {
+            g.views().clear_comments(g, comments).await;
+        }
+        Ok(response)
     })
 }
 

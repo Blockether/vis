@@ -1,6 +1,7 @@
 //! The operations of a patch. Each one is read once, applied and written back for the clients.
 
 use super::{
+    comments::{ThreadChange, ThreadOp},
     doors::{are_ids, are_objects},
     invalid_patch,
     materialize::matches,
@@ -13,12 +14,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use vis_contract::{
     nullable::Nullable,
-    view::{LiveView, LogLevel, LogSource, Shortcut, Submission},
+    view::{LiveView, LogLevel, LogSource, Shortcut, Submission, Thread},
 };
 
 #[derive(Debug)]
 pub(crate) enum Op {
     Node(NodeOp),
+    Thread(ThreadOp),
     AddNode {
         node: Value,
         after: Nullable<String>,
@@ -46,7 +48,6 @@ pub(super) enum Verb {
     Remove,
     Clear,
     Replace,
-    Thread,
 }
 
 impl Verb {
@@ -58,7 +59,6 @@ impl Verb {
             Self::Remove => "remove",
             Self::Clear => "clear",
             Self::Replace => "replace",
-            Self::Thread => "thread",
         }
     }
 }
@@ -78,10 +78,6 @@ impl NodeOp {
     pub(super) fn item_ids(&self) -> &[Value] {
         let ids = self.fields.get("item_ids").and_then(Value::as_array);
         ids.map_or(&[], Vec::as_slice)
-    }
-
-    pub(super) fn thread(&self) -> Option<&Value> {
-        self.fields.get("thread")
     }
 }
 
@@ -112,6 +108,28 @@ impl Op {
         })
     }
 
+    /// The new state of a whole thread.
+    pub(super) fn thread(node_id: &str, thread: Thread) -> Self {
+        Self::Thread(ThreadOp {
+            node_id: node_id.to_owned(),
+            change: ThreadChange::Whole(thread),
+        })
+    }
+
+    /// The node that the operation writes.
+    pub(super) fn written(&self) -> Option<&str> {
+        match self {
+            Self::Node(op) => Some(&op.node_id),
+            Self::Thread(op) => Some(&op.node_id),
+            Self::AddNode { node, .. } => Node::new(node).id(),
+            Self::RemoveNode(_)
+            | Self::Submission(_)
+            | Self::Shortcuts(_)
+            | Self::AgentNote(_)
+            | Self::Log(_) => None,
+        }
+    }
+
     pub(crate) fn read(row: Value) -> Result<Self, ApiError> {
         let Some(name) = row.get("op").and_then(Value::as_str).map(str::to_owned) else {
             return Err(invalid_patch("op must name a patch operation"));
@@ -130,7 +148,7 @@ impl Op {
             "remove" => Verb::Remove,
             "clear" => Verb::Clear,
             "replace" => Verb::Replace,
-            "thread" => Verb::Thread,
+            "thread" => return ThreadOp::read(row).map(Self::Thread),
             _ => return Self::of_view(name, row),
         };
         let Value::Object(mut fields) = row else {
@@ -215,6 +233,9 @@ impl Op {
                 op.insert("node_id".into(), node_id.into());
                 op.extend(fields);
                 Value::Object(op)
+            }
+            Self::Thread(ThreadOp { node_id, change }) => {
+                json!({"op":"thread","node_id":node_id,"thread":change})
             }
             Self::AddNode { node, after } => {
                 let mut op = Map::new();

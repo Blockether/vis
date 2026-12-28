@@ -34,6 +34,7 @@ pub(super) fn capture(row: &mut ViewRecord, ops: &[Op]) {
                 }
             }
             Op::Node(_)
+            | Op::Thread(_)
             | Op::AddNode { .. }
             | Op::Submission(_)
             | Op::Shortcuts(_)

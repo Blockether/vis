@@ -5,19 +5,22 @@ use crate::server::NativeRandom;
 use std::{sync::Weak, time::Duration};
 use tokio::sync::mpsc;
 use vis_codec::lock::Lock;
-use vis_gateway_core::{ports::Random, views::ExtensionViewBinding};
+use vis_gateway_core::{
+    ports::Random,
+    views::{Delivery, ExtensionViewBinding},
+};
 
 #[derive(Debug)]
 pub(super) struct Binding {
     current: Lock<Option<Weak<dyn RuntimeWorker>>>,
     targets: Lock<BTreeSet<String>>,
-    events: mpsc::Sender<Call>,
+    events: mpsc::Sender<(Call, Option<Delivery>)>,
     session: String,
 }
 
 impl Binding {
     pub(super) fn start(session: String) -> Arc<Self> {
-        let (events, mut recv) = mpsc::channel::<Call>(64);
+        let (events, mut recv) = mpsc::channel::<(Call, Option<Delivery>)>(64);
         let binding = Arc::new(Self {
             current: Lock::default(),
             targets: Lock::default(),
@@ -26,7 +29,7 @@ impl Binding {
         });
         let generation = Arc::downgrade(&binding);
         crate::server::spawn(Box::pin(async move {
-            while let Some(call) = recv.recv().await {
+            while let Some((call, mut delivery)) = recv.recv().await {
                 let until = tokio::time::Instant::now() + Duration::from_secs(5);
                 loop {
                     let Some(peer) = generation.upgrade().and_then(|b| b.peer()) else {
@@ -34,6 +37,11 @@ impl Binding {
                     };
                     let reply = peer.call(call.clone()).await;
                     drop(peer);
+                    if reply.is_ok()
+                        && let Some(delivery) = delivery.take()
+                    {
+                        delivery.done().await;
+                    }
                     if !matches!(reply, Err(ref fault) if fault.code == "runtime-busy")
                         || tokio::time::Instant::now() >= until
                     {
@@ -73,13 +81,13 @@ impl ExtensionViewBinding for Binding {
         self.targets.lock().contains(target)
     }
 
-    fn event(&self, target: &str, event: Value) {
+    fn event(&self, target: &str, event: Value, delivery: Option<Delivery>) {
         if let Some(call) = callback(
             target.into(),
             &self.session,
             Object::from_iter([("event".into(), event)]),
         ) {
-            let _ = self.events.try_send(call);
+            let _ = self.events.try_send((call, delivery));
         }
     }
 }

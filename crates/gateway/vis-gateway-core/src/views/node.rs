@@ -90,6 +90,11 @@ impl Kind {
         matches!(self, Self::Password | Self::Otp)
     }
 
+    /// A node that people and its owner comment on.
+    pub(super) const fn has_threads(self) -> bool {
+        matches!(self, Self::Canvas | Self::Diff | Self::Thread)
+    }
+
     /// A submit button sends the fields of the nearest one around it.
     const fn is_group(self) -> bool {
         matches!(
@@ -186,9 +191,17 @@ impl<'a> Node<'a> {
         self.0.get("clicks")?.as_u64()
     }
 
-    /// The posted messages of a thread node.
-    pub(super) fn messages(self) -> &'a [Value] {
-        self.rows("messages")
+    pub(super) fn label(self) -> Option<&'a str> {
+        self.text("label")
+    }
+
+    pub(super) fn title(self) -> Option<&'a str> {
+        self.text("title")
+    }
+
+    /// The version that a diff shows.
+    pub(super) fn revision(self) -> Option<&'a str> {
+        self.text("new_revision")
     }
 
     pub(super) fn when(self) -> Option<&'a Value> {

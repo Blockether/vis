@@ -170,7 +170,7 @@ impl vis_gateway_core::views::ExtensionViewBinding for AppBinding {
     fn has_callback(&self, target: &str) -> bool {
         target == "apps/studio"
     }
-    fn event(&self, _: &str, _: Value) {}
+    fn event(&self, _: &str, _: Value, _: Option<vis_gateway_core::views::Delivery>) {}
 }
 
 impl vis_gateway_core::views::ViewHost for AppHost {

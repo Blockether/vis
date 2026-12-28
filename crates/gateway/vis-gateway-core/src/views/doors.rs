@@ -1,7 +1,9 @@
 //! What an owner of a view sends. Each door reads it once and passes a [`Command`] on.
 
 use super::{
-    EntryRef, ViewRegistry, invalid_patch, invalid_view, logic, materialize, nonblank,
+    EntryRef, ViewRegistry,
+    comments::Place,
+    invalid_patch, invalid_view, logic, materialize, nonblank,
     ops::{Patch, PatchBody},
     sent::{Exact, Misfit, Sent, fields},
 };
@@ -9,7 +11,7 @@ use crate::{ApiError, Gateway};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Map, Value, json};
 use vis_contract::view::{
-    AppIcon, AppScope, AppSurfaces, LiveView, Placement, SettlementReason, Shortcut,
+    Anchor, AppIcon, AppScope, AppSurfaces, LiveView, Placement, SettlementReason, Shortcut,
     SubmissionStatus, SubmissionStep, ViewClose, ViewReply, ViewValidation, ViewWatch,
 };
 
@@ -268,17 +270,18 @@ pub(crate) struct Reply {
     pub(super) body: String,
     /// The submission that the message answers.
     pub(super) submission_id: Option<String>,
-    /// The message names a thread, an item or a line of its node. No node has these.
-    pub(super) is_placed: bool,
+    pub(super) place: Place,
 }
 
 impl From<ViewReply> for Reply {
     fn from(reply: ViewReply) -> Self {
         Self {
             submission_id: filled(reply.submission_id),
-            is_placed: reply.thread_id.is_some()
-                || reply.item_id.is_some()
-                || reply.anchor.is_some(),
+            place: Place {
+                thread_id: reply.thread_id,
+                anchor: reply.anchor,
+                item_id: reply.item_id,
+            },
             node_id: reply.node_id,
             body: reply.body,
         }
@@ -329,9 +332,9 @@ pub(crate) struct Envelope {
     note: Sent<String>,
     node_id: Sent<String>,
     body: Sent<String>,
-    thread_id: Sent<IgnoredAny>,
-    item_id: Sent<IgnoredAny>,
-    anchor: Sent<IgnoredAny>,
+    thread_id: Sent<String>,
+    item_id: Sent<String>,
+    anchor: Sent<Exact<Anchor>>,
 }
 
 /// The callbacks of the owner that Vis calls without an event.
@@ -365,9 +368,12 @@ impl Envelope {
             "submission" => Command::Submission(self.step()?),
             "reply" => Command::Reply(Reply {
                 submission_id: self.submission_id.text().map(str::to_owned),
-                is_placed: !(self.thread_id.is_absent()
-                    && self.item_id.is_absent()
-                    && self.anchor.is_absent()),
+                place: Place {
+                    thread_id: placed(self.thread_id, "thread_id must be text")?,
+                    item_id: placed(self.item_id, "item_id must be text")?,
+                    anchor: placed(self.anchor, "anchor must name a line of a diff")?
+                        .map(|Exact(anchor)| anchor),
+                },
                 node_id: self.node_id.into_value().unwrap_or_default(),
                 body: self.body.into_value().unwrap_or_default(),
             }),
@@ -398,6 +404,14 @@ impl Envelope {
         step.note = self.note.into_value();
         Ok(step)
     }
+}
+
+/// A field that says where a reply goes. Its sender can leave it out.
+fn placed<T>(sent: Sent<T>, why: &str) -> Result<Option<T>, ApiError> {
+    if sent.is_empty() {
+        return Ok(None);
+    }
+    sent.fitting().map_err(|_| invalid_patch(why))
 }
 
 impl ViewRegistry {

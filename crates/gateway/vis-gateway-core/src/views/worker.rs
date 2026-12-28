@@ -3,11 +3,11 @@
 use super::{
     Command, Ending, Entry, EntryRef, Envelope, Exact, Opening, Owner, ViewRegistry, fields,
 };
-use super::{Sent, invalid_patch};
+use super::{Delivery, Desk, Sent, Shown, invalid_patch, owner_event};
 use crate::{ApiError, Gateway, ports::Clock};
 use serde_json::Value;
 use std::sync::{Arc, Weak};
-use vis_contract::view::{AppSurfaces, Placement, SessionSurface, SettlementReason};
+use vis_contract::view::{AppSurfaces, Placement, SessionSurface, SettlementReason, ViewEvent};
 
 /// The host retains this identity while the worker is active. It is not a wire value.
 #[derive(Debug)]
@@ -125,9 +125,9 @@ impl WorkerViews {
         }
         let views = gateway.views();
         let opened = views.open_entry(gateway, Some(sid), owner, opening, Some(self), None);
-        let (answer, entry) = opened.await?;
-        let listener = is_listener.then(|| WorkerListener::new(&entry, self));
-        Ok((answer, listener))
+        let shown = opened.await?;
+        let listener = is_listener.then(|| WorkerListener::new(&shown, self));
+        Ok((shown.answer, listener))
     }
 
     /// The view `id` of this worker, or the global app of its extension.
@@ -171,13 +171,18 @@ fn no_callbacks() -> ApiError {
 pub struct WorkerListener {
     entry: Weak<Entry>,
     worker: Weak<()>,
+    view_id: String,
+    /// The event before the first one of this worker.
+    pub start: u64,
 }
 
 impl WorkerListener {
-    pub(super) fn new(entry: &EntryRef, worker: &WorkerViews) -> Self {
+    pub(super) fn new(shown: &Shown, worker: &WorkerViews) -> Self {
         Self {
-            entry: Arc::downgrade(entry),
+            entry: Arc::downgrade(&shown.entry),
             worker: worker.identity.clone(),
+            view_id: shown.entry.id.clone(),
+            start: shown.events_cursor,
         }
     }
 
@@ -189,14 +194,21 @@ impl WorkerListener {
             })
     }
 
-    pub async fn next(&self, after: u64, clock: &dyn Clock) -> Option<(u64, Vec<Value>)> {
+    pub async fn next(&self, after: u64, clock: &dyn Clock) -> Option<(u64, Vec<ViewEvent>)> {
         let entry = self.entry.upgrade()?;
         let page = entry.page(after, 1_000, true, clock).await;
         let is_live = page.is_open == Some(true) && page.is_stale != Some(true);
         if self.worker.strong_count() == 0 || !is_live {
             return None;
         }
-        let events = page.events.iter().map(|event| entry.owner_event(event));
-        Some((page.cursor, events.collect()))
+        Some((page.cursor, page.events))
+    }
+
+    /// The JSON of `event` for the callback of the worker. End the delivery after the callback
+    /// returned without an error.
+    pub fn deliver(&self, gw: &Gateway, event: &ViewEvent) -> (Value, Option<Delivery>) {
+        let entry = self.entry.upgrade();
+        let delivery = entry.and_then(|entry| entry.delivery(&Desk::of(gw), event));
+        (owner_event(&self.view_id, event), delivery)
     }
 }

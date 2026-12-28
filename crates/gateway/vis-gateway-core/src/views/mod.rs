@@ -1,7 +1,9 @@
 //! Session Views and global Apps. The host supplies storage and guest calls.
 
+mod comments;
 #[cfg(test)]
 mod cost_tests;
+mod delivery;
 mod doors;
 mod extension;
 mod faults;
@@ -22,6 +24,7 @@ mod worker_input;
 pub use worker::{WorkerListener, WorkerViews};
 pub use worker_input::{InputDelivery, WorkerReceipt};
 
+pub use delivery::Delivery;
 pub use extension::{ExtensionViewBinding, ViewReload};
 pub use faults::json_type;
 
@@ -36,12 +39,14 @@ pub(crate) use sent::{Exact, Sent, fields, strict};
 
 use crate::{
     ApiError, Gateway, events::ViewReader, ports::Clock, services::ApiFuture, signal::Signal,
+    store::Store,
 };
+use delivery::{Desk, Reader};
 use ops::Op;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     future::poll_fn,
     sync::{
         Arc, Weak,
@@ -55,13 +60,15 @@ use vis_contract::{
     nullable::Nullable,
     open::or_default,
     view::{
-        LivePatch, LiveResult, LiveView, LiveViewSummary, Placement, ViewEnding, ViewEvent,
-        ViewEventKind, ViewEvents, ViewPicture, ViewReadiness, ViewState, ViewStatus, ViewWatch,
-        ViewWatchReply,
+        LivePatch, LiveResult, LiveView, LiveViewSummary, Placement, Submission, ViewEnding,
+        ViewEvent, ViewEventKind, ViewEvents, ViewPicture, ViewReadiness, ViewState, ViewStatus,
+        ViewWatch, ViewWatchReply,
     },
 };
 
 const EVENT_LIMIT: usize = 256;
+/// More nodes than a view can have.
+const WRITE_LIMIT: usize = 4096;
 const WATCH_LEASE_MS: u64 = 120_000;
 const SECRET_LIMIT: usize = 128;
 const SECRET_PREFIX: &str = "vis-secret:";
@@ -155,6 +162,9 @@ impl ViewHost for Offline {}
 struct Feed {
     signal: Signal,
     state: Lock<FeedState>,
+    /// The Sends that a callback of the owner works on now. Take no other lock with it: a full
+    /// queue drops its [`Delivery`] while `state` is held.
+    calling: Lock<HashSet<String>>,
 }
 
 #[derive(Debug, Default)]
@@ -212,6 +222,8 @@ pub(crate) struct Entry {
     record: Lock<ViewRecord>,
     feed: Arc<Feed>,
     deltas: Lock<VecDeque<Arc<Delta>>>,
+    /// The sequence of the last write to each node, since this gateway started.
+    writes: Lock<HashMap<String, u64>>,
     validators: Lock<Vec<String>>,
     owner_gone: AtomicBool,
     /// The worker that shows this inline view.
@@ -226,6 +238,16 @@ struct Opened<'a> {
     saved: ApiFuture<'a, ()>,
     is_new_picture: bool,
     /// The last public event before the new view. Its owner reads from here.
+    events_cursor: u64,
+    /// The Sends that the new owner gets after this cursor.
+    waiting: Vec<Submission>,
+}
+
+/// A new view that the clients see.
+struct Shown {
+    /// The JSON of a `ViewOpened` for the owner.
+    answer: Value,
+    entry: EntryRef,
     events_cursor: u64,
 }
 
@@ -275,6 +297,7 @@ impl Entry {
             record: Lock::new(record),
             feed: Arc::default(),
             deltas: Lock::default(),
+            writes: Lock::default(),
             validators: Lock::default(),
             owner_gone: AtomicBool::new(false),
             inline_worker: None,
@@ -349,21 +372,23 @@ impl Entry {
         Answer::View(view.into())
     }
 
-    fn event(&self, mut event: ViewEvent, now: u64) {
+    /// Number `event` and give it to the owner.
+    fn event(&self, desk: &Desk, mut event: ViewEvent) {
         let listener = self
             .extension
             .as_ref()
             .filter(|generation| generation.binding.is_active())
             .and_then(|generation| Some((&generation.binding, generation.listener.as_ref()?)));
+        let delivery = listener.and_then(|_| self.delivery(desk, &event));
         let mut feed = self.feed.state.lock();
         feed.cursor = feed.cursor.saturating_add(1);
         if event.r#type != ViewEventKind::Validate {
             feed.public_cursor = feed.cursor;
         }
         event.seq = feed.cursor;
-        event.at = now;
+        event.at = desk.clock.wall_ms();
         if let Some((binding, target)) = listener {
-            binding.event(target, self.owner_event(&event));
+            binding.event(target, owner_event(&self.id, &event), delivery);
         }
         if feed.events.len() == EVENT_LIMIT {
             feed.events.pop_front();
@@ -373,22 +398,14 @@ impl Entry {
         self.feed.signal.notify();
     }
 
-    /// The JSON of `event` for a worker, which can own more views.
-    fn owner_event(&self, event: &ViewEvent) -> Value {
-        json!(OwnerEvent {
-            event,
-            view_id: &self.id,
-        })
-    }
-
     /// Change the open view under its lock. See [`ViewRegistry::edit`].
     fn change<'a>(
         &self,
-        gw: &'a Gateway,
+        desk: &'a Desk,
         make: impl FnOnce(&LiveView) -> Result<Option<Edit>, ApiError>,
     ) -> Result<Option<Change<'a>>, ApiError> {
         let is_owner_gone = self.is_owner_gone();
-        let now = gw.ports().clock.wall_ms();
+        let now = desk.clock.wall_ms();
         let mut row = self.record.lock();
         if row.result.is_some() {
             return Ok(None);
@@ -403,6 +420,7 @@ impl Entry {
             let seq = next_seq(view.seq)?;
             row.view = materialize::apply(view, &mut ops, seq, now)?;
             logs::capture(&mut row, &ops);
+            self.keep_writes(&row.view, &ops, seq);
             let ops = ops.into_iter().map(Op::into_wire).collect();
             let view_id = self.id.clone();
             let delta = Arc::new(Delta {
@@ -413,32 +431,46 @@ impl Entry {
             if row.view.is_app() {
                 self.keep_delta(delta.clone());
             }
-            (seq, Some((delta, save(gw, &row))))
+            (seq, Some((delta, save(&*desk.store, &row))))
         };
         if let Some(event) = event {
-            self.event(event, now);
+            self.event(desk, event);
         }
         Ok(Some(Change { seq, stored }))
     }
 
-    /// Take the name of the app that this one replaces. An extension also keeps the picture,
-    /// the logs and the feed. True means that the person sees a new picture.
+    /// Take the place of the open app `old` and keep its picture, its logs and its feed: they
+    /// have what people wrote. True means that the person sees a new picture.
     fn take_over(&mut self, old: &Self, old_row: &ViewRecord) -> Result<bool, ApiError> {
         self.id.clone_from(&old.id);
         let row = self.record.get_mut();
-        if self.extension.is_none() {
-            row.view.id.clone_from(&old.id);
-            return Ok(true);
-        }
         let mut view = old_row.view.clone();
         let is_changed = adopt(&mut view, &row.view)?;
         row.view = view;
         row.logs.clone_from(&old_row.logs);
         self.feed = old.feed.clone();
+        self.writes = Lock::new(old.writes.lock().clone());
         if !is_changed {
             self.deltas = Lock::new(old.deltas.lock().clone());
         }
         Ok(is_changed)
+    }
+
+    /// Remember which nodes `ops` wrote. A removed node goes when there are too many.
+    fn keep_writes(&self, view: &LiveView, ops: &[Op], seq: u64) {
+        let mut writes = self.writes.lock();
+        let written = ops.iter().filter_map(Op::written);
+        writes.extend(written.map(|id| (id.to_owned(), seq)));
+        if writes.len() > WRITE_LIMIT {
+            let held = node::flatten(&view.nodes).into_iter();
+            let held: HashSet<_> = held.filter_map(node::Node::id).collect();
+            writes.retain(|id, _| held.contains(id.as_str()));
+        }
+    }
+
+    /// True when the node `id` changed after the picture `base`, which a client edited.
+    fn is_written(&self, id: &str, base: Option<u64>) -> bool {
+        base.is_some_and(|base| self.writes.lock().get(id).is_some_and(|seq| *seq > base))
     }
 
     /// Keep the last 32 patches of an attached view.
@@ -485,7 +517,7 @@ impl Entry {
         }
         row.view = view;
         row.result = Some(ViewEnding::Object(Box::new(result.clone())));
-        Some((result, save(gw, &row)))
+        Some((result, save(&*gw.services().store, &row)))
     }
 
     /// The events after `after`, and the cursor of the feed that the caller can see.
@@ -552,11 +584,15 @@ impl Entry {
     }
 }
 
-#[derive(Serialize)]
-struct OwnerEvent<'a> {
-    #[serde(flatten)]
-    event: &'a ViewEvent,
-    view_id: &'a str,
+/// The JSON of `event` for a worker, which can own more views.
+fn owner_event(view_id: &str, event: &ViewEvent) -> Value {
+    #[derive(Serialize)]
+    struct OwnerEvent<'a> {
+        #[serde(flatten)]
+        event: &'a ViewEvent,
+        view_id: &'a str,
+    }
+    json!(OwnerEvent { event, view_id })
 }
 
 impl Delta {
@@ -587,14 +623,6 @@ fn view_chars(view: &mut LiveView) -> usize {
     view.nodes = nodes;
     let nodes = view.nodes.iter().map(text_chars).sum::<usize>();
     head.saturating_add(nodes)
-}
-
-struct Reader(Arc<Entry>, Arc<dyn Clock>);
-
-impl ViewReader for Reader {
-    fn read(&self, after: u64, timeout_ms: u64, public_only: bool) -> ApiFuture<'_, ViewEvents> {
-        Box::pin(async move { Ok(self.0.page(after, timeout_ms, public_only, &*self.1).await) })
-    }
 }
 
 #[derive(Debug)]
@@ -699,8 +727,9 @@ impl ViewRegistry {
         self.get(sid, id).is_some_and(|e| e.is_app())
     }
 
-    pub(crate) fn reader(&self, entry: EntryRef, clock: Arc<dyn Clock>) -> Arc<dyn ViewReader> {
-        Arc::new(Reader(entry, clock))
+    pub(crate) fn reader(gw: &Gateway, entry: EntryRef) -> Arc<dyn ViewReader> {
+        let desk = Desk::of(gw);
+        Arc::new(Reader { desk, entry })
     }
 
     fn restore(&self, mut row: ViewRecord) -> Option<EntryRef> {
@@ -817,9 +846,11 @@ fn summarize(mut view: LiveView) -> Value {
     if !view.is_app() {
         return view.into_json();
     }
+    let drafts = view.drafts();
     // The summary has no body, so do not copy it.
     view.nodes.clear();
-    json!(LiveViewSummary(&view))
+    let view = &view;
+    json!(LiveViewSummary { view, drafts })
 }
 
 pub(crate) fn id(gw: &Gateway) -> Result<String, ApiError> {
@@ -842,7 +873,7 @@ async fn publish_opened(
         if let Some(view) = gw.views().shown_one(gw, view).await {
             let view_id = entry.id().to_owned();
             let opened = ViewOpened::Live { view_id, view };
-            publish(gw, &entry, Payload::ViewOpen(opened)).await?;
+            publish(&Desk::of(gw), &entry, Payload::ViewOpen(opened)).await?;
         }
         match entry.result() {
             None => return Ok(()),
@@ -866,22 +897,27 @@ async fn publish_closed(gw: &Gateway, entry: &Entry, result: LiveResult) -> Resu
         record_turn_id: Nullable::Null,
         ..ViewClosedLive::new(entry.id().to_owned(), result.into())
     };
-    publish(gw, entry, Payload::ViewClose(ViewClosed::Live(closed))).await
+    publish(
+        &Desk::of(gw),
+        entry,
+        Payload::ViewClose(ViewClosed::Live(closed)),
+    )
+    .await
 }
 
-async fn publish(gw: &Gateway, entry: &Entry, event: Payload) -> Result<(), ApiError> {
+async fn publish(desk: &Desk, entry: &Entry, event: Payload) -> Result<(), ApiError> {
     let sid = entry.sid();
-    let now = gw.ports().clock.wall_ms();
-    let events = &gw.services().events;
-    events
-        .publish_view(sid.as_deref(), now, event, !entry.is_app())
-        .await
+    let now = desk.clock.wall_ms();
+    let sent = desk
+        .events
+        .publish_view(sid.as_deref(), now, event, !entry.is_app());
+    sent.await
 }
 
 /// Queue the row while the caller holds its lock. Then the store gets two
 /// changes of one view in their order.
-fn save<'a>(gw: &'a Gateway, row: &ViewRecord) -> ApiFuture<'a, ()> {
-    let saved = gw.services().store.view_put(row.clone());
+fn save<'a>(store: &'a dyn Store, row: &ViewRecord) -> ApiFuture<'a, ()> {
+    let saved = store.view_put(row.clone());
     Box::pin(async move { Ok(saved.await?) })
 }
 
@@ -901,10 +937,10 @@ impl ViewRegistry {
         opening: Opening,
     ) -> Result<Value, ApiError> {
         let opened = self.open_entry(gw, sid, owner, opening, None, None).await?;
-        Ok(opened.0)
+        Ok(opened.answer)
     }
 
-    /// Open a view for its owner. The value is the JSON of a `ViewOpened`.
+    /// Open a view for its owner.
     fn open_entry<'a>(
         &'a self,
         gw: &'a Gateway,
@@ -913,7 +949,7 @@ impl ViewRegistry {
         mut opening: Opening,
         worker: Option<&'a WorkerViews>,
         generation: Option<extension::Generation>,
-    ) -> ApiFuture<'a, (Value, EntryRef)> {
+    ) -> ApiFuture<'a, Shown> {
         Box::pin(async move {
             let validators = ops::validators(std::mem::take(&mut opening.validators))?;
             let mut view = opening.into_view(sid, owner.name())?;
@@ -950,17 +986,14 @@ impl ViewRegistry {
     }
 
     /// Wait for the write of a new view, then show the view to the clients.
-    async fn show_open(
-        &self,
-        gw: &Gateway,
-        opened: Opened<'_>,
-    ) -> Result<(Value, EntryRef), ApiError> {
+    async fn show_open(&self, gw: &Gateway, opened: Opened<'_>) -> Result<Shown, ApiError> {
         let Opened {
             entry,
             old,
             saved,
             is_new_picture,
             events_cursor,
+            waiting,
         } = opened;
         if let Err(error) = saved.await {
             self.undo_open(&entry, old);
@@ -969,6 +1002,7 @@ impl ViewRegistry {
         if let Some(old) = old {
             self.notify_watches(&old);
         }
+        entry.send_again(&Desk::of(gw), waiting);
         let view = entry.picture();
         if is_new_picture {
             publish_opened(gw, &entry, view.clone()).await?;
@@ -980,7 +1014,12 @@ impl ViewRegistry {
             ("view", view.into_json()),
         ];
         let answer = answer.map(|(key, value)| (key.to_owned(), value));
-        Ok((Value::Object(answer.into_iter().collect()), entry))
+        let answer = Value::Object(answer.into_iter().collect());
+        Ok(Shown {
+            answer,
+            entry,
+            events_cursor,
+        })
     }
 
     /// Put a new view in the registry. An open app with the same scope, owner and
@@ -1006,7 +1045,7 @@ impl ViewRegistry {
             _ => true,
         };
         let entry = Arc::new(entry);
-        let saved = save(gw, &entry.record.lock());
+        let saved = save(&*gw.services().store, &entry.record.lock());
         if let Some(row) = &mut old_row {
             row.result = Some(ViewEnding::Text("superseded".into()));
         }
@@ -1017,6 +1056,7 @@ impl ViewRegistry {
         }
         entries.insert(entry.id.clone(), entry.clone());
         Ok(Opened {
+            waiting: entry.waiting_sends(),
             entry,
             old: old.cloned(),
             saved,
@@ -1072,8 +1112,18 @@ impl ViewRegistry {
         entry: &'a Entry,
         make: impl FnOnce(&LiveView) -> Result<Option<Edit>, ApiError> + Send + 'a,
     ) -> ApiFuture<'a, Option<u64>> {
+        let desk = Desk::of(gw);
+        Box::pin(async move { self.edit_at(&desk, entry, make).await })
+    }
+
+    fn edit_at<'a>(
+        &'a self,
+        desk: &'a Desk,
+        entry: &'a Entry,
+        make: impl FnOnce(&LiveView) -> Result<Option<Edit>, ApiError> + Send + 'a,
+    ) -> ApiFuture<'a, Option<u64>> {
         Box::pin(async move {
-            let Some(Change { seq, stored }) = entry.change(gw, make)? else {
+            let Some(Change { seq, stored }) = entry.change(desk, make)? else {
                 return Ok(None);
             };
             let Some((delta, saved)) = stored else {
@@ -1086,7 +1136,7 @@ impl ViewRegistry {
                 patch: Some(delta.patch.clone()),
                 ..ViewPatched::new(ViewPatchedKind::Live, entry.id().to_owned(), seq)
             };
-            publish(gw, entry, Payload::ViewPatch(patched)).await?;
+            publish(desk, entry, Payload::ViewPatch(patched)).await?;
             Ok(Some(seq))
         })
     }
@@ -1123,7 +1173,7 @@ impl ViewRegistry {
             let saved = {
                 let mut row = entry.record.lock();
                 row.view.is_archived = Some(true);
-                save(gw, &row)
+                save(&*gw.services().store, &row)
             };
             saved.await?;
             Ok(json!({"view_id":entry.id(),"is_open":false,"is_closed":true,"is_archived":true}))

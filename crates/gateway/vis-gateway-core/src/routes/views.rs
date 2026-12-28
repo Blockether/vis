@@ -10,8 +10,8 @@ use crate::{
     services::ApiFuture,
     views::{
         Answer, Command, Ending, EntryRef, Envelope, Exact, Form, FormOpening, Opening, Owner,
-        Patch, PatchBody, Reply, Sent, empty_page, fields, invalid_patch, invalid_view,
-        log_page_size, matches_view, patches_json,
+        Patch, PatchBody, Reply, Sent, ViewRegistry, empty_page, fields, invalid_patch,
+        invalid_view, log_page_size, matches_view, patches_json,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -170,7 +170,7 @@ pub(super) async fn owned_reader(
         .await?
         .filter(|e| e.is_owned(&owner))
         .ok_or_else(unknown_owner)?;
-    Ok(gw.views().reader(entry, gw.ports().clock.clone()))
+    Ok(ViewRegistry::reader(gw, entry))
 }
 
 fn list_flag(req: &Request, name: &str) -> Result<bool, ApiError> {
@@ -675,7 +675,7 @@ async fn run_app(
             }
             let after = envelope.after.value().copied().unwrap_or_default();
             let is_public = envelope.public_only.value() == Some(&true);
-            let reader = gw.views().reader(entry, gw.ports().clock.clone());
+            let reader = ViewRegistry::reader(gw, entry);
             let mut page = reader.read(after, wait_ms, is_public).await?;
             page.view_id = Some(id);
             return Ok(json!(page));

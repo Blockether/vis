@@ -9,7 +9,7 @@ use super::{
 use crate::ApiError;
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::OnceLock};
-use vis_contract::view::{LiveView, LogEntry, LogSource, Submission};
+use vis_contract::view::{LiveView, LogEntry, LogSource, Submission, Thread};
 
 static VIEW: OnceLock<Value> = OnceLock::new();
 
@@ -254,9 +254,14 @@ pub(crate) fn matches(name: &str, value: &Value) -> bool {
     contract(|defs| definition_ok(defs.get(name).unwrap_or(&Value::Null), value, defs))
 }
 
+/// The id of an item or a thread of a canvas, as the canvas keeps it.
+pub(super) fn canvas_id(id: &str) -> &str {
+    id.trim_matches(|c| c <= ' ')
+}
+
 fn trim_canvas_id(value: &mut Value) {
     if let Some(id) = value.as_str() {
-        let canonical = id.trim_matches(|c| c <= ' ');
+        let canonical = canvas_id(id);
         if canonical != id {
             *value = canonical.into();
         }
@@ -284,7 +289,6 @@ fn trim_canvas_ids(fields: &mut Map<String, Value>) {
                 }
             }),
             "threads" => each(value, |thread| trim_fields(thread, &["id", "item_id"])),
-            "thread" => trim_fields(value, &["id", "item_id"]),
             _ => {}
         }
     }
@@ -669,15 +673,21 @@ fn apply_node(node: &mut Value, op: &NodeOp) -> Result<(), String> {
             });
             prune(fields, &key);
         }
-        Verb::Thread => put_thread(fields, kind, op)?,
     }
     if kind == Kind::Log {
         log_window(node);
     }
+    check_node(node, kind, &id)
+}
+
+/// The node `id` after a change.
+pub(super) fn check_node(node: &Value, kind: Kind, id: &str) -> Result<(), String> {
+    let reader = Node::new(node);
     if kind == Kind::Canvas {
-        canvas_shape(Node::new(node), &id)?;
+        canvas_shape(reader, id)?;
     }
     if !matches("component", node) {
+        let type_name = reader.type_name();
         return Err(format!(
             "node {id}: patch makes an invalid {type_name} node"
         ));
@@ -760,22 +770,20 @@ fn clear(node: &mut Map<String, Value>, kind: Kind, items: Option<&str>) {
     }
 }
 
-fn put_thread(node: &mut Map<String, Value>, kind: Kind, op: &NodeOp) -> Result<(), String> {
-    let thread = op.thread().ok_or("a thread patch needs a thread")?;
+/// Put `thread` into the list of a diff or a canvas, or in place of the one of a thread node.
+pub(super) fn put_thread(node: &mut Value, kind: Kind, thread: &Thread) {
+    let Some(fields) = node.as_object_mut() else {
+        return;
+    };
+    let row = json!(thread);
     if kind != Kind::Thread {
-        change_list(node, "threads", |threads| {
-            put_items(threads, std::slice::from_ref(thread), true);
-        });
-        return Ok(());
+        change_list(fields, "threads", |rows| put_items(rows, &[row], false));
+        return;
     }
-    let messages = thread.get("messages").filter(|list| list.is_array());
-    match messages {
-        Some(messages) if thread.get("id") == node.get("id") => {
-            node.insert("messages".into(), messages.clone());
-            Ok(())
-        }
-        _ => Err("a thread patch needs the node id and its messages".into()),
+    for key in ["anchor", "draft", "is_resolved"] {
+        fields.shift_remove(key);
     }
+    fields.extend(row.as_object().cloned().unwrap_or_default());
 }
 
 /// Apply `ops` to `view`. An operation gets the defaults of its nodes and the numbers of its rows.
@@ -800,6 +808,11 @@ pub(super) fn apply(
         match op {
             Op::Node(op) => {
                 derived.extend(change_node(&mut view.nodes, op)?);
+                touched.push(op.node_id.clone());
+            }
+            Op::Thread(op) => {
+                op.put(node_mut(&mut view.nodes, &op.node_id)?)
+                    .map_err(invalid_patch)?;
                 touched.push(op.node_id.clone());
             }
             Op::AddNode { node, after } => {
@@ -851,13 +864,14 @@ pub(super) fn is_live_view(view: &mut LiveView) -> bool {
     is_valid
 }
 
+fn node_mut<'a>(nodes: &'a mut Vec<Value>, id: &str) -> Result<&'a mut Value, ApiError> {
+    let found = locate(nodes, id).and_then(|(nodes, at)| nodes.get_mut(at));
+    found.ok_or_else(|| invalid_patch(format!("node {id} is not in this View")))
+}
+
 /// The value is a second operation, when the first one changes more rows of a table than it names.
 fn change_node(nodes: &mut Vec<Value>, op: &mut NodeOp) -> Result<Option<NodeOp>, ApiError> {
-    let found = locate(nodes, &op.node_id).and_then(|(nodes, at)| nodes.get_mut(at));
-    let Some(node) = found else {
-        let id = &op.node_id;
-        return Err(invalid_patch(format!("node {id} is not in this View")));
-    };
+    let node = node_mut(nodes, &op.node_id)?;
     let kind = Node::new(node).kind();
     if kind == Kind::Canvas {
         trim_canvas_ids(&mut op.fields);

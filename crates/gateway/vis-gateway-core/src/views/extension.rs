@@ -5,7 +5,8 @@ use super::*;
 pub trait ExtensionViewBinding: std::fmt::Debug + Send + Sync {
     fn is_active(&self) -> bool;
     fn has_callback(&self, target: &str) -> bool;
-    fn event(&self, target: &str, event: Value);
+    /// Call `target` with `event`. End `delivery` after the callback returned without an error.
+    fn event(&self, target: &str, event: Value, delivery: Option<Delivery>);
 }
 
 /// The saved app may reconnect only through its reviewed owner and hook.
@@ -113,7 +114,7 @@ impl ViewRegistry {
         if verb == "open" {
             let (opening, generation) = generation(sid, binding, envelope)?;
             let opened = self.open_entry(gw, sid, owner, opening, None, Some(generation));
-            return Ok(opened.await?.0);
+            return Ok(opened.await?.answer);
         }
         if !envelope.on_event.is_empty() || !envelope.hooks.is_empty() {
             return Err(invalid());

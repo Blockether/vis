@@ -288,7 +288,7 @@ async fn forward(
     let Some(clock) = gateway.upgrade().map(|gw| gw.ports().clock.clone()) else {
         return;
     };
-    let mut after = 0;
+    let mut after = listener.start;
     while let Some((cursor, events)) = listener.next(after, &*clock).await {
         after = cursor;
         if !gateway
@@ -306,8 +306,9 @@ async fn forward(
             let Some(id) = gw.ports().random.uuid() else {
                 return;
             };
+            let (event, delivery) = listener.deliver(&gw, &event);
             drop(gw);
-            let _ = peer
+            let called = peer
                 .wire
                 .call(Call {
                     package: None,
@@ -318,6 +319,9 @@ async fn forward(
                     context: vis_engine::context::SessionContext::extension(&sid),
                 })
                 .await;
+            if let (Ok(_), Some(delivery)) = (called, delivery) {
+                delivery.done().await;
+            }
         }
     }
 }

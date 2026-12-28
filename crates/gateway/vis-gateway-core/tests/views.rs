@@ -90,10 +90,11 @@ use vis_contract::agents::Agent;
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
     ports::Readiness,
-    services::Services,
+    services::{ApiFuture, Services},
     store::{SessionFacts, SessionRecord, Store, StoreFuture},
     testing::{CountedIds, InlineSpawner, ManualClock, race, ready},
-    views::{Owner, WorkerViews},
+    turns::{Call, Operation, Submission, Turns},
+    views::{Delivery, Owner, ViewRecord, WorkerViews},
 };
 use vis_testkit::{assert_schema, load_fixture};
 
@@ -762,11 +763,15 @@ fn a_worker_owns_its_inline_handle_and_events_stay_in_order_until_replaced() {
     assert_eq!(
         events
             .iter()
-            .map(|event| event["node_id"].as_str().unwrap())
+            .map(|event| event.node_id.as_deref().unwrap())
             .collect::<Vec<_>>(),
         ["second", "first"]
     );
-    assert!(events.iter().all(|event| event["view_id"] == id));
+    let (payload, _) = listener.deliver(&g, &events[0]);
+    assert_eq!(
+        (&payload["view_id"], &payload["node_id"]),
+        (&json!(id), &json!("second"))
+    );
     assert!(listener.is_current(g.views()));
     let (_, replacement) = ready(other.live(&g, sid, "sample", panel)).unwrap();
     assert!(!listener.is_current(g.views()));
@@ -968,6 +973,10 @@ fn a_worker_input_delivers_each_verdict_once_and_leaves_no_public_secret() {
 struct ExtensionGeneration {
     active: std::sync::atomic::AtomicBool,
     seen: vis_codec::lock::Lock<Vec<Value>>,
+    /// The queue of its callback takes no event more.
+    is_full: std::sync::atomic::AtomicBool,
+    /// The Sends that its callback works on.
+    sends: vis_codec::lock::Lock<Vec<Delivery>>,
 }
 
 impl vis_gateway_core::views::ExtensionViewBinding for ExtensionGeneration {
@@ -979,9 +988,13 @@ impl vis_gateway_core::views::ExtensionViewBinding for ExtensionGeneration {
         matches!(target, "apps/fixture" | "app_actions/act")
     }
 
-    fn event(&self, target: &str, event: Value) {
+    fn event(&self, target: &str, event: Value, delivery: Option<Delivery>) {
         assert_eq!(target, "app_actions/act");
+        if self.is_full.load(Ordering::SeqCst) {
+            return;
+        }
         self.seen.lock().push(event);
+        self.sends.lock().extend(delivery);
     }
 }
 
@@ -1448,5 +1461,567 @@ fn a_state_with_a_result_is_closed() {
             assert_eq!(state["is_open"], !is_closed, "{state}");
         },
         |_| (),
+    );
+}
+
+// Comments: the drafts and the threads of an app.
+
+fn review() -> Shared {
+    shared(&json!([
+        {"id":"change","type":"diff","patch":"--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n","new_revision":"bbb"},
+        {"id":"board","type":"canvas","cards":[{"id":"build","title":"Build"}]},
+        {"id":"general","type":"thread","messages":[]},
+        {"id":"note","type":"plaintext","label":"Note"}
+    ]))
+}
+
+impl Shared {
+    fn draft(&self, fields: Value) -> Value {
+        let mut action = json!({"action":"draft"});
+        let fields = fields.as_object().unwrap().clone();
+        action.as_object_mut().unwrap().extend(fields);
+        self.act(action)
+    }
+
+    fn reply(&self, fields: Value, status: u16) -> Value {
+        let path = format!("{}/reply", self.route);
+        call(&self.gw, "POST", &path, &self.lease, fields, status)
+    }
+
+    fn node(&self, at: usize) -> Value {
+        self.view()["nodes"][at].clone()
+    }
+}
+
+fn line() -> Value {
+    json!({"path":"a.rs","side":"new","line":1})
+}
+
+#[test]
+fn a_saved_draft_stays_in_its_thread() {
+    let app = review();
+    let saved = app.draft(json!({"node_id":"change","anchor":line(),"body":"Rename it."}));
+    assert_eq!(
+        (&saved["is_accepted"], &saved["seq"]),
+        (&json!(true), &json!(1))
+    );
+    let thread =
+        json!({"id":saved["thread_id"],"anchor":line(),"messages":[],"draft":"Rename it."});
+    assert_eq!(app.node(0)["threads"], json!([thread]));
+    let item = app.draft(json!({"node_id":"board","item_id":"build","body":"Too big."}));
+    let threads = app.node(1)["threads"].clone();
+    assert_eq!(threads[0]["id"], item["thread_id"]);
+    assert_eq!(
+        (&threads[0]["item_id"], &threads[0]["draft"]),
+        (&json!("build"), &json!("Too big."))
+    );
+    app.draft(json!({"node_id":"general","body":"Why?"}));
+    assert_eq!(app.node(2)["draft"], "Why?");
+    let events = app.events()["events"].clone();
+    let kinds: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| &event["type"])
+        .collect();
+    assert_eq!(kinds, ["draft", "draft", "draft"]);
+    assert_eq!(events[0]["thread_id"], saved["thread_id"]);
+    assert_schema("view", "live_view", &app.view());
+}
+
+#[test]
+fn a_removed_draft_takes_its_empty_thread_with_it() {
+    let app = review();
+    let saved = app.draft(json!({"node_id":"change","anchor":line(),"body":"Rename it."}));
+    let thread = saved["thread_id"].clone();
+    app.draft(json!({"node_id":"change","thread_id":thread,"body":null}));
+    assert_eq!(app.node(0)["threads"], json!([]));
+    app.reply(json!({"node_id":"general","body":"Ready."}), 200);
+    app.draft(json!({"node_id":"general","body":" "}));
+    assert_eq!(app.node(2)["draft"], "", "the messages go without a note");
+    app.draft(json!({"node_id":"general","body":null}));
+    assert_eq!(app.node(2).get("draft"), None);
+    let seq = app.view()["seq"].clone();
+    let same = app.draft(json!({"node_id":"general","body":null}));
+    assert_eq!((&same["is_accepted"], &same["seq"]), (&json!(true), &seq));
+}
+
+#[test]
+fn a_draft_needs_a_place() {
+    let app = review();
+    let path = format!("{}/actions", app.route);
+    for (action, why) in [
+        (
+            json!({"node_id":"change","body":"x"}),
+            "a new diff thread needs an anchor",
+        ),
+        (
+            json!({"node_id":"change","thread_id":"gone","body":"x"}),
+            "no such thread",
+        ),
+        (
+            json!({"node_id":"board","body":"x"}),
+            "a new canvas thread needs an item id",
+        ),
+        (
+            json!({"node_id":"board","item_id":"gone","body":"x"}),
+            "the canvas has no item with that id",
+        ),
+        (
+            json!({"node_id":"board","item_id":"build","body":"x".repeat(4001)}),
+            "a draft holds at most 4000 characters",
+        ),
+        (
+            json!({"node_id":"general","thread_id":"other","body":"x"}),
+            "no such thread",
+        ),
+        (
+            json!({"node_id":"note","body":"x"}),
+            "only a canvas, a diff or a thread node has threads",
+        ),
+    ] {
+        let mut body = action.clone();
+        body["action"] = json!("draft");
+        let error = call(&app.gw, "POST", &path, "", body, 400);
+        assert_eq!(error["error"]["message"], why, "{action}");
+    }
+    assert_eq!(app.view()["seq"], 0);
+}
+
+#[test]
+fn a_draft_conflicts_only_with_a_newer_write_of_its_node() {
+    let app = review();
+    app.draft(json!({"node_id":"general","body":"One"}));
+    let other = app.draft(json!({"node_id":"change","anchor":line(),"body":"Two","base_seq":0}));
+    assert_eq!(other["is_accepted"], true, "another node changed");
+    let late = app.draft(json!({"node_id":"general","body":"Three","base_seq":0}));
+    assert_eq!(
+        (&late["is_accepted"], &late["reason"]),
+        (&json!(false), &json!("conflict"))
+    );
+    let old = app.draft(json!({"node_id":"change","anchor":line(),"body":"Four","revision":"aaa"}));
+    assert_eq!(
+        (&old["is_accepted"], &old["reason"]),
+        (&json!(false), &json!("stale_revision"))
+    );
+    assert_eq!(app.node(2)["draft"], "One");
+}
+
+#[test]
+fn a_send_posts_the_drafts_as_messages() {
+    let app = review();
+    let saved = app.draft(json!({"node_id":"change","anchor":line(),"body":"Rename it."}));
+    app.draft(json!({"node_id":"board","item_id":"build","body":"Too big."}));
+    let sent = app.act(json!({"action":"submit","values":{"note":"x"}}));
+    let receipt = &sent["submission"];
+    assert_schema("view", "submission", receipt);
+    let comments = receipt["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0]["thread_id"], saved["thread_id"]);
+    assert_eq!(
+        (&comments[0]["anchor"], &comments[0]["body"]),
+        (&line(), &json!("Rename it."))
+    );
+    assert_eq!(
+        (&comments[1]["item_id"], &comments[1]["body"]),
+        (&json!("build"), &json!("Too big."))
+    );
+    let thread = app.node(0)["threads"][0].clone();
+    assert_eq!(thread.get("draft"), None);
+    let message = &thread["messages"][0];
+    assert_eq!(message["id"], comments[0]["message_id"]);
+    assert_eq!(
+        (&message["author"], &message["body"]),
+        (&json!({"kind":"human"}), &json!("Rename it."))
+    );
+    assert_eq!(message["submission_id"], receipt["id"]);
+    let events = app.events()["events"].clone();
+    let submit = events.as_array().unwrap().last().unwrap().clone();
+    assert_eq!(
+        (&submit["type"], &submit["comments"]),
+        (&json!("submit"), &receipt["comments"])
+    );
+    assert_schema("view", "live_view", &app.view());
+}
+
+#[test]
+fn a_thread_node_sends_only_its_own_drafts() {
+    let app = review();
+    app.draft(json!({"node_id":"change","anchor":line(),"body":"Later."}));
+    app.draft(json!({"node_id":"general","body":"Now."}));
+    let sent = app.act(json!({"action":"submit","node_id":"general","values":{}}));
+    let comments = &sent["submission"]["comments"];
+    assert_eq!(
+        (comments.as_array().unwrap().len(), &comments[0]["body"]),
+        (1, &json!("Now."))
+    );
+    assert_eq!(app.node(0)["threads"][0]["draft"], "Later.");
+}
+
+#[test]
+fn an_owner_answers_in_a_thread_and_keeps_the_draft() {
+    let app = review();
+    let saved = app.draft(json!({"node_id":"change","anchor":line(),"body":"Rename it."}));
+    let thread = saved["thread_id"].clone();
+    app.act(json!({"action":"submit","values":{}}));
+    app.draft(json!({"node_id":"change","thread_id":thread,"body":"And this?"}));
+    let reply = app.reply(
+        json!({"node_id":"change","thread_id":thread,"body":"Done."}),
+        200,
+    );
+    assert_eq!(reply["thread_id"], thread);
+    let held = app.node(0)["threads"][0].clone();
+    assert_eq!(
+        (held["messages"].as_array().unwrap().len(), &held["draft"]),
+        (2, &json!("And this?"))
+    );
+    let started = app.reply(
+        json!({"node_id":"board","item_id":"build","body":"Look."}),
+        200,
+    );
+    let item = app.node(1)["threads"][0].clone();
+    assert_eq!(
+        (&item["id"], &item["item_id"]),
+        (&started["thread_id"], &json!("build"))
+    );
+    app.reply(
+        json!({"node_id":"change","anchor":line(),"body":"Here too."}),
+        200,
+    );
+    assert_eq!(app.node(0)["threads"].as_array().unwrap().len(), 2);
+    for body in [
+        json!({"node_id":"change","body":"x"}),
+        json!({"node_id":"change","thread_id":"gone","body":"x"}),
+        json!({"node_id":"note","body":"x"}),
+    ] {
+        app.reply(body, 400);
+    }
+}
+
+#[test]
+fn an_owner_patch_of_a_thread_keeps_the_draft_and_the_stored_messages() {
+    let app = review();
+    let saved = app.draft(json!({"node_id":"change","anchor":line(),"body":"Rename it."}));
+    let thread = saved["thread_id"].clone();
+    app.act(json!({"action":"submit","values":{}}));
+    app.draft(json!({"node_id":"change","thread_id":thread,"body":"And this?"}));
+    let before = app.node(0)["threads"][0].clone();
+    let mut forged = before.clone();
+    forged["draft"] = json!("Not mine");
+    forged["messages"][0]["body"] = json!("Changed");
+    for op in [json!({"id":thread,"is_resolved":true}), forged] {
+        let patch = json!({"ops":[{"op":"thread","node_id":"change","thread":op}]});
+        call(&app.gw, "PATCH", &app.route, &app.lease, patch, 200);
+        let held = app.node(0)["threads"][0].clone();
+        assert_eq!(
+            (&held["draft"], &held["messages"]),
+            (&before["draft"], &before["messages"])
+        );
+    }
+}
+
+/// A session whose store keeps the apps, and whose agent keeps the messages.
+#[derive(Default)]
+struct Desk {
+    rows: vis_codec::lock::Lock<Vec<ViewRecord>>,
+    messages: vis_codec::lock::Lock<Vec<Submission>>,
+}
+
+impl Store for Desk {
+    fn agent_get(&self, id: String) -> StoreFuture<'_, Option<Agent>> {
+        ViewSession.agent_get(id)
+    }
+    fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
+        let session = ready(ViewSession.session_get(id));
+        Box::pin(async { session })
+    }
+    fn view_put(&self, row: ViewRecord) -> StoreFuture<'_, ()> {
+        let mut rows = self.rows.lock();
+        rows.retain(|old| old.view.id != row.view.id);
+        rows.push(row);
+        Box::pin(async { Ok(()) })
+    }
+    fn view_list(&self, _: Option<String>) -> StoreFuture<'_, Vec<ViewRecord>> {
+        let rows = self.rows.lock().clone();
+        Box::pin(async { Ok(rows) })
+    }
+    fn view_get(&self, _: Option<String>, id: String) -> StoreFuture<'_, Option<ViewRecord>> {
+        let row = self
+            .rows
+            .lock()
+            .iter()
+            .find(|row| row.view.id == id)
+            .cloned();
+        Box::pin(async { Ok(row) })
+    }
+}
+
+impl Turns for Desk {
+    fn call(&self, call: Call) -> ApiFuture<'_, Response> {
+        let Operation::Submit(message) = call.op else {
+            panic!("not a message");
+        };
+        let is_refused = message.request.contains("refuse");
+        self.messages.lock().push(*message);
+        Box::pin(async move {
+            if is_refused {
+                return Err(vis_gateway_core::ApiError::new(429, "busy", "Busy."));
+            }
+            Ok(Response::json(202, &json!({"turn_id":"turn-1"})))
+        })
+    }
+}
+
+impl Desk {
+    /// A gateway over this store. Another one is the gateway after a restart.
+    fn gateway(self: &Arc<Self>) -> Gateway {
+        Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Arc::new(ManualClock::new(10_000)),
+                random: Arc::new(CountedIds::default()),
+                spawner: Arc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                store: self.clone(),
+                turns: self.clone(),
+                ..Services::default()
+            },
+        )
+    }
+
+    fn message(&self) -> Submission {
+        self.messages.lock().pop().unwrap()
+    }
+}
+
+/// Open the review app of an extension. The callback `act` gets its events.
+fn open_review(gw: &Gateway) -> (Value, Arc<ExtensionGeneration>) {
+    let binding = Arc::new(ExtensionGeneration::default());
+    binding.active.store(true, Ordering::SeqCst);
+    let view = json!({"title":"Review","key":"review","placement":"attachment","nodes":[
+        {"id":"change","type":"diff","patch":"--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n"},
+        {"id":"board","type":"canvas","cards":[{"id":"build","title":"Build"}]},
+        {"id":"general","type":"thread","messages":[]}
+    ]});
+    let envelope = json!({"op":"open","on_event":"act","view":view});
+    let views = gw.views();
+    let opened = views.extension_live(gw, Some(SID), "sample", binding.clone(), envelope);
+    (ready(opened).unwrap(), binding)
+}
+
+fn in_session(gw: &Gateway, id: &Value, action: Value) -> Value {
+    let path = format!("/v1/sessions/{SID}/views/{}/actions", id.as_str().unwrap());
+    call(gw, "POST", &path, "", action, 200)
+}
+
+/// The app `id` in the list of its session.
+fn listed(gw: &Gateway, query: &str) -> Value {
+    let path = format!("/v1/sessions/{SID}?include=live_views{query}");
+    call(gw, "GET", &path, "", Value::Null, 200)["live_views"]["views"][0].clone()
+}
+
+#[test]
+fn a_summary_names_the_drafts_of_an_app() {
+    let gw = Arc::new(Desk::default()).gateway();
+    let id = open_review(&gw).0["view_id"].clone();
+    assert_eq!(listed(&gw, "&summary=true").get("drafts"), None);
+    let draft = json!({"action":"draft","node_id":"change","anchor":line(),"body":"Rename it."});
+    let saved = in_session(&gw, &id, draft);
+    let summary = listed(&gw, "&summary=true");
+    assert_schema("view", "live_view_summary", &summary);
+    let draft = json!({"node_id":"change","thread_id":saved["thread_id"],"anchor":line(),
+        "body":"Rename it."});
+    assert_eq!(summary["drafts"], json!([draft]));
+}
+
+#[test]
+fn a_message_takes_the_drafts_that_it_names() {
+    let desk = Arc::new(Desk::default());
+    let gw = desk.gateway();
+    let id = open_review(&gw).0["view_id"].clone();
+    let draft = |fields: Value| {
+        let mut action = json!({"action":"draft"});
+        action
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        in_session(&gw, &id, action)["thread_id"].clone()
+    };
+    let change = draft(json!({"node_id":"change","anchor":line(),"body":"Rename it.\nPlease."}));
+    let item = draft(json!({"node_id":"board","item_id":"build","body":"Too big."}));
+    draft(json!({"node_id":"general","body":"Later."}));
+    let send = |message: Value, status| {
+        let path = format!("/v1/sessions/{SID}/turns");
+        call(&gw, "POST", &path, "", message, status)
+    };
+    let refs = json!([
+        {"view_id":id,"node_id":"change","thread_id":change,"reference":"[1]"},
+        {"view_id":id,"node_id":"board","thread_id":item},
+        {"view_id":id,"node_id":"board","thread_id":"gone"}
+    ]);
+    let text =
+        "Comments in Review:\n- [1] a.rs:1: Rename it.\n  Please.\n- canvas item Build: Too big.";
+
+    send(json!({"request":"!cargo test","comments":refs}), 202);
+    assert_eq!(desk.message().request, "!cargo test");
+    send(json!({"request":"refuse","comments":refs}), 429);
+    assert_eq!(
+        listed(&gw, "&summary=true")["drafts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    send(
+        json!({"request":"Fix this","display_request":"Fix","comments":refs}),
+        202,
+    );
+    desk.messages.lock().remove(0);
+    let message = desk.message();
+    assert_eq!(message.request, format!("Fix this\n\n{text}"));
+    assert_eq!(message.display_request, Some(format!("Fix\n\n{text}")));
+    let left = listed(&gw, "&summary=true")["drafts"].clone();
+    assert_eq!(
+        (left.as_array().unwrap().len(), &left[0]["body"]),
+        (1, &json!("Later."))
+    );
+
+    // The answer got lost, and the client sends the message again. The drafts are gone.
+    send(
+        json!({"request":"","idempotency_key":"key","comments":refs}),
+        202,
+    );
+    let again = desk.message();
+    assert_eq!(
+        (again.request.as_str(), again.idempotency_key.as_deref()),
+        ("", Some("key"))
+    );
+}
+
+#[test]
+fn a_send_is_delivered_after_the_owner_has_it() {
+    let app = review();
+    app.draft(json!({"node_id":"general","body":"Why?"}));
+    app.act(json!({"action":"submit","values":{}}));
+    assert_eq!(app.view()["submissions"][0]["status"], "accepted");
+    let page = app.events();
+    assert_eq!(page["events"].as_array().unwrap().len(), 2);
+    let view = app.view();
+    assert_eq!(view["submissions"][0]["status"], "delivered");
+    assert_eq!(
+        page["seq"], view["seq"],
+        "the receipt is no news for its reader"
+    );
+
+    let gw = Arc::new(Desk::default()).gateway();
+    let (opened, binding) = open_review(&gw);
+    let id = &opened["view_id"];
+    in_session(&gw, id, json!({"action":"submit","values":{}}));
+    let status = || listed(&gw, "")["submissions"][0]["status"].clone();
+    assert_eq!(status(), "accepted", "the callback works on it");
+    open_review(&gw);
+    assert_eq!(binding.seen.lock().len(), 1);
+    let sends = std::mem::take(&mut *binding.sends.lock());
+    for send in sends {
+        ready(send.done());
+    }
+    assert_eq!(status(), "delivered");
+}
+
+#[test]
+fn a_send_that_a_full_callback_queue_drops_waits_for_the_next_open() {
+    let gw = Arc::new(Desk::default()).gateway();
+    let (opened, full) = open_review(&gw);
+    full.is_full.store(true, Ordering::SeqCst);
+    let sent = in_session(
+        &gw,
+        &opened["view_id"],
+        json!({"action":"submit","values":{}}),
+    );
+    let (_, next) = open_review(&gw);
+    let seen = next.seen.lock().clone();
+    assert_eq!(seen[0]["submission_id"], sent["submission"]["id"]);
+}
+
+#[test]
+fn a_send_waits_for_the_next_owner() {
+    let desk = Arc::new(Desk::default());
+    let first = desk.gateway();
+    let id = open_review(&first).0["view_id"].clone();
+    let restarted = desk.gateway();
+    let draft = json!({"action":"draft","node_id":"general","body":"Why?"});
+    assert_eq!(in_session(&restarted, &id, draft)["is_accepted"], true);
+    let sent = in_session(&restarted, &id, json!({"action":"submit","values":{}}));
+    let receipt = &sent["submission"];
+    assert_eq!(receipt["status"], "accepted");
+    let press = json!({"action":"shortcut","key":"r"});
+    assert_eq!(in_session(&restarted, &id, press)["reason"], "disconnected");
+
+    let (opened, binding) = open_review(&restarted);
+    assert_eq!(opened["view_id"], id);
+    assert_eq!(opened["view"]["nodes"][2]["messages"][0]["body"], "Why?");
+    let seen = binding.seen.lock().clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (&seen[0]["submission_id"], &seen[0]["comments"]),
+        (&receipt["id"], &receipt["comments"])
+    );
+    assert!(seen[0]["seq"].as_u64() > opened["events_cursor"].as_u64());
+}
+
+#[test]
+fn an_app_of_a_program_keeps_what_people_wrote() {
+    let gw = setup();
+    let lease = lease(&gw);
+    let nodes = json!([{"id":"general","type":"thread","messages":[]}]);
+    let open = || {
+        let app = json!({"title":"App","key":"notes","nodes":nodes});
+        call(&gw, "POST", "/v1/apps", &lease, app, 201)
+    };
+    let route = format!("/v1/apps/{}/actions", open()["view_id"].as_str().unwrap());
+    let draft = json!({"action":"draft","node_id":"general","body":"Why?"});
+    call(&gw, "POST", &route, "", draft, 200);
+    assert_eq!(open()["view"]["nodes"][0]["draft"], "Why?");
+}
+
+#[test]
+fn a_send_of_an_app_of_the_agent_becomes_a_message() {
+    let desk = Arc::new(Desk::default());
+    let gw = desk.gateway();
+    let nodes = json!([
+        {"id":"change","type":"diff","patch":"--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n"},
+        {"id":"note","type":"plaintext","label":"Note"}
+    ]);
+    let view = json!({"title":"Review","placement":"attachment","nodes":nodes});
+    let opened = ready(gw.views().guest_app_open(&gw, SID, "peer-1", view)).unwrap();
+    let id = &opened["view_id"];
+    let send = |note: &str| {
+        let draft =
+            json!({"action":"draft","node_id":"change","anchor":line(),"body":"Rename it."});
+        in_session(&gw, id, draft);
+        in_session(&gw, id, json!({"action":"submit","values":{"note":note}}))["submission"].clone()
+    };
+    let receipt = send("Soon");
+    let message = desk.message();
+    assert_eq!(
+        message.request,
+        "Sent from the app Review:\n- a.rs:1: Rename it.\n- Note: Soon"
+    );
+    let key = format!(
+        "app-send:{}:{}",
+        id.as_str().unwrap(),
+        receipt["id"].as_str().unwrap()
+    );
+    assert_eq!(message.idempotency_key, Some(key));
+    let stored = |at: usize| listed(&gw, "")["submissions"][at].clone();
+    assert_eq!(stored(0)["status"], "delivered");
+
+    send("refuse");
+    assert_eq!(
+        (&stored(1)["status"], &stored(1)["note"]),
+        (&json!("failed"), &json!("Busy."))
     );
 }

@@ -254,7 +254,7 @@ impl Serialize for Frame {
             Body::Summary {
                 kind: "live",
                 view_id,
-                view: LiveViewSummary(view),
+                view: view.into(),
             }
         } else {
             Body::Whole(&self.payload)
