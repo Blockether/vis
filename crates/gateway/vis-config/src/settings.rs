@@ -8,11 +8,10 @@ use std::{
     sync::LazyLock,
 };
 use vis_contract::{
-    gateway::PresetsOptions,
     nullable::Nullable,
     settings::{
-        Setting, SettingApplies, SettingEditor, SettingInheritance, SettingScope, SettingSource,
-        SettingType, SoundPresets,
+        PresetsOptions, Setting, SettingApplies, SettingEditor, SettingInheritance, SettingScope,
+        SettingSource, SettingType, SoundPresets,
     },
 };
 

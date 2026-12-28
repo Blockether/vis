@@ -530,6 +530,14 @@ pub(super) const SHAPES: &[Shape] = &[
     },
     Shape {
         module: "settings",
+        ..shape("gateway", "/$defs/presets_options", "PresetsOptions")
+    },
+    Shape {
+        module: "settings",
+        ..shape("gateway", "/$defs/presets_entry", "PresetsEntry")
+    },
+    Shape {
+        module: "settings",
         ..shape("gateway", "/$defs/presets_value", "SoundPresets")
     },
     Shape {

@@ -77,6 +77,61 @@ crate::vocab::vocabulary! {
     }
 }
 
+/// `gateway.json` `/$defs/presets_entry`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PresetsEntry {
+    /// Bounds: `pattern` `^[a-z][a-z0-9_]*$`.
+    pub id: String,
+    /// Bounds: `minLength` 1.
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl PresetsEntry {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, label: String) -> Self {
+        Self {
+            id,
+            label,
+            description: None,
+        }
+    }
+}
+
+/// The editor options of a presets row. A preset gives one value to each slot.
+/// `gateway.json` `/$defs/presets_options`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PresetsOptions {
+    /// The parts of each preset, in display order.
+    /// Bounds: `minItems` 1.
+    pub slots: Vec<PresetsEntry>,
+    /// Presets that Vis includes. They cannot change. Their ids are also valid slot values.
+    pub builtin: Vec<PresetsEntry>,
+    /// Whether POST /v1/settings/:id/preview can preview one slot value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_previewable: Option<bool>,
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_custom: Option<u64>,
+}
+
+impl PresetsOptions {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(slots: Vec<PresetsEntry>, builtin: Vec<PresetsEntry>) -> Self {
+        Self {
+            slots,
+            builtin,
+            is_previewable: None,
+            max_custom: None,
+        }
+    }
+}
+
 /// Project extensions of the context session. Only Machine settings show them.
 /// `gateway.json` `/$defs/settings/properties/project_extensions`.
 /// Other keys are allowed. This type drops them.
@@ -178,7 +233,7 @@ pub struct Setting {
     /// Static data for the editor. Only a presets row has it. The choices of a model row are the
     /// chat models of GET /v1/models.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub editor_options: Option<crate::gateway::PresetsOptions>,
+    pub editor_options: Option<PresetsOptions>,
 }
 
 impl Setting {
