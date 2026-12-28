@@ -23,10 +23,16 @@ export function moderationStatements(action, id) {
     return [
       "SELECT id, extension_id, revision, submitted_at, json_extract(metadata, '$.repository_url') AS repository, json_extract(metadata, '$.subdirectory') AS folder, json_extract(metadata, '$.version') AS version, json_extract(metadata, '$.release_tag') AS tag FROM submissions ORDER BY submitted_at",
     ];
-  if (!['approve', 'reject'].includes(action) || !/^[0-9a-f]{24}$/.test(id || ''))
+  if (!['approve', 'reject', 'remove'].includes(action) || !/^[0-9a-f]{24}$/.test(id || ''))
     throw new Error(
-      'Use list, approve ID or reject ID. ID must be the full 24-character submission reference.',
+      'Use list, approve ID, reject ID or remove ID. ID must be the full 24-character reference: of the submission, or of the listing for remove.',
     );
+  // Feedback and counts go with the listing. Its reviewed versions keep their commits.
+  if (action === 'remove')
+    return [
+      `DELETE FROM submissions WHERE extension_id='${id}'`,
+      `DELETE FROM extensions WHERE id='${id}'`,
+    ];
   const remove = `DELETE FROM submissions WHERE id = '${id}'`;
   const save = `INSERT INTO releases (extension_id,version,revision,metadata,status,reviewed_at) SELECT extension_id,json_extract(metadata,'$.version'),revision,metadata,'${action === 'approve' ? 'approved' : 'rejected'}',strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM submissions WHERE id='${id}' ON CONFLICT(extension_id,version) ${action === 'reject' ? 'DO NOTHING' : "DO UPDATE SET revision=CASE WHEN releases.revision=excluded.revision THEN releases.revision ELSE NULL END,status='approved'"}`;
   if (action === 'reject') return [save, remove];

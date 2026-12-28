@@ -160,12 +160,18 @@ npm run moderate -- list
 npm run moderate -- list-sync
 npm run moderate -- approve SUBMISSION_ID
 npm run moderate -- reject SUBMISSION_ID
+npm run moderate -- remove EXTENSION_ID
 ```
 
 Replace `SUBMISSION_ID` with the full 24-character reference. Review before
 approving or rejecting. Add `--remote` for production. Approval saves the
 immutable release, updates the public listing, then removes the pending entry.
 Retry interruptions safely. Catalog snapshots can lag by 60 seconds.
+
+`remove` takes the `id` from `/api/extensions`. It deletes the listing with its
+comments, votes, download counts and pending releases. Reviewed versions keep
+their commits. For a first-party extension, first remove its entry from
+`firstPartyExtensions`, or the catch-up lists it again.
 
 Maintainers can publish reviewed releases on `main` in the protected `docs`
 environment with approval and Cloudflare credentials. There is no

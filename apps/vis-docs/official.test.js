@@ -7,7 +7,6 @@ import { cardsHTML, detailHTML, filters, previewHTML } from './web/render.js';
 import fixtures from './web/catalog.fixture.json';
 
 const officialSources = [
-  ['Blockether/spel', 'extensions/vis-spel', 'vis-spel'],
   ['Blockether/vis-everystate', '', 'vis-everystate'],
   ['Blockether/vis-optmem', '', 'vis-optmem'],
   ['Blockether/vis-podcaster', '', 'vis-podcaster'],
@@ -15,10 +14,10 @@ const officialSources = [
 ];
 const official = {
   ...fixtures[0],
-  repository: 'Blockether/spel',
-  repository_url: 'https://github.com/Blockether/spel',
-  subdirectory: 'extensions/vis-spel',
-  name: 'vis-spel',
+  repository: 'Blockether/vis-everystate',
+  repository_url: 'https://github.com/Blockether/vis-everystate',
+  subdirectory: '',
+  name: 'vis-everystate',
 };
 
 test.each(officialSources)(
@@ -49,8 +48,8 @@ test.each([
   [
     'a fork with the same package name',
     {
-      repository: 'example/spel',
-      repository_url: 'https://github.com/example/spel',
+      repository: 'example/vis-everystate',
+      repository_url: 'https://github.com/example/vis-everystate',
     },
   ],
   [
@@ -61,23 +60,21 @@ test.each([
     },
   ],
   ['a different package in the same repository', { name: 'another-extension' }],
-  ['a different repository label', { repository: 'example/spel' }],
-  ['the repository root instead of its extension', { subdirectory: '' }],
-  ['a differently cased directory', { subdirectory: 'extensions/Vis-spel' }],
-  ['a nested directory', { subdirectory: 'extensions/vis-spel/other' }],
-  ['a traversal path', { subdirectory: 'extensions/../extensions/vis-spel' }],
-  ['an insecure URL', { repository_url: 'http://github.com/Blockether/spel' }],
+  ['a different repository label', { repository: 'example/vis-everystate' }],
+  ['a nested directory instead of the repository root', { subdirectory: 'extensions/other' }],
+  ['a traversal path', { subdirectory: 'extensions/..' }],
+  ['an insecure URL', { repository_url: 'http://github.com/Blockether/vis-everystate' }],
   [
     'a lookalike host',
-    { repository_url: 'https://github.com.example.com/Blockether/spel' },
+    { repository_url: 'https://github.com.example.com/Blockether/vis-everystate' },
   ],
   [
     'URL user information',
-    { repository_url: 'https://github.com@example.com/Blockether/spel' },
+    { repository_url: 'https://github.com@example.com/Blockether/vis-everystate' },
   ],
   [
     'a suffixed repository',
-    { repository_url: 'https://github.com/Blockether/spel-fork' },
+    { repository_url: 'https://github.com/Blockether/vis-everystate-fork' },
   ],
   [
     'an unverified URL with a query',
@@ -123,9 +120,9 @@ test('cards show icons only for stars and downloads in the metadata column', () 
   const card = JSDOM.fragment(
     cardsHTML([{ ...official, stars: 1234, downloads: 56789 }], filters()),
   ).querySelector('.extension-card');
-  expect(card.dataset.name).toBe('blockether/spel');
+  expect(card.dataset.name).toBe('blockether/vis-everystate');
   expect(card.querySelector('.card-main .extension-title > h3').textContent).toBe(
-    'spel',
+    'vis-everystate',
   );
   expect(card.querySelector('.card-main .card-publisher').textContent).toMatch(
     new RegExp(`^blockether · v${official.version} · Updated `),

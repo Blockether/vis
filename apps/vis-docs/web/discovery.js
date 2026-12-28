@@ -16,12 +16,6 @@ export const extensionPath = (item) =>
 // `tagPrefix` selects the release tags of a repository with more than one product.
 // Submitted flags and package authors grant no official status.
 export const firstPartyExtensions = [
-  {
-    repository: 'blockether/spel',
-    subdirectory: 'extensions/vis-spel',
-    name: 'vis-spel',
-    tagPrefix: 'vis-spel/v',
-  },
   { repository: 'blockether/vis-everystate', subdirectory: '', name: 'vis-everystate' },
   { repository: 'blockether/vis-optmem', subdirectory: '', name: 'vis-optmem' },
   { repository: 'blockether/vis-podcaster', subdirectory: '', name: 'vis-podcaster' },

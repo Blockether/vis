@@ -183,6 +183,25 @@ test('rejection is permanent for discovery and does not remove the current appro
   );
 });
 
+test('a removed listing and its pending releases disappear, and its reviewed versions stay reserved', async () => {
+  await firstApproval();
+  publish('1.1.0', 'b');
+  await scheduled();
+  expect(await pending('1.1.0')).toBeTruthy();
+  await moderate('remove', id);
+  expect((await detail()).status).toBe(404);
+  expect((await detail('1.0.0')).status).toBe(404);
+  const list = await fixture.runtime.dispatchFetch('https://center.example.com/api/extensions');
+  expect((await list.json()).extensions).toEqual([]);
+  expect(await pending('1.1.0')).toBeNull();
+  await scheduled();
+  expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);
+  expect((await fixture.db.prepare('SELECT version,revision FROM releases').all()).results).toEqual([
+    { version: '1.0.0', revision: 'a'.repeat(40) },
+  ]);
+  expect(() => moderationStatements('remove', "' OR 1=1")).toThrow('full 24-character');
+});
+
 test('numeric release order keeps a newer stable release when a backport is approved later', async () => {
   await firstApproval();
   publish('1.10.0', 'b');

@@ -52,7 +52,6 @@ SIBLINGS = (
     "vis-podcaster",
     "vis-decisions",
     "vis-everystate",
-    "spel",
     "vis-lang-interface",
 )
 GATEWAY_SCOPES = {"global", "session", "extension"}
@@ -637,12 +636,6 @@ def migration_checks(siblings: bool, notes: list[str]) -> Iterator[tuple[str, st
     for scope in scopes:
         for path in python_files(scope):
             if path in INTERNAL or PACKAGE / "engine" in path.parents:
-                continue
-            if (
-                scope.name == "spel"
-                and path.name != "extension.py"
-                and "extensions" not in path.parts
-            ):
                 continue
             name = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
             for line, reason in import_checks(path):
