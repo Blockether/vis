@@ -362,16 +362,6 @@ pub struct PromptReply {
     pub micros: u64,
 }
 
-/// One page of the log files of a session, for `read_session(view="logs")`. Without `log`
-/// the page lists the files. With `log` it is text of that file, and `offset` and `limit`
-/// count bytes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LogQuery {
-    pub log: Option<String>,
-    pub offset: Option<u64>,
-    pub limit: Option<u64>,
-}
-
 pub(crate) fn verified_blocks_unavailable() -> ApiError {
     ApiError::new(
         403,
@@ -439,17 +429,6 @@ pub trait SessionHost: Send + Sync {
     /// The whole text of one log from `history_logs`, or None when it is gone.
     fn history_log_text(&self, _session: String, _name: String) -> ApiFuture<'_, Option<String>> {
         Box::pin(async { Ok(None) })
-    }
-
-    /// Read the log files of a session. The host reads files, never the store.
-    fn session_logs(&self, _session: String, _query: LogQuery) -> ApiFuture<'_, Value> {
-        Box::pin(async {
-            Err(ApiError::new(
-                503,
-                "logs-unavailable",
-                "This gateway keeps no log files.",
-            ))
-        })
     }
 
     fn runtimes(&self) -> ApiFuture<'_, Vec<RuntimeDescriptor>> {

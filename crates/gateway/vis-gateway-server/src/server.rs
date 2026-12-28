@@ -243,32 +243,6 @@ impl SessionHost for NativeSessionHost {
         })
     }
 
-    fn session_logs(
-        &self,
-        id: String,
-        query: vis_gateway_core::services::LogQuery,
-    ) -> ApiFuture<'_, Value> {
-        let root = self.logs.clone();
-        Box::pin(async move {
-            let root = root.ok_or_else(|| {
-                vis_gateway_core::ApiError::new(
-                    503,
-                    "logs-unavailable",
-                    "This gateway keeps no log files.",
-                )
-            })?;
-            tokio::task::spawn_blocking(move || crate::session_logs::read(&root, &id, &query))
-                .await
-                .map_err(|_| {
-                    vis_gateway_core::ApiError::new(
-                        500,
-                        "internal-error",
-                        "Cannot read the log files.",
-                    )
-                })?
-        })
-    }
-
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),

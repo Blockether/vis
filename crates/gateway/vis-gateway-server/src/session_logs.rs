@@ -1,33 +1,22 @@
-//! The log files of one session, for `read_session` and the session logs route. This reads files under
-//! `<home>/logs`, never the store.
+//! The log files of one session, for `read_session`. This reads files under `<home>/logs`, never the
+//! store.
 
 use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 use vis_contract::{
     history::HistoryRouting,
     open::{Object, or_default},
 };
-use vis_gateway_core::{
-    ApiError,
-    services::{HistoryLog, HistoryLogKind, LogQuery, ShellEnd},
-};
+use vis_gateway_core::services::{HistoryLog, HistoryLogKind, ShellEnd};
 use vis_store::logs::{ROUTING, is_date, safe_name};
 
-/// The most entries in one list page, and the most bytes in one text page.
-const LIST_LIMIT: u64 = 200;
-const LIST_DEFAULT: u64 = 50;
-const TEXT_LIMIT: u64 = 65_536;
-const TEXT_DEFAULT: u64 = 16_384;
-
-/// The source of a log file. A listing shows its text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+/// The source of a log file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LogKind {
     Shell,
     Runtime,
@@ -174,73 +163,6 @@ pub(crate) fn remove(root: &Path, sid: &str) -> usize {
         }
     }
     removed
-}
-
-fn bad(message: impl Into<String>) -> ApiError {
-    ApiError::new(400, "invalid-request", message)
-}
-
-fn describe(entry: &Entry) -> Value {
-    json!({"log":entry.name,"kind":entry.kind,"bytes":entry.bytes,"modified_at":entry.modified})
-}
-
-/// One page of the list, or one page of text of one file.
-pub(crate) fn read(root: &Path, sid: &str, query: &LogQuery) -> Result<Value, ApiError> {
-    if !safe_name(sid) {
-        return Err(bad("This session has no log files."));
-    }
-    let all = entries(root, sid);
-    let Some(name) = query.log.as_deref() else {
-        let offset = query.offset.unwrap_or(0);
-        let limit = query.limit.unwrap_or(LIST_DEFAULT).clamp(1, LIST_LIMIT);
-        let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let take = usize::try_from(limit).unwrap_or(usize::MAX);
-        let next = offset.saturating_add(limit);
-        let total = u64::try_from(all.len()).unwrap_or(u64::MAX);
-        return Ok(json!({
-            "logs": all.iter().skip(start).take(take).map(describe).collect::<Vec<_>>(),
-            "total": total,
-            "next_offset": (next < total).then_some(next),
-        }));
-    };
-    // Only a name from the list of this session can be read.
-    let entry = all
-        .into_iter()
-        .find(|entry| entry.name == name)
-        .ok_or_else(|| {
-            bad(format!(
-                "Log {name} is not a log of this session. See view=\"logs\"."
-            ))
-        })?;
-    let offset = query.offset.unwrap_or(0).min(entry.bytes);
-    let limit = query.limit.unwrap_or(TEXT_DEFAULT).clamp(1, TEXT_LIMIT);
-    let unreadable = |_| ApiError::new(500, "internal-error", "Cannot read the log file.");
-    let mut file = fs::File::open(&entry.path).map_err(unreadable)?;
-    file.seek(SeekFrom::Start(offset)).map_err(unreadable)?;
-    let mut bytes = Vec::new();
-    file.take(limit)
-        .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
-    let end = offset.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
-    // Stop before a character that the page cuts. The next page starts with it. A page
-    // shorter than one character keeps its bytes, so that the reader moves on.
-    let cut = std::str::from_utf8(&bytes)
-        .err()
-        .filter(|error| error.error_len().is_none() && end < entry.bytes)
-        .map_or(bytes.len(), |error| error.valid_up_to());
-    if cut > 0 {
-        bytes.truncate(cut);
-    }
-    let end = offset.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
-    Ok(json!({"log": {
-        "log": entry.name,
-        "kind": entry.kind,
-        "bytes": entry.bytes,
-        "modified_at": entry.modified,
-        "offset": offset,
-        "next_offset": (end < entry.bytes).then_some(end),
-        "text": String::from_utf8_lossy(&bytes),
-    }}))
 }
 
 /// The first characters of a log, as a handle shows them.
@@ -417,17 +339,7 @@ pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_log_kind_keeps_its_text() {
-        for kind in [LogKind::Shell, LogKind::Runtime, LogKind::Routing] {
-            assert_eq!(json!(kind), json!(kind.as_str()));
-        }
-        assert_eq!(
-            json!([LogKind::Shell, LogKind::Runtime, LogKind::Routing]),
-            json!(["shell", "runtime", "routing"])
-        );
-    }
+    use serde_json::json;
 
     fn temp() -> PathBuf {
         use vis_gateway_core::ports::Random;
@@ -437,14 +349,6 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         root
-    }
-
-    fn query(log: Option<&str>, offset: Option<u64>, limit: Option<u64>) -> LogQuery {
-        LogQuery {
-            log: log.map(str::to_owned),
-            offset,
-            limit,
-        }
     }
 
     #[test]
@@ -487,18 +391,17 @@ mod tests {
             let path = output.join(&name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, body).unwrap();
-            let listed = read(&diagnostics, "s1", &query(None, None, None)).unwrap();
             let log = format!("tool-output/{name}");
             assert!(
-                listed["logs"]
-                    .as_array()
-                    .unwrap()
+                entries(&diagnostics, "s1")
                     .iter()
-                    .any(|row| row["log"] == log)
+                    .any(|entry| entry.name == log)
             );
-            let page = read(&diagnostics, "s1", &query(Some(&log), None, None)).unwrap();
-            assert_eq!(page["log"]["text"], body);
-            assert!(read(&diagnostics, "other", &query(Some(&log), None, None)).is_err());
+            assert_eq!(
+                history_text(&diagnostics, "s1", &log).as_deref(),
+                Some(body)
+            );
+            assert_eq!(history_text(&diagnostics, "other", &log), None);
         }
         fs::remove_dir_all(home).unwrap();
     }
@@ -593,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_and_pages_the_session_logs_and_refuses_other_files() {
+    fn lists_the_session_logs_newest_first_and_refuses_other_files() {
         let root = temp();
         let put = |name: &str, text: &str| {
             let path = root.join(name);
@@ -605,65 +508,27 @@ mod tests {
         put("2026-12-07/routing/s1.jsonl", "{}\n");
         put("2026-12-07/shell/s2/1.log", "other session\n");
         put("2026-12-07/gateway-1.log", "gateway\n");
-        let list = read(&root, "s1", &query(None, None, None)).unwrap();
-        let first = read(&root, "s1", &query(None, Some(1), Some(1))).unwrap();
-        let page = read(
-            &root,
-            "s1",
-            &query(Some("2026-12-07/shell/s1/2.log"), None, Some(2)),
-        )
-        .unwrap();
-        let next = read(
-            &root,
-            "s1",
-            &query(Some("2026-12-07/shell/s1/2.log"), Some(1), Some(2)),
-        )
-        .unwrap();
-        let rest = read(
-            &root,
-            "s1",
-            &query(Some("2026-12-07/shell/s1/2.log"), Some(3), None),
-        )
-        .unwrap();
-        let other = read(
-            &root,
-            "s1",
-            &query(Some("2026-12-07/shell/s2/1.log"), None, None),
-        );
-        let escape = read(&root, "s1", &query(Some("../../etc/passwd"), None, None));
-        let gateway = read(
-            &root,
-            "s1",
-            &query(Some("2026-12-07/gateway-1.log"), None, None),
-        );
-        let _ = fs::remove_dir_all(&root);
-        let names: Vec<_> = list["logs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| (row["log"].as_str().unwrap(), row["kind"].as_str().unwrap()))
+        let names: Vec<_> = entries(&root, "s1")
+            .into_iter()
+            .map(|entry| (entry.name, entry.kind))
             .collect();
+        let text = history_text(&root, "s1", "2026-12-07/shell/s1/2.log");
+        let refused = [
+            "2026-12-07/shell/s2/1.log",
+            "../../etc/passwd",
+            "2026-12-07/gateway-1.log",
+        ]
+        .map(|name| history_text(&root, "s1", name));
+        let _ = fs::remove_dir_all(&root);
         assert_eq!(
             names,
             [
-                ("2026-12-07/shell/s1/2.log", "shell"),
-                ("2026-12-07/routing/s1.jsonl", "routing"),
-                ("2026-12-06/shell/s1/1.log", "shell"),
+                ("2026-12-07/shell/s1/2.log".to_owned(), LogKind::Shell),
+                ("2026-12-07/routing/s1.jsonl".to_owned(), LogKind::Routing),
+                ("2026-12-06/shell/s1/1.log".to_owned(), LogKind::Shell),
             ]
         );
-        assert_eq!(list["total"], 3);
-        assert!(list["next_offset"].is_null());
-        assert_eq!(first["logs"][0]["log"], "2026-12-07/routing/s1.jsonl");
-        assert_eq!(first["next_offset"], 2);
-        assert_eq!(page["log"]["text"], "h");
-        assert_eq!(page["log"]["next_offset"], 1);
-        assert_eq!(next["log"]["text"], "é");
-        assert_eq!(next["log"]["next_offset"], 3);
-        assert_eq!(rest["log"]["text"], "llo world\n");
-        assert!(rest["log"]["next_offset"].is_null());
-        assert_eq!(rest["log"]["bytes"], 13);
-        for refused in [other, escape, gateway] {
-            assert_eq!(refused.unwrap_err().status, 400);
-        }
+        assert_eq!(text.as_deref(), Some("héllo world\n"));
+        assert_eq!(refused, [None, None, None]);
     }
 }

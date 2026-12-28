@@ -722,17 +722,11 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
             .is_empty()
     );
     let diagnostics = home.0.join("logs");
-    let query = vis_gateway_core::services::LogQuery::default();
-    let listed = crate::session_logs::read(&diagnostics, &sid, &query).unwrap();
-    let log = listed["logs"][0]["log"].as_str().unwrap();
+    let kept = crate::session_logs::history(&diagnostics, &sid, std::slice::from_ref(&old));
+    let log = kept[0].name.as_str();
     assert!(log.contains("/runtime/") && log.contains("step-1-form-1-"));
-    let query = vis_gateway_core::services::LogQuery {
-        log: Some(log.into()),
-        limit: Some(12),
-        ..query
-    };
-    let page = crate::session_logs::read(&diagnostics, &sid, &query).unwrap();
-    assert_eq!(page["log"]["text"], &raw[..12]);
+    let text = crate::session_logs::history_text(&diagnostics, &sid, log).unwrap();
+    assert_eq!(text, raw);
     let root = home.0.join("tool-output");
     let now = crate::log_retention::now_ms();
     let policy = crate::log_retention::Policy {
@@ -751,7 +745,10 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
             .len(),
         1
     );
-    assert!(crate::session_logs::read(&diagnostics, &sid, &query).is_err());
+    assert_eq!(
+        crate::session_logs::history_text(&diagnostics, &sid, log),
+        None
+    );
     let after_expiry = call(
         &g,
         "GET",

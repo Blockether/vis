@@ -1,6 +1,6 @@
 //! `VIS_STORE_METRICS=1` logs how long store jobs wait in the queue and how long they run.
 //! `vis-bench load` reads these lines. Off by default: a job then reads no clock.
-use serde_json::json;
+use serde::Serialize;
 use std::{
     collections::BTreeMap,
     panic::Location,
@@ -39,11 +39,34 @@ impl Kind {
         self.run_max = self.run_max.max(run);
     }
 
-    fn line(&self) -> serde_json::Value {
+    fn line(&self) -> KindLine {
         let ms = |time: Duration| time.as_secs_f64() * 1e3;
-        json!({"jobs": self.jobs, "wait_ms": ms(self.wait), "wait_max_ms": ms(self.wait_max),
-            "run_ms": ms(self.run), "run_max_ms": ms(self.run_max)})
+        KindLine {
+            jobs: self.jobs,
+            wait_ms: ms(self.wait),
+            wait_max_ms: ms(self.wait_max),
+            run_ms: ms(self.run),
+            run_max_ms: ms(self.run_max),
+        }
     }
+}
+
+/// The jobs of one kind, as the log shows them.
+#[derive(Debug, PartialEq, Serialize)]
+struct KindLine {
+    jobs: u64,
+    wait_ms: f64,
+    wait_max_ms: f64,
+    run_ms: f64,
+    run_max_ms: f64,
+}
+
+/// One line of the log.
+#[derive(Serialize)]
+struct Line {
+    work: KindLine,
+    reads: KindLine,
+    places: BTreeMap<String, KindLine>,
 }
 
 /// A job that waits. `start` ends the wait, and the drop of its result ends the run.
@@ -87,15 +110,20 @@ impl Drop for Run {
         state.places.entry(place).or_default().add(wait, run);
         if now.duration_since(state.since) >= EVERY {
             let [work, reads] = state.kinds.map(|kind| kind.line());
-            let places: BTreeMap<_, _> = std::mem::take(&mut state.places)
+            let places = std::mem::take(&mut state.places)
                 .into_iter()
                 .map(|(place, kind)| (place, kind.line()))
                 .collect();
             *meter = None;
             drop(meter);
+            let line = Line {
+                work,
+                reads,
+                places,
+            };
             glog!(
                 "Store jobs {}",
-                json!({"work": work, "reads": reads, "places": places})
+                serde_json::to_string(&line).unwrap_or_default()
             );
         }
     }
@@ -109,7 +137,7 @@ fn a_line_has_the_sum_and_the_longest_wait() {
     kind.add(ms(4), ms(1));
     kind.add(ms(2), ms(3));
     assert_eq!(
-        kind.line(),
-        json!({"jobs": 2, "wait_ms": 6.0, "wait_max_ms": 4.0, "run_ms": 4.0, "run_max_ms": 3.0})
+        serde_json::to_string(&kind.line()).unwrap(),
+        r#"{"jobs":2,"wait_ms":6.0,"wait_max_ms":4.0,"run_ms":4.0,"run_max_ms":3.0}"#
     );
 }
