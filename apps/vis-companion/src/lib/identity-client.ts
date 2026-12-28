@@ -83,15 +83,18 @@ function pinnedOwner(): Uint8Array | undefined {
   return pin && /^[0-9a-f]{64}$/.test(pin) ? fromHex(pin) : undefined;
 }
 
+const FIRST_JOIN = 'vis.identity.firstJoin';
+
 /** Undo a request that nobody approved. `own` leaves the newer request of another tab alone. */
 async function forgetRequest(own = localStorage.getItem(ADDING)): Promise<void> {
   if (!own || localStorage.getItem(ADDING) !== own) return;
   await forgetDevice();
-  for (const name of [PIN, ROLE, READER, OWNER, ADDING]) localStorage.removeItem(name);
+  for (const name of [PIN, ROLE, READER, OWNER, ADDING, FIRST_JOIN]) localStorage.removeItem(name);
 }
 
 /** The role as the gateway answers it now. An older pin has no role. */
 export function saveRole(role: 'owner' | 'member'): void {
+  localStorage.setItem(FIRST_JOIN, 'confirmed');
   localStorage.setItem(ROLE, role);
 }
 
@@ -149,6 +152,7 @@ export async function joinGateway(module: WebAssembly.Module, scan: string, sign
   const pin = pinnedGateway();
   if (pin && toHex(pin) !== toHex(gatewayId)) throw new Error('This browser belongs to another gateway');
   let pending: unknown;
+  const state = pin ? localStorage.getItem(FIRST_JOIN) : 'pending';
   return connectBrowser(scan, {
     scan, mode: 'person', gatewayId, gatewayEpoch: EPOCH, closed: signal,
     inviter: 'Gateway owner', machine: location.host,
@@ -168,13 +172,16 @@ export async function joinGateway(module: WebAssembly.Module, scan: string, sign
       // Pin first, as in a claim: the reply can get lost. A browser with a pin keeps
       // its role until the gateway accepts.
       const isPinned = pinnedGateway() !== null;
-      if (!isPinned) pinGateway(gatewayId, 'member');
+      if (!isPinned) {
+        localStorage.setItem(FIRST_JOIN, 'pending');
+        pinGateway(gatewayId, 'member');
+      }
       const { receipt } = record(await send('join/finish', { attempt: pending, human, client, name, profile }, signal));
       if (!Array.isArray(receipt)) throw new Error('Invalid receipt');
       if (isPinned) pinGateway(gatewayId, 'member');
       return receipt as number[];
     },
-  }, module);
+  }, module, state === 'confirmed' || state === 'pending' ? state : 'unknown');
 }
 
 /** The gateway forgets an unanswered request of a device after this time. */

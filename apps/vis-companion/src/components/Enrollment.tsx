@@ -59,7 +59,7 @@ function useInvitation(prompt: EnrollmentPrompt) {
   }
 
   async function submit(storeLocally: boolean, displayName?: string) {
-    if (!storeLocally || phase !== 'consent') return;
+    if ((!prompt.existingIdentity && !storeLocally) || phase !== 'consent') return;
     setPhase('sending');
     const sent = await prompt.join({ enroll: true, storeLocally,
       ...(displayName !== undefined && { displayName: displayName.trim() || null }),
@@ -93,6 +93,7 @@ function Profile({ name, setName, invalid }: {
 
 function Invitation({ prompt, onClose }: Props) {
   const [store, setStore] = useState(false);
+  const existing = prompt.existingIdentity;
   const [name, setName] = useState(prompt.displayName);
   const invalid = invalidName(name);
   const { phase, dismiss, submit, heading, consent, join } = useInvitation(prompt);
@@ -105,8 +106,12 @@ function Invitation({ prompt, onClose }: Props) {
         {phase === 'consent' ? 'Join ' : 'Invitation to '}<bdi>{prompt.machine}</bdi>
       </h2>
       <InvitationStatus phase={phase} inviter={prompt.inviter} ready={Boolean(path)} />
+      {phase === 'consent' && existing && <p>Join with your existing identity on this device.</p>}
+      {phase === 'consent' && existing && prompt.uncertainJoin && name === undefined && (
+        <Button type="button" variant="outline" onClick={() => setName('')}>First time joining?</Button>
+      )}
       {phase === 'consent' && <Profile name={name} setName={setName} invalid={invalid} />}
-      {phase === 'consent' && (
+      {phase === 'consent' && !existing && (
         <Checkbox ref={consent} checked={store} onCheckedChange={setStore}>
           Create my identity and store my sign-in keys on this device.
         </Checkbox>
@@ -115,7 +120,7 @@ function Invitation({ prompt, onClose }: Props) {
       {path && qr && <CopyButton text={qr}>Copy return code</CopyButton>}
       {(phase === 'sending' || phase === 'pending') && <p>Closing this screen does not withdraw your request.</p>}
       <div className="flex flex-wrap gap-(--layout-gap)">
-        {phase === 'consent' && <Button ref={join} type="button" disabled={!store || invalid} onClick={() => { heading.current?.focus(); submit(store, name); }}>Join</Button>}
+        {phase === 'consent' && <Button ref={join} type="button" disabled={(!existing && !store) || invalid} onClick={() => { heading.current?.focus(); submit(store, name); }}>Join</Button>}
         <Button type="button" variant="outline" onClick={() => { dismiss(); onClose(); }}>
           {phase === 'consent' ? 'Not now' : 'Close'}
         </Button>

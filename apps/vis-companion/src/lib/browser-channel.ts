@@ -12,7 +12,7 @@ export interface BrowserPort extends Omit<PersonChannel, 'challenge' | 'submit'>
 }
 
 export async function connectBrowser(scan: string, port: BrowserPort, module: WebAssembly.Module,
-  profile = ''): Promise<EnrollmentPrompt | null> {
+  state: 'pending' | 'confirmed' | 'unknown'): Promise<EnrollmentPrompt | null> {
   let selected: string | null = null;
   const { closed, mode, gatewayId, gatewayEpoch, expiresAt, inviter, machine } = port;
   const live = port.active.bind(port);
@@ -51,11 +51,13 @@ export async function connectBrowser(scan: string, port: BrowserPort, module: We
   if (!prompt) return null;
   let submitted = false;
   return {
-    ...prompt, displayName: profile,
+    ...prompt,
+    ...(state === 'pending' || !prompt.existingIdentity ? { displayName: '' } : {}),
+    ...(state === 'unknown' && prompt.existingIdentity ? { uncertainJoin: true } : {}),
     async join(consent) {
-      if (submitted || consent.enroll !== true || consent.storeLocally !== true) return false;
+      if (submitted || consent.enroll !== true || consent.storeLocally !== !prompt.existingIdentity) return false;
       submitted = true;
-      selected = consent.displayName ?? null;
+      selected = state === 'confirmed' && prompt.existingIdentity ? null : consent.displayName ?? null;
       return prompt.join(consent);
     },
   };

@@ -171,8 +171,9 @@ export async function storedClientProof(client: LocalSigner, human: LocalSigner,
 
 // Fresh person only. Never upgrade a client-only row or replace a missing half.
 // A retry reopens the same two identities. No secrets live across a peer call.
-export async function localPair(client: LocalSigner, human: LocalSigner) {
+export async function localPair(client: LocalSigner, human: LocalSigner, expected?: Uint8Array | null) {
   let row = await access();
+  if (expected !== undefined && Boolean(expected) !== (row !== undefined)) throw new Error('Identity changed');
   if (row === undefined) {
     await access({ ...await wrap(client, 'client'), human: await wrap(human, 'human') });
     row = await access();
@@ -182,6 +183,9 @@ export async function localPair(client: LocalSigner, human: LocalSigner) {
   // Decrypt one identity at a time; wipe its seeds before opening the other.
   const { clientEvidence, humanEvidence } = await useKey(row, 'client', client, (_, bytes) => bytes)
     .then(clientEvidence => useKey(person, 'human', human, (_, humanEvidence) => ({ clientEvidence, humanEvidence })));
+  if (expected && (expected.length !== humanEvidence.length || expected.some((x, i) => humanEvidence[i] !== x))) {
+    throw new Error('Identity changed');
+  }
   return {
     clientEvidence: clientEvidence.slice(), humanEvidence: humanEvidence.slice(),
     async sign(document: Uint8Array) {

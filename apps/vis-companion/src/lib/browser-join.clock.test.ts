@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { browserLogin } from './browser-join';
 import { captureGatewayTime } from './identity-client-clock';
 import { returnQr } from './enrollment';
-import { joinGateway, pinGateway, signIn, toHex } from './identity-client';
+import { joinGateway, pinGateway, saveRole, signIn, toHex } from './identity-client';
 import { invitations } from './identity-people';
 
 const gateway = Array(32).fill(1);
@@ -157,7 +157,8 @@ it.each(['fresh', 'slow gateway', 'missing time', 'expired in transit', 'future 
     vi.stubGlobal('fetch', call);
     const prompt = await joinGateway(module, scan, new AbortController().signal);
     expect(prompt).not.toBeNull();
-    const consent = { enroll: true, storeLocally: true };
+    expect(prompt!.existingIdentity).toBe(true);
+    const consent = { enroll: true, storeLocally: false };
     const valid = scenario === 'fresh' || scenario === 'slow gateway';
     expect(await prompt!.join(consent)).toBe(valid);
     expect(await prompt!.join(consent)).toBe(false);
@@ -166,6 +167,16 @@ it.each(['fresh', 'slow gateway', 'missing time', 'expired in transit', 'future 
     ]);
     if (valid) {
       expect(prompt!.pendingQr()).toMatch(/^vis:\/\/applicant#/);
+      const retry = await joinGateway(module, scan, new AbortController().signal);
+      expect(retry?.displayName).toBe('');
+      localStorage.removeItem('vis.identity.firstJoin');
+      const older = await joinGateway(module, scan, new AbortController().signal);
+      expect(older?.uncertainJoin).toBe(true);
+      expect(older?.displayName).toBeUndefined();
+      saveRole('member');
+      const returning = await joinGateway(module, scan, new AbortController().signal);
+      expect(returning?.uncertainJoin).toBeUndefined();
+      expect(returning?.displayName).toBeUndefined();
       mono.mockReturnValue(55_100);
       expect(prompt!.pendingQr()).toBeNull();
     } else {

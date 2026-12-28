@@ -95,7 +95,10 @@ pub(crate) fn display_allowed(name: &str) -> bool {
 
 impl State {
     fn name(&self, person: IdentityId) -> Option<String> {
-        let human = self.people.human(person)?;
+        self.profile_name(person, self.people.human(person)?)
+    }
+
+    fn profile_name(&self, person: IdentityId, human: &History) -> Option<String> {
         let bytes = self.evidence.profile(person.as_bytes()).ok()??;
         let profile: Profile = serde_json::from_slice(&bytes).ok()?;
         profile.verify(human).ok()?;
@@ -289,10 +292,16 @@ impl<I: Installation> Site<I> {
                     let prompt = review.preview(&applicants, roster, &state.ledger)?;
                     Ok((review, prompt))
                 })?;
-        let shown = Shown {
-            prompt,
-            name: desk.name.clone(),
+        use crate::client_proof::invitation::admission::Policy;
+        let returning = state
+            .authority
+            .registry(|roster| Ok(roster.may_return(prompt.target)))?;
+        let name = if returning {
+            state.profile_name(prompt.target.human, applicants.human)
+        } else {
+            desk.name.clone()
         };
+        let shown = Shown { prompt, name };
         desk.phase = Phase::Shown(review, pair, prompt);
         self.desk = Some(desk);
         Ok(shown)
@@ -315,14 +324,14 @@ impl<I: Installation> Site<I> {
             return Err(Invalid);
         }
         use crate::client_proof::invitation::admission::Policy;
-        if allow
+        let returning = allow
             && self
                 .state
                 .as_ref()
                 .ok_or(Invalid)?
                 .authority
-                .registry(|roster| Ok(roster.may_return(prompt.target)))?
-        {
+                .registry(|roster| Ok(roster.may_return(prompt.target)))?;
+        if returning {
             self.ready_to_admit(prompt.target.human)?;
         }
         let State {
@@ -349,7 +358,9 @@ impl<I: Installation> Site<I> {
             let (human, client) = pair.into_parts();
             people.insert(human, client);
             // The approval holds without a name. The list then shows none.
-            let _ = evidence.save_profile(id.as_bytes(), &desk.profile);
+            if !returning {
+                let _ = evidence.save_profile(id.as_bytes(), &desk.profile);
+            }
         }
         Ok(())
     }

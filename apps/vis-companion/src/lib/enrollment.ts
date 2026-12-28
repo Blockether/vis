@@ -51,6 +51,8 @@ export interface EnrollmentPrompt {
   readonly inviter: string;
   readonly machine: string;
   readonly expiresAt: number;
+  readonly existingIdentity?: boolean;
+  readonly uncertainJoin?: boolean;
   readonly displayName?: string;
   dismiss(): void;
   pendingQr(): string | null;
@@ -70,6 +72,7 @@ export async function prepareEnrollment(
   scan: string,
   action: Mode,
   offer: VerifiedOffer,
+  existingIdentity = false,
 ): Promise<EnrollmentPrompt | null> {
   const match = invitationPattern.exec(scan);
   if (!match || offer.scan !== scan || match[1] !== action || offer.mode !== action || offer.gatewayId.length !== 32) return null;
@@ -99,6 +102,7 @@ export async function prepareEnrollment(
   let qr: string | null = null;
   return Object.freeze({
     mode: action,
+    existingIdentity,
     inviter,
     machine,
     expiresAt,
@@ -112,7 +116,7 @@ export async function prepareEnrollment(
       return qr;
     },
     async join({ enroll, storeLocally }: { enroll: boolean; storeLocally: boolean }) {
-      if (!open || enroll !== true || storeLocally !== true) return false;
+      if (!open || enroll !== true || storeLocally !== !existingIdentity) return false;
       open = false;
       if (!current()) return false;
       // Success means submission only. Approval and access are separate.

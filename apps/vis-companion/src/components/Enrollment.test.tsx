@@ -25,6 +25,35 @@ afterEach(() => {
 
 const button = (name: string) => screen.getByRole('button', { name });
 
+it('lets an older browser finish its first invitation without replacing keys', async () => {
+  const props = invitation();
+  render(<Enrollment {...props} prompt={{ ...props.prompt, existingIdentity: true, uncertainJoin: true }} />);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  fireEvent.click(button('First time joining?'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Bob' } });
+  await act(async () => { fireEvent.click(button('Join')); });
+  expect(props.prompt.join).toHaveBeenCalledExactlyOnceWith({ enroll: true, storeLocally: false, displayName: 'Bob' });
+});
+
+it('allows a first name on retry without creating another identity', () => {
+  const props = invitation();
+  render(<Enrollment {...props} prompt={{ ...props.prompt, existingIdentity: true, displayName: '' }} />);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.getByRole('textbox')).toBeVisible();
+});
+
+it('joins with the existing identity without asking to create or rename it', async () => {
+  const props = invitation();
+  render(<Enrollment {...props} prompt={{ ...props.prompt, existingIdentity: true }} />);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByText(/existing identity/i)).toBeVisible();
+  expect(props.prompt.join).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(button('Join')); });
+  expect(props.prompt.join).toHaveBeenCalledExactlyOnceWith({ enroll: true, storeLocally: false });
+});
+
 it('separates device pairing and resets local storage consent on replacement', async () => {
   const first = invitation();
   const next = invitation();

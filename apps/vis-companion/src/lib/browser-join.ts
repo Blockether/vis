@@ -272,13 +272,14 @@ export async function browserLogin(module: WebAssembly.Module, channel: {
   return proof;
 }
 
-export function prepareBrowserJoin(scan: string, channel: PersonChannel, module: WebAssembly.Module) {
+export async function prepareBrowserJoin(scan: string, channel: PersonChannel, module: WebAssembly.Module) {
   const { gatewayEpoch, expiresAt, inviter, machine, mode } = channel;
   const gatewayId = new Uint8Array(channel.gatewayId);
   const challenge = channel.challenge.bind(channel);
   const submit = channel.submit.bind(channel);
   const active = channel.active.bind(channel);
   let remaining: (() => number) | null = null;
+  const expected = await loadPerson(signer(module, true));
   return prepareEnrollment(scan, 'person', {
     active: () => active() === true && (!remaining || remaining() > 0),
     scan: channel.scan, gatewayId, expiresAt, inviter, machine, mode,
@@ -289,7 +290,7 @@ export function prepareBrowserJoin(scan: string, channel: PersonChannel, module:
         }
       }
       check();
-      const pair = await localPair(signer(module, false), signer(module, true));
+      const pair = await localPair(signer(module, false), signer(module, true), expected);
       const clientNonce = crypto.getRandomValues(new Uint8Array(32));
       const [client, human] = await Promise.all([identity(pair.clientEvidence), identity(pair.humanEvidence)]);
       check();
@@ -311,5 +312,5 @@ export function prepareBrowserJoin(scan: string, channel: PersonChannel, module:
       check();
       return { mode: 'person', document, humanProof, clientProof };
     },
-  });
+  }, expected !== null);
 }

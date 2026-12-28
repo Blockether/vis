@@ -2860,11 +2860,16 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     assert_eq!(links, json!({"links": []}));
 
     assert!(delayed.await.is_err());
-    // A fresh approval for the same pair does not restore a link or a project.
+    // A legacy client cannot rename a returning person or regain previous rights.
     let issued = post("invite", &auth, json!({})).await.unwrap();
-    let code = join(issued["link"].as_str().unwrap(), &bob, &laptop, None)
-        .await
-        .unwrap();
+    let code = join(
+        issued["link"].as_str().unwrap(),
+        &bob,
+        &laptop,
+        Some("Other"),
+    )
+    .await
+    .unwrap();
     let shown = post("invite/scan", &auth, json!({"scan":code}))
         .await
         .unwrap();
@@ -2875,6 +2880,15 @@ async fn a_member_sends_one_file_that_only_the_owner_links_and_opens() {
     )
     .await
     .unwrap();
+    assert_eq!(shown["name"], json!("Bob"));
+    let roster = post("people", &auth, json!({})).await.unwrap();
+    assert!(
+        roster["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["human"] == bob_id && row["name"] == "Bob")
+    );
     let returned = login(&laptop).await.unwrap();
     let fresh = [("authorization", returned.as_str())];
     assert!(
