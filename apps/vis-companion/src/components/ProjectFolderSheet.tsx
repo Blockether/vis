@@ -99,7 +99,10 @@ const FOLDERS_CLOSED = 'Folder access is closed for this device or path. Ask the
 
 type FolderRead = { wanted: string; listing: FsListing | null; error: string | null };
 
-function useFolderListing(client: FolderClient, wanted: string, isTyping: boolean) {
+function useFolderListing(
+  client: FolderClient, wanted: string, isTyping: boolean,
+  fallback: ((path: string) => void) | null,
+) {
   const [read, setRead] = useState<FolderRead>({ wanted, listing: null, error: null });
   const [retry, setRetry] = useState(0);
   // Even within one opening, a previously read path can now be closed.
@@ -121,6 +124,11 @@ function useFolderListing(client: FolderClient, wanted: string, isTyping: boolea
         setRead({ wanted, listing: rows, error: null });
       } catch (cause) {
         if (controller.signal.aborted) return;
+        // Only the suggested parent may fall outside the device's approved area.
+        if (fallback && retry === 0 && wanted !== '~' && foldersClosed(cause)) {
+          fallback('~');
+          return;
+        }
         setRead({ wanted, listing: null, error: foldersClosed(cause) ? FOLDERS_CLOSED : (cause as Error).message });
       }
     }
@@ -129,7 +137,7 @@ function useFolderListing(client: FolderClient, wanted: string, isTyping: boolea
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [client, wanted, delay, retry]);
+  }, [client, wanted, delay, retry, fallback]);
 
   // Retry folders held by a macOS privacy prompt until they answer.
   const { listing } = current;
@@ -183,7 +191,7 @@ export function ProjectFolderSheet(props: FolderProps) {
     setScope({ client: props.client, key: scope.key + 1 });
     return null;
   }
-  return <FolderBrowser key={scope.key} {...props} />;
+  return <FolderBrowser key={scope.key} {...props} isOpening={scope.key === 0} />;
 }
 
 function FolderBrowser({
@@ -195,9 +203,11 @@ function FolderBrowser({
   knownRoots,
   onCancel,
   onChoose,
-}: FolderProps) {
+  isOpening,
+}: FolderProps & { isOpening: boolean }) {
   const words = WORDS[mode];
-  const [dir, setDir] = useState(() => startingDir(startAt) ?? '~');
+  const [initialDir] = useState(() => startingDir(startAt) ?? '~');
+  const [dir, setDir] = useState<string | null>(null);
   // The one field's text: a filter for the folder on screen, or a path (see `isPathQuery`).
   const [query, setQuery] = useState('');
   const [isGitOnly, setGitOnly] = useState(false);
@@ -209,8 +219,9 @@ function FolderBrowser({
 
   // One read path for both kinds of text: the directory being listed is a value, and a
   // typed path just moves it. A filter keystroke must not re-ask the gateway.
-  const wanted = typedSplit ? typedSplit.dir : dir;
-  const { listing, readError, deny, retryRead } = useFolderListing(client, wanted, typedSplit !== null);
+  const wanted = typedSplit ? typedSplit.dir : (dir ?? initialDir);
+  const fallback = isOpening && mode === 'add' && dir === null && !typedSplit ? setDir : null;
+  const { listing, readError, deny, retryRead } = useFolderListing(client, wanted, typedSplit !== null, fallback);
   const [chooseError, setError] = useState<string | null>(null);
   const settled = listing !== null;
   const busy = !listing && !readError;
@@ -220,7 +231,7 @@ function FolderBrowser({
   const {
     home, here, crumbs, shown, rows, repos, others, places, isPlacesShown,
     exact, target: folder, alreadyProject, createName, isCreatable: canCreate, createdPath, isEnterCreate,
-  } = folderChoices(listing, settled, knownRoots, typedSplit, query, isGitOnly, isEmptyHidden);
+  } = folderChoices(listing, settled, mode, knownRoots, typedSplit, query, isGitOnly, isEmptyHidden);
 
   const target = scoped && (!settled || folder === '/' || query.trim()) ? '' : folder;
   const isCreatable = !scoped && canCreate;
@@ -370,6 +381,7 @@ function FolderBrowser({
 function folderChoices(
   listing: FsListing | null,
   settled: boolean,
+  mode: FolderProps['mode'],
   knownRoots: Set<string>,
   typedSplit: ReturnType<typeof splitTyped> | null,
   query: string,
@@ -407,12 +419,13 @@ function folderChoices(
 
   // A name that no folder here has can become one. The check reads every folder in the
   // listing, not only the rows the chips leave, so a hidden empty folder is never offered
-  // again. A folder inside a known project is not offered, like the commit.
+  // again. At the grant boundary a child may be the only place for another project.
+  const atBoundary = mode === 'add' && here === home && here !== '/' && listing?.parent === null;
   const createName = typedSplit ? typedSplit.leaf : query.trim();
   const isCreatable =
     settled &&
     !!here &&
-    !knownRoots.has(here) &&
+    (!knownRoots.has(here) || atBoundary) &&
     isFolderName(createName) &&
     !(listing?.entries ?? []).some((entry) => entry.name.toLowerCase() === createName.toLowerCase());
   const createdPath = `${homeify(here, home).replace(/\/$/, '')}/${createName}`;

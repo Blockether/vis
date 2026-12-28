@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { Capacitor } from '@capacitor/core';
 import { ProjectFolderSheet } from './ProjectFolderSheet';
 import { isFolderName, isPathQuery, projectPlaces, startingDir } from './project-folders';
-import type { GatewayClient } from '../lib/gateway';
+import { GatewayError, type GatewayClient } from '../lib/gateway';
 import type { FsEntry, FsListing } from '../lib/wire.generated';
 
 const HOME = '/Users/me';
@@ -52,9 +52,7 @@ function listing(asked: string): FsListing {
 function machine() {
   return {
     browse: vi.fn(async (path?: string) => listing(path ?? '~')),
-    createDirectory: vi.fn(async (at: string, name: string) => ({
-      path: `${at}/${name}`,
-    })),
+    createDirectory: vi.fn(async (at: string, name: string) => entry(name, at)),
   };
 }
 
@@ -279,6 +277,33 @@ describe('creating a folder', () => {
     expect(isFolderName('x'.repeat(65))).toBe(false);
   });
 
+  it('opens the granted home when the suggested parent is closed and creates a child there', async () => {
+    const client = machine();
+    const closed = new GatewayError(403, 'Closed', { error: { type: 'host/folders-closed' } });
+    client.browse.mockImplementation(async (path) => {
+      if (path !== '~') throw closed;
+      return { ...listing(VIS), home: VIS, parent: null };
+    });
+    const { onChoose } = sheet({ client });
+    await screen.findByRole('button', { name: /src/ });
+    expect(client.browse.mock.calls.map(([path]) => path)).toEqual([CODE, '~']);
+    expect(screen.getByRole('button', { name: '~/code/vis' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '~/code' })).toBeNull();
+    await userEvent.type(field(), 'fresh');
+    await userEvent.click(screen.getByRole('button', { name: 'Create project ~/code/vis/fresh' }));
+    expect(client.createDirectory).toHaveBeenCalledExactlyOnceWith(VIS, 'fresh');
+    expect(onChoose).toHaveBeenCalledWith(`${VIS}/fresh`);
+  });
+
+  it('keeps a denial for a typed path instead of silently switching folders', async () => {
+    const { client } = sheet();
+    await screen.findByRole('button', { name: /tools/ });
+    client.browse.mockRejectedValue(new GatewayError(403, 'Closed', { error: { type: 'host/folders-closed' } }));
+    await userEvent.type(field(), '/private/');
+    await screen.findByText(/Folder access is closed/);
+    expect(client.browse.mock.calls.map(([path]) => path)).not.toContain('~');
+  });
+
   it('creates the typed name and adds it as the project in one tap', async () => {
     const { client, onChoose } = sheet();
     await screen.findByRole('button', { name: /tools/ });
@@ -400,7 +425,7 @@ describe('folder listings belong to one open sheet and client', () => {
   it.each(['close', 'switch'])('ignores a folder created after %s', async action => {
     const { client, onChoose, view } = sheet();
     await screen.findByRole('button', { name: /tools/ });
-    let finish!: (value: { path: string }) => void;
+    let finish!: (value: FsEntry) => void;
     client.createDirectory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await userEvent.type(screen.getByLabelText('Filter folders or type a path'), 'fresh');
     await userEvent.click(screen.getByRole('button', { name: 'Create project ~/code/fresh' }));
@@ -410,7 +435,7 @@ describe('folder listings belong to one open sheet and client', () => {
       <ProjectFolderSheet label="tower" mode="add" at={null} startAt={VIS}
         client={machine() as unknown as GatewayClient} knownRoots={new Set()} onCancel={vi.fn()} onChoose={onChoose} />,
     );
-    await act(async () => finish({ path: `${CODE}/fresh` }));
+    await act(async () => finish(entry('fresh', CODE)));
     expect(onChoose).not.toHaveBeenCalled();
   });
 

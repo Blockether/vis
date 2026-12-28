@@ -1,3 +1,5 @@
+import { homeifyPath } from '../lib/path';
+
 /** How many folders that hold projects the sheet offers as places to jump to. */
 const PLACES_LIMIT = 4;
 
@@ -25,15 +27,11 @@ export interface Crumb {
   path: string;
 }
 
-/**
- * The path as taps: `~` is the machine's own home, and every ancestor is a way back
- * up. Split on the ABSOLUTE path and label it afterwards, so `~` can never be
- * mistaken for a folder actually called `~`.
- */
+/** Keep the granted root as one crumb, even when its label includes several folders. */
 export function crumbsOf(path: string, home: string): Crumb[] {
   const inHome = path === home || path.startsWith(`${home}/`);
   const rest = (inHome ? path.slice(home.length) : path).split('/').filter(Boolean);
-  const crumbs: Crumb[] = inHome ? [{ label: '~', path: home }] : [{ label: '/', path: '/' }];
+  const crumbs: Crumb[] = inHome ? [{ label: homeifyPath(home), path: home }] : [{ label: '/', path: '/' }];
   let at = inHome ? home : '';
   for (const part of rest) {
     at = `${at}/${part}`;
@@ -42,11 +40,11 @@ export function crumbsOf(path: string, home: string): Crumb[] {
   return crumbs;
 }
 
-/** The path a human reads: the machine's home is `~`, because it is not this phone's. */
+/** The picker root may be a subfolder of the host user's home. */
 export function homeify(path: string, home: string): string {
   if (!home) return path;
-  if (path === home) return '~';
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  if (path !== home && !path.startsWith(`${home}/`)) return path;
+  return homeifyPath(home) + path.slice(home.length);
 }
 
 /** A path that names the folder ITSELF rather than its parent. `/` is already one. */
