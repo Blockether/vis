@@ -26,7 +26,7 @@ import mistral from '@lobehub/icons-static-svg/icons/mistral-color.svg';
 import ollama from '@lobehub/icons-static-svg/icons/ollama.svg';
 import openai from '@lobehub/icons-static-svg/icons/openai.svg';
 import opencode from '@lobehub/icons-static-svg/icons/opencode.svg';
-import openrouter from '@lobehub/icons-static-svg/icons/openrouter-color.svg';
+import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg';
 import zai from '@lobehub/icons-static-svg/icons/zai.svg';
 import type { RouterProvider } from '../lib/wire.generated';
 
@@ -61,7 +61,8 @@ const logos = new Map([
   ['alibaba-coding-plan', alibaba], ['alibaba-token-plan', alibaba], ['antigravity', antigravity],
 ]);
 
-const monochrome = new Set([openai, copilot, zai, ollama, lmstudio, opencode, moonshot, kimi, xai, xiaomimimo, groq, vercel]);
+// OpenRouter's own colour is a lime that nobody can see on paper.
+const monochrome = new Set([openai, openrouter, copilot, zai, ollama, lmstudio, opencode, moonshot, kimi, xai, xiaomimimo, groq, vercel]);
 
 /** The provider's logo, or its first letter. */
 export function ProviderMark({ provider, className = 'size-(--vis-icon-row)' }: { provider: Pick<RouterProvider, 'id' | 'label'>; className?: string }) {

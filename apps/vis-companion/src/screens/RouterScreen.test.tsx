@@ -157,7 +157,10 @@ describe('a provider that cannot run a turn now', () => {
     render(<ProviderRouterDialog client={client} sid="s1" pin={{ provider: 'anthropic', model: 'claude-opus-5', account: 'work' }}
       onClose={noop} anchor={document.body} />);
     const list = within(await screen.findByRole('list', { name: 'Anthropic models' }));
-    expect(list.getByRole('button', { pressed: true })).toHaveTextContent('Claude Opus 5');
+    const row = list.getByRole('button', { pressed: true });
+    expect(row).toHaveTextContent('Claude Opus 5');
+    // User request: the row itself shows the choice, with no tick beside the name.
+    expect(row.querySelector('svg:not([role="img"] svg)')).toBeNull();
   });
 
   it('is gray when every account is spent, and back after the reset', async () => {

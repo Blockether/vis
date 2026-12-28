@@ -660,7 +660,7 @@ function PanelRow({
       aria-pressed={isActive}
       onClick={onPick}
       className={cn(
-        'app-focus-ring flex min-h-10 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover picker-chosen disabled:opacity-60 mouse:min-h-9',
+        'app-focus-ring flex min-h-10 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left picker-model disabled:opacity-60 mouse:min-h-9',
         isBlocked && BLOCKED,
       )}
     >
@@ -668,7 +668,6 @@ function PanelRow({
       <span className="min-w-0 truncate" title={isBlocked ? `${pin}: open settings` : pin}>
         <Marked text={modelName(model)} needle={query} />
       </span>
-      {isActive && <CheckIcon className="size-(--vis-icon-row) shrink-0" />}
       <span className="flex-1" />
       {aside && <span className="shrink-0 type-caption text-muted">{aside}</span>}
       <InputMarks inputs={inputs} className="text-muted" />
