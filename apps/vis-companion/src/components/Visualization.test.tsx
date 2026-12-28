@@ -76,9 +76,11 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   expect(screen.getByRole('switch')).toHaveClass('h-4');
   await user.click(screen.getByRole('switch'));
   expect(post).toHaveBeenCalledWith({ visualEdit: { group: 0, field: 0, value: true } }, '*');
-  await user.click(screen.getByRole('radio', { name: 'Right' }));
+  const align = screen.getByRole('combobox', { name: 'Align' });
+  expect(align).toHaveTextContent('left');
+  await user.click(align);
+  await user.click(screen.getByRole('option', { name: 'Right' }));
   expect(post).toHaveBeenCalledWith({ visualEdit: { group: 0, field: 1, value: 'right' } }, '*');
-  expect(screen.queryByRole('combobox')).toBeNull();
   expect(prepare).not.toHaveBeenCalled();
   send({ ...controls, active: 1, groups: [{id: 0, label: 'Player', fields: [
     {id: 0, type: 'range', label: 'Size', value: 31, min: 12, max: 36, step: 1, unit: 'px'},
@@ -103,7 +105,8 @@ it('lets a preview bring its own font and nothing from the network', () => {
   expect(policy).toContain('font-src data:');
 });
 
-it('gives the settings bold names, one text size and choices that wrap', () => {
+// User report: a list of choices was a row of buttons that grew wider than the panel.
+it('gives the settings bold names, one text size and a dropdown that stays in its row', () => {
   const options = ['light', 'dark'].map(value => ({ value, label: value }));
   const view = { variants: ['One'], active: 0, groups: [{ id: 0, label: '', fields: [
     { id: 0, type: 'select', label: 'Theme', value: 'dark', options },
@@ -112,9 +115,12 @@ it('gives the settings bold names, one text size and choices that wrap', () => {
   render(<VisualizationControls view={view as never} edit={vi.fn()} picking={false} picks={[]} togglePicking={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Design settings' }));
   expect(screen.getByText('Theme')).toHaveClass('emphasis-heading', 'type-control-detail');
-  expect(screen.getByRole('radio', { name: 'dark' })).toHaveClass('type-control-detail');
+  const theme = screen.getByRole('combobox', { name: 'Theme' });
+  expect(theme).toHaveTextContent('dark');
+  expect(theme).toHaveClass('max-w-3/5');
+  expect(theme.parentElement).not.toHaveClass('flex-wrap');
+  expect(screen.queryByRole('radio')).toBeNull();
   expect(screen.getByText('24px')).toHaveClass('type-control-detail');
-  expect(screen.getByRole('radiogroup', { name: 'Theme' })).toHaveClass('flex-wrap');
 });
 
 it('counts every quick click before the frame answers', () => {

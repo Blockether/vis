@@ -8,37 +8,23 @@ import { Button } from './ui/button';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { ColorPicker } from './ui/color-picker';
 import { RangeSlider } from './ui/range-slider';
+import { Select } from './ui/select';
 import { Switch } from './ui/switch';
-import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
-
-function Choices({ label, value, options, change }: {
-  label: string;
-  value: string;
-  options: { label: string; value: string }[];
-  change: (value: string) => void;
-}) {
-  return (
-    <ToggleGroup className="rounded-none" variant="compact" type="single" aria-label={label} value={value} onValueChange={change}>
-      {options.map(option => (
-        <ToggleGroupItem key={option.value} value={option.value} className="rounded-none">
-          <span className="truncate">{option.label}</span>
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  );
-}
 
 function Control({ field, change }: { field: VisualField; change: (value: VisualField['value']) => void }) {
   switch (field.type) {
     case 'toggle':
       return <Switch size="sm" label={field.label} checked={field.value} onCheckedChange={change} />;
     case 'select':
-      return <Choices {...field} change={change} />;
+      return (
+        <Select aria-label={field.label} className="max-w-3/5 shrink-0 pr-0" options={field.options}
+          value={field.value} placeholder={field.value} onValueChange={(value: string) => change(value)} />
+      );
     case 'color':
       return <ColorPicker label={field.label} color={field.value} onColor={change} />;
     case 'range':
       return (
-        <div className="flex w-40 max-w-full items-center gap-(--layout-gap)">
+        <div className="flex w-40 max-w-3/5 shrink-0 items-center gap-(--layout-gap)">
           <RangeSlider aria-label={field.label} min={field.min} max={field.max} step={field.step}
             value={field.value} className="min-h-7! flex-1" onChange={event => change(event.currentTarget.valueAsNumber)} />
           <span className="face-app type-control-detail figures-table text-dialog-hint">{field.value}{field.unit}</span>
@@ -202,7 +188,7 @@ export function VisualizationControls({ view, edit, prepare, expand, collapse, p
             </div>
           )}
           {group.fields.map(field => (
-            <div key={field.id} className="flex min-h-8 flex-wrap items-center justify-between gap-x-(--layout-lg) gap-y-(--layout-xs) py-(--layout-xs)">
+            <div key={field.id} className="flex min-h-8 items-center justify-between gap-x-(--layout-lg) py-(--layout-xs)">
               <span className="min-w-0 break-words face-app type-control-detail emphasis-heading text-white">{field.label}</span>
               <Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />
             </div>
