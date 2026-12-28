@@ -2,6 +2,8 @@
 
 use crate::wire::{EngineValue, Error, json_str};
 use ring::digest::{Context, SHA256};
+use serde::Serialize;
+use std::io::Write;
 
 /// SHA-256 for an input that arrives in parts. `ring` finds the CPU
 /// instructions at run time on each host, Windows on Arm included.
@@ -77,6 +79,31 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&sha256(bytes))
 }
 
+/// The SHA-256 of the JSON text of `value`, without the text itself. A value that JSON cannot
+/// hold gives the digest of its first part.
+pub fn json_sha256(value: &(impl Serialize + ?Sized)) -> [u8; 32] {
+    // The writer gets many texts of one byte, and each call of the hash has a fixed cost.
+    let mut out = std::io::BufWriter::with_capacity(4096, Digest(Sha256::new()));
+    drop(serde_json::to_writer(&mut out, value));
+    // The digest itself takes all bytes.
+    drop(out.flush());
+    let Digest(hash) = out.into_parts().0;
+    hash.finalize()
+}
+
+struct Digest(Sha256);
+
+impl Write for Digest {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// HMAC-SHA-256 (RFC 2104) for a message that arrives in parts.
 pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let mut pad = [0; 64];
@@ -145,6 +172,18 @@ mod tests {
             let mut parts = Sha256Hex::default();
             input.chunks(63).for_each(|part| parts.update(part));
             assert_eq!(parts.finish(), hex);
+        }
+    }
+
+    #[test]
+    fn the_digest_of_a_value_is_the_digest_of_its_text() {
+        let long = "ż\"\n".repeat(5_000);
+        for value in [
+            serde_json::json!({"b": [1.50, null, long], "a": {}}),
+            "x".into(),
+        ] {
+            let text = value.to_string();
+            assert_eq!(json_sha256(&value), sha256(text.as_bytes()));
         }
     }
 
