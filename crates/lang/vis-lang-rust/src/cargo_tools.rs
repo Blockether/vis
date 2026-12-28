@@ -5,10 +5,13 @@ use crate::{
     errors::failed,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool, schemars};
-use vis_lang::{BuildArtifact, BuildResult, LintResult, TestFailure, TestResult, ToolRun, run};
+use vis_lang::{
+    BuildArtifact, BuildResult, Declaration, LintResult, Presenter, Signal, TestFailure,
+    TestResult, ToolRun, run, tool_row,
+};
 
 #[derive(Debug, Default, Deserialize, ExtensionArgs, schemars::JsonSchema)]
 struct CargoArgs {
@@ -301,11 +304,11 @@ impl Tool for CheckTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<CargoArgs, LintResult>(
+        tool_row::<CargoArgs, LintResult>(
             self.id(),
             "Does cargo check and cargo clippy --all-targets -- -D warnings in one call.\n\nClippy does both. Any warning makes is_clean false. It covers libraries, bins, tests, examples and benches. Pass several crates as a list in package.",
-            json!({"label":"Check Rust project","presenter":"lint"}),
-            "verification",
+            Declaration::named("Check Rust project", Presenter::Lint),
+            Signal::Verification,
         )
     }
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
@@ -343,11 +346,11 @@ impl Tool for TestTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<TestArgs, TestResult>(
+        tool_row::<TestArgs, TestResult>(
             self.id(),
             "Does cargo test.\n\nUse package to choose a crate and paths for specific test target roots. keyword filters test names.",
-            json!({"label":"Test Rust project","presenter":"tests"}),
-            "verification",
+            Declaration::named("Test Rust project", Presenter::Tests),
+            Signal::Verification,
         )
     }
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
@@ -412,11 +415,11 @@ impl Tool for BuildTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<CargoArgs, BuildResult>(
+        tool_row::<CargoArgs, BuildResult>(
             self.id(),
             "Build Rust targets with Cargo and report diagnostics and artifacts.",
-            json!({"label":"Build Rust project","presenter":"generic"}),
-            "verification",
+            Declaration::named("Build Rust project", Presenter::Generic),
+            Signal::Verification,
         )
     }
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
@@ -607,6 +610,7 @@ fn output_tail(stderr: &str, stdout: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_crate_checked_first_as_a_dependency_keeps_its_findings() {

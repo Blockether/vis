@@ -4,7 +4,7 @@ use crate::{
     errors::failed,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
@@ -13,8 +13,8 @@ use std::{
 use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{
-    Diagnostic, FileEdit, FormatResult, Level, LintResult, OneOrMany, ToolRun, apply_edits,
-    count_lines, join_all, run,
+    Declaration, Diagnostic, FileEdit, FormatResult, Level, LintResult, OneOrMany, Presenter,
+    Signal, ToolRun, apply_edits, count_lines, join_all, run, tool_row,
 };
 
 pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
@@ -323,11 +323,11 @@ impl Tool for FormatTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<FormatArgs, FormatResult>(
+        tool_row::<FormatArgs, FormatResult>(
             self.id(),
             "Does cargo fmt on the .rs files in paths. dry=True alone is cargo fmt --check of the project.\n\nWith paths rustfmt uses edition, not the one of Cargo.toml. Files are written unless dry is true. Source text is always formatted in memory.",
-            json!({"label":"Format Rust code","presenter":"format"}),
-            "mutation",
+            Declaration::named("Format Rust code", Presenter::Format),
+            Signal::Mutation,
         )
     }
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
@@ -495,6 +495,7 @@ pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn format_has_one_contract() {
         assert_eq!(FormatTool.id(), "format");

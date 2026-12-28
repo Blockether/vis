@@ -6,13 +6,13 @@ use crate::{
 };
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
-use vis_lang::{Present, run};
+use vis_lang::{Declaration, Present, Presenter, Signal, run, tool_row};
 
 #[derive(Debug, Default, Deserialize, ExtensionArgs)]
 struct WorkspaceArgs {
@@ -141,11 +141,11 @@ impl Tool for WorkspaceTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<WorkspaceArgs, Workspace>(
+        tool_row::<WorkspaceArgs, Workspace>(
             self.id(),
             "List Cargo members, test target paths relative to the workspace root, library names, editions, dependencies, features and active compiler.",
-            json!({"label":"Inspect Rust workspace","presenter":"generic"}),
-            "verification",
+            Declaration::named("Inspect Rust workspace", Presenter::Generic),
+            Signal::Verification,
         )
     }
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
@@ -340,6 +340,7 @@ impl Imports {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_workspace_shows_each_package_with_its_test_paths() {

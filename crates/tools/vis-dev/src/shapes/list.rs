@@ -210,6 +210,7 @@ pub(super) const SHAPES: &[Shape] = &[
         derives: &["Copy", "Default"],
         ..shape("activity", "/$defs/counts", "Counts")
     },
+    shape("activity", "/$defs/declaration", "Declaration"),
     shape("council", "/$defs/entry", "CouncilEntry"),
     Shape {
         ids: &[("id", "AgentRef")],

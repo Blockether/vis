@@ -524,6 +524,30 @@ pub struct Counts {
     pub cancelled: u64,
 }
 
+/// `activity.json` `/$defs/declaration`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Declaration {
+    pub presenter: Presenter,
+    /// Bounds: `pattern` `^[^\r\n]*\S[^\r\n]*$`, `maxLength` 96.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Bounds: `default` true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_start: Option<bool>,
+}
+
+impl Declaration {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(presenter: Presenter) -> Self {
+        Self {
+            presenter,
+            label: None,
+            show_start: None,
+        }
+    }
+}
+
 /// `activity.json` `/$defs/diff_line`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DiffLine {

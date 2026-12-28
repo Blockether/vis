@@ -8,9 +8,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
-use vis_lang::{FormatResult, LintResult, OneOrMany, ReplResult, ReplSession, TestResult};
+use vis_lang::{
+    Declaration, FormatResult, LintResult, OneOrMany, Presenter, ReplResult, ReplSession, Signal,
+    TestResult, tool_row,
+};
 
 use crate::{errors, project, pytest, repl, ruff};
 
@@ -149,11 +152,11 @@ impl Tool for FormatTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<FormatArgs, FormatResult>(
+        tool_row::<FormatArgs, FormatResult>(
             "format",
             FORMAT_DOC,
-            json!({"label": "Format Python code", "presenter": "format", "show_start": false}),
-            "mutation",
+            Declaration::named("Format Python code", Presenter::Format).quiet(),
+            Signal::Mutation,
         )
     }
 }
@@ -214,11 +217,11 @@ impl Tool for CheckTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<CheckArgs, LintResult>(
+        tool_row::<CheckArgs, LintResult>(
             "check",
             CHECK_DOC,
-            json!({"label": "Check Python code", "presenter": "lint"}),
-            "verification",
+            Declaration::named("Check Python code", Presenter::Lint),
+            Signal::Verification,
         )
     }
 }
@@ -278,11 +281,11 @@ impl Tool for ReadCoverageTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<ReadCoverageArgs, std::collections::BTreeMap<String, Value>>(
+        tool_row::<ReadCoverageArgs, std::collections::BTreeMap<String, Value>>(
             self.id(),
             "Read a coverage.py JSON report from this session's worker. It retains up to 16 reports, 32 MiB total.",
-            json!({"label": "Read Python coverage", "presenter": "generic"}),
-            "observation",
+            Declaration::named("Read Python coverage", Presenter::Generic),
+            Signal::Observation,
         )
     }
 }
@@ -333,11 +336,11 @@ impl Tool for RunTestsTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<TestArgs, TestResult>(
+        tool_row::<TestArgs, TestResult>(
             "run_tests",
             TEST_DOC,
-            json!({"label": "Run Python tests", "presenter": "tests"}),
-            "verification",
+            Declaration::named("Run Python tests", Presenter::Tests),
+            Signal::Verification,
         )
     }
 }
@@ -381,11 +384,11 @@ impl Tool for ReplStartTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<ReplStartArgs, ReplSession>(
+        tool_row::<ReplStartArgs, ReplSession>(
             "repl_start",
             START_DOC,
-            json!({"label": "Start Python REPL", "presenter": "generic"}),
-            "mutation",
+            Declaration::named("Start Python REPL", Presenter::Generic),
+            Signal::Mutation,
         )
     }
 }
@@ -412,11 +415,11 @@ impl Tool for ReplStatusTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
+        tool_row::<DirectoryArgs, ReplSession>(
             "repl_status",
             STATUS_DOC,
-            json!({"label": "Check Python REPL", "presenter": "generic", "show_start": false}),
-            "observation",
+            Declaration::named("Check Python REPL", Presenter::Generic).quiet(),
+            Signal::Observation,
         )
     }
 }
@@ -443,11 +446,11 @@ impl Tool for ReplStopTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
+        tool_row::<DirectoryArgs, ReplSession>(
             "repl_stop",
             STOP_DOC,
-            json!({"label": "Stop Python REPL", "presenter": "generic", "show_start": false}),
-            "mutation",
+            Declaration::named("Stop Python REPL", Presenter::Generic).quiet(),
+            Signal::Mutation,
         )
     }
 }
@@ -489,11 +492,11 @@ impl Tool for ReplRefreshTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<RefreshArgs, ReplResult>(
+        tool_row::<RefreshArgs, ReplResult>(
             "repl_refresh",
             REFRESH_DOC,
-            json!({"label": "Refresh Python REPL", "presenter": "repl"}),
-            "mutation",
+            Declaration::named("Refresh Python REPL", Presenter::Repl),
+            Signal::Mutation,
         )
     }
 }
@@ -536,11 +539,11 @@ impl Tool for ReplEvalTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<EvalArgs, ReplResult>(
+        tool_row::<EvalArgs, ReplResult>(
             "repl_eval",
             EVAL_DOC,
-            json!({"label": "Evaluate in Python REPL", "presenter": "repl"}),
-            "mutation",
+            Declaration::named("Evaluate in Python REPL", Presenter::Repl),
+            Signal::Mutation,
         )
     }
 }
@@ -548,6 +551,7 @@ impl Tool for ReplEvalTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn waits_take_seconds_named_timeout() {

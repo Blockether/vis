@@ -1043,21 +1043,9 @@ fn list_shells(
         .values()
         .filter(|task| task.owner == caller.session && task.namespace == caller.namespace)
     {
-        let mut row = json!(task.id);
-        if range.is_summary || range.is_running.is_some() {
-            let (_, adapter) = wall_and_processes(tools)?;
-            let (end, exit) = context::end_and_exit(&adapter.process_state(&task.started.process)?);
-            if range
-                .is_running
-                .is_some_and(|wanted| wanted != end.is_none())
-            {
-                continue;
-            }
-            if range.is_summary {
-                let status = if end.is_some() { "finished" } else { "running" };
-                row = json!({"id":task.id,"status":status,"started_at":task.started.started_at,"exit":exit});
-            }
-        }
+        let Some(row) = listed(tools, task, range)? else {
+            continue;
+        };
         if skipped < range.offset {
             skipped = skipped.saturating_add(1);
             continue;
@@ -1067,7 +1055,59 @@ fn list_shells(
             break;
         }
     }
-    Ok(Value::Array(rows))
+    serde_json::to_value(rows).map_err(|error| Error::tool(error.to_string()))
+}
+
+/// One row of the list of shells.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ListedShell<'a> {
+    Id(&'a str),
+    Summary {
+        id: &'a str,
+        status: ListedStatus,
+        started_at: u64,
+        exit: Option<i32>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ListedStatus {
+    Running,
+    Finished,
+}
+
+/// The row of `task`, or none when the caller did not ask for tasks in this state.
+fn listed<'a>(
+    tools: &crate::Tools<'_>,
+    task: &'a Task,
+    range: &ListRange,
+) -> Result<Option<ListedShell<'a>>, Error> {
+    if !range.is_summary && range.is_running.is_none() {
+        return Ok(Some(ListedShell::Id(&task.id)));
+    }
+    let (_, adapter) = wall_and_processes(tools)?;
+    let (end, exit) = context::end_and_exit(&adapter.process_state(&task.started.process)?);
+    if range
+        .is_running
+        .is_some_and(|wanted| wanted != end.is_none())
+    {
+        return Ok(None);
+    }
+    if !range.is_summary {
+        return Ok(Some(ListedShell::Id(&task.id)));
+    }
+    Ok(Some(ListedShell::Summary {
+        id: &task.id,
+        status: if end.is_some() {
+            ListedStatus::Finished
+        } else {
+            ListedStatus::Running
+        },
+        started_at: task.started.started_at,
+        exit,
+    }))
 }
 
 /// Drop a finished task. Gives whether the host deleted its files too.

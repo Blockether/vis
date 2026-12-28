@@ -923,6 +923,10 @@ fn save<'a>(store: &'a dyn Store, row: &ViewRecord) -> ApiFuture<'a, ()> {
 
 /// An app that its owner archived.
 #[derive(Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a field of the answer"
+)]
 struct Archived<'a> {
     view_id: &'a str,
     is_open: bool,

@@ -48,6 +48,8 @@ pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, sourc
 pub use repl::{abbreviate_home, tail_lines};
 pub use results::*;
 pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run, said};
+#[cfg(feature = "manifest")]
+pub use vis_contract::activity::{Declaration, Presenter, Signal};
 
 /// Shared guidance for the built-in project tools.
 pub const PROMPT: &str = "Project tools.";

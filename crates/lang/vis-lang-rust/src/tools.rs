@@ -1,8 +1,8 @@
 use crate::repl;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
-use vis_lang::{ReplResult, ReplSession};
+use vis_lang::{Declaration, Presenter, ReplResult, ReplSession, Signal, tool_row};
 const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background to return while the compiler warms. Eval waits for readiness.";
 const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in this directory.";
 const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and discard its state.";
@@ -53,11 +53,11 @@ impl Tool for ReplStartTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<StartArgs, ReplSession>(
+        tool_row::<StartArgs, ReplSession>(
             "repl_start",
             START_DOC,
-            json!({"label": "Start Rust REPL", "presenter": "generic"}),
-            "mutation",
+            Declaration::named("Start Rust REPL", Presenter::Generic),
+            Signal::Mutation,
         )
     }
 }
@@ -83,11 +83,11 @@ impl Tool for ReplStatusTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
+        tool_row::<DirectoryArgs, ReplSession>(
             "repl_status",
             STATUS_DOC,
-            json!({"label": "Check Rust REPL", "presenter": "generic", "show_start": false}),
-            "observation",
+            Declaration::named("Check Rust REPL", Presenter::Generic).quiet(),
+            Signal::Observation,
         )
     }
 }
@@ -111,11 +111,11 @@ impl Tool for ReplRefreshTool {
         Some("rs")
     }
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<RefreshArgs, repl::RefreshResult>(
+        tool_row::<RefreshArgs, repl::RefreshResult>(
             self.id(),
             "Report REPL state. Only restart=True replaces the live REPL and discards bindings.",
-            json!({"label":"Refresh Rust REPL","presenter":"generic"}),
-            "mutation",
+            Declaration::named("Refresh Rust REPL", Presenter::Generic),
+            Signal::Mutation,
         )
     }
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
@@ -147,11 +147,11 @@ impl Tool for ReplStopTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<DirectoryArgs, ReplSession>(
+        tool_row::<DirectoryArgs, ReplSession>(
             "repl_stop",
             STOP_DOC,
-            json!({"label": "Stop Rust REPL", "presenter": "generic", "show_start": false}),
-            "mutation",
+            Declaration::named("Stop Rust REPL", Presenter::Generic).quiet(),
+            Signal::Mutation,
         )
     }
 }
@@ -192,11 +192,11 @@ impl Tool for ReplEvalTool {
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        vis_lang::tool_row::<EvalArgs, ReplResult>(
+        tool_row::<EvalArgs, ReplResult>(
             "repl_eval",
             EVAL_DOC,
-            json!({"label": "Evaluate in Rust REPL", "presenter": "repl"}),
-            "mutation",
+            Declaration::named("Evaluate in Rust REPL", Presenter::Repl),
+            Signal::Mutation,
         )
     }
 }

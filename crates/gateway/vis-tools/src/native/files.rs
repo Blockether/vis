@@ -916,12 +916,13 @@ impl DirectoryCandidate {
             if name.starts_with('.') {
                 continue;
             }
-            if let Some(value) = select(name) {
-                if selected.len() == limit {
-                    return Err(io::ErrorKind::InvalidData.into());
-                }
-                selected.push(value);
+            let Some(value) = select(name) else {
+                continue;
+            };
+            if selected.len() == limit {
+                return Err(io::ErrorKind::InvalidData.into());
             }
+            selected.push(value);
         }
         Ok(selected)
     }

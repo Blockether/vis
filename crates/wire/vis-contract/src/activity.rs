@@ -3,47 +3,71 @@
 
 include!("activity_gen.rs");
 
-use serde_json::{Map, Value, json};
+use crate::open::{Any, Object};
 
 /// Give each shell block of a stored Activity the present shape. A gateway before protocol 26
 /// named it `terminal` and kept an object for each line.
-pub fn read_older(activity: &mut Value) {
+pub fn read_older(activity: &mut Any) {
     match activity {
-        Value::Array(rows) => rows.iter_mut().for_each(read_older),
-        Value::Object(fields) => {
-            if fields.get("type").and_then(Value::as_str) == Some("terminal") {
+        Any::Array(rows) => rows.iter_mut().for_each(read_older),
+        Any::Object(fields) => {
+            if fields.get("type").and_then(Any::as_str) == Some("terminal") {
                 read_older_shell(fields);
             } else {
                 fields.values_mut().for_each(read_older);
             }
         }
-        _ => {}
+        Any::Null | Any::Bool(_) | Any::Number(_) | Any::String(_) => {}
     }
 }
 
-fn read_older_shell(fields: &mut Map<String, Value>) {
-    let Some(Value::Array(lines)) = fields.remove("lines") else {
+/// One line of an old shell block.
+#[derive(serde::Deserialize)]
+struct OlderLine {
+    text: String,
+    #[serde(default, deserialize_with = "crate::open::or_default")]
+    stream: Option<ContentShellOutputStream>,
+}
+
+fn read_older_shell(fields: &mut Object) {
+    let Some(lines) = fields.remove("lines") else {
         return;
     };
+    let lines: Vec<OlderLine> = crate::open::fitting_rows(lines).unwrap_or_default();
     let mut parts: Vec<ContentShellOutput> = Vec::new();
-    for mut line in lines {
-        let Some(Value::String(text)) = line.get_mut("text").map(Value::take) else {
-            continue;
-        };
-        let stream = line.get("stream").and_then(Value::as_str);
-        let stream = stream
-            .and_then(ContentShellOutputStream::from_wire)
-            .unwrap_or(ContentShellOutputStream::Stdout);
+    for line in lines {
+        let stream = line.stream.unwrap_or(ContentShellOutputStream::Stdout);
         match parts.last_mut() {
             Some(part) if part.stream == stream => {
                 part.text.push('\n');
-                part.text.push_str(&text);
+                part.text.push_str(&line.text);
             }
-            _ => parts.push(ContentShellOutput { stream, text }),
+            _ => parts.push(ContentShellOutput {
+                stream,
+                text: line.text,
+            }),
         }
     }
     fields.insert("type".into(), "shell".into());
-    fields.insert("output".into(), json!(parts));
+    let output = serde_json::to_value(parts).unwrap_or_default();
+    fields.insert("output".into(), output);
+}
+
+impl Declaration {
+    /// The rows of a tool with this name.
+    pub fn named(label: impl Into<String>, presenter: Presenter) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..Self::new(presenter)
+        }
+    }
+
+    /// The row appears when the call ends, not when it starts.
+    #[must_use]
+    pub const fn quiet(mut self) -> Self {
+        self.show_start = Some(false);
+        self
+    }
 }
 
 impl Counts {
@@ -90,7 +114,7 @@ pub struct RowRecord {
     pub id: String,
     pub sequence: i64,
     pub state: State,
-    pub value: Value,
+    pub value: Any,
 }
 
 impl Projection {
@@ -147,6 +171,7 @@ impl Row {
 mod tests {
     use super::*;
     use crate::{calls::StoredCall, steps::Step};
+    use serde_json::{Value, json};
 
     /// Transcripts of version 1.10 have these blocks. Without the older shape a command would lose
     /// its whole Activity.
