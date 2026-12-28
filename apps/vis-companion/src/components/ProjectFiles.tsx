@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
-import type { Call } from '../lib/identity-client';
+import { Refused, type Call } from '../lib/identity-client';
 import { projectFiles } from '../lib/identity-people';
 import { Button } from './ui/button';
 import { SearchInput } from './ui/search-input';
@@ -29,7 +29,12 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
   async function list(text: string, live: () => boolean) {
     // The old count may not hold any more.
     setFound(old => old && { ...old, more: false });
-    const next = await files.search(text).catch(() => null);
+    const next = await files.search(text).catch((error: unknown) => {
+      if (live()) setNotice(error instanceof Refused
+        ? 'File access denied. Ask the owner to check “Share files…” for this project. File access expires when the gateway restarts.'
+        : 'Could not search files. Check your connection and try again.');
+      return null;
+    });
     if (live()) setFound(next);
     return next;
   }
@@ -74,7 +79,6 @@ export function ProjectFiles({ call, project }: { call: Call; project: string })
       <SearchInput aria-label="Find files" placeholder="Find files" value={query}
         onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
     </form>
-    {found === null && <output>Files unavailable</output>}
     {found?.paths.length === 0 && <p>No files found</p>}
     {!!found?.paths.length && <ul>
       {found.paths.map(path => (

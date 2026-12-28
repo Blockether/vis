@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { Refused } from '../lib/identity-client';
 import { MemberHome } from './MemberHome';
 
 const shareArtifact = vi.hoisted(() => vi.fn(async (..._: unknown[]) => 'File downloaded.'));
@@ -33,7 +34,7 @@ function gateway(changes: Record<string, Reply> = {}) {
   return vi.fn(async (operation: string, body: object) => {
     const reply = replies[operation];
     const value = typeof reply === 'function' ? reply(body as Record<string, unknown>) : reply;
-    if (value === undefined) throw new Error('refused');
+    if (value === undefined) throw new Refused('refused');
     return value as unknown;
   });
 }
@@ -154,9 +155,17 @@ it('drops the file of a withdrawn project on refresh', async () => {
   expect(screen.queryByText('docs/report.md')).toBeNull();
 });
 
+it('does not ask for file access when the connection fails', async () => {
+  await findReport(gateway({ 'projects/files/search': () => { throw new TypeError('Network error'); } }));
+  await screen.findByText('Could not search files. Check your connection and try again.');
+  expect(screen.queryByText(/Share files/)).toBeNull();
+});
+
+const denied = 'File access denied. Ask the owner to check “Share files…” for this project. File access expires when the gateway restarts.';
+
 it('shows no file names after a refusal', async () => {
   await findReport(gateway());
-  await screen.findByText('Files unavailable');
+  await screen.findByText(denied);
   expect(screen.queryByText('docs/report.md')).toBeNull();
 });
 
@@ -173,7 +182,7 @@ it.each(['preview', 'download'])('clears names and text when a %s finds the shar
   await screen.findByText('Week 1: 42');
   shared = false;
   press(refused === 'preview' ? 'docs/plan.md' : 'Save');
-  await screen.findByText('Files unavailable');
+  await screen.findByText(denied);
   expect(screen.queryByText('Week 1: 42')).toBeNull();
   for (const path of paths) expect(screen.queryByText(path)).toBeNull();
 });
@@ -203,7 +212,7 @@ it('clears the open file when a new search is refused', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'docs/report.md' }));
   await screen.findByText('Week 1: 42');
   searchFor('plan');
-  await screen.findByText('Files unavailable');
+  await screen.findByText(denied);
   expect(screen.queryByText('Week 1: 42')).toBeNull();
   expect(screen.queryByText('docs/report.md')).toBeNull();
 });
