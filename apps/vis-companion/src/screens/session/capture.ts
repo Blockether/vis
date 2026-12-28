@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { wordsAfter } from '../../lib/dictation-preview';
 import { DictationSocket } from '../../lib/dictation-socket';
 import { savePendingVoice } from '../../lib/pending-voice';
 import { speechOutput } from '../../lib/speech';
@@ -88,9 +89,11 @@ export function buildVoiceCapture({
       await acquisition;
       const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current;
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
-      if (socket && preview) return;
+      // A connection that is gone for good leaves the rest of the dictation to WAV uploads.
+      const line = socket?.isClosed ? undefined : socket;
+      if (line && preview) return;
       const engine = await chosenAsrEngine(capabilities);
-      const transcript = socket ? await socket.finish(wav) : await client.transcribeVoice(sid, wav, { signal, engine });
+      const transcript = line ? await line.finish(wav) : await client.transcribeVoice(sid, wav, { signal, engine });
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       const words = transcript.text.trim();
       if (preview) {
@@ -107,15 +110,18 @@ export function buildVoiceCapture({
         if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       }
       // Rejecting keeps this audio in DictationBuffer for a longer decode or Stop.
-      if (!words && transcript.speechDetected) {
-        if (!socket) throw new Error('Speech detected without words.');
-        setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
-      }
+      if (!words && transcript.speechDetected && !line) throw new Error('Speech detected without words.');
       // Only reuse words fully covered by this PCM segment.
       const fallback = reading?.bytes && reading.bytes <= wav.size ? reading.words : '';
-      appendDictation(words || fallback || '');
+      const confirmed = words || fallback || '';
+      if (!confirmed && transcript.speechDetected) {
+        setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
+      }
+      // The words after the pause stay on screen until the gateway reads them as a new phrase.
+      const rest = wordsAfter(reading?.words ?? '', confirmed);
+      appendDictation(confirmed, rest);
       readingRef.current = {};
-      setVoicePreview('');
+      setVoicePreview(rest);
     };
     // Resolve the provider and request a ticket while the microphone starts.
     // No PCM leaves the buffer until the press and model checks finish.

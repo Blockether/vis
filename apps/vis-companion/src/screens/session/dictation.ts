@@ -6,6 +6,7 @@ import { GatewayError } from '../../lib/gateway';
 import { isLiveVoiceActive } from '../../lib/live-voice-owner';
 import { clearPendingVoice, readPendingVoice, savePendingVoice } from '../../lib/pending-voice';
 import { speechOutput } from '../../lib/speech';
+import { TextReveal, canRevealText } from '../../lib/text-reveal';
 import { voiceProgressLabel, voiceProgressPercent } from '../../lib/voice';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
@@ -69,6 +70,22 @@ export function useSpeechTranscription({
   const inVoice = liveVoiceActive || !!liveView;
   const voicePreview = liveView?.transcript ?? (voicePhase === 'idle' ? '' : dictationPreview);
   const previewActive = !!voicePreview;
+  // One reveal writes in the whole dictation. A confirmed phrase continues where its preview
+  // stopped, so only the words that nobody has seen yet fade in.
+  const revealRef = useRef<TextReveal | null>(null);
+  const isDictating = voicePhase !== 'idle' || !!liveView;
+  useLayoutEffect(() => {
+    const editor = composerRef.current;
+    if (!editor || !isDictating || !canRevealText()) return;
+    const reveal = new TextReveal(editor, { live: true });
+    revealRef.current = reveal;
+    return () => reveal.complete();
+  }, [isDictating, sid, composerRef]);
+  // The draft of another session is not new text.
+  useLayoutEffect(() => () => {
+    revealRef.current?.stop();
+    revealRef.current = null;
+  }, [sid]);
   useLayoutEffect(() => {
     const editor = composerRef.current;
     if (!editor || !previewActive) return;
@@ -85,14 +102,17 @@ export function useSpeechTranscription({
     paintPreview(voicePreview);
   }, [paintPreview, voicePreview, prompt, sid]);
   const dictatedRef = useRef(false);
-  const appendDictation = useCallback((words: string) => {
+  /** Confirms `words`. `rest` is the preview of the speech after them. */
+  const appendDictation = useCallback((words: string, rest = '') => {
     const text = words.trim();
     if (!text) return;
     setPrompt((current) => withDictation(current, text));
+    // In the same task: the reveal must not see the text without its last words.
+    paintPreview(rest);
     dictatedRef.current = true;
     setVoiceTranscribed(true);
     revealComposerEnd();
-  }, [setPrompt, revealComposerEnd]);
+  }, [setPrompt, paintPreview, revealComposerEnd]);
 
   // Turn captured audio into composer text. Kept apart from the mic button
   // because the button is no longer the only thing that ends a recording.
@@ -111,7 +131,8 @@ export function useSpeechTranscription({
       if (!options.isOutboxRetry) await savePendingVoice(voiceMailboxId, wav);
       const decode = async () => {
         const engine = await chosenAsrEngine(capabilities);
-        const transcript = options.socket ? await options.socket.finish(wav) : await client.transcribeVoice(sid, wav, {
+        const socket = options.socket?.isClosed ? undefined : options.socket;
+        const transcript = socket ? await socket.finish(wav) : await client.transcribeVoice(sid, wav, {
           onProgress: (progress) => {
             if (visit === voiceVisitRef.current) setVoiceProgress(progress);
           },
@@ -128,12 +149,13 @@ export function useSpeechTranscription({
           await reading.pending.catch(() => undefined);
           if (visit !== voiceVisitRef.current) return;
         }
-        appendDictation(text || reading?.words || '');
+        const words = text || reading?.words || '';
+        appendDictation(words);
         pendingVoiceRef.current = null;
         setVoiceFailures(0);
         if (options.isOutboxRetry) setComposerNotice(null);
         void clearPendingVoice(voiceMailboxId);
-        if (!text && transcript.speechDetected) {
+        if (!words && transcript.speechDetected) {
           setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
         } else if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');

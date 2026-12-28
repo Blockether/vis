@@ -8,12 +8,23 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{io, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
+use vis_contract::voice::SpeechJobSpeechSpans;
 use vis_gateway_core::ports::{DictationSession, Inference};
 use vis_inference::NativeInference;
 
 const LIMIT: usize = 30 * 16000;
 /// 80 ms, the step of the live decoder. Smaller pieces cannot change the text.
 const STEP: usize = 1280;
+
+/// Less voice than this is a breath or a click, not lost words. The Companion has the same limit for a file.
+const LEAST_SPEECH_MS: u64 = 500;
+
+fn has_speech(spans: &[SpeechJobSpeechSpans]) -> bool {
+    let voiced = spans
+        .iter()
+        .map(|span| span.end_ms.saturating_sub(span.start_ms));
+    voiced.sum::<u64>() >= LEAST_SPEECH_MS
+}
 
 /// The sample offset a reading covers, and its text.
 type Reading<'a> = vis_codec::future::BoxFuture<'a, io::Result<(usize, String)>>;
@@ -85,7 +96,7 @@ async fn finish(
         .finish_dictation(id.to_owned(), pcm, session.clone())
         .await
         .map_err(|_| io::ErrorKind::Other)?;
-    let speech = row.speech_spans.is_some_and(|spans| !spans.is_empty());
+    let speech = row.speech_spans.is_some_and(|spans| has_speech(&spans));
     Ok(json!({"sample_offset":end,"final":true,"text":row.text,"speech_detected":speech}))
 }
 
@@ -204,6 +215,14 @@ fn one_reading_covers_all_waiting_audio_and_a_cut_keeps_the_rest() {
     assert_eq!(cut.len(), 1000);
     // The next phrase starts with the audio after the cut.
     assert_eq!(phrase.unread().unwrap().0, 0);
+}
+
+#[test]
+fn a_breath_is_not_speech() {
+    let span = |start_ms, end_ms| SpeechJobSpeechSpans { start_ms, end_ms };
+    assert!(!has_speech(&[]));
+    assert!(!has_speech(&[span(0, 200), span(900, 1100)]));
+    assert!(has_speech(&[span(0, 300), span(900, 1100)]));
 }
 
 #[test]

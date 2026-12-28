@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { DictationSocket } from './dictation-socket';
 
 function setup() {
@@ -54,16 +54,38 @@ it('drops text of a phrase that a final replaces and keeps samples beyond the pa
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('fails the final and later audio after a disconnect', async () => {
-  const { audio, finals, open, socket, stream } = setup();
-  stream.push(new Int16Array([7]), 0);
-  const cut = stream.final(new Int16Array([7]));
-  await vi.waitFor(() => expect(finals).toEqual([1]));
+it('connects again after a disconnect and sends all audio without a reply', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { audio, finals, open, reply, socket, stream } = setup();
+  stream.push(new Int16Array([1, 2, 3]), 0);
+  const cut = stream.final(new Int16Array([1, 2]));
+  await vi.advanceTimersByTimeAsync(0);
+  expect([audio, finals]).toEqual([[1, 2, 3], [2]]);
   socket.onclose();
-  await expect(cut).rejects.toThrow('ended before the transcript');
+  stream.push(new Int16Array([4]), 1);
+  audio.length = finals.length = 0;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect([audio, finals]).toEqual([[1, 2, 3, 4], [2]]);
+  reply(2, true, 'done');
+  expect((await cut).text).toBe('done');
+  expect(stream.isClosed).toBe(false);
+});
+
+it('fails the final and later audio when the gateway stays away', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { open, socket, stream } = setup();
+  stream.push(new Int16Array([7]), 0);
+  const cut = stream.final(new Int16Array([7])).catch((cause: Error) => cause.message);
+  await vi.advanceTimersByTimeAsync(0);
+  open.mockRejectedValue(new Error('offline'));
+  socket.onclose();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await cut).toContain('ended before the transcript');
+  expect(stream.isClosed).toBe(true);
   expect(() => stream.push(new Int16Array([8]), 0)).toThrow();
-  expect(audio).toEqual([7]);
-  expect(open).toHaveBeenCalledOnce();
 });
 
 it('opens before the first frame and releases an unused connection', async () => {

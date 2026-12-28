@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 const voice = vi.hoisted(() => ({
@@ -319,6 +319,46 @@ describe('a press on the microphone during dictation', () => {
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('Spoken words next phrase'));
     expect(transcribeVoice).toHaveBeenCalledTimes(3);
+  });
+
+  // Reported: after the first sentence the text no longer flowed in, whole phrases just appeared.
+  it('writes in a confirmed phrase that no preview has shown', async () => {
+    const highlights = new Map<string, Set<Range>>();
+    vi.stubGlobal('CSS', { ...globalThis.CSS, highlights });
+    vi.stubGlobal('Highlight', class extends Set<Range> {
+      constructor(...ranges: Range[]) { super(ranges); }
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const { transcribeVoice } = await startDictation();
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    transcribeVoice.mockResolvedValueOnce({ text: 'Pierwsze zdanie.' });
+    await act(async () => options!.onSegment!(new Blob(['first']), new AbortController().signal));
+    expect(editor().value).toBe('Pierwsze zdanie.');
+    expect([...(highlights.get('reveal-hidden') ?? [])].map(String).join('')).toBe('Pierwsze zdanie.');
+  });
+
+  it('keeps the words after a pause on screen when the phrase before it is confirmed', async () => {
+    const { transcribeVoice } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const signal = new AbortController().signal;
+    transcribeVoice.mockResolvedValueOnce({ text: 'Pierwsze zdanie drugie już' });
+    await act(async () => options!.onPreview!(new Blob(['first and more']), signal));
+    transcribeVoice.mockResolvedValueOnce({ text: 'Pierwsze zdanie.' });
+    await act(async () => options!.onSegment!(new Blob(['first']), signal));
+    expect(editor().value).toBe('Pierwsze zdanie. drugie już');
+    expect(editor().querySelector('[data-dictation-reading]')).toHaveTextContent(/^drugie już$/);
+  });
+
+  it('does not warn about missing words when the preview had them', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    await act(async () => options!.onPreview!(new Blob(['partial']), new AbortController().signal));
+    transcribeVoice.mockResolvedValueOnce({ text: '', speechDetected: true });
+    fireEvent.click(mic);
+    await screen.findByRole('button', { name: /^Dictate message/ });
+    expect(editor().value).toBe('Spoken words');
+    expect(screen.queryByText(/may be incomplete/)).not.toBeInTheDocument();
   });
 
   it('does not upload a completed phrase twice or report a silent tail as failure', async () => {
