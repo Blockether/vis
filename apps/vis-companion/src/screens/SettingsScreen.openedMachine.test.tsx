@@ -57,6 +57,22 @@ const band = () =>
   screen.getByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').startsWith('Settings /'));
 
 describe('machine settings disclosures', () => {
+  it('offers removal instead of General when the catalog fails', async () => {
+    gateway.answer({ settings: incompatible });
+    const conn = { url: URL_A, label: 'localhost' };
+    const remove = vi.fn(async () => {});
+    render(<SettingsDialog gateways={[conn]} machineUrl={URL_A} onAddMachine={async () => {}}
+      onRename={async () => {}} onRemoveMachine={remove} />);
+    const machines = within(screen.getByRole('group', { name: 'Machines' }));
+    await machines.findByRole('button', { name: 'Retry connection to localhost' });
+    expect(machines.queryByText('General')).toBeNull();
+    expect(band()).toHaveTextContent('Settings / localhost / Connection');
+    fireEvent.click(machines.getByRole('button', { name: 'Remove localhost' }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(machines.getByRole('button', { name: 'Confirm removal' }));
+    expect(remove).toHaveBeenCalledWith(conn);
+  });
+
   it('toggles machine sections without leaving the current page', async () => {
     const automations = vi.spyOn(GatewayClient.prototype, 'automations');
     open([{ url: URL_A, token: 't', label: 'tower' }]);
@@ -64,8 +80,8 @@ describe('machine settings disclosures', () => {
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const machines = within(nav).getByRole('group', { name: 'Machines' });
     expect(machines).not.toHaveClass('px-(--layout-sm)');
-    expect(within(machines).getByRole('button', { name: 'Add machine' }))
-      .toHaveClass('session-row-height', 'type-navigation-detail', 'rail-list-row');
+    expect(within(machines).getByRole('heading', { name: 'Machines' }).nextElementSibling)
+      .toBe(within(machines).getByRole('button', { name: 'Add machine' }));
     expect(within(machines).getByRole('heading', { name: 'Machines' })).toHaveClass('type-navigation-section');
     const app = within(nav).getByRole('group', { name: 'Application' });
     expect(within(app).getByRole('button', { name: 'General' })).toHaveClass('session-row-height', 'type-navigation-detail');

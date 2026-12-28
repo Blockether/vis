@@ -662,7 +662,7 @@ type MachineSettingsProps = {
   /** Draw only this section (`MachineSection`), as one page of the settings screen. */
   only?: MachineSection;
   /** Hears each catalog this machine answers with, so the screen can list its sections. */
-  onGroups?: (groups: SettingGroup[]) => void;
+  onGroups?: (groups: SettingGroup[] | null) => void;
 };
 
 function useMachineSections({
@@ -943,7 +943,7 @@ function writeSetting(client: GatewayClient, id: string, action: SettingAction, 
   return action === 'value' ? client.setSetting(id, action, value) : client.setSetting(id, action);
 }
 
-function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onGroups?: (groups: SettingGroup[]) => void) {
+function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onGroups?: (groups: SettingGroup[] | null) => void) {
   // Reopening the dialog paints the gateway's last known toggles immediately;
   // `load` below refreshes them (and `setSetting` patches the cache in place).
   const [groups, setGroups] = useState<SettingGroup[] | null>(
@@ -957,7 +957,7 @@ function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onG
   const publishGroups = useCallback((next: SettingGroup[] | null) => {
     latestGroups.current = next;
     setGroups(next);
-    if (next) onGroupsRef.current?.(next);
+    onGroupsRef.current?.(next);
   }, []);
   const [err, setErr] = useState<string | null>(null);
   // A refusal that a row shows at its own editor, such as a presets row.

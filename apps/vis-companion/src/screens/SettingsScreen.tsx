@@ -23,6 +23,7 @@ import {
   FileTreeIcon,
   LogIcon,
   MinusIcon,
+  TrashIcon,
   PlusIcon,
   ProjectsIcon,
   RefreshIcon,
@@ -95,6 +96,7 @@ type SettingsDialogProps = {
   onInvite?: ReviewInvitation;
   /** Pairing is setup, and setup happens HERE — never by leaving this dialog. */
   onAddMachine: (conn: GatewayConn, makeActive?: boolean) => Promise<void>;
+  onRemoveMachine?: (conn: GatewayConn) => Promise<void>;
   onRename?: (conn: GatewayConn, label: string | undefined) => void | Promise<void>;
   /**
    * Bind one machine to a different address. It acts on the ROW it came out of —
@@ -336,6 +338,7 @@ function useSettingsDialog({
   notice,
   onDismissNotice,
   onAddMachine,
+  onRemoveMachine,
   onInvite,
   onRename,
   onSelectAddress,
@@ -415,7 +418,7 @@ function useSettingsDialog({
   } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
 
   const offline = selected && health[selected.url]?.state === 'offline' && !requestedPage.startsWith('app:');
-  const page = offline ? 'app:general' : requestedPage;
+  const page = offline || (!selected && !requestedPage.startsWith('app:')) ? 'app:general' : requestedPage;
 
   const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
@@ -425,8 +428,9 @@ function useSettingsDialog({
   const isAppFound = Boolean(local.engine && isEngineShown) || appRows.length > 0 || hasAppearance || isDiagnosticsShown;
   const isAppEmpty = Boolean(needle) && !isAppFound;
 
+  const connectionOnly = selected && (failedUrl === selected.url || health[selected.url]?.state === 'auth');
   const sectionTitle = (id: Page) =>
-    APP_PAGE_TITLES[id] ?? sections.find((section) => section.id === id)?.title ?? 'General';
+    id === 'general' && connectionOnly ? 'Connection' : APP_PAGE_TITLES[id] ?? sections.find((section) => section.id === id)?.title ?? 'General';
   const choose = (next: Page) => {
     setIsAdding(false);
     setPage(next);
@@ -456,7 +460,7 @@ function useSettingsDialog({
 
   return {
     gateways, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
-    onAddMachine, onInvite, onRename, onSelectAddress, onClose, contextSession,
+    onAddMachine, onRemoveMachine, onInvite, onRename, onSelectAddress, onClose, contextSession,
     local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
     err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
@@ -477,6 +481,9 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
     expandedId, setExpandedId, expandedGroups, failedUrl, setFailedUrl, health, retry, navItem,
     hasIdentity,
   } = model;
+  const [removing, setRemoving] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [removeError, setRemoveError] = useState<string>();
   const machineNav = (conn: GatewayConn) => {
     const id = machineId(conn);
     const label = machineLabel(conn);
@@ -516,10 +523,39 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
               <RefreshIcon isBusy={checking} className="size-(--vis-icon-row) shrink-0" />
             </Button>
           )}
+          {model.onRemoveMachine && (
+            <Button size="icon" variant="ghost" aria-label={`Remove ${label}`} title="Remove machine"
+              disabled={busy} aria-expanded={removing === id}
+              onClick={() => {
+                setRemoveError(undefined);
+                setRemoving(removing === id ? undefined : id);
+              }}>
+              <TrashIcon className="size-(--vis-icon-row)" />
+            </Button>
+          )}
         </div>
+        {removing === id && (
+          <div className="px-(--layout-gutter) type-settings-detail">
+            Remove {label} from this device?
+            <div className="flex gap-(--layout-md)">
+              <Button variant="plain" disabled={busy} onClick={() => setRemoving(undefined)}>Cancel</Button>
+              <Button variant="plain" disabled={busy} onClick={async () => {
+                setBusy(true);
+                try {
+                  await model.onRemoveMachine?.(conn);
+                  setRemoving(undefined);
+                } catch (error) {
+                  setRemoveError((error as Error).message);
+                }
+                setBusy(false);
+              }}>Confirm removal</Button>
+            </div>
+            {removeError && <p role="alert">{removeError}</p>}
+          </div>
+        )}
         {open && (
           <div className="settings-expanded">
-            {unavailable ? navItem('general', 'General', conn) : expandedGroups ? (
+            {unavailable ? navItem('general', 'Connection', conn) : expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
               <Text as="p" variant="meta" role="status" className="flex session-row-height items-center px-(--layout-gutter)">Loading settings…</Text>
@@ -529,14 +565,17 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       </>
     );
   };
-  const navGroup = (title: string, children: ReactNode) => (
+  const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
     <div role="group" aria-label={title} className="pb-(--layout-xs)">
-      <h3 className="flex min-h-10 items-center px-(--layout-gutter) type-navigation-section emphasis-label text-dialog-hint mouse:min-h-8">
-        {title}
-      </h3>
+      <div className="flex min-h-10 items-center justify-between px-(--layout-gutter) mouse:min-h-8">
+        <h3 className="type-navigation-section emphasis-heading">{title}</h3>
+        {action}
+      </div>
       {children}
     </div>
   );
+  const addLabel = isAdding ? 'Cancel adding a machine' : 'Add machine';
+  const AddIcon = isAdding ? MinusIcon : PlusIcon;
   const machineList = (
     <>
       {connectInNav && local.engine && (
@@ -550,18 +589,6 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
         renderNavigation={machineNav}
         health={health}
       />
-      <Button
-        variant="plain"
-        className="rail-list-row session-row-height w-full text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-accent-ink"
-        aria-expanded={isAdding}
-        onClick={() => {
-          setIsAdding((open) => !open);
-          clearSearchText();
-        }}
-      >
-        {isAdding ? <MinusIcon className="size-(--vis-icon-row) shrink-0" /> : <PlusIcon className="size-(--vis-icon-row) shrink-0" />}
-        {isAdding ? 'Cancel adding a machine' : 'Add machine'}
-      </Button>
       {isAdding && (
         <div ref={addRef} className="settings-expanded px-(--layout-gutter) pb-(--layout-sm)">
           <AddMachine
@@ -589,7 +616,15 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
       </div>
       {!needle && (
         <>
-          {navGroup('Machines', machineList)}
+          {navGroup('Machines', machineList, (
+            <Button size="icon" variant="ghost" aria-label={addLabel} title={addLabel} aria-expanded={isAdding}
+              onClick={() => {
+                setIsAdding((open) => !open);
+                clearSearchText();
+              }}>
+              <AddIcon className="size-(--vis-icon-row)" />
+            </Button>
+          ))}
           {navGroup('Application', (
             <>
               {navItem('app:general')}
@@ -679,7 +714,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
 }) {
   const {
     providerMachineUrl, providerId, onRename, onSelectAddress, contextSession,
-    speechPrefs, search, needle, changeSpeech, selected, page, setMachineGroups, diagOpen,
+    speechPrefs, search, needle, changeSpeech, selected, page, setMachineGroups, setFailedUrl, diagOpen,
     setDiagOpen, health, retry, hiddenMachines, shownMachines, isDiagnosticsShown,
   } = model;
   const appGeneral = <GeneralPreferences model={model} />;
@@ -694,7 +729,14 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
       onReconnect={model.onAddMachine}
       speechPrefs={speechPrefs}
       onSpeechChange={changeSpeech}
-      onGroups={(groups) => setMachineGroups((known) => ({ ...known, [conn.url]: groups }))}
+      onGroups={(groups) => {
+        if (!groups) {
+          setFailedUrl(conn.url);
+          return;
+        }
+        setFailedUrl((url) => url === conn.url ? undefined : url);
+        setMachineGroups((known) => ({ ...known, [conn.url]: groups }));
+      }}
       contextSessionId={contextSession?.url === conn.url ? contextSession.sid : undefined}
       isProvidersOpen={conn.url === providerMachineUrl}
       focusProviderId={conn.url === providerMachineUrl ? providerId : undefined}

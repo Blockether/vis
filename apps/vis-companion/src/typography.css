@@ -178,7 +178,8 @@
   line-height: inherit;
 }
 .settings-view > [data-slot="dialog-header"] [data-slot="text"].type-label { @apply text-message; }
-.settings-view .type-navigation-section { @apply text-ui; }
+.settings-view .type-navigation-section { @apply text-message; }
+.settings-view nav .session-row-height.type-navigation-detail { @apply text-body; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-[9px]; }
 @utility type-team { @apply text-meta sm:text-ui; }

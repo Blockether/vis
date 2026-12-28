@@ -677,6 +677,7 @@ function SettingsOverlay({
       contextSession={openTarget ? { url: openTarget.conn.url, sid: openTarget.sid } : undefined}
       onInvite={state.onInvite}
       onAddMachine={addConnection}
+      onRemoveMachine={gateways.removeMachine}
       onRename={async (conn, label) => {
         const updated = { ...conn, label };
         await upsertConnection(updated);

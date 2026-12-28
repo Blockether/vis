@@ -19,6 +19,7 @@ import {
   setPrimaryUrl,
   switchConnectionUrl,
   updateConnection,
+  removeConnection,
   upsertConnection,
 } from '../lib/storage';
 import {
@@ -244,6 +245,12 @@ export function useAppGateways(launch: WebLaunch | null) {
   // One time for each page load, so a machine that the person removes stays removed.
   const { isGatewayOpen, wantsPairing, gatewayId, gatewayToken } = useLocalEngine();
   const hasPairedLocal = useRef(false);
+  const removeMachine = async (conn: GatewayConn) => {
+    await removeConnection(conn.url);
+    hasPairedLocal.current = true;
+    if (active?.url === conn.url) setOffline(null);
+    await refresh();
+  };
   useEffect(() => {
     void bootLocalEngine();
   }, []);
@@ -310,7 +317,7 @@ export function useAppGateways(launch: WebLaunch | null) {
   return {
     active, setActive, conns, setConns, primary, setPrimary,
     offline, setOffline, ready, refresh, recoveryNonce, handleUnreachable,
-    addConnection, selectMachineAddress, launchNotice, setLaunchNotice,
+    addConnection, removeMachine, selectMachineAddress, launchNotice, setLaunchNotice,
   };
 }
 
