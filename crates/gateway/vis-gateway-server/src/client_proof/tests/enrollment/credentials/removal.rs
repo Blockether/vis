@@ -195,21 +195,23 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         assert_eq!(row.payload, entry.payload);
         sid
     });
-    use crate::client_proof::session::steering::{Current, Origin, Publication, Right, Scope};
+    use crate::client_proof::session::steering::{
+        Current, Origin, Right, Scope, delivery::Consent,
+    };
     let generation = std::cell::Cell::new(1);
-    let publish = std::cell::RefCell::new(None::<Publication>);
+    let publish = Consent::default();
     let policy = |scope: Scope<'_>| {
         assert_eq!(scope.owner, a.human);
         assert_eq!(scope.sender, b.human);
         assert_eq!(scope.session, alice_id);
+        if let Origin::Space(space) = scope.origin {
+            assert!(!space.as_str().is_empty());
+        }
         Some(Current {
             epoch: std::num::NonZeroU64::new(generation.get())?,
-            publish: match scope.origin {
-                Origin::Direct => None,
-                Origin::Space(_) => publish.borrow().clone(),
-            },
         })
     };
+    let policy = crate::client_proof::session::steering::delivery::Host::new(&policy, &publish);
     let mut desk = steering::exercise(
         &sessions,
         [

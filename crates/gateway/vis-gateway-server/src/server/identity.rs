@@ -108,14 +108,17 @@ const STOP_AGAIN: std::time::Duration =
 async fn stop_work(
     gateway: std::sync::Weak<vis_gateway_core::Gateway>,
     owner: String,
+    stopped: crate::client_proof::site::seats::Stopped,
 ) -> Result<(), vis_crypto::jws::Invalid> {
     // Without a gateway nothing works any more.
     let Some(running) = gateway.upgrade() else {
+        stopped();
         return Ok(());
     };
     let turns = running.services().turns.clone();
     drop(running);
     if turns.end_member(owner.clone()).await.is_ok() {
+        stopped();
         return Ok(());
     }
     drop(turns);
@@ -128,6 +131,7 @@ async fn stop_work(
             let turns = running.services().turns.clone();
             drop(running);
             if turns.end_member(owner.clone()).await.is_ok() {
+                stopped();
                 return;
             }
         }
@@ -165,8 +169,8 @@ pub(super) async fn attach(
             .map_err(|_| io::Error::other("Cannot delete the saved shares of archived projects"))?;
         portal.reach(addresses);
         let gateway = std::sync::Arc::downgrade(gateway);
-        portal.on_removal(std::sync::Arc::new(move |owner| {
-            Box::pin(stop_work(gateway.clone(), owner))
+        portal.on_removal(std::sync::Arc::new(move |owner, stopped| {
+            Box::pin(stop_work(gateway.clone(), owner, stopped))
         }));
     }
     Ok(())
@@ -573,6 +577,20 @@ pub(crate) async fn prepared_body(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn delayed_save(login: &str) -> crate::client_proof::portal::Later {
+    let mut portal = PORTAL.lock();
+    let reply = portal
+        .as_mut()
+        .unwrap()
+        .call("council/save", Bearer::parse(login), br#"{"text":"late"}"#)
+        .unwrap();
+    let Reply::Later(work) = reply else {
+        panic!("expected a pending save")
+    };
+    work
+}
+
 /// Send one request through the real entry: status, headers and body.
 #[cfg(test)]
 pub(crate) async fn probe(
@@ -676,11 +694,17 @@ mod tests {
                 ..Default::default()
             },
         ));
+        let finished = Arc::new(AtomicBool::new(false));
+        let notice = finished.clone();
         // The owner hears of the failure, and the host goes on alone.
         assert!(
-            stop_work(Arc::downgrade(&gateway), "bob".into())
-                .await
-                .is_err()
+            stop_work(
+                Arc::downgrade(&gateway),
+                "bob".into(),
+                Box::new(move || notice.store(true, Ordering::SeqCst))
+            )
+            .await
+            .is_err()
         );
         for _ in 0..500 {
             if turns.0.load(Ordering::SeqCst) == 3 {
@@ -689,6 +713,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         tokio::time::sleep(STOP_AGAIN * 5).await;
+        assert!(finished.load(Ordering::SeqCst));
         assert_eq!(
             turns.0.load(Ordering::SeqCst),
             3,

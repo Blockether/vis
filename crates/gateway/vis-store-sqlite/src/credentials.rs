@@ -47,6 +47,11 @@ const REMOVALS: &str = "CREATE TABLE removed_member (
             PRIMARY KEY(gateway,human)
         ) STRICT;";
 
+const READMISSIONS: &str = "CREATE TABLE credential_readmission (
+            gateway BLOB NOT NULL, client BLOB NOT NULL, invitation BLOB NOT NULL,
+            PRIMARY KEY(gateway,client), FOREIGN KEY(gateway,client) REFERENCES credential(gateway,client)
+        ) STRICT;";
+
 // Compare all objects, including implicit indexes, with a pristine database
 // built by the same SQLite library. Never learn the schema from the ledger.
 type Object = (String, String, String, Option<String>);
@@ -64,6 +69,7 @@ fn check_schema(db: &Connection) -> Result<()> {
         let reference = Connection::open_in_memory()?;
         reference.execute_batch(SCHEMA)?;
         reference.execute_batch(REMOVALS)?;
+        reference.execute_batch(READMISSIONS)?;
         let _ = EXPECTED.set(schema(&reference)?);
     }
     if EXPECTED.get() != Some(&schema(db)?) {
@@ -143,6 +149,16 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
         hash.update(row.get::<_, [u8; 32]>(0)?);
         hash.update(row.get::<_, [u8; 32]>(1)?);
     }
+    let mut query = db.prepare(
+        "SELECT gateway,client,invitation FROM credential_readmission ORDER BY gateway,client",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        hash.update([5]);
+        for col in 0..3 {
+            hash.update(row.get::<_, [u8; 32]>(col)?);
+        }
+    }
     Ok(hash.finalize())
 }
 
@@ -190,6 +206,66 @@ fn current_head(db: &Connection, c: Client) -> rusqlite::Result<[u8; 32]> {
     )
 }
 
+fn original_approval(db: &Connection, c: Client) -> rusqlite::Result<Approval> {
+    let (epochs, client_head) = db.query_row(
+        "SELECT gateway_epoch,human_epoch,client_epoch,client_head
+        FROM credential_epoch JOIN credential USING(gateway,client)
+        WHERE gateway=? AND client=? AND approval=?",
+        params![c.gateway, c.client, c.approval],
+        |r| Ok(([r.get(0)?, r.get(1)?, r.get(2)?], r.get(3)?)),
+    )?;
+    let mut query = db.prepare(
+        "SELECT fingerprint,owner FROM credential_key WHERE gateway=? AND client=? AND rotated=0",
+    )?;
+    let components = query
+        .query_map(params![c.gateway, c.client], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    if components.is_empty() {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(Approval {
+        epochs,
+        components,
+        client_head,
+    })
+}
+
+fn insert_approval(tx: &Connection, c: Client, record: &Approval) -> rusqlite::Result<usize> {
+    if record.components.is_empty() {
+        return Ok(0);
+    }
+    tx.execute(
+        "INSERT INTO credential(gateway,client,approval) VALUES(?,?,?)",
+        params![c.gateway, c.client, c.approval],
+    )?;
+    for (key, owner) in &record.components {
+        if tx.execute(
+            "INSERT INTO credential_key(gateway,client,fingerprint,owner)
+             SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
+                 SELECT 1 FROM credential_key WHERE gateway=?1 AND fingerprint=?3 AND owner<>?4
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM removed_member WHERE gateway=?1 AND human=?4
+             )",
+            params![c.gateway, c.client, key, owner],
+        )? != 1
+        {
+            return Ok(0);
+        }
+    }
+    let [gateway, human, client] = record.epochs;
+    tx.execute(
+        "INSERT INTO credential_epoch VALUES(?,?,?,?,?,?)",
+        params![
+            c.gateway,
+            c.client,
+            gateway,
+            human,
+            client,
+            record.client_head
+        ],
+    )
+}
+
 impl Credentials {
     pub fn open(dir: &Path, anchor: impl Anchor + 'static) -> Result<Self> {
         let mut db = crate::private::open(dir, "client-credentials.sqlite")?;
@@ -208,6 +284,13 @@ impl Credentials {
                 return Err(denied());
             }
             tx.execute_batch(REMOVALS)?;
+        }
+        if !objects
+            .iter()
+            .any(|(_, name, _, _)| name == "credential_readmission")
+        {
+            // No rows means the previous anchor remains valid across this schema upgrade.
+            tx.execute_batch(READMISSIONS)?;
         }
         verify(&tx, &anchor)?;
         tx.commit()?;
@@ -239,31 +322,7 @@ impl Credentials {
 
     /// Only after new enrollment. Revocation never releases a reservation.
     pub fn provision(&mut self, c: Client, record: &Approval) -> Result<()> {
-        if record.components.is_empty() {
-            return Err(denied());
-        }
-        self.write(
-            |tx| {
-                tx.execute(
-                    "INSERT INTO credential(gateway,client,approval) VALUES(?,?,?)",
-                    params![c.gateway, c.client, c.approval],
-                )?;
-                for (key, owner) in &record.components {
-                    if tx.execute("INSERT INTO credential_key(gateway,client,fingerprint,owner)
-                        SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
-                            SELECT 1 FROM credential_key WHERE gateway=?1 AND fingerprint=?3 AND owner<>?4
-                        ) AND NOT EXISTS (
-                            SELECT 1 FROM removed_member WHERE gateway=?1 AND human=?4
-                        )", params![c.gateway, c.client, key, owner])? != 1 {
-                        return Ok(0);
-                    }
-                }
-                let [gateway,human,client] = record.epochs;
-                tx.execute("INSERT INTO credential_epoch VALUES(?,?,?,?,?,?)",
-                    params![c.gateway,c.client,gateway,human,client,record.client_head])
-            },
-            || true,
-        )
+        self.write(|tx| insert_approval(tx, c, record), || true)
     }
 
     /// Every device ever approved here, in one anchored snapshot. Includes
@@ -287,26 +346,7 @@ impl Credentials {
     pub fn approval(&self, c: Client) -> Result<Approval> {
         let tx = self.0.unchecked_transaction()?;
         verify(&tx, self.1.as_ref())?;
-        let (epochs, client_head) = tx.query_row(
-            "SELECT gateway_epoch,human_epoch,client_epoch,client_head
-            FROM credential_epoch JOIN credential USING(gateway,client)
-            WHERE gateway=? AND client=? AND approval=?",
-            params![c.gateway, c.client, c.approval],
-            |r| Ok(([r.get(0)?, r.get(1)?, r.get(2)?], r.get(3)?)),
-        )?;
-        let mut query = tx
-            .prepare("SELECT fingerprint,owner FROM credential_key WHERE gateway=? AND client=? AND rotated=0")?;
-        let components = query
-            .query_map(params![c.gateway, c.client], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-        if components.is_empty() {
-            return Err(denied());
-        }
-        Ok(Approval {
-            epochs,
-            components,
-            client_head,
-        })
+        Ok(original_approval(&tx, c)?)
     }
 
     pub fn client_head(&self, c: Client) -> Result<[u8; 32]> {
@@ -412,7 +452,79 @@ impl Credentials {
         fresh().then_some(()).ok_or_else(denied)
     }
 
-    /// Withdraw every device and keep the human barred from new enrollments.
+    /// Open only the original browser after a newly committed owner approval.
+    /// Keep all other devices revoked and invalidate every older exchange.
+    pub fn readmit(
+        &mut self,
+        c: Client,
+        record: &Approval,
+        decision: &crate::admission::Decision,
+        fresh: impl Fn() -> bool,
+    ) -> Result<()> {
+        use crate::admission::Outcome;
+        let human = decision.human;
+        if decision.scope.gateway != c.gateway
+            || decision.client != c.client
+            || !matches!(decision.outcome, Outcome::Guest | Outcome::Member)
+            || human == c.gateway
+            || human == c.client
+            || human == decision.scope.owner
+            || !record.components.values().any(|owner| *owner == human)
+        {
+            return Err(denied());
+        }
+        self.write(
+            |tx| {
+                let exists = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM credential WHERE gateway=? AND client=?)",
+                    params![c.gateway, c.client],
+                    |r| r.get::<_, bool>(0),
+                )?;
+                if exists {
+                    if original_approval(tx, c)? != *record
+                        || current_head(tx, c)? != record.client_head
+                        || tx.execute(
+                            "DELETE FROM removed_member WHERE gateway=? AND human=?",
+                            params![c.gateway, human],
+                        )? != 1
+                        || tx.execute(
+                            "UPDATE credential SET revoked=0,generation=generation+1,digest=NULL
+                            WHERE gateway=? AND client=? AND approval=? AND revoked=1",
+                            params![c.gateway, c.client, c.approval],
+                        )? != 1
+                    {
+                        return Ok(0);
+                    }
+                } else if insert_approval(tx, c, record)? != 1 {
+                    // There was an admission decision but never a credential.
+                    // Provision only under this fresh, exact approval binding.
+                    return Ok(0);
+                }
+                tx.execute(
+                    "INSERT INTO credential_readmission VALUES(?1,?2,?3)
+                ON CONFLICT(gateway,client) DO UPDATE SET invitation=?3 WHERE invitation<>?3",
+                    params![c.gateway, c.client, decision.invitation],
+                )
+            },
+            fresh,
+        )
+    }
+
+    /// The exact invitation that opened the repeat membership. A decision in
+    /// the admission ledger alone cannot reopen a removed membership.
+    pub fn readmission(&self, c: Client) -> Result<Option<[u8; 32]>> {
+        use rusqlite::OptionalExtension;
+        let tx = self.0.unchecked_transaction()?;
+        verify(&tx, self.1.as_ref())?;
+        Ok(tx.query_row(
+            "SELECT invitation FROM credential_readmission JOIN credential USING(gateway,client)
+            WHERE gateway=? AND client=? AND approval=?",
+            params![c.gateway, c.client, c.approval],
+            |r| r.get(0),
+        ).optional()?)
+    }
+
+    /// Withdraw every device and keep the human barred from ordinary enrollments.
     /// Original approval keys name the gateway, the human and the device.
     pub fn remove_member(
         &mut self,
@@ -552,6 +664,59 @@ mod tests {
     }
 
     #[test]
+    fn readmission_atomically_binds_the_invitation_and_opens_only_the_approved_device() {
+        use crate::admission::{Decision, Outcome, Scope};
+        let dir = Directory::new();
+        let slot = Arc::new(Mutex::new(empty_seal()));
+        let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
+        let mut db = open().unwrap();
+        let (c, record) = member(1, 2, 3);
+        let (other, other_record) = member(1, 2, 4);
+        db.provision(c, &record).unwrap();
+        db.provision(other, &other_record).unwrap();
+        db.replace(c, 1, Some([42; 32]), || true).unwrap();
+        db.revoke(c).unwrap();
+        let decision = Decision {
+            scope: Scope {
+                gateway: c.gateway,
+                owner: [7; 32],
+            },
+            human: [2; 32],
+            client: c.client,
+            invitation: [81; 32],
+            request: [15; 32],
+            outcome: Outcome::Member,
+        };
+        assert!(db.readmit(c, &record, &decision, || true).is_err());
+        assert!(db.generation(c, None).is_err());
+        db.remove_member(c.gateway, [2; 32], || true).unwrap();
+        let before = *slot.lock().unwrap();
+        assert!(
+            db.readmit(other, &other_record, &decision, || true)
+                .is_err()
+        );
+        assert!(db.readmit(c, &record, &decision, || false).is_err());
+        assert!(db.removed(c.gateway, decision.human).unwrap());
+        assert_eq!(db.readmission(c).unwrap(), None);
+        assert_eq!(*slot.lock().unwrap(), before);
+        db.readmit(c, &record, &decision, || true).unwrap();
+        drop(db);
+        let mut db = open().unwrap();
+        assert!(!db.removed(c.gateway, decision.human).unwrap());
+        assert_eq!(db.readmission(c).unwrap(), Some(decision.invitation));
+        assert_eq!(db.generation(c, None).unwrap(), 3);
+        assert!(db.generation(c, Some([42; 32])).is_err());
+        assert!(db.replace(c, 2, None, || true).is_err());
+        assert!(db.generation(other, None).is_err());
+        assert_eq!(db.approval(c).unwrap(), record);
+        db.0.execute_batch("DELETE FROM credential_readmission")
+            .unwrap();
+        assert!(db.readmission(c).is_err());
+        drop(db);
+        assert!(open().is_err());
+    }
+
+    #[test]
     fn only_open_upgrades_the_exact_previous_schema_and_keeps_its_anchor() {
         let dir = Directory::new();
         let slot = Arc::new(Mutex::new(empty_seal()));
@@ -560,13 +725,14 @@ mod tests {
         let (client, record) = member(1, 2, 3);
         db.provision(client, &record).unwrap();
         let before = *slot.lock().unwrap();
-        db.0.execute_batch("DROP TABLE removed_member").unwrap();
+        db.0.execute_batch("DROP TABLE removed_member; DROP TABLE credential_readmission")
+            .unwrap();
         assert!(db.generation(client, None).is_err());
         drop(db);
         let db = open().unwrap();
         assert_eq!(db.generation(client, None).unwrap(), 1);
         assert_eq!(*slot.lock().unwrap(), before);
-        db.0.execute_batch("DROP TABLE removed_member; DROP INDEX credential_reservation")
+        db.0.execute_batch("DROP TABLE removed_member; DROP TABLE credential_readmission; DROP INDEX credential_reservation")
             .unwrap();
         drop(db);
         assert!(open().is_err());

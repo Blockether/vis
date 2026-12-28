@@ -289,7 +289,7 @@ impl<I: Installation> Site<I> {
                 let entered = self.council_entry(caller.target, &caller.credential)?;
                 let invite = action == "/invite";
                 Ok(Box::pin(async move {
-                    let member = council.enter(entered).await?;
+                    let member = council.enter(entered, &caller).await?;
                     council
                         .run(caller, owner, move |desk, _, client| {
                             let action = if invite {
@@ -327,7 +327,7 @@ impl<I: Installation> Site<I> {
                 let Save { text } = read(body)?;
                 let entered = self.council_entry(caller.target, &caller.credential)?;
                 Ok(Box::pin(async move {
-                    let member = council.enter(entered).await?;
+                    let member = council.enter(entered, &caller).await?;
                     council
                         .run(caller, owner, move |_, requests, client| {
                             let path = member.save(requests, client, &text)?;
@@ -340,7 +340,7 @@ impl<I: Installation> Site<I> {
                 let Review { session, path } = read(body)?;
                 let entered = self.council_entry(caller.target, &caller.credential)?;
                 Ok(Box::pin(async move {
-                    let member = council.enter(entered).await?;
+                    let member = council.enter(entered, &caller).await?;
                     council
                         .run(caller, owner, move |desk, requests, client| {
                             let mut shown = None;

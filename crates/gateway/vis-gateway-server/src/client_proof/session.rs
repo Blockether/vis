@@ -31,6 +31,22 @@ pub(crate) fn label(gateway: IdentityId, human: IdentityId) -> String {
     vis_codec::etag::sha256_hex(&bytes)
 }
 
+/// First admissions keep their existing place. A return never reuses a place.
+pub(crate) fn personal_label(
+    gateway: IdentityId,
+    human: IdentityId,
+    returning: Option<[u8; 32]>,
+) -> String {
+    let Some(admission) = returning else {
+        return label(gateway, human);
+    };
+    let mut bytes = b"vis:personal-admission\0".to_vec();
+    bytes.extend_from_slice(gateway.as_bytes());
+    bytes.extend_from_slice(human.as_bytes());
+    bytes.extend_from_slice(&admission);
+    vis_codec::etag::sha256_hex(&bytes)
+}
+
 /// Provision once on admission. Persist the returned pin in trusted host state.
 pub(crate) fn provision(
     store: &SqliteStore,

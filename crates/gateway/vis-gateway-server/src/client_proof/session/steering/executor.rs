@@ -1,6 +1,9 @@
 //! Private, single-call executor. The host chooses the bare provider and model
 //! for this exact scope. No session driver, command parsing, tools or transcript.
-use super::{Approved, Client, Desk, Invalid, Origin, Phase, Run, Send, Stop};
+use super::{
+    Approved, Client, Desk, Invalid, Phase, Run, Stop,
+    delivery::{Delivery, Permit},
+};
 use std::{future::poll_fn, sync::Arc, task::Poll};
 use vis_engine::{
     driver::{self, CallRequest, Provider, ProviderFrame},
@@ -50,7 +53,7 @@ impl Vault {
 /// Held only by the trusted host for review. Not a publishable response.
 pub(crate) struct Completed<'a> {
     run: Run,
-    request: Send<'a>,
+    permit: &'a Permit<'a>,
     text: String,
     vault: Vault,
 }
@@ -61,17 +64,21 @@ impl Completed<'_> {
     pub(crate) fn run(&self) -> &Run {
         &self.run
     }
-    pub(crate) fn release<R: Approved>(
+    pub(crate) fn deliver<R: Approved>(
         &self,
         desk: &mut Desk<'_, R>,
         sender: &Client<'_, R>,
-    ) -> Result<(Origin, &str), Invalid> {
-        if self.run.scope != desk.ledger.scope() || self.run.executor != desk.executor {
-            return Err(Invalid);
-        }
-        desk.release_checked(sender, self.request, &self.text, || {
-            self.vault.pin(self.request.session)
-        })
+    ) -> Result<Delivery, Invalid> {
+        let _host = self.permit.pin(desk, sender)?;
+        let owner = desk.access.owner.human;
+        let request = self.permit.request;
+        desk.release_checked(
+            sender,
+            request,
+            &self.text,
+            || self.vault.pin(request.session),
+            || self.permit.deliver(owner, &self.text),
+        )
     }
 }
 
@@ -92,29 +99,25 @@ impl<R: Approved> Desk<'_, R> {
     pub(crate) async fn execute<'s>(
         &mut self,
         client: &Client<'_, R>,
-        request: Send<'s>,
-        model: Model<'_>,
+        permit: &'s Permit<'s>,
     ) -> Result<Completed<'s>, Invalid> {
-        if model.name.trim().is_empty() {
-            return Err(Invalid);
-        }
-        let run = self.start(client, request)?;
+        let run = {
+            let _host = permit.pin(self, client)?;
+            self.start(client, permit.request)?
+        };
         let mut flight = Flight {
             desk: self,
             run: Some(run),
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
-        let result = tokio::time::timeout_at(
-            deadline,
-            flight.desk.infer(client, request, model, deadline),
-        )
-        .await
-        .unwrap_or(Err(Invalid));
+        let result = tokio::time::timeout_at(deadline, flight.desk.infer(client, permit, deadline))
+            .await
+            .unwrap_or(Err(Invalid));
         let run = flight.run.take().ok_or(Invalid)?;
         match result {
             Ok((text, vault)) => Ok(Completed {
                 run,
-                request,
+                permit,
                 text,
                 vault,
             }),
@@ -130,11 +133,13 @@ impl<R: Approved> Desk<'_, R> {
     fn step<T>(
         &mut self,
         client: &Client<'_, R>,
-        request: Send<'_>,
+        permit: &Permit<'_>,
         vault: &Vault,
         deadline: tokio::time::Instant,
         work: impl FnOnce() -> T,
     ) -> Result<T, Invalid> {
+        let _host = permit.pin(self, client)?;
+        let request = permit.request;
         self.pinned(
             client,
             || None,
@@ -142,16 +147,18 @@ impl<R: Approved> Desk<'_, R> {
                 desk.receipt(state, person, request, Phase::Started)?;
                 handoff(|| vault.pin(request.session), current, deadline, work)
             },
+            |result, _, _| Ok(result),
         )
     }
 
     async fn infer(
         &mut self,
         client: &Client<'_, R>,
-        request: Send<'_>,
-        model: Model<'_>,
+        permit: &Permit<'_>,
         deadline: tokio::time::Instant,
     ) -> Result<(String, Vault), Invalid> {
+        let request = permit.request;
+        let model = &permit.model;
         let sid = request.session;
         let author = self.live(client, |desk, state, person| {
             desk.receipt(state, person, request, Phase::Started)?;
@@ -198,7 +205,7 @@ impl<R: Approved> Desk<'_, R> {
             revision,
         };
         // Only a bare transport. Never re-enter gateway locks from a poll.
-        let mut pending = self.step(client, request, &vault, deadline, || {
+        let mut pending = self.step(client, permit, &vault, deadline, || {
             model.provider.request(call)
         })?;
         let period = std::time::Duration::from_secs(1);
@@ -206,7 +213,7 @@ impl<R: Approved> Desk<'_, R> {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut stream = poll_fn(|cx| {
             while tick.poll_tick(cx).is_ready() {}
-            self.step(client, request, &vault, deadline, || {
+            self.step(client, permit, &vault, deadline, || {
                 pending
                     .as_mut()
                     .poll(cx)
@@ -218,7 +225,7 @@ impl<R: Approved> Desk<'_, R> {
         for _ in 0..4096 {
             let frame = poll_fn(|cx| {
                 while tick.poll_tick(cx).is_ready() {}
-                self.step(client, request, &vault, deadline, || {
+                self.step(client, permit, &vault, deadline, || {
                     stream.as_mut().poll_frame(cx)
                 })
                 .unwrap_or(Poll::Ready(None))
@@ -247,7 +254,7 @@ impl<R: Approved> Desk<'_, R> {
                     if check(model.gateway, sid, &answer).await? != revision {
                         return Err(Invalid);
                     }
-                    self.step(client, request, &vault, deadline, || ())?;
+                    self.step(client, permit, &vault, deadline, || ())?;
                     return Ok((answer, vault));
                 }
                 _ => return Err(Invalid),

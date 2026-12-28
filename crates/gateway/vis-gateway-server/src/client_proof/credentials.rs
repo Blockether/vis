@@ -48,6 +48,16 @@ pub fn provision(db: &mut Credentials, row: &enrollment::Registration) -> Result
         .map_err(|_| Invalid)
 }
 
+pub(super) fn readmit(
+    db: &mut Credentials,
+    row: &enrollment::Registration,
+    decision: &vis_store_sqlite::admission::Decision,
+    fresh: impl Fn() -> bool,
+) -> Result<(), Invalid> {
+    db.readmit(client(row.target)?, &approval(row), decision, fresh)
+        .map_err(|_| Invalid)
+}
+
 /// Recover only the original approval against pinned enrollment histories.
 /// Replay rotations separately. Tombstones retain ownership, not access.
 pub fn restore_approval(

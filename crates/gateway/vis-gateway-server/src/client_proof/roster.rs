@@ -8,7 +8,7 @@ use super::{
     enrollment::{ClientPurpose, Enrollment, Parties, Registration, Registry, Surface, Target},
     invitation::{
         PairingRegistry,
-        admission::{Policy, Review, restore_browser},
+        admission::{ApprovalKind, Choice, Policy, Review, restore_browser},
     },
 };
 use crate::identity_files::bootstrap::Evidence;
@@ -36,6 +36,9 @@ pub struct Roster {
     owner: IdentityId,
     people: HashMap<IdentityId, Person>,
     clients: Vec<Registration>,
+    /// Original admission pair, retained even after removal.
+    admitted_pairs: HashMap<IdentityId, IdentityId>,
+    returns: HashSet<IdentityId>,
     /// Never released, also after removal.
     keys: HashMap<[u8; 32], IdentityId>,
     /// Removed devices of the owner. Nobody can enroll one again.
@@ -101,6 +104,8 @@ impl Roster {
             owner: owner.id(),
             people: HashMap::new(),
             clients: Vec::new(),
+            admitted_pairs: HashMap::new(),
+            returns: HashSet::new(),
             keys: HashMap::new(),
             retired: HashSet::new(),
         };
@@ -132,10 +137,10 @@ impl Roster {
             clients: HashMap::new(),
         };
         let decisions = ledger.registrations().map_err(|_| Invalid)?;
-        for saved in db
+        let clients = db
             .clients(*roster.gateway.as_bytes())
-            .map_err(|_| Invalid)?
-        {
+            .map_err(|_| Invalid)?;
+        for &saved in &clients {
             if decisions.iter().any(|(d, _)| d.client == saved.client) {
                 continue;
             }
@@ -167,7 +172,7 @@ impl Roster {
             }
             roster.insert(&row)?;
         }
-        for (decision, pins) in decisions {
+        for (decision, pins) in &decisions {
             let load = |kind, id: &[u8; 32]| {
                 let genesis = evidence.load(kind, id).map_err(|_| Invalid)?;
                 History::restore(genesis, [], &roster)
@@ -181,31 +186,45 @@ impl Roster {
                     return Err(Invalid);
                 }
             }
+            let id = human.id();
+            let device = client.id();
+            if *roster.admitted_pairs.entry(id).or_insert(device) != device {
+                return Err(Invalid);
+            }
             if db
                 .removed(decision.scope.gateway, decision.human)
                 .map_err(|_| Invalid)?
             {
                 continue;
             }
-            let id = human.id();
-            roster.enter(id, &decision)?;
-            all.insert(human, client);
             let p = Parties {
                 gateway: &all.gateway,
-                human: all.humans.get(&id).ok_or(Invalid)?,
-                client: all
-                    .clients
-                    .values()
-                    .find(|c| *c.id().as_bytes() == decision.client)
-                    .ok_or(Invalid)?,
+                human: &human,
+                client: &client,
             };
-            // A crash before provisioning or a later revocation closes only
-            // this device. It never closes the gateway and never repairs itself.
             let c = credentials::client(browser(&p))?;
-            if db.approval(c).is_err() || db.generation(c, None).is_err() {
+            let Some(saved) = clients.iter().find(|saved| saved.client == c.client) else {
+                // The approval never committed credentials. Keep reservations,
+                // but require another owner approval before activating it.
+                continue;
+            };
+            if *saved != c {
+                return Err(Invalid);
+            }
+            let binding = db.readmission(c).map_err(|_| Invalid)?;
+            let returning = decisions.iter().any(|(other, _)| {
+                other.human == decision.human && other.invitation != decision.invitation
+            });
+            if (returning || binding.is_some()) && binding != Some(decision.invitation) {
                 continue;
             }
-            restore_browser(ledger, db, &p, &mut roster)?;
+            roster.enter(id, decision, returning)?;
+            // A later device revocation closes the device, not the membership.
+            if db.generation(c, None).is_ok() {
+                let saved = restore_browser(decision, pins, db, &p, &roster)?;
+                roster.insert_member_client(&saved)?;
+            }
+            all.insert(human, client);
         }
         Ok((roster, all))
     }
@@ -219,7 +238,12 @@ impl Roster {
         Ok(())
     }
 
-    fn enter(&mut self, human: IdentityId, decision: &Decision) -> Result<(), Invalid> {
+    fn enter(
+        &mut self,
+        human: IdentityId,
+        decision: &Decision,
+        returning: bool,
+    ) -> Result<(), Invalid> {
         let role = match decision.outcome {
             Outcome::Member => Role::Member,
             Outcome::Guest => Role::Guest,
@@ -235,11 +259,32 @@ impl Roster {
                 admission: decision.invitation,
             },
         );
+        if returning {
+            self.returns.insert(human);
+        }
         Ok(())
     }
 
-    /// Publish an approval the ledger already holds. On failure the person has
-    /// no device, exactly as after a restart at the same point.
+    /// Index the pair as soon as the ledger commits, even if credentials never do.
+    pub fn decide(
+        &mut self,
+        review: &Review,
+        p: &Parties<'_>,
+        ledger: &mut Ledger,
+        choice: Choice,
+    ) -> Result<(), Invalid> {
+        review.decide(p, self, ledger, choice)?;
+        if let Choice::Approve(prompt) = choice {
+            self.reserve(p.human)?;
+            self.reserve(p.client)?;
+            self.admitted_pairs
+                .insert(prompt.target.human, prompt.target.client);
+        }
+        Ok(())
+    }
+
+    /// Publish exactly this review. A repeat admission is not live until the
+    /// credential transaction commits and clears the removal tombstone.
     pub fn accept(
         &mut self,
         review: &Review,
@@ -247,21 +292,11 @@ impl Roster {
         ledger: &Ledger,
         db: &mut Credentials,
     ) -> Result<Target, Invalid> {
-        let (decision, _) = ledger
-            .registration(*p.client.id().as_bytes())
-            .map_err(|_| Invalid)?
-            .ok_or(Invalid)?;
-        if db
-            .removed(decision.scope.gateway, decision.human)
-            .map_err(|_| Invalid)?
-        {
-            return Err(Invalid);
-        }
-        self.enter(p.human.id(), &decision)?;
-        self.reserve(p.human)?;
-        self.reserve(p.client)?;
-        review.provision_browser(ledger, db, p, self)?;
-        restore_browser(ledger, db, p, self)
+        let target = browser(p);
+        let (decision, record, kind) = review.provision_browser(ledger, db, p, self)?;
+        self.insert(&record)?;
+        self.enter(target.human, &decision, kind == ApprovalKind::Repeat)?;
+        Ok(target)
     }
 
     /// The host has already bound this owner to the installation. Save the
@@ -324,6 +359,11 @@ impl Roster {
         self.people.get_mut(&id).unwrap().role = role;
     }
 
+    /// Whether this admission followed a removal or an uncommitted approval.
+    pub fn returning(&self, human: IdentityId) -> bool {
+        self.returns.contains(&human)
+    }
+
     pub fn person(&self, id: IdentityId) -> Result<Person, Invalid> {
         self.people.get(&id).copied().ok_or(Invalid)
     }
@@ -384,6 +424,11 @@ impl Policy for Roster {
     fn active(&self, human: IdentityId) -> Result<bool, Invalid> {
         Ok(self.people.contains_key(&human))
     }
+    fn may_return(&self, target: Target) -> bool {
+        target.surface == Surface::Browser
+            && !self.people.contains_key(&target.human)
+            && self.admitted_pairs.get(&target.human) == Some(&target.client)
+    }
 }
 
 impl Approved for Roster {
@@ -402,6 +447,8 @@ impl Membership for Roster {
     fn forget(&mut self, person: IdentityId) {
         if person != self.owner {
             self.people.remove(&person);
+            self.returns.remove(&person);
+            self.clients.retain(|row| row.target.human != person);
         }
     }
     fn role(&self, person: IdentityId) -> Result<Role, Invalid> {

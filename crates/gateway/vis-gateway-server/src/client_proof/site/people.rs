@@ -130,8 +130,8 @@ impl<I: Installation> Site<I> {
             .collect())
     }
 
-    /// Closes every device and login of one person at once and for good. The
-    /// data stays until a separate deletion.
+    /// Closes every current login and access grant at once. The data stays
+    /// until a separate deletion.
     pub(crate) fn remove(
         &mut self,
         target: Target,
@@ -298,8 +298,8 @@ impl<I: Installation> Site<I> {
         Ok(shown)
     }
 
-    /// Records exactly the request that the owner saw. The identity records go
-    /// to disk first, so an approved person always returns after a restart.
+    /// Records exactly the request that the owner saw. Save identity evidence
+    /// first; a repeat admission stays closed until its credential commit.
     pub(crate) fn decide(
         &mut self,
         target: Target,
@@ -314,6 +314,17 @@ impl<I: Installation> Site<I> {
         if prompt.request != *request {
             return Err(Invalid);
         }
+        use crate::client_proof::invitation::admission::Policy;
+        if allow
+            && self
+                .state
+                .as_ref()
+                .ok_or(Invalid)?
+                .authority
+                .registry(|roster| Ok(roster.may_return(prompt.target)))?
+        {
+            self.ready_to_admit(prompt.target.human)?;
+        }
         let State {
             authority,
             people,
@@ -325,12 +336,12 @@ impl<I: Installation> Site<I> {
         let applicants = pair.parties(people.gateway());
         authority.administer(credential, target, &parties, |roster, db| {
             if !allow {
-                return review.decide(&applicants, roster, ledger, Choice::Decline(prompt));
+                return roster.decide(&review, &applicants, ledger, Choice::Decline(prompt));
             }
             for (kind, bytes) in [Kind::Human, Kind::Client].into_iter().zip(&desk.evidence) {
                 evidence.save(kind, bytes).map_err(|_| Invalid)?;
             }
-            review.decide(&applicants, roster, ledger, Choice::Approve(prompt))?;
+            roster.decide(&review, &applicants, ledger, Choice::Approve(prompt))?;
             roster.accept(&review, &applicants, ledger, db).map(|_| ())
         })?;
         if allow {

@@ -38,6 +38,14 @@ pub(super) const AREAS: [&str; 5] = ["files", "sessions", "artifacts", "checkpoi
 pub struct Membership {
     pub role: Role,
     pub admission: [u8; 32],
+    /// A fresh admission of a previously removed identity.
+    pub returning: bool,
+}
+
+impl Membership {
+    pub(crate) fn label(self, gateway: IdentityId, human: IdentityId) -> String {
+        session::personal_label(gateway, human, self.returning.then_some(self.admission))
+    }
 }
 
 /// Live host policy. Missing or uncertain state denies. Reserve the entire
@@ -142,6 +150,7 @@ pub(crate) struct Files {
     project: Personal,
     owner: String,
     membership: Membership,
+    label: String,
     gateway: IdentityId,
     human: IdentityId,
     directory: fs::File,
@@ -171,7 +180,7 @@ impl MainPin {
         }
         let pins = directory(base)?;
         pins.dir.try_lock().map_err(|_| Invalid)?;
-        let label = session::label(gateway, human);
+        let label = membership.label(gateway, human);
         let read = |suffix: &str| {
             let name = CString::new(format!("{label}.{suffix}")).map_err(|_| Invalid)?;
             read_record(&pins.dir, &name)
@@ -265,7 +274,7 @@ impl Files {
     pub(crate) fn main_pin(&self, base: &Path) -> MainPin {
         MainPin {
             base: base.to_owned(),
-            label: session::label(self.gateway, self.human),
+            label: self.label.clone(),
             admission: self.membership.admission,
         }
     }
@@ -332,7 +341,7 @@ impl Personal {
         if !matches!(membership.role, Role::Owner | Role::Admin | Role::Member) {
             return Err(Invalid);
         }
-        let label = session::label(gateway, human);
+        let label = membership.label(gateway, human);
         let root = base.join(&label);
         let name = CString::new(format!("{label}.pin")).map_err(|_| Invalid)?;
         let intent = CString::new(format!("{label}.intent")).map_err(|_| Invalid)?;
@@ -353,7 +362,8 @@ impl Personal {
                     create(&root.join(area))?;
                 }
                 let store = SqliteStore::open(&sessions).map_err(|_| Invalid)?;
-                let row = session::provision(&store, gateway, human)?;
+                let row = vis_store_sqlite::ownership::session::provision(&store, &label)
+                    .map_err(|_| Invalid)?;
                 let project = store
                     .project_create(&NewProject {
                         owner_id: Some(row.clone()),
@@ -388,7 +398,7 @@ impl Personal {
         let store = SqliteStore::open(&sessions).map_err(|_| Invalid)?;
         Binding {
             row: row.clone(),
-            subject: label,
+            subject: label.clone(),
         }
         .verify(&store)
         .map_err(|_| Invalid)?;
@@ -421,6 +431,7 @@ impl Personal {
             project: Self { id },
             owner: row,
             membership,
+            label,
             gateway,
             human,
             directory,
@@ -546,7 +557,7 @@ impl Personal {
                 Some(project),
             )
         })??;
-        let subject = session::label(target.gateway, target.human);
+        let subject = files.label;
         let root = base.join(&subject);
         let store = SqliteStore::open(root.join("sessions")).map_err(|_| Invalid)?;
         let path = root.join("files");

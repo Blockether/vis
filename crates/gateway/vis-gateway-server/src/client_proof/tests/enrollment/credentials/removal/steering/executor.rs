@@ -107,14 +107,44 @@ impl ProviderStream for Reply {
         }))))
     }
 }
+use crate::client_proof::session::steering::delivery::{Delivery, Receiver, Reply as Delivered};
+struct Inbox<'a> {
+    request: Send<'a>,
+    sender: IdentityId,
+    owner: IdentityId,
+    gateway: IdentityId,
+    consent: &'a Consent,
+    calls: Cell<usize>,
+}
+impl Receiver for Inbox<'_> {
+    fn accept(&self, reply: Delivered<'_>) -> Delivery {
+        assert_eq!(reply.owner, self.owner);
+        assert_eq!(reply.sender, self.sender);
+        assert_eq!(reply.gateway, self.gateway);
+        assert_eq!(reply.session, self.request.session);
+        assert_eq!(reply.origin, self.request.origin);
+        assert_eq!(reply.operation, self.request.operation);
+        assert_eq!(reply.text, "answer");
+        let consent = self.consent;
+        let writable = std::thread::scope(|s| s.spawn(|| consent.writable()).join().unwrap());
+        assert_eq!(writable, matches!(reply.origin, Origin::Direct));
+        assert_eq!(self.calls.replace(1), 0);
+        if self.request.text == "lost ack" {
+            Delivery::Unconfirmed
+        } else {
+            Delivery::Accepted
+        }
+    }
+}
+
 pub(super) async fn exercise(
     desk: &mut Desk<'_, Host>,
-    owner: &Client<'_, Host>,
-    user: &Client<'_, Host>,
+    [owner, user, phone]: [&Client<'_, Host>; 3],
+    host: &Issuer<'_>,
     base: Send<'_>,
-    generation: &Cell<u64>,
-    publish: &RefCell<Option<Publication>>,
+    (generation, publish): (&Cell<u64>, &Consent),
     row: &str,
+    fail: &std::path::Path,
 ) {
     let gateway = Arc::new(Gateway::with_services(
         vis_gateway_core::Config::default(),
@@ -141,14 +171,25 @@ pub(super) async fn exercise(
         "cancel",
         "invalid",
         "reset",
+        "fenced",
+        "mid-flight",
+        "direct",
+        "lost ack",
+        "no commit",
         "/clear\n;; -- MESSAGE-AUTHOR --",
     ]
     .into_iter()
     .enumerate()
     {
+        let origin = if text == "direct" {
+            &Origin::Direct
+        } else {
+            base.origin
+        };
         let request = Send {
+            origin,
             operation: desk
-                .operation(user, base.origin, [100 + u8::try_from(n).unwrap(); 16])
+                .operation(user, origin, [100 + u8::try_from(n).unwrap(); 16])
                 .unwrap(),
             text,
             ..base
@@ -168,7 +209,38 @@ pub(super) async fn exercise(
             gateway: &gateway,
             name: "local",
         };
-        let mut future = Box::pin(desk.execute(user, request, model()));
+        let inbox = Inbox {
+            request,
+            sender: user.target.human,
+            owner: owner.target.human,
+            gateway: owner.target.gateway,
+            consent: publish,
+            calls: Cell::new(0),
+        };
+        let wrong = Issuer::new(&|_| None, publish);
+        assert!(
+            wrong
+                .authorize(desk, user, request, model(), &inbox)
+                .is_err()
+        );
+        assert!(
+            host.authorize(
+                desk,
+                user,
+                Send {
+                    text: "substitution",
+                    ..request
+                },
+                model(),
+                &inbox
+            )
+            .is_err()
+        );
+        let permit = host
+            .authorize(desk, user, request, model(), &inbox)
+            .unwrap();
+        assert!(desk.execute(phone, &permit).await.is_err());
+        let mut future = Box::pin(desk.execute(user, &permit));
         let polls = || probe.polls.load(Ordering::SeqCst);
         if text == "silent" {
             let old = generation.get();
@@ -186,7 +258,7 @@ pub(super) async fn exercise(
             generation.set(old);
             assert!(outcome.unwrap().is_err());
             assert_eq!(polls(), 2);
-        } else if matches!(text, "future" | "stream" | "cancel") {
+        } else if matches!(text, "future" | "stream" | "cancel" | "mid-flight") {
             let stop = if text == "future" { 2 } else { 4 };
             poll_fn(|cx| {
                 assert!(future.as_mut().poll(cx).is_pending());
@@ -206,29 +278,71 @@ pub(super) async fn exercise(
                 );
                 continue;
             }
-            let old = generation.replace(0);
+            let old = generation.get();
+            if text == "mid-flight" {
+                host.fence().unwrap()
+            } else {
+                generation.set(0)
+            }
             assert!(future.await.is_err());
             generation.set(old);
             assert_eq!(polls(), stop);
-        } else if text.starts_with('/') || text == "reset" {
+        } else if text.starts_with('/')
+            || matches!(
+                text,
+                "reset" | "fenced" | "direct" | "lost ack" | "no commit"
+            )
+        {
             let completed = future.await.unwrap();
             assert_eq!(completed.review(), "answer");
-            assert!(completed.release(desk, user).is_err());
-            *publish.borrow_mut() = Some(
-                desk.approve_publication(owner, user.target.human, request, completed.review())
-                    .unwrap(),
-            );
-            if text == "reset" {
-                gateway.secrets().lock().reset();
-                assert!(completed.release(desk, user).is_err());
+            if text != "direct" {
+                assert!(completed.deliver(desk, user).is_err());
+                publish
+                    .set(Some(
+                        desk.approve_publication(
+                            owner,
+                            user.target.human,
+                            request,
+                            completed.review(),
+                        )
+                        .unwrap(),
+                    ))
+                    .unwrap();
+            }
+            assert!(completed.deliver(desk, phone).is_err());
+            assert_eq!(inbox.calls.get(), 0);
+            if text == "reset" || text == "fenced" {
+                if text == "reset" {
+                    gateway.secrets().lock().reset()
+                } else {
+                    host.fence().unwrap()
+                }
+                assert!(completed.deliver(desk, user).is_err());
+                assert_eq!(inbox.calls.get(), 0);
                 desk.stopped(completed.run(), Stop::Unpublished).unwrap();
-                publish.take();
+                publish.set(None).unwrap();
                 continue;
             }
-            assert_eq!(completed.release(desk, user).unwrap().1, "answer");
-            assert!(completed.release(desk, user).is_err());
-            publish.take();
-            assert!(desk.execute(user, request, model()).await.is_err());
+            if text == "no commit" {
+                std::fs::write(fail, []).unwrap();
+                assert!(completed.deliver(desk, user).is_err());
+                std::fs::remove_file(fail).unwrap();
+                assert_eq!(inbox.calls.get(), 0);
+            }
+            let expected = if text == "lost ack" {
+                Delivery::Unconfirmed
+            } else {
+                Delivery::Accepted
+            };
+            assert_eq!(completed.deliver(desk, user).unwrap(), expected);
+            assert!(completed.deliver(desk, user).is_err());
+            assert_eq!(inbox.calls.get(), 1);
+            assert_eq!(
+                desk.status(user, origin, request.operation).unwrap(),
+                Phase::Released
+            );
+            publish.set(None).unwrap();
+            assert!(desk.execute(user, &permit).await.is_err());
             assert_eq!(polls(), 5);
             continue;
         } else {

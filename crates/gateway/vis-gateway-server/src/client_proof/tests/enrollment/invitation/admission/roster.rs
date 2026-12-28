@@ -2,7 +2,7 @@
 use super::*;
 use crate::client_proof::{
     authority::{Authority, Membership},
-    credentials::{Approved, client},
+    credentials::{Approved, Credential, Exchange, client},
     enrollment::{Enrollment, Registry},
     invitation::admission::Choice,
     roster::{Histories, Roster},
@@ -141,9 +141,12 @@ impl Live {
         let gateway = gateway();
         let p = joining.pair.parties(&gateway);
         let shown = joining.review.preview(&p, &self.roster, &self.ledger)?;
-        joining
-            .review
-            .decide(&p, &self.roster, &mut self.ledger, Choice::Approve(shown))
+        self.roster.decide(
+            &joining.review,
+            &p,
+            &mut self.ledger,
+            Choice::Approve(shown),
+        )
     }
 
     fn admit(&mut self, seeds: [u8; 4], role: Role) -> Target {
@@ -249,6 +252,211 @@ fn removal_survives_restart_and_never_releases_keys() {
     assert!(live.approve(&again).is_err());
 }
 
+fn login_proof(bob: Target, exchange: &Exchange) -> Vec<u8> {
+    pair(BOB[2])
+        .sign(
+            Context {
+                signer: bob.client,
+                epoch: 0,
+                purpose: Purpose::ClientProof,
+            },
+            exchange.document().unwrap(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_exact_removed_pair_returns_only_with_a_new_approval() {
+    let base = Base::new();
+    let mut live = base.open();
+    let bob = live.admit(BOB, Role::Member);
+    let prior = live.roster.person(bob.human).unwrap();
+    assert!(!live.roster.returning(bob.human));
+    let [human, device] = [
+        history(Kind::Human, BOB[0], BOB[1]),
+        history(Kind::Client, BOB[2], BOB[3]),
+    ];
+    let g = gateway();
+    let p = Parties {
+        gateway: &g,
+        human: &human,
+        client: &device,
+    };
+    let issue = |live: &Live| Exchange::issue(&live.db, bob, &p, &live.roster, None).unwrap();
+    let login = issue(&live);
+    let proof = login_proof(bob, &login);
+    let ticket = *login
+        .finish(&mut live.db, bob, &p, &live.roster, &proof)
+        .unwrap()
+        .ticket();
+    let stale = issue(&live);
+    let stale_proof = login_proof(bob, &stale);
+    let generation = live.db.generation(client(bob).unwrap(), None).unwrap();
+    let resume = |live: &Live| {
+        Credential::resume(
+            &live.db,
+            bob,
+            &p,
+            &live.roster,
+            &ticket,
+            &mut Default::default(),
+        )
+    };
+    assert!(resume(&live).is_ok());
+    live.db
+        .remove_member(*bob.gateway.as_bytes(), *bob.human.as_bytes(), || true)
+        .unwrap();
+    live.roster.forget(bob.human);
+    assert!(!live.roster.returning(bob.human));
+    assert!(resume(&live).is_err());
+
+    let joining = live.join(BOB, Role::Guest).unwrap();
+    let gateway = gateway();
+    let applicants = joining.pair.parties(&gateway);
+    assert!(live.roster.approved(bob.client).is_err());
+    assert!(
+        live.roster
+            .accept(&joining.review, &applicants, &live.ledger, &mut live.db)
+            .is_err()
+    );
+    live.approve(&joining).unwrap();
+    assert_eq!(
+        live.roster
+            .accept(&joining.review, &applicants, &live.ledger, &mut live.db)
+            .unwrap(),
+        bob
+    );
+    let fresh = live.roster.person(bob.human).unwrap();
+    assert_ne!(fresh.admission, prior.admission);
+    assert_eq!(fresh.role, Role::Guest);
+    assert!(live.roster.returning(bob.human));
+    assert!(live.join(BOB, Role::Member).is_err());
+    assert_eq!(
+        live.db.generation(client(bob).unwrap(), None).unwrap(),
+        generation + 1
+    );
+    assert!(
+        stale
+            .finish(&mut live.db, bob, &p, &live.roster, &stale_proof)
+            .is_err()
+    );
+    assert!(resume(&live).is_err());
+    let renewed = issue(&live);
+    let proof = login_proof(bob, &renewed);
+    assert!(
+        renewed
+            .finish(&mut live.db, bob, &p, &live.roster, &proof)
+            .is_ok()
+    );
+    drop(live);
+
+    let mut live = base.open();
+    assert_eq!(live.roster.person(bob.human).unwrap(), fresh);
+    assert_eq!(live.roster.approved(bob.client).unwrap(), bob);
+    assert!(live.roster.returning(bob.human));
+    assert!(resume(&live).is_err());
+    live.db
+        .remove_member(*bob.gateway.as_bytes(), *bob.human.as_bytes(), || true)
+        .unwrap();
+    live.roster.forget(bob.human);
+    assert!(
+        live.roster
+            .accept(&joining.review, &applicants, &live.ledger, &mut live.db)
+            .is_err()
+    );
+    assert!(!live.roster.returning(bob.human));
+    assert_eq!(live.admit(BOB, Role::Member), bob);
+    let latest = live.roster.person(bob.human).unwrap();
+    assert_ne!(latest.admission, fresh.admission);
+    drop(live);
+    let live = base.open();
+    assert_eq!(live.roster.person(bob.human).unwrap(), latest);
+    assert!(live.roster.returning(bob.human));
+}
+
+#[test]
+fn an_approved_return_without_credential_commit_stays_closed_after_restart() {
+    let base = Base::new();
+    let mut live = base.open();
+    let bob = live.admit(BOB, Role::Member);
+    live.db
+        .remove_member(*bob.gateway.as_bytes(), *bob.human.as_bytes(), || true)
+        .unwrap();
+    live.roster.forget(bob.human);
+    let unfinished = live.join(BOB, Role::Guest).unwrap();
+    live.approve(&unfinished).unwrap();
+    drop(live);
+
+    let mut live = base.open();
+    assert!(live.roster.person(bob.human).is_err());
+    assert!(!live.roster.returning(bob.human));
+    assert!(live.roster.approved(bob.client).is_err());
+    assert!(live.all.parties(bob).is_err());
+    assert_eq!(live.admit(BOB, Role::Member), bob);
+    assert!(live.roster.returning(bob.human));
+}
+
+#[test]
+fn interrupted_first_approval_can_recover_only_with_a_fresh_approval() {
+    recover_interrupted_first_approval(true);
+}
+
+#[test]
+fn interrupted_first_approval_can_recover_without_a_restart() {
+    recover_interrupted_first_approval(false);
+}
+
+fn recover_interrupted_first_approval(restart: bool) {
+    let base = Base::new();
+    let mut live = base.open();
+    let pending = live.join(BOB, Role::Guest).unwrap();
+    live.approve(&pending).unwrap();
+    let old = live.ledger.registrations().unwrap()[0].0.invitation;
+    let g = gateway();
+    let p = pending.pair.parties(&g);
+    let bob = crate::client_proof::roster::browser(&p);
+    drop(pending);
+    if restart {
+        drop(live);
+        live = base.open();
+    }
+
+    assert!(live.roster.person(bob.human).is_err());
+    assert!(live.roster.approved(bob.client).is_err());
+    assert!(live.all.parties(bob).is_err());
+    assert!(!live.roster.returning(bob.human));
+    assert!(live.db.approval(client(bob).unwrap()).is_err());
+    let wrong = live.join([3, 4, 13, 14], Role::Member).unwrap();
+    assert!(live.approve(&wrong).is_err());
+    let next = live.join(BOB, Role::Member).unwrap();
+    let p = next.pair.parties(&g);
+    assert!(
+        live.roster
+            .accept(&next.review, &p, &live.ledger, &mut live.db)
+            .is_err()
+    );
+    live.approve(&next).unwrap();
+    assert_eq!(
+        live.roster
+            .accept(&next.review, &p, &live.ledger, &mut live.db)
+            .unwrap(),
+        bob
+    );
+    let current = live.roster.person(bob.human).unwrap();
+    assert_ne!(current.admission, old);
+    assert_eq!(current.role, Role::Member);
+    assert_eq!(
+        live.db.readmission(client(bob).unwrap()).unwrap(),
+        Some(current.admission)
+    );
+    drop(live);
+
+    let live = base.open();
+    assert_eq!(live.roster.person(bob.human).unwrap(), current);
+    assert!(live.roster.returning(bob.human));
+    assert_eq!(live.roster.approved(bob.client).unwrap(), bob);
+}
+
 #[test]
 fn a_revoked_or_unfinished_device_closes_only_itself() {
     let base = Base::new();
@@ -259,13 +467,21 @@ fn a_revoked_or_unfinished_device_closes_only_itself() {
     live.approve(&eve).unwrap();
     live.db.revoke(client(bob).unwrap()).unwrap();
     drop(live);
-    let live = base.open();
-    for seeds in [BOB, EVE] {
-        let human = history(Kind::Human, seeds[0], seeds[1]).id();
-        assert_eq!(live.roster.role(human).unwrap(), Role::Member);
-        let client = history(Kind::Client, seeds[2], seeds[3]).id();
-        assert!(live.roster.approved(client).is_err());
-    }
+    let mut live = base.open();
+    assert_eq!(live.roster.role(bob.human).unwrap(), Role::Member);
+    assert!(live.roster.approved(bob.client).is_err());
+    let duplicate = live.join(BOB, Role::Member).unwrap();
+    assert!(live.approve(&duplicate).is_err());
+    assert!(
+        live.roster
+            .person(history(Kind::Human, EVE[0], EVE[1]).id())
+            .is_err()
+    );
+    assert!(
+        live.roster
+            .approved(history(Kind::Client, EVE[2], EVE[3]).id())
+            .is_err()
+    );
 }
 
 #[test]
@@ -343,9 +559,11 @@ fn owner_device_survives_restart_until_revoked() {
     live.db.revoke(client(first).unwrap()).unwrap();
     drop(live);
 
-    let live = base.open();
+    let mut live = base.open();
     assert!(live.roster.approved(first.client).is_err());
     assert_eq!(live.roster.approved(second.client).unwrap(), second);
+    assert!(enroll(&mut live, &owner(), 7, 40).is_err());
+    assert!(live.join([3, 4, 40, 41], Role::Member).is_err());
 }
 
 #[test]

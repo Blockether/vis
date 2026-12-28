@@ -1,12 +1,13 @@
 use super::*;
 use crate::client_proof::session::steering::Admission;
-use crate::client_proof::session::steering::Publication;
 use crate::client_proof::session::steering::Validity;
+use crate::client_proof::session::steering::delivery::Consent;
+use crate::client_proof::session::steering::delivery::Host as Issuer;
 use crate::client_proof::session::steering::scope_key;
 use crate::client_proof::session::steering::{
     Current, Desk, Origin, Revocation, Right, Scope, Send, Stop,
 };
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use vis_codec::id::SharedSpaceId;
 use vis_store_sqlite::steering::Phase;
 use vis_store_sqlite::steering::{Ledger, empty_seal};
@@ -48,9 +49,9 @@ pub(super) async fn exercise<'a>(
     [owner, user, phone]: [Client<'_, Host>; 3],
     [id, other]: [&str; 2],
     dir: &std::path::Path,
-    policy: &'a dyn Fn(Scope<'_>) -> Option<Current>,
+    policy: &'a Issuer<'a>,
     generation: &Cell<u64>,
-    publish: &RefCell<Option<Publication>>,
+    publish: &Consent,
 ) -> Desk<'a, Host> {
     let direct = Origin::Direct;
     let space =
@@ -376,7 +377,7 @@ pub(super) async fn exercise<'a>(
     let approval = desk
         .approve_publication(&owner, person, mention, "approved")
         .unwrap();
-    publish.replace(Some(approval.clone()));
+    publish.set(Some(approval.clone())).unwrap();
     // Independent ledgers can issue the same ID. A cached publication for
     // this mention must not authorize the same text in another audience.
     {
@@ -425,9 +426,9 @@ pub(super) async fn exercise<'a>(
         let second_policy = |_: Scope<'_>| {
             Some(Current {
                 epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
-                publish: publish.borrow().clone(),
             })
         };
+        let second_policy = Issuer::new(&second_policy, publish);
         let mut second = Desk::open(
             sessions,
             &owner,
@@ -469,16 +470,18 @@ pub(super) async fn exercise<'a>(
         second.start(&user, copy).unwrap();
         assert!(second.stopped(&first_run, Stop::Failed).is_err());
         assert!(second.release(&user, copy, "approved").is_err());
-        publish.replace(Some(
-            second
-                .approve_publication(&owner, person, copy, "approved")
-                .unwrap(),
-        ));
+        publish
+            .set(Some(
+                second
+                    .approve_publication(&owner, person, copy, "approved")
+                    .unwrap(),
+            ))
+            .unwrap();
         assert!(desk.release(&user, mention, "approved").is_err());
         second.release(&user, copy, "approved").unwrap();
-        publish.replace(None);
+        publish.set(None).unwrap();
         assert!(desk.release(&user, mention, "approved").is_err());
-        publish.replace(Some(approval));
+        publish.set(Some(approval)).unwrap();
     }
 
     assert!(desk.release(&user, mention, "changed").is_err());
@@ -560,10 +563,12 @@ pub(super) async fn exercise<'a>(
     desk.accept(&user, waiting).unwrap();
     desk.accept(&user, queued).unwrap();
     assert!(desk.release(&user, orphan, "approved").is_err());
-    publish.replace(Some(
-        desk.approve_publication(&owner, person, orphan, "approved")
-            .unwrap(),
-    ));
+    publish
+        .set(Some(
+            desk.approve_publication(&owner, person, orphan, "approved")
+                .unwrap(),
+        ))
+        .unwrap();
     let restart_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     let before_restart = desk
         .participation(&user, Revocation::Origin(&space))
@@ -622,10 +627,12 @@ pub(super) async fn exercise<'a>(
     assert!(desk.start(&phone, other_space).is_err());
     let revoked_run = desk.start(&phone, in_space).unwrap();
     assert!(desk.start(&user, other_space).is_err());
-    publish.replace(Some(
-        desk.approve_publication(&owner, person, in_space, "approved")
-            .unwrap(),
-    ));
+    publish
+        .set(Some(
+            desk.approve_publication(&owner, person, in_space, "approved")
+                .unwrap(),
+        ))
+        .unwrap();
     let pending_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Approve]);
     let mut connected = reopen();
     assert!(revoke(&mut desk, &user, person, Revocation::Session).is_err());
@@ -794,10 +801,12 @@ pub(super) async fn exercise<'a>(
     };
     desk.accept(&phone, active).unwrap();
     let active_run = desk.start(&user, active).unwrap();
-    publish.replace(Some(
-        desk.approve_publication(&owner, person, active, "approved")
-            .unwrap(),
-    ));
+    publish
+        .set(Some(
+            desk.approve_publication(&owner, person, active, "approved")
+                .unwrap(),
+        ))
+        .unwrap();
     desk.accept(&user, queued).unwrap();
     let mut same = reopen();
     assert_eq!(
@@ -838,15 +847,15 @@ pub(super) async fn exercise<'a>(
     let row = sessions.members.owner(user.target.gateway, person).unwrap();
     executor::exercise(
         &mut fresh,
-        &owner,
-        &user,
+        [&owner, &user, &phone],
+        policy,
         Send {
             origin: &space,
             ..new
         },
-        generation,
-        publish,
+        (generation, publish),
         &row,
+        &dir.join("fail-advance"),
     )
     .await;
     fresh

@@ -16,6 +16,7 @@ mod removal;
 pub(crate) struct Limits {
     role: Role,
     serial: u8,
+    returning: bool,
     quota: bool,
     isolated: bool,
 }
@@ -27,6 +28,7 @@ impl Policy for Limits {
         Ok(Membership {
             role: self.role,
             admission: [self.serial; 32],
+            returning: self.returning,
         })
     }
     fn reserve(&self, _: IdentityId, _: IdentityId, _: [u8; 32]) -> Result<(), Invalid> {
@@ -39,6 +41,7 @@ impl Policy for Limits {
 pub(crate) const LIVE: Limits = Limits {
     role: Role::Member,
     serial: 1,
+    returning: false,
     quota: true,
     isolated: true,
 };
@@ -304,6 +307,117 @@ fn concurrent_entry_and_restart() {
         assert_eq!(id, fs::read(dir.join("restart")).unwrap());
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_returning_identity_gets_a_new_personal_namespace() {
+    council::with_clients(|clients| {
+        let (_, dir) = crate::host::runtime::scratch::create("vis-personal-return-").unwrap();
+        let base = dir.canonicalize().unwrap();
+        let main = base.join("main");
+        private(&main);
+        let store = SqliteStore::open(&main).unwrap();
+        let client = || clients.client(1);
+        let enter = |policy: Limits| {
+            let c = client();
+            Personal::enter_files(
+                c.authority,
+                c.credential,
+                c.target,
+                c.parties,
+                &base,
+                &policy,
+            )
+            .unwrap()
+        };
+        let project = |policy: Limits| {
+            let c = client();
+            Personal::enter(
+                c.authority,
+                c.credential,
+                c.target,
+                c.parties,
+                &base,
+                &policy,
+            )
+            .unwrap()
+        };
+        let original = enter(LIVE);
+        let old_project = project(LIVE);
+        let old_pin = original.main_pin(&base);
+        let old_root = old_pin.files().unwrap();
+        let old_row = old_pin.row(&store).unwrap();
+        fs::write(old_root.join("private"), b"prior admission").unwrap();
+        let old_session =
+            Personal::create_session(client(), &base, &LIVE, &old_project.id).unwrap();
+
+        let returning = Limits {
+            serial: 2,
+            returning: true,
+            ..LIVE
+        };
+        let fresh = enter(returning);
+        let new_project = project(returning);
+        let new_pin = fresh.main_pin(&base);
+        let new_root = new_pin.files().unwrap();
+        let new_row = new_pin.row(&store).unwrap();
+        assert_ne!(old_root, new_root);
+        assert_ne!(old_row, new_row);
+        assert_ne!(original.owner_pin(), fresh.owner_pin());
+        assert_ne!(old_project, new_project);
+        assert_eq!(
+            fs::read(old_root.join("private")).unwrap(),
+            b"prior admission"
+        );
+        assert!(fs::read_dir(&new_root).unwrap().next().is_none());
+        assert!(Personal::sessions(client(), &base, &returning, &old_project.id, 0).is_err());
+        assert_eq!(
+            Personal::sessions(client(), &base, &returning, &new_project.id, 0)
+                .unwrap()
+                .total,
+            0
+        );
+        assert!(
+            Personal::session_title(client(), &base, &returning, &new_project.id, &old_session)
+                .is_err()
+        );
+        assert_eq!(
+            enter(returning).main_pin(&base).row(&store).unwrap(),
+            new_row
+        );
+        store
+            .project_create(&vis_store::NewProject {
+                owner_id: Some(new_row.clone()),
+                root: Some(new_root.to_str().unwrap().into()),
+                name: "Personal".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        drop(store);
+        let store = SqliteStore::open(&main).unwrap();
+        let target = client().target;
+        let membership = returning.active(target.gateway, target.human).unwrap();
+        let existing = crate::identity_files::bootstrap::personal::MainPin::existing;
+        assert_eq!(
+            existing(&base, target.gateway, target.human, membership, &store).unwrap(),
+            (new_root, new_row)
+        );
+        assert!(
+            existing(
+                &base,
+                target.gateway,
+                target.human,
+                Membership {
+                    returning: false,
+                    ..membership
+                },
+                &store
+            )
+            .is_err()
+        );
+        drop(store);
+        fs::remove_dir_all(base).unwrap();
+    });
 }
 
 #[tokio::test]
