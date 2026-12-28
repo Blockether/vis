@@ -1501,7 +1501,7 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
             if calls.len() == 1 {
                 let prompt = serde_json::to_string(&request.messages).unwrap();
                 assert!(prompt.contains("session.fold("));
-                assert!(prompt.contains("Fold a settled phase"));
+                assert!(prompt.contains("Make one larger fold"));
             }
             assert!(
                 request
