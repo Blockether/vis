@@ -48,7 +48,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
             'app-focus-ring shrink-0 face-app type-control-detail',
             !digest && 'px-(--layout-md)',
             choice.icon && 'inline-flex items-center gap-(--layout-compact)',
-            choice.icon ? 'hover:[&_svg]:text-accent-ink' : 'hover:text-accent-ink',
+            // The chosen tab of a bar has the accent as its ground, so accent ink would vanish on it.
+            !(bar && index === selectedAt) && (choice.icon ? 'hover:[&_svg]:text-accent-ink' : 'hover:text-accent-ink'),
             bar?.tabClassName,
             bar
               ? index === selectedAt

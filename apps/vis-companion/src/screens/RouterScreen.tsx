@@ -268,7 +268,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
       >
         {/* Above both columns: it searches every provider. */}
         <SearchInput
-          className="picker-search shrink-0 pointer-coarse:h-(--vis-touch-target)"
+          className="search-band shrink-0 pointer-coarse:h-(--vis-touch-target)"
           clearLabel="Clear model search"
           onClear={() => setQuery('')}
           // A touch screen would raise its keyboard over the list; a tap on

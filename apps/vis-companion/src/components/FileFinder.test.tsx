@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fileFolders } from '../lib/file-folders';
@@ -30,6 +31,17 @@ function setup(hasFiles = false) {
   render(<FileFinder client={{ suggestFiles }} sid="s1" hasFiles={hasFiles} onOpen={onOpen} />);
   return { onOpen, suggestFiles };
 }
+
+// User report: the file search had no field of its own, unlike the model search.
+it('gives the file search the same field as the model search, without a focus band', async () => {
+  setup();
+  await screen.findByText('src');
+  expect(screen.getByLabelText('Find files').closest('[data-slot="search-input"]')).toHaveClass('search-band');
+  expect(readFileSync('src/screens/RouterScreen.tsx', 'utf8')).toContain('className="search-band ');
+  const rule = readFileSync('src/layout.css', 'utf8').split('@utility search-band {')[1]?.split('@utility ')[0];
+  expect(rule).toContain('border-bottom: 1px solid');
+  expect(rule).not.toContain('focus');
+});
 
 it('reads only a newly expanded folder and reuses it on reopen', async () => {
   const { suggestFiles } = setup();

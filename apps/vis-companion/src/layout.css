@@ -240,19 +240,10 @@
   border-bottom: 1px solid var(--color-dialog-edge);
 }
 
-/* The search is a bright field. While it has the keyboard, a yellow band lies on its foot. */
-@utility picker-search {
-  position: relative;
+/* A search across the whole width above its list: a bright field with a line below. */
+@utility search-band {
   background: var(--color-input);
   border-bottom: 1px solid var(--color-dialog-edge);
-
-  &:focus-within::after {
-    content: '';
-    position: absolute;
-    inset: auto 0 0;
-    height: 3px;
-    background: var(--color-primary);
-  }
 
   & .rail-icon {
     color: var(--vis-color-fg);
