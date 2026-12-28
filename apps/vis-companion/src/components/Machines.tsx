@@ -1107,11 +1107,7 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
         </div>
       )}
       <PairHelp id={helpId} open={helpOpen} />
-      <div className="my-(--layout-lg) flex items-center gap-(--layout-md) type-navigation-detail text-dialog-hint">
-        <span className="flex-1 border-t border-edge-strong" />
-        or
-        <span className="flex-1 border-t border-edge-strong" />
-      </div>
+      <ConnectionSeparator />
       <div className="flex flex-col items-start gap-(--layout-sm) type-transcript text-dialog-hint">
         <p id={cameraHint}>Use your camera to scan the pairing code on another device.</p>
         <Button type="button" aria-describedby={cameraHint} className="inline-flex items-center gap-(--layout-gap)"
@@ -1119,13 +1115,26 @@ function ConnectionForm({ onAdd, initialAddress = '', onInvite, review }: Connec
           <ScanPairingIcon className={iconSize.action} />
           Scan QR Code
         </Button>
-        <p id={imageHint} className="mt-(--layout-md)">Vis checks your clipboard for a QR screenshot. You can also drop or choose an image.</p>
+      </div>
+      <ConnectionSeparator />
+      <div className="flex flex-col items-start gap-(--layout-sm) type-transcript text-dialog-hint">
+        <p id={imageHint}>Vis checks your clipboard for a QR screenshot. You can also drop or choose an image.</p>
         <Button nativeClick type="button" aria-describedby={imageHint} className="inline-flex items-center gap-(--layout-gap)"
           onClick={() => setScan(readClipboardImage())} disabled={busy}>
           <ImageIcon className={iconSize.action} />
           Paste or Drop Image
         </Button>
       </div>
+    </div>
+  );
+}
+
+function ConnectionSeparator() {
+  return (
+    <div className="my-(--layout-lg) flex items-center gap-(--layout-md) type-navigation-detail text-dialog-hint">
+      <span className="flex-1 border-t border-edge-strong" />
+      or
+      <span className="flex-1 border-t border-edge-strong" />
     </div>
   );
 }
