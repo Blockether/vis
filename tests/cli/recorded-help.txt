@@ -582,7 +582,7 @@ DESCRIPTION
 
 FLAGS
   --gigaam            Prepare GigaAM ASR (823 MB).
-  --pokka             Prepare the Pokka voices (477 MB).
+  --pokka             Prepare the Pokka voices (455 MB).
   --accept-license    Accept the terms of a model that needs them.
   --all               Prepare every model that comes without a name.
 

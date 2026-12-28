@@ -393,7 +393,7 @@ pub(super) const SPECS: &[Spec] = &[
             },
             Arg {
                 name: "pokka",
-                doc: "Prepare the Pokka voices (477 MB).",
+                doc: "Prepare the Pokka voices (455 MB).",
                 kind: Kind::Bool,
                 flag: true,
                 required: false,
