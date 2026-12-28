@@ -24,7 +24,6 @@ import {
   CloseIcon,
   ChevronIcon,
   FileTreeIcon,
-  LogIcon,
   MinusIcon,
   TrashIcon,
   PlusIcon,
@@ -65,7 +64,7 @@ import { SettingsBandsOpen } from './settings/settings-layout-context';
 import { ConnectionPanel } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';
 
-type Page = 'app:general' | 'app:diagnostics' | MachineSection;
+type Page = 'app:general' | MachineSection;
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 /** Icon for one settings page in the section list. */
@@ -79,7 +78,6 @@ function pageIcon(id: Page) {
     mcp: McpIcon,
     extensions: AppsIcon,
     'app:general': SettingsIcon,
-    'app:diagnostics': LogIcon,
   };
   return icons[id] ?? SettingsIcon;
 }
@@ -331,7 +329,7 @@ function useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl }
   };
 }
 
-const APP_PAGE_TITLES: Partial<Record<Page, string>> = { 'app:general': 'General', 'app:diagnostics': 'Diagnostics' };
+const APP_PAGE_TITLES: Partial<Record<Page, string>> = { 'app:general': 'General' };
 
 function useSettingsDialog({
   gateways,
@@ -415,7 +413,6 @@ function useSettingsDialog({
   } = useOpenSection({ gateways, primaryUrl, providerMachineUrl, machineUrl });
   useSearchShortcut(searchInput, setIsPageShown);
 
-  // Diagnostics is its own page, so it opens with its facts shown.
   const [diagOpen, setDiagOpen] = useState(true);
 
   const {
@@ -643,12 +640,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
               <AddIcon className="size-(--vis-icon-row)" />
             </Button>
           ))}
-          {navGroup('Application', (
-            <>
-              {navItem('app:general')}
-              {navItem('app:diagnostics')}
-            </>
-          ))}
+          {navGroup('Application', navItem('app:general'))}
         </>
       )}
     </nav>
@@ -675,8 +667,6 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
       )}
       {hasAppearance && (
         <AppearanceRows
-          key={search.trim() ? 'search' : 'general'}
-          searching={Boolean(search.trim())}
           show={shown}
           theme={pref}
           status={{ theme: themeSave.status, font: fontSave.status }}
@@ -735,9 +725,13 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
     speechPrefs, search, needle, changeSpeech, selected, page, setMachineGroups, setFailedUrl, diagOpen,
     setDiagOpen, health, retry, hiddenMachines, shownMachines, isDiagnosticsShown,
   } = model;
-  const appGeneral = <GeneralPreferences model={model} />;
-  const appDiagnostics = isDiagnosticsShown && (
-    <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+  const application = (
+    <>
+      <GeneralPreferences model={model} />
+      {isDiagnosticsShown && (
+        <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+      )}
+    </>
   );
   const machineSettings = (conn: GatewayConn, only?: MachineSection) => (
     <MachineSettings
@@ -781,8 +775,7 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
             Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
           </Text>
         )}
-        {appGeneral}
-        {appDiagnostics}
+        <SettingsPage.Provider value={pageHeader}>{application}</SettingsPage.Provider>
       </div>
     </SettingsBandsOpen.Provider>
   ) : model.isAdding ? (
@@ -802,15 +795,14 @@ function SettingsContent({ model, actions, title, machineAvailable, showIdentity
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
       <SettingsPage.Provider value={pageHeader}>
-        {page === 'app:diagnostics' ? appDiagnostics
-          : page === 'app:general' || !selected ? appGeneral
-            : (
-              <>
-                {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}
-                  onRename={onRename} onSelectAddress={onSelectAddress} />}
-                {machineAvailable && machineSettings(selected, page)}
-              </>
-            )}
+        {page === 'app:general' || !selected ? application
+          : (
+            <>
+              {showIdentity && <MachineIdentity key={`identity:${selected.url}`} conn={selected}
+                onRename={onRename} onSelectAddress={onSelectAddress} />}
+              {machineAvailable && machineSettings(selected, page)}
+            </>
+          )}
       </SettingsPage.Provider>
     </SettingsBandsOpen.Provider>
   );

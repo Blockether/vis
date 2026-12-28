@@ -3,7 +3,7 @@
 // band's ＋ opened `Add machine` as its own modal ON TOP of Settings — a dialog
 // inside a dialog, with two close marks, two Escape targets and the fleet greyed
 // out behind the form that joins it. Pairing uses the settings content pane.
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import { renderOpenBands } from '../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,13 +95,14 @@ describe('adding a machine from the settings dialog', () => {
 
   it('returns to the previous settings page when adding is cancelled', async () => {
     open();
-    await userEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
+    const general = within(screen.getByRole('group', { name: 'Application' })).getByRole('button', { name: 'General' });
+    await userEvent.click(general);
     await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
     expect(screen.getByRole('main', { name: 'Add machine' })).toContainElement(field());
-    expect(screen.getByRole('button', { name: 'Diagnostics' })).not.toHaveAttribute('aria-current');
+    expect(general).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('button', { name: 'Cancel adding a machine' })).toHaveClass('text-cancel');
     await userEvent.click(screen.getByRole('button', { name: 'Cancel adding a machine' }));
-    expect(screen.getByRole('main', { name: 'Diagnostics' })).toBeVisible();
+    expect(screen.getByRole('main', { name: 'General' })).toBeVisible();
   });
 
   it('gives Escape to the form first and to Settings after it', async () => {

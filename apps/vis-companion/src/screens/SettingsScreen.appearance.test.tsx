@@ -18,7 +18,6 @@ it('groups theme and fonts in General and restores them on launch', async () => 
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   expect(screen.queryByRole('group', { name: 'Accent color' })).toBeNull();
-  await user.click(screen.getByRole('button', { name: 'Appearance' }));
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
   await user.click(await screen.findByRole('option', { name: 'Tokyo Night' }));
   expect(await screen.findByRole('status', { name: 'Theme: Saved' })).toBeVisible();
@@ -45,7 +44,6 @@ it('uses Main by default and ignores the accent from old settings', () => {
 it('marks text spacing in the preset menu and finds fonts by family', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
-  await user.click(screen.getByRole('button', { name: 'Appearance' }));
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   expect(picker.textContent).toBe('Main');
   await user.click(picker);
@@ -67,13 +65,16 @@ it('marks text spacing in the preset menu and finds fonts by family', async () =
   await waitFor(() => expect(picker).toHaveTextContent('Arcade'));
 });
 
-it('updates the inline transcript and keeps the selected font when collapsed', async () => {
+it('updates the inline transcript and keeps the selected font in General', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
-  const toggle = screen.getByRole('button', { name: 'Appearance' });
-  expect(screen.queryByRole('feed')).toBeNull();
-  expect(toggle).toHaveClass('type-appearance');
-  await user.click(toggle);
+  expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Diagnostics' })).toBeNull();
+  const heading = screen.getByRole('heading', { name: 'Appearance', level: 4 });
+  const page = screen.getByRole('main', { name: 'General' });
+  expect(page).toContainElement(heading);
+  expect(page).toContainElement(screen.getByRole('heading', { name: 'Diagnostics' }));
+  expect(page).toContainElement(screen.getByRole('button', { name: 'Show memory overlay' }));
   expect(screen.queryByText(/sample conversation/i)).toBeNull();
   const preview = screen.getByRole('region', { name: 'Transcript preview' });
   expect(preview).toHaveClass('border', 'border-edge-strong', 'bg-ink', 'mx-(--layout-gutter)');
@@ -82,7 +83,7 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   const group = preview.closest('.settings-expanded');
   expect(group).toContainElement(screen.getByRole('combobox', { name: 'Theme' }));
   expect(group).toContainElement(screen.getByRole('combobox', { name: 'Fonts' }));
-  expect(group).not.toContainElement(toggle);
+  expect(group).not.toContainElement(heading);
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   openStepDigests(feed);
@@ -108,8 +109,5 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
   await user.click(await screen.findByRole('option', { name: /Journal/ }));
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'nunito');
-  await user.click(toggle);
-  expect(screen.queryByRole('feed')).toBeNull();
-  expect(group).not.toBeInTheDocument();
   expect(document.documentElement.dataset.font).toBe('nunito');
 });
