@@ -1,7 +1,7 @@
 //! Run newline frames on an owned child, with an optional session root jail.
 
 use std::{
-    env, fs, io,
+    env, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -11,45 +11,19 @@ use tokio::{
 };
 use vis_config::Sandboxes;
 use vis_contract::config::McpStdio;
-use vis_gateway_core::{
-    ApiError,
-    mcp::{Definition, fault},
-    services::ApiFuture,
-};
+use vis_gateway_core::{mcp::Definition, services::ApiFuture};
 use vis_guest::jail::{Launcher, ProcessPipe, blocked_env, files::Authority};
 use vis_guest::native::WorkerProcess;
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
 
-use crate::host::runtime::WorkerAuthority;
-
-pub(super) struct Jail {
-    pub home: PathBuf,
-    pub root: Option<PathBuf>,
-    /// With `jail.mcp_stdio` of the host, the server runs in the jail of the operating system.
-    pub sandboxes: Sandboxes,
-}
-
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use super::jail::{Held, Jail, Scratch, failed};
 
 struct Pipe {
     input: Sender,
     output: Receiver,
     _child: Box<dyn WorkerProcess>,
     _scratch: Option<Held>,
-}
-
-/// The scratch folder of a jailed server. The authority removes the folder when it drops,
-/// so both must live as long as the process.
-type Held = (Scratch, WorkerAuthority);
-
-fn failed() -> ApiError {
-    fault(400, "mcp/stdio-closed", "Cannot use the MCP stdio pipe.")
 }
 
 impl ChildPipe for Pipe {
@@ -70,16 +44,6 @@ impl ChildPipe for Pipe {
 impl stdio::Jail for Jail {
     fn open(&self, definition: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
         Box::pin(async move {
-            let home = self.home.clone();
-            let root = self.root.clone();
-            let confined = self.sandboxes.host.jail.mcp_stdio;
-            let policy = confined.then(|| self.sandboxes.clone());
-            let start = crate::host::spawn_blocking(move || {
-                let spec = definition.spec.stdio();
-                let spec = spec.ok_or(io::ErrorKind::InvalidInput)?;
-                spawn(&home, root, policy.as_ref(), spec)
-            })
-            .await;
             let (
                 scratch,
                 ProcessPipe {
@@ -87,17 +51,7 @@ impl stdio::Jail for Jail {
                     stdout,
                     child,
                 },
-            ) = start.ok().and_then(Result::ok).ok_or_else(|| {
-                fault(
-                    400,
-                    "mcp/test-failed",
-                    if confined {
-                        "Cannot start the MCP server inside the OS jail."
-                    } else {
-                        "Cannot start the MCP server."
-                    },
-                )
-            })?;
+            ) = self.start(definition, spawn).await?;
             let pipe: Box<dyn ChildPipe> = Box::new(Pipe {
                 input: Sender::from_owned_fd(stdin.into()).map_err(|_| failed())?,
                 output: Receiver::from_owned_fd(stdout.into()).map_err(|_| failed())?,
@@ -236,6 +190,7 @@ fn command(
 mod tests {
     use super::*;
     use std::{
+        fs,
         io::Read,
         process, thread,
         time::{Duration, Instant},

@@ -40,6 +40,14 @@ mod form;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
+mod jail;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(super) mod resources;
 #[cfg(any(
     all(
@@ -437,7 +445,7 @@ impl mcp::Host for Host {
                 let sandboxes = config.sandboxes().map_err(|error| {
                     mcp::fault(503, "mcp/config-unavailable", error.to_string())
                 })?;
-                let jail = process::Jail {
+                let jail = jail::Jail {
                     home: paths.home.into(),
                     root: paths.root.map(PathBuf::from),
                     sandboxes,

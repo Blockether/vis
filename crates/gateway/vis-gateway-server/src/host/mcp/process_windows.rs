@@ -2,7 +2,7 @@
 //! Windows LPAC jail with the session root read-only and a private scratch root.
 
 use std::{
-    env, fs,
+    env,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{self, Command},
@@ -11,33 +11,13 @@ use std::{
 use tokio::sync::mpsc;
 use vis_config::Sandboxes;
 use vis_contract::config::McpStdio;
-use vis_gateway_core::{
-    ApiError,
-    mcp::{Definition, fault},
-    services::ApiFuture,
-};
+use vis_gateway_core::{mcp::Definition, services::ApiFuture};
 use vis_guest::jail::files::Authority;
 use vis_guest::native::{StopScope, WorkerProcess, blocked_env};
 use vis_mcp::stdio::{self, ChildPipe};
 use vis_policy::Egress;
 
-pub(super) struct Jail {
-    pub home: PathBuf,
-    pub root: Option<PathBuf>,
-    /// With `jail.mcp_stdio` of the host, the server runs in the jail of the operating system.
-    pub sandboxes: Sandboxes,
-}
-
-/// The scratch folder of a jailed server. The authority removes the folder when it drops,
-/// so both must live as long as the process.
-type Held = (Scratch, crate::host::runtime::WorkerAuthority);
-
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use super::jail::{Held, Jail, Scratch, failed};
 
 /// The child dies with the pipe. Blocking pipe ends run on their own threads.
 enum Owned {
@@ -65,10 +45,6 @@ struct Pipe {
     output: mpsc::Receiver<Vec<u8>>,
     _child: Owned,
     _scratch: Option<Held>,
-}
-
-fn failed() -> ApiError {
-    fault(400, "mcp/stdio-closed", "Cannot use the MCP stdio pipe.")
 }
 
 impl ChildPipe for Pipe {
@@ -135,24 +111,13 @@ struct Started {
 impl stdio::Jail for Jail {
     fn open(&self, definition: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
         Box::pin(async move {
-            let home = self.home.clone();
-            let root = self.root.clone();
-            let confined = self.sandboxes.host.jail.mcp_stdio;
-            let policy = confined.then(|| self.sandboxes.clone());
-            let start = crate::host::spawn_blocking(move || {
-                let spec = definition.spec.stdio();
-                let spec = spec.ok_or(io::ErrorKind::InvalidInput)?;
-                spawn(&home, root, policy.as_ref(), spec)
-            })
-            .await;
-            let started = match start {
-                Ok(Ok(started)) => started,
-                Ok(Err(error)) => {
-                    glog!("Cannot start the MCP server: {error}");
-                    return Err(start_fault(confined));
-                }
-                Err(_) => return Err(start_fault(confined)),
-            };
+            let started = self
+                .start(definition, |home, root, policy, spec| {
+                    spawn(home, root, policy, spec).inspect_err(|error| {
+                        glog!("Cannot start the MCP server: {error}");
+                    })
+                })
+                .await?;
             let (input, output) = bridge(started.stdin, started.stdout).map_err(|_| failed())?;
             let pipe: Box<dyn ChildPipe> = Box::new(Pipe {
                 input,
@@ -163,18 +128,6 @@ impl stdio::Jail for Jail {
             Ok(pipe)
         })
     }
-}
-
-fn start_fault(confined: bool) -> ApiError {
-    fault(
-        400,
-        "mcp/test-failed",
-        if confined {
-            "Cannot start the MCP server inside the OS jail."
-        } else {
-            "Cannot start the MCP server."
-        },
-    )
 }
 
 /// Find a bare command name on the host PATH with the PATHEXT extensions.
