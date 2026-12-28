@@ -1,7 +1,7 @@
 //! Trusted bootstrap owns the policy and issues one-operation execution permits.
 //! No address, provider or delivery callback comes from the requesting client.
 use super::{
-    Approved, Client, Desk, IdentityId, Invalid, Origin, Phase, Policy, Send, Target,
+    Admissions, Client, Desk, IdentityId, Invalid, Origin, Phase, Policy, Send, Target,
     executor::Model,
 };
 use std::{
@@ -35,6 +35,7 @@ impl Consent {
 }
 
 pub(crate) struct Host<'a> {
+    pub(crate) base: &'a std::path::Path,
     pub(super) consent: &'a Consent,
     pub(super) policy: &'a Policy<'a>,
     generation: RwLock<u64>,
@@ -75,9 +76,14 @@ pub(crate) struct Permit<'a> {
 }
 
 impl<'p> Host<'p> {
-    pub(crate) fn new(policy: &'p Policy<'p>, consent: &'p Consent) -> Self {
+    pub(crate) fn new(
+        policy: &'p Policy<'p>,
+        consent: &'p Consent,
+        base: &'p std::path::Path,
+    ) -> Self {
         Self {
             policy,
+            base,
             consent,
             generation: RwLock::new(0),
         }
@@ -92,7 +98,7 @@ impl<'p> Host<'p> {
     }
 
     /// Only after the host has verified the isolation, provider and endpoint.
-    pub(crate) fn authorize<'a, R: Approved>(
+    pub(crate) fn authorize<'a, R: Admissions>(
         &'a self,
         desk: &mut Desk<'_, R>,
         sender: &Client<'_, R>,

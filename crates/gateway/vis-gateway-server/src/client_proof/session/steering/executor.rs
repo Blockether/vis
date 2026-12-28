@@ -1,7 +1,7 @@
 //! Private, single-call executor. The host chooses the bare provider and model
 //! for this exact scope. No session driver, command parsing, tools or transcript.
 use super::{
-    Approved, Client, Desk, Invalid, Phase, Run, Stop,
+    Admissions, Client, Desk, Invalid, Phase, Run, Stop,
     delivery::{Delivery, Permit},
 };
 use std::{future::poll_fn, sync::Arc, task::Poll};
@@ -64,7 +64,7 @@ impl Completed<'_> {
     pub(crate) fn run(&self) -> &Run {
         &self.run
     }
-    pub(crate) fn deliver<R: Approved>(
+    pub(crate) fn deliver<R: Admissions>(
         &self,
         desk: &mut Desk<'_, R>,
         sender: &Client<'_, R>,
@@ -84,18 +84,18 @@ impl Completed<'_> {
 
 // The nested provider future/stream drops before this guard. On an uncertain
 // ledger write leave the slot fenced, never retry the model automatically.
-struct Flight<'d, 'a, R: Approved> {
+struct Flight<'d, 'a, R: Admissions> {
     desk: &'d mut Desk<'a, R>,
     run: Option<Run>,
 }
-impl<R: Approved> Drop for Flight<'_, '_, R> {
+impl<R: Admissions> Drop for Flight<'_, '_, R> {
     fn drop(&mut self) {
         if let Some(run) = self.run.take() {
             let _ = self.desk.stopped(&run, Stop::Canceled);
         }
     }
 }
-impl<R: Approved> Desk<'_, R> {
+impl<R: Admissions> Desk<'_, R> {
     pub(crate) async fn execute<'s>(
         &mut self,
         client: &Client<'_, R>,
@@ -162,11 +162,7 @@ impl<R: Approved> Desk<'_, R> {
         let sid = request.session;
         let author = self.live(client, |desk, state, person| {
             desk.receipt(state, person, request, Phase::Started)?;
-            let row = desk.sessions.members.owner(desk.owner.gateway, person)?;
-            if row.trim().is_empty() {
-                return Err(Invalid);
-            }
-            Ok(vis_store::MessageAuthors::member(sid, &row))
+            Ok(vis_store::MessageAuthors::member(sid, desk.author_row()?))
         })?;
         let input = crate::store::turns::authors::framed(Some(&author), request.text);
         let revision = check(model.gateway, sid, request.text).await?;

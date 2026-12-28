@@ -356,9 +356,19 @@ pub struct Invitation {
     pub issued_ticks_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatPins {
+    pub participant: [u8; 32],
+    pub bindings: [u8; 32],
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
+    /// Both current admissions and pinned rows. Legacy grants cannot prove them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admissions: Option<SeatPins>,
     pub person: [u8; 32],
     pub space: Option<String>,
     pub rights: Vec<Right>,

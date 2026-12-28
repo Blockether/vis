@@ -1,0 +1,203 @@
+//! Live roster, store pins and runtime reservations must agree under both fences.
+use super::{Access, IdentityId, Invalid, SeatPins, Sha256, Target};
+use crate::client_proof::{
+    credentials::Approved,
+    enrollment::{ClientPurpose, Registry},
+    roster::{Person, Roster},
+    session::personal_label,
+};
+use crate::host::runtime::member;
+use crate::identity_files::bootstrap::personal::{MainPin, Membership};
+use vis_gateway_core::membership::Role;
+use vis_store_sqlite::ownership::session::Binding;
+
+pub(crate) trait Admissions: Approved {
+    fn verified_seat(
+        &self,
+        store: &vis_store_sqlite::SqliteStore,
+        gateway: IdentityId,
+        human: IdentityId,
+        row: String,
+    ) -> Result<Option<Seat>, Invalid> {
+        let (person, returning) = self.admission(gateway, human)?;
+        if person.role == Role::Guest
+            || (person.role == Role::Owner) != (person.admission == [0; 32])
+        {
+            return Err(Invalid);
+        }
+        let binding = Binding {
+            row,
+            subject: personal_label(gateway, human, returning.then_some(person.admission)),
+        };
+        if member::is_ended(&binding.row) {
+            return Err(Invalid);
+        }
+        Ok(binding.bound(store).map_err(|_| Invalid)?.then_some(Seat {
+            binding,
+            person,
+            returning,
+        }))
+    }
+    /// A complete snapshot only. Do not equate an unreadable roster with removal.
+    fn active_people(&self) -> Result<Vec<(IdentityId, Role)>, Invalid>;
+    fn admission(&self, gateway: IdentityId, human: IdentityId) -> Result<(Person, bool), Invalid>;
+}
+impl Admissions for Roster {
+    fn active_people(&self) -> Result<Vec<(IdentityId, Role)>, Invalid> {
+        Ok(self.people())
+    }
+    fn admission(&self, gateway: IdentityId, human: IdentityId) -> Result<(Person, bool), Invalid> {
+        if self.gateway() != gateway {
+            return Err(Invalid);
+        }
+        Ok((self.person(human)?, self.returning(human)))
+    }
+}
+
+pub(crate) struct Seat {
+    binding: Binding,
+    person: Person,
+    returning: bool,
+}
+impl Seat {
+    fn stamp(&self) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(b"vis:steering-seat\0")
+            .chain_update(self.person.admission)
+            .chain_update(self.binding.subject.as_bytes())
+            .chain_update(self.binding.row.as_bytes())
+            .finalize()
+    }
+}
+
+pub(super) struct Live<'s, 'a, R> {
+    access: &'s Access<'a, R>,
+    registry: &'s R,
+    leader: Seat,
+    actor: IdentityId,
+    participant: Option<Seat>,
+}
+impl<'a, R> std::ops::Deref for Live<'_, 'a, R> {
+    type Target = Access<'a, R>;
+    fn deref(&self) -> &Self::Target {
+        self.access
+    }
+}
+impl<R: Admissions> Access<'_, R> {
+    fn seat(&self, registry: &R, human: IdentityId) -> Result<Seat, Invalid> {
+        let gateway = self.owner.gateway;
+        let row = self.sessions.members.owner(gateway, human)?;
+        registry
+            .verified_seat(self.sessions.store, gateway, human, row)?
+            .ok_or(Invalid)
+    }
+    fn leader(&self, registry: &R) -> Result<Seat, Invalid> {
+        let leader = self.seat(registry, self.owner.human)?;
+        let store = self.sessions.store;
+        let binding = &leader.binding;
+        if let Some(pin) = self.personal {
+            let membership = Membership {
+                role: leader.person.role,
+                admission: leader.person.admission,
+                returning: leader.returning,
+            };
+            let (files, row) = MainPin::existing(
+                self.host.base,
+                self.owner.gateway,
+                self.owner.human,
+                membership,
+                store,
+            )?;
+            if row != binding.row
+                || files.to_str() != Some(pin.root)
+                || !member::belongs(pin.root, &binding.row)
+            {
+                return Err(Invalid);
+            }
+            binding
+                .personal_title(store, pin.project, pin.root, &self.id)
+                .map_err(|_| Invalid)?;
+        } else {
+            if leader.person.role != Role::Owner {
+                return Err(Invalid);
+            }
+            let root = binding.private_root(store, &self.id).map_err(|_| Invalid)?;
+            let path = std::path::Path::new(&root);
+            if !path.is_dir()
+                || path.canonicalize().map_err(|_| Invalid)? != path
+                || member::owns(path)
+                || !member::outside_private(
+                    &[],
+                    Some(&std::fs::File::open(path).map_err(|_| Invalid)?),
+                )
+            {
+                return Err(Invalid);
+            }
+        }
+        Ok(leader)
+    }
+}
+impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
+    pub(super) fn new(
+        access: &'s Access<'a, R>,
+        registry: &'s R,
+        target: Target,
+    ) -> Result<Self, Invalid> {
+        if target.client_purpose != ClientPurpose::Interactive
+            || access.owner.client_purpose != ClientPurpose::Interactive
+        {
+            return Err(Invalid);
+        }
+        let leader = access.leader(registry)?;
+        let actor = target.human;
+        let participant = (actor != access.owner.human)
+            .then(|| access.seat(registry, actor))
+            .transpose()?;
+        Ok(Self {
+            access,
+            registry,
+            leader,
+            actor,
+            participant,
+        })
+    }
+    pub(super) fn author_row(&self) -> Result<&str, Invalid> {
+        self.participant
+            .as_ref()
+            .map(|seat| seat.binding.row.as_str())
+            .ok_or(Invalid)
+    }
+    pub(super) fn admissions(&self, human: IdentityId) -> Result<SeatPins, Invalid> {
+        let resolved;
+        let participant = if human == self.actor {
+            self.participant.as_ref().ok_or(Invalid)?
+        } else {
+            resolved = self.seat(self.registry, human)?;
+            &resolved
+        };
+        Ok(self.pins(participant))
+    }
+    /// Maintenance may discard a known invalid pin, not a failed lookup.
+    pub(super) fn stale(&self, human: IdentityId, saved: SeatPins) -> Result<bool, Invalid> {
+        let gateway = self.owner.gateway;
+        let (person, _) = self.registry.admission(gateway, human)?;
+        if person.admission != saved.participant {
+            return Ok(true);
+        }
+        let row = self.sessions.members.owner(gateway, human)?;
+        let seat = self
+            .registry
+            .verified_seat(self.sessions.store, gateway, human, row)?;
+        Ok(seat.is_none_or(|seat| self.pins(&seat) != saved))
+    }
+    fn pins(&self, participant: &Seat) -> SeatPins {
+        SeatPins {
+            participant: participant.person.admission,
+            bindings: Sha256::new()
+                .chain_update(b"vis:steering-admissions\0")
+                .chain_update(self.leader.stamp())
+                .chain_update(participant.stamp())
+                .finalize(),
+        }
+    }
+}

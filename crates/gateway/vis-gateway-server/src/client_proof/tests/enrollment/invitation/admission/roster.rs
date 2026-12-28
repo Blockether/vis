@@ -371,6 +371,18 @@ fn the_exact_removed_pair_returns_only_with_a_new_approval() {
     drop(live);
     let live = base.open();
     assert_eq!(live.roster.person(bob.human).unwrap(), latest);
+    // A real restored roster must reject the old seat even for the same key pair.
+    use crate::client_proof::session::{personal_label, steering::Admissions};
+    let store = vis_store_sqlite::SqliteStore::open(base.0.join("steering")).unwrap();
+    let seat = |admission| {
+        let label = personal_label(bob.gateway, bob.human, admission);
+        let row = vis_store_sqlite::ownership::session::provision(&store, &label).unwrap();
+        live.roster
+            .verified_seat(&store, bob.gateway, bob.human, row)
+    };
+    assert!(seat(None).unwrap().is_none());
+    assert!(seat(Some(fresh.admission)).unwrap().is_none());
+    assert!(seat(Some(latest.admission)).unwrap().is_some());
     assert!(live.roster.returning(bob.human));
 }
 

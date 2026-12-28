@@ -22,6 +22,37 @@ impl Members for Pins {
     }
 }
 
+impl crate::client_proof::session::steering::Admissions for Host {
+    fn active_people(&self) -> Result<Vec<(IdentityId, Role)>, Invalid> {
+        if self.offline {
+            return Err(Invalid);
+        }
+        self.owner
+            .into_iter()
+            .chain(self.member)
+            .map(|id| Ok((id, self.role(id)?)))
+            .collect()
+    }
+    fn admission(
+        &self,
+        gateway: IdentityId,
+        human: IdentityId,
+    ) -> Result<(crate::client_proof::roster::Person, bool), Invalid> {
+        if gateway != self.gateway {
+            return Err(Invalid);
+        }
+        let role = self.role(human)?;
+        let admission = if role == Role::Owner {
+            [0; 32]
+        } else {
+            self.admission
+        };
+        Ok((
+            crate::client_proof::roster::Person { role, admission },
+            false,
+        ))
+    }
+}
 impl Membership for Host {
     fn forget(&mut self, person: IdentityId) {
         assert_eq!(self.member.take(), Some(person));
@@ -64,6 +95,28 @@ fn enroll_owner(db: &mut Credentials, registry: &mut Host, alice: &Parties<'_>) 
 
 #[tokio::test]
 async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restart() {
+    // Workspace reservations survive moves and fixture teardown. Do not mix
+    // another test gateway's retained directory handles with this one.
+    const CHILD: &str = "VIS_TEST_STEERING_GATEWAY";
+    if std::env::var_os(CHILD).is_none() {
+        let thread = std::thread::current();
+        let name = thread.name().unwrap();
+        assert!(name.ends_with(
+            "::owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restart"
+        ));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && log.contains("1 passed"),
+            "{log}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let (_, dir) = crate::host::runtime::scratch::create("vis-removal-").unwrap();
     std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
@@ -157,6 +210,8 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
         store: &store,
         members: &pins,
     };
+    let private = dir.canonicalize().unwrap().join("private");
+    std::fs::create_dir(&private).unwrap();
     let [alice_id, bob_id] = [admin(), user()].map(|c| {
         let sid = sessions
             .create(
@@ -164,7 +219,7 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
                 c.target,
                 c.parties,
                 &NewSession {
-                    root: "/private".into(),
+                    root: private.to_str().unwrap().into(),
                     ..Default::default()
                 },
             )
@@ -211,7 +266,9 @@ async fn owner_removal_cuts_off_all_devices_and_outstanding_proofs_across_restar
             epoch: std::num::NonZeroU64::new(generation.get())?,
         })
     };
-    let policy = crate::client_proof::session::steering::delivery::Host::new(&policy, &publish);
+    let base = dir.canonicalize().unwrap().join("member-projects");
+    let policy =
+        crate::client_proof::session::steering::delivery::Host::new(&policy, &publish, &base);
     let mut desk = steering::exercise(
         &sessions,
         [

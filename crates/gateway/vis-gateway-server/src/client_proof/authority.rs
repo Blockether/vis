@@ -303,6 +303,25 @@ impl<R: Approved> Authority<R> {
         })
     }
 
+    /// Steering must check both admissions under the same lock as the login.
+    pub(crate) fn interactive_registry<T>(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        operation: impl FnOnce(&Interactive<'_>, &R) -> Result<T, Invalid>,
+    ) -> Result<T, Invalid> {
+        let state = self.lock()?;
+        credential.validate(&state.db, target, parties, &state.registry)?;
+        let proof = Interactive { target, credential };
+        if target.client_purpose != super::enrollment::ClientPurpose::Interactive
+            || !proof.current()
+        {
+            return Err(Invalid);
+        }
+        operation(&proof, &state.registry)
+    }
+
     /// Read the live registry for a step that precedes any login.
     pub(crate) fn registry<T>(
         &self,

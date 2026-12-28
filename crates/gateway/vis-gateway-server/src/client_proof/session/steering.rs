@@ -3,13 +3,16 @@
 pub(crate) mod delivery;
 pub(crate) mod executor;
 pub(crate) mod invitations;
-use super::{Approved, IdentityId, Invalid, Sessions, Target, session};
+mod membership;
+use super::{IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
 use crate::host::project_work;
+pub(crate) use membership::Admissions;
+use membership::Live;
 use std::num::NonZeroU64;
 use vis_codec::{etag::Sha256, id::SharedSpaceId};
 pub(crate) use vis_store_sqlite::steering::Right;
-use vis_store_sqlite::steering::{Grant, Ledger, Phase, Receipt, State};
+use vis_store_sqlite::steering::{Grant, Ledger, Phase, Receipt, SeatPins, State};
 
 // Only in-flight work consumes capacity. Terminal retries do not.
 const ACTIVE_SESSION: usize = 4096;
@@ -147,7 +150,7 @@ pub(crate) struct Desk<'a, R> {
     executor: NonZeroU64,
 }
 
-impl<'a, R: Approved> Desk<'a, R> {
+impl<'a, R: Admissions> Desk<'a, R> {
     // A restart resets the in-memory project counters. Never interpret a
     // matching number from another process as continued consent.
     fn boot() -> Result<[u8; 32], Invalid> {
@@ -194,7 +197,7 @@ impl<'a, R: Approved> Desk<'a, R> {
     fn live<T>(
         &mut self,
         client: &Client<'_, R>,
-        commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
+        commit: impl FnOnce(&Live<'_, 'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
         self.guarded(client, || None, commit)
     }
@@ -202,7 +205,7 @@ impl<'a, R: Approved> Desk<'a, R> {
         &mut self,
         client: &Client<'_, R>,
         expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
-        commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
+        commit: impl FnOnce(&Live<'_, 'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
         self.pinned(
             client,
@@ -216,12 +219,12 @@ impl<'a, R: Approved> Desk<'a, R> {
         client: &Client<'_, R>,
         expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
         commit: impl FnOnce(
-            &Access<'a, R>,
+            &Live<'_, 'a, R>,
             &mut State,
             IdentityId,
             &dyn Fn() -> bool,
         ) -> Result<T, Invalid>,
-        finish: impl FnOnce(T, &Access<'a, R>, &dyn Fn() -> bool) -> Result<U, Invalid>,
+        finish: impl FnOnce(T, &Live<'_, 'a, R>, &dyn Fn() -> bool) -> Result<U, Invalid>,
     ) -> Result<U, Invalid> {
         let access = &self.access;
         let sessions = access.sessions;
@@ -231,28 +234,18 @@ impl<'a, R: Approved> Desk<'a, R> {
         {
             return Err(Invalid);
         }
-        sessions
-            .authority
-            .interactive(client.credential, target, client.parties, |proof| {
-                sessions.binding(target)?;
-                let binding = sessions.binding(access.owner)?;
-                if let Some(pin) = access.personal {
-                    binding
-                        .personal_title(sessions.store, pin.project, pin.root, &access.id)
-                        .map_err(|_| Invalid)?;
-                } else if binding
-                    .resume(sessions.store, &access.id)
-                    .map_err(|_| Invalid)?
-                    .is_none_or(|s| s.archived_at.is_some())
-                {
-                    return Err(Invalid);
-                }
-                if !proof.current() {
-                    return Err(Invalid);
-                }
+        sessions.authority.interactive_registry(
+            client.credential,
+            target,
+            client.parties,
+            |proof, registry| {
                 let boot = Self::boot()?;
                 project_work::hand_over(|| {
                     if !project_work::accepts(&access.id, self.project_epoch) {
+                        return Err(Invalid);
+                    }
+                    let live = Live::new(access, registry, target)?;
+                    if !proof.current() {
                         return Err(Invalid);
                     }
                     let committed = self
@@ -262,13 +255,14 @@ impl<'a, R: Approved> Desk<'a, R> {
                             expired,
                             |state| {
                                 state.enter_project(self.executor, boot, self.project_epoch)?;
-                                commit(access, state, target.human, &|| proof.current()).ok()
+                                commit(&live, state, target.human, &|| proof.current()).ok()
                             },
                         )
                         .map_err(|_| Invalid)?;
-                    finish(committed, access, &|| proof.current())
+                    finish(committed, &live, &|| proof.current())
                 })
-            })?
+            },
+        )
     }
 
     fn remove(state: &mut State, person: IdentityId, scope: Revocation<'_>) {
@@ -411,7 +405,6 @@ impl<'a, R: Approved> Desk<'a, R> {
             if actor != desk.owner.human {
                 return Err(Invalid);
             }
-            desk.sessions.members.owner(desk.owner.gateway, sender)?;
             let (saved, current) = desk.receipt(state, sender, request, Phase::Started)?;
             desk.publication(request, *saved, current.epoch, reply)
         })
@@ -442,30 +435,51 @@ impl<'a, R: Approved> Desk<'a, R> {
         lookup: impl Fn(&Grant) -> Validity,
     ) -> Result<(), Invalid> {
         let boot = Self::boot()?;
-        project_work::hand_over(|| {
-            if !project_work::accepts(&self.access.id, self.project_epoch) {
-                return Err(Invalid);
-            }
-            self.ledger
-                .update(
-                    || true,
-                    |state| {
-                        state.enter_project(self.executor, boot, self.project_epoch)?;
-                        let stale = state
-                            .grants
-                            .iter()
-                            .filter(|grant| match lookup(grant) {
-                                Validity::Removed => true,
-                                Validity::Current(epoch) => epoch != grant.epoch,
-                                Validity::Unknown => false,
-                            })
-                            .map(|grant| (grant.person, grant.revision))
-                            .collect();
-                        state.withdraw_revoked(&stale);
-                        Some(())
-                    },
-                )
-                .map_err(|_| Invalid)
+        self.access.sessions.authority.registry(|registry| {
+            project_work::hand_over(|| {
+                let live = Live::new(&self.access, registry, self.access.owner)?;
+                let people: std::collections::BTreeMap<_, _> = registry
+                    .active_people()?
+                    .into_iter()
+                    .map(|(id, role)| (*id.as_bytes(), (id, role)))
+                    .collect();
+                if !project_work::accepts(&self.access.id, self.project_epoch) {
+                    return Err(Invalid);
+                }
+                self.ledger
+                    .update(
+                        || true,
+                        |state| {
+                            state.enter_project(self.executor, boot, self.project_epoch)?;
+                            let stale = state
+                                .grants
+                                .iter()
+                                .filter(|grant| {
+                                    let Some((person, role)) = people.get(&grant.person) else {
+                                        return true;
+                                    };
+                                    let Some(saved) = grant.admissions else {
+                                        return true;
+                                    };
+                                    if *role == vis_gateway_core::membership::Role::Guest
+                                        || live.stale(*person, saved).unwrap_or(false)
+                                    {
+                                        return true;
+                                    }
+                                    match lookup(grant) {
+                                        Validity::Removed => true,
+                                        Validity::Current(epoch) => epoch != grant.epoch,
+                                        Validity::Unknown => false,
+                                    }
+                                })
+                                .map(|grant| (grant.person, grant.revision))
+                                .collect();
+                            state.withdraw_revoked(&stale);
+                            Some(())
+                        },
+                    )
+                    .map_err(|_| Invalid)
+            })
         })
     }
 
@@ -585,7 +599,7 @@ impl<'a, R: Approved> Desk<'a, R> {
         )
     }
 }
-impl<R> Access<'_, R> {
+impl<R: Admissions> Live<'_, '_, R> {
     fn receipt<'s>(
         &self,
         state: &'s mut State,
@@ -654,7 +668,7 @@ impl<R> Access<'_, R> {
             })
             .ok_or(Invalid)?;
         let current = self.current(person, origin)?;
-        if grant.epoch != current.epoch {
+        if grant.epoch != current.epoch || grant.admissions != Some(self.admissions(person)?) {
             return Err(Invalid);
         }
         Ok((grant.revision, current))

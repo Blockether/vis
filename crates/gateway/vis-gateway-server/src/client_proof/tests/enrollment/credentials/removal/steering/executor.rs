@@ -217,7 +217,7 @@ pub(super) async fn exercise(
             consent: publish,
             calls: Cell::new(0),
         };
-        let wrong = Issuer::new(&|_| None, publish);
+        let wrong = Issuer::new(&|_| None, publish, host.base);
         assert!(
             wrong
                 .authorize(desk, user, request, model(), &inbox)
@@ -322,6 +322,15 @@ pub(super) async fn exercise(
                 desk.stopped(completed.run(), Stop::Unpublished).unwrap();
                 publish.set(None).unwrap();
                 continue;
+            }
+            if text == "direct" {
+                // The old session pin survives removal. The live owner does not.
+                owner.authority.test_registry(|host| host.owner = None);
+                assert!(completed.deliver(desk, user).is_err());
+                assert_eq!(inbox.calls.get(), 0);
+                owner
+                    .authority
+                    .test_registry(|host| host.owner = Some(owner.target.human));
             }
             if text == "no commit" {
                 std::fs::write(fail, []).unwrap();

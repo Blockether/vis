@@ -65,14 +65,20 @@ impl Binding {
     pub fn verify(&self, store: &SqliteStore) -> vis_store::Result<()> {
         store.read(|db| self.check(db))
     }
-    fn check(&self, db: &Connection) -> crate::Result<()> {
-        if !vis_codec::id::is_uuid(&self.row)
-            || !db.query_row(
+    /// False means the pin is invalid. A failed read cannot establish removal.
+    pub fn bound(&self, store: &SqliteStore) -> vis_store::Result<bool> {
+        store.read(|db| self.bound_in(db))
+    }
+    fn bound_in(&self, db: &Connection) -> crate::Result<bool> {
+        Ok(vis_codec::id::is_uuid(&self.row)
+            && db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM owner WHERE id=?1 AND name=?2 AND created_at>0)",
                 params![self.row, self.subject],
                 |r| r.get::<_, bool>(0),
-            )?
-        {
+            )?)
+    }
+    fn check(&self, db: &Connection) -> crate::Result<()> {
+        if !self.bound_in(db)? {
             return Err(Error::Invalid("unbound session owner"));
         }
         Ok(())
@@ -385,6 +391,23 @@ impl Binding {
                    AND s.parent_state_id IS NULL AND st.parent_state_id IS NULL
                    AND s.forked_from_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM space_member m WHERE m.session_id=s.id)
                    AND s.imported_from IS NULL AND s.external_id IS NULL AND s.claimed_at IS NOT NULL";
+
+    /// Return the current root only for a live private session of this binding.
+    pub fn private_root(&self, store: &SqliteStore, id: &str) -> vis_store::Result<String> {
+        store.read(|db| {
+            self.require_active(db, id)?;
+            let root: String = db.query_row(
+                "SELECT r.root FROM session_state st JOIN session_root r ON r.id=st.root_id
+                 WHERE st.session_soul_id=?1 ORDER BY st.version DESC LIMIT 1",
+                [id],
+                |row| row.get(0),
+            )?;
+            if root.is_empty() {
+                return Err(Error::Invalid("missing private root"));
+            }
+            Ok(root)
+        })
+    }
 
     /// Check the owner and load the session in the same read transaction.
     pub fn resume(

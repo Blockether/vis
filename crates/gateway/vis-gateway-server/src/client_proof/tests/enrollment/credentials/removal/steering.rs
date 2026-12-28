@@ -43,6 +43,116 @@ fn revoke(
     desk.revoke(owner, version, person, scope)
 }
 
+fn isolated(
+    sessions: &Sessions<'_, Host>,
+    leader: &Client<'_, Host>,
+    visitor: &Client<'_, Host>,
+    dir: &std::path::Path,
+    base: &std::path::Path,
+) {
+    use crate::{host::runtime::member, identity_files::bootstrap::personal::Personal};
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    use vis_store::{NavigationStore, NewProject};
+    use vis_store_sqlite::ownership::session::PersonalPin;
+    let private = |path: &std::path::Path| fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    private(base);
+    member::reserve(base).unwrap();
+    let files = Personal::enter_files(
+        leader.authority,
+        leader.credential,
+        leader.target,
+        leader.parties,
+        base,
+        &super::super::personal::LIVE,
+    )
+    .unwrap();
+    let pin = files.main_pin(base);
+    let store = sessions.store;
+    let row = pin.row(store).unwrap();
+    let root = pin.files().unwrap();
+    let path = root.to_str().unwrap();
+    let project = store
+        .project_create(&NewProject {
+            owner_id: Some(row.clone()),
+            name: "Personal".into(),
+            root: Some(path.into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let gateway = leader.target.gateway;
+    let peer = visitor.target.human;
+    let pins = Pins(
+        gateway,
+        [
+            (leader.target.human, row.clone()),
+            (peer, sessions.members.owner(gateway, peer).unwrap()),
+        ],
+    );
+    let local = Sessions {
+        authority: sessions.authority,
+        store,
+        members: &pins,
+    };
+    let id = local
+        .binding(leader.target)
+        .unwrap()
+        .create_personal(store, &project.id, path, || true)
+        .unwrap();
+    let personal = Some(PersonalPin {
+        project: &project.id,
+        root: path,
+    });
+    let key = scope_key(leader.target, &id, personal);
+    let db = dir.join("personal-ledger");
+    private(&db);
+    let slot = db.join("slot");
+    fs::write(&slot, empty_seal(key)).unwrap();
+    let consent = Consent::default();
+    let host = Issuer::new(
+        &|_| {
+            Some(Current {
+                epoch: std::num::NonZeroU64::MIN,
+            })
+        },
+        &consent,
+        base,
+    );
+    let open = || {
+        Desk::open(
+            &local,
+            leader,
+            &id,
+            personal,
+            &host,
+            Ledger::open(&db, key, Slot(slot.clone())).unwrap(),
+            std::num::NonZeroU64::MIN,
+        )
+    };
+    assert!(open().is_err());
+    member::bind(&root, &row).unwrap();
+    let mut desk = open().unwrap();
+    share(&mut desk, leader, visitor, Origin::Direct, &Right::SHARED);
+    desk.check(visitor, &id, &Origin::Direct, Right::Read)
+        .unwrap();
+    let moved = root.with_file_name("moved");
+    fs::rename(&root, &moved).unwrap();
+    private(&root);
+    assert!(
+        desk.check(visitor, &id, &Origin::Direct, Right::Read)
+            .is_err()
+    );
+    fs::remove_dir(&root).unwrap();
+    fs::rename(moved, &root).unwrap();
+    desk.check(visitor, &id, &Origin::Direct, Right::Read)
+        .unwrap();
+    member::end(&row);
+    assert!(
+        desk.check(visitor, &id, &Origin::Direct, Right::Read)
+            .is_err()
+    );
+    assert!(desk.retire_stale(|_| Validity::Removed).is_err());
+}
+
 mod executor;
 pub(super) async fn exercise<'a>(
     sessions: &'a Sessions<'a, Host>,
@@ -53,6 +163,7 @@ pub(super) async fn exercise<'a>(
     generation: &Cell<u64>,
     publish: &Consent,
 ) -> Desk<'a, Host> {
+    isolated(sessions, &user, &owner, dir, policy.base);
     let direct = Origin::Direct;
     let space =
         Origin::Space(SharedSpaceId::parse("space:0123456789abcdef0123456789abcdef").unwrap());
@@ -65,6 +176,12 @@ pub(super) async fn exercise<'a>(
     let executor = Cell::new(first);
     let open = |epoch| Desk::open(sessions, &owner, id, None, policy, ledger(), epoch);
     let reopen = || open(executor.get()).unwrap();
+    let folder = dir.canonicalize().unwrap().join("private");
+    assert!(!crate::host::runtime::member::owns(&folder));
+    assert!(crate::host::runtime::member::outside_private(
+        &[],
+        Some(&std::fs::File::open(&folder).unwrap())
+    ));
     let mut desk = reopen();
     assert!(Desk::open(sessions, &user, id, None, policy, ledger(), first).is_err());
     assert!(Desk::open(sessions, &owner, other, None, policy, ledger(), first).is_err());
@@ -388,7 +505,13 @@ pub(super) async fn exercise<'a>(
                 owner.target,
                 owner.parties,
                 &NewSession {
-                    root: "/private".into(),
+                    root: dir
+                        .canonicalize()
+                        .unwrap()
+                        .join("private")
+                        .to_str()
+                        .unwrap()
+                        .into(),
                     ..Default::default()
                 },
             )
@@ -428,7 +551,7 @@ pub(super) async fn exercise<'a>(
                 epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
             })
         };
-        let second_policy = Issuer::new(&second_policy, publish);
+        let second_policy = Issuer::new(&second_policy, publish, policy.base);
         let mut second = Desk::open(
             sessions,
             &owner,
@@ -844,6 +967,117 @@ pub(super) async fn exercise<'a>(
     fresh.stopped(&active_run, Stop::Unpublished).unwrap();
     fresh.start(&phone, new).unwrap();
     fresh.release(&user, new, "ok").unwrap();
+    let pending = propose(&mut fresh, &owner, person, direct.clone(), &[Right::Read]);
+    let before = fresh.participation(&user, Revocation::Session).unwrap();
+    let cleanup = |row: Option<String>| {
+        let gateway = owner.target.gateway;
+        let leader = owner.target.human;
+        let pins = Pins(
+            gateway,
+            [
+                (leader, sessions.members.owner(gateway, leader).unwrap()),
+                (
+                    if row.is_some() { person } else { leader },
+                    row.unwrap_or_default(),
+                ),
+            ],
+        );
+        let unavailable = Sessions {
+            authority: sessions.authority,
+            store: sessions.store,
+            members: &pins,
+        };
+        let mut maintenance = Desk::open(
+            &unavailable,
+            &owner,
+            id,
+            None,
+            policy,
+            ledger(),
+            executor.get(),
+        )
+        .unwrap();
+        assert!(
+            maintenance
+                .participation(&user, Revocation::Session)
+                .is_err()
+        );
+        maintenance
+            .retire_stale(|_| {
+                Validity::Current(std::num::NonZeroU64::new(generation.get()).unwrap())
+            })
+            .unwrap();
+    };
+    let phase = |id| {
+        ledger()
+            .update(|| true, |state| Some(state.receipts.get(&id)?.phase))
+            .unwrap()
+    };
+    let unbound = Send {
+        operation: fresh.operation(&user, &direct, [61; 16]).unwrap(),
+        ..new
+    };
+    fresh.accept(&user, unbound).unwrap();
+    cleanup(None);
+    assert_eq!(phase(unbound.operation), Phase::Pending);
+    cleanup(Some("01234567-89ab-4cde-8123-456789abcdef".into()));
+    assert_eq!(phase(unbound.operation), Phase::Withdrawn);
+    let queued = Send {
+        operation: fresh.operation(&user, &direct, [60; 16]).unwrap(),
+        ..new
+    };
+    fresh.accept(&user, queued).unwrap();
+    user.authority
+        .test_registry(|host| host.admission = [2; 32]);
+    assert!(fresh.check(&user, id, &direct, Right::Read).is_err());
+    assert!(fresh.inbox(&user).unwrap().is_empty());
+    assert!(fresh.respond(&user, &pending, Decision::Accept).is_err());
+    assert!(
+        fresh
+            .participation(&user, Revocation::Session)
+            .unwrap()
+            .rights()
+            .next()
+            .is_none()
+    );
+    assert!(fresh.leave(&user, &before).is_err());
+    assert!(fresh.start(&phone, queued).is_err());
+    assert!(fresh.status(&user, &direct, queued.operation).is_err());
+    // A returning member may not have a new usable store row yet.
+    cleanup(None);
+    assert_eq!(phase(queued.operation), Phase::Withdrawn);
+    let parent = sessions
+        .create(
+            owner.credential,
+            owner.target,
+            owner.parties,
+            &NewSession {
+                root: dir.canonicalize().unwrap().to_str().unwrap().into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let nested = dir.join("overlap-ledger");
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&nested)
+        .unwrap();
+    let scope = scope_key(owner.target, &parent, None);
+    let seal = nested.join("slot");
+    std::fs::write(&seal, empty_seal(scope)).unwrap();
+    assert!(
+        Desk::open(
+            sessions,
+            &owner,
+            &parent,
+            None,
+            policy,
+            Ledger::open(&nested, scope, Slot(seal)).unwrap(),
+            first
+        )
+        .is_err()
+    );
+    share(&mut fresh, &owner, &user, direct.clone(), &Right::SHARED);
+    assert!(fresh.start(&phone, queued).is_err());
     let row = sessions.members.owner(user.target.gateway, person).unwrap();
     executor::exercise(
         &mut fresh,

@@ -28,6 +28,10 @@ fn rolling_windows_survive_restart_and_never_reopen_retired_ids() {
             |state| {
                 state.revision = 1;
                 state.grants.push(Grant {
+                    admissions: Some(SeatPins {
+                        participant: [1; 32],
+                        bindings: [4; 32],
+                    }),
                     person: [2; 32],
                     space: None,
                     rights: vec![Right::Send],
@@ -208,6 +212,10 @@ fn a_new_gateway_cannot_reuse_project_consent_at_the_same_epoch() {
                 s.enter_project(first, [1; 32], 0)?;
                 s.revision += 1;
                 s.grants.push(Grant {
+                    admissions: Some(SeatPins {
+                        participant: [1; 32],
+                        bindings: [4; 32],
+                    }),
                     person: [2; 32],
                     space: None,
                     rights: Right::SHARED.to_vec(),
@@ -281,6 +289,10 @@ fn executor_fence_is_atomic_and_handles_unmarked_snapshots() {
             |s| {
                 s.revision = 1;
                 s.grants.push(Grant {
+                    admissions: Some(SeatPins {
+                        participant: [1; 32],
+                        bindings: [4; 32],
+                    }),
                     person: [2; 32],
                     space: Some("space-1".into()),
                     rights: vec![Right::Send],
@@ -345,6 +357,10 @@ fn round_trip_and_read_without_advancing() {
             issued_at_ms: 1500,
             issued_ticks_ms: 100,
             proposed: Grant {
+                admissions: Some(SeatPins {
+                    participant: [1; 32],
+                    bindings: [4; 32],
+                }),
                 person: [7; 32],
                 space: None,
                 rights: Right::SHARED.to_vec(),
@@ -355,6 +371,10 @@ fn round_trip_and_read_without_advancing() {
         revision: u64::MAX,
         grants: vec![
             Grant {
+                admissions: Some(SeatPins {
+                    participant: [1; 32],
+                    bindings: [4; 32],
+                }),
                 person: [2; 32],
                 space: None,
                 rights: Right::SHARED.to_vec(),
@@ -362,6 +382,10 @@ fn round_trip_and_read_without_advancing() {
                 revision: 1,
             },
             Grant {
+                admissions: Some(SeatPins {
+                    participant: [1; 32],
+                    bindings: [4; 32],
+                }),
                 person: [3; 32],
                 space: Some("space-1".into()),
                 rights: vec![Right::Interrupt, Right::Approve],
@@ -509,6 +533,10 @@ fn invitation_deadline_decides_before_anchor_advance_only() {
         issued_at_ms: 100,
         issued_ticks_ms: 10,
         proposed: Grant {
+            admissions: Some(SeatPins {
+                participant: [1; 32],
+                bindings: [4; 32],
+            }),
             person: [3; 32],
             space: None,
             rights: Right::SHARED.to_vec(),
@@ -636,6 +664,10 @@ fn oversized_snapshot_does_not_advance_anchor() {
                 || true,
                 |state| {
                     state.grants.push(Grant {
+                        admissions: Some(SeatPins {
+                            participant: [1; 32],
+                            bindings: [4; 32],
+                        }),
                         person: [2; 32],
                         space: Some("x".repeat(MAX_SNAPSHOT)),
                         rights: Right::SHARED.to_vec(),

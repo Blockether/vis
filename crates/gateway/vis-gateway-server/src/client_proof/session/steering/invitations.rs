@@ -121,6 +121,7 @@ pub(crate) struct Participation<'a> {
     executor: NonZeroU64,
     person: IdentityId,
     selection: Revocation<'a>,
+    admissions: SeatPins,
     grants: Vec<Grant>,
     pending: Vec<Invitation>,
 }
@@ -134,7 +135,9 @@ impl Participation<'_> {
         self.pending.len()
     }
     fn matches(&self, state: &State) -> bool {
-        let selected = |g: &Grant| self.selection.includes(self.person, g);
+        let selected = |g: &Grant| {
+            g.admissions == Some(self.admissions) && self.selection.includes(self.person, g)
+        };
         // Unrelated changes may reorder rows through swap_remove.
         let mut grants: Vec<_> = state.grants.iter().filter(|g| selected(g)).collect();
         let mut pending: Vec<_> = state
@@ -147,7 +150,7 @@ impl Participation<'_> {
         grants.into_iter().eq(self.grants.iter()) && pending.into_iter().eq(self.pending.iter())
     }
 }
-impl<R: Approved> Desk<'_, R> {
+impl<R: Admissions> Desk<'_, R> {
     pub(crate) fn participation<'a>(
         &mut self,
         client: &Client<'_, R>,
@@ -160,21 +163,26 @@ impl<R: Approved> Desk<'_, R> {
                 return Err(Invalid);
             }
             expire(state, Time::now()?)?;
+            let admissions = desk.admissions(person)?;
             let mut grants: Vec<_> = state
                 .grants
                 .iter()
-                .filter(|g| selection.includes(person, g))
+                .filter(|g| g.admissions == Some(admissions) && selection.includes(person, g))
                 .cloned()
                 .collect();
             let mut pending: Vec<_> = state
                 .invitations
                 .iter()
-                .filter(|i| selection.includes(person, &i.proposed))
+                .filter(|i| {
+                    i.proposed.admissions == Some(admissions)
+                        && selection.includes(person, &i.proposed)
+                })
                 .cloned()
                 .collect();
             grants.sort_by_key(|g| g.revision);
             pending.sort_by_key(|i| i.proposed.revision);
             Ok(Participation {
+                admissions,
                 scope,
                 executor,
                 person,
@@ -194,6 +202,7 @@ impl<R: Approved> Desk<'_, R> {
         let executor = self.executor;
         self.live(client, |desk, state, person| {
             if person == desk.owner.human
+                || review.admissions != desk.admissions(person)?
                 || review.person != person
                 || scope != review.scope
                 || executor != review.executor
@@ -242,6 +251,7 @@ impl<R: Approved> Desk<'_, R> {
             for i in &state.invitations {
                 let g = &i.proposed;
                 if g.person == *actor.as_bytes()
+                    && g.admissions == Some(desk.admissions(actor)?)
                     && desk
                         .current(actor, &origin(g)?)
                         .is_ok_and(|c| c.epoch == g.epoch)
@@ -281,7 +291,7 @@ impl<R: Approved> Desk<'_, R> {
             {
                 return Err(Invalid);
             }
-            desk.sessions.members.owner(desk.owner.gateway, person)?;
+            let admissions = Some(desk.admissions(person)?);
             let epoch = desk.current(person, &origin)?.epoch;
             let now = Time::now()?;
             expire(state, now)?;
@@ -296,6 +306,7 @@ impl<R: Approved> Desk<'_, R> {
                 issued_at_ms: now.wall,
                 issued_ticks_ms: now.ticks,
                 proposed: Grant {
+                    admissions,
                     person: *person.as_bytes(),
                     space: origin.space().map(str::to_owned),
                     rights: rights.to_vec(),
@@ -345,7 +356,10 @@ impl<R: Approved> Desk<'_, R> {
                     .then_some(&offer.terms)
             },
             |desk, state, actor| {
-                if scope != offer.scope || offer.terms.proposed.person != *actor.as_bytes() {
+                if scope != offer.scope
+                    || offer.terms.proposed.person != *actor.as_bytes()
+                    || offer.terms.proposed.admissions != Some(desk.admissions(actor)?)
+                {
                     return Err(Invalid);
                 }
                 let pos = state
@@ -388,6 +402,10 @@ mod tests {
             issued_at_ms: 100,
             issued_ticks_ms: 10,
             proposed: Grant {
+                admissions: Some(SeatPins {
+                    participant: [1; 32],
+                    bindings: [4; 32],
+                }),
                 person: [3; 32],
                 space: None,
                 rights: Right::SHARED.to_vec(),

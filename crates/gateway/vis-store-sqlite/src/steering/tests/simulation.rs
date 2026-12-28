@@ -17,6 +17,10 @@ fn initialize(ledger: &mut Ledger) {
                 ] {
                     state.revision += 1;
                     state.grants.push(Grant {
+                        admissions: Some(SeatPins {
+                            participant: [1; 32],
+                            bindings: [4; 32],
+                        }),
                         person: [person; 32],
                         space: space.map(str::to_owned),
                         rights: vec![Right::Send],
