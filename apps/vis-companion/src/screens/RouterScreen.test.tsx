@@ -13,8 +13,8 @@ import { ProviderRouterDialog } from './RouterScreen';
 import accountsFixture from '../../../../contract/fixtures/provider-accounts.json';
 import { GatewayClient } from '../lib/gateway';
 import type { GatewayConn } from '../lib/types';
-import type { ProviderAccount } from '../lib/wire.generated';
-import { routerModel, routerProvider } from '../test-wire';
+import type { ProviderAccount, ProviderReport, RouterProvider } from '../lib/wire.generated';
+import { limitRow, routerModel, routerProvider } from '../test-wire';
 
 const accounts = accountsFixture.row.accounts as ProviderAccount[];
 
@@ -68,16 +68,103 @@ const openFleet = () => {
   render(<ProviderRouterDialog client={STORY_FLEET_CLIENT} sid={STORY_SESSION.id} onClose={noop} />);
 };
 
-// Reported: the collapsed row cut `Codex 5h quota (%)` before its value, so the
-// number the line was for never showed.
-describe('an open account shows each quota window as a meter', () => {
-  it('names the window without the provider or the unit and gives its value', () => {
+// User report: the picker is for models. Quota belongs to the provider settings.
+describe('the picker shows no limits', () => {
+  it('has no quota mark and no meter, open or closed', () => {
     openFleet();
-    fireEvent.click(screen.getByRole('button', { name: /^OpenAI Codex/ }));
-    const meter = screen.getByRole('meter', { name: '5h left' });
-    expect(meter.getAttribute('aria-valuenow')).toBe('14');
-    expect(screen.getByText(/^14% left · resets in 2h$/)).toBeTruthy();
-    expect(screen.queryByText(/quota \(%\)/)).toBeNull();
+    const row = screen.getByRole('button', { name: /^OpenAI Codex/ });
+    expect(row).not.toHaveTextContent('%');
+    fireEvent.click(row);
+    expect(screen.queryByRole('meter')).toBeNull();
+    expect(screen.queryByText(/% left/)).toBeNull();
+  });
+});
+
+// User request: a provider out of quota, with no other account, stands last in gray and
+// opens the settings.
+describe('a provider that cannot run a turn now', () => {
+  const HOUR = 3_600_000;
+  let gateways = 0;
+  const report = (id: string, isExhausted: boolean, resetsIn = HOUR): ProviderReport => ({
+    provider_id: id, status: 'ok', fetched_at: Date.now(), static: {},
+    dynamic: { limits: [limitRow({
+      id: 'w', window: { kind: 'rolling', resets_at: Date.now() + resetsIn },
+      presentation: { rank: 0, label: '5h', value: '', summary_text: '', is_exhausted: isExhausted },
+    })] },
+  });
+  const signedIn = { is_authenticated: true, auth_state: 'verified' as const };
+  const spent = (over: Partial<RouterProvider> = {}) => routerProvider({
+    id: 'anthropic', label: 'Anthropic', models: ['claude-opus-5'], is_default: true,
+    status: signedIn, limits: report('anthropic', true), ...over,
+  });
+  const free = routerProvider({ id: 'zai', label: 'Z.ai', models: ['glm-6'], status: signedIn });
+  const account = (name: string, isPrimary: boolean, isExhausted: boolean): ProviderAccount => ({
+    account: name, label: name, provider_account: null, is_primary: isPrimary, status: signedIn,
+    limits: report('anthropic', isExhausted),
+  });
+
+  async function openAnchored(rows: RouterProvider[]) {
+    cleanup();
+    // The router cache belongs to an address, so each case has its own.
+    const client = new GatewayClient({ id: 'spent', url: `https://gw-${++gateways}.example`, token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue(rows);
+    const set = vi.spyOn(client, 'setSessionModel').mockResolvedValue(null);
+    const onManageProvider = vi.fn();
+    const onClose = vi.fn();
+    render(<ProviderRouterDialog client={client} sid="s1" pin={{ provider: 'anthropic', model: 'claude-opus-5' }}
+      onClose={onClose} onManageProvider={onManageProvider} anchor={document.body} />);
+    const rail = await screen.findByRole('navigation', { name: 'Providers' });
+    await waitFor(() => expect(within(rail).getAllByRole('button')).toHaveLength(rows.length));
+    return { rail, set, onManageProvider, onClose, logos: () => within(rail).getAllByRole('button') };
+  }
+
+  it('stands last in gray, and a press opens its settings', async () => {
+    const { logos, onManageProvider, onClose } = await openAnchored([spent(), free]);
+    expect(logos().map((logo) => logo.getAttribute('aria-label'))).toEqual(['Z.ai', 'Anthropic: Out of quota. Open settings']);
+    expect(logos()[1]).toHaveClass('grayscale');
+    expect(screen.getByRole('list', { name: 'Z.ai models' })).toBeTruthy();
+    fireEvent.click(logos()[1]!);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onManageProvider).toHaveBeenCalledExactlyOnceWith('anthropic');
+  });
+
+  it('opens the settings from a search match too, and never picks the model', async () => {
+    const { set, onManageProvider } = await openAnchored([spent(), free]);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'opus' } });
+    fireEvent.click(screen.getByRole('button', { name: /claude-opus-5/ }));
+    expect(set).not.toHaveBeenCalled();
+    expect(onManageProvider).toHaveBeenCalledWith('anthropic');
+  });
+
+  it('stays usable while another account has quota, and grays only the spent account', async () => {
+    const accounts = [account('work', true, true), account('home', false, false)];
+    const { logos, set, onManageProvider } = await openAnchored([spent({ accounts }), free]);
+    expect(logos()[0]).toHaveAccessibleName('Anthropic');
+    const list = within(screen.getByRole('list', { name: 'Anthropic models' }));
+    fireEvent.click(list.getByText('anthropic@home/claude-opus-5'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith('s1', 'anthropic', 'claude-opus-5', 'home'));
+    fireEvent.click(list.getByText('anthropic@work/claude-opus-5'));
+    expect(set).toHaveBeenCalledOnce();
+    expect(onManageProvider).toHaveBeenCalledWith('anthropic');
+  });
+
+  it('is gray when every account is spent, and back after the reset', async () => {
+    const all = [account('work', true, true), account('home', false, true)];
+    expect((await openAnchored([spent({ accounts: all }), free])).logos()[1]).toHaveClass('grayscale');
+    const { logos } = await openAnchored([spent({ limits: report('anthropic', true, -60_000) }), free]);
+    expect(logos()[0]).toHaveAccessibleName('Anthropic');
+  });
+
+  // A model order in settings outlives today's quota.
+  it('stays a choice in a models setting', async () => {
+    cleanup();
+    const client = new GatewayClient({ id: 'order', url: 'https://gw.example', token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([spent()]);
+    const onChoose = vi.fn(async () => true);
+    render(<ProviderRouterDialog client={client} onClose={noop} onChoose={onChoose} />);
+    fireEvent.click(await screen.findByText('Anthropic'));
+    fireEvent.click(screen.getByText('claude-opus-5'));
+    await waitFor(() => expect(onChoose).toHaveBeenCalledWith({ provider: 'anthropic', model: 'claude-opus-5' }));
   });
 });
 

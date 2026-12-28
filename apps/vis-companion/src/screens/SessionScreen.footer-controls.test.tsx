@@ -65,7 +65,10 @@ function knob(label: string) {
 /** The chosen value of a picker knob, or null when the knob is absent. */
 function knobValue(label: string) {
   const group = knob(label);
-  return group ? within(group).queryByRole('button', { pressed: true })?.textContent ?? null : null;
+  if (!group) return null;
+  const slider = within(group).queryByRole('slider');
+  return slider ? slider.getAttribute('aria-valuetext')
+    : within(group).queryByRole('button', { pressed: true })?.textContent ?? null;
 }
 
 async function pick(user: User, label: string, value: string) {
@@ -75,6 +78,12 @@ async function pick(user: User, label: string, value: string) {
     return found!;
   });
   await user.click(within(group).getByRole('button', { name: value }));
+}
+
+/** Move the reasoning slider with a key. */
+async function slide(label: string, key: string) {
+  const slider = await waitFor(() => within(knob(label)!).getByRole('slider'));
+  fireEvent.keyDown(slider, { key });
 }
 
 // User report 2026-12-02: the header told the session runtime, which is not news to the user.
@@ -152,7 +161,7 @@ describe('composer response controls', () => {
     expect(screen.getByRole('textbox', { name: 'Message Vis' })).not.toHaveFocus();
   });
 
-  // User report: the reasoning, thinking summary and speed chips crowded the composer.
+  // User report: the reasoning and speed chips crowded the composer.
   // Only the model shows there; its picker holds the next-turn knobs.
   it('shows only the model under the composer and the knobs in its picker', async () => {
     const user = userEvent.setup();
@@ -192,9 +201,7 @@ describe('composer response controls', () => {
       .map((group) => group.getAttribute('aria-label'))
       .filter((name) => ['Reasoning effort', 'Verbosity', 'Speed'].includes(name ?? ''));
     expect(order).toEqual(['Reasoning effort', 'Speed', 'Verbosity']);
-    // The GPT model has no thinking display, so its cached toggle stays hidden.
-    expect(knob('Thinking summary')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^(reasoning effort|verbosity|speed|thinking summary) —/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(reasoning effort|verbosity|speed) —/i })).toBeNull();
 
     await pick(user, 'Verbosity', 'medium');
     expect(setSetting).toHaveBeenCalledWith('verbosity', 'value', 'medium', SESSION_TARGET);
@@ -288,33 +295,20 @@ describe('composer response controls', () => {
     await waitFor(() => expect(knobValue('Speed')).toBe('normal'));
   });
 
-  describe('thinking summary switch', () => {
-    const thinking = { id: 'thinking_summary', label: 'Thinking summary', type: 'boolean', enabled: true };
-    const claudeFleet = [
-      routerProvider('anthropic', {
-        models: ['claude-opus-5'],
-        default_model: 'claude-opus-5',
-        model_details: [
-          routerModel({
-            name: 'claude-opus-5',
-            is_reasoning_effort_configurable: true,
-            thinking_display_style: 'anthropic-display',
-          }),
-        ],
-      }),
-    ];
+  describe('a switch in the picker', () => {
+    const fast = { id: 'codex_fast_mode', label: 'Fast mode', type: 'boolean', enabled: false };
+    const fleet = [routerProvider('openai-codex')];
+    const route = { provider: 'openai-codex', model: 'gpt-6-astra' };
 
-    function renderWithThinking(setSetting: unknown) {
-      const reasoning = toggle('reasoning_level', 'Reasoning effort', 'balanced', ['low', 'balanced', 'deep']);
-      const setting = (id: string) =>
-        id === 'reasoning_level' ? reasoning : id === 'thinking_summary' ? thinking : null;
+    function renderWithSwitch(setSetting: unknown) {
+      const setting = (id: string) => (id === 'codex_fast_mode' ? fast : null);
       const settingReads = vi.fn((id: string) => Promise.resolve(setting(id)));
       const view = renderSessionScreen({
         client: {
-          cachedDefaultModel: () => ({ provider: 'anthropic', model: 'claude-opus-5' }),
-          defaultModel: () => Promise.resolve({ provider: 'anthropic', model: 'claude-opus-5' }),
-          cachedRouter: () => claudeFleet,
-          router: () => Promise.resolve(claudeFleet),
+          cachedDefaultModel: () => route,
+          defaultModel: () => Promise.resolve(route),
+          cachedRouter: () => fleet,
+          router: () => Promise.resolve(fleet),
           cachedSetting: setting,
           setting: settingReads,
           setSetting,
@@ -326,33 +320,15 @@ describe('composer response controls', () => {
     it('does not show a late setting failure in the next session', async () => {
       const user = userEvent.setup();
       let fail!: (error: Error) => void;
-      const { view } = renderWithThinking(() => new Promise((_, reject) => { fail = reject; }));
+      const { view } = renderWithSwitch(() => new Promise((_, reject) => { fail = reject; }));
       await openPicker(user);
-      await pick(user, 'Thinking summary', 'omitted');
+      await pick(user, 'Speed', 'fast');
       view.rerenderSession('s2');
       await act(async () => fail(new Error('The store operation failed.')));
       expect(screen.queryByText('The store operation failed.')).not.toBeInTheDocument();
     });
 
-    it('shows only for Claude adaptive thinking and writes the exact next value', async () => {
-      const user = userEvent.setup();
-      const setSetting = vi.fn(() => Promise.resolve({ ...thinking, enabled: false }));
-      renderWithThinking(setSetting);
-
-      const dialog = await openPicker(user);
-      await waitFor(() => expect(knobValue('Thinking summary')).toBe('summarized'));
-      const order = within(dialog)
-        .getAllByRole('group')
-        .map((group) => group.getAttribute('aria-label'))
-        .filter((name) => ['Reasoning effort', 'Thinking summary'].includes(name ?? ''));
-      expect(order).toEqual(['Reasoning effort', 'Thinking summary']);
-      await pick(user, 'Thinking summary', 'omitted');
-
-      expect(setSetting).toHaveBeenCalledWith('thinking_summary', 'value', false, SESSION_TARGET);
-      await waitFor(() => expect(knobValue('Thinking summary')).toBe('omitted'));
-    });
-
-    // Regression, user report: switching summarized and omitted was very slow. The word
+    // Regression, user report: a switch was very slow. The word
     // waited for the gateway's answer.
     it('shows the new state before the gateway answers, and a failed write puts it back', async () => {
       const user = userEvent.setup();
@@ -363,35 +339,35 @@ describe('composer response controls', () => {
             fail = reject;
           }),
       );
-      renderWithThinking(setSetting);
+      renderWithSwitch(setSetting);
 
       await openPicker(user);
-      await pick(user, 'Thinking summary', 'omitted');
-      expect(knobValue('Thinking summary')).toBe('omitted');
+      await pick(user, 'Speed', 'fast');
+      expect(knobValue('Speed')).toBe('fast');
 
       await act(async () => fail(new Error('Gateway refused the setting')));
-      expect(knobValue('Thinking summary')).toBe('summarized');
+      expect(knobValue('Speed')).toBe('normal');
       expect(await screen.findByText('Gateway refused the setting')).toBeInTheDocument();
     });
 
     it('clears the failed setting notice after a successful retry', async () => {
       const user = userEvent.setup();
       const save = vi.fn().mockRejectedValueOnce(new Error('Storage is full.'))
-        .mockResolvedValue({ ...thinking, enabled: false });
-      renderWithThinking(save);
+        .mockResolvedValue({ ...fast, enabled: true });
+      renderWithSwitch(save);
       await openPicker(user);
-      await pick(user, 'Thinking summary', 'omitted');
+      await pick(user, 'Speed', 'fast');
       expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
-      await pick(user, 'Thinking summary', 'omitted');
+      await pick(user, 'Speed', 'fast');
       await waitFor(() => expect(screen.queryByText('Storage is full.')).not.toBeInTheDocument());
     });
 
     it('lets the user dismiss a notice without retrying the write', async () => {
       const user = userEvent.setup();
       const save = vi.fn().mockRejectedValue(new Error('Storage is full.'));
-      renderWithThinking(save);
+      renderWithSwitch(save);
       await openPicker(user);
-      await pick(user, 'Thinking summary', 'omitted');
+      await pick(user, 'Speed', 'fast');
       expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
       await user.keyboard('{Escape}');
       await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
@@ -399,23 +375,23 @@ describe('composer response controls', () => {
       expect(save).toHaveBeenCalledTimes(1);
     });
 
-    // Regression, user report: switching summarized and omitted was very slow. Each tap
+    // Regression, user report: a switch was very slow. Each tap
     // also read every response control again, and each answer painted the whole screen.
     it('reads no control again after its own switch write', async () => {
       const user = userEvent.setup();
-      const off = { ...thinking, enabled: false };
+      const on = { ...fast, enabled: true };
       vi.stubGlobal(
         'fetch',
-        vi.fn(async () => new Response(JSON.stringify(off), { headers: { 'Content-Type': 'application/json' } })),
+        vi.fn(async () => new Response(JSON.stringify(on), { headers: { 'Content-Type': 'application/json' } })),
       );
       const gateway = new GatewayClient({ url: 'http://gateway.example.com' });
-      const { settingReads } = renderWithThinking(gateway.setSetting.bind(gateway));
+      const { settingReads } = renderWithSwitch(gateway.setSetting.bind(gateway));
       await openPicker(user);
-      await pick(user, 'Thinking summary', 'omitted');
-      await waitFor(() => expect(knobValue('Thinking summary')).toBe('omitted'));
+      await pick(user, 'Speed', 'fast');
+      await waitFor(() => expect(knobValue('Speed')).toBe('fast'));
       settingReads.mockClear();
 
-      await pick(user, 'Thinking summary', 'summarized');
+      await pick(user, 'Speed', 'normal');
       await act(async () => {});
 
       expect(settingReads).not.toHaveBeenCalled();
@@ -523,10 +499,32 @@ describe('composer response controls', () => {
       renderWithReasoning(true, setSetting);
 
       await openPicker(user);
-      await pick(user, 'Reasoning effort', 'deep');
+      await slide('Reasoning effort', 'End');
 
       expect(setSetting).toHaveBeenCalledWith('reasoning_level', 'value', 'deep', SESSION_TARGET);
       await waitFor(() => expect(knobValue('Reasoning effort')).toBe('deep'));
+    });
+
+    // Three quick moves of the slider: the gateway must end on the last one.
+    it('sends the first and the last of quick picks, in order', async () => {
+      const user = userEvent.setup();
+      const answers: (() => void)[] = [];
+      const setSetting = vi.fn((id: string, _action: string, value: string) =>
+        new Promise((resolve) => {
+          answers.push(() => resolve(toggle(id, 'Thinking level', value, ladder)));
+        }),
+      );
+      renderWithReasoning(false, setSetting);
+      await openPicker(user);
+      await waitFor(() => expect(knobValue('Thinking level')).toBe('xhigh'));
+      for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowLeft']) await slide('Thinking level', key);
+      expect(knobValue('Thinking level')).toBe('low');
+      expect(setSetting).toHaveBeenCalledTimes(1);
+      await act(async () => answers[0]!());
+      expect(knobValue('Thinking level')).toBe('low');
+      await act(async () => answers[1]!());
+      expect(setSetting.mock.calls.map(([, , value]) => value)).toEqual(['high', 'low']);
+      expect(knobValue('Thinking level')).toBe('low');
     });
 
     it('lists the exact levels of the model while simplified thinking modes are off', async () => {
@@ -539,12 +537,8 @@ describe('composer response controls', () => {
       // The saved `max` is above every rung of this model: the next turn sends `xhigh`.
       await openPicker(user);
       await waitFor(() => expect(knobValue('Thinking level')).toBe('xhigh'));
-      expect(
-        within(knob('Thinking level')!)
-          .getAllByRole('button')
-          .map((row) => row.textContent),
-      ).toEqual(['low', 'medium', 'high', 'xhigh']);
-      await pick(user, 'Thinking level', 'low');
+      expect(within(knob('Thinking level')!).getByRole('slider')).toHaveAttribute('aria-valuemax', '3');
+      await slide('Thinking level', 'Home');
 
       expect(setSetting).toHaveBeenCalledWith('reasoning_effort', 'value', 'low', SESSION_TARGET);
       await waitFor(() => expect(knobValue('Thinking level')).toBe('low'));
@@ -691,7 +685,6 @@ describe('composer response controls', () => {
           verbosity: toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']),
           codex_fast_mode: toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']),
           simplified_thinking_modes: { id: 'simplified_thinking_modes', type: 'boolean', enabled: true },
-          thinking_summary: { id: 'thinking_summary', type: 'boolean', enabled: false },
         },
       },
     }));

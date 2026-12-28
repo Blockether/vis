@@ -23,6 +23,12 @@ it('lets a phone zoom the page, and gives its form fields 16px so focus does not
   expect(read('src/typography.css')).toMatch(/@media \(pointer: coarse\) \{\s*input[^{]*textarea[^{]*\{\s*font-size: 16px;/);
 });
 
+// User report: on a phone the search was much larger than the models under it.
+it('types a search at the size of its rows on a phone', () => {
+  expect(read('src/typography.css')).toMatch(/input:not\([^)]*\[data-slot='search-input'\] > input\)/);
+  expect(read('src/components/ui/search-input.tsx')).toMatch(/data-slot="search-input"[\s\S]*type-field/);
+});
+
 // User report: on a phone the draft was larger than the messages and its own suggestion.
 it('types the draft at the size of the messages on a phone', () => {
   const coarse = read('src/typography.css').split('@media (pointer: coarse)').slice(1).join('');

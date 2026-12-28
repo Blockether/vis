@@ -151,7 +151,7 @@ function SessionPanels({ model }: { model: SessionViewModel }) {
 }
 
 function SessionTopBar({ model }: { model: SessionViewModel }) {
-  const { client, subscriptions, sid, navigation } = model.route;
+  const { client, subscriptions, sid, navigation, onManageProviders } = model.route;
   const { sessionExport } = model.sessionNotices;
   const { modelPref, commitModelPref, routerOpen, routerAnchor, closeRouter } = model.modelPreferences;
   const { promptAuditSid, setPromptAuditSid } = model.artifacts;
@@ -208,6 +208,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
           onClose={closeRouter}
           pin={modelPref}
           onPicked={commitModelPref}
+          onManageProvider={client.isMember ? undefined : onManageProviders}
           anchor={routerAnchor}
           knobs={pickerKnobs}
           reasoning={

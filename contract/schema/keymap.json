@@ -236,13 +236,6 @@
           "x-vis-group": "model"
         },
         {
-          "const": "toggle-thinking-summary",
-          "title": "thinking summary",
-          "description": "Show or hide the summary of model thinking",
-          "x-vis-key": "t",
-          "x-vis-group": "model"
-        },
-        {
           "const": "providers",
           "title": "providers",
           "description": "Add model providers and sign in",

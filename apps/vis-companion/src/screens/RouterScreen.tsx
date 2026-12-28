@@ -2,7 +2,7 @@ import { useAbortableLoad } from '../lib/use-abortable-load';
 import { hasHardwarePointer } from '../lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { RouterProvider, SessionModelPair } from '../lib/wire.generated';
+import type { ProviderAccount, RouterProvider, SessionModelPair } from '../lib/wire.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -10,21 +10,24 @@ import { ButtonBase } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { SearchInput } from '@/components/ui/search-input';
 import { Item } from '@/components/ui/item';
+import { LevelSlider } from '@/components/ui/level-slider';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
+import { cn } from '@/lib/utils';
+import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, VerbosityIcon } from '../components/icons';
 import type { ChoiceControl } from '../components/ComposerResponseControls';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { layoutViewport } from '../lib/viewport-metrics';
-import { ProviderLimitMeters, ProviderSummary } from '../components/ProviderAuth';
+import { ProviderSummary } from '../components/ProviderAuth';
 import {
   defaultFirstProviders,
   isProviderAuthed,
+  isProviderAvailable,
   providerAuthState,
   providerStatusLine,
   useProviderFleet,
 } from '../components/provider-auth';
-import { providerQuotaMark } from '../components/provider-limits';
+import { isQuotaSpent } from '../components/provider-limits';
 import { useClock } from '../lib/clock';
 import { formatPin, pinText, pinnableAccounts } from '../lib/provider-accounts';
 
@@ -35,6 +38,8 @@ interface Props {
   onClose: () => void;
   /** The model the person picked. */
   onPicked?: (pref: SessionModelPair) => void;
+  /** Open the settings of a provider that cannot run a turn now. */
+  onManageProvider?: (providerId: string) => void;
   /**
    * Choose mode, for a models setting: a pick goes here instead of the session pin.
    * Resolves true when the choice is saved.
@@ -50,9 +55,9 @@ interface Props {
 }
 
 /** One next-turn setting in the panel's foot: every value side by side. */
-export type PickerKnob = ChoiceControl & { id: 'speed' | 'verbosity' | 'thinking' };
+export type PickerKnob = ChoiceControl & { id: 'speed' | 'verbosity' };
 
-const KNOB_ICONS = { speed: FastIcon, verbosity: VerbosityIcon, thinking: ThinkingIcon };
+const KNOB_ICONS = { speed: FastIcon, verbosity: VerbosityIcon };
 
 /** Width of the anchored panel; the class in `AnchoredPicker` paints the same. */
 const ANCHORED_WIDTH = 680;
@@ -90,16 +95,16 @@ function useAnchorPosition(anchor: HTMLElement | null | undefined) {
 
 /**
  * The one line under a provider name. A rejected or degraded account says why, once;
- * a healthy one says how many models it has.
+ * a spent one says so; a healthy one says how many models it has.
  */
-function pickerDetail(provider: RouterProvider): { text: string; isAlarm: boolean } {
+function pickerDetail(provider: RouterProvider, isBlocked: boolean): { text: string; isAlarm: boolean } {
   const state = providerAuthState(provider);
   if (state === 'rejected' || state === 'degraded') {
     return { text: providerStatusLine(provider), isAlarm: true };
   }
+  if (isBlocked) return { text: 'Out of quota', isAlarm: false };
   const count = `${provider.models.length} ${provider.models.length === 1 ? 'model' : 'models'}`;
-  const limitsError = provider.limits?.error?.message;
-  return { text: limitsError ? `${count} · ${limitsError}` : count, isAlarm: false };
+  return { text: count, isAlarm: false };
 }
 
 /** The order the input marks of a row stand in. */
@@ -129,21 +134,38 @@ function matchesQuery(provider: RouterProvider, model: string, words: string[]):
 }
 
 
-function usePicker({ client, sid, onClose, onPicked, onChoose, pin, anchor }: Props) {
+/** A provider or model that opens settings instead of a pick. */
+const BLOCKED = 'opacity-40 grayscale';
+
+function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider, pin, anchor }: Props) {
   const { fleet, pref, pick, picking } = useModelSelection({ client, sid, pin, onChoose, onPicked, onClose });
   const { providers, err, note } = fleet;
   const canPick = Boolean(sid || onChoose);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const { at, panel } = useAnchorPosition(anchor);
-  // Reset hints are coarse: render once a minute.
+  // A spent quota comes back at its reset: look once a minute.
   const now = useClock(true, 60_000);
 
   const isPinned = (provider: RouterProvider, model: string, account?: string) =>
     pref?.provider === provider.id && pref?.model === model && (pref?.account ?? undefined) === account;
 
-  // A signed-out account has nothing to pick; machine settings signs it in.
-  const rows = defaultFirstProviders(providers ?? []).filter(isProviderAuthed);
+  // A model order in settings outlives today's quota, so only a session pick is blocked.
+  const isBlocked = (provider: RouterProvider) => !onChoose && !isProviderAvailable(provider, now);
+  const isAccountBlocked = (provider: RouterProvider, account: ProviderAccount) =>
+    isBlocked(provider) || account.status.auth_state === 'rejected' || isQuotaSpent(account.limits, now);
+  // A signed-out account has nothing to pick; machine settings signs it in. One that worked
+  // and cannot run now stays, last and gray, as the way to its settings.
+  const listed = defaultFirstProviders(providers ?? []).filter((provider) =>
+    isProviderAuthed(provider) || (!onChoose && providerAuthState(provider) === 'rejected'));
+  const rows = [...listed.filter((provider) => !isBlocked(provider)), ...listed.filter(isBlocked)];
+  const manage = (provider: RouterProvider) => {
+    if (!onManageProvider) return;
+    onClose();
+    onManageProvider(provider.id);
+  };
+  const choose = (provider: RouterProvider, model: string) =>
+    isBlocked(provider) ? manage(provider) : void pick(provider, model);
   const hasModels = canPick && rows.some((provider) => provider.models.length > 0);
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = rows.flatMap((provider) =>
@@ -161,12 +183,12 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, pin, anchor }: Pr
       setQuery('');
     } else if (event.key === 'Enter' && words.length > 0 && matches[0]) {
       event.preventDefault();
-      void pick(matches[0].provider, matches[0].model);
+      choose(matches[0].provider, matches[0].model);
     }
   }
   return {
     pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery, at, panel,
-    now, isPinned, rows, hasModels, words, matches, onSearchKey,
+    isPinned, isBlocked, isAccountBlocked, manage, choose, rows, hasModels, words, matches, onSearchKey,
   };
 }
 
@@ -175,26 +197,35 @@ type PickerView = ReturnType<typeof usePicker>;
 function AnchoredPicker({ picker, options }: { picker: PickerView; options: Props }) {
   const { onChoose, onClose, reasoning, knobs } = options;
   const { pref, pick, picking, providers, err, expanded, setExpanded, query, setQuery, at, panel,
-    now, isPinned, rows, words, matches, onSearchKey } = picker;
-  const shown = expanded ?? (rows.some((provider) => provider.id === pref?.provider) ? pref?.provider : rows[0]?.id);
-  const current = rows.find((provider) => provider.id === shown);
-  const detail = current && pickerDetail(current);
-  const railItem = (id: string, label: string, mark: ReactNode) => (
-    <ButtonBase
-      key={id}
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-pressed={shown === id}
-      onClick={() => {
-        setQuery('');
-        setExpanded(id);
-      }}
-      className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:text-accent-ink aria-pressed:text-accent-ink"
-    >
-      {mark}
-    </ButtonBase>
-  );
+    isPinned, isBlocked, isAccountBlocked, manage, choose, rows, words, matches, onSearchKey } = picker;
+  const open = rows.filter((provider) => !isBlocked(provider));
+  const wanted = expanded ?? pref?.provider;
+  const current = open.find((provider) => provider.id === wanted) ?? open[0];
+  const detail = current && pickerDetail(current, false);
+  const railItem = (provider: RouterProvider) => {
+    const blocked = isBlocked(provider);
+    const label = blocked ? `${provider.label}: ${pickerDetail(provider, true).text}. Open settings` : provider.label;
+    return (
+      <ButtonBase
+        key={provider.id}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-pressed={blocked ? undefined : current?.id === provider.id}
+        onClick={() => {
+          if (blocked) return manage(provider);
+          setQuery('');
+          setExpanded(provider.id);
+        }}
+        className={cn(
+          'app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:text-accent-ink aria-pressed:text-accent-ink',
+          blocked && BLOCKED,
+        )}
+      >
+        <ProviderMark provider={provider} />
+      </ButtonBase>
+    );
+  };
   return (
     <Popover open onOpenChange={(open) => !open && onClose()}>
       <PopoverContent
@@ -205,28 +236,28 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         // A fixed height: a switch of provider moves no row.
         className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
+        {/* Search covers every provider, so it spans both columns: its icon stands over the
+            logos and its text over the model names. */}
+        <SearchInput
+          className="picker-search border-b border-edge pointer-coarse:h-(--vis-touch-target)"
+          clearLabel="Clear model search"
+          onClear={() => setQuery('')}
+          // A touch screen would raise its keyboard over the list; a tap on
+          // the field still opens it.
+          autoFocus={hasHardwarePointer()}
+          enterKeyHint="go"
+          aria-label="Search models"
+          placeholder="Search models"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onSearchKey}
+        />
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
-            {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} />))}
+            {rows.map(railItem)}
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">
-            {/* Search stands over the models only: a bare field with one rule under it. */}
-            <div className="shrink-0">
-              <SearchInput
-                clearLabel="Clear model search"
-                onClear={() => setQuery('')}
-                // A touch screen would raise its keyboard over the list; a tap on
-                // the field still opens it.
-                autoFocus={hasHardwarePointer()}
-                enterKeyHint="go"
-                aria-label="Search models"
-                placeholder="Search models"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={onSearchKey}
-              />
-            </div>
             {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
               {providers === null ? (
@@ -243,7 +274,8 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                           inputs={modelInputs(provider, model)}
                           isActive={isPinned(provider, model)}
                           isBusy={picking === rowKey(provider.id, model)}
-                          onPick={() => void pick(provider, model)}
+                          isBlocked={isBlocked(provider)}
+                          onPick={() => choose(provider, model)}
                         />
                       </li>
                     ))}
@@ -272,16 +304,17 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                             inputs={modelInputs(current, model)}
                             isActive={isPinned(current, model, account.account)}
                             isBusy={picking === rowKey(current.id, model, account.account)}
-                            onPick={() => void pick(current, model, account.account)}
+                            isBlocked={isAccountBlocked(current, account)}
+                            onPick={() => isAccountBlocked(current, account)
+                              ? manage(current) : void pick(current, model, account.account)}
                           />
                         </li>
                       )),
                     ])}
                   </ul>
-                  <ProviderLimitMeters provider={current} now={now} className="mt-auto border-t border-edge px-(--layout-gutter) py-(--layout-md)" />
                 </>
               ) : (
-                <p className="px-(--layout-gutter) py-(--layout-md) text-muted">No signed-in providers.</p>
+                <p className="px-(--layout-gutter) py-(--layout-md) text-muted">{rows.length > 0 ? 'No available providers.' : 'No signed-in providers.'}</p>
               )}
             </div>
           </div>
@@ -295,7 +328,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
 function ModelDialog({ picker, options }: { picker: PickerView; options: Props }) {
   const { onChoose, onClose } = options;
   const { pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery,
-    now, isPinned, rows, words, matches, hasModels, onSearchKey } = picker;
+    isPinned, isBlocked, isAccountBlocked, manage, choose, rows, words, matches, hasModels, onSearchKey } = picker;
   return (
     // Session picks stay in their pane. Settings picks cover the app.
     <Dialog variant="fit" within={onChoose ? 'app' : 'session'} onOpenChange={onClose}>
@@ -352,7 +385,8 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
                     inputs={modelInputs(provider, model)}
                     isActive={isPinned(provider, model)}
                     isBusy={picking === rowKey(provider.id, model)}
-                    onPick={() => void pick(provider, model)}
+                    isBlocked={isBlocked(provider)}
+                    onPick={() => choose(provider, model)}
                   />
                 </li>
               ))}
@@ -365,31 +399,27 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
         ) : (
           <div className="divide-y divide-edge">
             {rows.map((provider) => {
-              const open = expanded === provider.id;
-              const detail = pickerDetail(provider);
+              const blocked = isBlocked(provider);
+              const open = !blocked && expanded === provider.id;
+              const detail = pickerDetail(provider, blocked);
 
               return (
                 <div key={provider.id}>
                   <Item
-                    className="min-w-0 gap-(--layout-md)"
-                    onClick={() => setExpanded(open ? null : provider.id)}
-                    aria-expanded={open}
+                    className={cn('min-w-0 gap-(--layout-md)', blocked && BLOCKED)}
+                    onClick={() => (blocked ? manage(provider) : setExpanded(open ? null : provider.id))}
+                    title={blocked ? 'Open settings' : undefined}
+                    aria-expanded={blocked ? undefined : open}
                   >
                     <ProviderSummary
                       provider={provider}
                       detail={detail.text}
                       isAlarm={detail.isAlarm}
-                      mark={providerQuotaMark(provider)}
                       isOpen={open}
                     />
                   </Item>
 
                   <CollapsibleContent open={open} className="border-t border-edge-strong bg-panel-2">
-                    <ProviderLimitMeters
-                      provider={provider}
-                      now={now}
-                      className="border-b border-edge px-(--layout-gutter) py-(--layout-md) last:border-b-0"
-                    />
                     {canPick && provider.models.length > 0 && (
                       <ul aria-label={`${provider.label} models`} className="divide-y divide-edge">
                         {provider.models.flatMap((model) => [
@@ -410,7 +440,9 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
                                 inputs={modelInputs(provider, model)}
                                 isActive={isPinned(provider, model, account.account)}
                                 isBusy={picking === rowKey(provider.id, model, account.account)}
-                                onPick={() => void pick(provider, model, account.account)}
+                                isBlocked={isAccountBlocked(provider, account)}
+                                onPick={() => isAccountBlocked(provider, account)
+                                  ? manage(provider) : void pick(provider, model, account.account)}
                               />
                             </li>
                           )),
@@ -443,35 +475,48 @@ export function ProviderRouterDialog(props: Props) {
     : <ModelDialog picker={picker} options={props} />;
 }
 
-function ModelControls({ reasoning, knobs }: Pick<Props, 'reasoning' | 'knobs'>) {
-  // Reasoning leads the foot; the other next-turn knobs follow it.
-  const footKnobs = [
-    ...(reasoning && reasoning.choices.length > 0 ? [{ key: 'reasoning', Icon: ReasoningIcon, knob: reasoning }] : []),
-    ...(knobs ?? []).map((knob) => ({ key: knob.id, Icon: KNOB_ICONS[knob.id], knob })),
-  ];
-  if (!footKnobs.length) return null;
+function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'knobs'>) {
+  const levels = reasoning?.choices.length ? reasoning : null;
+  if (!levels && !knobs.length) return null;
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-sm)">
-      {footKnobs.map(({ key, Icon, knob }) => (
-        <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
-          <Icon className="size-(--vis-icon-row) text-muted" />
-          <span className="text-muted max-sm:sr-only">{knob.label}</span>
-          <div className="flex gap-(--layout-hairline)">
-            {knob.choices.map((choice) => (
-              <ButtonBase
-                key={choice}
-                type="button"
-                disabled={knob.busy}
-                aria-pressed={choice === knob.value}
-                onClick={() => void knob.choose(choice)}
-                className="app-focus-ring h-7 px-(--layout-control) capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
-              >
-                {choice}
-              </ButtonBase>
-            ))}
-          </div>
+    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-xs)">
+      {/* Reasoning is a rank, so it is a slider; the other knobs are a choice of words. */}
+      {levels && (
+        <div role="group" aria-label={levels.label} className="flex min-w-72 flex-1 items-center gap-(--layout-gap) max-sm:min-w-full">
+          <ReasoningIcon className="size-(--vis-icon-row) shrink-0 text-muted" />
+          <span className="shrink-0 text-muted max-sm:sr-only">{levels.label}</span>
+          <LevelSlider
+            className="flex-1"
+            label={levels.label}
+            levels={levels.choices}
+            value={levels.value}
+            onPick={(value) => void levels.choose(value)}
+          />
         </div>
-      ))}
+      )}
+      {knobs.map((knob) => {
+        const Icon = KNOB_ICONS[knob.id];
+        return (
+          <div key={knob.id} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
+            <Icon className="size-(--vis-icon-row) text-muted" />
+            <span className="text-muted max-sm:sr-only">{knob.label}</span>
+            <div className="flex gap-(--layout-hairline)">
+              {knob.choices.map((choice) => (
+                <ButtonBase
+                  key={choice}
+                  type="button"
+                  disabled={knob.busy}
+                  aria-pressed={choice === knob.value}
+                  onClick={() => void knob.choose(choice)}
+                  className="app-focus-ring h-7 px-(--layout-control) capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
+                >
+                  {choice}
+                </ButtonBase>
+              ))}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -555,6 +600,7 @@ function PanelRow({
   inputs,
   isActive,
   isBusy,
+  isBlocked = false,
   onPick,
 }: {
   mark?: ReactNode;
@@ -563,6 +609,7 @@ function PanelRow({
   inputs?: string[];
   isActive: boolean;
   isBusy: boolean;
+  isBlocked?: boolean;
   onPick: () => void;
 }) {
   return (
@@ -571,10 +618,13 @@ function PanelRow({
       disabled={isBusy}
       aria-pressed={isActive}
       onClick={onPick}
-      className="app-focus-ring flex min-h-9 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8"
+      className={cn(
+        'app-focus-ring flex min-h-9 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8',
+        isBlocked && BLOCKED,
+      )}
     >
       {mark}
-      <span className="min-w-0 truncate" title={model}>{model}</span>
+      <span className="min-w-0 truncate" title={isBlocked ? `${model}: open settings` : model}>{model}</span>
       {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
       <span className="flex w-4 shrink-0 text-accent-ink" aria-hidden>
         {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
@@ -593,6 +643,7 @@ function ModelRow({
   inputs,
   isActive,
   isBusy,
+  isBlocked = false,
   onPick,
 }: {
   model: string;
@@ -600,12 +651,13 @@ function ModelRow({
   inputs?: string[];
   isActive: boolean;
   isBusy: boolean;
+  isBlocked?: boolean;
   onPick: () => void;
 }) {
   return (
     <Item
       size="sm"
-      className="min-w-0 gap-(--layout-md)"
+      className={cn('min-w-0 gap-(--layout-md)', isBlocked && BLOCKED)}
       selected={isActive}
       disabled={isBusy}
       aria-pressed={isActive}

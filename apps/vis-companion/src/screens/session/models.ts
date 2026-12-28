@@ -9,7 +9,6 @@ import type { SessionParts } from './model';
 const SCOPED_RESPONSE_CONTROL_SETTINGS = [
   'reasoning_level',
   'verbosity',
-  'thinking_summary',
   'codex_fast_mode',
   'reasoning_effort',
 ] as const;
@@ -19,6 +18,12 @@ const GLOBAL_RESPONSE_CONTROL_SETTINGS = ['simplified_thinking_modes'] as const;
 const RESPONSE_CONTROL_SETTINGS = new Set<string>([...SCOPED_RESPONSE_CONTROL_SETTINGS, ...GLOBAL_RESPONSE_CONTROL_SETTINGS]);
 
 type CycleControl = 'verbosity' | 'codex_fast_mode';
+
+/** The level writes of one session: one on its way, and the newest level after it. */
+type ReasoningWrites = {
+  target: { scope: 'session'; target_id: string };
+  next?: { setting: Setting; value: string };
+};
 
 /**
  * The rung of `options` that a turn sends for `wanted`, as Svar picks it: `wanted`
@@ -156,6 +161,7 @@ export function useResponseSettings({
     creation?.settings.reasoning_level ?? client.cachedSetting('reasoning_level', settingsTarget),
   );
   const [pendingReasoning, setPendingReasoning] = useState<{ target: typeof settingsTarget; level: string | null }>();
+  const reasoningWrites = useRef<ReasoningWrites>(undefined);
   const reasoningBusy = pendingReasoning?.target === settingsTarget;
   const pendingLevel = reasoningBusy ? pendingReasoning.level : null;
   // With simplified thinking modes off, the chip lists the model's exact levels and
@@ -172,9 +178,6 @@ export function useResponseSettings({
   );
   const [codexSpeed, setCodexSpeed] = useState<Setting | null>(() =>
     creation?.settings.codex_fast_mode ?? client.cachedSetting('codex_fast_mode', settingsTarget),
-  );
-  const [thinkingSummary, setThinkingSummary] = useState<Setting | null>(() =>
-    creation?.settings.thinking_summary ?? client.cachedSetting('thinking_summary', settingsTarget),
   );
   // Switch writes in flight, by setting id. The screen applies their answers itself, so
   // their change notice does not read every control again.
@@ -218,7 +221,6 @@ export function useResponseSettings({
             for (const [id, receive] of [
               ['reasoning_level', setReasoning],
               ['verbosity', setVerbosity],
-              ['thinking_summary', setThinkingSummary],
               ['codex_fast_mode', setCodexSpeed],
               ['reasoning_effort', setReasoningEffort],
               ['simplified_thinking_modes', setSimplifiedThinking],
@@ -305,26 +307,34 @@ export function useResponseSettings({
     else writes.delete(id);
   }
 
-  // With simplified thinking modes off, one tap opens the list and one row picks the
-  // level. A list beats a cycle once a model offers its exact levels: the chip lists
-  // the model's own rungs through `reasoning_effort`, not quick, balanced and deep.
+  // The slider can name a new level while the last one is on its way. The writes go one
+  // after the other, and only the newest level waits, so the gateway ends on the last pick.
   async function chooseReasoning(setting: Setting, value: string) {
-    if (reasoningBusy) return;
-    // Optimistic: the chip shows the pick at once, and the gateway's answer below
-    // replaces it — a disagreement re-keys the word and plays the swap again.
+    // Optimistic: the slider shows the pick at once, and the gateway's answer replaces it.
     setPendingReasoning({ target: settingsTarget, level: value });
-    await client.setSetting(setting.id, 'value', value, settingsTarget).then((saved) => {
-      if (activeSettingsTarget.current !== settingsTarget) return;
-      if (setting.id === 'reasoning_effort') setReasoningEffort(saved);
-      else setReasoning(saved);
-      clearSettingNotice(setting.id);
-    }).catch((e: unknown) => {
-      if (activeSettingsTarget.current !== settingsTarget) return;
-      setComposerNotice({ settingId: setting.id, message: (e as Error).message });
-    }).finally(() => {
-      if (activeSettingsTarget.current !== settingsTarget) return;
-      setPendingReasoning(undefined);
-    });
+    const running = reasoningWrites.current;
+    if (running?.target === settingsTarget) {
+      running.next = { setting, value };
+      return;
+    }
+    const writes: ReasoningWrites = { target: settingsTarget, next: { setting, value } };
+    reasoningWrites.current = writes;
+    while (writes.next) {
+      const { setting: { id }, value: level } = writes.next;
+      writes.next = undefined;
+      try {
+        const saved = await client.setSetting(id, 'value', level, settingsTarget);
+        if (activeSettingsTarget.current !== settingsTarget) continue;
+        if (id === 'reasoning_effort') setReasoningEffort(saved);
+        else setReasoning(saved);
+        clearSettingNotice(id);
+      } catch (e) {
+        if (activeSettingsTarget.current === settingsTarget)
+          setComposerNotice({ settingId: id, message: (e as Error).message });
+      }
+    }
+    if (reasoningWrites.current === writes) reasoningWrites.current = undefined;
+    if (activeSettingsTarget.current === settingsTarget) setPendingReasoning(undefined);
   }
 
   // Simplified thinking modes have three levels, so a tap steps to the next one.
@@ -391,7 +401,7 @@ export function useResponseSettings({
   return {
     defaultPref, setDefaultPref, modelFleet, settingsTarget, verbosityCycle, speedCycle, settingsOpen,
     setSettingsOpen, creation, reasoning, reasoningBusy, pendingLevel, reasoningEffort, simplifiedThinking,
-    verbosity, setVerbosity, codexSpeed, setCodexSpeed, thinkingSummary, setThinkingSummary, flipSwitch,
+    verbosity, setVerbosity, codexSpeed, setCodexSpeed, flipSwitch,
     chooseReasoning, cycleReasoning, cycleResponseControl, chooseResponseValue,
   };
 }
@@ -400,7 +410,7 @@ export function buildModelOptions({
   modelPreferences: { modelPref },
   responseSettings: {
     defaultPref, modelFleet, creation, reasoning, pendingLevel, reasoningEffort, simplifiedThinking,
-    verbosity, codexSpeed, thinkingSummary,
+    verbosity, codexSpeed,
   },
 }: Pick<SessionParts, 'modelPreferences' | 'responseSettings'>) {
   const activeProvider = modelPref?.provider ?? defaultPref?.provider;
@@ -423,11 +433,9 @@ export function buildModelOptions({
   const reasoningPick = reasoningChoices(modelInfo, reasoning, reasoningEffort, simplifiedThinking);
   const reasoningLevel = pendingLevel ?? reasoningPick?.current ?? 'default';
   const verbosityAvailable = modelInfo?.verbosity_style != null ? verbosity : null;
-  // Only Claude adaptive thinking can show or omit its summary; Z.ai GLM cannot.
-  const thinkingSummaryAvailable = modelInfo?.thinking_display_style != null && thinkingSummary;
 
   return {
     activeProvider, codexSpeedAvailable, selectedModel, modelProvider, reasoningPick, reasoningLevel,
-    verbosityAvailable, thinkingSummaryAvailable,
+    verbosityAvailable,
   };
 }

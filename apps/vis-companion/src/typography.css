@@ -438,10 +438,10 @@ code.bg-result-path:not(pre code) { font: inherit; }
 }
 
 /* iOS zooms the page into a focused field under 16px, and the page allows pinch zoom.
-   So a form field has 16px. The draft and a comment keep the size of the messages, and
-   `stampViewport` stops their zoom. Unlayered, so it wins over the text class of the field. */
+   So a form field has 16px. The draft and a comment keep the size of the messages, a search
+   keeps the size of the rows it filters, and `stampViewport` stops their zoom. Unlayered, so it wins over the text class of the field. */
 @media (pointer: coarse) {
-  input:not([type='range'], [type='checkbox'], [type='radio']),
+  input:not([type='range'], [type='checkbox'], [type='radio'], [data-slot='search-input'] > input),
   textarea:not(.diff-draft > textarea),
   select {
     font-size: 16px;

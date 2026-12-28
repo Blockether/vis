@@ -260,13 +260,6 @@ pub(crate) async fn effective_setting(
     Ok(Some(inputs.builtin(&target, spec)))
 }
 
-impl Gateway {
-    /// Whether a session shows summaries of the model's thinking.
-    pub async fn thinking_summaries(&self, sid: &str) -> Result<bool, ApiError> {
-        Ok(effective_setting(self, Some(sid), "thinking_summary").await? != Some(json!(false)))
-    }
-}
-
 /// Resolve routing and footer controls from one read, without loading the host catalog.
 pub(super) struct CreationSettings {
     pub routing: Value,
@@ -320,13 +313,14 @@ pub(super) async fn creation_settings(
                 }
                 continue;
             }
-            "reasoning_level" | "reasoning_effort" | "verbosity" | "thinking_summary"
-            | "codex_fast_mode" => ToggleRow::resolve(
-                inputs.with_default(&scope, spec.clone()),
-                &layers,
-                layers.len().saturating_sub(1),
-            )
-            .wire(SettingScope::Session),
+            "reasoning_level" | "reasoning_effort" | "verbosity" | "codex_fast_mode" => {
+                ToggleRow::resolve(
+                    inputs.with_default(&scope, spec.clone()),
+                    &layers,
+                    layers.len().saturating_sub(1),
+                )
+                .wire(SettingScope::Session)
+            }
             _ => continue,
         };
         result.controls.insert(id.into(), row);

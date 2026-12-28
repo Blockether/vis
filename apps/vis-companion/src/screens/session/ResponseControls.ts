@@ -9,11 +9,10 @@ export function buildResponseControls({
   modelPreferences: { modelPref, setRouterAnchor, openRouter },
   responseSettings: {
     defaultPref, modelFleet, verbosityCycle, speedCycle, reasoningBusy, setVerbosity, setCodexSpeed,
-    setThinkingSummary, flipSwitch, chooseReasoning, cycleReasoning, cycleResponseControl,
+    flipSwitch, chooseReasoning, cycleReasoning, cycleResponseControl,
   },
   modelOptions: {
     codexSpeedAvailable, selectedModel, modelProvider, reasoningPick, reasoningLevel, verbosityAvailable,
-    thinkingSummaryAvailable,
   },
 }: Pick<SessionParts, 'modelPreferences' | 'responseSettings' | 'modelOptions'>) {
   // provider@label/model when the provider has several accounts: the account the session runs on.
@@ -59,18 +58,6 @@ export function buildResponseControls({
             cycle: () => cycleResponseControl('verbosity', verbosityAvailable, setVerbosity),
           }
         : undefined,
-    thinking: thinkingSummaryAvailable
-      ? {
-          enabled: thinkingSummaryAvailable.enabled ?? true,
-          busy: false,
-          toggle: () =>
-            flipSwitch(
-              thinkingSummaryAvailable,
-              thinkingSummaryAvailable.enabled ?? true,
-              setThinkingSummary,
-            ),
-        }
-      : undefined,
     speed: codexSpeedAvailable
       ? {
           label: 'Speed',
@@ -88,10 +75,10 @@ export function buildResponseControls({
 
 export function buildPickerKnobs({
   responseSettings: {
-    verbosityCycle, speedCycle, setVerbosity, setCodexSpeed, setThinkingSummary, flipSwitch,
+    verbosityCycle, speedCycle, setVerbosity, setCodexSpeed, flipSwitch,
     chooseResponseValue,
   },
-  modelOptions: { codexSpeedAvailable, verbosityAvailable, thinkingSummaryAvailable },
+  modelOptions: { codexSpeedAvailable, verbosityAvailable },
   responseControls: { speedValue, verbosityValue, hasVerbosity },
 }: Pick<SessionParts, 'responseSettings' | 'modelOptions' | 'responseControls'>) {
   const isSwitch = codexSpeedAvailable?.type === 'boolean';
@@ -115,21 +102,9 @@ export function buildPickerKnobs({
     busy: Boolean(verbosityCycle),
     choose: (value) => chooseResponseValue(verbosityAvailable, value, setVerbosity),
   } : null;
-  const shown = thinkingSummaryAvailable ? thinkingSummaryAvailable.enabled ?? true : false;
-  const thinkingKnob: PickerKnob | null = thinkingSummaryAvailable ? {
-    id: 'thinking',
-    label: 'Thinking summary',
-    value: shown ? 'summarized' : 'omitted',
-    choices: ['summarized', 'omitted'],
-    busy: false,
-    choose: async (value) => {
-      if ((value === 'summarized') !== shown) await flipSwitch(thinkingSummaryAvailable, shown, setThinkingSummary);
-    },
-  } : null;
   const pickerKnobs = [
     ...(codexSpeedAvailable ? [speedKnob!] : []),
     ...(verbosityAvailable && hasVerbosity ? [verbosityKnob!] : []),
-    ...(thinkingSummaryAvailable ? [thinkingKnob!] : []),
   ];
 
   return { pickerKnobs };

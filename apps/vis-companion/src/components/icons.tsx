@@ -861,8 +861,7 @@ export function VerbosityIcon({ className }: { className?: string }) {
 }
 
 /**
- * THINKING SUMMARY — a speech bubble with dots: the model's thinking put into
- * words. The chip says whether Claude streams that summary or omits it.
+ * THINKING — a speech bubble with dots: a model at work on its words.
  */
 export function ThinkingIcon({ className }: { className?: string }) {
   return <Mark icon={MessageSquareMore} className={className} />;

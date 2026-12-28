@@ -3,6 +3,7 @@
 @import './layout.css';
 @import './typography.css';
 @import './colors.css';
+@import './level-slider.css';
 /* The app does not use the `container` class. Tailwind finds the word in comments and
    makes the class, with media queries at 80rem and 96rem. In Blink, each change of a
    media query result in this style sheet loads the fonts again and lays out all text:

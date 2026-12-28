@@ -1,0 +1,105 @@
+/* The level slider: a rising ramp of fine bars, lit up to the thumb. One registered number
+   moves the light and the thumb together, so a release glides both to the level. */
+@property --level-at {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+@utility level-slider {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: var(--vis-touch-target);
+  padding-inline: var(--layout-xs);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: --level-at 320ms cubic-bezier(0.3, 1.4, 0.5, 1);
+
+  &[data-dragging] {
+    cursor: grabbing;
+    transition: none;
+  }
+
+  &[aria-disabled] {
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+
+@utility level-slider-track {
+  position: relative;
+  width: 100%;
+  height: --spacing(6);
+}
+
+@utility level-slider-ramp {
+  position: absolute;
+  inset: 0 0 var(--layout-compact);
+  overflow: hidden;
+  background: var(--color-edge-strong);
+  clip-path: polygon(0 72%, 100% 0, 100% 100%, 0 100%);
+  mask-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 4px);
+}
+
+/* The colour belongs to the place on the ramp: cool at the light end, hot at the deep one. */
+@utility level-slider-fill {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(90deg in oklch, var(--vis-color-link-fg), var(--vis-color-err));
+  clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 0);
+
+  /* Light runs up the lit part. Only a transform moves, so it stays off the main thread. */
+  &::after {
+    position: absolute;
+    inset: 0;
+    content: '';
+    background: linear-gradient(90deg, transparent 30%, color-mix(in oklab, var(--vis-color-bg) 75%, transparent) 50%, transparent 70%);
+    transform: translateX(-100%);
+    animation: var(--animate-level-flow);
+  }
+}
+
+@utility level-slider-stop {
+  position: absolute;
+  bottom: 0;
+  width: 2px;
+  height: 2px;
+  translate: -50%;
+  background: var(--color-edge-strong);
+  transition: background-color 160ms;
+
+  &[data-reached] {
+    background: var(--vis-color-fg);
+  }
+}
+
+@utility level-slider-thumb {
+  position: absolute;
+  inset-block: calc(var(--layout-hairline) * -1) var(--layout-xs);
+  left: calc(var(--level-at) * 100%);
+  width: 4px;
+  translate: -50%;
+  background: var(--vis-color-fg);
+  outline: 2px solid var(--color-panel);
+  transition: scale 160ms;
+
+  [data-dragging] & {
+    scale: 1.5 1.15;
+  }
+}
+
+@theme {
+  --animate-level-flow: level-flow 2600ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+
+  @keyframes level-flow {
+    60%,
+    100% {
+      transform: translateX(100%);
+    }
+  }
+}

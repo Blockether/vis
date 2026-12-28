@@ -8,7 +8,7 @@ import { ComposerResponseControls } from './ComposerResponseControls';
 afterEach(cleanup);
 
 describe('composer response controls', () => {
-  // User report: the reasoning, thinking summary and speed chips crowded the composer.
+  // User report: the reasoning and speed chips crowded the composer.
   it('shows only the model, even when the model has other knobs', () => {
     const cycle = { label: 'Reasoning', value: 'balanced', busy: false, cycle: vi.fn() };
     const choose = vi.fn();
@@ -16,7 +16,6 @@ describe('composer response controls', () => {
       model: { title: 'Model', value: 'model', choose },
       reasoning: cycle,
       verbosity: { ...cycle, label: 'Verbosity' },
-      thinking: { enabled: true, busy: false, toggle: vi.fn() },
       speed: { ...cycle, label: 'Speed' },
     }} />);
     const [model] = screen.getAllByRole('button');

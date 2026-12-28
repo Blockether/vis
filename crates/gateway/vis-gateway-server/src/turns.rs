@@ -945,13 +945,8 @@ impl NativeTurns {
             } else {
                 Vec::new()
             };
-            let summaries = public_work
-                && match this.gateway() {
-                    Some(gw) => gw.thinking_summaries(leader.unwrap_or(&sid)).await.unwrap_or_default(),
-                    None => false,
-                };
             turn.input.turn_features.get_or_insert_with(Default::default)
-                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive && summaries)));
+                .entry("thinking_display").or_insert_with(|| json!(thinking_display(interactive)));
             let base = Arc::new(base);
             let (cache_state, cache) = if execution.route.is_some() {
                 let (state_id, prior) = this.0.store.prompt_cache(sid.clone(), id.clone()).await.unwrap_or_default();

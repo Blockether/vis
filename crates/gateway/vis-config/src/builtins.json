@@ -334,20 +334,6 @@
     ]
   },
   {
-    "id": "thinking_summary",
-    "label": "Thinking summary",
-    "description": "Stream a summary of the model's thinking where the model supports it.",
-    "group": "provider",
-    "scopes": [
-      "global",
-      "project",
-      "session"
-    ],
-    "type": "boolean",
-    "default": true,
-    "is_settings": false
-  },
-  {
     "id": "session_order",
     "label": "Session order",
     "description": "How session lists sort. Recent puts the newest message first, so rows move. Created and name keep rows in place.",

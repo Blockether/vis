@@ -22,12 +22,6 @@ export type ChoiceControl = {
   choose: (value: string) => void | Promise<void>;
 };
 
-type ToggleControl = {
-  enabled: boolean;
-  busy: boolean;
-  toggle: () => void | Promise<void>;
-};
-
 export type ComposerResponseControlsModel = {
   model: {
     value: string;
@@ -42,7 +36,6 @@ export type ComposerResponseControlsModel = {
   /** A cycle for the simplified modes, or a list of the exact levels of the model. */
   reasoning?: ChoiceControl | CycleControl;
   verbosity?: CycleControl;
-  thinking?: ToggleControl;
   speed?: CycleControl;
 };
 
@@ -68,7 +61,6 @@ export function ComposerResponseControls({
       !reasoning.busy &&
       ('cycle' in reasoning ? reasoning.cycle : () => model.choose(modelButton.current)),
     'cycle-verbosity': controls.verbosity && !controls.verbosity.busy && controls.verbosity.cycle,
-    'toggle-thinking-summary': controls.thinking && !controls.thinking.busy && controls.thinking.toggle,
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
   // The logo names the provider, so the pill shows only the model. A thin rule parts

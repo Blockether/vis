@@ -4,8 +4,8 @@ import type {
   AuthFlow,
 } from '../lib/types';
 import type { ProviderAccount, ProviderAdd, ProviderAuthPurpose, ProviderPreset, ProviderReport, ProviderResetOutcome, RouterProvider } from '../lib/wire.generated';
-import { accountErrorText } from '../lib/provider-accounts';
-import { legacyQuotaValue } from './provider-limits';
+import { accountErrorText, providerAccounts } from '../lib/provider-accounts';
+import { isQuotaSpent, legacyQuotaValue } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon } from './icons';
 
@@ -21,6 +21,16 @@ export function providerAuthState(provider: RouterProvider): ProviderAccount['st
 
 export function isProviderAuthed(provider: RouterProvider): boolean {
   return provider.status?.is_authenticated === true && providerAuthState(provider) !== 'rejected';
+}
+
+/** A turn can run here now: signed in, and at least one signed-in account has quota left. */
+export function isProviderAvailable(provider: RouterProvider, now: number): boolean {
+  if (!isProviderAuthed(provider)) return false;
+  const accounts = providerAccounts(provider)
+    .filter(({ status }) => status.is_authenticated && status.auth_state !== 'rejected');
+  if (accounts.length === 0) return !isQuotaSpent(provider.limits, now);
+  return accounts.some((account) =>
+    !isQuotaSpent(account.limits ?? (account.is_primary ? provider.limits : null), now));
 }
 
 /**

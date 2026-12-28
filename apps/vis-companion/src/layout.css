@@ -200,6 +200,17 @@
   padding-inline: var(--layout-field-inset);
 }
 
+/* The model picker's search spans the logo rail and the names: its icon stands over the
+   logos and its text over the names. */
+@utility picker-search {
+  --layout-field-inset: var(--layout-lg);
+  --layout-gap: var(--layout-lg);
+
+  & > .rail-icon {
+    margin-right: var(--layout-gutter);
+  }
+}
+
 @utility rail-icon {
   display: grid;
   place-items: center;

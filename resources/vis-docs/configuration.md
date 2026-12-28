@@ -1052,7 +1052,7 @@ from their project.
 | Change | Timing |
 | --- | --- |
 | Paths and access | Use guided editors or edit files with a text editor. Changes apply next turn. |
-| Reasoning, verbosity, thinking summary, speed | Captured at message submission. Running and queued responses keep their values. |
+| Reasoning, verbosity, speed | Captured at message submission. Running and queued responses keep their values. |
 | Skills and MCP | Next lookup or call, even for known names. External calls in progress can finish. |
 | Skill off globally or locally | Removes it from discovery, `doc()`, prompt inventories, and slash commands. The agent keeps text it read. Filesystem rules still apply. |
 
@@ -1069,7 +1069,7 @@ terminal. The change applies only to the current session.
 
 ### Thinking modes
 
-**Simplified thinking modes** is on by default. The reasoning control cycles through quick,
+**Simplified thinking modes** is on by default. The reasoning slider in the model picker stops at quick,
 balanced, and deep. Turn it off to choose an exact model level. Vis saves `reasoning_effort`
 and sends the nearest supported level each turn after a model switch.
 
