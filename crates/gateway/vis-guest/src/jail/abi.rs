@@ -496,7 +496,8 @@ impl Managed {
         if rc == -libc::ECHILD {
             self.live = false;
         }
-        if rc == 0 || rc == -libc::ESRCH {
+        // EPIPE: the jail closed its control socket because it ends. The wait gives its status.
+        if rc == 0 || rc == -libc::ESRCH || rc == -libc::EPIPE {
             Ok(())
         } else {
             Err(io::Error::from_raw_os_error(

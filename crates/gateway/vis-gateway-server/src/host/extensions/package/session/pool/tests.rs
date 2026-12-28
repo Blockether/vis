@@ -275,12 +275,27 @@ ext.expose(proof, name="proof")
 "#,
     )
     .unwrap();
+    // The worker that reads this file dies. Its last words must stay in a log.
+    fs::write(
+        directory.join("broken.py"),
+        "import os\nos.write(2, b'no such device\\n')\nos._exit(3)\n",
+    )
+    .unwrap();
     let (_, user) = crate::host::runtime::host_roots(home).unwrap();
     let (mut rows, failed) = loose::pick(home, &user, Some(&root), SOURCES, runtime, resources)
         .await
         .unwrap();
-    assert_eq!((rows.len(), failed.len()), (1, 0), "{failed:?}");
+    let logs = worker_logs(home);
+    assert_eq!((rows.len(), failed.len()), (1, 1), "{failed:?} {logs:?}");
+    assert_eq!(logs, ["no such device\n"]);
     rows.pop().unwrap()
+}
+
+fn worker_logs(home: &Path) -> Vec<String> {
+    let days = fs::read_dir(crate::runtime_dir::logs(home)).unwrap();
+    days.flat_map(|day| fs::read_dir(day.unwrap().path()).unwrap())
+        .filter_map(|worker| fs::read_to_string(worker.unwrap().path().join("worker.log")).ok())
+        .collect()
 }
 
 const SOURCES: ConfigSources = ConfigSources {

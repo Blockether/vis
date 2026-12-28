@@ -1246,9 +1246,21 @@ fn failure_line(
         .map(|dir| dir.join("worker.log"))
         .filter(|log| log.is_file())
     {
+        if let Some(cause) = last_line(&log) {
+            line.push_str(&format!(" Last output: {cause:?}."));
+        }
         line.push_str(&format!(" Output: {}", log.display()));
     }
     line
+}
+
+/// The end of a worker log often names the cause, such as a refusal of the jail.
+fn last_line(log: &std::path::Path) -> Option<String> {
+    const SHOWN: usize = 300;
+    let bytes = std::fs::read(log).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
+    Some(line.trim().chars().take(SHOWN).collect())
 }
 
 fn stopped() -> Fault {
@@ -1494,6 +1506,7 @@ mod tests {
                 Some(&logs),
             );
             assert!(line.contains(expected), "{line}");
+            assert!(line.contains(" Last output: \"cause\". "), "{line}");
             assert!(line.contains(&log.display().to_string()), "{line}");
         }
     }

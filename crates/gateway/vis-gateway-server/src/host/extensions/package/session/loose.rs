@@ -174,6 +174,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
 }
 
 async fn declaration(
+    home: &Path,
     runtime: &Arc<Package>,
     resources: &Path,
     user: &Path,
@@ -207,17 +208,22 @@ async fn declaration(
         homes: Default::default(),
     };
     let descriptor = runtime.descriptor().clone();
-    let worker = PackageRuntime::new(
+    let mut peer = PackageRuntime::new(
         Arc::clone(runtime),
         run.clone(),
         run,
         Arc::new(launcher),
         Arc::new(NoCalls),
         Namespace(snapshot.id.clone()),
-    )
-    .start(descriptor, Role::Extension)
-    .await
-    .map_err(|error| io::Error::other(error.message))?;
+    );
+    // Without its standard error a refused start of the jail has no cause in any log.
+    if let Some(logs) = crate::host::runtime::worker_log_dir(home) {
+        peer = peer.with_logs(logs);
+    }
+    let worker = peer
+        .start(descriptor, Role::Extension)
+        .await
+        .map_err(|error| io::Error::other(error.message))?;
     let answer = async {
         let cap = worker
             .hello(Hello {
@@ -375,7 +381,7 @@ pub(super) async fn pick(
                 return None;
             }
             let _permit = permits.acquire().await;
-            Some(declaration(runtime, resources, user, snapshot, limits.clone()).await)
+            Some(declaration(home, runtime, resources, user, snapshot, limits.clone()).await)
         }));
     }
     let reads = join_all(reads).await;
