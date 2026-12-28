@@ -6,7 +6,6 @@ mod view;
 mod working_tree;
 
 pub(crate) use usage::session_usage;
-pub(super) use usage::usage_metrics;
 pub(super) use view::soul;
 use view::{SessionView, open_session};
 

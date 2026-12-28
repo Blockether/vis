@@ -4081,7 +4081,8 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
-    let cache = json!({"cached_tokens":12});
+    let cache = json!({"provider_id":"p", "model":"m", "is_fresh":true, "latest_age_ms":1,
+        "fresh_for_ms":300000, "window_size":8, "sample_count":1, "cache_read_tokens":12});
     let expected_cache = cache.clone();
     let turn = store
         .call(move |w| {
@@ -4107,7 +4108,7 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
                         input: Some(input),
                         ..Default::default()
                     }),
-                    request_health: Some(health),
+                    request_health: Some(serde_json::from_value(health)?),
                     ..Default::default()
                 })?;
             }

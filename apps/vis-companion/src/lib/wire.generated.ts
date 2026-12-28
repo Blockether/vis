@@ -20,7 +20,6 @@
 //   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/activity
 //   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/contract
 //   gateway.json/$defs/client_lease/properties/extensions/properties/packages/items
-//   gateway.json/$defs/context_updated_payload/properties/utilization
 //   gateway.json/$defs/decision_answer/properties/answers
 //   gateway.json/$defs/decision_answer/properties/usage
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions
@@ -76,7 +75,6 @@
 //   gateway.json/$defs/turn_request/properties/reasoning_default
 //   gateway.json/$defs/turn_request/properties/turn_features
 //   gateway.json/$defs/turn_start_data
-//   gateway.json/$defs/turn_utilization/properties/prompt_cache
 //   gateway.json/$defs/view_requests/properties/requests/items
 //   provider.json/$defs/limit_row/properties/subject
 //   runtime.json/$defs/binding_row/properties/contract
@@ -1648,7 +1646,6 @@ export interface HttpHeaders {
 /** The closed vocabulary of session events. */
 export type SessionEventType =
   | 'block.updated'
-  | 'context.updated'
   | 'event.elided'
   | 'extensions.reloaded'
   | 'notification'
@@ -2291,8 +2288,7 @@ export interface TurnUtilization {
   /** The last request in percent of the limit. */
   saturation: number;
   headroom_tokens: number;
-  /** What the provider read from its cache and why. */
-  prompt_cache?: { [key: string]: JsonValue };
+  prompt_cache?: PromptCacheReading;
 }
 
 /** One turn of a session as the turn routes answer it. */
@@ -2516,69 +2512,70 @@ export type SessionCreateRequest = {
 );
 
 export interface SessionUsage {
-  /** The usage rollup, or null when the session has no turns and no extension children. */
-  usage:
-    | {
-        /** Percent of all input that came from a provider cache. */
-        cache_read_share_percent?: number;
-        cost_usd: number;
-        duration_ms: number;
-        /** Usage of extension children at all depths. */
-        extensions?: {
-          cost_usd: number;
-          input_tokens: number;
-          iteration_count: number;
-          output_tokens: number;
-          session_count: number;
-        };
-        first_turn_at?: number;
-        fold_count: number;
-        health?: RequestHealth;
-        input_cache_read_tokens: number;
-        input_cache_write_tokens: number;
-        input_regular_tokens: number;
-        input_tokens: number;
-        iteration_count: number;
-        last_turn_at?: number;
-        /** The model of the last turn that had one. */
-        model?: string;
-        output_reasoning_tokens: number;
-        output_tokens: number;
-        prompt_cache_estimated_sample_count: number;
-        prompt_cache_expired_count: number;
-        prompt_cache_rebuild_count: number;
-        prompt_cache_reusable_tokens: number;
-        prompt_cache_reused_tokens: number;
-        prompt_cache_sample_count: number;
-        /** The provider of the last turn that had one. */
-        provider?: string;
-        /** Percent of the reusable earlier input that came from a provider cache. */
-        reusable_prefix_coverage_percent?: number;
-        reusable_prefix_estimated: boolean;
-        /** Usage of Council subagents at all depths. */
-        subagents?: {
-          active_count: number;
-          agent_count: number;
-          cost_usd: number;
-          input_tokens: number;
-          iteration_count: number;
-          output_tokens: number;
-        };
-        tool_call_count: number;
-        tool_failure_count: number;
-        total_cost_usd: number;
-        turn_count: number;
-      }
-    | null;
+  /** Null when the session has no turns and no extension children. */
+  usage: SessionUsageTotals | null;
 }
 
-/** A model call that summarized earlier work, because the input reached the threshold or the provider refused it as too long. */
-export interface EmergencySummary {
+/** The usage of all turns of a session. */
+export interface SessionUsageTotals {
+  /** Percent of all input that came from a provider cache. */
+  cache_read_share_percent?: number;
+  cost_usd: number;
+  duration_ms: number;
+  /** Usage of extension children at all depths. */
+  extensions?: {
+    cost_usd: number;
+    input_tokens: number;
+    iteration_count: number;
+    output_tokens: number;
+    session_count: number;
+  };
+  first_turn_at?: number;
+  fold_count: number;
+  health?: RequestHealth;
+  input_cache_read_tokens: number;
+  input_cache_write_tokens: number;
+  input_regular_tokens: number;
+  input_tokens: number;
+  iteration_count: number;
+  last_turn_at?: number;
+  /** The model of the last turn that had one. */
+  model?: string;
+  output_reasoning_tokens: number;
+  output_tokens: number;
+  prompt_cache_estimated_sample_count: number;
+  prompt_cache_expired_count: number;
+  prompt_cache_rebuild_count: number;
+  prompt_cache_reusable_tokens: number;
+  prompt_cache_reused_tokens: number;
+  prompt_cache_sample_count: number;
+  /** The provider of the last turn that had one. */
+  provider?: string;
+  /** Percent of the reusable earlier input that came from a provider cache. */
+  reusable_prefix_coverage_percent?: number;
+  reusable_prefix_estimated: boolean;
+  /** Usage of Council subagents at all depths. */
+  subagents?: {
+    active_count: number;
+    agent_count: number;
+    cost_usd: number;
+    input_tokens: number;
+    iteration_count: number;
+    output_tokens: number;
+  };
+  tool_call_count: number;
+  tool_failure_count: number;
+  total_cost_usd: number;
+  turn_count: number;
+}
+
+/** A model call that the gateway made beside a step. */
+export interface SideCall {
   /** Unix milliseconds. */
   created_at: number;
   provider: string;
   model: string;
-  /** The tokens of the summary call. */
+  /** The tokens of the call. */
   tokens: {
     /** All input, also the cached part. */
     input: number;
@@ -2629,32 +2626,104 @@ export interface RequestHealth {
   budget_overage_tokens?: number;
   /** What the breakdown splits: the request as it was sent, or its messages and tools. */
   counted_projection?: 'prepared-request' | 'logical-request';
+  /** Where the breakdown comes from: a count of the provider, or an estimate from the size of the text. */
+  token_count_source?: 'anthropic-count-tokens' | 'byte-estimate';
+  /** The model that the count is for. */
+  token_count_model?: string;
   /** The parts of the reported input. */
-  breakdown?: {
-    label: string;
-    tokens: number;
-    path?: string;
-  }[];
+  breakdown?: HealthPart[];
   /** The other filesystem roots of the session. */
-  roots?: {
-    path: string;
-    /** The guidance file of the root. */
-    guidance?:
-      | {
-          status: 'available';
-          path: string;
-          /** An estimate. */
-          tokens: number;
-        }
-      | {
-          status: 'missing' | 'error';
-        };
-  }[];
+  roots?: HealthRoot[];
   root_count?: number;
   /** How many roots have a guidance file with a token estimate. */
   estimated_root_count?: number;
-  /** The summary calls before this model call. */
-  emergency_summaries?: EmergencySummary[];
+  /** The calls before this model call that summarized earlier work, because the input reached the threshold or the provider refused it as too long. */
+  emergency_summaries?: SideCall[];
+  /** The calls that kept the prompt cache of the provider warm before this model call. */
+  cache_warms?: SideCall[];
+  /** The folds between the previous model call and this one. */
+  fold_events?: FoldEvent[];
+}
+
+/** One source of the input. */
+export interface HealthPart {
+  label: string;
+  tokens: number;
+  path?: string;
+}
+
+/** A filesystem root beside the project folder. */
+export interface HealthRoot {
+  path: string;
+  /** The guidance file of the root. */
+  guidance?:
+    | {
+        status: 'available';
+        path: string;
+        /** An estimate. */
+        tokens: number;
+      }
+    | {
+        status: 'missing' | 'error';
+      };
+}
+
+/** How near the input is to the size at which Vis compresses the session. */
+export type ContextPressure = 'normal' | 'advisory' | 'urgent' | 'required';
+
+/** What one fold did. */
+export interface FoldEvent {
+  /** Who asked: the model, the threshold, or the provider that refused the input. */
+  fold_kind: 'manual' | 'proactive' | 'emergency';
+  outcome: 'applied' | 'unchanged' | 'rejected';
+  /** The revision of the folds of the session after it. */
+  fold_revision: number;
+  /** The measured input of the last model call before the fold. */
+  before_input_tokens: number | null;
+  /** The input size at which Vis compresses the session. */
+  budget_tokens: number;
+  /** How full the context was. */
+  hint_before: ContextPressure | null;
+  /** The model saw a hint about the full context before the fold. */
+  hint_emitted_before: boolean;
+  estimated_before_input_tokens?: number;
+  estimated_after_input_tokens?: number;
+  /** Below 0 when the text of the fold is longer than what it replaces. */
+  estimated_reduction_tokens?: number;
+  /** Why there is no estimate. */
+  estimate_unavailable?: string;
+  /** The measured input of the next model call. */
+  after_input_tokens: number | null;
+  /** The measured change. */
+  measured_delta_tokens?: number;
+  /** How full the context is after the fold. */
+  hint_after: ContextPressure | null;
+  /** The model saw a hint about the full context after the fold. */
+  hint_emitted: boolean;
+  /** The start of the next input that the provider could read from its cache. */
+  reusable_prefix_tokens: number | null;
+  /** The input that the provider read from its cache. */
+  cache_read_tokens: number | null;
+}
+
+/** What the provider read from its prompt cache for the last requests of a model. */
+export interface PromptCacheReading {
+  provider_id: string;
+  model: string;
+  /** The last request is recent enough for the cache. */
+  is_fresh: boolean;
+  latest_age_ms: number;
+  fresh_for_ms: number;
+  /** How many requests count at most. */
+  window_size: number;
+  /** How many recent requests count. */
+  sample_count: number;
+  /** How many of them read from the cache. */
+  hit_requests?: number;
+  input_tokens?: number;
+  cache_read_tokens?: number;
+  token_read_percent?: number;
+  request_hit_percent?: number;
 }
 
 export type TaskBaseline = {
@@ -4011,12 +4080,6 @@ export type McpAppRpcAnswer =
 
 /** Result of the app operation in `envelope`. */
 export type AppDoorAnswer = { [key: string]: JsonValue };
-
-/** The payload of context.updated: the new context use of the session. */
-export interface ContextUpdatedPayload {
-  /** The context use of the session. */
-  utilization: { [key: string]: JsonValue };
-}
 
 /** The payload of extensions.reloaded. */
 export interface ExtensionsReloadedPayload {

@@ -791,13 +791,6 @@ const OPEN: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "The engine adds fields, so a client reads only the fields that it knows.",
-        &[
-            "gateway.json/$defs/context_updated_payload/properties/utilization",
-            "gateway.json/$defs/turn_utilization/properties/prompt_cache",
-        ],
-    ),
-    (
         "Another standard owns this shape.",
         &[
             "gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result",

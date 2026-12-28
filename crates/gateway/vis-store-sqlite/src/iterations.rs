@@ -7,13 +7,15 @@ use crate::{
 use rusqlite::{Connection, Row, params};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use vis_codec::etag::sha256_hex;
 use vis_contract::{
     calls::StoredCall,
     council::{CouncilOrigin, CouncilPublication},
     foreign,
+    open::fitting_rows,
     steps::StepUserInput,
+    usage::{HealthRoot, StoredHealth},
 };
 
 fn link_council_source(
@@ -90,7 +92,7 @@ fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
         llm_full_duration_ms: r.get("llm_full_duration_ms")?,
         finished_at: r.get("finished_at")?,
         user_input: user_input(r)?,
-        request_health: json_col(r, "request_health")?,
+        request_health: health(r)?,
         llm_actual_provider: provider.clone(),
         llm_actual_model: model.clone(),
         provider,
@@ -138,33 +140,41 @@ fn routing_summary(
     })
 }
 
+/// The request health of a step. A row that is not an object reads as empty.
+pub(crate) fn health(r: &Row<'_>) -> rusqlite::Result<Option<StoredHealth>> {
+    let saved: Option<String> = r.get("request_health")?;
+    let health = saved.as_deref().map(foreign::read).transpose();
+    health.map_err(|error| crate::column_error(r, "request_health", error))
+}
+
+/// The roots of a digest. Equal roots of many steps are one row.
+pub(crate) fn roots(db: &Connection, digest: &str) -> Result<Vec<HealthRoot>> {
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct Saved(#[serde(deserialize_with = "fitting_rows")] Vec<HealthRoot>);
+    let saved = one(
+        db,
+        "SELECT roots FROM request_roots WHERE digest=?1",
+        [digest],
+        |r| json_col::<Saved>(r, "roots"),
+    )?;
+    Ok(saved.flatten().map_or_else(Vec::new, |saved| saved.0))
+}
+
 fn add_details(db: &Connection, iterations: &mut [Iteration]) -> Result<()> {
-    if iterations.is_empty() {
-        return Ok(());
-    }
-    let mut roots = BTreeMap::new();
-    for batch in iterations.chunks(500) {
-        let digests = serde_json::to_string(
-            &batch
-                .iter()
-                .filter_map(|i| i.request_health.as_ref()?.get("roots-digest")?.as_str())
-                .collect::<BTreeSet<_>>(),
-        )?;
-        if digests != "[]" {
-            roots.extend(rows(db,"SELECT digest,roots FROM request_roots WHERE digest IN (SELECT value FROM json_each(?1))",[digests],|r|Ok((r.get::<_,String>(0)?,json_col(r,"roots")?.unwrap_or(Value::Array(Vec::new())))))?);
-        }
-    }
+    let mut known = BTreeMap::new();
     for it in iterations {
-        if let Some(health) = it.request_health.as_mut().and_then(Value::as_object_mut)
-            && let Some(Value::String(digest)) = health.remove("roots-digest")
+        if let Some(health) = &mut it.request_health
+            && let Some(digest) = health.roots_digest.take()
         {
-            health.insert(
-                "roots".into(),
-                roots
-                    .get(&digest)
-                    .cloned()
-                    .unwrap_or(Value::Array(Vec::new())),
-            );
+            let shared = match known.entry(digest) {
+                Entry::Occupied(shared) => shared.into_mut(),
+                Entry::Vacant(place) => {
+                    let shared = roots(db, place.key())?;
+                    place.insert(shared)
+                }
+            };
+            health.roots = Some(shared.clone());
         }
         it.llm_routing = routing_summary(
             route(
@@ -219,38 +229,25 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String
     let Some(mut health) = input.request_health.clone() else {
         return Ok(None);
     };
-    if input
-        .tokens
-        .as_ref()
-        .and_then(|t| t.input)
-        .unwrap_or_default()
-        <= 0
-    {
-        let Some(fields) = health.as_object_mut() else {
-            return Ok(None);
+    let tokens = input.tokens.as_ref().and_then(|tokens| tokens.input);
+    if tokens.unwrap_or_default() <= 0 {
+        // Without a measured input only what happened beside the call has a meaning.
+        let beside = StoredHealth {
+            cache_warms: health.cache_warms,
+            fold_events: health.fold_events,
+            ..StoredHealth::default()
         };
-        fields.retain(|key, value| {
-            matches!(key.as_str(), "cache-warms" | "fold_events")
-                && value.as_array().is_some_and(|items| !items.is_empty())
-        });
-        return (!fields.is_empty())
-            .then(|| payload::pack(&health))
-            .transpose();
+        let is_empty = beside == StoredHealth::default();
+        return (!is_empty).then(|| payload::pack(&beside)).transpose();
     }
-    if let Some(obj) = health.as_object_mut()
-        && obj
-            .get("roots")
-            .and_then(Value::as_array)
-            .is_some_and(|v| !v.is_empty())
-        && let Some(roots) = obj.remove("roots")
-    {
+    if let Some(roots) = health.roots.take_if(|roots| !roots.is_empty()) {
         let roots = payload::pack(&roots)?;
         let digest = sha256_hex(roots.as_ref());
         db.execute(
             "INSERT INTO request_roots(digest,roots) VALUES (?1,?2) ON CONFLICT(digest) DO NOTHING",
             params![digest, roots],
         )?;
-        obj.insert("roots-digest".into(), digest.into());
+        health.roots_digest = Some(digest);
     }
     Ok(Some(payload::pack(&health)?))
 }
@@ -362,25 +359,10 @@ impl SqliteStore {
     }
 }
 
-/// The part of a request health with the calls that kept the prompt cache of the provider warm.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
-struct WarmedHealth {
-    #[serde(deserialize_with = "foreign::rows")]
-    cache_warms: Vec<Warm>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
-struct Warm {
-    #[serde(deserialize_with = "foreign::number")]
-    cost_usd: Option<f64>,
-}
-
 /// Cache warm cost that a step's request health carries.
-fn cache_warm_cost(health: Option<&Value>) -> f64 {
-    let health: WarmedHealth = health.map(foreign::view).unwrap_or_default();
-    let costs = health.cache_warms.iter().filter_map(|warm| warm.cost_usd);
+fn cache_warm_cost(health: Option<&StoredHealth>) -> f64 {
+    let warms = health.map_or(&[][..], |health| &health.cache_warms);
+    let costs = warms.iter().filter_map(|warm| warm.cost_usd);
     let cost = costs
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
         .sum::<f64>();

@@ -33,13 +33,11 @@ use vis_contract::{
     calls::Unfinished,
     content::Block,
     event::{
-        ContextUpdated, Payload, StepTextField, TurnEnded, TurnFile, TurnProgress,
-        TurnProgressError, TurnStarted,
+        Payload, StepTextField, TurnEnded, TurnFile, TurnProgress, TurnProgressError, TurnStarted,
     },
     foreign,
     ids::{BlockId, StepId},
     nullable::Nullable,
-    open::Object,
     steps::{
         FaultDetail, IterationAttachment, StepBlock, StepError, StepRecord, StepStatus,
         StepUserInput,
@@ -376,10 +374,6 @@ pub trait Policy {
     }
     /// Native hosts supply a unique stable ID for the saved answer block.
     fn answer_block_id(&self) -> Option<String> {
-        None
-    }
-    /// The live session snapshot, published after terminal and before queue drain.
-    fn utilization(&self) -> Option<Object> {
         None
     }
 }
@@ -1754,10 +1748,6 @@ impl<P: Policy> Driver<'_, P> {
             ..TurnEnded::new(self.run.turn_id.as_str().into(), outcome.status)
         };
         self.emit(end.into()).await?;
-        if let Some(utilization) = self.ports.policy.utilization() {
-            let context = ContextUpdated { utilization };
-            self.emit(Payload::ContextUpdated(context)).await?;
-        }
         Ok(())
     }
 }

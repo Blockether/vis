@@ -715,9 +715,8 @@ pub struct TurnUtilization {
     /// The last request in percent of the limit.
     pub saturation: u64,
     pub headroom_tokens: u64,
-    /// What the provider read from its cache and why. The engine adds fields.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt_cache: Option<crate::open::Object>,
+    pub prompt_cache: Option<crate::usage::PromptCacheReading>,
 }
 
 impl TurnUtilization {

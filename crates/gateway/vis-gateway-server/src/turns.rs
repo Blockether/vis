@@ -14,6 +14,7 @@ use vis_contract::{
     sessions::SessionRole,
     steps::{IterationAttachment, StepRevision, StepUserInput},
     turns::{RequestFile, TurnCost, TurnList, TurnSettledStatus as Settled},
+    usage::{HealthRoot, StoredHealth},
 };
 use vis_llm::pricing as cost;
 mod audio;
@@ -223,20 +224,22 @@ struct Observation {
     terminal_content: Option<Vec<Block>>,
     selected: Option<canonical::Route>,
     cost: Option<cost::Breakdown>,
-    request_health: Option<usage::RequestHealth>,
+    request_health: Option<usage::StepHealth>,
     /// Calls made beside the request: their price joins the turn total, their tokens stay out
     /// of the measurement.
-    side_calls: Vec<compaction::usage::SideCall>,
+    side_calls: Vec<compaction::usage::PricedCall>,
 }
 impl Observation {
     fn take_usage(
         &mut self,
         record: &Record,
     ) -> (
-        Option<usage::RequestHealth>,
-        Vec<compaction::usage::SideCall>,
+        Option<usage::StepHealth>,
+        Vec<compaction::usage::PricedCall>,
     ) {
-        let health = matches!(record, Record::Step(step) if step.usage.is_some() || self.request_health.as_ref().is_some_and(|h|h.fields.get("fold_events").is_some()))
+        let has_folds = |health: &usage::StepHealth| !health.saved.fold_events.is_empty();
+        let has_folds = self.request_health.as_ref().is_some_and(has_folds);
+        let health = matches!(record, Record::Step(step) if has_folds || step.usage.is_some())
             .then(|| self.request_health.take())
             .flatten();
         (health, core::mem::take(&mut self.side_calls))
@@ -2442,8 +2445,8 @@ impl driver::Journal for NativeTurns {
 
 /// What a record takes with it: its request health, side calls and delivered messages.
 type Observed = (
-    Option<usage::RequestHealth>,
-    Vec<compaction::usage::SideCall>,
+    Option<usage::StepHealth>,
+    Vec<compaction::usage::PricedCall>,
     Option<Vec<StepUserInput>>,
 );
 
@@ -2463,14 +2466,13 @@ impl<'a> CancelCurrent<'a> {
 
 /// Add the costs of the cache warms and of the side calls to the request health.
 fn with_side_costs(
-    health: Option<usage::RequestHealth>,
+    health: Option<usage::StepHealth>,
     warms: &[WarmCost],
-    side: &[compaction::usage::SideCall],
-) -> Option<usage::RequestHealth> {
+    side: &[compaction::usage::PricedCall],
+) -> Option<usage::StepHealth> {
     let mut health = health.or_else(|| (!warms.is_empty()).then(Default::default))?;
-    let warms = warms.iter().map(|warm| warm.fields()).collect();
-    usage::add(&mut health.fields, "cache-warms", Value::Array(warms));
-    compaction::usage::attach(&mut health.fields, side);
+    health.saved.cache_warms = warms.iter().map(WarmCost::saved).collect();
+    health.saved.emergency_summaries = side.iter().map(|side| side.call.clone()).collect();
     Some(health)
 }
 
@@ -2483,7 +2485,7 @@ impl NativeTurns {
         };
         let position = step.map(|step| step.position);
         let mut cost = step.and_then(|step| self.step_cost(step, health.as_ref()));
-        for price in side.iter().filter_map(compaction::usage::SideCall::cost) {
+        for price in side.iter().filter_map(|side| side.cost) {
             cost.get_or_insert_default().add(price);
         }
         let warmer = self.0.warmers.lock().get(&run.session_id).cloned();
@@ -2585,7 +2587,7 @@ impl NativeTurns {
     fn step_cost(
         &self,
         step: &vis_engine::transcript::Step,
-        health: Option<&usage::RequestHealth>,
+        health: Option<&usage::StepHealth>,
     ) -> Option<cost::Breakdown> {
         let route = step
             .assistant
@@ -2878,7 +2880,7 @@ struct TurnPolicy {
     /// What the turn cost before the restart that it resumes from.
     spent_before: f64,
     sections: Vec<prompt::Section>,
-    roots: Vec<Value>,
+    roots: Vec<HealthRoot>,
     turn_prompt: Lock<Option<prompt::Section>>,
     runtime: Option<Runtime>,
     cache_state: Option<vis_store::SessionStateId>,
@@ -2942,30 +2944,26 @@ impl TurnPolicy {
             self.record_pressure(request, budget, tokens.input).await;
             let now = self.host.wall_ms();
             let mut slot = self.state.lock().await;
-            let mut fields = usage::health(
+            let mut saved = usage::health(
                 request,
                 &self.sections,
                 self.turn_prompt.lock().as_ref(),
                 budget,
-                tokens.input,
                 reply.continuation.exact_input_count.as_ref(),
             );
-            if let Some(before) = before_fold.filter(|_| tokens.input > 0) {
-                usage::add(&mut fields, "before_fold_input_tokens", json!(before));
-            }
-            let estimate = reply.continuation.estimated_input_tokens;
-            vis_engine::request_health::add_diagnostics(&mut fields, &self.roots, estimate);
+            saved.before_fold_input_tokens = before_fold.filter(|_| tokens.input > 0);
+            saved.roots = Some(self.roots.clone());
+            saved.estimated_input_tokens = reply.continuation.estimated_input_tokens;
             let cache = route.filter(|_| tokens.input > 0).map(|route| {
                 let sent_at = self.sent_at.get().unwrap_or(now);
-                let measured = slot.cache_meter.record(route, tokens, sent_at, now);
-                usage::add(&mut fields, "prompt_cache", measured);
+                saved.prompt_cache = Some(slot.cache_meter.record(route, tokens, sent_at, now));
                 usage::observe_cache(&mut slot.cache, request, route, tokens, now)
             });
             if let Some((reusable, _)) = cache {
                 self.log_lost_cache(request, route, tokens, reusable, now);
             }
             self.audit
-                .settle(&mut fields, Some(tokens), budget.auto_compress_above, cache);
+                .settle(&mut saved, Some(tokens), budget.auto_compress_above, cache);
             let tier = route.and_then(|route| {
                 vis_llm_providers::presets::CodexTier::requested(
                     &route.provider,
@@ -2976,27 +2974,23 @@ impl TurnPolicy {
             slot.observations
                 .entry(request.run.turn_id.clone())
                 .or_default()
-                .request_health = Some(usage::RequestHealth {
-                fields,
-                cache,
-                tier,
-            });
+                .request_health = Some(usage::StepHealth { saved, cache, tier });
         } else {
             // Do not attribute this batch to a later, unrelated provider sample.
-            let mut fields = json!({});
+            let mut saved = StoredHealth::default();
             let budget =
                 self.context_budget(request, reply.route.as_ref().or(request.route.as_ref()));
             self.audit
-                .settle(&mut fields, None, budget.auto_compress_above, None);
-            if fields.get("fold_events").is_some() {
+                .settle(&mut saved, None, budget.auto_compress_above, None);
+            if !saved.fold_events.is_empty() {
                 self.state
                     .lock()
                     .await
                     .observations
                     .entry(request.run.turn_id.clone())
                     .or_default()
-                    .request_health = Some(usage::RequestHealth {
-                    fields,
+                    .request_health = Some(usage::StepHealth {
+                    saved,
                     ..Default::default()
                 });
             }

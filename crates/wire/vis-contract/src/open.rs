@@ -46,6 +46,18 @@ pub fn or_default<'de, T: Default + DeserializeOwned, D: Deserializer<'de>>(
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// The same for a list. A row of another shape is left out.
+///
+/// # Errors
+/// The value is not JSON.
+pub fn fitting_rows<'de, T: DeserializeOwned, D: Deserializer<'de>>(
+    rows: D,
+) -> Result<Vec<T>, D::Error> {
+    let rows: Vec<Value> = or_default(rows)?;
+    let fitting = rows.into_iter().map(serde_json::from_value);
+    Ok(fitting.filter_map(Result::ok).collect())
+}
+
 /// The value of `fields`, without the fields that alone do not fit. `None` when a needed one
 /// does not.
 pub(crate) fn fitting<T: DeserializeOwned>(

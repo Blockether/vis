@@ -23,6 +23,7 @@ use vis_contract::{
     sessions::ModelPref,
     steps::Step,
     turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnTokens},
+    usage::UsageTotals,
 };
 use vis_engine::queue::Status;
 use vis_gateway_core::automation::RunFilter;
@@ -908,28 +909,6 @@ fn apply_changes(before: &Settings, changes: &SettingChanges) -> Settings {
     next
 }
 
-/// The tokens and the cost of a session, with its subagents and extensions.
-#[derive(serde::Serialize)]
-struct UsageAnswer {
-    #[serde(flatten)]
-    usage: db::SessionUsage,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    health: Option<HealthAnswer>,
-    total_cost_usd: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subagents: Option<db::SubagentUsage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extensions: Option<db::ExtensionUsage>,
-}
-
-#[derive(serde::Serialize)]
-struct HealthAnswer {
-    #[serde(flatten)]
-    measured: db::RequestHealth,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    projected_input_tokens: Option<u64>,
-}
-
 fn turn_request(row: &db::Turn) -> Option<String> {
     match &row.council {
         None => row.user_request.clone(),
@@ -1425,35 +1404,22 @@ impl Store for NativeStore {
             )?)?))
         })
     }
-    fn session_usage(&self, id: String) -> StoreFuture<'_, Option<Value>> {
+    fn session_usage(&self, id: String) -> StoreFuture<'_, Option<UsageTotals>> {
         self.call(move |w| {
             let extensions = w.db.session_extension_usage(&id)?;
             let Some(mut usage) = w.db.session_usage(&id, extensions.is_some())? else {
                 return Ok(None);
             };
             let subagents = w.db.session_subagent_usage(&id)?;
-            let total_cost_usd = usage.cost_usd
+            usage.total_cost_usd = usage.cost_usd
                 + subagents.as_ref().map_or(0.0, |u| u.cost_usd)
                 + extensions.as_ref().map_or(0.0, |u| u.cost_usd);
-            let health = match usage.health.take() {
-                Some(measured) => Some(HealthAnswer {
-                    projected_input_tokens: if measured.stale {
-                        w.projected_input(&id)?
-                    } else {
-                        None
-                    },
-                    measured,
-                }),
-                None => None,
-            };
-            let answer = UsageAnswer {
-                usage,
-                health,
-                total_cost_usd,
-                subagents,
-                extensions,
-            };
-            Ok(Some(serde_json::to_value(answer)?))
+            if let Some(health) = usage.health.as_mut().filter(|health| health.stale) {
+                health.projected_input_tokens = w.projected_input(&id)?;
+            }
+            usage.subagents = subagents;
+            usage.extensions = extensions;
+            Ok(Some(usage))
         })
     }
     fn session_turns(&self, id: String) -> StoreFuture<'_, Vec<Turn>> {

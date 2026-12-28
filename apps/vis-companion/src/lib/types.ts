@@ -7,7 +7,6 @@ import type {
   RequestKind,
   SessionAttached as WireSessionAttached,
   SessionSlashes,
-  SessionUsage,
   Settings,
   Step,
   StepBlock,
@@ -61,13 +60,6 @@ export interface GatewayConn {
    */
   pinned?: boolean;
 }
-
-/**
- * GET /v1/sessions/:sid/usage — the whole-life rollup for one session. Fetched
- * on demand only and deliberately absent from the session list; the gateway
- * memoizes each decoded iteration's tool-call tally.
- */
-export type SessionUsageTotals = NonNullable<SessionUsage['usage']>;
 
 export type SlashCommand = SessionSlashes['commands'][number];
 

@@ -20,7 +20,6 @@ crate::vocab::vocabulary! {
     /// `gateway.json` `/$defs/session_event_type`.
     Kind {
         BlockUpdated => "block.updated",
-        ContextUpdated => "context.updated",
         EventElided => "event.elided",
         ExtensionsReloaded => "extensions.reloaded",
         Notification => "notification",
@@ -200,15 +199,6 @@ impl BlockUpdated {
             run: None,
         }
     }
-}
-
-/// The payload of context.updated: the new context use of the session.
-/// `gateway.json` `/$defs/context_updated_payload`.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ContextUpdated {
-    /// The context use of the session. The engine adds fields, so a client reads only the fields
-    /// that it knows.
-    pub utilization: crate::open::Object,
 }
 
 /// A stream could not send a frame. Advance to its sequence and read the affected state again.
@@ -1559,7 +1549,6 @@ pub struct VoiceUtterance {
 #[serde(untagged)]
 pub enum Payload {
     BlockUpdated(BlockUpdated),
-    ContextUpdated(ContextUpdated),
     EventElided(EventElided),
     ExtensionsReloaded(ExtensionsReloaded),
     Notification(Notification),
@@ -1616,7 +1605,6 @@ impl Payload {
     pub const fn kind(&self) -> Kind {
         match self {
             Self::BlockUpdated(_) => Kind::BlockUpdated,
-            Self::ContextUpdated(_) => Kind::ContextUpdated,
             Self::EventElided(_) => Kind::EventElided,
             Self::ExtensionsReloaded(_) => Kind::ExtensionsReloaded,
             Self::Notification(_) => Kind::Notification,
@@ -1678,7 +1666,6 @@ impl Payload {
         use serde::Deserialize;
         Ok(match kind {
             Kind::BlockUpdated => Self::BlockUpdated(Deserialize::deserialize(frame)?),
-            Kind::ContextUpdated => Self::ContextUpdated(Deserialize::deserialize(frame)?),
             Kind::EventElided => Self::EventElided(Deserialize::deserialize(frame)?),
             Kind::ExtensionsReloaded => Self::ExtensionsReloaded(Deserialize::deserialize(frame)?),
             Kind::Notification => Self::Notification(Deserialize::deserialize(frame)?),
@@ -1748,8 +1735,8 @@ impl Payload {
     pub const fn turn_id(&self) -> Option<&crate::ids::TurnId> {
         match self {
             Self::BlockUpdated(event) => Some(&event.turn_id),
-            Self::ContextUpdated(_)
-            | Self::ExtensionsReloaded(_)
+            Self::EventElided(event) => event.turn_id.as_ref(),
+            Self::ExtensionsReloaded(_)
             | Self::Notification(_)
             | Self::ProviderLimitsChanged(_)
             | Self::QueuePaused(_)
@@ -1776,7 +1763,6 @@ impl Payload {
             | Self::ViewPatch(_)
             | Self::VoiceInputOverflow(_)
             | Self::VoiceUtterance(_) => None,
-            Self::EventElided(event) => event.turn_id.as_ref(),
             Self::SessionPromptSuggested(event) => Some(&event.turn_id),
             Self::SpeechCommitted(event) => Some(&event.turn_id),
             Self::SpeechInvalidated(event) => Some(&event.turn_id),

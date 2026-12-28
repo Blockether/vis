@@ -2,11 +2,11 @@
 
 use super::*;
 
-use serde::Deserialize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use vis_codec::lock::Lock;
-use vis_contract::context::{
-    OmittedImages, SessionContext, Utilization, VersionControl, VersionControlKind,
+use vis_contract::{
+    context::{OmittedImages, SessionContext, Utilization, VersionControl, VersionControlKind},
+    usage::StoredHealth,
 };
 use vis_engine::context::PublicFacts;
 use vis_gateway_core::{
@@ -153,13 +153,6 @@ impl NativeStore {
     }
 }
 
-/// The limits that a stored step keeps from its request.
-#[derive(Deserialize)]
-struct StepLimits {
-    model_input_limit: u64,
-    budget_tokens: u64,
-}
-
 fn utilization(db: &dyn db::Store, sid: &str) -> db::Result<Option<Utilization>> {
     let pressure = db.session_pressure(sid)?;
     let saved = pressure
@@ -178,12 +171,11 @@ fn utilization(db: &dyn db::Store, sid: &str) -> db::Result<Option<Utilization>>
     Ok(measured)
 }
 
-fn last_step((tokens, health): (i64, Value)) -> Option<Utilization> {
-    let limits: StepLimits = serde_json::from_value(health).ok()?;
+fn last_step((tokens, health): (i64, StoredHealth)) -> Option<Utilization> {
     Some(Utilization {
         latest_measured_input_tokens: u64::try_from(tokens).ok(),
-        model_input_limit: Some(limits.model_input_limit),
-        auto_compress_above: Some(limits.budget_tokens),
+        model_input_limit: Some(health.model_input_limit?),
+        auto_compress_above: Some(health.budget_tokens?),
         ..Utilization::default()
     })
 }
@@ -716,7 +708,11 @@ mod tests {
                     input: Some(tokens),
                     ..Default::default()
                 }),
-                request_health: Some(json!({"model_input_limit":1000000,"budget_tokens":900000})),
+                request_health: Some(StoredHealth {
+                    model_input_limit: Some(1_000_000),
+                    budget_tokens: Some(900_000),
+                    ..StoredHealth::default()
+                }),
                 ..Default::default()
             })
             .unwrap();

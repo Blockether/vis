@@ -7,9 +7,14 @@ use crate::{
     image_tokens,
 };
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::VecDeque;
-use vis_contract::turns::TurnUtilization;
+use vis_contract::{
+    turns::TurnUtilization,
+    usage::{
+        CountedProjection, HealthPart, PromptCacheReading, StoredHealth, TokenCountSource, percent,
+    },
+};
 use vis_llm_providers::{
     canonical::{
         CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, MessageKind, Role, Route,
@@ -18,7 +23,7 @@ use vis_llm_providers::{
     presets::prompt_cache_ttl,
 };
 
-const CACHE_WINDOW: usize = 8;
+const CACHE_WINDOW: u64 = 8;
 const CACHE_FRESH_MS: u64 = 300_000;
 
 #[derive(Debug, Default)]
@@ -31,33 +36,15 @@ struct Reading {
     read: u64,
 }
 
-/// What the provider read from its prompt cache for the last requests of a route.
-#[derive(Serialize)]
-struct PromptCache<'a> {
-    kind: &'static str,
-    provider_id: &'a str,
-    model: &'a str,
-    is_fresh: bool,
-    latest_age_ms: u64,
-    fresh_for_ms: u64,
-    window_size: usize,
-    sample_count: u64,
-    #[serde(flatten)]
-    hits: Option<CacheHits>,
-}
-
-#[derive(Serialize)]
-struct CacheHits {
-    hit_requests: u64,
-    input_tokens: u64,
-    cache_read_tokens: u64,
-    token_read_percent: u64,
-    request_hit_percent: u64,
-}
-
 impl CacheMeter {
     /// A snapshot of measured usage, not an estimate of what the next request can reuse.
-    pub fn record(&mut self, route: &Route, usage: &Usage, start: u64, now: u64) -> Value {
+    pub fn record(
+        &mut self,
+        route: &Route,
+        usage: &Usage,
+        start: u64,
+        now: u64,
+    ) -> PromptCacheReading {
         let fresh = |at| now.saturating_sub(at) <= CACHE_FRESH_MS;
         self.0
             .retain(|(_, samples)| samples.back().is_some_and(|s| fresh(s.start)));
@@ -75,7 +62,7 @@ impl CacheMeter {
             input,
             read: usage.cache_read.min(input),
         });
-        if samples.len() > CACHE_WINDOW {
+        if u64::try_from(samples.len()).is_ok_and(|kept| kept > CACHE_WINDOW) {
             samples.pop_front();
         }
         let (count, hits, input, read) = samples.iter().filter(|s| fresh(s.start)).fold(
@@ -89,31 +76,27 @@ impl CacheMeter {
                 )
             },
         );
-        let age = now.saturating_sub(start);
-        let percent =
-            |part: u64, total: u64| (100.0 * part as f64 / total.max(1) as f64).round() as u64;
-        let result = json!(PromptCache {
-            kind: "provider-prompt-cache",
-            provider_id: &route.provider,
-            model: &route.model,
+        let hit = |number: u64| (count > 0).then_some(number);
+        let share = |part, total| hit(percent(part, total).unwrap_or_default());
+        let reading = PromptCacheReading {
+            provider_id: route.provider.clone(),
+            model: route.model.clone(),
             is_fresh: fresh(start),
-            latest_age_ms: age,
+            latest_age_ms: now.saturating_sub(start),
             fresh_for_ms: CACHE_FRESH_MS,
             window_size: CACHE_WINDOW,
             sample_count: count,
-            hits: (count > 0).then(|| CacheHits {
-                hit_requests: hits,
-                input_tokens: input,
-                cache_read_tokens: read,
-                token_read_percent: percent(read, input),
-                request_hit_percent: percent(hits, count),
-            }),
-        });
+            hit_requests: hit(hits),
+            input_tokens: hit(input),
+            cache_read_tokens: hit(read),
+            token_read_percent: share(read, input),
+            request_hit_percent: share(hits, count),
+        };
         self.0.push_back((route.clone(), samples));
         if self.0.len() > crate::cache::ROUTE_LIMIT {
             self.0.pop_front();
         }
-        result
+        reading
     }
 }
 
@@ -443,16 +426,6 @@ pub fn estimate_text(text: &str) -> u64 {
     estimate(text.len())
 }
 
-/// Keep the prediction made before usage arrived, separate from the byte breakdown.
-pub fn add_diagnostics(health: &mut Value, roots: &[Value], estimate: Option<u64>) {
-    if let Some(map) = health.as_object_mut() {
-        if let Some(tokens) = estimate {
-            map.insert("estimated_input_tokens".into(), tokens.into());
-        }
-        map.insert("roots".into(), Value::Array(roots.to_vec()));
-    }
-}
-
 #[derive(Default)]
 struct Breakdown<'a>(Vec<(&'a str, Option<&'a str>, u64)>);
 
@@ -553,7 +526,7 @@ pub fn named_estimate(
     history: Option<&EstimateSpan>,
     sections: &[crate::prompt::Section],
     projected_system: Option<&crate::prompt::Section>,
-) -> (u64, Vec<Value>) {
+) -> (u64, Vec<HealthPart>) {
     let mut groups = Breakdown::default();
     let mut sections: Vec<_> = projected_system.into_iter().chain(sections).collect();
     if let Some((span, (head, tail))) = history
@@ -582,19 +555,12 @@ pub fn named_estimate(
     let breakdown: Vec<_> = groups
         .0
         .into_iter()
-        .map(|(label, path, tokens)| breakdown_row(label, path, tokens))
+        .map(|(label, path, tokens)| HealthPart {
+            path: path.map(str::to_owned),
+            ..HealthPart::new(label.into(), tokens)
+        })
         .collect();
     (estimated, breakdown)
-}
-
-fn breakdown_row(label: &str, path: Option<&str>, tokens: u64) -> Value {
-    let mut row = Map::new();
-    row.insert("label".into(), Value::from(label));
-    row.insert("tokens".into(), Value::from(tokens));
-    if let Some(path) = path {
-        row.insert("path".into(), Value::from(path));
-    }
-    Value::Object(row)
 }
 
 /// Attribute only the sections that survived shaping into this logical request.
@@ -604,49 +570,48 @@ pub fn health(
     sections: &[crate::prompt::Section],
     projected_system: Option<&crate::prompt::Section>,
     budget: Budget,
-    measured: u64,
     exact: Option<&ExactInputCount>,
-) -> Value {
-    let breakdown = if let Some(count) = exact {
-        vec![breakdown_row("Prepared request", None, count.tokens)]
-    } else {
-        named_estimate(
-            &call.request,
-            call.history.as_ref().map(|history| &history.estimate),
-            sections,
-            projected_system,
-        )
-        .1
-    };
+) -> StoredHealth {
     let cap = budget.auto_compress_above;
-    let reminder = cap - cap / 4;
-    let mut health = json!({
-        "breakdown":Value::Array(breakdown),
-        "counted_projection":if exact.is_some() { "prepared-request" } else { "logical-request" },
-        "token_count_source":if exact.is_some() { "anthropic-count-tokens" } else { "byte-estimate" },
-        "token_count_model":exact.map_or_else(
-            || call.route.as_ref().map_or(call.request.model.as_str(), |r| r.model.as_str()),
-            |count| count.model.as_str(),
-        ),
-        "budget_tokens":cap,"reminder_tokens":reminder,"model_input_limit":budget.model_input_limit,
-    });
-    vis_gateway_core::store::context::budget_metrics(&mut health, measured);
-    health
+    let health = StoredHealth {
+        budget_tokens: Some(cap),
+        reminder_tokens: Some(cap - cap / 4),
+        model_input_limit: Some(budget.model_input_limit),
+        ..StoredHealth::default()
+    };
+    if let Some(count) = exact {
+        return StoredHealth {
+            breakdown: vec![HealthPart::new("Prepared request".into(), count.tokens)],
+            counted_projection: Some(CountedProjection::PreparedRequest),
+            token_count_source: Some(TokenCountSource::AnthropicCountTokens),
+            token_count_model: Some(count.model.clone()),
+            ..health
+        };
+    }
+    let history = call.history.as_ref().map(|history| &history.estimate);
+    let (_, breakdown) = named_estimate(&call.request, history, sections, projected_system);
+    let route = call.route.as_ref();
+    let model = route.map_or(&call.request.model, |route| &route.model);
+    StoredHealth {
+        breakdown,
+        counted_projection: Some(CountedProjection::LogicalRequest),
+        token_count_source: Some(TokenCountSource::ByteEstimate),
+        token_count_model: Some(model.clone()),
+        ..health
+    }
 }
 
 /// The context use that a stored request health and its measured input tell. `None` without a
 /// measurement or a known limit.
-pub fn utilization(health: &Value, input: u64, total: u64) -> Option<TurnUtilization> {
-    let number = |key: &str| health.get(key).and_then(Value::as_u64);
-    let limit = number("model_input_limit").filter(|limit| *limit > 0 && input > 0)?;
-    let saturation = (100.0 * input as f64 / limit as f64).round() as u64;
+pub fn utilization(health: &StoredHealth, input: u64, total: u64) -> Option<TurnUtilization> {
+    let limit = health
+        .model_input_limit
+        .filter(|limit| *limit > 0 && input > 0)?;
+    let saturation = percent(input, limit)?;
     let headroom = limit.saturating_sub(input);
     Some(TurnUtilization {
-        auto_compress_above: number("budget_tokens"),
-        prompt_cache: health
-            .get("prompt_cache")
-            .and_then(Value::as_object)
-            .cloned(),
+        auto_compress_above: health.budget_tokens,
+        prompt_cache: health.prompt_cache.clone(),
         ..TurnUtilization::new(input, total, limit, saturation, headroom)
     })
 }
@@ -717,13 +682,14 @@ mod tests {
         assert_eq!(direct.0, estimate_input(&request));
         assert_eq!(
             direct.1,
-            vec![
-                json!({"label":"Manual fold summaries","tokens":25600}),
-                json!({"label":"Proactive summaries","tokens":25600}),
-                json!({"label":"Emergency summaries","tokens":25600}),
-                json!({"label":"User requests","tokens":1}),
-                json!({"label":"Message framing","tokens":2404}),
+            [
+                ("Manual fold summaries", 25600),
+                ("Proactive summaries", 25600),
+                ("Emergency summaries", 25600),
+                ("User requests", 1),
+                ("Message framing", 2404),
             ]
+            .map(|(label, tokens)| HealthPart::new(label.into(), tokens))
         );
     }
 
@@ -789,8 +755,8 @@ mod tests {
         let (estimated, rows) = named_estimate(&request, None, &[], None);
         assert_eq!(estimated, estimate_input(&request));
         assert!(
-            rows.iter().any(|row| row["label"] == "Attached images"
-                && row["tokens"].as_u64().unwrap_or_default() > 0),
+            rows.iter()
+                .any(|row| row.label == "Attached images" && row.tokens > 0),
             "{rows:?}"
         );
     }

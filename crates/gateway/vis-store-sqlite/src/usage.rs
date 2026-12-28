@@ -1,9 +1,10 @@
 use crate::sql::{CHAIN, TURN_JOIN};
 use crate::types::*;
-use crate::{Result, SqliteStore, json_col, one, rows, turns::LATEST_TURN};
+use crate::{Result, SqliteStore, one, rows, turns::LATEST_TURN};
 use rusqlite::{Connection, Row, params};
-use serde_json::Value;
 use std::collections::BTreeMap;
+use vis_contract::usage::{RequestHealth, StoredHealth};
+use vis_store::{Measurement, with_shares};
 
 const STATS: &str = "SELECT s.session_soul_id,s.turn_count,s.answer_count,s.last_status,s.latest_turn_at FROM session_turn_stats s";
 const SCOPE:&str="WITH eligible AS (SELECT s.id,q.position,q.created_at,s.duration_ms,s.llm_root_provider,s.llm_root_model
@@ -56,48 +57,6 @@ fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
     })
 }
 
-/// The calls beside a measured request, with the keys of the wire. A stored cache warm has
-/// `created-at` and `cost-usd`, and so has an emergency summary of an older gateway.
-fn side_calls(mut calls: Vec<Value>) -> Value {
-    for fields in calls.iter_mut().filter_map(Value::as_object_mut) {
-        for (stored, wire) in [("created-at", "created_at"), ("cost-usd", "cost_usd")] {
-            if let Some(value) = fields.remove(stored) {
-                fields.insert(wire.into(), value);
-            }
-        }
-    }
-    calls.into()
-}
-
-fn health_details(db: &Connection, details: Option<&Value>) -> Result<BTreeMap<String, Value>> {
-    let mut details: BTreeMap<String, Value> = details
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    for (stored, wire) in [
-        ("cache-warms", "cache_warms"),
-        ("emergency_summaries", "emergency_summaries"),
-    ] {
-        if let Some(Value::Array(calls)) = details.remove(stored) {
-            details.insert(wire.into(), side_calls(calls));
-        }
-    }
-    if let Some(Value::String(digest)) = details.remove("roots-digest") {
-        let roots = one(
-            db,
-            "SELECT roots FROM request_roots WHERE digest=?1",
-            [digest],
-            |r| json_col(r, "roots"),
-        )?
-        .flatten()
-        .unwrap_or(Value::Array(Vec::new()));
-        details.insert("roots".into(), roots);
-    }
-    Ok(details)
-}
-
 /// The number of the call at a turn position and step of a branch, and whether a later one exists.
 pub(crate) fn calls_around_sql() -> String {
     format!(
@@ -126,9 +85,9 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
         |r| {
             Ok((
                 r.get(0)?,
-                json_col(r, "request_health")?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
+                crate::iterations::health(r)?,
+                r.get::<_, u64>(2)?,
+                r.get::<_, u64>(3)?,
                 r.get(4)?,
                 r.get::<_, String>(5)?,
             ))
@@ -143,17 +102,21 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
         params![sid, branch, turn, iteration],
         |r| Ok((r.get(0)?, r.get::<_, bool>(1)?)),
     )?;
-    let details = health_details(db, details.as_ref())?;
+    let mut saved = details.unwrap_or_default();
+    if let Some(digest) = saved.roots_digest.take() {
+        saved.roots = Some(crate::iterations::roots(db, &digest)?);
+    }
     let folded = crate::turns::pressure_stale(db, sid)?;
-    Ok(Some(RequestHealth {
-        last_request_tokens: tokens,
+    let measurement = Measurement {
+        input_tokens: tokens,
         call,
         turn,
         iteration,
         measured_at,
-        stale: folded || later,
-        details,
-    }))
+        is_stale: folded || later,
+        saved,
+    };
+    Ok(Some(measurement.health()))
 }
 
 impl SqliteStore {
@@ -202,7 +165,10 @@ impl UsageStore for SqliteStore {
         })
     }
 
-    fn session_last_measurement(&self, sid: &str) -> vis_store::Result<Option<(i64, Value)>> {
+    fn session_last_measurement(
+        &self,
+        sid: &str,
+    ) -> vis_store::Result<Option<(i64, StoredHealth)>> {
         self.read(|db| {
             let item = one(
                 db,
@@ -210,7 +176,7 @@ impl UsageStore for SqliteStore {
                     "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health {MEASURED_CALL}"
                 ),
                 params![sid, Option::<String>::None],
-                |r| Ok((r.get(0)?, json_col(r, "request_health")?)),
+                |r| Ok((r.get(0)?, crate::iterations::health(r)?)),
             )?;
             Ok(item.and_then(|(tokens, health)| Some((tokens, health?))))
         })
@@ -220,7 +186,7 @@ impl UsageStore for SqliteStore {
         &self,
         sid: &str,
         include_empty: bool,
-    ) -> vis_store::Result<Option<SessionUsage>> {
+    ) -> vis_store::Result<Option<UsageTotals>> {
         self.read(|db| {
             let (turn_count,duration_ms,first_turn_at,last_turn_at)=db.query_row(&format!("{SCOPE} SELECT count(*),coalesce(sum(duration_ms),0),min(created_at),max(created_at) FROM eligible"),[sid],|r|Ok((r.get::<_,i64>(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
             if turn_count==0 && !include_empty{return Ok(None);}
@@ -230,12 +196,13 @@ impl UsageStore for SqliteStore {
                 {COST},coalesce(sum(i.prompt_cache_reusable_tokens),0),coalesce(sum(min(i.prompt_cache_reusable_tokens,i.input_cache_read_tokens)),0),
                 coalesce(sum(i.prompt_cache_reusable_tokens>0),0),coalesce(sum(i.prompt_cache_reusable_tokens>0 AND i.prompt_cache_continuity IN ('rewrite','cache-context-changed')),0),
                 coalesce(sum(i.prompt_cache_continuity='rewrite'),0),coalesce(sum(i.prompt_cache_continuity='expired'),0),
-                coalesce(sum(i.tool_call_count),0),coalesce(sum(i.tool_failure_count),0),coalesce(sum(i.fold_count),0) {CALLS}"),[sid],|r|Ok(SessionUsage {
+                coalesce(sum(i.tool_call_count),0),coalesce(sum(i.tool_failure_count),0),coalesce(sum(i.fold_count),0) {CALLS}"),[sid],|r|Ok(UsageTotals {
                     turn_count, duration_ms, first_turn_at, last_turn_at, provider:latest.0, model:latest.1,
-                    iteration_count:r.get(0)?,input_tokens:r.get(1)?,input_regular_tokens:r.get(2)?,input_cache_write_tokens:r.get(3)?,input_cache_read_tokens:r.get(4)?,output_tokens:r.get(5)?,output_reasoning_tokens:r.get(6)?,cost_usd:r.get(7)?,prompt_cache_reusable_tokens:r.get(8)?,prompt_cache_reused_tokens:r.get(9)?,prompt_cache_sample_count:r.get(10)?,prompt_cache_estimated_sample_count:r.get(11)?,prompt_cache_rebuild_count:r.get(12)?,prompt_cache_expired_count:r.get(13)?,tool_call_count:r.get(14)?,tool_failure_count:r.get(15)?,fold_count:r.get(16)?,health:None,
+                    iteration_count:r.get(0)?,input_tokens:r.get(1)?,input_regular_tokens:r.get(2)?,input_cache_write_tokens:r.get(3)?,input_cache_read_tokens:r.get(4)?,output_tokens:r.get(5)?,output_reasoning_tokens:r.get(6)?,cost_usd:r.get(7)?,prompt_cache_reusable_tokens:r.get(8)?,prompt_cache_reused_tokens:r.get(9)?,prompt_cache_sample_count:r.get(10)?,prompt_cache_estimated_sample_count:r.get(11)?,prompt_cache_rebuild_count:r.get(12)?,prompt_cache_expired_count:r.get(13)?,tool_call_count:r.get(14)?,tool_failure_count:r.get(15)?,fold_count:r.get(16)?,..Default::default()
                 }))?;
             usage.health=health(db,sid)?;
-            Ok(Some(usage))
+            usage.total_cost_usd=usage.cost_usd;
+            Ok(Some(with_shares(usage)))
         })
     }
 
@@ -266,7 +233,10 @@ impl UsageStore for SqliteStore {
 mod tests {
     use super::*;
     use rusqlite::StatementStatus::VmStep;
-    use vis_contract::sessions::{EmergencySummary, SummaryTokens};
+    use vis_contract::{
+        calls::CacheWarm,
+        usage::{HealthRoot, SideCall, SideCallTokens},
+    };
 
     #[test]
     fn failed_turn_keeps_request_details_and_excludes_warms_from_cost() {
@@ -292,10 +262,17 @@ mod tests {
                     ..Default::default()
                 }),
                 cost_usd: Some(0.25),
-                request_health: Some(serde_json::json!({
-                    "roots": ["root"],
-                    "cache-warms": [{"cost-usd": 0.125, "created-at": 42}]
-                })),
+                request_health: Some(StoredHealth {
+                    roots: Some(vec![HealthRoot::new("/linked".into())]),
+                    cache_warms: vec![CacheWarm {
+                        created_at: Some(42),
+                        model: Some("m".into()),
+                        provider: Some("p".into()),
+                        cost_usd: Some(0.125),
+                        ..CacheWarm::default()
+                    }],
+                    ..StoredHealth::default()
+                }),
                 ..Default::default()
             })
             .unwrap();
@@ -310,34 +287,16 @@ mod tests {
         assert!(store.turn_finish(&turn, &finish).unwrap());
         let usage = store.session_usage(&sid, false).unwrap().unwrap();
         assert!((usage.cost_usd - 0.75).abs() < f64::EPSILON);
-        let details = usage.health.unwrap().details;
-        assert_eq!(details["roots"], serde_json::json!(["root"]));
-        assert_eq!(
-            details["cache_warms"],
-            serde_json::json!([{"cost_usd": 0.125, "created_at": 42}])
-        );
-    }
-
-    /// Databases have both texts. The keys of the wire type are the keys of the new one.
-    #[test]
-    fn an_emergency_summary_reads_in_its_old_and_its_new_text() {
-        let store = SqliteStore::memory().unwrap();
-        let stored = r#"{"emergency_summaries":[
-            {"cost-usd":0.0015,"created-at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}},
-            {"cost_usd":0.0015,"created_at":7,"model":"m","provider":"p","tokens":{"input":400,"output":20}}]}"#;
-        let stored: Value = serde_json::from_str(stored).unwrap();
-        let details = store.read(|db| health_details(db, Some(&stored))).unwrap();
-        let summaries: Vec<EmergencySummary> =
-            serde_json::from_value(details["emergency_summaries"].clone()).unwrap();
-        let summary = EmergencySummary {
-            created_at: 7,
+        let health = usage.health.unwrap();
+        assert_eq!(health.roots, Some(vec![HealthRoot::new("/linked".into())]));
+        let warm = SideCall {
+            created_at: 42,
             provider: "p".into(),
             model: "m".into(),
-            tokens: SummaryTokens::new(400, 20),
-            cost_usd: Some(0.0015),
+            tokens: SideCallTokens::new(0, 0),
+            cost_usd: Some(0.125),
         };
-        assert_eq!(summaries, [summary.clone(), summary.clone()]);
-        assert_eq!(serde_json::json!(summary), stored["emergency_summaries"][1]);
+        assert_eq!(health.cache_warms, Some(vec![warm]));
     }
 
     #[test]
@@ -444,7 +403,10 @@ mod tests {
         assert_eq!(before, steps());
 
         let turn = create(TurnStatus::Running);
-        let health = serde_json::json!({"model_input_limit":100});
+        let health = StoredHealth {
+            model_input_limit: Some(100),
+            ..StoredHealth::default()
+        };
         store
             .iteration_append(&NewIteration {
                 turn_id: turn.clone(),

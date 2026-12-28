@@ -1831,6 +1831,7 @@ fn a_turn_list_reads_only_the_turns_of_its_session() {
 
 #[test]
 fn fold_diagnostics_survive_newer_requests_and_legacy_sweeps() {
+    use vis_contract::usage::{FoldEvent, StoredHealth};
     use vis_store::{IterationStore as _, NewIteration, Tokens};
     let db = SqliteStore::memory().unwrap();
     let sid = db
@@ -1845,7 +1846,17 @@ fn fold_diagnostics_survive_newer_requests_and_legacy_sweeps() {
             ..Default::default()
         })
         .unwrap();
-    let events = serde_json::json!([{"kind":"manual", "revision":1}]);
+    let events: Vec<FoldEvent> = serde_json::from_value(serde_json::json!([{
+        "fold_kind":"manual", "outcome":"applied", "fold_revision":1, "before_input_tokens":null,
+        "budget_tokens":0, "hint_before":null, "hint_emitted_before":false,
+        "after_input_tokens":null, "hint_after":null, "hint_emitted":false,
+        "reusable_prefix_tokens":null, "cache_read_tokens":null,
+    }]))
+    .unwrap();
+    let folded = StoredHealth {
+        fold_events: events,
+        ..StoredHealth::default()
+    };
     for input in [Some(12), None, Some(15)] {
         db.iteration_append(&NewIteration {
             turn_id: turn.clone(),
@@ -1853,7 +1864,10 @@ fn fold_diagnostics_survive_newer_requests_and_legacy_sweeps() {
                 input,
                 ..Default::default()
             }),
-            request_health: Some(serde_json::json!({"fold_events":events,"model_input_limit":100})),
+            request_health: Some(StoredHealth {
+                model_input_limit: Some(100),
+                ..folded.clone()
+            }),
             ..Default::default()
         })
         .unwrap();
@@ -1861,10 +1875,7 @@ fn fold_diagnostics_survive_newer_requests_and_legacy_sweeps() {
     db.maintain_request_data().unwrap();
     let steps = db.turn_iterations(&turn, Default::default()).unwrap();
     for step in &steps[..2] {
-        assert_eq!(
-            step.request_health,
-            Some(serde_json::json!({"fold_events":events}))
-        );
+        assert_eq!(step.request_health.as_ref(), Some(&folded));
     }
 }
 
@@ -1925,7 +1936,7 @@ fn legacy_health_sweep_is_bounded_and_resumes_after_reopen() {
     let steps = db.turn_iterations(&turn, Default::default()).unwrap();
     assert_eq!(
         steps[0].request_health,
-        Some(serde_json::json!({"cache-warms":[{"cost-usd":0.01}]}))
+        serde_json::from_str(r#"{"cache-warms":[{"cost-usd":0.01}]}"#).unwrap()
     );
     assert_eq!(
         steps.last().unwrap().request_health,

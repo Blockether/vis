@@ -14585,10 +14585,6 @@
           "x-vis-payload": "block_updated_payload"
         },
         {
-          "const": "context.updated",
-          "x-vis-payload": "context_updated_payload"
-        },
-        {
           "const": "event.elided",
           "x-vis-payload": "event_elided_payload"
         },
@@ -17021,8 +17017,7 @@
           "minimum": 0
         },
         "prompt_cache": {
-          "type": "object",
-          "description": "What the provider read from its cache and why. The engine adds fields."
+          "$ref": "#/$defs/prompt_cache_reading"
         }
       },
       "required": [
@@ -17924,70 +17919,47 @@
     },
     "session_usage": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "usage": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "cache_read_share_percent": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 100,
-              "description": "Percent of all input that came from a provider cache. Absent without input."
+          "description": "Null when the session has no turns and no extension children.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/session_usage_totals"
             },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "usage"
+      ]
+    },
+    "session_usage_totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The usage of all turns of a session.",
+      "properties": {
+        "cache_read_share_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Percent of all input that came from a provider cache. Absent without input."
+        },
+        "cost_usd": {
+          "type": "number"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "extensions": {
+          "type": "object",
+          "description": "Usage of extension children at all depths.",
+          "properties": {
             "cost_usd": {
               "type": "number"
-            },
-            "duration_ms": {
-              "type": "integer"
-            },
-            "extensions": {
-              "type": "object",
-              "description": "Usage of extension children at all depths.",
-              "properties": {
-                "cost_usd": {
-                  "type": "number"
-                },
-                "input_tokens": {
-                  "type": "integer"
-                },
-                "iteration_count": {
-                  "type": "integer"
-                },
-                "output_tokens": {
-                  "type": "integer"
-                },
-                "session_count": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "cost_usd",
-                "input_tokens",
-                "iteration_count",
-                "output_tokens",
-                "session_count"
-              ]
-            },
-            "first_turn_at": {
-              "type": "integer"
-            },
-            "fold_count": {
-              "type": "integer"
-            },
-            "health": {
-              "$ref": "#/$defs/request_health"
-            },
-            "input_cache_read_tokens": {
-              "type": "integer"
-            },
-            "input_cache_write_tokens": {
-              "type": "integer"
-            },
-            "input_regular_tokens": {
-              "type": "integer"
             },
             "input_tokens": {
               "type": "integer"
@@ -17995,128 +17967,164 @@
             "iteration_count": {
               "type": "integer"
             },
-            "last_turn_at": {
-              "type": "integer"
-            },
-            "model": {
-              "type": "string",
-              "description": "The model of the last turn that had one."
-            },
-            "output_reasoning_tokens": {
-              "type": "integer"
-            },
             "output_tokens": {
               "type": "integer"
             },
-            "prompt_cache_estimated_sample_count": {
-              "type": "integer"
-            },
-            "prompt_cache_expired_count": {
-              "type": "integer"
-            },
-            "prompt_cache_rebuild_count": {
-              "type": "integer"
-            },
-            "prompt_cache_reusable_tokens": {
-              "type": "integer"
-            },
-            "prompt_cache_reused_tokens": {
-              "type": "integer"
-            },
-            "prompt_cache_sample_count": {
-              "type": "integer"
-            },
-            "provider": {
-              "type": "string",
-              "description": "The provider of the last turn that had one."
-            },
-            "reusable_prefix_coverage_percent": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 100,
-              "description": "Percent of the reusable earlier input that came from a provider cache. Absent without a sample."
-            },
-            "reusable_prefix_estimated": {
-              "type": "boolean"
-            },
-            "subagents": {
-              "type": "object",
-              "description": "Usage of Council subagents at all depths.",
-              "properties": {
-                "active_count": {
-                  "type": "integer"
-                },
-                "agent_count": {
-                  "type": "integer"
-                },
-                "cost_usd": {
-                  "type": "number"
-                },
-                "input_tokens": {
-                  "type": "integer"
-                },
-                "iteration_count": {
-                  "type": "integer"
-                },
-                "output_tokens": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "active_count",
-                "agent_count",
-                "cost_usd",
-                "input_tokens",
-                "iteration_count",
-                "output_tokens"
-              ]
-            },
-            "tool_call_count": {
-              "type": "integer"
-            },
-            "tool_failure_count": {
-              "type": "integer"
-            },
-            "total_cost_usd": {
-              "type": "number"
-            },
-            "turn_count": {
+            "session_count": {
               "type": "integer"
             }
           },
           "required": [
             "cost_usd",
-            "duration_ms",
-            "fold_count",
-            "input_cache_read_tokens",
-            "input_cache_write_tokens",
-            "input_regular_tokens",
             "input_tokens",
             "iteration_count",
-            "output_reasoning_tokens",
             "output_tokens",
-            "prompt_cache_estimated_sample_count",
-            "prompt_cache_expired_count",
-            "prompt_cache_rebuild_count",
-            "prompt_cache_reusable_tokens",
-            "prompt_cache_reused_tokens",
-            "prompt_cache_sample_count",
-            "reusable_prefix_estimated",
-            "tool_call_count",
-            "tool_failure_count",
-            "total_cost_usd",
-            "turn_count"
+            "session_count"
           ],
-          "description": "The usage rollup, or null when the session has no turns and no extension children."
+          "additionalProperties": false
+        },
+        "first_turn_at": {
+          "type": "integer"
+        },
+        "fold_count": {
+          "type": "integer"
+        },
+        "health": {
+          "$ref": "#/$defs/request_health"
+        },
+        "input_cache_read_tokens": {
+          "type": "integer"
+        },
+        "input_cache_write_tokens": {
+          "type": "integer"
+        },
+        "input_regular_tokens": {
+          "type": "integer"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "iteration_count": {
+          "type": "integer"
+        },
+        "last_turn_at": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "string",
+          "description": "The model of the last turn that had one."
+        },
+        "output_reasoning_tokens": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        },
+        "prompt_cache_estimated_sample_count": {
+          "type": "integer"
+        },
+        "prompt_cache_expired_count": {
+          "type": "integer"
+        },
+        "prompt_cache_rebuild_count": {
+          "type": "integer"
+        },
+        "prompt_cache_reusable_tokens": {
+          "type": "integer"
+        },
+        "prompt_cache_reused_tokens": {
+          "type": "integer"
+        },
+        "prompt_cache_sample_count": {
+          "type": "integer"
+        },
+        "provider": {
+          "type": "string",
+          "description": "The provider of the last turn that had one."
+        },
+        "reusable_prefix_coverage_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Percent of the reusable earlier input that came from a provider cache. Absent without a sample."
+        },
+        "reusable_prefix_estimated": {
+          "type": "boolean"
+        },
+        "subagents": {
+          "type": "object",
+          "description": "Usage of Council subagents at all depths.",
+          "properties": {
+            "active_count": {
+              "type": "integer"
+            },
+            "agent_count": {
+              "type": "integer"
+            },
+            "cost_usd": {
+              "type": "number"
+            },
+            "input_tokens": {
+              "type": "integer"
+            },
+            "iteration_count": {
+              "type": "integer"
+            },
+            "output_tokens": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "active_count",
+            "agent_count",
+            "cost_usd",
+            "input_tokens",
+            "iteration_count",
+            "output_tokens"
+          ],
+          "additionalProperties": false
+        },
+        "tool_call_count": {
+          "type": "integer"
+        },
+        "tool_failure_count": {
+          "type": "integer"
+        },
+        "total_cost_usd": {
+          "type": "number"
+        },
+        "turn_count": {
+          "type": "integer"
         }
       },
       "required": [
-        "usage"
+        "cost_usd",
+        "duration_ms",
+        "fold_count",
+        "input_cache_read_tokens",
+        "input_cache_write_tokens",
+        "input_regular_tokens",
+        "input_tokens",
+        "iteration_count",
+        "output_reasoning_tokens",
+        "output_tokens",
+        "prompt_cache_estimated_sample_count",
+        "prompt_cache_expired_count",
+        "prompt_cache_rebuild_count",
+        "prompt_cache_reusable_tokens",
+        "prompt_cache_reused_tokens",
+        "prompt_cache_sample_count",
+        "reusable_prefix_estimated",
+        "tool_call_count",
+        "tool_failure_count",
+        "total_cost_usd",
+        "turn_count"
       ]
     },
-    "emergency_summary": {
+    "side_call": {
       "type": "object",
-      "description": "A model call that summarized earlier work, because the input reached the threshold or the provider refused it as too long. Its cost is in the cost of the session. Its tokens are only here.",
+      "additionalProperties": false,
+      "description": "A model call that the gateway made beside a step. Its cost is in the cost of the session. Its tokens are only here.",
       "properties": {
         "created_at": {
           "type": "integer",
@@ -18133,7 +18141,6 @@
         },
         "tokens": {
           "type": "object",
-          "description": "The tokens of the summary call. A kind without tokens is absent, but not input and output.",
           "properties": {
             "input": {
               "type": "integer",
@@ -18162,7 +18169,9 @@
           "required": [
             "input",
             "output"
-          ]
+          ],
+          "description": "The tokens of the call. A kind without tokens can be absent, but not input and output.",
+          "additionalProperties": false
         },
         "cost_usd": {
           "type": [
@@ -18183,7 +18192,8 @@
     },
     "request_health": {
       "type": "object",
-      "description": "The input of the last measured model call against its budget. The gateway can add diagnostic fields.",
+      "additionalProperties": false,
+      "description": "The input of the last measured model call against its budget.",
       "properties": {
         "last_request_tokens": {
           "type": "integer",
@@ -18272,83 +18282,31 @@
           ],
           "description": "What the breakdown splits: the request as it was sent, or its messages and tools."
         },
+        "token_count_source": {
+          "enum": [
+            "anthropic-count-tokens",
+            "byte-estimate"
+          ],
+          "description": "Where the breakdown comes from: a count of the provider, or an estimate from the size of the text."
+        },
+        "token_count_model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model that the count is for."
+        },
         "breakdown": {
           "type": "array",
-          "description": "The parts of the reported input. Their tokens add up to it.",
           "items": {
-            "type": "object",
-            "properties": {
-              "label": {
-                "type": "string"
-              },
-              "tokens": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "label",
-              "tokens"
-            ]
-          }
+            "$ref": "#/$defs/health_part"
+          },
+          "description": "The parts of the reported input. Their tokens add up to it."
         },
         "roots": {
           "type": "array",
-          "description": "The other filesystem roots of the session.",
           "items": {
-            "type": "object",
-            "properties": {
-              "path": {
-                "type": "string"
-              },
-              "guidance": {
-                "description": "The guidance file of the root. Absent in a reading that did not record it.",
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "status": {
-                        "const": "available"
-                      },
-                      "path": {
-                        "type": "string"
-                      },
-                      "tokens": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "An estimate."
-                      }
-                    },
-                    "required": [
-                      "status",
-                      "path",
-                      "tokens"
-                    ]
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "status": {
-                        "enum": [
-                          "missing",
-                          "error"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "status"
-                    ]
-                  }
-                ]
-              }
-            },
-            "required": [
-              "path"
-            ]
-          }
+            "$ref": "#/$defs/health_root"
+          },
+          "description": "The other filesystem roots of the session."
         },
         "root_count": {
           "type": "integer",
@@ -18362,9 +18320,23 @@
         "emergency_summaries": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/emergency_summary"
+            "$ref": "#/$defs/side_call"
           },
-          "description": "The summary calls before this model call. Absent without one."
+          "description": "The calls before this model call that summarized earlier work, because the input reached the threshold or the provider refused it as too long. Absent without one."
+        },
+        "cache_warms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/side_call"
+          },
+          "description": "The calls that kept the prompt cache of the provider warm before this model call. Absent without one."
+        },
+        "fold_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fold_event"
+          },
+          "description": "The folds between the previous model call and this one. Absent without one."
         }
       },
       "required": [
@@ -18375,6 +18347,288 @@
         "measured_at",
         "stale",
         "budget_state"
+      ]
+    },
+    "health_part": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "tokens"
+      ],
+      "additionalProperties": false,
+      "description": "One source of the input."
+    },
+    "health_root": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "guidance": {
+          "description": "The guidance file of the root. Absent in a reading that did not record it.",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "const": "available"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "An estimate."
+                }
+              },
+              "required": [
+                "status",
+                "path",
+                "tokens"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": [
+                    "missing",
+                    "error"
+                  ]
+                }
+              },
+              "required": [
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false,
+      "description": "A filesystem root beside the project folder."
+    },
+    "context_pressure": {
+      "enum": [
+        "normal",
+        "advisory",
+        "urgent",
+        "required"
+      ],
+      "description": "How near the input is to the size at which Vis compresses the session."
+    },
+    "fold_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What one fold did.",
+      "properties": {
+        "fold_kind": {
+          "enum": [
+            "manual",
+            "proactive",
+            "emergency"
+          ],
+          "description": "Who asked: the model, the threshold, or the provider that refused the input."
+        },
+        "outcome": {
+          "enum": [
+            "applied",
+            "unchanged",
+            "rejected"
+          ]
+        },
+        "fold_revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The revision of the folds of the session after it."
+        },
+        "before_input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The measured input of the last model call before the fold."
+        },
+        "budget_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The input size at which Vis compresses the session. 0 when nobody knows it."
+        },
+        "hint_before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/context_pressure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How full the context was."
+        },
+        "hint_emitted_before": {
+          "type": "boolean",
+          "description": "The model saw a hint about the full context before the fold."
+        },
+        "estimated_before_input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated_after_input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated_reduction_tokens": {
+          "type": "integer",
+          "description": "Below 0 when the text of the fold is longer than what it replaces."
+        },
+        "estimate_unavailable": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why there is no estimate."
+        },
+        "after_input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The measured input of the next model call. Null without a measurement."
+        },
+        "measured_delta_tokens": {
+          "type": "integer",
+          "description": "The measured change. Absent without both measurements."
+        },
+        "hint_after": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/context_pressure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How full the context is after the fold."
+        },
+        "hint_emitted": {
+          "type": "boolean",
+          "description": "The model saw a hint about the full context after the fold."
+        },
+        "reusable_prefix_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The start of the next input that the provider could read from its cache."
+        },
+        "cache_read_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The input that the provider read from its cache."
+        }
+      },
+      "required": [
+        "fold_kind",
+        "outcome",
+        "fold_revision",
+        "before_input_tokens",
+        "budget_tokens",
+        "hint_before",
+        "hint_emitted_before",
+        "after_input_tokens",
+        "hint_after",
+        "hint_emitted",
+        "reusable_prefix_tokens",
+        "cache_read_tokens"
+      ]
+    },
+    "prompt_cache_reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the provider read from its prompt cache for the last requests of a model. The counts are absent when no request is recent.",
+      "properties": {
+        "provider_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_fresh": {
+          "type": "boolean",
+          "description": "The last request is recent enough for the cache."
+        },
+        "latest_age_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fresh_for_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "window_size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many requests count at most."
+        },
+        "sample_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many recent requests count."
+        },
+        "hit_requests": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of them read from the cache."
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "token_read_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "request_hit_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "provider_id",
+        "model",
+        "is_fresh",
+        "latest_age_ms",
+        "fresh_for_ms",
+        "window_size",
+        "sample_count"
       ]
     },
     "task_baseline": {
@@ -23284,20 +23538,6 @@
     "app_door_answer": {
       "description": "Result of the app operation in `envelope`. The operation determines the response fields.",
       "type": "object"
-    },
-    "context_updated_payload": {
-      "type": "object",
-      "description": "The payload of context.updated: the new context use of the session.",
-      "additionalProperties": false,
-      "properties": {
-        "utilization": {
-          "type": "object",
-          "description": "The context use of the session. The engine adds fields, so a client reads only the fields that it knows."
-        }
-      },
-      "required": [
-        "utilization"
-      ]
     },
     "extensions_reloaded_payload": {
       "type": "object",

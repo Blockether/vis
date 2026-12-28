@@ -5,6 +5,7 @@ use vis_contract::{
     content::Block,
     council::CouncilPublication,
     steps::{Step, StepError, StepRevision, StepUserInput},
+    usage::StoredHealth,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -38,7 +39,7 @@ pub struct NewIteration {
     /// The Council entries that this step published.
     #[serde(default)]
     pub council_publications: Vec<CouncilPublication>,
-    pub request_health: Option<Value>,
+    pub request_health: Option<StoredHealth>,
     pub prompt_cache_reusable_tokens: Option<i64>,
     pub prompt_cache_continuity: Option<String>,
     #[serde(default)]
@@ -74,7 +75,7 @@ pub struct Iteration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_input: Option<Vec<StepUserInput>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_health: Option<Value>,
+    pub request_health: Option<StoredHealth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

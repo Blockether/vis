@@ -951,8 +951,8 @@ fn a_full_ring_resumes_after_its_oldest_row_goes() {
     publish(
         &gw,
         A,
-        Kind::ContextUpdated,
-        json!({"utilization":{}}),
+        Kind::SessionTitleUpdated,
+        json!({"title":"Next"}),
         true,
     );
     publish(

@@ -4,74 +4,50 @@
 //! total; its tokens never enter the request measurement, the pressure sample, the
 //! prompt cache or the iteration count.
 
-use serde_json::{Value, json};
 use vis_contract::{
     provider::Pricing,
-    sessions::{EmergencySummary, SummaryTokens},
+    usage::{SideCall, SideCallTokens},
 };
 use vis_llm::pricing::{self, Breakdown};
 use vis_llm_providers::canonical::{Route, Usage};
 
 /// One call made beside the request, kept apart from the measured input.
-pub(crate) struct SideCall {
-    created_at: u64,
-    route: Route,
-    usage: Usage,
-    cost: Option<Breakdown>,
+pub(crate) struct PricedCall {
+    pub(crate) call: SideCall,
+    /// The price that this call added to the turn total.
+    pub(crate) cost: Option<Breakdown>,
 }
 
-pub(crate) fn attach(fields: &mut Value, calls: &[SideCall]) {
-    if !calls.is_empty()
-        && let Some(map) = fields.as_object_mut()
-    {
-        let summaries: Vec<_> = calls.iter().map(SideCall::summary).collect();
-        map.insert("emergency_summaries".into(), json!(summaries));
-    }
-}
-
-impl SideCall {
+impl PricedCall {
     /// Price the call with the rates of its own route. Without rates the tokens stay.
     pub(crate) fn new(
         created_at: u64,
         route: Route,
-        usage: Usage,
+        usage: &Usage,
         rates: Option<&Pricing>,
     ) -> Self {
-        let cost = rates.and_then(|rates| pricing::price(rates, &usage));
-        Self {
-            created_at,
-            route,
-            usage,
-            cost,
-        }
-    }
-
-    /// The price this call added to the turn total.
-    pub(crate) fn cost(&self) -> Option<Breakdown> {
-        self.cost
-    }
-
-    fn summary(&self) -> EmergencySummary {
-        let usage = &self.usage;
+        let cost = rates.and_then(|rates| pricing::price(rates, usage));
         let some = |tokens: u64| Some(tokens).filter(|tokens| *tokens != 0);
-        EmergencySummary {
-            created_at: self.created_at,
-            provider: self.route.provider.clone(),
-            model: self.route.model.clone(),
-            tokens: SummaryTokens {
+        let call = SideCall {
+            created_at,
+            provider: route.provider,
+            model: route.model,
+            tokens: SideCallTokens {
                 cached: some(usage.cache_read),
                 cache_created: some(usage.cache_write),
                 reasoning: some(usage.reasoning),
-                ..SummaryTokens::new(usage.input, usage.output)
+                ..SideCallTokens::new(usage.input, usage.output)
             },
-            cost_usd: self.cost.map(Breakdown::total),
-        }
+            cost_usd: cost.map(Breakdown::total),
+        };
+        Self { call, cost }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     fn route() -> Route {
         Route {
@@ -87,9 +63,9 @@ mod tests {
             output: 20,
             ..Usage::default()
         };
-        let priced = SideCall::new(7, route(), usage, Some(&Pricing::new(3.0, 15.0)));
+        let priced = PricedCall::new(7, route(), &usage, Some(&Pricing::new(3.0, 15.0)));
         assert_eq!(
-            json!(priced.summary()),
+            json!(priced.call),
             json!({"created_at":7,"model":"test-model","provider":"test",
                 "tokens":{"input":400,"output":20},"cost_usd":0.0015})
         );
@@ -100,13 +76,13 @@ mod tests {
             reasoning: 2,
             ..Usage::default()
         };
-        let unknown = SideCall::new(0, route(), usage, None);
-        let summary = json!(unknown.summary());
+        let unknown = PricedCall::new(0, route(), &usage, None);
+        let summary = json!(unknown.call);
         assert_eq!(
             summary["tokens"],
             json!({"input":10,"output":4,"cached":6,"reasoning":2})
         );
         assert_eq!(summary["cost_usd"], Value::Null);
-        assert!(unknown.cost().is_none());
+        assert!(unknown.cost.is_none());
     }
 }

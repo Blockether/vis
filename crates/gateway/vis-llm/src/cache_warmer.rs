@@ -1,7 +1,6 @@
 //! Keep a refreshable prompt cache alive while a session waits.
 
 use crate::pricing::{self, Breakdown};
-use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use vis_codec::lock::Lock;
 use vis_contract::{
@@ -28,9 +27,9 @@ pub struct WarmCost {
 
 impl WarmCost {
     /// The row in the request health of the model call.
-    pub fn fields(&self) -> Value {
+    pub fn saved(&self) -> CacheWarm {
         let usage = &self.usage;
-        json!(CacheWarm {
+        CacheWarm {
             created_at: Some(self.started_at),
             model: Some(self.route.model.clone()),
             provider: Some(self.route.provider.clone()),
@@ -42,7 +41,7 @@ impl WarmCost {
                 reasoning: Some(usage.reasoning).filter(|tokens| *tokens != 0),
             },
             cost_usd: self.cost.map(Breakdown::total),
-        })
+        }
     }
 }
 

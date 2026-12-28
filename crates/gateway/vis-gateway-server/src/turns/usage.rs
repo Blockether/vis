@@ -1,30 +1,22 @@
 //! Native request health and serving tier.
 
-use serde_json::{Map, Value};
+use vis_contract::usage::StoredHealth;
 pub(crate) use vis_engine::request_health::utilization;
 pub(super) use vis_engine::request_health::{CacheMeter, health, observe_cache};
 
+/// What one model call measured, until its step is saved.
 #[derive(Default)]
-pub(crate) struct RequestHealth {
-    pub fields: Value,
+pub(crate) struct StepHealth {
+    pub saved: StoredHealth,
     pub cache: Option<(i64, &'static str)>,
     pub tier: Option<vis_llm_providers::presets::CodexTier>,
-}
-
-/// Add one measurement to a request health. An empty health is null.
-pub(super) fn add(health: &mut Value, name: &str, value: Value) {
-    if health.is_null() {
-        *health = Value::Object(Map::new());
-    }
-    if let Some(fields) = health.as_object_mut() {
-        fields.insert(name.into(), value);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+    use vis_contract::usage::{CountedProjection, HealthPart, TokenCountSource};
     use vis_engine::{
         cache::Samples,
         context::Budget,
@@ -88,19 +80,14 @@ mod tests {
                 .messages
                 .push(text_message(role, "same").with_kind(kind));
         }
-        let fields = health(
-            &call,
-            &[],
-            None,
-            Budget {
-                model_input_limit: 250,
-                auto_compress_above: 200,
-            },
-            100,
-            None,
-        );
-        assert_eq!(fields["breakdown"], case["recorded_health"]["breakdown"]);
-        assert_eq!(fields["budget_remaining_tokens"], 100);
+        let budget = Budget {
+            model_input_limit: 250,
+            auto_compress_above: 200,
+        };
+        let saved = json!(health(&call, &[], None, budget, None));
+        for key in ["breakdown", "budget_tokens", "counted_projection"] {
+            assert_eq!(saved[key], case["recorded_health"][key], "{key}");
+        }
         assert_eq!(
             vis_engine::request_health::estimate_input(&call.request),
             75
@@ -134,22 +121,35 @@ mod tests {
         };
         let mut call = request();
         call.request_mut().messages = vis_engine::prompt::messages(std::slice::from_ref(&section));
-        let fields = health(&call, &[], Some(&section), budget, measured, Some(&count));
-        for key in ["counted_projection", "budget_used_percent", "budget_state"] {
-            assert_eq!(fields[key], prepared[key], "{key}");
-        }
-        assert_eq!(fields["token_count_source"], "anthropic-count-tokens");
-        assert_eq!(fields["token_count_model"], count.model);
-        assert_eq!(fields["breakdown"][0]["tokens"], count.tokens);
+        let saved = health(&call, &[], Some(&section), budget, Some(&count));
         assert_eq!(
-            utilization(&fields, measured, measured).map(|view| view.last_request_tokens),
+            saved.counted_projection,
+            Some(CountedProjection::PreparedRequest)
+        );
+        assert_eq!(
+            saved.token_count_source,
+            Some(TokenCountSource::AnthropicCountTokens)
+        );
+        assert_eq!(
+            saved.token_count_model.as_deref(),
+            Some(count.model.as_str())
+        );
+        assert_eq!(saved.breakdown[0].tokens, count.tokens);
+        assert_eq!(
+            utilization(&saved, measured, measured).map(|view| view.last_request_tokens),
             Some(measured)
         );
-        let fallback = health(&call, &[], Some(&section), budget, measured, None);
-        assert_eq!(fallback["breakdown"][0]["label"], "Agent name");
-        assert!(fallback.get("estimated_input_tokens").is_none());
-        assert_eq!(fallback["token_count_source"], "byte-estimate");
-        assert_eq!(fallback["counted_projection"], "logical-request");
+        let fallback = health(&call, &[], Some(&section), budget, None);
+        assert_eq!(fallback.breakdown[0].label, "Agent name");
+        assert_eq!(fallback.estimated_input_tokens, None);
+        assert_eq!(
+            fallback.token_count_source,
+            Some(TokenCountSource::ByteEstimate)
+        );
+        assert_eq!(
+            fallback.counted_projection,
+            Some(CountedProjection::LogicalRequest)
+        );
     }
 
     #[test]
@@ -299,32 +299,32 @@ mod tests {
         meter.record(&second, &warm, 2, 150);
         let report = meter.record(&first, &warm, 3, 150);
         assert_eq!(
-            report,
+            json!(report),
             json!({
-                "kind":"provider-prompt-cache", "provider_id":"fixture", "model":"first",
+                "provider_id":"fixture", "model":"first",
                 "is_fresh":true, "latest_age_ms":147, "fresh_for_ms":300000,
                 "window_size":8, "sample_count":2, "hit_requests":1,
                 "input_tokens":100,"cache_read_tokens":12,"token_read_percent":12,
                 "request_hit_percent":50
             })
         );
-        let health = json!({"model_input_limit":100,"budget_tokens":90,"prompt_cache":report});
-        let view = utilization(&health, 20, 100).unwrap();
-        vis_testkit::assert_schema(
-            "gateway",
-            "context_updated_payload",
-            &json!({"utilization": view}),
-        );
-        assert_eq!(view.prompt_cache.as_ref(), report.as_object());
-        let fresh_ms = report["fresh_for_ms"].as_u64().unwrap();
+        let saved = StoredHealth {
+            model_input_limit: Some(100),
+            budget_tokens: Some(90),
+            prompt_cache: Some(report.clone()),
+            ..StoredHealth::default()
+        };
+        let view = utilization(&saved, 20, 100).unwrap();
+        vis_testkit::assert_schema("gateway", "turn_utilization", &json!(view));
+        let fresh_ms = report.fresh_for_ms;
+        assert_eq!(view.prompt_cache, Some(report));
         let stale = meter.record(&first, &warm, 10, fresh_ms + 11);
-        assert_eq!(stale["sample_count"], 0);
-        assert_eq!(stale["is_fresh"], false);
-        assert!(stale.get("token_read_percent").is_none());
+        assert_eq!((stale.sample_count, stale.is_fresh), (0, false));
+        assert_eq!(stale.token_read_percent, None);
         for start in 1..=10 {
             let at = fresh_ms + 11 + start;
             let report = meter.record(&second, &cold, at, at);
-            assert_eq!(report["sample_count"], start.min(8));
+            assert_eq!(report.sample_count, start.min(8));
         }
     }
 
@@ -335,13 +335,8 @@ mod tests {
             model_input_limit: 6144,
             auto_compress_above: 5529,
         };
-        let below = health(&call, &[], None, budget, 4146, None);
-        assert_eq!(below["reminder_tokens"], 4147);
-        assert_eq!(below["budget_state"], "within-budget");
-        assert_eq!(
-            health(&call, &[], None, budget, 4147, None)["budget_state"],
-            "fold-reminder"
-        );
+        let saved = health(&call, &[], None, budget, None);
+        assert_eq!(saved.reminder_tokens, Some(4147));
     }
 
     #[test]
@@ -392,23 +387,26 @@ mod tests {
                 model_input_limit: 100,
                 auto_compress_above: 90,
             },
-            80,
             None,
         );
+        let part = |label: &str, tokens| HealthPart::new(label.into(), tokens);
+        let guide = |path: &str, tokens| HealthPart {
+            path: Some(path.into()),
+            ..part("AGENTS.md", tokens)
+        };
         assert_eq!(
-            health["breakdown"],
-            json!([
-                {"label":"Agent name", "tokens":3},
-                {"label":"Common rules", "tokens":4},
-                {"label":"System instructions", "tokens":2},
-                {"label":"AGENTS.md", "path":"/one", "tokens":4},
-                {"label":"AGENTS.md", "path":"/two", "tokens":2},
-                {"label":"User requests", "tokens":1},
-                {"label":"Assistant responses", "tokens":2},
-                {"label":"Message framing", "tokens":16}
-            ])
+            health.breakdown,
+            [
+                part("Agent name", 3),
+                part("Common rules", 4),
+                part("System instructions", 2),
+                guide("/one", 4),
+                guide("/two", 2),
+                part("User requests", 1),
+                part("Assistant responses", 2),
+                part("Message framing", 16),
+            ]
         );
-        assert_eq!(health["budget_remaining_tokens"], 10);
     }
 
     #[test]
@@ -426,12 +424,9 @@ mod tests {
                 model_input_limit: 100,
                 auto_compress_above: 90,
             },
-            80,
             None,
         );
-        assert_eq!(health["budget_state"], "fold-reminder");
-        assert_eq!(health["budget_remaining_tokens"], 10);
-        assert!(!health.to_string().contains("must not appear"));
+        assert!(!json!(health).to_string().contains("must not appear"));
         let view = utilization(&health, 80, 140).unwrap();
         assert_eq!(view.last_request_tokens, 80);
         assert_eq!(view.turn_total_tokens, 140);

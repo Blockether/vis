@@ -1,11 +1,8 @@
 use super::*;
-use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-use vis_contract::foreign;
 use vis_gateway_core::snapshot::trajectory::{
-    Budget, CacheWarm, Document, ExtraMetrics, File, Metrics, ModelCall, Parent, StoredTurn,
-    Trajectory,
+    Budget, Document, ExtraMetrics, File, Metrics, ModelCall, Parent, StoredTurn, Trajectory,
 };
 
 fn map_err(_: db::Error) -> ApiError {
@@ -51,21 +48,6 @@ pub(super) fn run(
     Ok(Some(value))
 }
 
-/// The part of a request health that a trajectory shows.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Health {
-    #[serde(rename = "cache-warms", deserialize_with = "foreign::values")]
-    cache_warms: Vec<Value>,
-}
-
-fn warms(health: &Value) -> Vec<CacheWarm> {
-    let warms = foreign::view::<Health>(health).cache_warms.into_iter();
-    warms
-        .filter_map(|warm| CacheWarm::deserialize(warm).ok())
-        .collect()
-}
-
 fn model_call(call: db::Iteration, files: Vec<File>) -> ModelCall {
     ModelCall {
         position: call.position,
@@ -85,7 +67,10 @@ fn model_call(call: db::Iteration, files: Vec<File>) -> ModelCall {
                 reasoning_tokens: call.output_reasoning_tokens,
             },
         },
-        warms: call.request_health.as_ref().map(warms).unwrap_or_default(),
+        warms: call
+            .request_health
+            .map(|health| health.cache_warms)
+            .unwrap_or_default(),
         files,
         calls: call.forms,
     }

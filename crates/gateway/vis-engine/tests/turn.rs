@@ -16,7 +16,6 @@ use vis_contract::{
     calls::Unfinished,
     content::{Block, BlockConversationPhase},
     event::{Payload, TurnFile},
-    open::Object,
     runtime::OutsideCode,
     steps::{FaultDetail, StepRevision},
     turns::TurnSettledStatus as Status,
@@ -335,15 +334,6 @@ fn terminal(result: RunResult) -> vis_engine::reducer::Outcome {
     outcome
 }
 
-#[derive(Debug)]
-struct Snapshot;
-impl Policy for Snapshot {
-    fn utilization(&self) -> Option<Object> {
-        let used = json!({"auto_compress_above":200000,"model_input_limit":200000,"latest_measured_input_tokens":100});
-        used.as_object().cloned()
-    }
-}
-
 #[test]
 fn streamed_turn_persists_before_terminal_and_uses_utf16() {
     let host = Scripted::new(vec![Script::Frames(vec![
@@ -353,7 +343,7 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
         finish(parts(" a😀b"), FinishReason::Stop),
     ])]);
     let result =
-        terminal(run_ready(run_turn(host.ports(&Snapshot), plan(), &Cancel::default())).unwrap());
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
     assert_eq!(json!(result.content)[0]["markdown"], "a😀b");
     let events = host.events.lock();
     assert_eq!(
@@ -366,8 +356,7 @@ fn streamed_turn_persists_before_terminal_and_uses_utf16() {
             "step.text",
             "turn.progress",
             "step.updated",
-            "turn.completed",
-            "context.updated"
+            "turn.completed"
         ]
     );
     // A blank first chunk starts no text. Offsets count UTF-16 units.
@@ -392,7 +381,7 @@ fn turn_started_shows_the_folded_paste() {
     let shown = "Look:\n````vis-paste\n[Pasted #1: 2 lines, 7B]\nab\ncd\n````";
     let host = Scripted::new(vec![reply("ok")]);
     let plan = plan_for(json!({"request":"Look:\nab\ncd","display_request":shown}));
-    run_ready(run_turn(host.ports(&Snapshot), plan, &Cancel::default())).unwrap();
+    run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap();
     let events = host.events.lock();
     assert_eq!(events[0].kind, "turn.started");
     assert_eq!(events[0].payload["request"], shown);

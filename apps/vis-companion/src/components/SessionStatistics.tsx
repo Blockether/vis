@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { sessionTitle } from '../lib/draft-messages';
 import type { GatewayClient } from '../lib/gateway';
 import type { Session } from '../lib/wire.generated';
-import type { SessionUsageTotals } from '../lib/types';
+import type { SessionUsageTotals } from '../lib/wire.generated';
 import { AppIcon } from './icons';
 import { SessionStatsPanel } from './SessionList';
 import { Button, ButtonBase } from './ui/button';

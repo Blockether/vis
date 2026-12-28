@@ -34,8 +34,8 @@ import {
   TrashIcon,
 } from './icons';
 import { normalizeBase } from '../lib/gateway';
-import type { Session, Space } from '@/lib/wire.generated';
-import type { GatewayConn, SessionUsageTotals } from '../lib/types';
+import type { Session, SessionUsageTotals, Space } from '@/lib/wire.generated';
+import type { GatewayConn } from '../lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
 import { isFavorite } from '../lib/favorites';

@@ -60,6 +60,7 @@ pub mod shell;
 pub mod steps;
 pub mod task;
 pub mod turns;
+pub mod usage;
 pub mod view;
 mod vocab;
 pub mod voice;

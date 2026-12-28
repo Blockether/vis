@@ -49,10 +49,11 @@ import type {
   RequestHealth,
   RouterProvider,
   Session,
+  SessionUsageTotals,
   Space,
   Step,
 } from '../lib/wire.generated';
-import type { FileSuggestion, GatewayConn, QueuedTurn, SlashCommand, HeldTurn, SessionUsageTotals } from '../lib/types';
+import type { FileSuggestion, GatewayConn, QueuedTurn, SlashCommand, HeldTurn } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
 import type { ProviderAuth } from '../components/provider-auth';
 import { routerProvider, spaceRow, sessionRow } from '../test-wire';

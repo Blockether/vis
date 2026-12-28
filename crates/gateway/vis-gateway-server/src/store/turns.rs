@@ -314,7 +314,7 @@ impl StepWrite {
         run: &Run,
         mut step: Step,
         cost_usd: Option<f64>,
-        request_health: Option<crate::turns::usage::RequestHealth>,
+        request_health: Option<crate::turns::usage::StepHealth>,
         user_input: Option<Vec<StepUserInput>>,
     ) -> db::Result<Self> {
         tool_output::save(home, &run.session_id, &run.turn_id, &mut step);
@@ -350,7 +350,7 @@ impl StepWrite {
             prompt_cache_continuity: request_health
                 .as_ref()
                 .and_then(|health| health.cache.map(|(_, tag)| tag.into())),
-            request_health: request_health.map(|health| health.fields),
+            request_health: request_health.map(|health| health.saved),
             duration_ms: step.duration_ms.map(integer),
             llm_full_duration_ms: step.model_duration_ms.map(integer),
             returned_empty_code: step.forms.is_empty() && step.error.is_none(),
@@ -1104,7 +1104,7 @@ impl NativeStore {
         run: Run,
         record: Record,
         cost_usd: Option<f64>,
-        request_health: Option<crate::turns::usage::RequestHealth>,
+        request_health: Option<crate::turns::usage::StepHealth>,
         selected: Option<vis_llm_providers::canonical::Route>,
         user_input: Option<Vec<StepUserInput>>,
     ) -> StoreFuture<'_, (bool, Option<db::FinishTurn>, Vec<IterationAttachment>)> {

@@ -20,6 +20,7 @@ use vis_contract::{
     agents::{Agent, AgentCreate, AgentRole, AgentStatus},
     calls::StoredCall,
     sessions::ModelPref,
+    usage::{FoldKind, FoldOutcome},
     voice::{SpeechDirection, SpeechJob},
 };
 use vis_engine::{
@@ -4223,7 +4224,7 @@ fn image_rescue(compact: Option<&'static str>) {
                     "display the provider projection, not the raw request size"
                 );
                 let usage = h.store.session_usage(sid.clone()).await.unwrap().unwrap();
-                assert_eq!(usage["health"]["projected_input_tokens"], 617);
+                assert_eq!(usage.health.unwrap().projected_input_tokens, Some(617));
                 script.release.notify_one();
             }
             let tid = receipt["turn_id"].as_str().unwrap();
@@ -4241,21 +4242,18 @@ fn image_rescue(compact: Option<&'static str>) {
             }
             assert_eq!(status(&h, &sid, tid).await, "completed");
             let usage = h.store.session_usage(sid.clone()).await.unwrap().unwrap();
-            let health = &usage["health"];
-            assert_eq!(health["last_request_tokens"], 500);
-            assert_eq!(
-                health["before_fold_input_tokens"].as_u64(),
-                hold.then_some(810)
-            );
+            let health = usage.health.unwrap();
+            assert_eq!(health.last_request_tokens, 500);
+            assert_eq!(health.before_fold_input_tokens, hold.then_some(810));
             if index == 0 {
-                let event = &health["fold_events"][0];
-                assert_eq!(event["fold_kind"], "emergency");
-                assert_eq!(event["before_input_tokens"], 810);
-                assert_eq!(event["after_input_tokens"], 500);
-                assert_eq!(event["hint_emitted"], false);
-                assert_eq!(event["outcome"], "applied");
+                let event = &health.fold_events.unwrap()[0];
+                assert_eq!(event.fold_kind, FoldKind::Emergency);
+                assert_eq!(event.before_input_tokens, Some(810));
+                assert_eq!(event.after_input_tokens, Some(500));
+                assert!(!event.hint_emitted);
+                assert_eq!(event.outcome, FoldOutcome::Applied);
             }
-            assert_eq!(health["stale"], false);
+            assert!(!health.stale);
         }
         let Some(summary) = compact else {
             h.stop().await;
@@ -4987,11 +4985,10 @@ fn emergency_summary_is_charged_beside_the_measured_request() {
         );
         let health = usage.health.expect("the measured request health");
         assert_eq!(health.last_request_tokens, 500);
-        let summary = &health.details["emergency_summaries"][0];
-        assert_eq!(summary["tokens"]["input"], 400);
-        assert_eq!(summary["tokens"]["output"], 20);
-        assert_eq!(summary["cost_usd"], 0.0015);
-        assert_eq!(summary["model"], "test-model");
+        let summary = &health.emergency_summaries.unwrap()[0];
+        assert_eq!((summary.tokens.input, summary.tokens.output), (400, 20));
+        assert_eq!(summary.cost_usd, Some(0.0015));
+        assert_eq!(summary.model, "test-model");
     });
 }
 

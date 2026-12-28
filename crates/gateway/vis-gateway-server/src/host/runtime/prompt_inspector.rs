@@ -12,7 +12,11 @@ use std::{
 };
 use vis_config::{Config, ConfigSources, SESSION_SOURCES};
 use vis_contract::{
-    context::SessionContext, foreign, prompt::SessionPrompt, sessions::SessionRole,
+    context::SessionContext,
+    foreign,
+    prompt::SessionPrompt,
+    sessions::SessionRole,
+    usage::{HealthRoot, RootGuidance},
 };
 use vis_engine::{context, prompt};
 use vis_gateway_core::{
@@ -518,7 +522,7 @@ pub(super) fn guidance_index<'a>(
 fn root_inventory<'a>(
     scope: &vis_tools::native::Scope,
     roots: impl Iterator<Item = &'a PathBuf>,
-) -> Vec<Value> {
+) -> Vec<HealthRoot> {
     let home = Some(scope.home.as_path());
     let mut seen = BTreeSet::new();
     roots
@@ -528,19 +532,16 @@ fn root_inventory<'a>(
                 .into_iter()
                 .map(|name| root.join(name))
                 .find(|path| path.is_file());
-            let guidance = file.map_or_else(
-                || serde_json::json!({"status":"missing"}),
-                |path| {
-                    guidance_text(&path).map_or_else(
-                        || serde_json::json!({"status":"error"}),
-                        |text| {
-                            serde_json::json!({"status":"available","path":shown_path(&path, home),
-                                "tokens":vis_engine::request_health::estimate_text(&text)})
-                        },
-                    )
-                },
-            );
-            serde_json::json!({"path":shown_path(root, home),"guidance":guidance})
+            let guidance = file.map_or(RootGuidance::Missing, |path| {
+                guidance_text(&path).map_or(RootGuidance::Error, |text| RootGuidance::Available {
+                    path: shown_path(&path, home),
+                    tokens: vis_engine::request_health::estimate_text(&text),
+                })
+            });
+            HealthRoot {
+                guidance: Some(guidance),
+                ..HealthRoot::new(shown_path(root, home))
+            }
         })
         .collect()
 }

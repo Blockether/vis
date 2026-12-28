@@ -120,7 +120,7 @@ pub async fn read(
     }
     let reply = match command {
         Command::Slashes => catalog(g, facts, Channel::Web).await?,
-        Command::Usage => crate::routes::session_usage(g, &facts.session.id).await?,
+        Command::Usage => json!(crate::routes::session_usage(g, &facts.session.id).await?),
         _ => {
             return Err(ApiError::new(
                 400,

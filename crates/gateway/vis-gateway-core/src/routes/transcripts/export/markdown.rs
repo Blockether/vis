@@ -1,8 +1,8 @@
 use super::*;
 use vis_contract::{
     activity::{Row, Signal, State},
-    sessions::SubagentUsage,
     turns::{RequestKind, TurnCouncil},
+    usage::UsageTotals,
 };
 
 pub(super) fn markdown(document: &Document) -> String {
@@ -122,27 +122,6 @@ fn active_duration(ms: i64) -> String {
     }
 }
 
-/// The usage that the metrics show, from the usage that the clients get.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Usage {
-    input_tokens: i64,
-    output_tokens: i64,
-    cost_usd: f64,
-    total_cost_usd: f64,
-    fold_count: i64,
-    turn_count: i64,
-    iteration_count: i64,
-    tool_call_count: i64,
-    tool_failure_count: i64,
-    subagents: Option<SubagentUsage>,
-    cache_read_share_percent: Option<i64>,
-    reusable_prefix_coverage_percent: Option<i64>,
-    reusable_prefix_estimated: bool,
-    model: Option<String>,
-    duration_ms: i64,
-}
-
 fn metrics(out: &mut String, document: &Document) {
     out.push_str(
         "<details>
@@ -160,7 +139,6 @@ fn metrics(out: &mut String, document: &Document) {
         );
         return;
     };
-    let usage = Usage::deserialize(usage).unwrap_or_default();
     out.push_str(
         "| Metric | Value |
 | --- | --- |
@@ -177,7 +155,7 @@ fn metrics(out: &mut String, document: &Document) {
     );
 }
 
-fn metric_rows(session: &ExportedSession, usage: Usage) -> Vec<(&'static str, String)> {
+fn metric_rows(session: &ExportedSession, usage: &UsageTotals) -> Vec<(&'static str, String)> {
     let cost = if usage.subagents.is_some() {
         "Session cost"
     } else {
@@ -193,7 +171,7 @@ fn metric_rows(session: &ExportedSession, usage: Usage) -> Vec<(&'static str, St
         ("Tools", rounded(usage.tool_call_count)),
         ("Tool failures", rounded(usage.tool_failure_count)),
     ];
-    if let Some(team) = usage.subagents {
+    if let Some(team) = &usage.subagents {
         let (count, active) = (rounded(team.agent_count), rounded(team.active_count));
         rows.extend([
             ("Subagents", format!("{count} · {active} active")),
@@ -204,7 +182,7 @@ fn metric_rows(session: &ExportedSession, usage: Usage) -> Vec<(&'static str, St
             ("Total cost", usd(usage.total_cost_usd)),
         ]);
     }
-    let percent = |n: Option<i64>| n.map(|n| format!("{n}%"));
+    let percent = |n: Option<u64>| n.map(|n| format!("{n}%"));
     let unknown = || "—".to_owned();
     let cached = percent(usage.cache_read_share_percent);
     let reused = percent(usage.reusable_prefix_coverage_percent).map(|reused| {
@@ -216,7 +194,7 @@ fn metric_rows(session: &ExportedSession, usage: Usage) -> Vec<(&'static str, St
         format!("{about}{reused}")
     });
     let pinned = session.model_pref.as_ref().map(|pin| pin.model.clone());
-    let models = [usage.model, pinned, session.model.clone()];
+    let models = [usage.model.clone(), pinned, session.model.clone()];
     let mut models = models.into_iter().flatten();
     let model = models.find(|model| nonblank(model).is_some());
     rows.extend([

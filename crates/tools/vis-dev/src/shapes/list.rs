@@ -34,11 +34,6 @@ pub(super) const SHAPES: &[Shape] = &[
     event("gateway", "/$defs/step_updated_payload", "StepUpdated"),
     event("gateway", "/$defs/step_text_payload", "StepText"),
     event("gateway", "/$defs/block_updated_payload", "BlockUpdated"),
-    event(
-        "gateway",
-        "/$defs/context_updated_payload",
-        "ContextUpdated",
-    ),
     event("gateway", "/$defs/event_elided_payload", "EventElided"),
     event(
         "gateway",
@@ -305,28 +300,69 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("projects", "/$defs/project", "Project"),
     gateway("projects", "/$defs/space", "Space"),
     gateway("projects", "/$defs/space_color", "SpaceColor"),
+    gateway("usage", "/$defs/session_usage", "SessionUsage"),
+    Shape {
+        derives: &["Default"],
+        ..gateway("usage", "/$defs/session_usage_totals", "UsageTotals")
+    },
     Shape {
         derives: &["Default"],
         ..gateway(
-            "sessions",
-            "/$defs/session_usage/properties/usage/properties/subagents",
+            "usage",
+            "/$defs/session_usage_totals/properties/subagents",
             "SubagentUsage",
         )
     },
     Shape {
         derives: &["Default"],
         ..gateway(
-            "sessions",
-            "/$defs/session_usage/properties/usage/properties/extensions",
+            "usage",
+            "/$defs/session_usage_totals/properties/extensions",
             "ExtensionUsage",
         )
     },
-    gateway("sessions", "/$defs/emergency_summary", "EmergencySummary"),
+    gateway("usage", "/$defs/request_health", "RequestHealth"),
     gateway(
-        "sessions",
-        "/$defs/emergency_summary/properties/tokens",
-        "SummaryTokens",
+        "usage",
+        "/$defs/request_health/properties/budget_state",
+        "BudgetState",
     ),
+    gateway(
+        "usage",
+        "/$defs/request_health/properties/counted_projection",
+        "CountedProjection",
+    ),
+    gateway(
+        "usage",
+        "/$defs/request_health/properties/token_count_source",
+        "TokenCountSource",
+    ),
+    gateway("usage", "/$defs/health_part", "HealthPart"),
+    gateway("usage", "/$defs/health_root", "HealthRoot"),
+    gateway(
+        "usage",
+        "/$defs/health_root/properties/guidance",
+        "RootGuidance",
+    ),
+    gateway("usage", "/$defs/side_call", "SideCall"),
+    gateway(
+        "usage",
+        "/$defs/side_call/properties/tokens",
+        "SideCallTokens",
+    ),
+    gateway("usage", "/$defs/fold_event", "FoldEvent"),
+    gateway(
+        "usage",
+        "/$defs/fold_event/properties/fold_kind",
+        "FoldKind",
+    ),
+    gateway(
+        "usage",
+        "/$defs/fold_event/properties/outcome",
+        "FoldOutcome",
+    ),
+    gateway("usage", "/$defs/context_pressure", "ContextPressure"),
+    gateway("usage", "/$defs/prompt_cache_reading", "PromptCacheReading"),
     gateway("sessions", "/$defs/session_goal", "SessionGoal"),
     gateway("sessions", "/$defs/session_origin/anyOf/1", "SessionOrigin"),
     gateway(

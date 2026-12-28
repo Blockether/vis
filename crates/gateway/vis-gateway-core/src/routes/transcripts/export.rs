@@ -6,14 +6,14 @@ use std::{
     fmt::Write,
 };
 use vis_codec::base64::base64_encode;
-use vis_contract::{sessions::ModelPref, steps::StepBlock};
+use vis_contract::{sessions::ModelPref, steps::StepBlock, usage::UsageTotals};
 
 const DATA: &str = "<script id=\"vis-transcript-data\" type=\"application/json\">null</script>";
 
 /// One session as an export reads it.
 struct Document {
     session: ExportedSession,
-    usage: Option<Value>,
+    usage: Option<UsageTotals>,
     turns: Vec<Turn>,
     child_ids: Vec<String>,
     /// The rows of its subagents, oldest first.
@@ -123,7 +123,7 @@ async fn document(g: &Gateway, id: &str, with_files: bool) -> Result<Option<Docu
             model: facts.session.model,
             model_pref: facts.session.model_pref,
         },
-        usage: usage.map(sessions::usage_metrics),
+        usage,
         turns,
         child_ids,
         files,
@@ -214,7 +214,7 @@ impl Chunks {
 #[derive(Serialize)]
 struct Page {
     session: ExportedSession,
-    usage: Option<Value>,
+    usage: Option<UsageTotals>,
     turns: Vec<Value>,
     child_session_ids: Vec<String>,
     agents: Vec<Value>,

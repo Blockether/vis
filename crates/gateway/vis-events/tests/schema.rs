@@ -19,7 +19,6 @@ fn sample(kind: Kind) -> Value {
             json!({"turn_id":"t", "step":{"id":"t:1", "position":1, "revision":1,
                 "status":"running", "blocks":[]}})
         }
-        ContextUpdated => json!({"utilization":{}}),
         EventElided => json!({"event_type":"replay", "reason":"replay_unavailable"}),
         ExtensionsReloaded => json!({"reload_id":"r"}),
         TurnQueuedDeleted | TurnQueuedDrained | TurnStarted => json!({"turn_id":"t"}),

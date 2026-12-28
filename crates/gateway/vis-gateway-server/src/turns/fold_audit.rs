@@ -12,7 +12,10 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use vis_contract::context::Utilization;
+use vis_contract::{
+    context::Utilization,
+    usage::{ContextPressure, FoldEvent, FoldKind, FoldOutcome, StoredHealth},
+};
 use vis_engine::{
     fold::{FoldSnapshot, Scope, TransportReason},
     request_health::estimate_input,
@@ -146,62 +149,20 @@ pub(crate) struct FoldAudit {
     pending: Lock<Vec<FoldEvent>>,
 }
 
-/// What one fold did, for the health record of the next model call.
-#[derive(serde::Serialize)]
-struct FoldEvent {
-    fold_kind: String,
-    outcome: String,
-    fold_revision: u64,
-    before_input_tokens: Option<u64>,
-    budget_tokens: u64,
-    hint_before: Option<&'static str>,
-    hint_emitted_before: bool,
-    #[serde(flatten)]
-    estimate: Estimate,
-    #[serde(flatten)]
-    after: Option<AfterFold>,
-}
-
-/// The tokens that the fold can save, or why nobody knows.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-enum Estimate {
-    Tokens {
-        estimated_before_input_tokens: u64,
-        estimated_after_input_tokens: u64,
-        estimated_reduction_tokens: i128,
-    },
-    Unavailable {
-        estimate_unavailable: &'static str,
-    },
-}
-
-/// What the model call after the fold used.
-#[derive(serde::Serialize)]
-struct AfterFold {
-    after_input_tokens: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    measured_delta_tokens: Option<i128>,
-    hint_after: Option<&'static str>,
-    hint_emitted: bool,
-    reusable_prefix_tokens: Option<i64>,
-    cache_read_tokens: Option<u64>,
-}
-
-fn pressure(input: Option<u64>, cap: u64) -> Option<&'static str> {
+fn pressure(input: Option<u64>, cap: u64) -> Option<ContextPressure> {
     let used = u128::from(input?);
     let cap = u128::from(cap);
     if cap == 0 {
         return None;
     }
     Some(if used >= cap {
-        "required"
+        ContextPressure::Required
     } else if used * 10 >= cap * 9 {
-        "urgent"
+        ContextPressure::Urgent
     } else if used * 4 >= cap * 3 {
-        "advisory"
+        ContextPressure::Advisory
     } else {
-        "normal"
+        ContextPressure::Normal
     })
 }
 
@@ -238,34 +199,39 @@ impl FoldAudit {
         self.images.take();
     }
 
-    fn record(&self, kind: &str, outcome: &str, ledger: &FoldSnapshot, prices: Option<(u64, u64)>) {
+    fn record(
+        &self,
+        kind: FoldKind,
+        outcome: FoldOutcome,
+        ledger: &FoldSnapshot,
+        prices: Option<(u64, u64)>,
+    ) {
         let measured = self.measured.get();
         let cap = self.cap.load(Ordering::SeqCst);
-        let revision = ledger.committed_head().map_or(ledger.revision(), |h| h.0);
-        let estimate = match prices {
-            Some((before, after)) => Estimate::Tokens {
-                estimated_before_input_tokens: before,
-                estimated_after_input_tokens: after,
-                estimated_reduction_tokens: i128::from(before) - i128::from(after),
-            },
-            None => Estimate::Unavailable {
-                estimate_unavailable: match outcome {
-                    "rejected" => "selection rejected",
-                    "unchanged" => "no change",
-                    _ => "no replay projection",
-                },
-            },
+        let unavailable = match outcome {
+            FoldOutcome::Rejected => "selection rejected",
+            FoldOutcome::Unchanged => "no change",
+            FoldOutcome::Applied => "no replay projection",
         };
         self.pending.lock().push(FoldEvent {
-            fold_kind: kind.to_owned(),
-            outcome: outcome.to_owned(),
-            fold_revision: revision,
+            fold_kind: kind,
+            outcome,
+            fold_revision: ledger.committed_head().map_or(ledger.revision(), |h| h.0),
             before_input_tokens: measured,
             budget_tokens: cap,
             hint_before: pressure(measured, cap),
             hint_emitted_before: self.hint.load(Ordering::SeqCst),
-            estimate,
-            after: None,
+            estimated_before_input_tokens: prices.map(|(before, _)| before),
+            estimated_after_input_tokens: prices.map(|(_, after)| after),
+            estimated_reduction_tokens: prices
+                .and_then(|(before, after)| before.checked_signed_diff(after)),
+            estimate_unavailable: prices.is_none().then(|| unavailable.into()),
+            after_input_tokens: None,
+            measured_delta_tokens: None,
+            hint_after: None,
+            hint_emitted: false,
+            reusable_prefix_tokens: None,
+            cache_read_tokens: None,
         });
     }
 
@@ -286,8 +252,8 @@ impl FoldAudit {
         images: &ImageReplay,
     ) {
         let kind = match reason {
-            TransportReason::OperatingBudget => "proactive",
-            TransportReason::Overflow => "emergency",
+            TransportReason::OperatingBudget => FoldKind::Proactive,
+            TransportReason::Overflow => FoldKind::Emergency,
         };
         let prices = self.replay.lock().as_ref().and_then(|replay| {
             let old = replay.price(before, images)?;
@@ -297,20 +263,20 @@ impl FoldAudit {
             ))
         });
         let outcome = if after.is_some() {
-            "applied"
+            FoldOutcome::Applied
         } else {
-            "unchanged"
+            FoldOutcome::Unchanged
         };
         self.record(kind, outcome, after.unwrap_or(before), prices);
     }
 
     pub(crate) fn rejected(&self, ledger: &FoldSnapshot) {
-        self.record("manual", "rejected", ledger, None);
+        self.record(FoldKind::Manual, FoldOutcome::Rejected, ledger, None);
     }
 
     pub(crate) fn manual(&self, before: &FoldSnapshot, after: &FoldSnapshot, receipt: &mut String) {
         if after.is_empty() {
-            self.record("manual", "unchanged", before, None);
+            self.record(FoldKind::Manual, FoldOutcome::Unchanged, before, None);
             return;
         }
         let images = self.images.lock();
@@ -319,7 +285,7 @@ impl FoldAudit {
             .lock()
             .as_ref()
             .and_then(|r| Some((r.price(before, &images)?, r.price(after, &images)?)));
-        self.record("manual", "applied", after, prices);
+        self.record(FoldKind::Manual, FoldOutcome::Applied, after, prices);
         if let Some((old, new)) = prices {
             let delta = match old.cmp(&new) {
                 cmp::Ordering::Greater => format!("reduction {}", old.abs_diff(new)),
@@ -342,7 +308,7 @@ impl FoldAudit {
 
     pub(super) fn settle(
         &self,
-        fields: &mut Value,
+        health: &mut StoredHealth,
         tokens: Option<&canonical::Usage>,
         cap: u64,
         cache: Option<(i64, &str)>,
@@ -351,28 +317,17 @@ impl FoldAudit {
         self.measured.set(measured);
         self.cap.store(cap, Ordering::SeqCst);
         let mut events = self.pending.take();
-        if events.is_empty() {
-            return;
-        }
         for event in &mut events {
-            let before = event.before_input_tokens;
-            event.after = Some(AfterFold {
-                after_input_tokens: measured,
-                measured_delta_tokens: before
-                    .zip(measured)
-                    .map(|(before, after)| i128::from(after) - i128::from(before)),
-                hint_after: pressure(measured, cap),
-                hint_emitted: self.hint.load(Ordering::SeqCst),
-                reusable_prefix_tokens: cache.map(|c| c.0),
-                cache_read_tokens: tokens.map(|u| u.cache_read),
-            });
+            event.after_input_tokens = measured;
+            event.measured_delta_tokens = measured
+                .zip(event.before_input_tokens)
+                .and_then(|(after, before)| after.checked_signed_diff(before));
+            event.hint_after = pressure(measured, cap);
+            event.hint_emitted = self.hint.load(Ordering::SeqCst);
+            event.reusable_prefix_tokens = cache.map(|c| c.0);
+            event.cache_read_tokens = tokens.map(|u| u.cache_read);
         }
-        if fields.is_null() {
-            *fields = json!({});
-        }
-        if let Some(fields) = fields.as_object_mut() {
-            fields.insert("fold_events".into(), json!(events));
-        }
+        health.fold_events = events;
     }
 }
 
@@ -398,37 +353,16 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_that_is_not_an_object_takes_no_fold_events() {
-        let audit = FoldAudit::default();
-        let mut receipt = "No change".to_string();
-        audit.manual(&snapshot("first"), &FoldSnapshot::default(), &mut receipt);
-        let mut fields = json!("text");
-        audit.settle(&mut fields, None, 0, None);
-        assert_eq!(fields, json!("text"));
-    }
-
-    #[test]
-    fn a_reply_with_no_fields_takes_fold_events() {
-        let audit = FoldAudit::default();
-        let mut receipt = "No change".to_string();
-        audit.manual(&snapshot("first"), &FoldSnapshot::default(), &mut receipt);
-        let mut fields = Value::Null;
-        audit.settle(&mut fields, None, 0, None);
-        let outcome = fields.pointer("/fold_events/0/outcome");
-        assert_eq!(outcome, Some(&json!("unchanged")));
-    }
-
-    #[test]
     fn no_usage_cannot_charge_an_unchanged_fold_to_a_later_request() {
         let audit = FoldAudit::default();
         let mut receipt = "No change".to_string();
         audit.manual(&snapshot("first"), &FoldSnapshot::default(), &mut receipt);
         assert_eq!(receipt, "No change");
-        let mut fields = json!({});
-        audit.settle(&mut fields, None, 1000, None);
-        let event = &fields["fold_events"][0];
-        assert_eq!(event["outcome"], "unchanged");
-        assert!(event["after_input_tokens"].is_null());
+        let mut health = StoredHealth::default();
+        audit.settle(&mut health, None, 1000, None);
+        let event = &health.fold_events[0];
+        assert_eq!(event.outcome, FoldOutcome::Unchanged);
+        assert_eq!(event.after_input_tokens, None);
         assert!(audit.pending.lock().is_empty());
     }
 
@@ -474,7 +408,7 @@ mod tests {
         assert!(receipt.contains("estimated reduction"));
         assert!(receipt.contains("last measured input 980"));
         assert_eq!(raw.messages.len(), 5);
-        let mut health = json!({});
+        let mut health = StoredHealth::default();
         audit.settle(
             &mut health,
             Some(&canonical::Usage {
@@ -485,20 +419,17 @@ mod tests {
             1000,
             Some((80, "rewrite")),
         );
-        let event = &health["fold_events"][0];
-        assert_eq!(event["estimated_before_input_tokens"], estimate_input(&raw));
-        assert_eq!(
-            event["estimated_after_input_tokens"],
-            estimate_input(&expected)
-        );
-        assert_eq!(event["measured_delta_tokens"], -730);
-        assert_eq!(event["hint_after"], "normal");
-        assert_eq!(event["reusable_prefix_tokens"], 80);
+        let event = &health.fold_events[0];
+        let priced = |request| Some(estimate_input(request));
+        assert_eq!(event.estimated_before_input_tokens, priced(&raw));
+        assert_eq!(event.estimated_after_input_tokens, priced(&expected));
+        assert_eq!(event.measured_delta_tokens, Some(-730));
+        assert_eq!(event.hint_after, Some(ContextPressure::Normal));
+        assert_eq!(event.reusable_prefix_tokens, Some(80));
         let mut replacement = String::new();
         audit.manual(&first, &snapshot(&"larger".repeat(300)), &mut replacement);
         assert!(replacement.contains("estimated growth"));
-        assert!(
-            matches!(audit.pending.lock()[0].estimate, Estimate::Tokens { estimated_reduction_tokens, .. } if estimated_reduction_tokens < 0)
-        );
+        let reduction = audit.pending.lock()[0].estimated_reduction_tokens;
+        assert!(reduction.is_some_and(|tokens| tokens < 0));
     }
 }

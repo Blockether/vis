@@ -1,5 +1,10 @@
 use serde_json::json;
-use vis_contract::{calls::StoredCall, content::Block, steps::StepError};
+use vis_contract::{
+    calls::{CacheWarm, StoredCall},
+    content::Block,
+    steps::StepError,
+    usage::{HealthRoot, StoredHealth},
+};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -19,6 +24,19 @@ fn turn(db: &SqliteStore, sid: &str, request: &str) -> String {
         ..Default::default()
     })
     .unwrap()
+}
+/// A request health with one linked root.
+fn roots() -> StoredHealth {
+    StoredHealth {
+        roots: Some(vec![HealthRoot::new("/linked".into())]),
+        ..StoredHealth::default()
+    }
+}
+fn warm(cost_usd: f64) -> CacheWarm {
+    CacheWarm {
+        cost_usd: Some(cost_usd),
+        ..CacheWarm::default()
+    }
 }
 
 #[test]
@@ -94,7 +112,7 @@ fn usage_counts_current_turn_attempts_and_marks_health_stale() {
     assert!(db.session_usage(&sid, false).unwrap().is_none());
     assert_eq!(
         db.session_usage(&sid, true).unwrap().unwrap(),
-        SessionUsage::default()
+        UsageTotals::default()
     );
     let first = turn(&db, &sid, "first");
     let add = |id: &str, total| {
@@ -105,7 +123,7 @@ fn usage_counts_current_turn_attempts_and_marks_health_stale() {
                 cached: Some(1),
                 ..Default::default()
             }),
-            request_health: Some(json!({"roots":[{"root":"/work"}]})),
+            request_health: Some(roots()),
             forms: vec![
                 StoredCall {
                     tool_name: Some("legacy".into()),
@@ -155,7 +173,7 @@ fn usage_counts_current_turn_attempts_and_marks_health_stale() {
     assert_eq!(usage.tool_failure_count, 1);
     let health = usage.health.unwrap();
     assert!(health.stale);
-    assert_eq!(health.details["roots"], json!([{"root":"/work"}]));
+    assert_eq!(health.roots, roots().roots);
     assert_eq!(
         db.previous_session_request_usage(&sid, Some(&second))
             .unwrap()
@@ -886,7 +904,10 @@ fn interrupted_usage_counts_the_summary_once_and_excludes_cache_warms() {
             db.iteration_append(&NewIteration {
                 turn_id: tid.clone(),
                 cost_usd: Some(0.25),
-                request_health: Some(json!({"cache-warms":[{"cost-usd":0.125}]})),
+                request_health: Some(StoredHealth {
+                    cache_warms: vec![warm(0.125)],
+                    ..StoredHealth::default()
+                }),
                 ..Default::default()
             })
             .unwrap();
@@ -942,14 +963,14 @@ fn a_fold_invalidates_the_measured_call_even_before_the_next_iteration() {
     measure(0);
     let pending = health();
     assert_eq!(pending.last_request_tokens, 1200);
-    assert!(!pending.details.contains_key("projected_input_tokens"));
+    assert_eq!(pending.projected_input_tokens, None);
     measure(720);
     let reading = json!({"latest_measured_input_tokens":720});
     assert!(db.save_pressure(&tid, &state, &reading).unwrap());
     let actual = health();
     assert!(!actual.stale);
     assert_eq!(actual.last_request_tokens, 720);
-    assert!(!actual.details.contains_key("projected_input_tokens"));
+    assert_eq!(actual.projected_input_tokens, None);
 }
 
 #[test]
@@ -957,15 +978,16 @@ fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
     let db = SqliteStore::memory().unwrap();
     let sid = session(&db, "usage");
     let tid = turn(&db, &sid, "fork point");
-    let warms = json!([{"cost-usd":0.01}]);
-    let health = |input| {
-        json!({
-            "roots":[{"root":"/work"}],
-            "model_input_limit":100,
-            "budget_tokens":90,
-            "prompt_cache":{"input_tokens":input},
-            "cache-warms":warms,
-        })
+    let warms = StoredHealth {
+        cache_warms: vec![warm(0.01)],
+        ..StoredHealth::default()
+    };
+    let health = |input: u64| StoredHealth {
+        model_input_limit: Some(100),
+        budget_tokens: Some(90),
+        estimated_input_tokens: Some(input),
+        cache_warms: warms.cache_warms.clone(),
+        ..roots()
     };
     let step = |turn_id: &str, input, request_health| {
         db.iteration_append(&NewIteration {
@@ -990,8 +1012,8 @@ fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
     assert_eq!(last.last_request_tokens, 11);
     assert_eq!(last.iteration, 2);
     assert!(last.stale);
-    assert_eq!(last.details["roots"], json!([{"root":"/work"}]));
-    assert_eq!(last.details["prompt_cache"], health(11)["prompt_cache"]);
+    assert_eq!(last.roots, roots().roots);
+    assert_eq!(last.budget_remaining_tokens, Some(79));
     let later = turn(&db, &sid, "after fork");
     step(&later, 40, health(40));
     assert_eq!(
@@ -1016,15 +1038,9 @@ fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
         )
         .unwrap();
     assert_eq!(source[&prior].request_health, Some(health(5)));
-    assert_eq!(
-        source[&old].request_health,
-        Some(json!({"cache-warms":warms}))
-    );
+    assert_eq!(source[&old].request_health, Some(warms.clone()));
     assert_eq!(source[&measured].request_health, Some(health(11)));
-    assert_eq!(
-        source[&warm_only].request_health,
-        Some(json!({"cache-warms":warms}))
-    );
+    assert_eq!(source[&warm_only].request_health, Some(warms.clone()));
 
     let fork = db
         .session_fork_with_state(&sid, &tid, "/fork", &mut |_, _| Ok(()))
@@ -1036,12 +1052,12 @@ fn keeps_last_measured_health_per_attempt_and_warms_per_step() {
     let copied = db
         .turn_iterations(&turns[0].meta.id, IterationReadOptions::default())
         .unwrap();
-    assert_eq!(copied[0].request_health, Some(json!({"cache-warms":warms})));
+    assert_eq!(copied[0].request_health, Some(warms.clone()));
     assert_eq!(copied[1].request_health, Some(health(11)));
-    assert_eq!(copied[2].request_health, Some(json!({"cache-warms":warms})));
+    assert_eq!(copied[2].request_health, Some(warms.clone()));
     let (tokens, measurement) = db.session_last_measurement(&fork).unwrap().unwrap();
     assert_eq!(tokens, 11);
-    assert_eq!(measurement["prompt_cache"], health(11)["prompt_cache"]);
+    assert_eq!(measurement.estimated_input_tokens, Some(11));
 }
 
 #[test]

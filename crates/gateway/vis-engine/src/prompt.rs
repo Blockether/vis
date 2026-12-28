@@ -2,11 +2,11 @@
 
 use crate::{queue::blank, transcript::text_message};
 use serde::Serialize;
-use serde_json::Value;
 use vis_codec::etag::sha256_hex;
 use vis_contract::{
     prompt::{PromptMessage, PromptRuntime, PromptTokenSource, SessionPrompt},
     sessions::SessionRole,
+    usage::HealthRoot,
 };
 pub use vis_gateway_core::prompt::{Overrides, PromptPart, Section, normalize};
 use vis_gateway_core::{
@@ -131,7 +131,7 @@ pub struct PromptInput {
     pub added_roots: Vec<GuidanceIndex>,
     pub extension_projects: Vec<GuidanceIndex>,
     /// Disk-only guidance facts of the other filesystem roots, for request health.
-    pub root_inventory: Vec<Value>,
+    pub root_inventory: Vec<HealthRoot>,
     pub extensions: Vec<Extension>,
     pub standing_context: Option<String>,
     pub council: Option<CouncilGuide>,

@@ -1,6 +1,6 @@
 import { inflateSync, strFromU8 } from 'fflate';
-import type { AgentsAgent, Session } from './wire.generated';
-import type { HeldAttachment, HeldStep, HeldTurn, SessionUsageTotals } from './types';
+import type { AgentsAgent, Session, SessionUsageTotals } from './wire.generated';
+import type { HeldAttachment, HeldStep, HeldTurn } from './types';
 
 /**
  * WHAT AN HTML EXPORT CARRIES FOR ONE SESSION.

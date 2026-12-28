@@ -5,6 +5,7 @@ use vis_contract::{
     council::{CouncilOrigin, CouncilPublication, CouncilScope},
     steps::{StepRecord, StepRevision, StepStatus},
     turns::RequestKind,
+    usage::StoredHealth,
 };
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
@@ -580,7 +581,10 @@ fn display_forms_health_and_prose() {
     let sid = session(&db);
     let id = turn(&db, &sid, "");
     let code = "print('source')";
-    let health = json!({"budget-tokens":30});
+    let health = StoredHealth {
+        budget_tokens: Some(30),
+        ..StoredHealth::default()
+    };
     let first = db
         .iteration_append(&NewIteration {
             turn_id: id.clone(),

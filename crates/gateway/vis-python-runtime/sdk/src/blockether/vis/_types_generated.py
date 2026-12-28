@@ -3065,6 +3065,25 @@ class ModelRoute(TypedDict):
     model: str | None
 
 
+class PromptCacheReading(TypedDict):
+    """What the provider read from its prompt cache for the last requests of a model.
+    The counts are absent when no request is recent.
+    """
+
+    provider_id: str
+    model: str
+    is_fresh: bool
+    latest_age_ms: int
+    fresh_for_ms: int
+    window_size: int
+    sample_count: int
+    hit_requests: NotRequired[int]
+    input_tokens: NotRequired[int]
+    cache_read_tokens: NotRequired[int]
+    token_read_percent: NotRequired[int]
+    request_hit_percent: NotRequired[int]
+
+
 class TurnUtilization(TypedDict):
     """The context use after the last model call of a turn."""
 
@@ -3074,7 +3093,7 @@ class TurnUtilization(TypedDict):
     auto_compress_above: NotRequired[int]
     saturation: int
     headroom_tokens: int
-    prompt_cache: NotRequired[dict[str, JSONValue]]
+    prompt_cache: NotRequired[PromptCacheReading]
 
 
 class TurnRecord(TypedDict):
@@ -4863,7 +4882,6 @@ class TurnQueueStep(TypedDict):
 
 SessionEventType: TypeAlias = Literal[
     "block.updated",
-    "context.updated",
     "event.elided",
     "extensions.reloaded",
     "notification",
@@ -5341,7 +5359,7 @@ class TurnAttachmentLink(TypedDict):
     expires_at: int
 
 
-class SessionUsageUsageExtensions(TypedDict):
+class SessionUsageTotalsExtensions(TypedDict):
     """Usage of extension children at all depths."""
 
     cost_usd: float
@@ -5351,32 +5369,34 @@ class SessionUsageUsageExtensions(TypedDict):
     session_count: int
 
 
-class RequestHealthBreakdownItem(TypedDict):
+class HealthPart(TypedDict):
+    """One source of the input."""
+
     label: str
     tokens: int
     path: NotRequired[str]
 
 
-class RequestHealthRootsItemGuidance1(TypedDict):
+class HealthRootGuidance1(TypedDict):
     status: Literal["available"]
     path: str
     tokens: int
 
 
-class RequestHealthRootsItemGuidance2(TypedDict):
+class HealthRootGuidance2(TypedDict):
     status: Literal["missing", "error"]
 
 
-class RequestHealthRootsItem(TypedDict):
+class HealthRoot(TypedDict):
+    """A filesystem root beside the project folder."""
+
     path: str
-    guidance: NotRequired[
-        RequestHealthRootsItemGuidance1 | RequestHealthRootsItemGuidance2
-    ]
+    guidance: NotRequired[HealthRootGuidance1 | HealthRootGuidance2]
 
 
-class EmergencySummaryTokens(TypedDict):
-    """The tokens of the summary call. A kind without tokens is absent, but not input
-    and output.
+class SideCallTokens(TypedDict):
+    """The tokens of the call. A kind without tokens can be absent, but not input and
+    output.
     """
 
     input: int
@@ -5386,23 +5406,45 @@ class EmergencySummaryTokens(TypedDict):
     reasoning: NotRequired[int]
 
 
-class EmergencySummary(TypedDict):
-    """A model call that summarized earlier work, because the input reached the
-    threshold or the provider refused it as too long. Its cost is in the cost of the
+class SideCall(TypedDict):
+    """A model call that the gateway made beside a step. Its cost is in the cost of the
     session. Its tokens are only here.
     """
 
     created_at: int
     provider: str
     model: str
-    tokens: EmergencySummaryTokens
+    tokens: SideCallTokens
     cost_usd: float | None
 
 
+ContextPressure: TypeAlias = Literal["normal", "advisory", "urgent", "required"]
+
+
+class FoldEvent(TypedDict):
+    """What one fold did."""
+
+    fold_kind: Literal["manual", "proactive", "emergency"]
+    outcome: Literal["applied", "unchanged", "rejected"]
+    fold_revision: int
+    before_input_tokens: int | None
+    budget_tokens: int
+    hint_before: ContextPressure | None
+    hint_emitted_before: bool
+    estimated_before_input_tokens: NotRequired[int]
+    estimated_after_input_tokens: NotRequired[int]
+    estimated_reduction_tokens: NotRequired[int]
+    estimate_unavailable: NotRequired[str]
+    after_input_tokens: int | None
+    measured_delta_tokens: NotRequired[int]
+    hint_after: ContextPressure | None
+    hint_emitted: bool
+    reusable_prefix_tokens: int | None
+    cache_read_tokens: int | None
+
+
 class RequestHealth(TypedDict):
-    """The input of the last measured model call against its budget. The gateway can
-    add diagnostic fields.
-    """
+    """The input of the last measured model call against its budget."""
 
     last_request_tokens: int
     call: int
@@ -5427,14 +5469,18 @@ class RequestHealth(TypedDict):
     budget_remaining_tokens: NotRequired[int]
     budget_overage_tokens: NotRequired[int]
     counted_projection: NotRequired[Literal["prepared-request", "logical-request"]]
-    breakdown: NotRequired[list[RequestHealthBreakdownItem]]
-    roots: NotRequired[list[RequestHealthRootsItem]]
+    token_count_source: NotRequired[Literal["anthropic-count-tokens", "byte-estimate"]]
+    token_count_model: NotRequired[str]
+    breakdown: NotRequired[list[HealthPart]]
+    roots: NotRequired[list[HealthRoot]]
     root_count: NotRequired[int]
     estimated_root_count: NotRequired[int]
-    emergency_summaries: NotRequired[list[EmergencySummary]]
+    emergency_summaries: NotRequired[list[SideCall]]
+    cache_warms: NotRequired[list[SideCall]]
+    fold_events: NotRequired[list[FoldEvent]]
 
 
-class SessionUsageUsageSubagents(TypedDict):
+class SessionUsageTotalsSubagents(TypedDict):
     """Usage of Council subagents at all depths."""
 
     active_count: int
@@ -5445,15 +5491,13 @@ class SessionUsageUsageSubagents(TypedDict):
     output_tokens: int
 
 
-class SessionUsageUsage(TypedDict):
-    """The usage rollup, or null when the session has no turns and no extension
-    children.
-    """
+class SessionUsageTotals(TypedDict):
+    """The usage of all turns of a session."""
 
     cache_read_share_percent: NotRequired[int]
     cost_usd: float
     duration_ms: int
-    extensions: NotRequired[SessionUsageUsageExtensions]
+    extensions: NotRequired[SessionUsageTotalsExtensions]
     first_turn_at: NotRequired[int]
     fold_count: int
     health: NotRequired[RequestHealth]
@@ -5475,7 +5519,7 @@ class SessionUsageUsage(TypedDict):
     provider: NotRequired[str]
     reusable_prefix_coverage_percent: NotRequired[int]
     reusable_prefix_estimated: bool
-    subagents: NotRequired[SessionUsageUsageSubagents]
+    subagents: NotRequired[SessionUsageTotalsSubagents]
     tool_call_count: int
     tool_failure_count: int
     total_cost_usd: float
@@ -5483,7 +5527,7 @@ class SessionUsageUsage(TypedDict):
 
 
 class SessionUsage(TypedDict):
-    usage: SessionUsageUsage | None
+    usage: SessionUsageTotals | None
 
 
 class SdkInputCreated(TypedDict):
@@ -6423,14 +6467,6 @@ class BlockUpdatedData(TypedDict):
     block: StepBlock
     row_ids: NotRequired[list[str]]
     run: NotRequired[TraceRun]
-    schema: int
-    ts: int
-
-
-class ContextUpdatedData(TypedDict):
-    """The `data` of an event of type `context.updated`."""
-
-    utilization: dict[str, JSONValue]
     schema: int
     ts: int
 
@@ -7457,13 +7493,6 @@ if TYPE_CHECKING:
         turn_id: str
         data: BlockUpdatedData
 
-    class ContextUpdatedEvent(Event):
-        """An event of type `context.updated`."""
-
-        type: Literal["context.updated"]
-        seq: int
-        data: ContextUpdatedData
-
     class EventElidedEvent(Event):
         """An event of type `event.elided`."""
 
@@ -7811,7 +7840,6 @@ if TYPE_CHECKING:
 
     StreamEvent: TypeAlias = (
         BlockUpdatedEvent
-        | ContextUpdatedEvent
         | EventElidedEvent
         | ExtensionsReloadedEvent
         | NotificationEvent

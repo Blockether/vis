@@ -14,6 +14,7 @@ use vis_contract::{
     sessions::ModelPref,
     steps::{Step, StepRevision},
     turns::{ModelRoute, Turn},
+    usage::UsageTotals,
 };
 
 pub use vis_contract::{
@@ -339,7 +340,7 @@ pub trait Store: Send + Sync {
         session_list(filter: SessionLookup) -> Vec<SessionFacts>;
         session_search(channel: Option<String>, query: String, scope: Option<Vec<String>>) -> BTreeMap<String, Value>;
         transcript_search(id: String, find: TranscriptFind, offset: usize, limit: usize) -> Option<Value>;
-        session_usage(id: String) -> Option<Value>;
+        session_usage(id: String) -> Option<UsageTotals>;
         session_turns(id: String) -> Vec<Turn>;
         session_turn(id: String, turn: String) -> Option<Turn>;
         turn_steps(id: String, turn: String) -> Option<Vec<Step>>;

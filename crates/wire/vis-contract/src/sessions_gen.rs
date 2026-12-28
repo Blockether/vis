@@ -111,37 +111,6 @@ impl AttachTranscript {
     }
 }
 
-/// A model call that summarized earlier work, because the input reached the threshold or the
-/// provider refused it as too long. Its cost is in the cost of the session. Its tokens are only
-/// here.
-/// `gateway.json` `/$defs/emergency_summary`.
-/// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct EmergencySummary {
-    /// Unix milliseconds.
-    pub created_at: u64,
-    /// Bounds: `minLength` 1.
-    pub provider: String,
-    /// Bounds: `minLength` 1.
-    pub model: String,
-    pub tokens: SummaryTokens,
-    /// Null when the price of the model is not known.
-    /// Bounds: `minimum` 0.
-    pub cost_usd: Option<f64>,
-}
-
-/// Usage of extension children at all depths.
-/// `gateway.json` `/$defs/session_usage/properties/usage/properties/extensions`.
-/// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ExtensionUsage {
-    pub cost_usd: f64,
-    pub input_tokens: i64,
-    pub iteration_count: i64,
-    pub output_tokens: i64,
-    pub session_count: i64,
-}
-
 /// `gateway.json` `/$defs/goal_transition`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GoalTransition {
@@ -419,49 +388,4 @@ pub struct ShelfRest {
     pub unread: u64,
     /// The sessions with an unread answer whose newest turn stopped or failed.
     pub stopped: u64,
-}
-
-/// Usage of Council subagents at all depths.
-/// `gateway.json` `/$defs/session_usage/properties/usage/properties/subagents`.
-/// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SubagentUsage {
-    pub active_count: i64,
-    pub agent_count: i64,
-    pub cost_usd: f64,
-    pub input_tokens: i64,
-    pub iteration_count: i64,
-    pub output_tokens: i64,
-}
-
-/// The tokens of the summary call. A kind without tokens is absent, but not input and output.
-/// `gateway.json` `/$defs/emergency_summary/properties/tokens`.
-/// Other keys are allowed. This type drops them.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SummaryTokens {
-    /// All input, also the cached part.
-    pub input: u64,
-    pub output: u64,
-    /// The input that came from a provider cache.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cached: Option<u64>,
-    /// The input that the provider wrote to its cache.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_created: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning: Option<u64>,
-}
-
-impl SummaryTokens {
-    /// The required fields. Each other field is absent.
-    #[must_use]
-    pub const fn new(input: u64, output: u64) -> Self {
-        Self {
-            input,
-            output,
-            cached: None,
-            cache_created: None,
-            reasoning: None,
-        }
-    }
 }
