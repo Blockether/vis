@@ -3245,45 +3245,39 @@ type ErrorBlock = Extract<ContentBlock, { type: 'error' }>;
 
 /** One failure, with the human decision first and the machine evidence under it. */
 function failureDetails(block: ErrorBlock) {
-  const structuredTitle = errorText(block.title);
-  const title = structuredTitle ?? 'Turn failed';
-  const explanation = structuredTitle ? errorText(block.explanation) : errorText(block.message);
-  // The title of an unavailable model already says what to change.
+  const title = errorText(block.title);
+  // The title only translates the code, so it shows just when nothing explains the failure.
+  const explanation = title ? errorText(block.explanation) ?? title : errorText(block.message);
+  // The code of an unavailable model already says what to change.
   const nextStep = block.code === 'provider_model_unavailable' ? undefined : errorText(block.next_step);
   const provider = errorText(block.provider);
   const requestId = errorText(block.request_id);
   const logId = errorText(block.log_id);
-  const status = typeof block.status === 'number' ? String(block.status) : undefined;
   const attempts = (block.attempts ?? [])
     .map(providerAttemptText)
     .filter((one): one is string => Boolean(one));
-  const code = errorText(block.code);
   const body = errorText(block.body);
   const facts = [
-    { label: 'HTTP', value: status, isError: true },
-    { label: block.kind === 'unroutable' ? 'Route' : 'Provider', value: provider, isError: false },
-    { label: 'Request', value: requestId, isError: false },
-    { label: 'Log id', value: logId, isError: false },
-    { label: 'Error code', value: code, isError: true },
-  ].filter((fact) => fact.value);
-  const headingId = `failure-${block.id}`;
+    provider,
+    typeof block.status === 'number' && `HTTP ${block.status}`,
+    requestId && `Request ${requestId}`,
+    logId && `Log id ${logId}`,
+    errorText(block.code),
+  ].filter(Boolean).join(' · ');
 
-  return { title, explanation, nextStep, provider, facts, attempts, body, headingId };
+  return { label: title ?? 'Turn failed', explanation, nextStep, provider, facts, attempts, body };
 }
 
 export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
   const manageProviders = useContext(ProviderSettingsContext);
-  const { title, explanation, nextStep, provider, facts, attempts, body, headingId } = failureDetails(block);
+  const { label, explanation, nextStep, provider, facts, attempts, body } = failureDetails(block);
 
   return (
     <section
       role="alert"
-      aria-labelledby={headingId}
-      className="mt-(--layout-sm) mb-(--layout-md) border-l border-warn-edge bg-warn-surface px-(--layout-sm) py-(--layout-xs) face-app type-caption text-answer-foreground"
+      aria-label={label}
+      className="mt-(--layout-sm) mb-(--layout-md) min-w-0 bleed-band bg-err-surface py-(--layout-md) face-app type-caption text-answer-foreground"
     >
-      <h3 id={headingId} className="mb-(--layout-xs) emphasis-heading text-err">
-        {title}
-      </h3>
       {explanation && (
         <p className="break-words">{explanation}</p>
       )}
@@ -3300,16 +3294,7 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
         </div>
       )}
 
-      {facts.length > 0 && (
-        <dl className="-mx-(--layout-sm) mt-(--layout-xs) grid border-t border-edge px-(--layout-sm) pt-(--layout-xs)">
-          {facts.map(({ label, value, isError }) => (
-            <div key={label} className="min-w-0">
-              <dt className="inline emphasis-heading">{label}:</dt>{' '}
-              <dd className={`inline break-words ${isError ? 'text-err' : ''}`}>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {facts && <p className="mt-(--layout-xs) break-words text-dialog-hint">{facts}</p>}
 
       {attempts.length > 0 && (
         <div className="mt-(--layout-xs)">

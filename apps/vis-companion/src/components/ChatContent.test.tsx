@@ -67,25 +67,14 @@ describe('authentication error recovery', () => {
         <ErrorBlockCard block={block} />
       </ProviderSettingsContext.Provider>,
     );
-    // User report: the card was cut into strips, and their text started at three different places.
+    // User choice: a red band to the column edges, like the band of a request. It has no strips.
     const card = view.getByRole('alert');
-    // User request: one long rule, then each fact on its own line. The title keeps a small gap under it.
-    expect(card.querySelectorAll('.border-t')).toHaveLength(1);
-    const facts = card.querySelector('dl')!;
-    expect(facts).toHaveClass('border-t', '-mx-(--layout-sm)', 'grid');
-    expect(facts).not.toHaveClass('flex-wrap');
-    expect(view.getByRole('heading')).toHaveClass('mb-(--layout-xs)');
-    const column = view.getByRole('heading').parentElement!;
-    // User request: no Diagnostics toggle. The code shows at once, and each label is bold with a colon.
+    expect(card).toHaveClass('bleed-band', 'bg-err-surface', 'type-caption');
+    expect(card.className).not.toMatch(/\bborder|warn/);
+    expect(card.querySelector('.border-t')).toBeNull();
+    // User request: no Diagnostics toggle. The provider and the code show at once on one quiet line.
     expect(view.queryByRole('button', { name: 'Diagnostics' })).toBeNull();
-    for (const label of ['Provider:', 'Error code:']) {
-      expect(column).toContainElement(view.getByText(label));
-      expect(view.getByText(label)).toHaveClass('emphasis-heading');
-    }
-    expect(view.getByText('provider_auth')).toBeVisible();
-    // User request: a much smaller card in caption type, over the full width.
-    expect(card).toHaveClass('type-caption');
-    expect(card).not.toHaveClass('w-fit');
+    expect(view.getByText('anthropic-coding-plan · provider_auth')).toHaveClass('text-dialog-hint');
     expect(card).toHaveClass('mt-(--layout-sm)');
     // User request: no warning icon.
     expect(card.querySelector('svg')).toBeNull();
@@ -99,7 +88,24 @@ describe('authentication error recovery', () => {
     expect(view.queryByRole('button', { name: 'Sign in' })).toBeNull();
   });
 
-  // User request: the title already says that the model is unavailable, so its hint goes. Other hints stay.
+  // User request: the title only translates the error code, so the code alone names the failure.
+  it('shows the explanation without the title and falls back to the title', () => {
+    const block = {
+      id: 'f', type: 'error' as const, code: 'provider_rate_limited', title: 'Provider rate limited',
+      message: 'Raw message', provider: 'anthropic', status: 429, request_id: 'req_1',
+    };
+    const view = render(<ErrorBlockCard block={{ ...block, explanation: 'Try again later.' }} />);
+    expect(view.getByText('Try again later.')).toBeVisible();
+    expect(view.queryByText('Provider rate limited')).toBeNull();
+    expect(view.queryByRole('heading')).toBeNull();
+    // A screen reader still hears what the red says.
+    expect(view.getByRole('alert')).toHaveAccessibleName('Provider rate limited');
+    expect(view.getByText('anthropic · HTTP 429 · Request req_1 · provider_rate_limited')).toBeVisible();
+    view.rerender(<ErrorBlockCard block={block} />);
+    expect(view.getByText('Provider rate limited')).toBeVisible();
+  });
+
+  // User request: the code already says that the model is unavailable, so its hint goes. Other hints stay.
   it('drops the hint of an unavailable model only', () => {
     const block = { id: 'f', type: 'error' as const, title: 'Failed', message: 'Failed', next_step: 'Try this.' };
     const view = render(<ErrorBlockCard block={{ ...block, code: 'provider_model_unavailable' }} />);
