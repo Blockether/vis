@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::{Prepared, Present, project_root};
 
@@ -58,7 +58,7 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
 /// Format a source string, or the files a caller named.
 async fn format(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = format_ask(&workspace(cx).await?, args)?;
-    let answer = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?;
+    let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
     let answer: Formatted = read(answer);
     match &args.source {
         Some(source) => encode(map::format_source(source, answer.text)),
@@ -69,7 +69,7 @@ async fn format(cx: &CallContext, args: &Args) -> Result<Value> {
 /// Check source with clj-kondo and the compiler.
 async fn check(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, "check", args).await?;
-    let answer = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?;
+    let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
     encode(map::lint(read::<Linted>(answer)))
 }
 
@@ -89,7 +89,7 @@ async fn run_tests(cx: &CallContext, args: &Args) -> Result<Value> {
     }
     let started = Instant::now();
     let timeout = Duration::from_secs_f64(args.test_seconds());
-    let mut answer: Tested = read(send(cx, &root, ask, timeout).await?);
+    let mut answer: Tested = read(send(cx, &root, &ask, timeout).await?);
     let notes = repl.into_iter().chain([std::mem::take(&mut answer.note)]);
     let notes: Vec<_> = notes.filter(|note| !note.is_empty()).collect();
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -111,7 +111,7 @@ async fn repl_refresh(cx: &CallContext, args: &Args) -> Result<Value> {
             None,
         ));
     }
-    send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await
+    send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await
 }
 
 /// Start a project nREPL, or keep the live one.
@@ -120,7 +120,7 @@ async fn repl_start(cx: &CallContext, args: &Args) -> Result<Value> {
     let aliases = request::list(&args.aliases);
     let prepared = dependencies::prepare(cx, &root, Purpose::Repl, &aliases).await?;
     let files = ReplFiles::read(&root);
-    let answer: Repl = read(send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?);
+    let answer: Repl = read(send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?);
     if matches!(answer.result.as_str(), "failed" | "no-launcher") {
         return Err(Error::fault(
             "clojure-repl",
@@ -156,7 +156,7 @@ async fn repl_op(cx: &CallContext, id: &str, args: &Args) -> Result<Value> {
     let answer = if id == "repl_status" {
         bridge::repl_status(cx, &root).await?
     } else {
-        read(send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?)
+        read(send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?)
     };
     if id == "repl_stop" {
         dependencies::forget_repl(&root);
@@ -194,8 +194,8 @@ fn rebase_paths(paths: &mut [String], workspace: &Path, root: &Path) {
 }
 
 /// One request to the kept JVM of `root`.
-async fn send(cx: &CallContext, root: &Path, ask: Ask, timeout: Duration) -> Result<Value> {
-    bridge::call(cx, root, ask.verb, ask.arg, timeout).await
+async fn send(cx: &CallContext, root: &Path, ask: &Ask, timeout: Duration) -> Result<Value> {
+    bridge::call(cx, root, ask.verb, &ask.arg, timeout).await
 }
 
 /// The project a tool works in, and the request it sends there.
@@ -238,7 +238,7 @@ async fn repl_eval(cx: &CallContext, args: &Args) -> Result<Value> {
         cx,
         &root,
         Verb::ReplCheck,
-        json!({"code": given}),
+        &request::Arg::of_code(given),
         Duration::from_secs(CHECK_TIMEOUT_S),
     )
     .await?;
@@ -254,7 +254,7 @@ async fn repl_eval(cx: &CallContext, args: &Args) -> Result<Value> {
     };
     let ask = request::ask("repl_eval", args, &plan)?;
     let limit = Duration::from_secs_f64(eval_seconds(args) + 30.0);
-    let result = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT.max(limit)).await?;
+    let result = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT.max(limit)).await?;
     let result = map::repl_result(
         read::<Evaluated>(result),
         &root.to_string_lossy(),
@@ -405,6 +405,7 @@ fn encode_noted(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_project_names_its_root_as_a_dot() {

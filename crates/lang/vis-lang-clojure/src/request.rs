@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use vis_extension::{Error, Result};
 use vis_lang::json::or_default;
 
@@ -133,28 +133,80 @@ impl ReplOp {
     }
 }
 
+/// The argument of a request, for all verbs. The library reads an absent field as its default.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Arg {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vars: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+    /// Run the tests without the live REPL.
+    #[serde(rename = "clean", skip_serializing_if = "std::ops::Not::not")]
+    pub is_clean: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Whether `format` changes the files.
+    #[serde(rename = "write", skip_serializing_if = "Option::is_none")]
+    pub is_write: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ns: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// The namespaces whose coverage a test run measures. Without a prefix the library chooses them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Coverage {
+    pub prefixes: Vec<String>,
+}
+
+impl Arg {
+    /// The argument for one text of code.
+    #[must_use]
+    pub fn of_code(code: &str) -> Self {
+        Self {
+            code: Some(code.to_owned()),
+            ..Self::default()
+        }
+    }
+}
+
 /// One request to the library: its verb and its argument.
 #[derive(Debug)]
 pub struct Ask {
     pub verb: Verb,
-    pub arg: Value,
+    pub arg: Arg,
 }
 
 impl Ask {
-    fn new(verb: Verb, arg: Value) -> Self {
+    fn new(verb: Verb, arg: Arg) -> Self {
         Self { verb, arg }
     }
 
-    fn repl(op: ReplOp, arg: Value) -> Self {
+    fn repl(op: ReplOp, arg: Arg) -> Self {
         Self::new(Verb::Repl(op), arg)
     }
 
     /// Run the tests without the live REPL, whose classpath is old.
     #[must_use]
     pub fn in_clean_jvm(mut self) -> Self {
-        if let Some(arg) = self.arg.as_object_mut() {
-            arg.insert("clean".into(), true.into());
-        }
+        self.arg.is_clean = true;
         self
     }
 }
@@ -179,13 +231,19 @@ pub fn ask(id: &str, args: &Args, plan: &Plan<'_>) -> Result<Ask> {
         "run_tests" => run_tests(args, plan),
         "repl_start" => Ok(repl_start(args)),
         "repl_refresh" => {
-            let names = list(&args.namespaces);
-            if names.is_empty() || args.namespaces.as_ref().map(Vec::len) != Some(names.len()) {
+            let namespaces = list(&args.namespaces);
+            if namespaces.is_empty()
+                || args.namespaces.as_ref().map(Vec::len) != Some(namespaces.len())
+            {
                 return invalid("Give one or more nonempty namespace names.");
             }
-            Ok(Ask::repl(ReplOp::Refresh, json!({"namespaces": names})))
+            let arg = Arg {
+                namespaces,
+                ..Arg::default()
+            };
+            Ok(Ask::repl(ReplOp::Refresh, arg))
         }
-        "repl_status" => Ok(Ask::repl(ReplOp::Status, json!({}))),
+        "repl_status" => Ok(Ask::repl(ReplOp::Status, Arg::default())),
         "repl_stop" => Ok(repl_stop(args)),
         "repl_connect" => Ok(repl_connect(args)),
         "repl_eval" => Ok(repl_eval(args, plan)),
@@ -216,99 +274,99 @@ pub fn format_paths(args: &Args) -> Result<Vec<&str>> {
 fn format(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
     let paths = format_paths(args)?;
     if let Some(source) = &args.source {
-        return Ok(Ask::new(Verb::Format, json!({"code": source})));
+        return Ok(Ask::new(Verb::Format, Arg::of_code(source)));
     }
     if plan.targets.len() != paths.len() || plan.targets.iter().any(|path| path.trim().is_empty()) {
         return invalid("format requires resolved paths");
     }
     Ok(Ask::new(
         Verb::Format,
-        json!({"paths": plan.targets, "write": !args.is_dry}),
+        Arg {
+            paths: plan.targets.to_vec(),
+            is_write: Some(!args.is_dry),
+            ..Arg::default()
+        },
     ))
 }
 
 /// A lint of the given source, of the given paths, or of the whole project.
 fn check(args: &Args) -> Ask {
-    let paths = list(&args.paths);
     let source = args.source.as_deref().unwrap_or_default();
-    let arg = if !source.is_empty() {
-        json!({"code": source})
-    } else if paths.is_empty() {
-        json!({})
+    let arg = if source.is_empty() {
+        Arg {
+            paths: list(&args.paths),
+            ..Arg::default()
+        }
     } else {
-        json!({"paths": paths})
+        Arg::of_code(source)
     };
     Ask::new(Verb::Lint, arg)
 }
 
 /// The project's tests, keeping a margin of its own limit to answer in.
 fn run_tests(args: &Args, plan: &Plan<'_>) -> Result<Ask> {
-    let mut arg = Map::new();
-    let paths = if plan.targets.is_empty() {
-        list(&args.paths)
-    } else {
-        plan.targets.to_vec()
-    };
-    for (key, values) in [
-        ("paths", paths),
-        ("include", list(&args.include)),
-        ("exclude", list(&args.exclude)),
-        ("namespaces", list(&args.namespaces)),
-        ("vars", list(&args.vars)),
-        ("aliases", list(&args.aliases)),
-    ] {
-        if !values.is_empty() {
-            arg.insert(key.into(), json!(values));
-        }
-    }
+    let mut vars = list(&args.vars);
     let keyword = &args.keyword;
     if !keyword.is_empty() {
-        if arg.contains_key("vars") || keyword.trim().is_empty() {
+        if !vars.is_empty() || keyword.trim().is_empty() {
             return invalid("Give a test name as keyword or supply vars");
         }
-        arg.insert("vars".into(), json!([keyword]));
+        vars = vec![keyword.clone()];
     }
-    insert_text(&mut arg, "build", &args.build);
-    if args.has_coverage {
-        arg.insert("coverage".into(), json!({"prefixes": list(&args.prefixes)}));
-    }
-    arg.insert("timeout_ms".into(), json!(answer_ms(args.test_seconds())));
-    Ok(Ask::new(Verb::Test, Value::Object(arg)))
+    let arg = Arg {
+        paths: if plan.targets.is_empty() {
+            list(&args.paths)
+        } else {
+            plan.targets.to_vec()
+        },
+        include: list(&args.include),
+        exclude: list(&args.exclude),
+        namespaces: list(&args.namespaces),
+        vars,
+        aliases: list(&args.aliases),
+        build: given(&args.build),
+        coverage: args.has_coverage.then(|| Coverage {
+            prefixes: list(&args.prefixes),
+        }),
+        timeout_ms: Some(answer_ms(args.test_seconds())),
+        ..Arg::default()
+    };
+    Ok(Ask::new(Verb::Test, arg))
 }
 
 /// Milliseconds a test call runs for, given its own limit.
-pub fn answer_ms(timeout_s: f64) -> i64 {
+pub fn answer_ms(timeout_s: f64) -> u64 {
     let margin = TEST_ANSWER_MARGIN_S.min(timeout_s / 10.0);
-    ((timeout_s - margin) * 1000.0).max(1.0) as i64
+    ((timeout_s - margin) * 1000.0).max(1.0) as u64
 }
 
 /// A managed nREPL for the given aliases.
 fn repl_start(args: &Args) -> Ask {
-    let aliases = list(&args.aliases);
-    let arg = if aliases.is_empty() {
-        json!({})
-    } else {
-        json!({"aliases": aliases})
+    let arg = Arg {
+        aliases: list(&args.aliases),
+        ..Arg::default()
     };
     Ask::repl(ReplOp::Start, arg)
 }
 
 /// Stop the managed nREPL, or detach from one this worker only attached to.
 fn repl_stop(args: &Args) -> Ask {
-    let mut arg = Map::new();
-    insert_text(&mut arg, "build", &args.build);
-    Ask::repl(ReplOp::Stop, Value::Object(arg))
+    let arg = Arg {
+        build: given(&args.build),
+        ..Arg::default()
+    };
+    Ask::repl(ReplOp::Stop, arg)
 }
 
 /// Attach to an nREPL the person started.
 fn repl_connect(args: &Args) -> Ask {
-    let mut arg = Map::new();
-    if args.port > 0 {
-        arg.insert("port".into(), json!(args.port));
-    }
-    insert_text(&mut arg, "host", &args.host);
-    insert_text(&mut arg, "build", &args.build);
-    Ask::repl(ReplOp::Connect, Value::Object(arg))
+    let arg = Arg {
+        port: Some(args.port).filter(|port| *port > 0),
+        host: given(&args.host),
+        build: given(&args.build),
+        ..Arg::default()
+    };
+    Ask::repl(ReplOp::Connect, arg)
 }
 
 /// One evaluation in the live REPL, of the code the reader accepted.
@@ -318,19 +376,17 @@ fn repl_eval(args: &Args, plan: &Plan<'_>) -> Ask {
     } else {
         plan.code
     };
-    let mut arg = Map::from_iter([
-        ("code".to_owned(), json!(code)),
-        ("timeout_ms".to_owned(), json!(args.eval_ms())),
-    ]);
-    insert_text(&mut arg, "ns", &args.ns);
-    Ask::new(Verb::ReplEval, Value::Object(arg))
+    let arg = Arg {
+        timeout_ms: Some(args.eval_ms()),
+        ns: given(&args.ns),
+        ..Arg::of_code(code)
+    };
+    Ask::new(Verb::ReplEval, arg)
 }
 
-/// The library reads an absent key as the default.
-fn insert_text(arg: &mut Map<String, Value>, key: &str, text: &str) {
-    if !text.is_empty() {
-        arg.insert(key.into(), text.into());
-    }
+/// The text of an argument that the caller gave.
+fn given(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// The words of a list argument, without blank ones.

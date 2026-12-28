@@ -18,15 +18,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 use vis_extension::{CallContext, Error, Result, services::ShellHandle};
 
 use crate::{
     answer::{Repl, ReplStatus, read},
     dependencies, jvm, map,
-    request::{ReplOp, Verb},
+    request::{Arg, ReplOp, Verb},
     wire,
 };
 
@@ -103,7 +103,7 @@ pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Repl> {
         process,
         root,
         Verb::Repl(ReplOp::Status),
-        json!({}),
+        &Arg::default(),
         DEFAULT_TIMEOUT,
     )
     .await?;
@@ -156,7 +156,7 @@ pub async fn call(
     cx: &CallContext,
     root: &Path,
     verb: Verb,
-    arg: Value,
+    arg: &Arg,
     timeout: Duration,
 ) -> Result<Value> {
     let key = root.to_string_lossy().into_owned();
@@ -243,23 +243,44 @@ async fn start(cx: &CallContext, root: &Path) -> Result<Process> {
         session,
         launcher: jvm::launcher(&boot),
     };
-    request(cx, &mut process, root, Verb::Ping, json!({}), BOOT_TIMEOUT).await?;
+    request(
+        cx,
+        &mut process,
+        root,
+        Verb::Ping,
+        &Arg::default(),
+        BOOT_TIMEOUT,
+    )
+    .await?;
     Ok(process)
 }
 
+/// What the library reads from one line of its input.
+#[derive(Serialize)]
+struct Request<'a> {
+    id: &'a str,
+    verb: &'static str,
+    root: &'a str,
+    session: &'a str,
+    arg: &'a Arg,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op: Option<&'static str>,
+}
+
 /// One request as a line of JSON.
-fn line(id: &str, session: &str, root: &Path, verb: Verb, arg: Value) -> Result<String> {
-    let mut line = Map::from_iter([
-        ("id".to_owned(), json!(id)),
-        ("verb".to_owned(), json!(verb.as_str())),
-        ("root".to_owned(), json!(root.to_string_lossy())),
-        ("session".to_owned(), json!(session)),
-        ("arg".to_owned(), arg),
-    ]);
-    if let Verb::Repl(op) = verb {
-        line.insert("op".to_owned(), json!(op.as_str()));
-    }
-    let text = serde_json::to_string(&Value::Object(line)).map_err(|_| Error::BadArguments)?;
+fn line(id: &str, session: &str, root: &Path, verb: Verb, arg: &Arg) -> Result<String> {
+    let request = Request {
+        id,
+        verb: verb.as_str(),
+        root: &root.to_string_lossy(),
+        session,
+        arg,
+        op: match verb {
+            Verb::Repl(op) => Some(op.as_str()),
+            _ => None,
+        },
+    };
+    let text = serde_json::to_string(&request).map_err(|_| Error::BadArguments)?;
     Ok(format!("{text}\n"))
 }
 
@@ -269,7 +290,7 @@ async fn request(
     process: &mut Process,
     root: &Path,
     verb: Verb,
-    arg: Value,
+    arg: &Arg,
     timeout: Duration,
 ) -> Result<Value> {
     let id = wire::request_id(

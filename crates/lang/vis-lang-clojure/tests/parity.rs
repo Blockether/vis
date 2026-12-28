@@ -96,7 +96,8 @@ fn every_case_sends_the_request_the_other_implementations_send() {
         };
         if let Some(wanted) = entry.get("request") {
             assert_eq!(
-                &ask.arg, wanted,
+                &json!(ask.arg),
+                wanted,
                 "{tool}: the library hears another request"
             );
             checked += 1;
@@ -374,7 +375,7 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
 fn keyword_selects_one_var() {
     let args = json!({"keyword":"x-test/adds"});
     let ask = request::ask("run_tests", &read(args), &Plan::default()).unwrap();
-    assert_eq!(ask.arg["vars"], json!(["x-test/adds"]));
+    assert_eq!(ask.arg.vars, ["x-test/adds"]);
     let args = json!({"vars":["one"],"keyword":"two"});
     assert!(request::ask("run_tests", &read(args), &Plan::default()).is_err());
 }
@@ -386,8 +387,8 @@ fn scope_comes_from_explicit_selectors() {
     let args = declaration::normalize(row, json!({"paths": "test/a_test.clj", "keyword": "adds"}))
         .unwrap();
     let ask = request::ask("run_tests", &read(args), &Plan::default()).unwrap();
-    assert_eq!(ask.arg["paths"], json!(["test/a_test.clj"]));
-    assert_eq!(ask.arg["vars"], json!(["adds"]));
+    assert_eq!(ask.arg.paths, ["test/a_test.clj"]);
+    assert_eq!(ask.arg.vars, ["adds"]);
 }
 
 #[test]
@@ -416,6 +417,6 @@ fn an_install_is_on_unless_the_person_turns_it_off() {
 #[test]
 fn tests_after_a_dependency_change_ask_for_a_clean_jvm() {
     let ask = request::ask("run_tests", &Args::default(), &Plan::default()).unwrap();
-    assert!(ask.arg.get("clean").is_none());
-    assert_eq!(ask.in_clean_jvm().arg["clean"], true);
+    assert!(json!(ask.arg).get("clean").is_none());
+    assert_eq!(json!(ask.in_clean_jvm().arg)["clean"], true);
 }
