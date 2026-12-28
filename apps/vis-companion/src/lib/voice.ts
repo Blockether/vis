@@ -76,6 +76,29 @@ const MAX_BUFFERED_SECONDS = 900;
 // late. A dictation keeps capturing this long after the tap.
 const STOP_TAIL_MS = 500;
 
+// A built-in microphone may end the tail earlier, once this much audio in a row was quiet. No gap
+// inside a word is that long.
+const STOP_QUIET_MS = 400;
+
+// Sound needs up to about 100 ms to reach the page, and a word can start softly. This much audio
+// shows that nobody spoke at the tap.
+const STOP_DRAIN_MS = 200;
+
+// A soft last word can be far below a loud start or a burst of noise. Only audio below -50 dBFS ends
+// the tail.
+const STOP_QUIET_RMS = 104;
+
+// Phones and headsets deliver sound late, so only a known built-in microphone may end the tail early.
+// Only the label tells the kind: the web has no field for it, and the sample rate does not show it.
+// macOS names the microphone after the Mac, Windows calls the one in a laptop "Microphone Array".
+const BUILT_IN_MICROPHONE = /\b(MacBook|iMac|Microphone Array)\b/;
+const WIRELESS_MICROPHONE = /bluetooth|airpods|headset|hands-?free/i;
+
+function isBuiltInMicrophone(stream: MediaStream): boolean {
+  return Capacitor.getPlatform() === 'web' && stream.getTracks().every(({ label }) =>
+    BUILT_IN_MICROPHONE.test(label) && !WIRELESS_MICROPHONE.test(label));
+}
+
 // The recogniser drops a word that ends on the last sample. Every final take ends in silence.
 const END_SILENCE_SECONDS = 0.6;
 
@@ -134,9 +157,17 @@ const MAX_STREAM_SECONDS = 25;
 // The local gateway rejects WAVs shorter than one second.
 const FIRST_PREVIEW_SECONDS = 1;
 
-// Match vis-inference-c's pause: 300 ms below a tenth of the buffer's RMS. Returns the
-// centre of the last pause at least two seconds in, or 0.
-function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): number {
+interface Loudness {
+  /** Samples in one step of 20 ms. */
+  step: number;
+  /** Energy of each full step. */
+  energy: number[];
+  /** A step at or below this energy is quiet: a tenth of the RMS of all the audio. */
+  quiet: number;
+}
+
+// Match the pause rule of vis-inference-c.
+function loudness(frames: Int16Array[], rate: number): Loudness {
   const step = Math.round(rate / 50);
   const energy: number[] = [];
   let sum = 0;
@@ -151,8 +182,12 @@ function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): numbe
       }
     }
   }
-  if (!energy.length) return 0;
-  const quiet = (0.01 * energy.reduce((total, e) => total + e, 0)) / energy.length;
+  return { step, energy, quiet: (0.01 * energy.reduce((total, e) => total + e, 0)) / energy.length };
+}
+
+// A pause is 300 ms of quiet. Returns the centre of the last pause at least two seconds in, or 0.
+function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): number {
+  const { step, energy, quiet } = loudness(frames, rate);
   let cut = 0;
   let voiced = 0;
   let run = 0;
@@ -167,6 +202,16 @@ function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): numbe
     }
   }
   return streaming ? 0 : cut;
+}
+
+// Does the audio end in a clear pause? Noise less than 20 dB below the RMS never counts as one.
+function endsInPause(frames: Int16Array[], samples: number, rate: number): boolean {
+  const length = (STOP_QUIET_MS * rate) / 1000;
+  if (samples < length) return false;
+  const end = loudness(afterSamples(frames, samples - length), rate);
+  const loudest = Math.max(...end.energy);
+  // This runs for each frame after the tap. Read the whole recording only when its end is quiet.
+  return loudest <= end.step * STOP_QUIET_RMS ** 2 && loudest <= loudness(frames, rate).quiet;
 }
 
 // Without a pause, match vis-inference-c's batch split: centre the cut on the quietest
@@ -263,6 +308,10 @@ class DictationBuffer {
 
   get bufferedSamples() {
     return this.samples;
+  }
+
+  endsInPause() {
+    return endsInPause(this.frames, this.samples, this.rate);
   }
 
   private drain() {
@@ -673,9 +722,13 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
           // A queued callback can predate the tap. Drain the device pipeline too.
           const tailMs = dictation ? STOP_TAIL_MS : 0;
           const end = sampleCount + Math.ceil(outputRate * tailMs / 1000);
+          const earliest = isBuiltInMicrophone(stream)
+            ? sampleCount + Math.ceil(outputRate * STOP_DRAIN_MS / 1000)
+            : end;
           const timeout = setTimeout(resolve, tailMs + Math.ceil(1000 * frameSize / context.sampleRate) + 50);
           finishFrame = () => {
-            if (!closed && sampleCount < end) return;
+            const wordIsOver = sampleCount >= earliest && dictation?.endsInPause();
+            if (!closed && sampleCount < end && !wordIsOver) return;
             clearTimeout(timeout);
             resolve();
           };

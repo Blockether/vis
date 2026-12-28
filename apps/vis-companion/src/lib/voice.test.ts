@@ -2,9 +2,12 @@
 // The desktop app is signed with the hardened runtime: a build without the microphone entitlement
 // is refused by macOS, and WebKit reports it as "The request is not allowed by the user agent".
 // A refused microphone has to say where the permission can be changed.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
+import { phone } from '../test-phone';
 import { insecurePageMessage, startWavRecording } from './voice';
+
+vi.mock('@capacitor/core');
 
 const getUserMedia = vi.fn();
 const desktopHost = window as unknown as { __TAURI__?: unknown };
@@ -22,6 +25,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   delete (navigator as Navigator & { audioSession?: unknown }).audioSession;
+  phone.platform = 'web';
+  phone.plugins = {};
 });
 
 const denied = () =>
@@ -95,7 +100,7 @@ it('names the Chrome flag for the page origin when the page is not a secure cont
 // and it skips that while the page still declares `play-and-record`
 // (MediaSessionManagerInterface::maybeDeactivateAudioSession). A live AudioContext also keeps the
 // session. The session type must return to `auto` and the context must close BEFORE the track stops.
-function fakeAudio({ resumes = true } = {}) {
+function fakeAudio({ resumes = true, sampleRate = 16000, label = '' } = {}) {
   const events: string[] = [];
   const audioSession = {
     current: 'auto',
@@ -109,6 +114,7 @@ function fakeAudio({ resumes = true } = {}) {
   };
   Object.defineProperty(navigator, 'audioSession', { configurable: true, value: audioSession });
   const track = {
+    label,
     addEventListener: vi.fn(),
     stop: () => events.push('track:stop'),
   };
@@ -119,7 +125,7 @@ function fakeAudio({ resumes = true } = {}) {
   const processor = { ...node(), onaudioprocess: null as ((event: unknown) => void) | null };
   const sink = node();
   class FakeAudioContext {
-    sampleRate = 16000;
+    sampleRate = sampleRate;
     state = 'suspended';
     destination = speakers;
     onstatechange: (() => void) | null = null;
@@ -336,6 +342,105 @@ it('keeps the words spoken just after the finish tap', async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   feed(0.25);
   expect((await tail).size).toBe(44 + 3.1 * 32000);
+});
+
+// Every dictation waited the full 500 ms after the tap, also when the last word was long over.
+// The microphone gives 2048 samples every 43 ms at 48 kHz, as the worklet does. The tap comes at 0 ms.
+async function tapStop(level: (ms: number) => number, label = 'MacBook Pro Microphone (Built-in)') {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { processor } = fakeAudio({ sampleRate: 48000, label });
+  const recording = await startWavRecording({ onSegment: async () => {} });
+  const frameMs = 2048 / 48;
+  const framesBefore = 60;
+  let frame = -framesBefore;
+  const feed = () => {
+    const start = frame++ * frameMs;
+    processor.onaudioprocess?.({
+      inputBuffer: { getChannelData: () => Float32Array.from({ length: 2048 }, (_, i) => level(start + i / 48)) },
+    });
+  };
+  while (frame < 0) feed();
+  let wav: Blob | undefined;
+  void recording.stop().then((blob) => { wav = blob; });
+  while (!wav) {
+    await vi.advanceTimersByTimeAsync(frameMs);
+    feed();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const samples = new Int16Array(await wav.arrayBuffer(), 44).slice(framesBefore * 2048 / 3);
+  return {
+    waited: Math.round(frame * frameMs),
+    /** Speech after the tap that is in the recording. */
+    keptMs: Math.round(samples.filter((sample) => Math.abs(sample) > 1000).length / 16),
+  };
+}
+
+const ROOM = 0.001;
+const FULL_TAIL = 512;
+const pauseFrom = (start: number) => (ms: number) => (ms < start ? 0.2 : ROOM);
+
+it('ends a dictation soon after the tap when the last word was already over', async () => {
+  expect((await tapStop(pauseFrom(-450))).waited).toBe(213);
+});
+
+it('waits after the tap only until the pause is clear', async () => {
+  expect((await tapStop(pauseFrom(-150))).waited).toBe(256);
+});
+
+it('keeps the whole tail for a word that still sounds at the tap', async () => {
+  expect(await tapStop(pauseFrom(200))).toEqual({ waited: FULL_TAIL, keptMs: 200 });
+});
+
+it('keeps a word that reaches the page just after the tap', async () => {
+  const word = (ms: number) => (ms < -600 || (ms > 150 && ms < 450) ? 0.2 : ROOM);
+  expect(await tapStop(word)).toEqual({ waited: FULL_TAIL, keptMs: 300 });
+});
+
+it.each([
+  'AirPods Pro',
+  'AirPods Pro (Bluetooth)',
+  'MacBook AirPods',
+  'Headset (WH-1000XM4 Hands-Free AG Audio) (Bluetooth)',
+  'External Microphone (Built-in)',
+  'iPhone Microphone',
+  'Default',
+  '',
+])('keeps the whole tail for the microphone "%s"', async (label) => {
+  expect((await tapStop(pauseFrom(-1000), label)).waited).toBe(FULL_TAIL);
+});
+
+it.each(['Mikrofon (MacBook Pro)', 'Default - Microphone Array (Realtek(R) Audio)'])(
+  'knows the built-in microphone "%s"',
+  async (label) => {
+    expect((await tapStop(pauseFrom(-1000), label)).waited).toBe(213);
+  },
+);
+
+it.each(['ios', 'android'] as const)('keeps the whole tail in the %s app', async (platform) => {
+  phone.platform = platform;
+  phone.plugins.AudioRoute = {
+    startBluetoothMicrophone: async () => ({ connected: false }),
+    stopBluetoothMicrophone: async () => {},
+  };
+  expect((await tapStop(pauseFrom(-1000))).waited).toBe(FULL_TAIL);
+});
+
+it('does not take a word in steady noise for a pause', async () => {
+  const noise = 0.04;
+  const words = (ms: number) => noise + (Math.floor(ms / 300) % 2 ? 0.1 : 0);
+  expect((await tapStop(words)).waited).toBe(FULL_TAIL);
+  expect((await tapStop((ms) => (ms < -1000 ? 0.2 : noise))).waited).toBe(FULL_TAIL);
+});
+
+it('hears a word from a quiet microphone', async () => {
+  expect((await tapStop((ms) => (ms < 300 ? 0.003 : 0.0002))).waited).toBe(FULL_TAIL);
+});
+
+// A door slam or a loud first sentence makes the last soft word look quiet.
+it('does not take a soft word after a loud noise for a pause', async () => {
+  const soft = (ms: number) => (ms < -1000 ? 0.7 : ms < 300 ? 0.04 : ROOM);
+  expect(await tapStop(soft)).toEqual({ waited: FULL_TAIL, keptMs: 300 });
 });
 
 it('ends a final take in silence so the recogniser keeps its last word', async () => {
