@@ -386,7 +386,7 @@ mod native {
         /// first and the shells after it, so a shell that opens later is closed here.
         fn keep_for(
             &self,
-            key: Key,
+            key: &Key,
             entry: Arc<Entry>,
             member: Option<&str>,
         ) -> Result<Arc<Entry>, ApiError> {
@@ -398,7 +398,7 @@ mod native {
             #[cfg(not(feature = "identity-bootstrap"))]
             let is_open = member.is_none();
             if !is_open {
-                self.release(|opened| *opened == key);
+                self.release(|opened| opened == key);
                 return Err(denied("This session requires a confined Shell process."));
             }
             Ok(entry)
@@ -747,7 +747,7 @@ mod native {
                 scratch: scratch.clone(),
                 used: Lock::new(Instant::now()),
             });
-            host.shells.keep_for(key, entry, member.as_deref())?
+            host.shells.keep_for(&key, entry, member.as_deref())?
         };
         Ok(entry)
     }
@@ -857,7 +857,7 @@ mod native {
         let key = |name: &str| (name.to_owned(), "session".to_owned());
         let open = |name: &str, member: Option<&str>| {
             shells
-                .keep_for(key(name), test_entry(&files, Instant::now()), member)
+                .keep_for(&key(name), test_entry(&files, Instant::now()), member)
                 .is_ok()
         };
         assert!(open("before", Some(&owner)));

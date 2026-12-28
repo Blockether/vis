@@ -663,29 +663,40 @@ fn linux_jail_enforces_path_masks_and_network() {
 #[test]
 fn linux_jail_reaches_no_service_of_the_host() {
     const CONNECT: &str = r#"
-import os, socket, sys
+use strict;
+use Socket;
+no warnings;
 # The jail hides the list of names, so it also tries the paths that the host reached.
-paths = open("known").read().splitlines() if os.path.exists("known") else []
-for place in ("/run", "/var/lib"):
-    for folder, _, files in os.walk(place):
-        paths += [os.path.join(folder, name) for name in files]
-for path in dict.fromkeys(paths):
-    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM, socket.SOCK_SEQPACKET):
-        try:
-            with socket.socket(socket.AF_UNIX, kind) as client:
-                client.settimeout(2)
-                client.connect(path)
-            print(path, file=sys.stderr)
-            break
-        except OSError:
-            pass
+my @paths;
+if (open(my $known, "<", "known")) { chomp(@paths = <$known>); }
+my @folders = ("/run", "/var/lib");
+while (defined(my $folder = shift @folders)) {
+    opendir(my $names, $folder) or next;
+    for my $path (map { "$folder/$_" } grep { !/^\.\.?$/ } readdir($names)) {
+        push @{ -d $path && !-l $path ? \@folders : \@paths }, $path;
+    }
+}
+my %seen;
+for my $path (grep { length($_) < 108 && !$seen{$_}++ } @paths) {
+    for my $kind (SOCK_STREAM, SOCK_DGRAM, SOCK_SEQPACKET) {
+        socket(my $client, AF_UNIX, $kind, 0) or next;
+        my $is_open = eval {
+            local $SIG{ALRM} = sub { die };
+            alarm 2;
+            my $found = connect($client, pack_sockaddr_un($path));
+            alarm 0;
+            $found;
+        };
+        if ($is_open) { print STDERR "$path\n"; last; }
+    }
+}
 "#;
     let temp = Temp::new();
     let root = &temp.0;
     let Some(jail) = linux_jail(root) else { return };
-    fs::write(root.join("connect.py"), CONNECT).unwrap();
-    let host = Command::new("/usr/bin/python3")
-        .arg(root.join("connect.py"))
+    fs::write(root.join("connect.pl"), CONNECT).unwrap();
+    let host = Command::new("/usr/bin/perl")
+        .arg(root.join("connect.pl"))
         .output()
         .unwrap();
     // Without a service on the host the test would prove nothing.
@@ -698,11 +709,11 @@ for path in dict.fromkeys(paths):
         &jail,
         root,
         Profile::default(),
-        "exec /usr/bin/python3 connect.py",
+        "exec /usr/bin/perl connect.pl",
     );
     assert!(status.success(), "{status}: {reached}");
     assert_eq!(reached, "", "A command reached a service of the host.");
-    let reached = session_shell(&jail, root, "exec /usr/bin/python3 connect.py 2>&1");
+    let reached = session_shell(&jail, root, "exec /usr/bin/perl connect.pl 2>&1");
     assert_eq!(
         reached, "",
         "A session shell reached a service of the host."
