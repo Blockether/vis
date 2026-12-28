@@ -3,6 +3,7 @@
 pub(crate) mod invitations;
 use super::{Approved, IdentityId, Invalid, Sessions, Target, session};
 use crate::client_proof::authority::Client;
+use crate::host::project_work;
 use std::num::NonZeroU64;
 use vis_codec::{etag::Sha256, id::SharedSpaceId};
 pub(crate) use vis_store_sqlite::steering::Right;
@@ -141,10 +142,23 @@ pub(crate) enum Validity {
 pub(crate) struct Desk<'a, R> {
     access: Access<'a, R>,
     ledger: Ledger,
+    project_epoch: u64,
     executor: NonZeroU64,
 }
 
 impl<'a, R: Approved> Desk<'a, R> {
+    // A restart resets the in-memory project counters. Never interpret a
+    // matching number from another process as continued consent.
+    fn boot() -> Result<[u8; 32], Invalid> {
+        static BOOT: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+        BOOT.get_or_init(|| {
+            let mut bytes = [0; 32];
+            getrandom::fill(&mut bytes).ok()?;
+            Some(bytes)
+        })
+        .ok_or(Invalid)
+    }
+
     /// Reuse the trusted host generation across handles. Advance it only after
     /// fencing the old executor, before accepting any new worker traffic.
     /// A reboot or change of clock domain always requires a fresh generation.
@@ -169,6 +183,7 @@ impl<'a, R: Approved> Desk<'a, R> {
                 policy,
             },
             ledger,
+            project_epoch: project_work::generation(id),
             executor,
         };
         desk.live(owner, |_, _, _| Ok(()))?;
@@ -215,16 +230,22 @@ impl<'a, R: Approved> Desk<'a, R> {
                 if !proof.current() {
                     return Err(Invalid);
                 }
-                self.ledger
-                    .update_guarded(
-                        || proof.current(),
-                        expired,
-                        |state| {
-                            state.enter_executor(self.executor)?;
-                            commit(access, state, target.human).ok()
-                        },
-                    )
-                    .map_err(|_| Invalid)
+                let boot = Self::boot()?;
+                project_work::hand_over(|| {
+                    if !project_work::accepts(&access.id, self.project_epoch) {
+                        return Err(Invalid);
+                    }
+                    self.ledger
+                        .update_guarded(
+                            || proof.current(),
+                            expired,
+                            |state| {
+                                state.enter_project(self.executor, boot, self.project_epoch)?;
+                                commit(access, state, target.human).ok()
+                            },
+                        )
+                        .map_err(|_| Invalid)
+                })
             })?
     }
 
@@ -398,26 +419,32 @@ impl<'a, R: Approved> Desk<'a, R> {
         &mut self,
         lookup: impl Fn(&Grant) -> Validity,
     ) -> Result<(), Invalid> {
-        self.ledger
-            .update(
-                || true,
-                |state| {
-                    state.enter_executor(self.executor)?;
-                    let stale = state
-                        .grants
-                        .iter()
-                        .filter(|grant| match lookup(grant) {
-                            Validity::Removed => true,
-                            Validity::Current(epoch) => epoch != grant.epoch,
-                            Validity::Unknown => false,
-                        })
-                        .map(|grant| (grant.person, grant.revision))
-                        .collect();
-                    state.withdraw_revoked(&stale);
-                    Some(())
-                },
-            )
-            .map_err(|_| Invalid)
+        let boot = Self::boot()?;
+        project_work::hand_over(|| {
+            if !project_work::accepts(&self.access.id, self.project_epoch) {
+                return Err(Invalid);
+            }
+            self.ledger
+                .update(
+                    || true,
+                    |state| {
+                        state.enter_project(self.executor, boot, self.project_epoch)?;
+                        let stale = state
+                            .grants
+                            .iter()
+                            .filter(|grant| match lookup(grant) {
+                                Validity::Removed => true,
+                                Validity::Current(epoch) => epoch != grant.epoch,
+                                Validity::Unknown => false,
+                            })
+                            .map(|grant| (grant.person, grant.revision))
+                            .collect();
+                        state.withdraw_revoked(&stale);
+                        Some(())
+                    },
+                )
+                .map_err(|_| Invalid)
+        })
     }
 
     /// Private executor acknowledgement only, never a client cancellation request.

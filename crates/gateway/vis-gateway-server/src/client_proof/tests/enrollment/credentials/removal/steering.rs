@@ -411,12 +411,12 @@ pub(super) fn exercise<'a>(
                 },
             )
             .unwrap();
-        let mut ledger = Ledger::open(&second_dir, scope, Slot(slot)).unwrap();
+        let mut ledger = Ledger::open(&second_dir, scope, Slot(slot.clone())).unwrap();
         ledger
             .update(
                 || true,
                 |s| {
-                    s.revision = revision.checked_sub(2)?;
+                    s.revision = revision.checked_sub(3)?; // project entry, invite, acceptance
                     Some(())
                 },
             )
@@ -460,6 +460,11 @@ pub(super) fn exercise<'a>(
             copy.operation
         );
         second.accept(&user, copy).unwrap();
+        let stored = Ledger::open(&second_dir, scope, Slot(slot))
+            .unwrap()
+            .update(|| true, |s| Some(s.receipts.get(&copy.operation)?.revision))
+            .unwrap();
+        assert_eq!(stored, revision);
         second.start(&user, copy).unwrap();
         assert!(second.stopped(&first_run, Stop::Failed).is_err());
         assert!(second.release(&user, copy, "approved").is_err());
@@ -770,5 +775,64 @@ pub(super) fn exercise<'a>(
         Phase::Withdrawn
     );
     desk.stopped(&run, Stop::Unpublished).unwrap();
-    desk
+    // A project close/reopen invalidates both origins even with the same
+    // session ID, sender, policy epoch and executor.
+    share(&mut desk, &owner, &user, direct.clone(), &Right::SHARED);
+    let stale_offer = propose(&mut desk, &owner, person, direct.clone(), &[Right::Read]);
+    let queued = Send {
+        operation: desk.operation(&user, &direct, [56; 16]).unwrap(),
+        ..request
+    };
+    let unused = Send {
+        operation: desk.operation(&user, &direct, [57; 16]).unwrap(),
+        ..request
+    };
+    let active = Send {
+        operation: desk.operation(&phone, &space, [58; 16]).unwrap(),
+        ..mention
+    };
+    desk.accept(&phone, active).unwrap();
+    let active_run = desk.start(&user, active).unwrap();
+    publish.replace(Some(
+        desk.approve_publication(&owner, person, active, "approved")
+            .unwrap(),
+    ));
+    desk.accept(&user, queued).unwrap();
+    let mut same = reopen();
+    assert_eq!(
+        same.status(&phone, &direct, queued.operation).unwrap(),
+        Phase::Pending
+    );
+    let fence = crate::host::project_work::Fence::close(vec![id.into()]).unwrap();
+    assert!(desk.check(&user, id, &direct, Right::Read).is_err());
+    assert!(open(executor.get()).is_err());
+    drop(fence);
+    assert!(same.release(&user, active, "approved").is_err());
+    let mut fresh = reopen();
+    assert!(
+        fresh
+            .respond(&phone, &stale_offer, Decision::Accept)
+            .is_err()
+    );
+    assert!(fresh.check(&phone, id, &direct, Right::Read).is_err());
+    assert!(fresh.check(&user, id, &space, Right::Send).is_err());
+    share(&mut fresh, &owner, &user, direct.clone(), &Right::SHARED);
+    assert!(desk.check(&user, id, &direct, Right::Read).is_err());
+    assert!(fresh.accept(&user, unused).is_err());
+    assert!(fresh.start(&phone, queued).is_err());
+    let new = Send {
+        operation: fresh.operation(&phone, &direct, [59; 16]).unwrap(),
+        ..request
+    };
+    fresh.accept(&user, new).unwrap();
+    assert!(desk.retire_stale(|_| Validity::Removed).is_err());
+    assert_eq!(
+        fresh.status(&phone, &direct, new.operation).unwrap(),
+        Phase::Pending
+    );
+    assert!(fresh.start(&phone, new).is_err());
+    fresh.stopped(&active_run, Stop::Unpublished).unwrap();
+    fresh.start(&phone, new).unwrap();
+    fresh.release(&user, new, "ok").unwrap();
+    fresh
 }
