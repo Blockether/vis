@@ -18,4 +18,6 @@
   Move away `home/.vis/runtimes/.release-<sha256 of "<id>/<version>">.sha256` too. It holds the digest of the first
   package of that version, and with another package no session can run a tool. Then run one tool call in a session.
   Never import the SDK from that package or change its files: sessions stop when they differ from the reviewed ones.
+- `./dev.sh` does it all: takes new commits when it can fast-forward, builds the gateway, stops stray Vis processes, and
+  restarts the gateway when it is down or its build changed. It starts Vite only when it is down. Then open `http://127.0.0.1:15273`. Its Vite sends the gateway paths to the gateway.
 - Restart without asking. Then check that `/healthz` shows the current protocol, and report any turns that stopped.

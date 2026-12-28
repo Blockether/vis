@@ -158,7 +158,7 @@ if [ "$scope" = quick ]; then
     if (( checks )); then
         .github/scripts/test-check
         if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck .github/scripts/check .github/scripts/test-check .github/scripts/test-pre-push .githooks/pre-push .github/scripts/check-layout .github/scripts/check-reasons
+            shellcheck dev.sh .github/scripts/check .github/scripts/test-check .github/scripts/test-pre-push .githooks/pre-push .github/scripts/check-layout .github/scripts/check-reasons
         else
             skip shellcheck "install shellcheck"
         fi
