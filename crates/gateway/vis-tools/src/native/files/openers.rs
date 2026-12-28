@@ -2,12 +2,12 @@
 //! and terminals. The table is fixed, so a caller names an opener by its id and
 //! never supplies a program or an argument.
 
-use serde_json::{Value, json};
 use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
 };
+use vis_contract::files::{FileOpener, FileOpeners};
 
 /// How an opener takes the line to stand at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -359,18 +359,19 @@ impl Found {
     }
 }
 
-/// The openers of this host, as `{"openers": [{"id", "label"}]}`.
-pub(super) fn list() -> Value {
+/// The openers of this host.
+pub(super) fn list() -> FileOpeners {
     rows(&Host::current())
 }
 
-fn rows(host: &Host) -> Value {
-    let openers: Vec<Value> = host
-        .found()
-        .into_iter()
-        .map(|found| json!({"id": found.id, "label": found.label}))
-        .collect();
-    json!({ "openers": openers })
+fn rows(host: &Host) -> FileOpeners {
+    let openers = host.found().into_iter().map(|found| FileOpener {
+        id: found.id.to_owned(),
+        label: found.label.to_owned(),
+    });
+    FileOpeners {
+        openers: openers.collect(),
+    }
 }
 
 /// The command that opens `path` in the opener `id`, or `None` for an opener
@@ -420,12 +421,7 @@ mod tests {
         fs::create_dir_all(&code).unwrap();
         fs::write(code.join("code"), "").unwrap();
         fs::create_dir_all(dir.join("apps/Terminal.app")).unwrap();
-        let ids: Vec<String> = rows(&host)["openers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["id"].as_str().unwrap().to_owned())
-            .collect();
+        let ids: Vec<_> = rows(&host).openers.into_iter().map(|row| row.id).collect();
         assert_eq!(ids, ["finder", "vscode", "terminal"]);
 
         let file = Path::new("/work/src/main.rs");

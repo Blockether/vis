@@ -1,42 +1,28 @@
 use super::{Repository, checked};
-use serde::Deserialize;
-use serde_json::Value;
-use std::{borrow::Cow, collections::HashMap, path::Path};
-use vis_contract::foreign;
+use std::{collections::HashMap, path::Path};
+use vis_contract::files::{FileStatus, FileSuggestion};
 
-/// Git is optional. Only decorate rows already authorized by the file picker.
-pub(crate) fn file_badges(root: &Path, rows: &mut Value) {
+/// Git is optional. Only decorate files that the file picker already authorized.
+pub(crate) fn file_badges(root: &Path, files: &mut [FileSuggestion]) {
     // Git runs outside the jail and follows a `.git` file to any repository.
     #[cfg(feature = "identity-bootstrap")]
     if crate::host::runtime::member::owns(root) {
         return;
     }
-    let Some(rows) = rows.as_array_mut().filter(|rows| !rows.is_empty()) else {
+    if files.is_empty() {
+        return;
+    }
+    let Some(statuses) = statuses(root, files) else {
         return;
     };
-    if let Some(statuses) = statuses(root, rows) {
-        for row in rows {
-            let status = name(row).and_then(|name| statuses.get(&*name));
-            if let (Some(status), Some(fields)) = (status, row.as_object_mut()) {
-                fields.insert("status".into(), Value::from(*status));
-            }
+    for file in files {
+        if let Some(status) = statuses.get(&file.name) {
+            file.status = *status;
         }
     }
 }
 
-/// A row of the file picker. The picker owns its other keys.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Row<'a> {
-    #[serde(borrow, deserialize_with = "foreign::word")]
-    name: Option<Cow<'a, str>>,
-}
-
-fn name(row: &Value) -> Option<Cow<'_, str>> {
-    foreign::view::<Row<'_>>(row).name
-}
-
-fn statuses(root: &Path, rows: &[Value]) -> Option<HashMap<String, &'static str>> {
+fn statuses(root: &Path, files: &[FileSuggestion]) -> Option<HashMap<String, FileStatus>> {
     let mut repo = Repository::find(root).ok()??;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -55,8 +41,7 @@ fn statuses(root: &Path, rows: &[Value]) -> Option<HashMap<String, &'static str>
         "--ignore-submodules=all",
         "--",
     ];
-    let names: Vec<_> = rows.iter().filter_map(name).collect();
-    args.extend(names.iter().map(|name| &**name));
+    args.extend(files.iter().map(|file| file.name.as_str()));
     let bytes = checked(git.run(&args).ok()?, "Git status").ok()?;
     let mut statuses = HashMap::new();
     for record in bytes.split(|byte| *byte == 0) {
@@ -64,12 +49,12 @@ fn statuses(root: &Path, rows: &[Value]) -> Option<HashMap<String, &'static str>
             continue;
         };
         let status = match (*x, *y) {
-            (b'?', b'?') => "untracked",
-            (b'!', b'!') => "ignored",
-            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => "conflicted",
-            (b'A', _) => "added",
+            (b'?', b'?') => FileStatus::Untracked,
+            (b'!', b'!') => FileStatus::Ignored,
+            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => FileStatus::Conflicted,
+            (b'A', _) => FileStatus::Added,
             (_, b'D') | (b'D', _) => continue,
-            _ => "modified",
+            _ => FileStatus::Modified,
         };
         let Ok(name) = std::str::from_utf8(name) else {
             continue;

@@ -24,6 +24,9 @@ use vis_contract::{
     config::Sandbox,
     context::{MoreShells, Shell},
     event::Payload,
+    files::{
+        FileOpened, FileOpeners, FilePreview, FileStat, FileSuggestion, FolderEntry, FolderListing,
+    },
     foreign,
     gateway::GatewayMetrics,
     history::{HistoryRouting, HistoryShellState},
@@ -929,6 +932,49 @@ pub enum FileAction {
     },
 }
 
+/// The answer to a `FileCall`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum FileReply {
+    Listing(FolderListing),
+    Folder(FolderEntry),
+    Preview(FilePreview),
+    /// The preview of a recording or a clip. The route adds a link to its content.
+    Media(MediaFile),
+    Opened(FileOpened),
+    Openers(FileOpeners),
+    Suggestions(Vec<FileSuggestion>),
+    Sdk {
+        value: FileValue,
+    },
+    /// The folders that a member of a remote host can pick, as the host wrote them.
+    Remote(Value),
+}
+
+/// A file that a browser plays.
+#[derive(Clone, Debug, Serialize)]
+pub struct MediaFile {
+    pub path: String,
+    pub media_type: String,
+    pub size_bytes: u64,
+}
+
+/// The result of a `FileAction`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum FileValue {
+    /// The text of a file, or its bytes in base64.
+    Text(String),
+    Names(Vec<String>),
+    /// The bytes that a write put in a file.
+    Count(u64),
+    Stat(FileStat),
+    /// True when the action changed the disk, or the path exists.
+    Done(bool),
+    /// No file, or an action without a result.
+    Nothing,
+}
+
 /// The host admits SDK callers, then checks the session and policy. The
 /// browser routes use the gateway credential, not an SDK write grant.
 /// One already scoped file request. A reference can name any allowed regular
@@ -971,7 +1017,7 @@ pub trait FileHost: Send + Sync {
         _request: &'a Request,
         _session: Option<String>,
         _call: FileCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, FileReply> {
         Box::pin(async { Err(files_unavailable()) })
     }
 

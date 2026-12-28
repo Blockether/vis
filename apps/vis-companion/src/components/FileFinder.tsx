@@ -2,7 +2,7 @@ import { fileFolders } from '../lib/file-folders';
 import { useVisitState } from '../lib/review-memory';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { FileSuggestion } from '../lib/types';
+import type { FileSuggestion } from '../lib/wire.generated';
 import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, RefreshIcon, VisibilityIcon } from './icons';
 import { Button } from './ui/button';
 import { SearchInput } from '@/components/ui/search-input';

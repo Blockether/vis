@@ -2330,15 +2330,19 @@ class SdkEventReceipt(TypedDict):
 
 
 class FsEntry(TypedDict):
+    """One row of the folder picker."""
+
     name: str
     path: str
     entry_count: int | None
     is_repo: bool
-    branch: NotRequired[str | None]
+    branch: NotRequired[str]
     access: NotRequired[Literal["pending"]]
 
 
 class FsListing(TypedDict):
+    """One folder for the picker, with at most 400 of its folders."""
+
     path: str
     parent: str | None
     home: str
@@ -5098,7 +5102,9 @@ class SessionFsOpen(TypedDict):
 FileOpenerId: TypeAlias = str
 
 
-class FileOpenersOpenersItem(TypedDict):
+class FileOpener(TypedDict):
+    """An app of the gateway host that opens a file."""
+
     id: FileOpenerId
     label: str
 
@@ -5106,7 +5112,7 @@ class FileOpenersOpenersItem(TypedDict):
 class FileOpeners(TypedDict):
     """The apps of the gateway host that can open a file, file manager first."""
 
-    openers: list[FileOpenersOpenersItem]
+    openers: list[FileOpener]
 
 
 class FilePreviewVariant1(TypedDict):
@@ -5428,7 +5434,24 @@ class VoiceJob(TypedDict):
     fallback: NotRequired[VoiceJobFallback]
 
 
-SessionSuggestions: TypeAlias = list[JSONValue]
+class FileSuggestion(TypedDict):
+    """One file for the reference picker of the composer."""
+
+    name: str
+    size: str
+    age: str
+    status: Literal[
+        "",
+        "clean",
+        "modified",
+        "added",
+        "untracked",
+        "ignored",
+        "conflicted",
+    ]
+
+
+SessionSuggestions: TypeAlias = list[FileSuggestion]
 
 
 class TranscriptSearchHitsItemOffsetsItem(TypedDict):

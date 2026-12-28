@@ -8,7 +8,7 @@ impl FileGrant {
         path: &str,
         editor: Option<&str>,
         line: Option<u64>,
-    ) -> FileResult {
+    ) -> Result<FileOpened, ApiError> {
         let path = self.path(path, Access::Read, false)?;
         let (_file, expected) = self.read(&path)?;
         index::accessed(&path);
@@ -44,10 +44,18 @@ impl FileGrant {
             .map_err(|_| failure())?;
         // Reap the editor without blocking the request. It opened, also without a thread.
         drop(thread::Builder::new().spawn(move || drop(child.wait())));
-        Ok(json!({"path":path,"is_open":true}))
+        Ok(FileOpened {
+            path: shown(&path),
+            is_open: true,
+        })
     }
 
-    pub(super) fn folder_rows(&self, folder: &str, hidden: bool, limit: usize) -> FileResult {
+    pub(super) fn folder_rows(
+        &self,
+        folder: &str,
+        hidden: bool,
+        limit: usize,
+    ) -> Result<Vec<FileSuggestion>, ApiError> {
         let path = self.path(folder, Access::Read, true)?;
         let dir = directory(&path).map_err(sys)?;
         self.authorize(&path, Access::Read, Some(&fs::fstat(&dir).map_err(sys)?))?;
@@ -76,23 +84,34 @@ impl FileGrant {
                 relative = relative.replace('\\', "/");
             }
             let file_type = kind(&stat);
-            let bytes = if file_type == FileType::Directory {
+            let size = if file_type == FileType::Directory {
                 relative.push('/');
                 String::new()
             } else if file_type == FileType::RegularFile {
-                size(stat.st_size.cast_unsigned())
+                short_size(size(&stat))
             } else {
                 continue;
             };
-            rows.push(json!({"name":relative, "size":bytes, "age":"", "status":""}));
+            rows.push(FileSuggestion {
+                name: relative,
+                size,
+                age: String::new(),
+                status: FileStatus::Empty,
+            });
             if rows.len() == limit {
                 break;
             }
         }
-        Ok(Value::Array(rows))
+        Ok(rows)
     }
 
-    pub(super) fn suggest(&self, query: &str, limit: usize, now_ms: u64, hidden: bool) -> Value {
+    pub(super) fn suggest(
+        &self,
+        query: &str,
+        limit: usize,
+        now_ms: u64,
+        hidden: bool,
+    ) -> Vec<FileSuggestion> {
         let settings = index::settings(&self.scope.root);
         self.suggest_with(query, limit, now_ms, hidden, &settings)
     }
@@ -107,45 +126,47 @@ impl FileGrant {
         now_ms: u64,
         hidden: bool,
         settings: &index::Settings,
-    ) -> Value {
+    ) -> Vec<FileSuggestion> {
         let root = &self.scope.root;
         let Ok(index) = index::index(root, settings) else {
-            return json!([]);
+            return Vec::new();
         };
         if !index.ready(READY) {
-            return json!([]);
+            return Vec::new();
         }
         let found = index.fuzzy(query, "", limit.saturating_mul(4).saturating_add(64));
-        Value::Array(
-            found
-                .into_iter()
-                .filter(|file| {
-                    hidden || !file.relative.split('/').any(|part| part.starts_with('.'))
-                })
-                .filter(|file| {
-                    self.authorize(&root.join(&file.relative), Access::Read, None)
-                        .is_ok()
-                })
-                .take(limit)
-                .map(|file| {
-                    let age = now_ms.saturating_sub(file.modified.saturating_mul(1000)) / 60_000;
-                    let age = match age {
-                        0 => "now".into(),
-                        1..60 => format!("{age}m"),
-                        60..1440 => format!("{}h", age / 60),
-                        _ => format!("{}d", age / 1440),
-                    };
-                    json!({"name":file.relative,"size":size(file.size),"age":age,"status":"clean"})
-                })
-                .collect(),
-        )
+        found
+            .into_iter()
+            .filter(|file| hidden || !file.relative.split('/').any(|part| part.starts_with('.')))
+            .filter(|file| {
+                self.authorize(&root.join(&file.relative), Access::Read, None)
+                    .is_ok()
+            })
+            .take(limit)
+            .map(|file| {
+                let age = now_ms.saturating_sub(file.modified.saturating_mul(1000)) / 60_000;
+                let age = match age {
+                    0 => "now".into(),
+                    1..60 => format!("{age}m"),
+                    60..1440 => format!("{}h", age / 60),
+                    _ => format!("{}d", age / 1440),
+                };
+                FileSuggestion {
+                    name: file.relative,
+                    size: short_size(file.size),
+                    age,
+                    status: FileStatus::Clean,
+                }
+            })
+            .collect()
     }
 }
 
 /// How long a picker request waits for the first scan of a cold index.
 const READY: Duration = Duration::from_secs(5);
 
-fn size(size: u64) -> String {
+/// A size for a person, such as `1.4KB`.
+fn short_size(size: u64) -> String {
     if size < 1024 {
         return format!("{size}B");
     }
@@ -209,41 +230,16 @@ mod tests {
         std::fs::write(repo.join(".config/test.txt"), "test").unwrap();
         std::fs::create_dir(repo.join(".empty")).unwrap();
         let all = grant.suggest_with("", 100, 0, true, &settings);
-        assert!(
-            all.as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["name"] == ".config/test.txt")
-        );
+        assert!(all.iter().any(|row| row.name == ".config/test.txt"));
         let listing = grant.folder_rows(".", true, 100).unwrap();
-        assert!(
-            listing
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["name"] == ".empty/")
-        );
-        assert!(
-            !grant
-                .folder_rows(".", false, 100)
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["name"] == ".empty/")
-        );
-        assert_eq!(
-            grant.folder_rows(".config", true, 100).unwrap()[0]["name"],
-            ".config/test.txt"
-        );
+        assert!(listing.iter().any(|row| row.name == ".empty/"));
+        let listing = grant.folder_rows(".", false, 100).unwrap();
+        assert!(!listing.iter().any(|row| row.name == ".empty/"));
+        let listing = grant.folder_rows(".config", true, 100).unwrap();
+        assert_eq!(listing[0].name, ".config/test.txt");
         assert!(grant.folder_rows("..", true, 100).is_err());
         let rows = grant.suggest_with("", 100, 0, false, &settings);
-        let mut names: Vec<_> = rows
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["name"].as_str().unwrap().to_owned())
-            .collect();
+        let mut names: Vec<_> = rows.into_iter().map(|row| row.name).collect();
         names.sort();
         std::fs::remove_dir_all(&temp).unwrap();
         assert_eq!(names, vis_testkit::IgnoreFixture::VISIBLE);

@@ -1,4 +1,5 @@
-import type { FileSuggestion, SlashCommand } from '../lib/types';
+import type { SlashCommand } from '../lib/types';
+import type { FileSuggestion } from '../lib/wire.generated';
 
 type Suggestions<Kind extends string, Item> = {
   kind: Kind;

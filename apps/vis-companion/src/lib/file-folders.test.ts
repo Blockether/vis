@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { fileFolders } from './file-folders';
+import type { FileSuggestion } from './wire.generated';
 
-const row = { name: 'file.ts', size: '', status: '', age: '' };
+const row: FileSuggestion = { name: 'file.ts', size: '', status: '', age: '' };
 
 it('joins a prefetch, isolates clients, sessions and hidden files, and retries failures', async () => {
   const suggestFiles = vi.fn(async () => [row]);

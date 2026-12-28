@@ -216,6 +216,12 @@ fn tagged() -> Value {
 }
 
 #[test]
+fn the_empty_word_has_a_variant() {
+    let source = probe(json!({"enum": ["", "a"]})).unwrap();
+    assert!(source.contains("Empty => \"\","), "{source}");
+}
+
+#[test]
 fn a_tagged_union_has_a_variant_for_each_word() {
     let source = probe(tagged()).unwrap();
     for part in [
@@ -850,7 +856,6 @@ const OPEN: &[(&str, &[&str])] = &[
             "gateway.json/$defs/app_list/properties/views/items",
             "gateway.json/$defs/app_view/oneOf/0/properties/view",
             "gateway.json/$defs/session/properties/response_controls/properties/detail",
-            "gateway.json/$defs/session_suggestions/items",
             "gateway.json/$defs/step_error/properties/data",
             "gateway.json/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items",
             "gateway.json/$defs/turn/properties/llm_routing_trace/anyOf/0/items",

@@ -11,8 +11,7 @@ use posix::{
 };
 #[cfg(unix)]
 use rustix as posix;
-use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::{
@@ -30,9 +29,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vis_contract::files::{
+    FileKind, FileOpened, FilePreview, FilePreviewImageMediaType, FileStat, FileStatus,
+    FileSuggestion, FolderEntry, FolderEntryAccess, FolderListing,
+};
 use vis_gateway_core::{
     ApiError, Request, Response,
-    services::{ApiFuture, FileAction, FileCall, FileContent, FileHost},
+    services::{
+        ApiFuture, FileAction, FileCall, FileContent, FileHost, FileReply, FileValue, MediaFile,
+    },
 };
 use vis_guest::jail::files::{Authority, Identity};
 use vis_policy::Access;
@@ -95,13 +100,14 @@ where
         request: &'a Request,
         session: Option<String>,
         call: FileCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, FileReply> {
         let grant = (self.0)(request, session.as_deref(), &call);
         Box::pin(async move { background(move || grant?.dispatch(call)).await })
     }
 }
 
-type FileResult = Result<Value, ApiError>;
+type FileResult = Result<FileReply, ApiError>;
+
 async fn background<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -163,24 +169,10 @@ impl FileGrant {
     /// Apply a session read grant, not an SDK write or picker grant.
     pub async fn read_action(self, call: FileCall) -> FileResult {
         background(move || match call {
-            FileCall::Preview { path, line } => self.preview(&path, line),
-            FileCall::Open { path, editor, line } => {
-                self.open_editor(&path, editor.as_deref(), line)
-            }
-            FileCall::Openers => Ok(openers::list()),
-            FileCall::Suggest {
-                folder: Some(folder),
-                hidden,
-                limit,
-                ..
-            } => self.folder_rows(&folder, hidden, limit),
-            FileCall::Suggest {
-                folder: None,
-                query,
-                hidden,
-                limit,
-                now_ms,
-            } => Ok(self.suggest(&query, limit, now_ms, hidden)),
+            FileCall::Preview { .. }
+            | FileCall::Open { .. }
+            | FileCall::Openers
+            | FileCall::Suggest { .. } => self.dispatch(call),
             _ => Err(denied()),
         })
         .await
@@ -341,37 +333,43 @@ impl FileGrant {
 
     fn dispatch(&self, call: FileCall) -> FileResult {
         match call {
-            FileCall::Browse { path } => {
-                self.browse(picker_path(path.as_deref().unwrap_or_default()))
+            FileCall::Browse { path } => self
+                .browse(picker_path(path.as_deref().unwrap_or_default()))
+                .map(FileReply::Listing),
+            FileCall::CreateFolder { path, name } => {
+                self.create_folder(&path, &name).map(FileReply::Folder)
             }
-            FileCall::CreateFolder { path, name } => self.create_folder(&path, &name),
             FileCall::Preview { path, line } => self.preview(&path, line),
-            FileCall::Open { path, editor, line } => {
-                self.open_editor(&path, editor.as_deref(), line)
-            }
-            FileCall::Openers => Ok(openers::list()),
+            FileCall::Open { path, editor, line } => self
+                .open_editor(&path, editor.as_deref(), line)
+                .map(FileReply::Opened),
+            FileCall::Openers => Ok(FileReply::Openers(openers::list())),
             FileCall::Suggest {
                 folder: Some(folder),
                 hidden,
                 limit,
                 ..
-            } => self.folder_rows(&folder, hidden, limit),
+            } => self
+                .folder_rows(&folder, hidden, limit)
+                .map(FileReply::Suggestions),
             FileCall::Suggest {
                 folder: None,
                 query,
                 hidden,
                 limit,
                 now_ms,
-            } => Ok(self.suggest(&query, limit, now_ms, hidden)),
+            } => Ok(FileReply::Suggestions(
+                self.suggest(&query, limit, now_ms, hidden),
+            )),
             FileCall::Sdk(call) => self.sdk(call),
             FileCall::Content => Err(invalid()),
         }
     }
 
-    /// Remove one file or empty folder. `None` when it does not exist.
-    fn remove(&self, path: &Path) -> Result<Option<Value>, ApiError> {
+    /// Remove one file or empty folder. False when it does not exist.
+    fn remove(&self, path: &Path) -> Result<bool, ApiError> {
         let Some(stat) = self.stat(path, Access::Write)? else {
-            return Ok(None);
+            return Ok(false);
         };
         let (dir, name) = parent(path).map_err(sys)?;
         if !same(&stat, &checked_stat(&dir, name)?) {
@@ -384,10 +382,10 @@ impl FileGrant {
         };
         fs::unlinkat(dir, name, flags).map_err(sys)?;
         index::changed(&[path.to_owned()]);
-        Ok(Some(json!(true)))
+        Ok(true)
     }
 
-    fn rename(&self, from: &Path, to: &Path) -> Result<Value, ApiError> {
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), ApiError> {
         let src = self.stat(from, Access::Write)?.ok_or_else(missing)?;
         let dst = self.stat(to, Access::Write)?;
         let ((dir, name), (dest, target)) = (parent(from).map_err(sys)?, parent(to).map_err(sys)?);
@@ -401,63 +399,86 @@ impl FileGrant {
         }
         fs::renameat(dir, name, dest, target).map_err(sys)?;
         index::changed(&[from.to_owned(), to.to_owned()]);
-        Ok(Value::Null)
+        Ok(())
     }
 
     fn sdk(&self, call: FileAction) -> FileResult {
+        let value = self.sdk_value(call)?;
+        Ok(FileReply::Sdk { value })
+    }
+
+    fn sdk_value(&self, call: FileAction) -> Result<FileValue, ApiError> {
         let read = |p: &str| self.path(p, Access::Read, true);
         let write = |p: &str| self.path(p, Access::Write, true);
-        let value = match call {
+        Ok(match call {
             FileAction::Read { path, encoding } => {
                 let (file, _) = self.read(&read(&path)?)?;
                 let bytes = bounded(file, MAX_READ)?;
-                match encoding.as_deref() {
-                    None => json!(STANDARD.encode(bytes)),
-                    Some(name) => json!(decode(name, &bytes)?),
-                }
+                FileValue::Text(match encoding.as_deref() {
+                    None => STANDARD.encode(bytes),
+                    Some(name) => decode(name, &bytes)?,
+                })
             }
-            FileAction::Write { path, data, base64, append } => {
-                let bytes = if base64 { STANDARD.decode(data).map_err(|_| invalid())? }
-                    else { data.into_bytes() };
+            FileAction::Write {
+                path,
+                data,
+                base64,
+                append,
+            } => {
+                let bytes = if base64 {
+                    STANDARD.decode(data).map_err(|_| invalid())?
+                } else {
+                    data.into_bytes()
+                };
                 let path = write(&path)?;
-                let written = json!(self.write(&path, &bytes, append)?);
+                let written = self.write(&path, &bytes, append)?;
                 index::changed(&[path]);
-                written
+                FileValue::Count(written as u64)
             }
             FileAction::List(path) => {
                 let path = read(&path)?;
                 let dir = directory(&path).map_err(sys)?;
                 self.authorize(&path, Access::Read, Some(&fs::fstat(&dir).map_err(sys)?))?;
-                json!(entries(&dir)?.iter().map(|name| name.to_string_lossy()).collect::<Vec<_>>())
+                let names = entries(&dir)?;
+                let names = names.iter().map(|name| name.to_string_lossy().into_owned());
+                FileValue::Names(names.collect())
             }
-            FileAction::Stat(path) => self.stat(&read(&path)?, Access::Read)?.map_or(Value::Null, |s| {
-                let kind = match kind(&s) { FileType::Directory => "directory", FileType::RegularFile => "file", _ => "other" };
-                json!({"kind":kind,"size":s.st_size,"mtime":s.st_mtime as f64 + ((s.st_mtime_nsec / 1_000_000) as f64 / 1000.0)})
-            }),
-            FileAction::Exists(path) => json!(self.stat(&read(&path)?, Access::Read)?.is_some()),
+            FileAction::Stat(path) => {
+                let stat = self.stat(&read(&path)?, Access::Read)?;
+                stat.map_or(FileValue::Nothing, |stat| FileValue::Stat(stat_row(&stat)))
+            }
+            FileAction::Exists(path) => {
+                FileValue::Done(self.stat(&read(&path)?, Access::Read)?.is_some())
+            }
             FileAction::Mkdir(path) => {
                 let path = write(&path)?;
-                let made = json!(self.dirs(&path, &self.scope.root)?);
+                let is_made = self.dirs(&path, &self.scope.root)?;
                 index::changed(&[path]);
-                made
+                FileValue::Done(is_made)
             }
-            FileAction::Remove(path) => match self.remove(&write(&path)?)? {
-                Some(value) => value,
-                None => return Ok(json!({"value":false})),
-            },
+            FileAction::Remove(path) => FileValue::Done(self.remove(&write(&path)?)?),
             FileAction::Copy { from, to } => {
-                let (file, stat) = self.read(&read(&from)?)?;
-                let to = write(&to)?;
-                if self.stat(&to, Access::Write)?.is_some_and(|s| same(&s, &stat)) { json!(stat.st_size) }
-                else {
-                    let written = json!(self.write(&to, &bounded(file, MAX_READ)?, false)?);
-                    index::changed(&[to]);
-                    written
-                }
+                FileValue::Count(self.copy(&read(&from)?, &write(&to)?)?)
             }
-            FileAction::Move { from, to } => self.rename(&write(&from)?, &write(&to)?)?,
-        };
-        Ok(json!({"value":value}))
+            FileAction::Move { from, to } => {
+                self.rename(&write(&from)?, &write(&to)?)?;
+                FileValue::Nothing
+            }
+        })
+    }
+
+    /// Copy a file, and give its size. A copy to itself changes nothing.
+    fn copy(&self, from: &Path, to: &Path) -> Result<u64, ApiError> {
+        let (file, stat) = self.read(from)?;
+        if self
+            .stat(to, Access::Write)?
+            .is_some_and(|s| same(&s, &stat))
+        {
+            return Ok(size(&stat));
+        }
+        let written = self.write(to, &bounded(file, MAX_READ)?, false)?;
+        index::changed(&[to.to_owned()]);
+        Ok(written as u64)
     }
 
     fn picker_spelling(&self, path: &str) -> Result<PathBuf, ApiError> {
@@ -493,7 +514,7 @@ impl FileGrant {
         Ok((dir, real))
     }
 
-    fn create_folder(&self, path: &str, name: &str) -> FileResult {
+    fn create_folder(&self, path: &str, name: &str) -> Result<FolderEntry, ApiError> {
         let root = self.picker_spelling(path)?;
         let (dir, real) = self.picker_dir(&root)?;
         let spelling = root.join(name);
@@ -516,13 +537,18 @@ impl FileGrant {
                     .picker_dir(&child)
                     .map_err(|e| if e.status == 404 { failure() } else { e })?;
                 self.authorize(&target, Access::Write, Some(&fs::fstat(&fd).map_err(sys)?))?;
-                Ok(json!(self.picker_entry(&spelling, &target, &fd)?))
+                self.picker_entry(&spelling, &target, &fd)
             }
             Err(_) => Err(failure()),
         }
     }
 
-    fn picker_entry(&self, path: &Path, real: &Path, dir: &OwnedFd) -> Result<Folder, ApiError> {
+    fn picker_entry(
+        &self,
+        path: &Path,
+        real: &Path,
+        dir: &OwnedFd,
+    ) -> Result<FolderEntry, ApiError> {
         let branch = self
             .picker_real(&real.join(".git/HEAD"), Access::Read)
             .ok()
@@ -540,23 +566,28 @@ impl FileGrant {
                     )
                 }
             });
-        Ok(Folder {
-            entry_count: Some(entries(dir)?.len()),
+        Ok(FolderEntry {
+            entry_count: Some(entries(dir)?.len() as u64),
             is_repo: branch.is_some(),
             branch,
             access: None,
-            ..Folder::pending(path)
+            ..pending(path)
         })
     }
 
-    fn browse(&self, path: &str) -> FileResult {
+    fn browse(&self, path: &str) -> Result<FolderListing, ApiError> {
         self.browse_within(path, BROWSE_WAIT, probe_entry)
     }
 
     /// List `path`. A child that does not answer within `wait` comes back as
     /// `access: "pending"`: macOS holds the open of a protected folder until a
     /// person answers its privacy prompt, and one such folder must not hold the list.
-    fn browse_within(&self, path: &str, wait: Duration, probe: Probe) -> FileResult {
+    fn browse_within(
+        &self,
+        path: &str,
+        wait: Duration,
+        probe: Probe,
+    ) -> Result<FolderListing, ApiError> {
         let path = self.picker_spelling(path)?;
         let (dir, real) = self.picker_dir(&path)?;
         let mut names = entries(&dir)?;
@@ -571,14 +602,20 @@ impl FileGrant {
             scope: self.scope.clone(),
             live: Arc::clone(&self.live),
         });
-        let items: Vec<_> = probe_all(&grant, jobs, wait, probe)
+        let mut entries: Vec<_> = probe_all(&grant, jobs, wait, probe)
             .into_iter()
             .flatten()
-            .take(401)
+            .take(BROWSE_ROWS + 1)
             .collect();
-        Ok(
-            json!({"path":path,"parent":path.parent(),"home":self.scope.home,"is_truncated":items.len()>400,"entries":items.get(..400).unwrap_or(items.as_slice())}),
-        )
+        let is_truncated = entries.len() > BROWSE_ROWS;
+        entries.truncate(BROWSE_ROWS);
+        Ok(FolderListing {
+            parent: path.parent().map(shown),
+            home: shown(&self.scope.home),
+            path: shown(&path),
+            is_truncated,
+            entries,
+        })
     }
 
     fn preview(&self, path: &str, line: u64) -> FileResult {
@@ -587,9 +624,8 @@ impl FileGrant {
         let limit = 2 * 1024 * 1024;
         let mut data = Vec::new();
         file.take(limit).read_to_end(&mut data).map_err(io_error)?;
-        let size = stat.st_size.max(0) as u64;
-        let first = line.saturating_sub(PREVIEW_LINES / 2).max(1);
-        if let Some(media_type) = file_image(&data) {
+        let size = size(&stat);
+        if let Some(media_type) = file_image(&data).and_then(FilePreviewImageMediaType::from_wire) {
             let cap = 5 * 1024 * 1024;
             if size > cap {
                 return Err(ApiError::new(
@@ -605,33 +641,50 @@ impl FileGrant {
                 return Err(failed());
             }
             let data = bounded(file, cap)?;
-            return Ok(
-                json!({"path":path,"kind":"image","media_type":media_type,"size_bytes":data.len(),"data":STANDARD.encode(data)}),
-            );
+            return Ok(FileReply::Preview(FilePreview::Image {
+                path: shown(&path),
+                media_type,
+                size_bytes: data.len() as u64,
+                data: STANDARD.encode(data),
+            }));
         }
         if let Some(media_type) = content::media(data.get(..4096).unwrap_or(data.as_slice())) {
-            return Ok(
-                json!({"path":path,"kind":"media","media_type":media_type,"size_bytes":size}),
-            );
+            return Ok(FileReply::Media(MediaFile {
+                path: shown(&path),
+                media_type: media_type.to_owned(),
+                size_bytes: size,
+            }));
         }
         if data.iter().take(4096).any(|byte| *byte == 0) {
-            return Ok(json!({"path":path,"kind":"binary","size_bytes":size}));
+            return Ok(FileReply::Preview(FilePreview::Binary {
+                path: shown(&path),
+                size_bytes: size,
+            }));
         }
-        let text = String::from_utf8_lossy(&data);
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let skip = usize::try_from(first - 1).unwrap_or(usize::MAX);
-        let take = usize::try_from(PREVIEW_LINES).unwrap_or(usize::MAX);
-        let mut rows = text.lines().skip(skip);
-        let lines: Vec<String> = rows
-            .by_ref()
-            .take(take)
-            .map(|row| row.chars().take(2000).collect())
-            .collect();
-        // Cut when lines lie before or after the window, or the byte cap stopped the read.
-        let is_truncated = first > 1 || rows.next().is_some() || size > limit;
-        Ok(
-            json!({"path":path,"kind":"text","line":line,"first_line":first,"lines":lines,"is_truncated":is_truncated,"size_bytes":size}),
-        )
+        let window = text_window(shown(&path), &data, line, size);
+        Ok(FileReply::Preview(window))
+    }
+}
+
+/// The lines around `line`. The caller read `data` from a file of `size` bytes.
+fn text_window(path: String, data: &[u8], line: u64, size: u64) -> FilePreview {
+    let text = String::from_utf8_lossy(data);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let first = line.saturating_sub(PREVIEW_LINES / 2).max(1);
+    let skip = usize::try_from(first - 1).unwrap_or(usize::MAX);
+    let take = usize::try_from(PREVIEW_LINES).unwrap_or(usize::MAX);
+    let mut rows = text.lines().skip(skip);
+    let lines = rows.by_ref().take(take);
+    let lines = lines.map(|row| row.chars().take(2000).collect()).collect();
+    // Cut when lines lie before or after the window, or the byte cap stopped the read.
+    let is_truncated = first > 1 || rows.next().is_some() || size > data.len() as u64;
+    FilePreview::Text {
+        path,
+        line,
+        first_line: first,
+        lines,
+        is_truncated,
+        size_bytes: size,
     }
 }
 
@@ -719,45 +772,28 @@ fn entry_name(entry: &fs::DirEntry) -> OsString {
 }
 /// How long a listing waits for its slowest folder.
 const BROWSE_WAIT: Duration = Duration::from_millis(1500);
+/// The most folders of one listing.
+const BROWSE_ROWS: usize = 400;
 /// Folders read at once. A held folder blocks its reader, so the others go on.
 const BROWSE_READERS: usize = 8;
 /// Folders whose read still waits, so a new listing does not start a second read.
 static PROBING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-type Probe = fn(&FileGrant, &Path, &Path) -> Option<Folder>;
+type Probe = fn(&FileGrant, &Path, &Path) -> Option<FolderEntry>;
 
-/// One row of the folder picker: `fs_entry` in `gateway.json`.
-#[derive(Clone, Serialize)]
-struct Folder {
-    name: String,
-    path: PathBuf,
-    entry_count: Option<usize>,
-    is_repo: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    access: Option<FolderAccess>,
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum FolderAccess {
-    Pending,
-}
-
-impl Folder {
-    /// A folder whose read has not answered yet.
-    fn pending(shown: &Path) -> Self {
-        let name = shown.file_name().unwrap_or_default();
-        Self {
-            name: name.to_string_lossy().into_owned(),
-            path: shown.to_owned(),
-            entry_count: None,
-            is_repo: false,
-            branch: None,
-            access: Some(FolderAccess::Pending),
-        }
+/// A folder whose read has not answered yet.
+fn pending(path: &Path) -> FolderEntry {
+    let name = path.file_name().unwrap_or_default();
+    let name = name.to_string_lossy().into_owned();
+    FolderEntry {
+        access: Some(FolderEntryAccess::Pending),
+        ..FolderEntry::new(name, shown(path), None, false)
     }
+}
+
+/// A path as clients get it.
+fn shown(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// Whether the picker lists a child. A row holds its path as text.
@@ -766,7 +802,7 @@ fn is_pickable(name: &OsStr) -> bool {
 }
 
 /// One folder row, or `None` when the child is no folder the picker may show.
-fn probe_entry(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Folder> {
+fn probe_entry(grant: &FileGrant, shown: &Path, real: &Path) -> Option<FolderEntry> {
     let (dir, target) = grant.picker_dir(real).ok()?;
     grant.picker_entry(shown, &target, &dir).ok()
 }
@@ -777,7 +813,7 @@ enum Row {
     /// No answer yet, or an earlier listing still waits on this folder.
     Pending,
     /// The row, or `None` when the child is no folder the picker may show.
-    Read(Option<Folder>),
+    Read(Option<FolderEntry>),
 }
 
 /// Read one folder, unless an earlier listing still waits on it.
@@ -823,7 +859,7 @@ fn probe_all(
     jobs: Vec<(PathBuf, PathBuf)>,
     wait: Duration,
     probe: Probe,
-) -> Vec<Option<Folder>> {
+) -> Vec<Option<FolderEntry>> {
     let now = Instant::now();
     let deadline = now.checked_add(wait).unwrap_or(now);
     let jobs = Arc::new(jobs);
@@ -858,7 +894,7 @@ fn probe_all(
         .zip(jobs.iter())
         .map(|(row, (shown, _))| match row {
             Row::Read(row) => row,
-            Row::Pending => Some(Folder::pending(shown)),
+            Row::Pending => Some(pending(shown)),
         })
         .collect()
 }
@@ -993,6 +1029,20 @@ fn same(a: &Stat, b: &Stat) -> bool {
 }
 fn kind(s: &Stat) -> FileType {
     FileType::from_raw_mode(s.st_mode)
+}
+fn size(stat: &Stat) -> u64 {
+    u64::try_from(stat.st_size).unwrap_or_default()
+}
+fn stat_row(stat: &Stat) -> FileStat {
+    FileStat {
+        kind: match kind(stat) {
+            FileType::Directory => FileKind::Directory,
+            FileType::RegularFile => FileKind::File,
+            _ => FileKind::Other,
+        },
+        size: size(stat),
+        mtime: stat.st_mtime as f64 + (stat.st_mtime_nsec / 1_000_000) as f64 / 1000.0,
+    }
 }
 fn io_error(error: io::Error) -> ApiError {
     Errno::from_io_error(&error).map_or_else(failed, sys)
@@ -1148,7 +1198,7 @@ mod preview_tests {
             live: Arc::new(Only(real.clone())),
         };
         let at = |name: &str| temp.join(name).to_string_lossy().into_owned();
-        let preview = grant.preview(&at("alias/file.py"), 1).unwrap();
+        let preview = json!(grant.preview(&at("alias/file.py"), 1).unwrap());
         assert_eq!(preview["lines"][0], "print(1)");
         assert!(grant.open_content(&at("alias/file.py"), true).is_ok());
         assert!(grant.preview(&at("alias/link.py"), 1).is_err());
@@ -1180,18 +1230,19 @@ mod preview_tests {
         };
         let path = |name: &str| temp.join(name).to_string_lossy().into_owned();
 
-        let short = grant.preview(&path("short.rs"), 1).unwrap();
+        let preview = |name: &str, line| json!(grant.preview(&path(name), line).unwrap());
+        let short = preview("short.rs", 1);
         assert_eq!(short["lines"].as_array().unwrap().len(), 1_000);
         assert_eq!(short["is_truncated"], false);
 
-        let long = grant.preview(&path("long.rs"), 1).unwrap();
+        let long = preview("long.rs", 1);
         assert_eq!(
             long["lines"].as_array().unwrap().len() as u64,
             PREVIEW_LINES
         );
         assert_eq!(long["is_truncated"], true);
 
-        let end = grant.preview(&path("long.rs"), PREVIEW_LINES + 10).unwrap();
+        let end = preview("long.rs", PREVIEW_LINES + 10);
         assert_eq!(end["first_line"], PREVIEW_LINES / 2 + 10);
         assert_eq!(end["is_truncated"], true);
         std::fs::remove_dir_all(&temp).unwrap();
@@ -1206,7 +1257,7 @@ mod preview_tests {
         }
     }
 
-    fn held(grant: &FileGrant, shown: &Path, real: &Path) -> Option<Folder> {
+    fn held(grant: &FileGrant, shown: &Path, real: &Path) -> Option<FolderEntry> {
         if shown.ends_with("held") {
             thread::sleep(Duration::from_secs(3));
         }
@@ -1241,16 +1292,13 @@ mod preview_tests {
                 .browse_within(&at, Duration::from_millis(300), held)
                 .unwrap();
             assert!(started.elapsed() < Duration::from_secs(2));
-            let rows = listing["entries"].as_array().unwrap();
-            let names: Vec<_> = rows
-                .iter()
-                .map(|row| row["name"].as_str().unwrap())
-                .collect();
+            let rows = listing.entries;
+            let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
             assert_eq!(names, ["alpha", "held", "omega"]);
-            assert_eq!(rows[1]["access"], "pending");
-            assert_eq!(rows[1]["entry_count"], Value::Null);
-            assert_eq!(rows[2]["entry_count"], 1);
-            assert!(rows[2].get("access").is_none());
+            assert_eq!(rows[1].access, Some(FolderEntryAccess::Pending));
+            assert_eq!(rows[1].entry_count, None);
+            assert_eq!(rows[2].entry_count, Some(1));
+            assert_eq!(rows[2].access, None);
         }
         std::fs::remove_dir_all(&temp).unwrap();
     }

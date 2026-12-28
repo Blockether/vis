@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-use serde_json::{Value, json};
+use vis_contract::files::{FileStatus, FileSuggestion};
 use vis_gateway_core::ports::Random;
 
 use super::file_badges;
@@ -71,13 +71,17 @@ fn file_badges_match_only_listed_paths_under_the_session_root() {
     fs::create_dir(root.join("cache")).unwrap();
     repo.write("project/cache/info", "");
     repo.write("project/test.log", "");
-    let mut rows = json!([{"name":"main.rs"},{"name":"new file"},{"name":"cache/"},{"name":"test.log"},{"name":".gitignore","status":"clean"}]);
+    let names = ["main.rs", "new file", "cache/", "test.log", ".gitignore"];
+    let mut rows = names.map(clean);
     file_badges(&root, &mut rows);
-    assert_eq!(rows[0]["status"], "modified");
-    assert_eq!(rows[1]["status"], "untracked");
-    assert_eq!(rows[2]["status"], "ignored");
-    assert_eq!(rows[3]["status"], "ignored");
-    assert_eq!(rows[4]["status"], "clean");
+    let expected = [
+        FileStatus::Modified,
+        FileStatus::Untracked,
+        FileStatus::Ignored,
+        FileStatus::Ignored,
+        FileStatus::Clean,
+    ];
+    assert_eq!(rows.map(|row| row.status), expected);
 }
 
 impl Drop for Repo {
@@ -86,10 +90,21 @@ impl Drop for Repo {
     }
 }
 
-fn file_status(root: &Path) -> Value {
-    let mut rows = json!([{"name":"file.txt"}]);
+/// A file as the picker gives it, before Git says something of it.
+fn clean(name: &str) -> FileSuggestion {
+    FileSuggestion {
+        name: name.to_owned(),
+        size: String::new(),
+        age: String::new(),
+        status: FileStatus::Clean,
+    }
+}
+
+fn file_status(root: &Path) -> FileStatus {
+    let mut rows = [clean("file.txt")];
     file_badges(root, &mut rows);
-    rows[0]["status"].clone()
+    let [row] = rows;
+    row.status
 }
 
 #[test]
@@ -98,12 +113,12 @@ fn config_include_and_filter_fail_closed() {
     repo.write("file.txt", "old\n");
     repo.commit();
     repo.write("file.txt", "new\n");
-    assert_eq!(file_status(&repo.0), "modified");
+    assert_eq!(file_status(&repo.0), FileStatus::Modified);
     repo.git(&["config", "include.path", "missing-settings"]);
-    assert_eq!(file_status(&repo.0), Value::Null);
+    assert_eq!(file_status(&repo.0), FileStatus::Clean);
     repo.git(&["config", "--unset", "include.path"]);
     repo.git(&["config", "filter.review.clean", "false"]);
-    assert_eq!(file_status(&repo.0), Value::Null);
+    assert_eq!(file_status(&repo.0), FileStatus::Clean);
 }
 
 #[test]
@@ -119,7 +134,7 @@ fn configured_hook_and_fsmonitor_are_not_started() {
     repo.git(&["config", "core.hooksPath", "hooks"]);
     repo.git(&["config", "core.fsmonitor", "./monitor"]);
     repo.write("file.txt", "reviewed\n");
-    assert_eq!(file_status(&repo.0), "modified");
+    assert_eq!(file_status(&repo.0), FileStatus::Modified);
     assert!(!repo.0.join("unexpected").exists());
 }
 
@@ -128,9 +143,9 @@ fn redirected_metadata_is_refused() {
     let repo = Repo::new();
     let other = Repo::new();
     repo.write("file.txt", "text");
-    assert_eq!(file_status(&repo.0), "untracked");
+    assert_eq!(file_status(&repo.0), FileStatus::Untracked);
     symlink(other.0.join(".git/refs"), repo.0.join(".git/refs/redirect")).unwrap();
-    assert_eq!(file_status(&repo.0), Value::Null);
+    assert_eq!(file_status(&repo.0), FileStatus::Clean);
 }
 
 #[test]
@@ -148,6 +163,6 @@ fn linked_worktree_shows_its_own_changes() {
         worktree.to_str().unwrap(),
     ]);
     fs::write(worktree.join("file.txt"), "new\n").unwrap();
-    assert_eq!(file_status(&worktree), "modified");
-    assert_eq!(file_status(&repo.0), Value::Null);
+    assert_eq!(file_status(&worktree), FileStatus::Modified);
+    assert_eq!(file_status(&repo.0), FileStatus::Clean);
 }

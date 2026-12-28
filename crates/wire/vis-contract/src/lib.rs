@@ -27,6 +27,7 @@ pub mod council;
 pub mod decisions;
 pub mod event;
 pub mod extensions;
+pub mod files;
 pub mod foreign;
 pub mod gateway;
 pub mod generation;

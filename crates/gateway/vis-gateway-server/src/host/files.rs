@@ -7,7 +7,7 @@ use vis_config::{Config, ConfigSources};
 use vis_gateway_core::{
     ApiError, Request, Response,
     ports::BoxFuture,
-    services::{ApiFuture, Configuration, FileCall, FileContent, FileHost},
+    services::{ApiFuture, Configuration, FileCall, FileContent, FileHost, FileReply},
     store::{SessionFacts, Store},
 };
 use vis_guest::Namespace;
@@ -209,14 +209,15 @@ impl FileHost for SessionFiles {
         request: &'a Request,
         sid: Option<String>,
         call: FileCall,
-    ) -> ApiFuture<'a, Value> {
+    ) -> ApiFuture<'a, FileReply> {
         Box::pin(async move {
             if matches!(
                 call,
                 FileCall::Browse { .. } | FileCall::CreateFolder { .. }
             ) {
                 if request.is_remote_host() {
-                    return request.pick_host_folder(call).await;
+                    let folders = request.pick_host_folder(call).await?;
+                    return Ok(FileReply::Remote(folders));
                 }
                 return self.picker().await?.pick(call).await;
             }
@@ -231,10 +232,12 @@ impl FileHost for SessionFiles {
                 FileCall::Sdk(action) => grant.sdk_action(action).await,
                 FileCall::Suggest { .. } => {
                     let root = grant.scope.root.clone();
-                    let mut rows = grant.read_action(call).await.map_err(file_error)?;
+                    let mut reply = grant.read_action(call).await.map_err(file_error)?;
                     crate::host::spawn_blocking(move || {
-                        crate::review::file_badges(&root, &mut rows);
-                        rows
+                        if let FileReply::Suggestions(files) = &mut reply {
+                            crate::review::file_badges(&root, files);
+                        }
+                        reply
                     })
                     .await
                     .map_err(|_| unavailable())

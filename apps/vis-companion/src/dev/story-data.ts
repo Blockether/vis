@@ -44,6 +44,7 @@ import type {
   AutomationsRun,
   ContentBlock,
   FilePreview,
+  FileSuggestion,
   ProviderLimitRow,
   QueuePausedMarker,
   RequestHealth,
@@ -53,7 +54,7 @@ import type {
   Space,
   Step,
 } from '../lib/wire.generated';
-import type { FileSuggestion, GatewayConn, QueuedTurn, SlashCommand, HeldTurn } from '../lib/types';
+import type { GatewayConn, QueuedTurn, SlashCommand, HeldTurn } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
 import type { ProviderAuth } from '../components/provider-auth';
 import { routerProvider, spaceRow, sessionRow } from '../test-wire';

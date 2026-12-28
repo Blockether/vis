@@ -1,5 +1,5 @@
 import type { GatewayClient } from './gateway';
-import type { FileSuggestion } from './types';
+import type { FileSuggestion } from './wire.generated';
 import { registerMemoryOwner } from './perf';
 
 type Reader = Pick<GatewayClient, 'suggestFiles'> & {

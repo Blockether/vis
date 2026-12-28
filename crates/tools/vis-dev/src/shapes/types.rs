@@ -964,11 +964,10 @@ pub(super) fn words(documents: &Documents, at: &At) -> Result<Option<Vec<Word>>>
         };
     };
     let is_word = |word: &Word| {
-        word.wire.starts_with(|c: char| c.is_ascii_alphabetic())
-            && word
-                .wire
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-./+".contains(&b))
+        let has_letters = |b: u8| b.is_ascii_alphanumeric() || b"_-./+".contains(&b);
+        word.wire.is_empty()
+            || word.wire.starts_with(|c: char| c.is_ascii_alphabetic())
+                && word.wire.bytes().all(has_letters)
     };
     let unique: BTreeSet<String> = rows
         .iter()
@@ -1009,8 +1008,11 @@ fn joined(documents: &Documents, here: &At, rows: &[Value]) -> Result<Option<Vec
     Ok(Some(all))
 }
 
-/// `live-view` as `live_view`.
+/// `live-view` as `live_view`, and the empty word as `empty`.
 pub(super) fn plain(word: &str) -> String {
+    if word.is_empty() {
+        return "empty".to_owned();
+    }
     word.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
 }
 

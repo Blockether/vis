@@ -4,11 +4,12 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    services::{ApiFuture, FileAction, FileCall, FileContent},
+    services::{ApiFuture, FileAction, FileCall, FileContent, FileReply},
     views::{Sent, fields},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
+use vis_contract::files::FilePreview;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/fs", browse),
@@ -51,17 +52,6 @@ struct OpenFile {
     path: Sent<String>,
     editor: Sent<String>,
     line: Sent<u64>,
-}
-
-/// The part of a preview that decides if it gets a link to its content.
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Previewed {
-    Media {
-        path: String,
-    },
-    #[serde(other)]
-    Shown,
 }
 
 #[derive(Deserialize)]
@@ -165,27 +155,29 @@ fn preview<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a,
                 .filter(|n| *n > 0)
                 .ok_or_else(|| invalid("line must be a positive whole number"))
         })?;
-        let mut reply = g
+        let reply = g
             .services()
             .files
             .files(req, Some(sid.clone()), FileCall::Preview { path, line })
             .await?;
-        if let Previewed::Media { path } =
-            Previewed::deserialize(&reply).map_err(|_| tickets::invalid())?
-        {
-            let expires = g.ports().clock.wall_ms().saturating_add(tickets::TTL);
-            let mac = tickets::signature(g, &[&sid, &expires.to_string(), &path])
-                .ok_or_else(tickets::invalid)?;
-            let url = format!(
-                "/v1/sessions/{sid}/fs/file/content?path={}&expires={expires}&ticket={mac}",
-                tickets::url_encode(&path)
-            );
-            if let Some(preview) = reply.as_object_mut() {
-                preview.insert("content_url".into(), url.into());
-                preview.insert("expires_at".into(), expires.into());
-            }
-        }
-        answer(200, reply)
+        let FileReply::Media(file) = reply else {
+            return answer(200, reply);
+        };
+        let expires = g.ports().clock.wall_ms().saturating_add(tickets::TTL);
+        let mac = tickets::signature(g, &[&sid, &expires.to_string(), &file.path])
+            .ok_or_else(tickets::invalid)?;
+        let content_url = format!(
+            "/v1/sessions/{sid}/fs/file/content?path={}&expires={expires}&ticket={mac}",
+            tickets::url_encode(&file.path)
+        );
+        let preview = FilePreview::Media {
+            path: file.path,
+            media_type: file.media_type,
+            size_bytes: file.size_bytes,
+            content_url,
+            expires_at: expires,
+        };
+        answer(200, preview)
     })
 }
 

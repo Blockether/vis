@@ -2,12 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fileFolders } from '../lib/file-folders';
+import type { FileSuggestion } from '../lib/wire.generated';
 import { FileFinder } from './FileFinder';
 
 afterEach(cleanup);
 
 it('marks Git status on the right in folders and search results', async () => {
-  const suggestFiles = async () => [
+  const suggestFiles = async (): Promise<FileSuggestion[]> => [
     { name: 'new.ts', size: '', age: '', status: 'untracked' },
     { name: 'cache/', size: '', age: '', status: 'ignored' },
     { name: 'main.ts', size: '', age: '', status: 'modified' },
@@ -21,7 +22,7 @@ it('marks Git status on the right in folders and search results', async () => {
 
 function setup(hasFiles = false) {
   const onOpen = vi.fn();
-  const suggestFiles = vi.fn(async (_sid: string, query: string, _signal?: AbortSignal, _limit?: number, hidden = false, folder?: string) =>
+  const suggestFiles = vi.fn(async (_sid: string, query: string, _signal?: AbortSignal, _limit?: number, hidden = false, folder?: string): Promise<FileSuggestion[]> =>
     (query ? ['src/lib/path.ts'] : folder === 'src/' ? ['src/lib/', 'src/app.ts']
       : folder === 'src/lib/' ? ['src/lib/path.ts'] : ['README.md', 'src/', 'scripts/', ...(hidden ? ['.github/', '.gitignore'] : [])])
       .map((name) => ({ name, size: '1KB', status: 'clean', age: '1d' })),
@@ -42,7 +43,7 @@ it('reads only a newly expanded folder and reuses it on reopen', async () => {
 });
 
 it('reloads a missing result once and reuses a refresh already in flight', async () => {
-  const row = { name: 'first.ts', size: '', age: '', status: '' };
+  const row: FileSuggestion = { name: 'first.ts', size: '', age: '', status: '' };
   const suggestFiles = vi.fn(async () => [row]);
   const client = { base: 'gateway', suggestFiles };
   const visit = () => render(<FileFinder client={client} sid="eviction" hasFiles={false} onOpen={vi.fn()} />);
@@ -70,7 +71,7 @@ it('reloads a missing result once and reuses a refresh already in flight', async
 });
 
 it('shows the last tree immediately on return while checking for changes', async () => {
-  const row = { name: 'before.ts', size: '', age: '', status: '' };
+  const row: FileSuggestion = { name: 'before.ts', size: '', age: '', status: '' };
   const suggestFiles = vi.fn(async () => [row]);
   const client = { base: 'gateway', suggestFiles };
   const visit = (sid: string) => render(
@@ -193,7 +194,7 @@ it('shows ranked search hits with their parent path even inside closed folders',
 });
 
 it('shows only files when the root has no folders', async () => {
-  const suggestFiles = vi.fn(async () => [{ name: 'sample.log', size: '', age: '', status: '' }]);
+  const suggestFiles = vi.fn(async (): Promise<FileSuggestion[]> => [{ name: 'sample.log', size: '', age: '', status: '' }]);
   const onOpen = vi.fn();
   render(<FileFinder client={{ suggestFiles }} sid="flat" hasFiles={false} onOpen={onOpen} />);
   fireEvent.click(await screen.findByText('sample.log'));

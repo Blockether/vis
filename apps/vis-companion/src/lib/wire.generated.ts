@@ -49,7 +49,6 @@
 //   gateway.json/$defs/sdk_view_update/oneOf/0/properties/nodes/items
 //   gateway.json/$defs/sdk_view_update/oneOf/1/properties/ops/items/anyOf/1/properties/node_spec
 //   gateway.json/$defs/session/properties/response_controls/properties/detail
-//   gateway.json/$defs/session_suggestions/items
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
@@ -695,10 +694,13 @@ export type FileOpenerId = string;
 
 /** The apps of the gateway host that can open a file, file manager first. */
 export interface FileOpeners {
-  openers: {
-    id: FileOpenerId;
-    label: string;
-  }[];
+  openers: FileOpener[];
+}
+
+/** An app of the gateway host that opens a file. */
+export interface FileOpener {
+  id: FileOpenerId;
+  label: string;
 }
 
 export interface VisualizationState {
@@ -2823,7 +2825,19 @@ export interface SessionSlashes {
   }[];
 }
 
-export type SessionSuggestions = JsonValue[];
+export type SessionSuggestions = FileSuggestion[];
+
+/** One file for the reference picker of the composer. */
+export interface FileSuggestion {
+  /** The path under the session root. */
+  name: string;
+  /** The size for a person, such as 1.4KB. */
+  size: string;
+  /** The time since the last change, such as 5m. */
+  age: string;
+  /** What Git says of the file. */
+  status: '' | 'clean' | 'modified' | 'added' | 'untracked' | 'ignored' | 'conflicted';
+}
 
 export interface SessionRead {
   session_id: string;
@@ -3223,16 +3237,20 @@ export interface DeviceTest {
   push: CapabilityPush;
 }
 
+/** One row of the folder picker. */
 export interface FsEntry {
   name: string;
   path: string;
+  /** Names in the folder. */
   entry_count: number | null;
   is_repo: boolean;
-  branch?: string | null;
+  /** The branch of a repository, or the short id of a detached commit. */
+  branch?: string;
   /** pending: the folder did not answer in time, for example while macOS waits for a person to allow access. */
   access?: 'pending';
 }
 
+/** One folder for the picker, with at most 400 of its folders. */
 export interface FsListing {
   path: string;
   parent: string | null;

@@ -11373,22 +11373,26 @@
         "openers": {
           "type": "array",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "label"
-            ],
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/file_opener_id"
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
+            "$ref": "#/$defs/file_opener"
           }
+        }
+      }
+    },
+    "file_opener": {
+      "description": "An app of the gateway host that opens a file.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/file_opener_id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -19102,7 +19106,46 @@
     },
     "session_suggestions": {
       "type": "array",
-      "items": {}
+      "items": {
+        "$ref": "#/$defs/file_suggestion"
+      }
+    },
+    "file_suggestion": {
+      "type": "object",
+      "description": "One file for the reference picker of the composer.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The path under the session root. The path of a folder ends with a slash."
+        },
+        "size": {
+          "type": "string",
+          "description": "The size for a person, such as 1.4KB. Empty for a folder."
+        },
+        "age": {
+          "type": "string",
+          "description": "The time since the last change, such as 5m. Empty in the listing of a folder."
+        },
+        "status": {
+          "enum": [
+            "",
+            "clean",
+            "modified",
+            "added",
+            "untracked",
+            "ignored",
+            "conflicted"
+          ],
+          "description": "What Git says of the file. Empty in the listing of a folder without a change."
+        }
+      },
+      "required": [
+        "name",
+        "size",
+        "age",
+        "status"
+      ]
     },
     "session_read": {
       "type": "object",
@@ -20694,25 +20737,21 @@
         "entry_count": {
           "anyOf": [
             {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 0
             },
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Names in the folder. Null when the gateway did not read it."
         },
         "is_repo": {
           "type": "boolean"
         },
         "branch": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string",
+          "description": "The branch of a repository, or the short id of a detached commit."
         },
         "access": {
           "description": "pending: the folder did not answer in time, for example while macOS waits for a person to allow access. entry_count is null then.",
@@ -20726,7 +20765,8 @@
         "path",
         "entry_count",
         "is_repo"
-      ]
+      ],
+      "description": "One row of the folder picker."
     },
     "fs_listing": {
       "type": "object",
@@ -20764,7 +20804,8 @@
         "parent",
         "home",
         "is_truncated"
-      ]
+      ],
+      "description": "One folder for the picker, with at most 400 of its folders."
     },
     "mcp_servers": {
       "type": "object",

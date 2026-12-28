@@ -4,7 +4,8 @@ import type { PendingAttachment } from '../../lib/attachments';
 import { onExtensionsReloaded } from '../../lib/gateway';
 import { designLabel, fileReferences } from '../../lib/paste';
 import { promptHistory, type PromptHistorySource, type PromptRecall } from '../../lib/prompt-history';
-import type { FileSuggestion, SlashCommand } from '../../lib/types';
+import type { SlashCommand } from '../../lib/types';
+import type { FileSuggestion } from '../../lib/wire.generated';
 import type { SessionParts } from './model';
 
 const FALLBACK_SLASHES: SlashCommand[] = [
