@@ -298,8 +298,16 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("generation", "/$defs/generation_answer", "Generation"),
     gateway("generation", "/$defs/generation_models", "GenerationModels"),
     gateway("generation", "/$defs/generation_model", "GenerationModel"),
-    gateway("generation", "/$defs/generation_backend", "GenerationBackend"),
-    gateway("generation", "/$defs/generation_backend_id", "GenerationBackendId"),
+    gateway(
+        "generation",
+        "/$defs/generation_backend",
+        "GenerationBackend",
+    ),
+    gateway(
+        "generation",
+        "/$defs/generation_backend_id",
+        "GenerationBackendId",
+    ),
     gateway("event", "/$defs/notice_level", "NoticeLevel"),
     gateway("secrets", "/$defs/secret_info", "SecretInfo"),
     gateway("secrets", "/$defs/secret_source", "SecretSource"),
