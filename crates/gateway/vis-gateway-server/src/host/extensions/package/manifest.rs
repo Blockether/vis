@@ -228,6 +228,7 @@ pub(in crate::host) struct Callable {
 }
 
 /// The prompt shows the fields in this order.
+#[expect(clippy::struct_excessive_bools, reason = "the runtime sends them")]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(in crate::host) struct CallableParameter {
     pub name: String,

@@ -4,6 +4,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 #[path = "files/posix_windows.rs"]
 mod posix;
 use crate::native::index;
+use crate::shell::wide;
 use posix::{
     fd::{AsFd, OwnedFd},
     fs::{self, AtFlags, Dir, FileType, Mode, OFlags, Stat},
@@ -435,7 +436,7 @@ impl FileGrant {
                 let path = write(&path)?;
                 let written = self.write(&path, &bytes, append)?;
                 index::changed(&[path]);
-                FileValue::Count(written as u64)
+                FileValue::Count(wide(written))
             }
             FileAction::List(path) => {
                 let path = read(&path)?;
@@ -480,7 +481,7 @@ impl FileGrant {
         }
         let written = self.write(to, &bounded(file, MAX_READ)?, false)?;
         index::changed(&[to.to_owned()]);
-        Ok(written as u64)
+        Ok(wide(written))
     }
 
     fn picker_spelling(&self, path: &str) -> Result<PathBuf, ApiError> {
@@ -569,7 +570,7 @@ impl FileGrant {
                 }
             });
         Ok(FolderEntry {
-            entry_count: Some(entries(dir)?.len() as u64),
+            entry_count: Some(wide(entries(dir)?.len())),
             is_repo: branch.is_some(),
             branch,
             access: None,
@@ -647,7 +648,7 @@ impl FileGrant {
             return Ok(FileReply::Preview(FilePreview::Image {
                 path: shown(&path),
                 media_type,
-                size_bytes: data.len() as u64,
+                size_bytes: wide(data.len()),
                 data: STANDARD.encode(data),
             }));
         }
@@ -696,7 +697,7 @@ fn bounded(file: File, max: u64) -> Result<Vec<u8>, ApiError> {
     file.take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
-    if bytes.len() as u64 > max {
+    if wide(bytes.len()) > max {
         return Err(ApiError::new(
             413,
             "payload-too-large",
