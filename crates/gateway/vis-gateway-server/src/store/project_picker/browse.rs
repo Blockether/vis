@@ -1,10 +1,11 @@
 //! One shared project candidate supplied by the host, scoped to one tab.
 //! Only the picker can publish its metadata or content.
 use super::{
-    Approved, Client, Error, Login, Picker, Query, Reply, Requests, Result, Target, TextFormat,
+    Answer, Approved, Attached, Client, Error, Login, Picker, Query, Reply, Requests, Result,
+    Target, TextFormat, answer::Shared,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_codec::base64::base64_encode;
 
 pub(crate) struct Browser {
@@ -60,12 +61,12 @@ impl Browser {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         body: &[u8],
-        send: impl FnOnce(Value),
+        send: impl FnOnce(Answer),
     ) {
         // Serde also accepts positional arrays for structs. Require objects at
         // each level and still decode the original bytes to reject duplicates.
         let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body) else {
-            send(json!({"denied":true}));
+            send(Answer::DENIED);
             return;
         };
         let discover = matches!(
@@ -78,7 +79,7 @@ impl Browser {
                 .and_then(Value::as_object)
                 .is_some_and(|action| action.len() == 1 && action.values().all(Value::is_object))
         {
-            send(json!({"denied":true}));
+            send(Answer::DENIED);
             return;
         }
         let mut pending = Some(send);
@@ -89,9 +90,9 @@ impl Browser {
         });
         if let Some(send) = pending {
             send(if discover {
-                json!({"shared":null})
+                Answer::Shared(None)
             } else {
-                json!({"denied":true})
+                Answer::DENIED
             });
         }
     }
@@ -102,7 +103,7 @@ impl Browser {
         client: Client<'_, impl Approved>,
         body: &[u8],
         discover: bool,
-        send: impl FnOnce(Value),
+        send: impl FnOnce(Answer),
     ) -> Result<()> {
         if self.target != client.target || !self.login.matches(client.credential) {
             return Err(Error::Closed);
@@ -123,10 +124,14 @@ impl Browser {
                 Query::Search(""),
                 |reply| {
                     if let Reply::Names(paths, more) = reply {
-                        send(json!({"shared":{
-                            "project":project,"name":self.name,"owner":self.owner,
-                            "paths":paths,"more":more,"selection":selection
-                        }}));
+                        send(Answer::Shared(Some(Shared {
+                            project: project.clone(),
+                            name: self.name.clone(),
+                            owner: self.owner.clone(),
+                            paths,
+                            more,
+                            selection: selection.clone(),
+                        })));
                     }
                 },
             );
@@ -154,14 +159,15 @@ impl Browser {
                     let Some(format) = TextFormat::from_path(path) else {
                         return;
                     };
-                    send(json!({"attachment":{
-                        "filename":path.rsplit('/').next().unwrap_or_default(),
-                        "media_type":format.media_type(),"size":text.len(),"version":1,
-                        "base64":base64_encode(text.as_bytes())
-                    }}));
+                    let name = path.rsplit('/').next().unwrap_or_default();
+                    send(Answer::Attachment(Attached::text(
+                        name.into(),
+                        format,
+                        &text,
+                    )));
                 }
-                Reply::Ticket(ticket) => send(json!({"ticket":ticket})),
-                Reply::Bytes(bytes) => send(json!({"base64":base64_encode(&bytes)})),
+                Reply::Ticket(ticket) => send(Answer::Ticket(ticket)),
+                Reply::Bytes(bytes) => send(Answer::Base64(base64_encode(&bytes))),
                 _ => {}
             },
         )
@@ -178,6 +184,7 @@ mod tests {
             project_admin::{ProjectAdmin, Right},
         },
     };
+    use serde_json::json;
     use std::{fs, os::unix::fs::DirBuilderExt};
 
     #[tokio::test]
@@ -222,7 +229,7 @@ mod tests {
                         let mut out = None;
                         let bytes = serde_json::to_vec(&body).unwrap();
                         tab.dispatch(&mut requests, clients.client(who), &bytes, |v| {
-                            out = Some(v)
+                            out = Some(json!(v))
                         });
                         out.unwrap()
                     };
@@ -311,7 +318,7 @@ mod tests {
                             &mut requests,
                             clients.client(1),
                             &serde_json::to_vec(&body).unwrap(),
-                            |v| out = Some(v),
+                            |v| out = Some(json!(v)),
                         );
                         assert_eq!(out, Some(expected));
                     }
@@ -329,7 +336,7 @@ mod tests {
                         &mut requests,
                         clients.client(1),
                         &serde_json::to_vec(&other_preview).unwrap(),
-                        |reply| stale = Some(reply),
+                        |reply| stale = Some(json!(reply)),
                     );
                     assert_eq!(stale, Some(json!({"denied":true})));
                     let mut fresh = None;
@@ -337,7 +344,7 @@ mod tests {
                         &mut requests,
                         clients.client(1),
                         br#"{"discover":true}"#,
-                        |reply| fresh = Some(reply),
+                        |reply| fresh = Some(json!(reply)),
                     );
                     let fresh = fresh.unwrap();
                     assert_eq!(fresh["shared"]["paths"], json!(["data.txt"]));
@@ -350,7 +357,7 @@ mod tests {
                         &mut requests,
                         clients.client(1),
                         br#"{"discover":true}"#,
-                        |reply| assert_eq!(reply, json!({"shared":null})),
+                        |reply| assert_eq!(json!(reply), json!({"shared":null})),
                     );
                 });
                 Ok(())

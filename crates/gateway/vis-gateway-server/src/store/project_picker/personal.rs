@@ -1,11 +1,11 @@
 //! Text attachments for one authenticated Personal project. Only a fresh
 //! adapter can establish a new selection after a grant changes.
 use super::{
-    Approved, Client, Error, Login, Picker, Query, Reply, Requests, Result, Target, TextFormat,
+    Answer, Approved, Attached, Client, Error, Login, Picker, Query, Reply, Requests, Result,
+    Target, TextFormat,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
-use vis_codec::base64::base64_encode;
+use serde_json::Value;
 
 pub(crate) struct Personal {
     target: Target,
@@ -86,7 +86,7 @@ impl Personal {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         body: &[u8],
-        send: impl FnOnce(Value),
+        send: impl FnOnce(Answer),
     ) {
         let mut pending = Some(send);
         let _ = self.handle(requests, client, body, |value| {
@@ -95,7 +95,7 @@ impl Personal {
             }
         });
         if let Some(send) = pending {
-            send(json!({"denied":true}));
+            send(Answer::DENIED);
         }
     }
 
@@ -104,7 +104,7 @@ impl Personal {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         body: &[u8],
-        send: impl FnOnce(Value),
+        send: impl FnOnce(Answer),
     ) -> Result<()> {
         let request = parse(body)?;
         if self.target != client.target
@@ -132,12 +132,11 @@ impl Personal {
             selection,
             query,
             |reply| match reply {
-                Reply::Saved(name) => send(json!({"saved":name})),
-                Reply::Preview(text) if !text.is_empty() => send(json!({"attachment":{
-                    "filename":format!("attachment.{}",format.extension()),
-                    "media_type":format.media_type(),"size":text.len(),"version":1,
-                    "base64":base64_encode(text.as_bytes())
-                }})),
+                Reply::Saved(name) => send(Answer::Saved(name)),
+                Reply::Preview(text) if !text.is_empty() => {
+                    let name = format!("attachment.{}", format.extension());
+                    send(Answer::Attachment(Attached::text(name, format, &text)));
+                }
                 _ => {}
             },
         )
@@ -155,6 +154,7 @@ mod tests {
             project_admin::{ProjectAdmin, Right},
         },
     };
+    use serde_json::json;
     use std::{
         fs::{self, File},
         os::unix::fs::DirBuilderExt,
@@ -289,7 +289,7 @@ mod tests {
                         let body = json!({"project":id,"action":action});
                         let data = serde_json::to_vec(&body).unwrap();
                         tab.dispatch(&mut requests, clients.client(who), &data, |reply| {
-                            out = Some(reply)
+                            out = Some(json!(reply))
                         });
                         out.unwrap()
                     };
@@ -322,7 +322,7 @@ mod tests {
                         &mut requests,
                         clients.client(1),
                         &serde_json::to_vec(&stale).unwrap(),
-                        |reply| assert_eq!(reply, no),
+                        |reply| assert_eq!(json!(reply), no),
                     );
                 });
                 Ok(())

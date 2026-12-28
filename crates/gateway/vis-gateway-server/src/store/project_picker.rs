@@ -1,4 +1,6 @@
 //! One picker per connection and tab. Device uploads and host paths never enter it.
+#[path = "project_picker/answer.rs"]
+mod answer;
 #[path = "project_picker/browse.rs"]
 pub(crate) mod browse;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -13,6 +15,7 @@ use crate::client_proof::{
     credentials::{Approved, Login},
     enrollment::Target,
 };
+use answer::{Answer, Attached};
 use std::time::{Duration, Instant};
 use vis_store::{Error, Result};
 

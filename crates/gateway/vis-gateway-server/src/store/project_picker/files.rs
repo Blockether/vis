@@ -1,7 +1,6 @@
 //! One authenticated tab. The host chooses both roots before accepting requests.
-use super::{Approved, Client, Requests, browse::Browser, personal::Personal};
+use super::{Answer, Approved, Client, Requests, browse::Browser, personal::Personal};
 use serde::Deserialize;
-use serde_json::Value;
 
 pub(crate) struct Files {
     own: String,
@@ -36,7 +35,7 @@ impl Files {
         requests: &mut Requests<'_>,
         client: Client<'_, impl Approved>,
         body: &[u8],
-        send: impl FnOnce(Value),
+        send: impl FnOnce(Answer),
     ) {
         if matches!(serde_json::from_slice(body), Ok(Destination { project }) if project == self.own)
         {
