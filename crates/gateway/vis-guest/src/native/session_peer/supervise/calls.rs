@@ -524,8 +524,10 @@ fn admission(
     Ok(None)
 }
 
-pub(super) fn invoke_cancel(core: &Core, frame: InvokeCancel) -> io::Result<()> {
-    let InvokeCancel { id, eval, call } = frame;
+pub(super) fn invoke_cancel(
+    core: &Core,
+    InvokeCancel { id, eval, call }: InvokeCancel,
+) -> io::Result<()> {
     let mut state = core.state();
     if state.eval.as_ref().is_none_or(|live| live.id != eval) || call >= id {
         return Err(wire::invalid("invalid invoke cancel target"));
