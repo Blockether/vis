@@ -6,20 +6,25 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{Value, json};
 
 use crate::{CallContext, Error, Result, base64};
 
 /// The options of one speech call. Build it with [`Speech::speak`] and its setters.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Speak {
-    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     engine: Option<String>,
-    voice: Option<String>,
-    seed: Option<u32>,
-    language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "seconds")]
     timeout: Option<Duration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    text: String,
 }
 
 impl Speak {
@@ -66,24 +71,19 @@ impl Speak {
         self.timeout = Some(timeout);
         self
     }
-
-    fn options(self) -> Map<String, Value> {
-        let mut options = options(self.engine, self.timeout);
-        insert(&mut options, "voice", self.voice);
-        insert(&mut options, "seed", self.seed.map(Value::from));
-        insert(&mut options, "language", self.language);
-        options.insert("text".into(), Value::String(self.text));
-        options
-    }
 }
 
 /// Audio to transcribe. Build it with [`Speech::transcribe`] and its setters.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Transcribe {
-    preserve_audio: bool,
-    wav: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     engine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "seconds")]
     timeout: Option<Duration>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    preserve_audio: bool,
+    #[serde(rename = "base64", serialize_with = "encoded")]
+    wav: Vec<u8>,
 }
 
 impl Transcribe {
@@ -118,26 +118,22 @@ impl Transcribe {
         self.timeout = Some(timeout);
         self
     }
-
-    fn options(self) -> Map<String, Value> {
-        let mut options = options(self.engine, self.timeout);
-        if self.preserve_audio {
-            options.insert("preserve_audio".into(), Value::Bool(true));
-        }
-        options.insert("base64".into(), Value::String(base64::encode(&self.wav)));
-        options
-    }
 }
 
 /// A voice to clone from a recording.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct AddVoice {
-    recording: Vec<u8>,
-    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     engine: Option<String>,
-    language: Option<String>,
-    transcript: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "seconds")]
     timeout: Option<Duration>,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<String>,
+    #[serde(rename = "base64", serialize_with = "encoded")]
+    recording: Vec<u8>,
 }
 
 impl AddVoice {
@@ -178,31 +174,30 @@ impl AddVoice {
         self.timeout = Some(timeout);
         self
     }
+}
 
-    fn options(self) -> Map<String, Value> {
-        let mut options = options(self.engine, self.timeout);
-        options.insert("name".into(), Value::String(self.name));
-        insert(&mut options, "language", self.language);
-        insert(&mut options, "transcript", self.transcript);
-        options.insert(
-            "base64".into(),
-            Value::String(base64::encode(&self.recording)),
-        );
-        options
-    }
+/// The new language of a voice. The wire carries null to forget it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+enum SpokenLanguage {
+    Set(String),
+    Forget,
 }
 
 /// The changes of one voice. Build it with [`Speech::update_voice`] and its setters.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct UpdateVoice {
-    voice_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     engine: Option<String>,
-    name: Option<String>,
-    language: Option<String>,
-    /// Whether the call tells the engine to forget the language: the wire carries null.
-    forgets_language: bool,
-    transcript: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "seconds")]
     timeout: Option<Duration>,
+    voice_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<SpokenLanguage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<String>,
 }
 
 impl UpdateVoice {
@@ -232,16 +227,14 @@ impl UpdateVoice {
     /// Set the spoken language.
     #[must_use]
     pub fn language(mut self, language: impl Into<String>) -> Self {
-        self.language = Some(language.into());
-        self.forgets_language = false;
+        self.language = Some(SpokenLanguage::Set(language.into()));
         self
     }
 
     /// Forget the language of the voice. The wire carries null.
     #[must_use]
     pub fn forget_language(mut self) -> Self {
-        self.language = None;
-        self.forgets_language = true;
+        self.language = Some(SpokenLanguage::Forget);
         self
     }
 
@@ -257,19 +250,6 @@ impl UpdateVoice {
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
-    }
-
-    fn options(self) -> Map<String, Value> {
-        let mut options = options(self.engine, self.timeout);
-        options.insert("voice_id".into(), Value::String(self.voice_id));
-        insert(&mut options, "name", self.name);
-        if self.forgets_language {
-            options.insert("language".into(), Value::Null);
-        } else {
-            insert(&mut options, "language", self.language);
-        }
-        insert(&mut options, "transcript", self.transcript);
-        options
     }
 }
 
@@ -294,6 +274,25 @@ impl Voice {
     pub fn name(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.id)
     }
+}
+
+#[derive(Serialize)]
+struct Voices<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct RemoveVoice<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine: Option<&'a str>,
+    voice_id: &'a str,
+}
+
+/// The answer to `speak`.
+#[derive(Deserialize)]
+struct Spoken {
+    base64: String,
 }
 
 /// Synthesized audio, as the engine wrote it: WAV for the local engines.
@@ -333,86 +332,101 @@ pub struct Speech<'a> {
 impl Speech<'_> {
     /// The voices of one engine, or of the selected engine.
     pub async fn voices(&self, engine: Option<&str>) -> Result<Vec<Voice>> {
-        let mut options = Map::new();
-        insert(&mut options, "engine", engine.map(str::to_owned));
-        let value = self.call("voices", options).await?;
+        let value = self.call("voices", Voices { engine }).await?;
         serde_json::from_value(value).map_err(|_| Error::InvalidResult)
     }
 
     /// Speak text.
     pub async fn speak(&self, speak: Speak) -> Result<Audio> {
-        let value = self.call("speak", speak.options()).await?;
-        let encoded = value
-            .get("base64")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        base64::decode(encoded)
+        let value = self.call("speak", speak).await?;
+        let spoken: Spoken = serde_json::from_value(value).map_err(|_| Error::InvalidResult)?;
+        base64::decode(&spoken.base64)
             .map(|bytes| Audio { bytes })
             .ok_or(Error::InvalidResult)
     }
 
     /// Transcribe WAV audio.
     pub async fn transcribe(&self, transcribe: Transcribe) -> Result<Transcription> {
-        let value = self.call("transcribe", transcribe.options()).await?;
+        let value = self.call("transcribe", transcribe).await?;
         serde_json::from_value(value).map_err(|_| Error::InvalidResult)
     }
 
     /// Clone a voice from a recording.
     pub async fn add_voice(&self, voice: AddVoice) -> Result<Voice> {
-        let value = self.call("add-voice", voice.options()).await?;
+        let value = self.call("add-voice", voice).await?;
         serde_json::from_value(value).map_err(|_| Error::InvalidResult)
     }
 
     /// Change a cloned voice.
     pub async fn update_voice(&self, voice: UpdateVoice) -> Result<Voice> {
-        let value = self.call("update-voice", voice.options()).await?;
+        let value = self.call("update-voice", voice).await?;
         serde_json::from_value(value).map_err(|_| Error::InvalidResult)
     }
 
     /// Delete a cloned voice. False means that the engine had no such voice.
     pub async fn remove_voice(&self, voice_id: &str, engine: Option<&str>) -> Result<bool> {
-        let mut options = Map::new();
-        insert(&mut options, "engine", engine.map(str::to_owned));
-        options.insert("voice_id".into(), Value::String(voice_id.to_owned()));
-        let value = self.call("remove-voice", options).await?;
+        let voice = RemoveVoice { engine, voice_id };
+        let value = self.call("remove-voice", voice).await?;
         value.as_bool().ok_or(Error::InvalidResult)
     }
 
-    async fn call(&self, op: &str, options: Map<String, Value>) -> Result<Value> {
-        self.cx
-            .host_call("speech", json!([op, Value::Object(options)]))
-            .await
+    async fn call(&self, op: &str, options: impl Serialize) -> Result<Value> {
+        self.cx.host_call("speech", json!((op, options))).await
     }
 }
 
-fn options(engine: Option<String>, timeout: Option<Duration>) -> Map<String, Value> {
-    let mut options = Map::new();
-    insert(&mut options, "engine", engine);
-    insert(
-        &mut options,
-        "timeout",
-        timeout.map(|timeout| Value::from(timeout.as_secs_f64())),
-    );
-    options
+/// Wire a time limit as seconds.
+#[expect(clippy::ref_option, reason = "serde gives a reference to the field")]
+fn seconds<S: Serializer>(
+    timeout: &Option<Duration>,
+    to: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    timeout.map(|timeout| timeout.as_secs_f64()).serialize(to)
 }
 
-fn insert<T: Into<Value>>(options: &mut Map<String, Value>, key: &str, value: Option<T>) {
-    if let Some(value) = value {
-        options.insert(key.to_owned(), value.into());
-    }
+/// Wire bytes as base64.
+fn encoded<S: Serializer>(bytes: &[u8], to: S) -> std::result::Result<S::Ok, S::Error> {
+    to.serialize_str(&base64::encode(bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The wire text of the options.
+    fn sent(options: impl Serialize) -> String {
+        json!(options).to_string()
+    }
+
     #[test]
     fn an_update_keeps_language_changes_on_the_wire() {
-        let set = UpdateVoice::new("ada").language("pl").options();
-        assert_eq!(set.get("language"), Some(&Value::String("pl".to_owned())));
-        let forgot = UpdateVoice::new("ada").forget_language().options();
-        assert_eq!(forgot.get("language"), Some(&Value::Null));
-        let untouched = UpdateVoice::new("ada").name("Ada").options();
-        assert!(!untouched.contains_key("language"));
+        let set = UpdateVoice::new("ada").language("pl");
+        assert_eq!(sent(set), r#"{"voice_id":"ada","language":"pl"}"#);
+        let forgot = UpdateVoice::new("ada").language("pl").forget_language();
+        assert_eq!(sent(forgot), r#"{"voice_id":"ada","language":null}"#);
+        let untouched = UpdateVoice::new("ada").name("Ada").transcript("Hi.");
+        assert_eq!(
+            sent(untouched),
+            r#"{"voice_id":"ada","name":"Ada","transcript":"Hi."}"#
+        );
+    }
+
+    #[test]
+    fn the_options_keep_their_wire_form() {
+        let speak = Speak::new("Hi.").engine("pokka-local").voice("ada");
+        let speak = speak.seed(7).language("pl");
+        assert_eq!(
+            sent(speak.timeout(Duration::from_millis(1500))),
+            r#"{"engine":"pokka-local","timeout":1.5,"voice":"ada","seed":7,"language":"pl","text":"Hi."}"#
+        );
+        assert_eq!(sent(Speak::new("Hi.")), r#"{"text":"Hi."}"#);
+        assert_eq!(sent(Transcribe::new("hi")), r#"{"base64":"aGk="}"#);
+        let kept = Transcribe::new("hi").preserve_audio();
+        assert_eq!(sent(kept), r#"{"preserve_audio":true,"base64":"aGk="}"#);
+        let voice = AddVoice::new("hi", "Ada").language("pl").transcript("Hi.");
+        assert_eq!(
+            sent(voice.timeout(Duration::from_secs(2))),
+            r#"{"timeout":2.0,"name":"Ada","language":"pl","transcript":"Hi.","base64":"aGk="}"#
+        );
     }
 }
