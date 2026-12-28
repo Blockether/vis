@@ -1232,7 +1232,6 @@ fn check_tool_fields(automation: bool) {
                 h.turns.0.runs.lock().active.insert(
                     leader.into(),
                     ActiveRun {
-                        #[cfg(feature = "identity-bootstrap")]
                         owner: None,
                         automation: true,
                         turn_id: "team".into(),
@@ -2140,7 +2139,17 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
 }
 
 #[cfg(feature = "identity-bootstrap")]
-/// Bob, and a session in his own project at `root`.
+/// A real folder for Bob in the reserved area of `home`.
+fn member_folder(home: &Home) -> PathBuf {
+    let area = home.0.canonicalize().unwrap().join("personal");
+    let folder = area.join("bob");
+    std::fs::create_dir_all(&folder).unwrap();
+    crate::host::runtime::member::reserve(&area).unwrap();
+    folder
+}
+
+#[cfg(feature = "identity-bootstrap")]
+/// Bob, and a session in his own project at `root`, which the host gave to him.
 fn member_session(db: &vis_store_sqlite::SqliteStore, root: &str) -> (String, String) {
     use vis_store::{NavigationStore as _, SessionStore as _};
     let bob = vis_store_sqlite::ownership::session::provision(db, "bob").unwrap();
@@ -2161,6 +2170,7 @@ fn member_session(db: &vis_store_sqlite::SqliteStore, root: &str) -> (String, St
         })
         .unwrap();
     db.session_set_project(&sid, Some(&project.id)).unwrap();
+    crate::host::runtime::member::bind(std::path::Path::new(root), &bob).unwrap();
     (bob, sid)
 }
 
@@ -2178,8 +2188,7 @@ fn a_member_talks_to_the_agent_only_in_an_own_session() {
             titles: false,
         };
         let h = Harness::start(&home, factories, "{}").await;
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         let db = home.db();
         let (bob, own) = member_session(&db, &folder.to_string_lossy());
         let hers = h.session(Some("Alice")).await;
@@ -2331,8 +2340,7 @@ fn a_member_hears_only_an_own_session_live() {
             titles: false,
         };
         let h = Harness::start(&home, factories, "{}").await;
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         let db = home.db();
         let (bob, own) = member_session(&db, &folder.to_string_lossy());
         let eve = vis_store_sqlite::ownership::session::provision(&db, "eve").unwrap();
@@ -2491,8 +2499,7 @@ fn a_member_does_not_read_the_message_of_a_provider_that_fails() {
             titles: false,
         };
         let h = Harness::start(&home, factories, "{}").await;
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         let db = home.db();
         let (_, his) = member_session(&db, &folder.to_string_lossy());
         let hers = h.session(Some("Alice")).await;
@@ -2532,8 +2539,7 @@ fn a_removed_person_leaves_no_running_or_waiting_work() {
             titles: false,
         };
         let h = Harness::start(&home, factories, "{}").await;
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         let db = home.db();
         let (bob, sid) = member_session(&db, &folder.to_string_lossy());
         let id = |turn: Value| turn["turn_id"].as_str().unwrap().to_owned();
@@ -2569,6 +2575,360 @@ fn a_removed_person_leaves_no_running_or_waiting_work() {
 
 #[cfg(feature = "identity-bootstrap")]
 #[test]
+fn a_turn_of_a_removed_person_settles_with_a_waiting_queue() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        script.reply("Second.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = member_folder(&home);
+        let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+        let id = |turn: Value| turn["turn_id"].as_str().unwrap().to_owned();
+        let first = id(h.submit(&sid, json!({"request":"work"})).await);
+        h.until(async || script.calls.lock().len() == 1).await;
+        h.submit(&sid, json!({"request":"more"})).await;
+
+        // The turn ends after the access, but before the cleanup empties the queue.
+        crate::host::runtime::member::end(&bob);
+        script.release.notify_one();
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < end && h.turns.active_activation(&sid, &first)
+            || matches!(&*status(&h, &sid, &first).await, "running" | "streaming")
+                && std::time::Instant::now() < end
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let slot = h.turns.session(&sid);
+        let running = slot.lock().await.queue.running().map(str::to_owned);
+        assert_eq!(running, None, "the old turn is still active in the queue");
+        assert_eq!(script.calls.lock().len(), 1, "the queue went on");
+        drop(slot);
+        h.turns.end_member(&bob).await.unwrap();
+        h.stop().await;
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn the_queue_of_a_removed_person_says_nothing_at_the_end_of_a_turn() {
+    run(async {
+        // The control is a person who keeps the access.
+        for is_removed in [true, false] {
+            let home = Home::new();
+            let script = Arc::new(Script::default());
+            script.hold("First.");
+            script.reply("Second.");
+            let factories = Scripted {
+                script: script.clone(),
+                titles: false,
+            };
+            let h = Harness::start(&home, factories, "{}").await;
+            let folder = member_folder(&home);
+            let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+            h.submit(&sid, json!({"request":"work"})).await;
+            h.until(async || script.calls.lock().len() == 1).await;
+            let waiting = h.submit(&sid, json!({"request":"late-request"})).await;
+            let waiting = waiting["turn_id"].as_str().unwrap();
+            let (code, answer) = h
+                .call(
+                    "PATCH",
+                    &format!("/v1/sessions/{sid}/turns/{waiting}"),
+                    json!({"edit_action":"hold","edit_token":EDITOR}),
+                )
+                .await;
+            assert_eq!(code, 200, "{answer}");
+            let events = &h.gateway.services().events;
+            let mut heard =
+                events
+                    .hub()
+                    .subscribe_raw((sid.clone(), events.cursor(&sid)), 1_000, None);
+            // The edit hold runs out before the turn ends.
+            h.clock.0.store(100_000, Ordering::SeqCst);
+            if is_removed {
+                crate::host::runtime::member::end(&bob);
+            }
+            script.release.notify_one();
+            if is_removed {
+                let slot = h.turns.session(&sid);
+                h.until(async || slot.lock().await.queue.running().is_none())
+                    .await;
+            } else {
+                h.until(async || script.calls.lock().len() == 2).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut frames = String::new();
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            while let Poll::Ready(Some(frame)) = heard.poll_event(&mut cx, 1_000) {
+                frames.push_str(&json!(frame).to_string());
+            }
+            drop(heard);
+            if is_removed {
+                h.turns.end_member(&bob).await.unwrap();
+            }
+            h.stop().await;
+            crate::host::runtime::member::forget_test_binding(&folder);
+            assert_eq!(frames.contains("late-request"), !is_removed, "{frames}");
+        }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn no_suggestion_is_made_for_a_removed_person() {
+    run(async {
+        // The control is a person who keeps the access.
+        for is_removed in [true, false] {
+            let home = Home::new();
+            let script = Arc::new(Script::default());
+            script.hold("First.");
+            let factories = Scripted {
+                script: script.clone(),
+                titles: true,
+            };
+            let h = Harness::start(&home, factories, "titling:\n  mode: first_words").await;
+            let folder = member_folder(&home);
+            let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+            h.submit(&sid, json!({"request":"work"})).await;
+            h.until(async || script.calls.lock().len() == 1).await;
+            if is_removed {
+                crate::host::runtime::member::end(&bob);
+            }
+            script.release.notify_one();
+            if is_removed {
+                let slot = h.turns.session(&sid);
+                h.until(async || slot.lock().await.queue.running().is_none())
+                    .await;
+                drop(slot);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            } else {
+                h.until(async || !script.predictions.lock().is_empty())
+                    .await;
+            }
+            let count = script.predictions.lock().len();
+            if is_removed {
+                h.turns.end_member(&bob).await.unwrap();
+            }
+            h.stop().await;
+            crate::host::runtime::member::forget_test_binding(&folder);
+            assert_eq!(count, usize::from(!is_removed));
+        }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn no_title_is_made_for_a_removed_person() {
+    run(async {
+        // The control is a person who keeps the access.
+        for is_removed in [true, false] {
+            let home = Home::new();
+            let script = Arc::new(Script::default());
+            script.hold("First.");
+            script.reply(r#"{"title":"Second call"}"#);
+            let factories = Scripted {
+                script: script.clone(),
+                titles: true,
+            };
+            let h = Harness::start(&home, factories, "{}").await;
+            let folder = member_folder(&home);
+            let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+            h.submit(&sid, json!({"request":"work"})).await;
+            h.until(async || script.calls.lock().len() == 1).await;
+            if is_removed {
+                crate::host::runtime::member::end(&bob);
+            }
+            script.release.notify_one();
+            if is_removed {
+                let slot = h.turns.session(&sid);
+                h.until(async || slot.lock().await.queue.running().is_none())
+                    .await;
+                drop(slot);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            } else {
+                h.until(async || script.calls.lock().len() == 2).await;
+            }
+            let count = script.calls.lock().len();
+            if is_removed {
+                h.turns.end_member(&bob).await.unwrap();
+            }
+            h.stop().await;
+            crate::host::runtime::member::forget_test_binding(&folder);
+            // The second call asks the model for a title.
+            assert_eq!(count, if is_removed { 1 } else { 2 });
+        }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn the_tools_of_a_removed_person_are_closed_before_the_agent_stops() {
+    run(async {
+        let home = Home::new();
+        let script = Arc::new(Script::default());
+        script.hold("First.");
+        script.hold("Alice.");
+        let factories = Scripted {
+            script: script.clone(),
+            titles: false,
+        };
+        let h = Harness::start(&home, factories, "{}").await;
+        let folder = member_folder(&home);
+        let db = home.db();
+        let (bob, sid) = member_session(&db, &folder.to_string_lossy());
+        drop(db);
+        let alice = h.session(None).await;
+        let id = |turn: Value| turn["turn_id"].as_str().unwrap().to_owned();
+        let his = id(h.submit(&sid, json!({"request":"work"})).await);
+        h.until(async || script.calls.lock().len() == 1).await;
+        let hers = id(h.submit(&alice, json!({"request":"work"})).await);
+        h.until(async || script.calls.lock().len() == 2).await;
+        let turns = &h.gateway.services().turns;
+        let is_open = || {
+            (
+                turns.active_activation(&sid, &his),
+                turns.active_activation(&alice, &hers),
+            )
+        };
+        assert_eq!(is_open(), (true, true), "Bob, Alice");
+        // Only the access ends here. The agent has not heard of it yet.
+        crate::host::runtime::member::end(&bob);
+        let after = is_open();
+        // Whether an event of the work reaches the session. The run itself goes on.
+        let publishes = async |sid: &str, turn: &str| {
+            let run_id = h.turns.0.runs.lock().active[sid].run_id.clone();
+            let run = vis_engine::driver::Run {
+                session_id: sid.into(),
+                turn_id: turn.into(),
+                run_id,
+            };
+            let events = &h.gateway.services().events;
+            let before = events.cursor(sid);
+            let progress = vis_contract::event::TurnProgress::new(turn.into(), "late-work".into());
+            let sent = h.turns.publish_run(&run, Payload::TurnProgress(progress));
+            sent.await.unwrap();
+            events.cursor(sid) > before
+        };
+        let published = (publishes(&sid, &his).await, publishes(&alice, &hers).await);
+        let events = &h.gateway.services().events;
+        let mut heard = events
+            .hub()
+            .subscribe_raw((sid.clone(), events.cursor(&sid)), 1_000, None);
+        h.turns.end_member(&bob).await.unwrap();
+        // The turn itself still ends for everybody who looks at the session.
+        let mut frames = String::new();
+        h.until(async || {
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            while let Poll::Ready(Some(frame)) = heard.poll_event(&mut cx, 1_000) {
+                frames.push_str(&json!(frame).to_string());
+            }
+            frames.contains("turn.cancelled")
+        })
+        .await;
+        script.release.notify_one();
+        script.release.notify_one();
+        drop(heard);
+        h.stop().await;
+        assert_eq!(after, (false, true), "Bob, Alice");
+        assert_eq!(published, (false, true), "Bob, Alice");
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn an_event_that_waits_says_nothing_after_the_person_is_removed() {
+    run(async {
+        // The control is a person who keeps the access.
+        for is_removed in [true, false] {
+            let home = Home::new();
+            let script = Arc::new(Script::default());
+            script.hold("First.");
+            let factories = Scripted {
+                script: script.clone(),
+                titles: false,
+            };
+            let h = Harness::start(&home, factories, "{}").await;
+            let folder = member_folder(&home);
+            let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
+            let turn = h.submit(&sid, json!({"request":"work"})).await;
+            let turn = turn["turn_id"].as_str().unwrap().to_owned();
+            h.until(async || script.calls.lock().len() == 1).await;
+            let run = vis_engine::driver::Run {
+                session_id: sid.clone(),
+                turn_id: turn.as_str().into(),
+                run_id: h.turns.0.runs.lock().active[&sid].run_id.clone(),
+            };
+            let events = &h.gateway.services().events;
+            let mut heard =
+                events
+                    .hub()
+                    .subscribe_raw((sid.clone(), events.cursor(&sid)), 1_000, None);
+            let progress =
+                vis_contract::event::TurnProgress::new(turn.as_str().into(), "late-work".into());
+            // Another event holds the session while the access ends.
+            let lock = h.turns.0.events.lock(&sid);
+            let order = lock.lock().await;
+            {
+                // This handle holds the store, so it must be gone before `h.stop()`.
+                let turns = h.turns.clone();
+                let sent = turns.publish_run(&run, Payload::TurnProgress(progress));
+                tokio::pin!(sent);
+                let mut cx = Context::from_waker(std::task::Waker::noop());
+                assert!(sent.as_mut().poll(&mut cx).is_pending());
+                if is_removed {
+                    crate::host::runtime::member::end(&bob);
+                }
+                drop(order);
+                sent.await.unwrap();
+            }
+            // The model was ready just before the removal, the end comes after it.
+            let mut end = vis_contract::event::TurnEnded::new(
+                turn.as_str().into(),
+                vis_contract::turns::TurnSettledStatus::Completed,
+            );
+            end.error = Some("late-answer".into());
+            end.content = Some(vec![vis_contract::content::Block::Prose {
+                id: "answer".into(),
+                markdown: "late-content".into(),
+            }]);
+            end.steps = Some(vec![
+                serde_json::from_value(json!({
+                    "id": "late-step", "position": 1, "revision": 1, "status": "done",
+                }))
+                .unwrap(),
+            ]);
+            h.turns.publish_run(&run, end.into()).await.unwrap();
+            let mut frames = String::new();
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            while let Poll::Ready(Some(frame)) = heard.poll_event(&mut cx, 1_000) {
+                frames.push_str(&json!(frame).to_string());
+            }
+            drop(heard);
+            script.release.notify_one();
+            h.stop().await;
+            crate::host::runtime::member::forget_test_binding(&folder);
+            assert_eq!(
+                (
+                    frames.contains("late-work"),
+                    frames.contains("late-answer"),
+                    frames.contains("late-step"),
+                    frames.contains("late-content"),
+                    frames.contains("turn.completed"),
+                ),
+                (!is_removed, !is_removed, !is_removed, !is_removed, true),
+                "{frames}"
+            );
+        }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
 fn the_agent_of_a_removed_person_stops_while_the_store_hangs() {
     run(async {
         let home = Home::new();
@@ -2580,8 +2940,7 @@ fn the_agent_of_a_removed_person_stops_while_the_store_hangs() {
             titles: false,
         };
         let h = Harness::start(&home, factories, "{}").await;
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         let db = home.db();
         let (bob, sid) = member_session(&db, &folder.to_string_lossy());
         drop(db);
@@ -2638,7 +2997,6 @@ fn a_restart_resumes_no_work_of_a_person_without_access() {
             let db = home.db();
             let (bob, sid) = member_session(&db, folder.to_str().unwrap());
             drop(db);
-            member::bind(&folder, &bob).unwrap();
             h.submit(&sid, json!({"request":"work"})).await;
             h.until(async || script.calls.lock().len() == 1).await;
             h.submit(&sid, json!({"request":"more"})).await;
@@ -2657,9 +3015,66 @@ fn a_restart_resumes_no_work_of_a_person_without_access() {
             if has_access {
                 h.until(async || !again.calls.lock().is_empty()).await;
             } else {
+                // A new message, as a mention of another session sends it, starts nothing.
+                let path = format!("/v1/sessions/{sid}/turns");
+                let (code, answer) = h.call("POST", &path, json!({"request":"wake"})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                assert_eq!(again.calls.lock().len(), 0);
+                assert_eq!((code, again.calls.lock().len()), (403, 0), "{answer}");
+                // The queue stays closed too, also for a call that starts no turn itself.
+                let path = format!("/v1/sessions/{sid}/queue/send-now");
+                let (code, answer) = h.call("POST", &path, Value::Null).await;
+                assert_eq!(code, 403, "{answer}");
             }
+            h.stop().await;
+            member::forget_test_binding(&folder);
+        }
+    });
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn a_mention_wakes_no_session_of_a_person_without_access() {
+    use crate::host::runtime::member;
+    use vis_store::CouncilStore as _;
+    run(async {
+        // The person with access is the control: that mention starts a turn.
+        for has_access in [false, true] {
+            let home = Home::new();
+            let script = Arc::new(Script::default());
+            script.reply("Seen.");
+            let factories = Scripted {
+                script: script.clone(),
+                titles: false,
+            };
+            let h = Harness::start(&home, factories, "{}").await;
+            let folder = member_folder(&home);
+            let (_, sid) = member_session(&home.db(), folder.to_str().unwrap());
+            let hers = h.session(Some("Alice")).await;
+            let facts = h.store.session_scope(sid.clone()).await.unwrap().unwrap();
+            if !has_access {
+                // The access ends after the read of the session, so only the start can refuse.
+                member::forget_test_binding(&folder);
+            }
+            let entry = vis_store::NewCouncilEntry {
+                activation_id: "active".into(),
+                title: Some("Wake".into()),
+                content: "wake".into(),
+                fingerprint: "print".into(),
+                ..vis_store::NewCouncilEntry::new("g".into(), hers, "key".into())
+            };
+            let entry = home
+                .db()
+                .council_insert(&entry, std::slice::from_ref(&sid), false)
+                .unwrap()
+                .entry;
+            let is_started = Turns::council_turn(&h.turns, facts, entry).await.unwrap();
+            if has_access {
+                h.until(async || !script.calls.lock().is_empty()).await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            let calls = script.calls.lock().len();
+            assert_eq!((is_started, calls > 0), (has_access, has_access));
             h.stop().await;
             member::forget_test_binding(&folder);
         }
@@ -2682,8 +3097,7 @@ fn a_queued_turn_of_a_member_tells_nothing_about_files_of_the_host() {
         let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
         let file = home.0.join("drop.png");
         std::fs::write(&file, png).unwrap();
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         std::fs::write(folder.join("own.png"), png).unwrap();
         let root = folder.to_string_lossy().into_owned();
         let db = home.db();
@@ -2691,7 +3105,7 @@ fn a_queued_turn_of_a_member_tells_nothing_about_files_of_the_host() {
         h.submit(&sid, json!({"request":"work"})).await;
         h.until(async || script.calls.lock().len() == 1).await;
         let request = format!(
-            "{} ../drop.png own.png file://{}",
+            "{} ../../drop.png own.png file://{}",
             file.display(),
             file.display()
         );
@@ -3818,8 +4232,7 @@ fn a_secret_of_a_member_never_reaches_the_model() {
             titles: false,
         };
         let h = Harness::start(&home, factories, "{}\n").await;
-        let folder = home.0.join("bob");
-        std::fs::create_dir(&folder).unwrap();
+        let folder = member_folder(&home);
         let (bob, sid) = member_session(&home.db(), &folder.to_string_lossy());
         h.gateway.set_secrets_redact(false);
         let token = format!("ghp_{}", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A");

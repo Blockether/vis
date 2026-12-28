@@ -28,6 +28,7 @@ pub(super) async fn call(
     match tool {
         LIST_SECRETS => {
             only(&fields, &[])?;
+            active(gw, sid, activation)?;
             let secrets = gw.with_secrets(sid, |secrets| secrets.list(sid)).await?;
             Ok(json!({ "secrets": secrets }))
         }
@@ -228,6 +229,24 @@ mod tests {
             ready(restore(&gw, SID, &gh, "mcp:gh", Some(&good))).unwrap(),
             "ghp-long-value-1"
         );
+    }
+
+    #[test]
+    fn a_closed_block_reads_no_names_of_secrets() {
+        struct Block(bool);
+        impl vis_gateway_core::turns::Turns for Block {
+            fn active_activation(&self, _: &str, _: &str) -> bool {
+                self.0
+            }
+        }
+        let is_answered = |is_active| {
+            let gw = gateway_with(vis_gateway_core::services::Services {
+                turns: Arc::new(Block(is_active)),
+                ..Default::default()
+            });
+            ready(super::call(&gw, SID, "a", super::LIST_SECRETS, json!({}))).is_ok()
+        };
+        assert_eq!([true, false].map(is_answered), [true, false]);
     }
 
     #[test]

@@ -234,6 +234,11 @@ struct Binding {
     current: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
+/// The worker is still the current one and its person still has access.
+fn may_answer(lease: &crate::host::runtime::retained::Lease, owner: Option<&str>) -> bool {
+    lease.current() && crate::turns::has_access(owner)
+}
+
 impl Peer {
     pub(in super::super) fn interrupt(&self) {
         self.interrupt_requested.store(true, Ordering::SeqCst);
@@ -257,6 +262,7 @@ impl Peer {
             .resolve(&bindings, declarations, shell)
             .map_err(|error| io::Error::other(error.envelope().to_string()))?;
         let lease = host.lease.clone();
+        let owner = host.facts.session.owner_id.clone();
         let (bridge, scope) = callbacks::start(callbacks::Ports {
             gateway: host.gateway.clone(),
             session: self.scope.session.clone(),
@@ -271,7 +277,8 @@ impl Peer {
         self.binding.replace(Some(Binding {
             scope,
             catalog,
-            current: Arc::new(move || lease.current()),
+            // A callback asks before its work and again before its reply.
+            current: Arc::new(move || may_answer(&lease, owner.as_deref())),
         }));
         self.relay.set(Some(bridge));
         Ok(())
@@ -662,5 +669,24 @@ mod evaluation_tests {
         assert_eq!(evaluation.stdout.as_ptr(), display);
         assert_eq!(evaluation.value, Some(json!(42)));
         assert_eq!(repaired, None);
+    }
+}
+
+#[cfg(all(test, feature = "identity-bootstrap"))]
+mod access_tests {
+    use crate::host::runtime::{member, retained::Cache};
+
+    #[test]
+    fn a_removed_person_gets_no_answer_from_a_running_block() {
+        let cache = Cache::default();
+        let (lease, _) = cache.checkout("s");
+        let (bob, alice) = ("row-of-bob-in-a-running-block", "local");
+        let seen = || [bob, alice].map(|owner| super::may_answer(&lease, Some(owner)));
+        assert_eq!(seen(), [true, true]);
+        member::end(bob);
+        assert_eq!(seen(), [false, true]);
+        // A worker that was replaced answers nobody.
+        let _next = cache.checkout("s");
+        assert_eq!(seen(), [false, false]);
     }
 }

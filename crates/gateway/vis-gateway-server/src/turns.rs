@@ -306,9 +306,27 @@ impl CouncilRun {
     }
 }
 
+/// Whether the person of the row `owner` still has access. The owner of the gateway always has.
+#[cfg_attr(
+    not(feature = "identity-bootstrap"),
+    expect(unused_variables, reason = "only a gateway with identity has members")
+)]
+pub(crate) fn has_access(owner: Option<&str>) -> bool {
+    #[cfg(feature = "identity-bootstrap")]
+    return !owner.is_some_and(crate::host::runtime::member::is_ended);
+    #[cfg(not(feature = "identity-bootstrap"))]
+    true
+}
+
+impl ActiveRun {
+    /// Whether the person of this run still has access to the gateway.
+    fn has_access(&self) -> bool {
+        has_access(self.owner.as_deref())
+    }
+}
+
 struct ActiveRun {
     /// The owner row of the session. A removal of the person stops the run by it.
-    #[cfg(feature = "identity-bootstrap")]
     owner: Option<String>,
     automation: bool,
     turn_id: String,
@@ -735,7 +753,6 @@ impl NativeTurns {
             runs.active.insert(
                 sid.clone(),
                 ActiveRun {
-                    #[cfg(feature = "identity-bootstrap")]
                     owner: facts.session.owner_id.clone(),
                     automation: turn.input.automation,
                     turn_id: turn.turn_id.clone(),
@@ -762,7 +779,7 @@ impl NativeTurns {
                     .queue
                     .get(&id)
                     .is_some_and(|turn| turn.cancelling_at.is_some())
-                    || is_removed(&facts)
+                    || !restart::has_seat(&facts)
                 {
                     cancel.stop();
                 }
@@ -1114,13 +1131,19 @@ impl NativeTurns {
                 slot = state.lock().await;
             }
             let mut queue = slot.queue.clone();
-            queue.set_draining(this.draining());
+            // A person without access starts nothing more, but this turn must still settle.
+            let has_seat = restart::has_seat(&facts);
+            queue.set_draining(this.draining() || !has_seat);
             let answer = content
                 .iter()
                 .rev()
                 .find_map(Block::prose)
                 .map(|text| text.chars().take(3000).collect::<String>());
-            let effects = queue.settle(&id, landing, this.wall_ms(), count, content);
+            let mut effects = queue.settle(&id, landing, this.wall_ms(), count, content);
+            if !has_seat {
+                // The rows of a removed person are news for nobody.
+                effects.events.clear();
+            }
             if let Err(error) = this
                 .transition(&mut slot, queue, effects, &facts, state.clone())
                 .await
@@ -1130,7 +1153,7 @@ impl NativeTurns {
                 if let Some(observation) = slot.observations.get_mut(&id) {
                     observation.terminal_content = None;
                 }
-                if predict && landing == Landing::Completed && slot.queue.running().is_none()
+                if predict && restart::has_seat(&facts) && landing == Landing::Completed && slot.queue.running().is_none()
                     && answer.is_some() && let Some(sample) = policy.sample.take()
                 {
                     slot.prediction = this.predict(&sid, &id, sample);
@@ -1139,7 +1162,7 @@ impl NativeTurns {
             slot.finish_settlement();
             drop(slot);
             // Only a successful turn earns the cosmetic model call.
-            this.title_after_turn(&sid, request, answer.unwrap_or_default(), model_turn && landing == Landing::Completed);
+            this.title_after_turn(&sid, request, answer.unwrap_or_default(), model_turn && landing == Landing::Completed && restart::has_seat(&facts));
             if let (Some(agent), Some(gw)) = (child, this.gateway()) {
                 let status = match landing {
                     Landing::UserCancelled => AgentStatus::Cancelled,
@@ -1264,7 +1287,7 @@ impl NativeTurns {
     ) -> Result<Option<oneshot::Receiver<()>>, ApiError> {
         let sid = &facts.session.id;
         let launch = effects.launch.as_deref().and_then(|id| queue.get(id));
-        if launch.is_some() && is_removed(facts) {
+        if launch.is_some() && !restart::has_seat(facts) {
             return Err(member_removed());
         }
         if launch.is_some() && !self.draining() {
@@ -1641,7 +1664,7 @@ impl Turns for NativeTurns {
             .lock()
             .active
             .get(sid)
-            .is_some_and(|active| active.turn_id == activation)
+            .is_some_and(|active| active.turn_id == activation && active.has_access())
             || self
                 .0
                 .blocks
@@ -1753,6 +1776,10 @@ impl NativeTurns {
             let (turns, paused) = self.0.store.load_queue(sid.clone()).await?;
             slot.queue.restore(turns, paused);
             slot.loaded = true;
+        }
+        // The message stays in Council. It starts no work of a person without access.
+        if !restart::has_seat(&facts) {
+            return Ok(false);
         }
         let is_cancelling = match slot.queue.council_target() {
             // The running turn shows the pending ping at its next model call.
@@ -1897,6 +1924,10 @@ impl NativeTurns {
         let Some(facts) = self.0.store.session_get(sid.to_owned()).await? else {
             return Ok(());
         };
+        if !restart::has_seat(&facts) {
+            // The removal of the person empties this queue. Its rows are news for nobody.
+            return Ok(());
+        }
         let started = self
             .transition(&mut slot, queue, effects, &facts, state.clone())
             .await?;
@@ -2073,7 +2104,7 @@ impl NativeTurns {
             op,
             Operation::List | Operation::Get | Operation::Cancel | Operation::Delete
         );
-        if !only_reads_or_ends && is_removed(&session) {
+        if !only_reads_or_ends && !restart::has_seat(&session) {
             return Err(member_removed());
         }
         let now = self.wall_ms();
@@ -2318,20 +2349,11 @@ impl NativeTurns {
     }
 }
 
-/// Whether the person of this session was removed from the gateway.
-fn is_removed(facts: &SessionFacts) -> bool {
-    #[cfg(feature = "identity-bootstrap")]
-    let is_ended = crate::host::runtime::member::is_ended;
-    #[cfg(not(feature = "identity-bootstrap"))]
-    let is_ended = |_: &str| false;
-    facts.is_member() && facts.session.owner_id.as_deref().is_some_and(is_ended)
-}
-
 fn member_removed() -> ApiError {
     ApiError::new(
         403,
         "member/removed",
-        "This person has no access to the gateway any more.",
+        "This person has no access to the gateway now.",
     )
 }
 
@@ -2566,17 +2588,43 @@ impl NativeTurns {
             .lock()
             .active
             .get(&run.session_id)
-            .is_some_and(|active| {
+            .filter(|active| {
                 active.turn_id == run.turn_id && active.run_id == run.run_id && !active.landed
-            });
-        if !current {
+            })
+            .map(|active| active.owner.clone());
+        let Some(owner) = current else {
             return Err(RunError::StaleRun);
+        };
+        // The work of a removed person stays silent. An error here would also stop the
+        // driver before the end of the turn, which everybody must still see.
+        let is_open = has_access(owner.as_deref());
+        if !is_open && event.turn_end().is_none() {
+            return Ok(());
         }
         let has_started = matches!(event, Payload::TurnStarted(_));
         if let Some(end) = event.turn_end() {
-            self.land(run, end.content.clone()).await;
+            let content = end.content.clone().filter(|_| is_open);
+            self.land(run, content).await;
         }
-        self.publish(&run.session_id, event).await?;
+        // Ask again when the event leaves: the access can end while it waits.
+        let keep = |event: &mut Payload| {
+            if has_access(owner.as_deref()) {
+                return true;
+            }
+            let Some(end) = event.turn_end() else {
+                return false;
+            };
+            let mut end = end.clone();
+            end.content = None;
+            end.steps = Default::default();
+            end.error = None;
+            *event = end.into();
+            true
+        };
+        let is_kept = !matches!(event, Payload::TurnProgress(_));
+        let events = &self.0.events;
+        let sent = events.publish_if(&run.session_id, event, is_kept, keep);
+        sent.await.map_err(|e| RunError::Events(format!("{e:?}")))?;
         if has_started {
             self.observe_start(run).await;
         }
@@ -3858,7 +3906,6 @@ mod tests {
         turns.0.runs.lock().active.insert(
             sid.clone(),
             ActiveRun {
-                #[cfg(feature = "identity-bootstrap")]
                 owner: None,
                 automation: false,
                 turn_id: run.turn_id.clone(),

@@ -297,7 +297,7 @@ impl NativeEvents {
         self.steps.lock().remove(sid);
     }
 
-    fn lock(&self, sid: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn lock(&self, sid: &str) -> Arc<Mutex<()>> {
         let mut locks = self.locks.lock();
         locks.retain(|_, lock| lock.strong_count() != 0);
         if let Some(lock) = locks.get(sid).and_then(Weak::upgrade) {
@@ -324,9 +324,22 @@ impl NativeEvents {
         payload: Payload,
         is_kept: bool,
     ) -> Result<(), SequenceError> {
+        self.publish_if(sid, payload, is_kept, |_| true).await
+    }
+
+    /// Publish what `keep` leaves of the event, or nothing when it says no. It runs when no
+    /// wait is left, so a right that ended during the wait for the session still counts.
+    pub(crate) async fn publish_if(
+        &self,
+        sid: &str,
+        payload: Payload,
+        is_kept: bool,
+        keep: impl FnOnce(&mut Payload) -> bool + Send,
+    ) -> Result<(), SequenceError> {
         let lock = self.lock(sid);
         let order = lock.lock().await;
-        self.publish_locked(order, sid, payload, is_kept).await
+        self.publish_locked(order, sid, payload, is_kept, keep)
+            .await
     }
 
     /// `order` is the lock of the session. A caller that changes state and publishes the
@@ -337,6 +350,7 @@ impl NativeEvents {
         sid: &str,
         mut payload: Payload,
         is_kept: bool,
+        keep: impl FnOnce(&mut Payload) -> bool + Send,
     ) -> Result<(), SequenceError> {
         if let Payload::TurnStarted(start) = &mut payload {
             let running = self.running_turn(sid, start.turn_id.as_str());
@@ -348,12 +362,13 @@ impl NativeEvents {
                 start.council = turn.council;
             }
         }
-        let gateway = self.push.lock().upgrade();
-        let progress = gateway
-            .as_ref()
-            .filter(|gw| gw.team().tracks_progress(sid))
-            .and_then(|_| vis_gateway_core::agents::progress(&payload));
         let is_member = self.is_member(sid).await;
+        let gateway = self.push.lock().upgrade();
+        let tracker = gateway.as_ref().filter(|gw| gw.team().tracks_progress(sid));
+        if !keep(&mut payload) {
+            return Ok(());
+        }
+        let progress = tracker.and_then(|_| vis_gateway_core::agents::progress(&payload));
         self.admit(sid, payload, is_kept, is_member)?;
         drop(order);
         if let (Some(gw), Some(progress)) = (gateway, progress)
@@ -528,7 +543,7 @@ impl Events for NativeEvents {
             };
             let failed =
                 || ApiError::new(500, "internal-error", "The event sequence is unavailable.");
-            self.publish_locked(order, sid, event, true)
+            self.publish_locked(order, sid, event, true, |_| true)
                 .await
                 .map_err(|_| failed())
         })
