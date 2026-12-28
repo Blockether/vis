@@ -28,13 +28,11 @@ thread_local! {
 pub struct Counting;
 
 fn note(bytes: usize) {
-    // A thread that ends can still free and ask for memory. Nobody reads its count.
-    let _ = USED.try_with(|used| {
-        let now = used.get();
-        used.set(Used {
-            requests: now.requests.wrapping_add(1),
-            bytes: now.bytes.wrapping_add(bytes),
-        });
+    // The cell has no destructor, so it is also there while a thread ends.
+    let now = USED.get();
+    USED.set(Used {
+        requests: now.requests.wrapping_add(1),
+        bytes: now.bytes.wrapping_add(bytes),
     });
 }
 
