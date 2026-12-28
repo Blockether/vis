@@ -44,6 +44,22 @@ describe('the white label of the web app', () => {
     }
   });
 
+  it('shows the brand that an earlier visit saved', async () => {
+    const saved = `{"name":"Acme","logo":"/acme.svg","href":"https://example.test/","links":[{"icon":"git","label":"Source",`
+      + `"href":"https://example.test/code"}],"theme":{"base":"${dark.id}","label":"Night","colors":{"--vis-color-bg":"#101010"}}}`;
+    localStorage.setItem('vis.webBrand', saved);
+    vi.resetModules();
+    const visit = await import('./brand');
+
+    expect(visit.currentBrand()).toEqual({
+      name: 'Acme', logo: '/acme.svg', href: 'https://example.test/', links: [link],
+      theme: { base: dark.id, label: 'Night', colors: { '--vis-color-bg': '#101010' } },
+    });
+    localStorage.clear();
+    visit.setGatewayBrand(JSON.parse(saved));
+    expect(localStorage.getItem('vis.webBrand')).toBe(saved);
+  });
+
   it('keeps the saved brand when the gateway does not answer', async () => {
     setGatewayBrand({ name: 'Acme' });
     vi.stubGlobal('fetch', async () => new Response('down', { status: 502 }));
