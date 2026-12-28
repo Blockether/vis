@@ -34,6 +34,12 @@ describe("composer image references", () => {
     expect(result.counter).toBe(6);
   });
 
+  it.each(["()", "[]", "{}"])("adds no spaces inside %s", (pair) => {
+    const result = insertImageReferences(`see ${pair}`, 5, [image], 0);
+    expect(result.text).toBe(`see ${pair[0]}[IMAGE #1]${pair[1]}`);
+    expect(result.caret).toBe("see ([IMAGE #1]".length);
+  });
+
   it("keeps unowned literal tokens and unreferenced nonimage attachments independent", () => {
     const audio = { ...image, id: "audio", media_type: "audio/wav" };
     expect(

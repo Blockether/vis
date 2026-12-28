@@ -49,7 +49,7 @@ export function insertImageReferences(
   if (!tokens) return { text, caret, attachments, counter };
   const before = text.slice(0, caret);
   const after = text.slice(caret);
-  const inserted = `${before && !/\s$/.test(before) ? " " : ""}${tokens}${after && !/^\s/.test(after) ? " " : ""}`;
+  const inserted = `${before && !/[\s([{]$/.test(before) ? " " : ""}${tokens}${after && !/^[\s)}\]]/.test(after) ? " " : ""}`;
   return {
     text: before + inserted + after,
     caret: caret + inserted.length + (after.startsWith(" ") ? 1 : 0),

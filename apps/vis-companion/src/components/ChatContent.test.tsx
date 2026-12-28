@@ -147,7 +147,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     // User request 2026-12-18 (variant E): the footer hugs its answer and the next request stands apart.
     expect(actions.parentElement).toHaveClass('mt-(--layout-sm)');
     // User report: on a phone the headers, their gaps and the text were too big.
-    expect(request).toHaveClass('mt-(--layout-xxl)', 'mouse:mt-(--layout-double-line)');
+    // User request: the gap above a request equals the smaller gap above its reply.
+    expect(request).toHaveClass('mt-(--layout-lg)');
+    expect(request).not.toHaveClass('mouse:mt-(--layout-double-line)');
     // Follow-up: the gap between a header and its text was still too big, also with a mouse.
     expect(requestHeader).toHaveClass('min-h-6', 'mb-(--layout-hairline)');
     expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-hairline)');

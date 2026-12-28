@@ -896,7 +896,7 @@ export class ComposerBox {
   private syncChips() {
     // Leave one space for the caret without adding whitespace to the message.
     for (const host of this.hosts.values()) {
-      host.classList.toggle('pr-(--layout-character)', !/^[ \t.,!?;:…]/.test(wordsAfter(host)));
+      host.classList.toggle('pr-(--layout-character)', !/^[ \t.,!?;:…)}\]]/.test(wordsAfter(host)));
     }
     const keys = [...this.hosts.keys()].join('\n');
     if (keys === this.chipKeys) return;

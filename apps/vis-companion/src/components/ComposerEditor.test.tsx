@@ -254,6 +254,13 @@ describe('ComposerEditor', () => {
     expect(chip.classList.contains('pr-(--layout-character)')).toBe(false);
   });
 
+  // User report: `([IMAGE #1])` looked like `([IMAGE #1] )`.
+  it.each([')', ']', '}'])('leaves no gap between a chip and a closing %s', (closing) => {
+    const { editor } = mount(`(${image.token}${closing} end`);
+    expect(editor.querySelector('[data-mark]')).not.toHaveClass('pr-(--layout-character)');
+    expect(editor.value).toBe(`(${image.token}${closing} end`);
+  });
+
   it('steps across a lone chip in either direction without changing the text', () => {
     const { editor } = mount(image.token);
     editor.focus();

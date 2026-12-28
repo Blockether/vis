@@ -2473,7 +2473,7 @@ function DeliveredMessage({
 }
 
 const requestBand = 'min-w-0 rounded-none bg-code bleed-band py-(--layout-sm) text-you-message-foreground';
-const requestArticle = `${requestBand} mt-(--layout-xxl) mouse:mt-(--layout-double-line)`;
+const requestArticle = `${requestBand} mt-(--layout-lg)`;
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
