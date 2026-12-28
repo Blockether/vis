@@ -274,6 +274,10 @@ impl NavigationStore for SqliteStore {
             .transpose()?
             .map(str::trim);
         let color = input.color.map(SpaceColor::wire);
+        #[cfg(feature = "authority")]
+        let gate = self.space_gate(id)?;
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         self.write(|db| {
             db.execute(
                 "UPDATE space SET name=coalesce(?2,name),color=coalesce(?3,color),
@@ -285,6 +289,10 @@ impl NavigationStore for SqliteStore {
     }
 
     fn space_delete(&self, id: &str) -> vis_store::Result<bool> {
+        #[cfg(feature = "authority")]
+        let gate = self.space_gate(id)?;
+        #[cfg(feature = "authority")]
+        let _change = crate::steering::changing(&gate)?;
         self.write(|db| Ok(db.execute("DELETE FROM space WHERE id=?1", [id])? != 0))
     }
 

@@ -10,6 +10,34 @@ mod simulation;
 
 const SCOPE: [u8; 32] = [1; 32];
 
+#[test]
+fn space_delete_drains_only_its_own_handoffs() {
+    use vis_store::NavigationStore;
+    let dir = Directory::new();
+    let db = crate::SqliteStore::open(&dir.0).unwrap();
+    let other = crate::SqliteStore::open(&dir.0).unwrap();
+    let id = db.space_create(None, "Selected", None).unwrap().id;
+    let separate = db.space_create(None, "Other", None).unwrap().id;
+    let lease = SpaceLease::capture(&db, &id).unwrap();
+    let pin = lease.pin().unwrap();
+    assert!(other.space_delete(&separate).unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        tx.send(false).unwrap();
+        assert!(other.space_delete(&id).unwrap());
+        tx.send(true).unwrap();
+    });
+    assert!(!rx.recv().unwrap());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(50)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    drop(pin);
+    assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    worker.join().unwrap();
+    assert!(lease.pin().is_err());
+}
+
 fn pending() -> Receipt {
     Receipt {
         person: [2; 32],

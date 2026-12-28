@@ -348,22 +348,8 @@ impl Desk {
                         }
                         self.chat.access_epoch = Some(next);
                         self.chat.invalidate();
-                        if *allow {
-                            self.spaces.direct_grant(
-                                &grant.local,
-                                &owner,
-                                id.as_bytes(),
-                                &admission,
-                            )
-                        } else {
-                            self.spaces.direct_revoke(
-                                &grant.local,
-                                &owner,
-                                id.as_bytes(),
-                                &admission,
-                            )
-                        }
-                        .map_err(|_| Invalid)?;
+                        self.change_direct(&grant.local, &owner, id, &admission, *allow)
+                            .map_err(|_| Invalid)?;
                         json!({"ok":true})
                     }
                     _ => return Err(Invalid),
@@ -607,13 +593,13 @@ pub(crate) struct Write {
 }
 
 /// The private Space names a chat, never a set of readable sessions.
-struct Channel {
-    link: Option<Room>,
-    local: Option<String>,
-    name: String,
-    people: Vec<IdentityId>,
-    audience: Vec<Stamp>,
-    space: SharedSpaceId,
+pub(super) struct Channel {
+    pub(super) link: Option<Room>,
+    pub(super) local: Option<String>,
+    pub(super) name: String,
+    pub(super) people: Vec<IdentityId>,
+    pub(super) audience: Vec<Stamp>,
+    pub(super) space: SharedSpaceId,
 }
 fn local_name(main: &vis_store_sqlite::SqliteStore, id: &str) -> Option<String> {
     main.space_get(id)
@@ -623,7 +609,7 @@ fn local_name(main: &vis_store_sqlite::SqliteStore, id: &str) -> Option<String> 
         .map(|s| s.name)
 }
 impl Channel {
-    fn live(&self, main: &vis_store_sqlite::SqliteStore) -> bool {
+    pub(super) fn live(&self, main: &vis_store_sqlite::SqliteStore) -> bool {
         match (&self.link, &self.local) {
             (Some(link), None) => link.live(main),
             (None, Some(local)) => local_name(main, local).as_ref() == Some(&self.name),
@@ -639,18 +625,18 @@ impl Channel {
     }
 }
 impl Desk {
-    fn direct(
+    pub(super) fn direct(
         &self,
-        roster: &Roster,
+        roster: &impl crate::client_proof::session::steering::Admissions,
         me: IdentityId,
         wanted: Option<&String>,
     ) -> std::result::Result<Vec<Channel>, Invalid> {
         let owner = self.owner.id();
         let mut channels = Vec::new();
-        let members = roster.people();
+        let members = roster.active_people()?;
         for room in self.spaces.direct_rooms().map_err(|_| Invalid)? {
             if wanted.is_some_and(|id| id != room.space.as_str())
-                || room.owner != roster.person(owner)?.admission
+                || room.owner != roster.admission(self.host.id(), owner)?.0.admission
             {
                 continue;
             }
@@ -668,7 +654,9 @@ impl Desk {
                 else {
                     continue;
                 };
-                if person != owner && roster.person(person)?.admission == grant.admission {
+                if person != owner
+                    && roster.admission(self.host.id(), person)?.0.admission == grant.admission
+                {
                     people.push(person);
                     audience.push(digest(&[
                         b"person",

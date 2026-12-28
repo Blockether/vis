@@ -677,6 +677,28 @@ fn edit_links(
     }
 }
 
+pub(crate) fn direct_chat(home: &Path) -> (desk::Desk, String) {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(home).unwrap();
+    let host = verified_genesis(Kind::Gateway, pair(1), pair(2));
+    let owner = verified_genesis(Kind::Human, pair(9), pair(10))
+        .human_id()
+        .unwrap();
+    let main = SqliteStore::open(home.join("main")).unwrap();
+    let local = main.space_create(None, "Shared", None).unwrap().id;
+    let spaces = Spaces::open(home, &identity(host.id())).unwrap();
+    let desk = desk::Desk::new(
+        host,
+        owner,
+        (main, SqliteStore::open(home.join("messages")).unwrap()),
+        spaces,
+        |_| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(desk.links().count(), 0);
+    (desk, local)
+}
+
 pub(crate) fn joined_chat<R: crate::client_proof::session::steering::Admissions>(
     home: &Path,
     author: &crate::client_proof::authority::Client<'_, R>,

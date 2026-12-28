@@ -174,6 +174,8 @@ struct Pool {
     cipher: crate::cipher::Cipher,
     writer: Mutex<Connection>,
     revisions: Mutex<Revisions>,
+    #[cfg(feature = "authority")]
+    spaces: Mutex<BTreeMap<String, Weak<Mutex<u64>>>>,
     compaction: Mutex<crate::attachments::Compaction>,
     readers: Vec<Mutex<Connection>>,
 }
@@ -245,6 +247,8 @@ impl SqliteStore {
             writer: Mutex::new(writer),
             revisions: Mutex::default(),
             compaction: Mutex::default(),
+            #[cfg(feature = "authority")]
+            spaces: Mutex::default(),
             readers,
         });
         pools.insert(file, Arc::downgrade(&pool));
@@ -263,6 +267,8 @@ impl SqliteStore {
             writer: Mutex::new(writer),
             revisions: Mutex::default(),
             compaction: Mutex::default(),
+            #[cfg(feature = "authority")]
+            spaces: Mutex::default(),
             readers: Vec::new(),
         })
         .into())
@@ -341,6 +347,19 @@ impl SqliteStore {
         Ok(&self.pool()?.cipher)
     }
 
+    // Independent handles of the same store must drain the same Space.
+    // Never hold the map while waiting for an active handoff or a DB writer.
+    #[cfg(feature = "authority")]
+    pub(crate) fn space_gate(&self, id: &str) -> Result<Arc<Mutex<u64>>> {
+        let mut spaces = self.pool()?.spaces.lock().map_err(|_| Error::Closed)?;
+        if let Some(gate) = spaces.get(id).and_then(Weak::upgrade) {
+            return Ok(gate);
+        }
+        spaces.retain(|_, g| g.strong_count() > 0);
+        let gate = Arc::new(Mutex::new(0));
+        spaces.insert(id.to_owned(), Arc::downgrade(&gate));
+        Ok(gate)
+    }
     fn pool(&self) -> Result<&Pool> {
         let pool = self.pool.as_deref().ok_or(Error::Closed)?;
         if let Some(path) = &pool.path
