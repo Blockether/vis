@@ -189,14 +189,14 @@ pub trait TurnStore {
     fn turn_finish(&self, id: &str, finish: &FinishTurn) -> Result<bool>;
     fn turn_finish_run(&self, id: &str, state: &TurnStateId, finish: &FinishTurn) -> Result<bool>;
     /// Finish a turn run and, in the same transaction, remove its pending row
-    /// and its replay aggregates. A failed removal does not undo the finish; it
+    /// and its saved model steps. A failed removal does not undo the finish; it
     /// is returned as the second value.
     fn turn_finish_run_and_forget(
         &self,
         id: &str,
+        sid: &str,
         state: &TurnStateId,
         finish: &FinishTurn,
-        replay: &AggregateFilter,
     ) -> Result<(bool, Option<Error>)>;
     fn turn_states(&self, id: &str) -> Result<Vec<TurnState>>;
     fn session_turns(&self, id: &str) -> Result<Vec<Turn>>;
@@ -289,6 +289,8 @@ pub trait IterationStore {
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, Vec<IterationUsage>>>;
+    /// Reads no code, text or output.
+    fn turn_measures(&self, id: &str) -> Result<TurnMeasures>;
     fn iterations_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<IterationMeta>>>;
     /// Latest-attempt block counts per turn. Reads no code or output.
     fn turns_block_counts(&self, ids: &[String]) -> Result<BTreeMap<String, BlockCounts>>;
@@ -533,10 +535,10 @@ pub trait AutomationStore {
 
 /// Extension aggregates.
 pub trait AggregateStore {
-    fn extension_aggregate_put(&self, input: &NewAggregate) -> Result<Aggregate>;
-    fn extension_aggregate_get(&self, f: &AggregateFilter) -> Result<Option<Aggregate>>;
-    fn extension_aggregate_list(&self, f: &AggregateFilter) -> Result<Vec<Aggregate>>;
-    fn extension_aggregate_delete(&self, f: &AggregateFilter) -> Result<usize>;
+    fn extension_aggregate_put(&self, input: &NewAggregate<'_>) -> Result<()>;
+    fn extension_aggregate_get(&self, f: &AggregateFilter<'_>) -> Result<Option<Aggregate>>;
+    fn extension_aggregate_list(&self, f: &AggregateFilter<'_>) -> Result<Vec<Aggregate>>;
+    fn extension_aggregate_delete(&self, f: &AggregateFilter<'_>) -> Result<usize>;
 }
 
 /// Scoped settings of a session.
@@ -565,7 +567,7 @@ pub trait QueueStore {
         &self,
         turn: &NewTurn,
         queue: &QueueUpdate,
-        launch_receipt: Option<&NewAggregate>,
+        launch_receipt: Option<&NewAggregate<'_>>,
         checkpoint: Option<&PendingTurnInput>,
     ) -> Result<TurnRun>;
     /// Replace a checkpoint only if the previous owner and active attempt still match.

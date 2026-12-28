@@ -42,7 +42,6 @@ mod tasks;
 mod turns;
 mod usage;
 
-pub mod codec;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 pub mod logs;

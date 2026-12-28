@@ -493,6 +493,23 @@ const USAGE_OF_TURNS: Select<(String, IterationUsage)> = select!(
     " ORDER BY i.position"
 );
 
+const MEASURES: Columns<TurnMeasures> = columns!(TurnMeasures {
+    input_tokens: "CAST(total(max(input_tokens,0)) AS INTEGER)",
+    model_ms: "CAST(total(llm_full_duration_ms) FILTER (WHERE llm_full_duration_ms>0) AS INTEGER)",
+    model_output_tokens: "CAST(total(max(output_tokens,0)) FILTER (WHERE llm_full_duration_ms>0) AS INTEGER)",
+} with { last: None });
+const MEASURES_OF_STATE: Select<TurnMeasures> = select!(
+    MEASURES,
+    "FROM session_turn_iteration WHERE session_turn_state_id=?1"
+);
+const LAST_MEASURED: Columns<(u64, Option<StoredHealth>)> =
+    columns!(("input_tokens", "request_health" => health));
+const LAST_MEASURED_OF_STATE: Select<(u64, Option<StoredHealth>)> = select!(
+    LAST_MEASURED,
+    "FROM session_turn_iteration WHERE session_turn_state_id=?1 AND input_tokens>0
+     ORDER BY position DESC LIMIT 1"
+);
+
 const META: Columns<IterationMeta> = columns!(IterationMeta {
     id: "i.id",
     position: "i.position",
@@ -574,6 +591,20 @@ impl IterationStore for SqliteStore {
                 result.entry(id).or_default().push(step);
             }
             Ok(result)
+        })
+    }
+
+    fn turn_measures(&self, id: &str) -> vis_store::Result<TurnMeasures> {
+        self.read(|db| {
+            let Some(state) = latest_turn(db, id)? else {
+                return Ok(TurnMeasures::default());
+            };
+            let measures = MEASURES_OF_STATE.one(db, [state.as_str()])?;
+            let last = LAST_MEASURED_OF_STATE.one(db, [state.as_str()])?;
+            Ok(TurnMeasures {
+                last: last.and_then(|(input, health)| Some((input, health?))),
+                ..measures.unwrap_or_default()
+            })
         })
     }
 

@@ -1,24 +1,21 @@
 //! Voice admission receipts and gateway-wide dictation counts.
 
-use super::{BTreeMap, NativeStore, StoreFuture, db, json};
+use super::{BTreeMap, NativeStore, StoreFuture, db};
 use vis_contract::voice::VoiceReceipt;
 use vis_inference::LanguageCount;
 
-const EXTENSION: &str = "com.blockether.vis.internal.gateway.voice";
 const LANGUAGES: &str = "dictation_languages";
 
 fn language_counts(store: &dyn db::Store) -> db::Result<BTreeMap<String, u64>> {
     let row = store.extension_aggregate_get(&db::AggregateFilter {
-        extension_id: Some(EXTENSION.into()),
-        aggregate_key: Some(json!(LANGUAGES)),
-        kind: Some(json!("counts")),
-        exact_scope: true,
-        ..Default::default()
+        key: Some(LANGUAGES),
+        scope: db::AggregateScope::Global,
+        ..db::AggregateFilter::of(db::AggregateKind::DictationCounts)
     })?;
-    let Some(value) = row.and_then(|r| r.content) else {
+    let Some(counts) = row.and_then(|row| row.content) else {
         return Ok(BTreeMap::new());
     };
-    serde_json::from_value(value)
+    serde_json::from_str(&counts)
         .map_err(|_| db::Error::Invalid("Invalid dictation language counts"))
 }
 
@@ -38,21 +35,13 @@ pub(super) fn count_language(store: &dyn db::Store, language: String) -> db::Res
     let count = counts.entry(language).or_default();
     *count = count.saturating_add(1);
     store.extension_aggregate_put(&db::NewAggregate {
-        extension_id: EXTENSION.into(),
-        aggregate_key: json!(LANGUAGES),
-        kind: json!("counts"),
-        content: Some(json!(counts)),
-        index_data: None,
-        scope: Default::default(),
-    })?;
-    Ok(())
-}
-
-fn scope(sid: String) -> db::AggregateScope {
-    db::AggregateScope {
-        session_soul_id: Some(sid),
-        ..Default::default()
-    }
+        kind: db::AggregateKind::DictationCounts,
+        key: db::AggregateKey::Text(LANGUAGES.into()),
+        index: None,
+        content: Some(serde_json::to_string(&counts)?),
+        session: None,
+        turn_state: None,
+    })
 }
 
 impl NativeStore {
@@ -64,14 +53,16 @@ impl NativeStore {
         self.call(move |worker| {
             let voice = receipt.voice_session_id.as_str();
             worker.db.extension_aggregate_put(&db::NewAggregate {
-                extension_id: EXTENSION.into(),
-                aggregate_key: json!([voice, receipt.utterance_id]),
-                kind: json!("admission"),
-                index_data: Some(json!({"voice_session_id": voice})),
-                content: Some(json!(receipt)),
-                scope: scope(sid),
-            })?;
-            Ok(())
+                kind: db::AggregateKind::VoiceAdmission,
+                key: db::AggregateKey::Utterance(voice.into(), receipt.utterance_id),
+                index: Some(db::AggregateIndex {
+                    voice_session_id: Some(voice.into()),
+                    ..Default::default()
+                }),
+                content: Some(serde_json::to_string(&receipt)?),
+                session: Some(sid),
+                turn_state: None,
+            })
         })
     }
 
@@ -84,15 +75,13 @@ impl NativeStore {
             let mut rows: Vec<_> = worker
                 .db
                 .extension_aggregate_list(&db::AggregateFilter {
-                    extension_id: Some(EXTENSION.into()),
-                    kind: Some(json!("admission")),
-                    scope: scope(sid),
-                    index_data: [("voice_session_id".into(), voice.clone())].into(),
+                    scope: db::AggregateScope::Session(&sid),
+                    index: Some(db::IndexedBy::VoiceSession(&voice)),
                     limit: Some(1024),
-                    ..Default::default()
+                    ..db::AggregateFilter::of(db::AggregateKind::VoiceAdmission)
                 })?
                 .into_iter()
-                .filter_map(|row| serde_json::from_value::<VoiceReceipt>(row.content?).ok())
+                .filter_map(|row| serde_json::from_str::<VoiceReceipt>(&row.content?).ok())
                 .filter(|row| row.voice_session_id.as_str() == voice)
                 .collect();
             rows.sort_unstable_by_key(|row| row.utterance_id);

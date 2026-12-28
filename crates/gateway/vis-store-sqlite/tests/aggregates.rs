@@ -1,46 +1,37 @@
-use serde_json::json;
-use vis_store::codec::encode_aggregate_key;
+use serde_json::{Value, json};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
 #[test]
-fn aggregate_identifiers_sort_and_content_stays_json() {
-    let key = json!({"z": [3, 2], "a": "café/a"});
-    assert_eq!(
-        encode_aggregate_key(&key).unwrap(),
-        r#"{"a":"café/a","z":[3,2]}"#
-    );
-    let content = json!({"a": true, "nested": {"b": [1, 2.5, null]}});
+fn a_put_replaces_the_row_of_the_same_key_and_scope() {
     let db = SqliteStore::memory().unwrap();
-    let input = NewAggregate {
-        extension_id: "test".into(),
-        aggregate_key: key,
-        kind: json!("graph/edge"),
-        content: Some(content.clone()),
-        index_data: Some(json!({"source":"core/run"})),
-        scope: AggregateScope::default(),
+    let kind = AggregateKind::State("test");
+    let put = |value: &Value| {
+        let mut row = NewAggregate::state("test", "caf\u{e9}/a".into(), value).unwrap();
+        row.index = Some(AggregateIndex {
+            idempotency_key: Some("core/run".into()),
+            ..Default::default()
+        });
+        db.extension_aggregate_put(&row).unwrap();
     };
-    let created = db.extension_aggregate_create(&input).unwrap();
-    assert_eq!(created.kind, "graph/edge");
-    assert_eq!(created.content, Some(content));
-    assert!(db.extension_aggregate_create(&input).is_err());
-    let updated = db
-        .extension_aggregate_swap(
-            &NewAggregate {
-                index_data: None,
-                ..input
-            },
-            |_| Ok(Some(json!("replaced"))),
-        )
-        .unwrap();
-    assert_eq!(updated.id, created.id);
-    assert_eq!(updated.index_data, created.index_data);
-    assert_eq!(updated.content, Some(json!("replaced")));
+    put(&json!({"nested": {"b": [1, 2.5, null]}, "a": true}));
     let f = AggregateFilter {
-        index_data: [("source".into(), "core/run".into())].into(),
-        ..Default::default()
+        key: Some("caf\u{e9}/a"),
+        index: Some(IndexedBy::IdempotencyKey("core/run")),
+        ..AggregateFilter::of(kind)
     };
-    assert_eq!(db.extension_aggregate_list(&f).unwrap(), vec![updated]);
+    let created = db.extension_aggregate_get(&f).unwrap().unwrap();
+    assert_eq!(created.key.as_deref(), f.key);
+    assert_eq!(
+        created.content.as_deref(),
+        Some(r#"{"a":true,"nested":{"b":[1,2.5,null]}}"#)
+    );
+    put(&json!("replaced"));
+    let updated = db.extension_aggregate_list(&f).unwrap();
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].created_at, created.created_at);
+    assert_eq!(updated[0].index, created.index);
+    assert_eq!(updated[0].content.as_deref(), Some(r#""replaced""#));
     assert_eq!(db.extension_aggregate_delete(&f).unwrap(), 1);
     assert!(db.extension_aggregate_get(&f).unwrap().is_none());
 }

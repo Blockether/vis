@@ -6,7 +6,6 @@ use vis_contract::{
     calls::StoredCall,
     content::Block,
     extensions::StateEntry,
-    foreign,
     sessions::SessionGoal,
     steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
     turns::{QueueHold, RequestFile, RequestKind, TurnSettledStatus as Settled, TurnUtilization},
@@ -68,32 +67,6 @@ impl ReplayCache {
     }
 }
 
-pub(super) const RECEIPT_OWNER: &str = "com.blockether.vis.internal.gateway.state";
-pub(super) const SENT: &str = "sent-turn";
-const LAUNCHED: &str = "rust-launched-turn";
-
-/// The index of a launched-turn receipt.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct LaunchIndex {
-    #[serde(deserialize_with = "foreign::integer")]
-    owner_pid: Option<i64>,
-}
-
-/// The index of a sent-turn receipt.
-#[derive(Serialize)]
-struct SentIndex<'a> {
-    idempotency_key: &'a str,
-}
-
-/// The index of a receipt whose turn runs in this process.
-#[derive(Serialize)]
-struct OwnedIndex {
-    #[serde(flatten)]
-    index: Option<Value>,
-    owner_pid: u32,
-}
-
 /// The payload of a queued turn. A turn alone does not store its input.
 #[derive(Serialize)]
 struct QueuedTurn<'a> {
@@ -117,21 +90,18 @@ pub(crate) struct ExtensionCaller {
 }
 
 /// Name this process as the owner of the turn in a receipt.
-fn own(row: &mut db::NewAggregate) {
-    row.index_data = Some(json!(OwnedIndex {
-        index: row.index_data.take(),
-        owner_pid: std::process::id(),
-    }));
+fn own(row: &mut db::NewAggregate<'_>) {
+    let index = row.index.get_or_insert_default();
+    index.owner_pid = Some(i64::from(std::process::id()));
 }
 
 /// The owner and the run of a launched-turn receipt.
 fn launched(row: db::Aggregate) -> Option<(i64, db::AbandonedRun)> {
-    let index: LaunchIndex = foreign::view(row.index_data.as_ref()?);
-    let pid = index.owner_pid?;
+    let pid = row.index?.owner_pid?;
     let run = db::AbandonedRun {
-        turn_id: row.aggregate_key.as_str()?.to_owned(),
-        session_id: row.scope.session_soul_id?,
-        state_id: row.scope.session_turn_state_id?,
+        turn_id: row.key?,
+        session_id: row.session?,
+        state_id: row.turn_state?,
     };
     Some((pid, run))
 }
@@ -159,21 +129,18 @@ fn running(db: &dyn db::Store, run: &db::AbandonedRun) -> db::Result<bool> {
     }))
 }
 
-fn receipt(turn: &Turn, kind: &str) -> db::Result<db::NewAggregate> {
+fn receipt(turn: &Turn, kind: db::AggregateKind<'static>) -> db::Result<db::NewAggregate<'static>> {
+    let key = turn.presentation.idempotency_key.clone();
     Ok(db::NewAggregate {
-        extension_id: RECEIPT_OWNER.into(),
-        aggregate_key: json!(turn.turn_id),
-        kind: json!(kind),
-        index_data: turn
-            .presentation
-            .idempotency_key
-            .as_ref()
-            .map(|idempotency_key| json!(SentIndex { idempotency_key })),
-        content: Some(json!(turn.wire())),
-        scope: db::AggregateScope {
-            session_soul_id: Some(turn.session_id.clone()),
+        kind,
+        key: db::AggregateKey::Text(turn.turn_id.clone()),
+        index: key.map(|key| db::AggregateIndex {
+            idempotency_key: Some(key),
             ..Default::default()
-        },
+        }),
+        content: Some(serde_json::to_string(&turn.wire())?),
+        session: Some(turn.session_id.clone()),
+        turn_state: None,
     })
 }
 
@@ -734,27 +701,6 @@ impl NativeStore {
     pub(crate) fn saved_turn(&self, sid: String, id: String) -> StoreFuture<'_, Option<db::Turn>> {
         self.read(move |r| r.db.session_turn(&sid, &id))
     }
-    pub(crate) fn turn_utilization(
-        &self,
-        turn: String,
-    ) -> StoreFuture<'_, Option<TurnUtilization>> {
-        self.read(move |r| {
-            let rows =
-                r.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
-            let total = rows
-                .iter()
-                .map(|it| it.input_tokens.max(0) as u64)
-                .fold(0u64, u64::saturating_add);
-            Ok(rows
-                .iter()
-                .rev()
-                .find(|it| it.input_tokens > 0)
-                .and_then(|it| {
-                    let input = it.input_tokens.cast_unsigned();
-                    crate::turns::usage::utilization(it.request_health.as_ref()?, input, total)
-                }))
-        })
-    }
 
     /// Which model the last call of the turn chose and which one ran it.
     pub(crate) fn turn_route(&self, sid: String, turn: String) -> StoreFuture<'_, CallRoute> {
@@ -774,22 +720,19 @@ impl NativeStore {
         })
     }
 
-    pub(crate) fn model_rate(&self, turn: String) -> StoreFuture<'_, Option<f64>> {
+    /// The output tokens per second of the model, and the context use of the last model call.
+    pub(crate) fn turn_measures(
+        &self,
+        turn: String,
+    ) -> StoreFuture<'_, (Option<f64>, Option<TurnUtilization>)> {
         self.read(move |r| {
-            let steps =
-                r.db.turn_iterations(&turn, db::IterationReadOptions::default())?;
-            let (time, output) = steps
-                .into_iter()
-                .filter_map(|s| {
-                    Some((
-                        s.llm_full_duration_ms.filter(|&ms| ms > 0)?,
-                        s.output_tokens,
-                    ))
-                })
-                .fold((0_i64, 0_i64), |(ms, n), (step_ms, tokens)| {
-                    (ms.saturating_add(step_ms), n.saturating_add(tokens))
-                });
-            Ok((time > 0 && output > 0).then_some(output as f64 * 1000.0 / time as f64))
+            let measures = r.db.turn_measures(&turn)?;
+            let (ms, output) = (measures.model_ms, measures.model_output_tokens);
+            let rate = (ms > 0 && output > 0).then_some(output as f64 * 1000.0 / ms as f64);
+            let utilization = measures.last.and_then(|(input, health)| {
+                crate::turns::usage::utilization(&health, input, measures.input_tokens)
+            });
+            Ok((rate, utilization))
         })
     }
 
@@ -830,7 +773,7 @@ impl NativeStore {
                 .collect::<db::Result<_>>()?;
             let sent_receipts = sent
                 .iter()
-                .map(|turn| receipt(turn, SENT))
+                .map(|turn| receipt(turn, db::AggregateKind::SentTurn))
                 .collect::<db::Result<Vec<_>>>()?;
             let sent_attachments = sent
                 .into_iter()
@@ -862,7 +805,7 @@ impl NativeStore {
             if let Some(checkpoint) = launch {
                 let pending = checkpoint.pending();
                 let turn = checkpoint.turn;
-                let mut row = receipt(&turn, LAUNCHED)?;
+                let mut row = receipt(&turn, db::AggregateKind::LaunchedTurn)?;
                 own(&mut row);
                 w.db.claim_recoverable_turn(
                     &db::NewTurn {
@@ -904,31 +847,21 @@ impl NativeStore {
         by_key: bool,
     ) -> StoreFuture<'_, Option<vis_contract::turns::Turn>> {
         self.read(move |r| {
-            let mut filter = db::AggregateFilter {
-                extension_id: Some(RECEIPT_OWNER.into()),
-                scope: db::AggregateScope {
-                    session_soul_id: Some(sid.clone()),
-                    ..Default::default()
-                },
-                ..Default::default()
+            let filter = |kind| db::AggregateFilter {
+                key: (!by_key).then_some(key.as_str()),
+                scope: db::AggregateScope::Session(&sid),
+                index: by_key.then_some(db::IndexedBy::IdempotencyKey(&key)),
+                ..db::AggregateFilter::of(kind)
             };
-            if by_key {
-                filter.index_data.insert("idempotency_key".into(), key);
-            } else {
-                filter.aggregate_key = Some(json!(key));
-            }
-            for kind in [SENT, LAUNCHED] {
-                filter.kind = Some(json!(kind));
-                let Some(row) = r.db.extension_aggregate_get(&filter)? else {
+            for kind in [db::AggregateKind::SentTurn, db::AggregateKind::LaunchedTurn] {
+                let row = r.db.extension_aggregate_get(&filter(kind))?;
+                let content = row.and_then(|row| row.content);
+                let receipt = content.map(|content| serde_json::from_str(&content));
+                let Some(Ok(receipt)): Option<Result<vis_contract::turns::Turn, _>> = receipt
+                else {
                     continue;
                 };
-                let receipt = row
-                    .content
-                    .map(serde_json::from_value::<vis_contract::turns::Turn>);
-                let Some(Ok(receipt)) = receipt else {
-                    continue;
-                };
-                if kind == SENT {
+                if kind == db::AggregateKind::SentTurn {
                     return Ok(Some(receipt));
                 }
                 if let Some(stored) = r.db.session_turn(&sid, receipt.turn_id.as_str())? {
@@ -944,10 +877,8 @@ impl NativeStore {
     pub(crate) fn recover_turns(&self, include_this_process: bool) -> StoreFuture<'_, Abandoned> {
         self.call(move |w| {
             let active = w.db.extension_aggregate_list(&db::AggregateFilter {
-                extension_id: Some(RECEIPT_OWNER.into()),
-                kind: Some(json!(LAUNCHED)),
-                limit: Some(-1),
-                ..Default::default()
+                without_content: true,
+                ..db::AggregateFilter::of(db::AggregateKind::LaunchedTurn)
             })?;
             let this = i64::from(std::process::id());
             let mut abandoned = Vec::new();
@@ -986,11 +917,9 @@ impl NativeStore {
             };
             let this = i64::from(std::process::id());
             let receipts = r.db.extension_aggregate_list(&db::AggregateFilter {
-                extension_id: Some(RECEIPT_OWNER.into()),
-                kind: Some(json!(LAUNCHED)),
-                aggregate_key: Some(json!(tid)),
-                limit: Some(-1),
-                ..Default::default()
+                key: Some(&tid),
+                without_content: true,
+                ..db::AggregateFilter::of(db::AggregateKind::LaunchedTurn)
             })?;
             let owned_elsewhere = receipts.into_iter().filter_map(launched).any(|(pid, run)| {
                 run.turn_id == tid
@@ -1013,16 +942,15 @@ impl NativeStore {
             })?;
             let state = w.db.turn_states(&tid)?.remove(0).state_id;
             w.db.extension_aggregate_put(&db::NewAggregate {
-                extension_id: RECEIPT_OWNER.into(),
-                aggregate_key: json!(tid),
-                kind: json!(LAUNCHED),
-                index_data: Some(json!({"owner_pid": owner})),
-                content: None,
-                scope: db::AggregateScope {
-                    session_soul_id: Some(sid),
-                    session_turn_state_id: Some(state),
+                kind: db::AggregateKind::LaunchedTurn,
+                key: db::AggregateKey::Text(tid.clone()),
+                index: Some(db::AggregateIndex {
+                    owner_pid: Some(owner),
                     ..Default::default()
-                },
+                }),
+                content: None,
+                session: Some(sid),
+                turn_state: Some(state),
             })?;
             Ok(tid)
         })
@@ -1302,9 +1230,9 @@ impl NativeStore {
                 };
                 let (written, forgot) = w.db.turn_finish_run_and_forget(
                     &run.turn_id,
+                    &run.session_id,
                     &run_state(&run),
                     &finish,
-                    &restart::replay_filter(&run.session_id, &run_state(&run)),
                 )?;
                 if let Some(error) = forgot {
                     glog!(session = run.session_id; "Cannot clear the finished turn checkpoint: {error}");
@@ -1390,34 +1318,26 @@ fn state(
 ) -> db::Result<StateAnswer> {
     use vis_gateway_core::turns::State;
     let root = db::AggregateFilter {
-        extension_id: Some(owner),
-        exact_scope: !sdk,
-        kind: Some(json!("py-state")),
-        limit: Some(-1),
-        ..Default::default()
+        scope: if sdk {
+            db::AggregateScope::Any
+        } else {
+            db::AggregateScope::Global
+        },
+        ..db::AggregateFilter::of(db::AggregateKind::State(&owner))
     };
-    let by_key = |key: String| db::AggregateFilter {
-        aggregate_key: Some(json!(key)),
-        ..root.clone()
+    let decode = |row: db::Aggregate| -> db::Result<Value> {
+        let content = row.content.as_deref();
+        Ok(content.map_or(Ok(Value::Null), serde_json::from_str)?)
     };
-    let decode = |row: db::Aggregate| -> db::Result<Value> { Ok(row.content.unwrap_or_default()) };
-    let save = |key: String, value: Value| -> db::Result<()> {
-        let content = value;
-        worker.db.extension_aggregate_put(&db::NewAggregate {
-            extension_id: root.extension_id.clone().unwrap_or_default(),
-            aggregate_key: json!(key),
-            kind: json!("py-state"),
-            index_data: None,
-            content: Some(content),
-            scope: Default::default(),
-        })?;
-        Ok(())
+    let save = |key: String, value: &Value| {
+        let row = db::NewAggregate::state(&owner, key, value)?;
+        worker.db.extension_aggregate_put(&row)
     };
     let value = match op {
         State::List => {
             let mut values = serde_json::Map::new();
             for row in worker.db.extension_aggregate_list(&root)? {
-                if let Some(key) = row.aggregate_key.as_str().map(str::to_owned) {
+                if let Some(key) = row.key.clone() {
                     let value = decode(row)?;
                     if sdk || !value.is_null() {
                         values.insert(key, value);
@@ -1427,18 +1347,24 @@ fn state(
             Value::Object(values)
         }
         State::Get(key) => {
-            let row = worker.db.extension_aggregate_get(&by_key(key))?;
+            let row = worker.db.extension_aggregate_get(&db::AggregateFilter {
+                key: Some(&key),
+                ..root
+            })?;
             return Ok(StateAnswer::Entry(StateEntry {
                 found: row.is_some(),
                 value: row.map(decode).transpose()?,
             }));
         }
         State::Set(key, value) => {
-            save(key, value)?;
+            save(key, &value)?;
             Value::Null
         }
         State::Delete(key) => {
-            worker.db.extension_aggregate_delete(&by_key(key))?;
+            worker.db.extension_aggregate_delete(&db::AggregateFilter {
+                key: Some(&key),
+                ..root
+            })?;
             Value::Null
         }
         State::Clear => {
@@ -1447,12 +1373,15 @@ fn state(
         }
         State::Update(values) => {
             for (k, v) in values {
-                save(k, v)?;
+                save(k, &v)?;
             }
             Value::Null
         }
         State::Pop(key, fallback) => {
-            let filter = by_key(key);
+            let filter = db::AggregateFilter {
+                key: Some(&key),
+                ..root
+            };
             let row = worker.db.extension_aggregate_get(&filter)?;
             worker.db.extension_aggregate_delete(&filter)?;
             row.map(decode).transpose()?.unwrap_or(fallback)
@@ -1473,21 +1402,22 @@ mod tests {
     #[test]
     fn a_receipt_index_keeps_its_stored_form() {
         let pid = std::process::id();
-        let index = |old: Option<Value>| {
+        let index = |old: Option<db::AggregateIndex>| {
             let mut row = db::NewAggregate {
-                extension_id: RECEIPT_OWNER.into(),
-                aggregate_key: json!("turn"),
-                kind: json!(LAUNCHED),
-                index_data: old,
+                kind: db::AggregateKind::LaunchedTurn,
+                key: db::AggregateKey::Text("turn".into()),
+                index: old,
                 content: None,
-                scope: Default::default(),
+                session: None,
+                turn_state: None,
             };
             own(&mut row);
-            row.index_data.unwrap().to_string()
+            serde_json::to_string(&row.index).unwrap()
         };
-        let sent = json!(SentIndex {
-            idempotency_key: "key"
-        });
+        let sent = db::AggregateIndex {
+            idempotency_key: Some("key".into()),
+            ..Default::default()
+        };
         assert_eq!(index(None), format!(r#"{{"owner_pid":{pid}}}"#));
         assert_eq!(
             index(Some(sent)),
@@ -1552,16 +1482,15 @@ mod tests {
                 })?;
                 let state = w.db.turn_states(&tid)?.remove(0).state_id;
                 w.db.extension_aggregate_put(&db::NewAggregate {
-                    extension_id: RECEIPT_OWNER.into(),
-                    aggregate_key: json!(tid),
-                    kind: json!(LAUNCHED),
-                    index_data: Some(json!({"owner_pid": owner})),
-                    content: None,
-                    scope: db::AggregateScope {
-                        session_soul_id: Some(sid),
-                        session_turn_state_id: Some(state),
+                    kind: db::AggregateKind::LaunchedTurn,
+                    key: db::AggregateKey::Text(tid.clone()),
+                    index: Some(db::AggregateIndex {
+                        owner_pid: Some(owner),
                         ..Default::default()
-                    },
+                    }),
+                    content: None,
+                    session: Some(sid),
+                    turn_state: Some(state),
                 })?;
                 Ok(tid)
             })

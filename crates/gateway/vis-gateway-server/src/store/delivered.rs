@@ -2,7 +2,6 @@
 
 use super::*;
 use db::ReplayIteration;
-use serde::Deserialize as _;
 use vis_contract::{ids::TurnId, open::or_default, steps::StepUserInput, turns::AttachmentPreview};
 use vis_engine::{
     media::{Media, Recording, Skipped},
@@ -37,18 +36,12 @@ fn receipts(
 ) -> db::Result<Vec<Sent>> {
     let mut receipts: Vec<_> = db
         .extension_aggregate_list(&db::AggregateFilter {
-            extension_id: Some(turns::RECEIPT_OWNER.into()),
-            kind: Some(json!(turns::SENT)),
-            limit: Some(-1),
-            scope: db::AggregateScope {
-                session_soul_id: Some(sid.to_owned()),
-                ..Default::default()
-            },
-            ..Default::default()
+            scope: db::AggregateScope::Session(sid),
+            ..db::AggregateFilter::of(db::AggregateKind::SentTurn)
         })?
         .into_iter()
         .filter_map(|row| {
-            let sent = Sent::deserialize(row.content?).ok()?;
+            let sent: Sent = serde_json::from_str(&row.content?).ok()?;
             (!named.contains(&sent.turn_id) && turns.contains(&sent.into_turn_id))
                 .then_some((row.created_at, sent))
         })
@@ -303,18 +296,18 @@ mod tests {
             .join(" | ")
     }
 
-    fn sent(sid: &str, tid: &str, id: &str, step: u64) -> db::NewAggregate {
+    fn sent(sid: &str, tid: &str, id: &str, step: u64) -> db::NewAggregate<'static> {
         db::NewAggregate {
-            extension_id: turns::RECEIPT_OWNER.into(),
-            aggregate_key: json!(id),
-            kind: json!(turns::SENT),
-            index_data: None,
-            content: Some(json!({"turn_id":id,"into_turn_id":tid,"iteration":step,
-                "request":format!("message {id}")})),
-            scope: db::AggregateScope {
-                session_soul_id: Some(sid.into()),
-                ..Default::default()
-            },
+            kind: db::AggregateKind::SentTurn,
+            key: db::AggregateKey::Text(id.into()),
+            index: None,
+            content: Some(
+                json!({"turn_id":id,"into_turn_id":tid,"iteration":step,
+                "request":format!("message {id}")})
+                .to_string(),
+            ),
+            session: Some(sid.into()),
+            turn_state: None,
         }
     }
 

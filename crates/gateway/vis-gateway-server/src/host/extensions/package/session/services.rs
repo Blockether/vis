@@ -667,8 +667,8 @@ mod tests {
     use super::*;
     use vis_gateway_core::ports::Random;
     use vis_store::{
-        AggregateFilter, AggregateScope, AggregateStore, NewAggregate, NewSession, SessionStore,
-        Store as _,
+        AggregateFilter, AggregateKey, AggregateKind, AggregateStore, NewAggregate, NewSession,
+        SessionStore, Store as _,
     };
     use vis_testkit::assert_schema;
 
@@ -868,15 +868,12 @@ mod tests {
             })
             .unwrap();
         let row = NewAggregate {
-            extension_id: "example".into(),
-            aggregate_key: json!("old"),
-            kind: json!("py-state"),
-            index_data: None,
-            content: Some(json!(true)),
-            scope: AggregateScope {
-                session_soul_id: Some(session),
-                ..Default::default()
-            },
+            kind: AggregateKind::State("example"),
+            key: AggregateKey::Text("old".into()),
+            index: None,
+            content: Some("true".into()),
+            session: Some(session),
+            turn_state: None,
         };
         db.extension_aggregate_put(&row).unwrap();
         db.close();
@@ -929,12 +926,9 @@ mod tests {
         worker.join().unwrap();
         let mut db = vis_store_sqlite::SqliteStore::open(&path).unwrap();
         assert_eq!(
-            db.extension_aggregate_list(&AggregateFilter {
-                extension_id: Some("example".into()),
-                ..Default::default()
-            })
-            .unwrap()
-            .len(),
+            db.extension_aggregate_list(&AggregateFilter::of(AggregateKind::State("example")))
+                .unwrap()
+                .len(),
             1
         );
         db.close();

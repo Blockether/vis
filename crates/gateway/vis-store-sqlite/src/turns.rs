@@ -675,16 +675,15 @@ impl TurnStore for SqliteStore {
     }
 
     /// Finish a turn run and, in the same transaction, remove its pending row
-    /// and its replay aggregates. A failed removal does not undo the finish; it
+    /// and its saved model steps. A failed removal does not undo the finish; it
     /// is returned as the second value.
     fn turn_finish_run_and_forget(
         &self,
         id: &str,
+        sid: &str,
         state: &TurnStateId,
         finish: &FinishTurn,
-        replay: &AggregateFilter,
     ) -> vis_store::Result<(bool, Option<vis_store::Error>)> {
-        let (delete, values) = crate::aggregates::delete_sql(replay)?;
         let mut forgot = None;
         let written = self.finish_turn_with(id, Some(state), finish, &mut |db| {
             db.execute_batch("SAVEPOINT forget")?;
@@ -692,7 +691,7 @@ impl TurnStore for SqliteStore {
                 .execute("DELETE FROM gateway_pending_turn WHERE turn_id=?1", [id])
                 .map_err(Error::from)
                 .and_then(|_| {
-                    crate::execute_cached(db, &delete, rusqlite::params_from_iter(&values))
+                    crate::aggregates::delete(db, &AggregateFilter::parked_steps(sid, state))
                 });
             match removed {
                 Ok(_) => db.execute_batch("RELEASE forget")?,

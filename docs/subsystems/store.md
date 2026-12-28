@@ -129,6 +129,7 @@ The host reads them as steps with revision 1 and the status of the row.
 | update session turn | `turn_finish` |
 | store iteration | `iteration_append` |
 | list session turns | `session_turns` |
+| measured numbers of a turn | `turn_measures` |
 | list session turns meta | `session_turns_meta` |
 | read session turn | `session_turn` |
 | read session turns | `session_read_turns` |
@@ -165,12 +166,10 @@ The host reads them as steps with revision 1 and the status of the row.
 | save pressure | `save_pressure(turn, state, measurement)` records the measurement and clears `stale`. |
 | read attachment reinspections | `session_reinspections(sid)` maps attachment IDs to iteration numbers. |
 | record an attachment reinspection | `save_reinspection(turn, state, attachment, iteration)` |
-| create extension aggregate | `extension_aggregate_create` |
 | put extension aggregate | `extension_aggregate_put` |
 | get extension aggregate | `extension_aggregate_get` |
 | list extension aggregates | `extension_aggregate_list` |
 | delete extension aggregates | `extension_aggregate_delete` |
-| swap extension aggregate | `extension_aggregate_swap` |
 | council source | `council_source` |
 | council get | `council_get` |
 | council replay | `council_replay` |

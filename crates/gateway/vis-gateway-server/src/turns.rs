@@ -2109,9 +2109,9 @@ impl NativeTurns {
         }
         if is_settled(turn.status) {
             self.price(&mut turn, observed);
-            let rate = store.model_rate(tid.clone()).await?;
+            let (rate, utilization) = store.turn_measures(tid).await?;
             terminal_fields(&mut turn, rate);
-            turn.utilization = store.turn_utilization(tid).await?.into();
+            turn.utilization = utilization.into();
         }
         Ok(turn)
     }

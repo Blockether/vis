@@ -4124,7 +4124,7 @@ async fn utilization_uses_latest_measured_input_and_preserves_cache_details() {
         .await
         .unwrap();
     assert_eq!(
-        json!(store.turn_utilization(turn).await.unwrap()),
+        json!(store.turn_measures(turn).await.unwrap().1),
         json!({
             "last_request_tokens":25,"turn_total_tokens":35,"auto_compress_above":90,
             "model_input_limit":100,"saturation":25,"headroom_tokens":75,"prompt_cache":expected_cache,

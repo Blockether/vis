@@ -108,12 +108,12 @@ fn a_run_claim_rolls_back_with_the_queue_and_fences_old_writers() {
     db.replace_session_queue(&sid, &before).unwrap();
     let bad = QueueUpdate {
         sent_receipts: vec![NewAggregate {
-            extension_id: String::new(),
-            aggregate_key: Value::Null,
-            kind: Value::Null,
-            index_data: None,
+            kind: AggregateKind::State(""),
+            key: AggregateKey::Text("key".into()),
+            index: None,
             content: None,
-            scope: AggregateScope::default(),
+            session: None,
+            turn_state: None,
         }],
         ..Default::default()
     };
@@ -342,22 +342,14 @@ fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
     let run = db
         .claim_recoverable_turn(&turn, &queue, None, Some(&checkpoint))
         .unwrap();
-    let replay = AggregateFilter {
-        extension_id: Some("replay".into()),
-        scope: AggregateScope {
-            session_soul_id: Some(sid.clone()),
-            session_turn_state_id: Some(run.state_id.clone()),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    db.extension_aggregate_create(&NewAggregate {
-        extension_id: "replay".into(),
-        aggregate_key: json!("step"),
-        kind: json!("step"),
-        index_data: None,
+    let replay = AggregateFilter::parked_steps(&sid, &run.state_id);
+    db.extension_aggregate_put(&NewAggregate {
+        kind: AggregateKind::ParkedStep,
+        key: AggregateKey::Text("1".into()),
+        index: None,
         content: None,
-        scope: replay.scope.clone(),
+        session: Some(sid.clone()),
+        turn_state: Some(run.state_id.clone()),
     })
     .unwrap();
     let end = FinishTurn {
@@ -365,13 +357,13 @@ fn a_finished_run_clears_its_checkpoint_and_replay_rows() {
         ..Default::default()
     };
     let (written, forgot) = db
-        .turn_finish_run_and_forget("done", &run.state_id, &end, &replay)
+        .turn_finish_run_and_forget("done", &sid, &run.state_id, &end)
         .unwrap();
     assert!(written && forgot.is_none());
     assert!(db.parked_run("done").unwrap().is_none());
     assert!(db.extension_aggregate_list(&replay).unwrap().is_empty());
     let (again, _) = db
-        .turn_finish_run_and_forget("done", &run.state_id, &end, &replay)
+        .turn_finish_run_and_forget("done", &sid, &run.state_id, &end)
         .unwrap();
     assert!(!again, "a finished run is finished again");
 }

@@ -1,8 +1,6 @@
 //! A TEXT JSON value or a BLOB containing one content-sized Zstandard frame.
 
-use crate::Result;
 use rusqlite::types::{ToSqlOutput, Value as Sql};
-use serde_json::Value;
 use vis_codec::compression;
 use vis_store::PackedJson;
 
@@ -21,10 +19,6 @@ pub(crate) fn from_text(text: String) -> Sql {
     }
 }
 
-pub(crate) fn pack(value: &Value) -> Result<Sql> {
-    Ok(from_text(serde_json::to_string(value)?))
-}
-
-pub(crate) fn unpack(frame: &[u8]) -> std::result::Result<Vec<u8>, compression::Error> {
+pub(crate) fn unpack(frame: &[u8]) -> Result<Vec<u8>, compression::Error> {
     compression::decompress(frame, compression::MAX_EXPANDED_BYTES)
 }

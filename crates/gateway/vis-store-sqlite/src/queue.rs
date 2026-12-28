@@ -83,7 +83,7 @@ fn put_sent(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Result<
         crate::attachments::insert_sent(db, sent, at)?;
     }
     for receipt in &queue.sent_receipts {
-        aggregates::put(db, receipt, true)?;
+        aggregates::put(db, receipt)?;
     }
     Ok(())
 }
@@ -141,7 +141,7 @@ impl SqliteStore {
         &self,
         turn: &NewTurn,
         queue: &QueueUpdate,
-        launch_receipt: Option<&NewAggregate>,
+        launch_receipt: Option<&NewAggregate<'_>>,
     ) -> vis_store::Result<TurnRun> {
         self.claim_recoverable_turn(turn, queue, launch_receipt, None)
     }
@@ -245,8 +245,7 @@ fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&TurnStateId>) -
         [&row.turn_id],
     )?;
     if let Some(state) = state {
-        let (sql, args) = aggregates::delete_sql(&parked_step_filter(&row.session_id, state))?;
-        db.execute(&sql, rusqlite::params_from_iter(args))?;
+        aggregates::delete(db, &AggregateFilter::parked_steps(&row.session_id, state))?;
         interrupt_run(db, &row.session_id, &row.turn_id, state)?;
     }
     Ok(true)
@@ -347,7 +346,7 @@ impl QueueStore for SqliteStore {
         &self,
         turn: &NewTurn,
         queue: &QueueUpdate,
-        launch_receipt: Option<&NewAggregate>,
+        launch_receipt: Option<&NewAggregate<'_>>,
         checkpoint: Option<&PendingTurnInput>,
     ) -> vis_store::Result<TurnRun> {
         self.write(|db| {
@@ -356,8 +355,8 @@ impl QueueStore for SqliteStore {
             replace_on(db, &turn.session_id, queue, at)?;
             if let Some(receipt) = launch_receipt {
                 let mut receipt = receipt.clone();
-                receipt.scope.session_turn_state_id = Some(claim.state_id.clone());
-                aggregates::put(db, &receipt, false)?;
+                receipt.turn_state = Some(claim.state_id.clone());
+                aggregates::put(db, &receipt)?;
             }
             if let Some(checkpoint) = checkpoint {
                 if checkpoint.turn_id != id {
@@ -517,15 +516,15 @@ mod tests {
             .unwrap();
         parked(&store, &sid, "turn", 0);
         let row = store.parked_run("turn").unwrap().unwrap();
-        let filter = parked_step_filter(&sid, &claim.state_id);
+        let filter = AggregateFilter::parked_steps(&sid, &claim.state_id);
         store
             .extension_aggregate_put(&NewAggregate {
-                extension_id: PARKED_STEP_OWNER.into(),
-                aggregate_key: Value::from("1"),
-                kind: Value::from(PARKED_STEP_KIND),
-                index_data: None,
+                kind: AggregateKind::ParkedStep,
+                key: AggregateKey::Text("1".into()),
+                index: None,
                 content: None,
-                scope: filter.scope.clone(),
+                session: Some(sid.clone()),
+                turn_state: Some(claim.state_id.clone()),
             })
             .unwrap();
         store.write(|db| {

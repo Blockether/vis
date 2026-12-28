@@ -124,6 +124,18 @@ pub struct IterationUsage {
     pub llm_routing: Option<Routing>,
 }
 
+/// The measured numbers of a turn's latest attempt.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TurnMeasures {
+    /// The input of all model calls.
+    pub input_tokens: u64,
+    /// The time of the model calls whose time is known, and their output.
+    pub model_ms: u64,
+    pub model_output_tokens: u64,
+    /// The input and the request health of the last model call with a measured input.
+    pub last: Option<(u64, StoredHealth)>,
+}
+
 /// Blocks of a turn's latest attempt, counted without reading them.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BlockCounts {

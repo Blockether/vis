@@ -2090,51 +2090,65 @@ fn iteration_accounting_does_not_read_tool_calls() {
 }
 
 #[test]
-fn only_parked_model_step_aggregates_are_packed() {
-    use vis_store::{AggregateFilter, AggregateStore, NewAggregate};
+fn only_saved_model_steps_are_packed() {
+    use vis_store::{AggregateFilter, AggregateKey, AggregateKind, AggregateStore, NewAggregate};
     let store = SqliteStore::memory().unwrap();
-    let content = serde_json::json!({"input":"model input ".repeat(256)});
-    for (owner, kind, expected) in [
-        (
-            "com.blockether.vis.internal.gateway.restart",
-            "rust-model-step",
-            "blob",
-        ),
-        (
-            "com.blockether.vis.internal.gateway.restart",
-            "other",
-            "text",
-        ),
-        ("some-extension", "rust-model-step", "text"),
+    let content = serde_json::json!({"input":"model input ".repeat(256)}).to_string();
+    let session = store
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&vis_store::NewTurn {
+            session_id: session.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let state = store.turn_states(&turn).unwrap().remove(0).state_id;
+    store
+        .write(|db| {
+            let step = vis_store::ReplayStep {
+                session: session.clone(),
+                state: state.clone(),
+                position: 1,
+                content: vis_store::PackedJson::from_text(content.clone()),
+            };
+            crate::aggregates::put_replay(db, &step)
+        })
+        .unwrap();
+    store
+        .extension_aggregate_put(&NewAggregate {
+            kind: AggregateKind::State("some-extension"),
+            key: AggregateKey::Text("1".into()),
+            index: None,
+            content: Some(content.clone()),
+            session: None,
+            turn_state: None,
+        })
+        .unwrap();
+    for (kind, expected) in [
+        (AggregateKind::ParkedStep, "blob"),
+        (AggregateKind::State("some-extension"), "text"),
     ] {
-        let saved = store
-            .extension_aggregate_put(&NewAggregate {
-                extension_id: owner.into(),
-                aggregate_key: serde_json::json!("1"),
-                kind: serde_json::json!(kind),
-                index_data: None,
-                content: Some(content.clone()),
-                scope: Default::default(),
-            })
-            .unwrap();
-        assert_eq!(saved.content, Some(content.clone()));
-        assert_eq!(
-            store
-                .extension_aggregate_get(&AggregateFilter {
-                    id: Some(saved.id.clone()),
-                    ..Default::default()
-                })
-                .unwrap()
-                .unwrap()
-                .content,
-            Some(content.clone())
-        );
+        let filter = AggregateFilter {
+            key: Some("1"),
+            ..AggregateFilter::of(kind)
+        };
+        let saved = store.extension_aggregate_get(&filter).unwrap().unwrap();
+        assert_eq!(saved.content.as_ref(), Some(&content));
+        let saved = store.extension_aggregate_list(&AggregateFilter {
+            without_content: true,
+            ..filter
+        });
+        assert_eq!(saved.unwrap()[0].content, None);
         store
             .read(|db| {
                 assert_eq!(
                     db.query_row(
-                        "SELECT typeof(content) FROM extension_aggregate WHERE id=?1",
-                        [&saved.id],
+                        "SELECT typeof(content) FROM extension_aggregate WHERE extension_id=?1",
+                        [kind.owner()],
                         |r| r.get::<_, String>(0)
                     )?,
                     expected
@@ -2148,8 +2162,8 @@ fn only_parked_model_step_aggregates_are_packed() {
 #[test]
 fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
     use vis_store::{
-        AggregateFilter, AggregateStore, IterationStore, NewAggregate, NewIteration, NewSession,
-        NewTurn, TurnStatus,
+        AggregateFilter, AggregateKey, AggregateKind, AggregateStore, IterationStore, NewAggregate,
+        NewIteration, NewSession, NewTurn, TurnStatus,
     };
     let temp = Temp::new();
     let store = SqliteStore::open(&temp.0).unwrap();
@@ -2183,20 +2197,20 @@ fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
             })
             .unwrap();
     }
-    let parked = store
+    store
         .extension_aggregate_put(&NewAggregate {
-            extension_id: vis_store::PARKED_STEP_OWNER.into(),
-            aggregate_key: serde_json::json!("1"),
-            kind: serde_json::json!(vis_store::PARKED_STEP_KIND),
-            index_data: None,
+            kind: AggregateKind::ParkedStep,
+            key: AggregateKey::Text("1".into()),
+            index: None,
             content: None,
-            scope: Default::default(),
+            session: None,
+            turn_state: None,
         })
         .unwrap();
     let old_text = format!("[ {{ \"stdout\": {} }} ]", form["stdout"]);
     store.write(|db| {
         db.execute("UPDATE session_turn_iteration SET tool_calls=?1",[&old_text])?;
-        db.execute("UPDATE extension_aggregate SET content=?1 WHERE id=?2",(&form.to_string(),&parked.id))?;
+        db.execute("UPDATE extension_aggregate SET content=?1",[&form.to_string()])?;
         db.execute_batch("DROP TABLE secret; -- the table of generation 38
         DROP TRIGGER trg_session_turn_replay_revision_update; DROP TABLE vis_json_payload_progress; UPDATE vis_schema SET generation=35 WHERE id=1;")?;
         Ok(())
@@ -2264,13 +2278,10 @@ fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
     assert_eq!(blobs(&store), 70);
     assert_eq!(read(&store), before);
     let after = store
-        .extension_aggregate_get(&AggregateFilter {
-            id: Some(parked.id.clone()),
-            ..Default::default()
-        })
+        .extension_aggregate_get(&AggregateFilter::of(AggregateKind::ParkedStep))
         .unwrap()
         .unwrap();
-    assert_eq!(after.content, Some(form));
+    assert_eq!(after.content, Some(form.to_string()));
     store
         .read(|db| {
             let frame: Vec<u8> = db.query_row(
@@ -2283,11 +2294,8 @@ fn legacy_json_compaction_is_bounded_and_resumes_after_reopen() {
                 old_text.as_bytes()
             );
             assert_eq!(
-                db.query_row(
-                    "SELECT typeof(content) FROM extension_aggregate WHERE id=?1",
-                    [&parked.id],
-                    |r| r.get::<_, String>(0)
-                )?,
+                db.query_row("SELECT typeof(content) FROM extension_aggregate", [], |r| r
+                    .get::<_, String>(0))?,
                 "blob"
             );
             Ok(())
@@ -2766,7 +2774,7 @@ fn fold_upgrade_diffs_each_retry_against_its_own_chain() {
     let db = fold_snapshot_store(&temp);
     let extra = serde_json::json!({"gist":"long ".repeat(100_000)});
     let intents = serde_json::json!([{"gist":"a"},extra]);
-    let packed = crate::packed_json::pack(&intents).unwrap();
+    let packed = crate::packed_json::from_text(intents.to_string());
     assert!(matches!(packed, rusqlite::types::Value::Blob(_)));
     db.execute(
         "UPDATE session_turn_state SET fold_intents=?1 WHERE id='retry'",
@@ -3001,12 +3009,11 @@ fn upgrade_keeps_turn_facts_on_their_branches_across_reopen() {
     utilization["projected_input_tokens"] = json!(777);
     utilization["hint"] = json!("Fold t1 now");
     utilization["policy"] = json!({"fold":"t1"});
-    let packed = crate::packed_json::pack(&json!({
+    let packed = crate::packed_json::from_text(json!({
         "session_summaries":intents, "session_summaries_revision":3,
         "session_utilization":utilization, "pressure_stale":true, "projected_input_tokens":777,
         "image_reinspections":{"photo":{"turn_id":"a","iteration":1}}, "session_public":{"discard":true}
-    }))
-    .unwrap();
+    }).to_string());
     assert!(matches!(packed, rusqlite::types::Value::Blob(_)));
     db.execute(
         "UPDATE session_turn_state SET ctx=?1 WHERE id='parent'",

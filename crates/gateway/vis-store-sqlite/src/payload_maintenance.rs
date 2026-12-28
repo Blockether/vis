@@ -3,7 +3,7 @@
 use crate::{Result, SqliteStore, execute_cached, one, rows};
 use rusqlite::{Connection, params, types::Value as Sql};
 use std::time::{Duration, Instant};
-use vis_store::{PARKED_STEP_KIND, PARKED_STEP_OWNER};
+use vis_store::AggregateKind;
 
 const ROWS: u8 = 32;
 const BYTE_BUDGET: usize = 256 * 1024;
@@ -29,8 +29,7 @@ const FORMS: Target = Target {
 
 const STEPS: Target = Target {
     name: "model-steps",
-    scan:
-        "SELECT rowid, CASE WHEN extension_id=?3 AND kind=json_quote(?4) AND typeof(content)='text'
+    scan: "SELECT rowid, CASE WHEN extension_id=?3 AND kind=?4 AND typeof(content)='text'
            THEN octet_length(content) END
            FROM extension_aggregate WHERE rowid>?1 ORDER BY rowid LIMIT ?2",
     load: "SELECT CAST(content AS BLOB) FROM extension_aggregate WHERE rowid=?1",
@@ -41,8 +40,8 @@ fn candidates(db: &Connection, target: &Target, cursor: i64) -> Result<Vec<(i64,
     let mut args = vec![Sql::Integer(cursor), Sql::Integer(i64::from(ROWS))];
     if target.name == STEPS.name {
         args.extend([
-            Sql::Text(PARKED_STEP_OWNER.into()),
-            Sql::Text(PARKED_STEP_KIND.into()),
+            Sql::Text(AggregateKind::ParkedStep.owner().into()),
+            Sql::Text(AggregateKind::ParkedStep.stored().into()),
         ]);
     }
     rows(db, target.scan, rusqlite::params_from_iter(args), |r| {

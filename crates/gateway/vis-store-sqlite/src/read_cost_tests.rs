@@ -64,15 +64,15 @@ fn add_team(store: &SqliteStore) -> (String, String) {
         .unwrap();
     store
         .extension_aggregate_put(&NewAggregate {
-            extension_id: "state".into(),
-            aggregate_key: turn.clone().into(),
-            kind: "launched".into(),
-            index_data: Some(serde_json::json!({"submit_key":"key"})),
-            content: None,
-            scope: AggregateScope {
-                session_soul_id: Some(leader.clone()),
+            kind: AggregateKind::LaunchedTurn,
+            key: AggregateKey::Text(turn.clone()),
+            index: Some(AggregateIndex {
+                idempotency_key: Some("key".into()),
                 ..Default::default()
-            },
+            }),
+            content: None,
+            session: Some(leader.clone()),
+            turn_state: None,
         })
         .unwrap();
     (leader, turn)
@@ -102,24 +102,17 @@ fn the_other_sessions_do_not_make_a_read_longer() {
     let sessions = serde_json::to_string(&[&leader]).unwrap();
     let none = Option::<String>::None;
     let branch = store.session_latest_state_id(&leader).unwrap();
-    let receipt = AggregateFilter {
-        extension_id: Some("state".into()),
-        kind: Some("launched".into()),
-        ..Default::default()
-    };
+    let receipt = AggregateFilter::of(AggregateKind::LaunchedTurn);
     let submitted = AggregateFilter {
-        scope: AggregateScope {
-            session_soul_id: Some(leader.clone()),
-            ..Default::default()
-        },
-        index_data: [("submit_key".into(), "key".into())].into(),
+        scope: AggregateScope::Session(&leader),
+        index: Some(IndexedBy::IdempotencyKey("key")),
         ..receipt.clone()
     };
     let named = AggregateFilter {
-        aggregate_key: Some(turn.clone().into()),
+        key: Some(&turn),
         ..receipt
     };
-    let aggregate = |filter: &AggregateFilter| {
+    let aggregate = |filter: &AggregateFilter<'_>| {
         let (query, values) = aggregates::read_sql(filter, 1).unwrap();
         let values: Vec<_> = values.iter().map(|value| value as &dyn ToSql).collect();
         cost(&store, &query, &values)

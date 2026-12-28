@@ -131,13 +131,21 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::ReplayStep> 
     })
 }
 
-fn recover_step(mut body: Value) -> db::Result<Step> {
-    let saved = body
-        .as_object_mut()
-        .and_then(|row| row.remove("replay_marks"));
-    let mut step = serde_json::from_value::<Step>(body)?;
-    if let Some(saved) = saved {
-        let marks: Vec<ReplayMarks> = serde_json::from_value(saved)?;
+/// The marks of the messages, beside the fields of the step.
+#[derive(Deserialize)]
+struct Marks {
+    #[serde(default, deserialize_with = "marks")]
+    replay_marks: Option<Vec<ReplayMarks>>,
+}
+
+/// Marks that are there but are no list are an error, also null.
+fn marks<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Vec<ReplayMarks>>, D::Error> {
+    Vec::deserialize(from).map(Some)
+}
+
+fn recover_step(body: &str) -> db::Result<Step> {
+    let mut step = serde_json::from_str::<Step>(body)?;
+    if let Some(marks) = serde_json::from_str::<Marks>(body)?.replay_marks {
         if marks.len() != step.input.len() + 1 + step.follow_up.len() {
             return Err(db::Error::Invalid(
                 "Replay marks do not match the saved messages.",
@@ -155,8 +163,6 @@ fn recover_step(mut body: Value) -> db::Result<Step> {
     Ok(step)
 }
 
-pub(super) use db::parked_step_filter as replay_filter;
-
 /// The saved steps of a run, or `None` when the stored data cannot be replayed.
 ///
 /// A store error stays an error. A step that is missing, unreadable or short of the
@@ -169,7 +175,7 @@ fn replay_steps(
     expected: i64,
 ) -> db::Result<Option<Replay>> {
     let mut steps = Vec::new();
-    let saved = match db.extension_aggregate_list(&replay_filter(sid, state)) {
+    let saved = match db.extension_aggregate_list(&db::AggregateFilter::parked_steps(sid, state)) {
         Ok(saved) => saved,
         Err(db::Error::Codec(_)) => return Ok(None),
         Err(error) => return Err(error),
@@ -178,11 +184,8 @@ fn replay_steps(
         let Some(body) = item.content else {
             return Ok(None);
         };
-        let key = item
-            .aggregate_key
-            .as_str()
-            .and_then(|s| s.parse::<u64>().ok());
-        match recover_step(body) {
+        let key = item.key.and_then(|key| key.parse::<u64>().ok());
+        match recover_step(&body) {
             Ok(step) if key == Some(step.position) => steps.push(step),
             _ => return Ok(None),
         }
@@ -560,19 +563,18 @@ mod tests {
                 let Some(state) = w.db.turn_states(&run.turn_id)?.into_iter().next() else {
                     return Ok(());
                 };
-                w.db.extension_aggregate_delete(&replay_filter(&run.session_id, &state.state_id))?;
+                w.db.extension_aggregate_delete(&db::AggregateFilter::parked_steps(
+                    &run.session_id,
+                    &state.state_id,
+                ))?;
                 if corrupt {
                     w.db.extension_aggregate_put(&db::NewAggregate {
-                        extension_id: db::PARKED_STEP_OWNER.into(),
-                        aggregate_key: json!("1"),
-                        kind: json!(db::PARKED_STEP_KIND),
-                        index_data: None,
-                        content: Some(json!("not a step")),
-                        scope: db::AggregateScope {
-                            session_soul_id: Some(run.session_id.clone()),
-                            session_turn_state_id: Some(state.state_id.clone()),
-                            ..Default::default()
-                        },
+                        kind: db::AggregateKind::ParkedStep,
+                        key: db::AggregateKey::Text("1".into()),
+                        index: None,
+                        content: Some(r#""not a step""#.into()),
+                        session: Some(run.session_id.clone()),
+                        turn_state: Some(state.state_id.clone()),
                     })?;
                 }
                 Ok(())
@@ -590,10 +592,13 @@ mod tests {
                     w.db.session_turn(&run.session_id, &run.turn_id)?
                         .map(|turn| turn.meta.status);
                 let steps = match w.db.turn_states(&run.turn_id)?.into_iter().next() {
-                    Some(state) => w
-                        .db
-                        .extension_aggregate_list(&replay_filter(&run.session_id, &state.state_id))?
-                        .len(),
+                    Some(state) => {
+                        w.db.extension_aggregate_list(&db::AggregateFilter::parked_steps(
+                            &run.session_id,
+                            &state.state_id,
+                        ))?
+                        .len()
+                    }
                     None => 0,
                 };
                 Ok((status, steps))
@@ -659,17 +664,20 @@ mod tests {
         let run = parked(&store, 3, false).await;
         store
             .call(move |w| {
-                let filter = replay_filter(&run.session_id, &run_state(&run));
-                let mut rows = w.db.extension_aggregate_list(&filter)?;
-                let second = rows.iter_mut().find(|r| r.aggregate_key == "2").unwrap();
-                second.content.as_mut().unwrap()["position"] = json!(3);
+                let state = run_state(&run);
+                let filter = db::AggregateFilter::parked_steps(&run.session_id, &state);
+                let rows = w.db.extension_aggregate_list(&filter)?;
+                let second = rows.into_iter().find(|r| r.key.as_deref() == Some("2"));
+                let second = second.unwrap();
+                let mut step: Value = serde_json::from_str(&second.content.unwrap())?;
+                step["position"] = json!(3);
                 w.db.extension_aggregate_put(&db::NewAggregate {
-                    extension_id: db::PARKED_STEP_OWNER.into(),
-                    aggregate_key: json!("2"),
-                    kind: json!(db::PARKED_STEP_KIND),
-                    index_data: None,
-                    content: second.content.take(),
-                    scope: second.scope.clone(),
+                    kind: db::AggregateKind::ParkedStep,
+                    key: db::AggregateKey::Text("2".into()),
+                    index: None,
+                    content: Some(step.to_string()),
+                    session: second.session,
+                    turn_state: second.turn_state,
                 })?;
                 assert!(
                     replay_steps(&*w.db, &run.session_id, &run.turn_id, &run_state(&run), 3)?
@@ -824,15 +832,15 @@ mod tests {
             "input": [text_message(Role::User,"Shell · p1: running"),normal.clone()],
         }))
         .unwrap();
-        let legacy = recover_step(json!(step)).unwrap();
+        let legacy = recover_step(&json!(step).to_string()).unwrap();
         assert_eq!(legacy.input[1], normal);
         step.input[0].parts.mark_context(1);
         let normal = normal.with_kind(vis_llm_providers::canonical::MessageKind::UserRequest);
         step.input[1] = normal.clone();
         let mut row = replay_body(&step).unwrap();
-        let step = recover_step(row.clone()).unwrap();
+        let step = recover_step(&row.to_string()).unwrap();
         row["replay_marks"] = json!([]);
-        assert!(recover_step(row).is_err());
+        assert!(recover_step(&row.to_string()).is_err());
         assert_eq!(step.replay(None, None).first(), Some(&normal));
         assert_eq!(step.input, vec![normal]);
         assert_eq!(
