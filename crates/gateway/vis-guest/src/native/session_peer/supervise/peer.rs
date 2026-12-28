@@ -19,7 +19,7 @@ struct OutputFrame {
 struct Answer<'a> {
     #[serde(borrow)]
     display: Option<&'a str>,
-    repair: Option<Repair>,
+    repair: Option<wire::Repair>,
     fault: Option<FaultPlace>,
 }
 
@@ -29,16 +29,9 @@ struct FaultPlace {
 }
 
 #[derive(Deserialize)]
-struct Repair {
-    start: u64,
-    end: u64,
-    text: String,
-}
-
-#[derive(Deserialize)]
 struct Span {
-    start: u64,
-    end: u64,
+    start: usize,
+    end: usize,
 }
 
 /// What a hello answer selects.
@@ -514,14 +507,8 @@ fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
         return Err(wire::invalid("eval result exceeds limit"));
     }
     let repaired;
-    let actual = if let Some(Repair { start, end, text }) = &answer.repair {
-        let (start, end) = span(
-            &Span {
-                start: *start,
-                end: *end,
-            },
-            source,
-        )?;
+    let actual = if let Some(wire::Repair { start, end, text }) = answer.repair {
+        check_span(start, end, source)?;
         if source.len() - (end - start) + text.len() > limits.source_bytes {
             return Err(wire::invalid("repaired source exceeds limit"));
         }
@@ -536,17 +523,15 @@ fn eval_bounds(value: &Value, source: &str, limits: Limits) -> io::Result<()> {
     } else {
         source
     };
-    if let Some(location) = answer.fault.and_then(|fault| fault.span) {
-        span(&location, actual)?;
+    if let Some(Span { start, end }) = answer.fault.and_then(|fault| fault.span) {
+        check_span(start, end, actual)?;
     }
     Ok(())
 }
 
-fn span(location: &Span, source: &str) -> io::Result<(usize, usize)> {
-    let start = usize::try_from(location.start).map_err(io::Error::other)?;
-    let end = usize::try_from(location.end).map_err(io::Error::other)?;
+fn check_span(start: usize, end: usize, source: &str) -> io::Result<()> {
     if start <= end && source.is_char_boundary(start) && source.is_char_boundary(end) {
-        Ok((start, end))
+        Ok(())
     } else {
         Err(wire::invalid("invalid UTF-8 source span"))
     }

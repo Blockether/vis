@@ -38,6 +38,14 @@ pub struct Codec {
     pub version: u64,
 }
 
+/// The bytes of a source that the runtime replaced, and the new text.
+#[derive(Debug, Deserialize)]
+pub struct Repair {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+}
+
 macro_rules! limits {
     ($($name:ident),+) => {
         #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

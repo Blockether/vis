@@ -26,7 +26,7 @@ use vis_guest::{
                 Call, CallHandler, CallReply, EvalKey, EvalReport, InterruptReason, Launch, Offer,
                 REUSE_TOOLS, Session, SessionError,
             },
-            wire::{Codec, Limits},
+            wire::{Codec, Limits, Repair},
         },
     },
     runtime::{
@@ -596,14 +596,6 @@ fn eval_fault(value: Value) -> Fault {
             data: Some(json!(detail)),
         },
     )
-}
-
-/// The bytes of the source that the runtime replaced.
-#[derive(Deserialize)]
-struct Repair {
-    start: usize,
-    end: usize,
-    text: String,
 }
 
 fn repair(mut source: String, change: &Value) -> Option<String> {
