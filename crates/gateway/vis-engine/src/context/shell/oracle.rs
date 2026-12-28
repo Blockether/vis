@@ -322,51 +322,55 @@ fn short_and_long_histories_match_independent_prompt_replay() {
     exercise(437, 10_000);
 }
 
+/// How long one repair takes when `folds` folds hide the last frames.
+fn repair_time(frames: u64, hidden: u64, folds: u64) -> std::time::Duration {
+    let mut sync = ShellSync::new(false);
+    let ledger = Ledger::default();
+    let mut current: Model = (1..=5)
+        .map(|id| (format!("p{id}"), (format!("cargo test -p package-{id}"), 0)))
+        .collect();
+    deliver(&mut sync, &ledger, 1, sample(&current)).unwrap();
+    for n in 2..=frames {
+        current.get_mut("p1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
+        deliver(&mut sync, &ledger, n, sample(&current)).unwrap();
+    }
+    let intents: Vec<Intent> = (0..folds)
+        .map(|index| Intent {
+            compaction: None,
+            issued_turn: 5,
+            issued_iteration: None,
+            gist: Some("shell state is not encoded here".into()),
+            turns: BTreeSet::new(),
+            scopes: (frames - hidden..frames)
+                .filter(|n| n % folds == index)
+                .map(|n| format!("t4/i{}", n + 1))
+                .collect(),
+        })
+        .collect();
+    ledger.replace(intents);
+    // The hidden tail carried an idle this update no longer reports.
+    current.get_mut("p1").unwrap().1 = 30;
+    let start = std::time::Instant::now();
+    let repair = deliver(&mut sync, &ledger, frames + 1, sample(&current));
+    let elapsed = start.elapsed();
+    assert_eq!(repair.as_deref(), Some("Shell · p1: idle 30s"));
+    elapsed
+}
+
 /// Hidden frames spread over more folds must not cost more: one index, then lookups.
+/// The best of three rounds counts, because a busy computer slows single rounds.
 #[test]
 fn repair_cost_follows_frames_not_folds() {
-    use std::time::Instant;
-    const FRAMES: u64 = 10_000;
-    const HIDDEN: u64 = 1000;
-    let mut measured = Vec::new();
-    for folds in [1u64, 100, 1000] {
-        let mut sync = ShellSync::new(false);
-        let ledger = Ledger::default();
-        let mut current: Model = (1..=5)
-            .map(|id| (format!("p{id}"), (format!("cargo test -p package-{id}"), 0)))
-            .collect();
-        deliver(&mut sync, &ledger, 1, sample(&current)).unwrap();
-        for n in 2..=FRAMES {
-            current.get_mut("p1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
-            deliver(&mut sync, &ledger, n, sample(&current)).unwrap();
-        }
-        let intents: Vec<Intent> = (0..folds)
-            .map(|index| Intent {
-                compaction: None,
-                issued_turn: 5,
-                issued_iteration: None,
-                gist: Some("shell state is not encoded here".into()),
-                turns: BTreeSet::new(),
-                scopes: (FRAMES - HIDDEN..FRAMES)
-                    .filter(|n| n % folds == index)
-                    .map(|n| format!("t4/i{}", n + 1))
-                    .collect(),
-            })
-            .collect();
-        ledger.replace(intents);
-        // The hidden tail carried an idle this update no longer reports.
-        current.get_mut("p1").unwrap().1 = 30;
-        let start = Instant::now();
-        let repair = deliver(&mut sync, &ledger, FRAMES + 1, sample(&current));
-        let elapsed = start.elapsed();
-        assert_eq!(repair.as_deref(), Some("Shell · p1: idle 30s"));
-        measured.push((folds, elapsed));
-    }
-    println!("{FRAMES} frames, {HIDDEN} hidden over folds: {measured:?}");
-    let rewound = measured[0].1.max(std::time::Duration::from_millis(1));
+    let best = |folds| {
+        (0..3)
+            .map(|_| repair_time(10_000, 1000, folds))
+            .min()
+            .unwrap()
+    };
+    let one = best(1).max(std::time::Duration::from_millis(1));
+    let many = best(1000);
     assert!(
-        measured[2].1 < rewound * 4,
-        "1000 folds cost {:?} against {rewound:?} for one",
-        measured[2].1
+        many < one * 4,
+        "1000 folds cost {many:?} against {one:?} for one"
     );
 }
