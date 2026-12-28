@@ -11,7 +11,7 @@ use crate::{
     views::{Exact, Sent, fields},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::task::Poll;
 use vis_codec::sse;
 use vis_contract::{
@@ -90,7 +90,7 @@ fn selected(cat: &SpeechCatalog) -> Option<&SpeechEngine> {
         .or_else(|| cat.engines.first())
 }
 
-pub(super) async fn caps(g: Option<&Gateway>, dir: SpeechDirection) -> Value {
+pub(super) async fn caps(g: Option<&Gateway>, dir: SpeechDirection) -> Capability {
     let mut engines = vec![];
     let mut chosen = None;
     let mut model = SpeechModelState::new(SpeechModelStatus::Unavailable);
@@ -130,7 +130,7 @@ pub(super) async fn caps(g: Option<&Gateway>, dir: SpeechDirection) -> Value {
         "transcribing"
     };
     let is_enabled = chosen.is_some();
-    json!(Capability {
+    Capability {
         transport: "audio/wav",
         is_async: true,
         progress: "sse",
@@ -152,12 +152,12 @@ pub(super) async fn caps(g: Option<&Gateway>, dir: SpeechDirection) -> Value {
                 transcription: "gateway-local",
             }
         },
-    })
+    }
 }
 
 /// What the gateway tells a client about batch speech in one direction.
 #[derive(Serialize)]
-struct Capability {
+pub(super) struct Capability {
     transport: &'static str,
     is_async: bool,
     progress: &'static str,

@@ -8,7 +8,10 @@ pub(super) const ROUTES: super::Area = &[
     (crate::Method::Delete, "/v1/clients/:cid", release),
 ];
 
-use super::common::answer;
+use super::{
+    common::answer,
+    speech::{Capability, caps},
+};
 use crate::{
     ApiError, Gateway, Params, Request, Response,
     contract_data::*,
@@ -18,7 +21,6 @@ use crate::{
     views::{Sent, fields},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use vis_contract::{
     gateway::{
         AttachmentCapabilities, AttachmentCapabilitiesTransport, ClientLease, ClientRelease,
@@ -75,8 +77,8 @@ struct Capabilities<'a> {
 struct Features {
     chat: Chat,
     attachments: AttachmentCapabilities,
-    voice: Value,
-    speech: Value,
+    voice: Capability,
+    speech: Capability,
     push: PushStatus,
 }
 
@@ -175,10 +177,8 @@ pub(super) fn capabilities<'a>(
     Box::pin(async move {
         use vis_contract::voice::SpeechDirection;
         let owner = request.member().is_none();
-        let voice =
-            super::speech::caps(owner.then_some(gateway), SpeechDirection::Transcribe).await;
-        let speech =
-            super::speech::caps(owner.then_some(gateway), SpeechDirection::Synthesize).await;
+        let voice = caps(owner.then_some(gateway), SpeechDirection::Transcribe).await;
+        let speech = caps(owner.then_some(gateway), SpeechDirection::Synthesize).await;
         answer(
             200,
             Capabilities {
