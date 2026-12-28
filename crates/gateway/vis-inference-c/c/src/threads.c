@@ -7,8 +7,15 @@
  * its result: the callers split work only along boundaries where every output is computed the same way, so results
  * are bit-identical for any thread count (tests/run_tests.sh checks this).
  *
- * Workers spin for a short while after each job (the forward pass issues jobs every few microseconds), then sleep
- * on a condition variable, so an idle loaded model costs no CPU. */
+ * A job ends when its last task ends, not when every worker has reported. So a worker that sleeps, or that lost its
+ * core to another program, holds up only the task that it has taken.
+ *
+ * Workers spin for SPIN_US after each job (the forward pass issues jobs every few microseconds), then sleep on a
+ * condition variable, so an idle loaded model costs no CPU. The clock ends the spin, because one poll takes 1 cycle on
+ * Apple M4 and about 140 on Intel since Skylake. */
+#if !defined(__APPLE__) && !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L /* clock_gettime with -std=c11 */
+#endif
 #include <stdlib.h>
 #include "internal.h"
 
@@ -27,6 +34,7 @@ void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *, int, int), void 
 #include "winthreads.h"
 #else
 #include <pthread.h>
+#include <time.h>
 #endif
 #if defined(__APPLE__)
 #include <pthread/qos.h>
@@ -41,69 +49,115 @@ void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *, int, int), void 
 #endif
 #define LD(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)
 #define ST(p, v) __atomic_store_n(p, v, __ATOMIC_RELEASE)
+#define RLX_LD(p) __atomic_load_n(p, __ATOMIC_RELAXED)
+#define RLX_ST(p, v) __atomic_store_n(p, v, __ATOMIC_RELAXED)
 #define ADD(p, v) __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL)
 #define SC_ADD(p, v) __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST)
 #define SC_LD(p) __atomic_load_n(p, __ATOMIC_SEQ_CST)
-#ifndef SPIN
-#define SPIN 20000 /* polls before a worker sleeps (roughly 50-200 us) */
+#define SC_ST(p, v) __atomic_store_n(p, v, __ATOMIC_SEQ_CST)
+/* Longer than the serial code between two jobs (at most 30 us on Apple M4). macOS chooses a better core for a thread
+ * only when it wakes up: with 50 us a worker stayed on a slow core and held up every job. */
+#if defined(__APPLE__)
+#define SPIN_US 20
+#else
+#define SPIN_US 50
 #endif
+#define POLLS 64 /* polls between two looks at the clock */
 #define LINE 64
 
-/* The fields every worker writes (next, done) and the job fields every spinning worker reads (gen, fn, arg, ntasks)
- * are on separate cache lines, so a task claim does not invalidate the line the spinners poll. */
+/* Fields that different threads write at the same time are on separate cache lines. */
 struct tstt_pool {
     int n; /* threads including the caller */
     pthread_t *th;
     pthread_mutex_t mu;
     pthread_cond_t cv;
     char pad0[LINE];
-    int gen, stop; /* gen: job generation (atomic) */
-    /* current job */
+    /* current job; the caller writes it while no task is open */
     void (*fn)(void *, int, int);
     void *arg;
     int ntasks;
     char pad1[LINE];
-    int next; /* task counter (atomic) */
+    uint64_t open; /* job number << 32 | tasks that no thread has taken yet (atomic) */
     char pad2[LINE];
-    int done; /* workers finished with this job (atomic) */
+    int done; /* finished tasks of this job (atomic) */
     char pad3[LINE];
     int sleeping; /* workers in (or about to enter) the condition wait (atomic; changed under mu) */
+    int stop;
     char pad4[LINE];
 };
 
 typedef struct { tstt_pool *p; int id; } wstart_t;
 
+static uint64_t now_us(void) {
+#if defined(_WIN32)
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return (uint64_t)(t.QuadPart / f.QuadPart * 1000000 + t.QuadPart % f.QuadPart * 1000000 / f.QuadPart);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000;
+#endif
+}
+
+/* The system puts a thread without a mark on slow cores when the process has no window in front. */
+static void prefer_fast_cores(void) {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#elif defined(_WIN32)
+    THREAD_POWER_THROTTLING_STATE s = {THREAD_POWER_THROTTLING_CURRENT_VERSION,
+                                       THREAD_POWER_THROTTLING_EXECUTION_SPEED, 0};
+    SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &s, sizeof s);
+#endif
+}
+
+/* Runs tasks until all are taken. The exchange fails when the job number has changed, so a late thread never runs a
+ * task of an old job, and the job fields it read belong to the task it took. */
 static void work(tstt_pool *p, int id) {
-    int t;
-    while ((t = ADD(&p->next, 1)) < p->ntasks) p->fn(p->arg, t, id);
+    uint64_t w = LD(&p->open);
+    int ran = 0;
+    while ((uint32_t)w) {
+        void (*fn)(void *, int, int) = RLX_LD(&p->fn);
+        void *arg = RLX_LD(&p->arg);
+        const int n = RLX_LD(&p->ntasks);
+        if (!__atomic_compare_exchange_n(&p->open, &w, w - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
+        fn(arg, n - (int)(uint32_t)w, id);
+        ran++;
+        w = LD(&p->open);
+    }
+    if (ran) ADD(&p->done, ran); /* until then the job cannot end, so all tasks above are from one job */
+}
+
+/* Waits up to SPIN_US for a job (or for the end of the pool). */
+static int spin(const tstt_pool *p) {
+    const uint64_t t0 = now_us();
+    do
+        for (int i = 0; i < POLLS; i++) {
+            if ((uint32_t)LD(&p->open) || LD(&p->stop)) return 1;
+            CPU_RELAX();
+        }
+    while (now_us() - t0 < SPIN_US);
+    return 0;
 }
 
 static void *worker(void *a) {
     tstt_pool *p = ((wstart_t *)a)->p;
     const int id = ((wstart_t *)a)->id;
     free(a);
-#if defined(__APPLE__)
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); /* prefer performance cores */
-#endif
-    int seen = 0;
-    for (;;) {
-        int g = LD(&p->gen);
-        for (int i = 0; g == seen && i < SPIN; i++) { CPU_RELAX(); g = LD(&p->gen); }
-        if (g == seen) {
-            /* Going to sleep. sleeping++ then re-check gen, both sequentially consistent; the caller does gen++ then
-             * reads sleeping. One of the two sees the other: either this worker sees the new job, or the caller sees
-             * a sleeper and broadcasts under mu (which this worker holds until it waits). */
-            pthread_mutex_lock(&p->mu);
-            SC_ADD(&p->sleeping, 1);
-            while ((g = SC_LD(&p->gen)) == seen && !LD(&p->stop)) pthread_cond_wait(&p->cv, &p->mu);
-            SC_ADD(&p->sleeping, -1);
-            pthread_mutex_unlock(&p->mu);
-        }
-        if (LD(&p->stop)) return NULL;
-        seen = g;
+    prefer_fast_cores();
+    while (!LD(&p->stop)) {
         work(p, id);
-        ADD(&p->done, 1);
+        if (spin(p)) continue;
+        /* Going to sleep. sleeping++ then re-check the job, both sequentially consistent; the caller opens a job then
+         * reads sleeping. One of the two sees the other. After a wake-up the worker spins again. */
+        pthread_mutex_lock(&p->mu);
+        SC_ADD(&p->sleeping, 1);
+        if (!(uint32_t)SC_LD(&p->open) && !LD(&p->stop)) pthread_cond_wait(&p->cv, &p->mu);
+        SC_ADD(&p->sleeping, -1);
+        pthread_mutex_unlock(&p->mu);
     }
+    return NULL;
 }
 
 tstt_pool *tstt_pool_new(int n) {
@@ -112,7 +166,11 @@ tstt_pool *tstt_pool_new(int n) {
     tstt_pool *p = (tstt_pool *)calloc(1, sizeof *p);
     if (!p) return NULL;
     p->th = (pthread_t *)calloc((size_t)n, sizeof(pthread_t));
-    if (!p->th || pthread_mutex_init(&p->mu, NULL) || pthread_cond_init(&p->cv, NULL)) { free(p->th); free(p); return NULL; }
+    if (!p->th || pthread_mutex_init(&p->mu, NULL) || pthread_cond_init(&p->cv, NULL)) {
+        free(p->th);
+        free(p);
+        return NULL;
+    }
     p->n = 1;
     for (int i = 1; i < n; i++) {
         wstart_t *s = (wstart_t *)malloc(sizeof *s);
@@ -155,16 +213,21 @@ void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *, int, int), void 
         for (int t = 0; t < ntasks; t++) fn(arg, t, 0);
         return;
     }
-    p->fn = fn, p->arg = arg, p->ntasks = ntasks;
-    ST(&p->next, 0);
-    ST(&p->done, 0);
-    SC_ADD(&p->gen, 1); /* publish the job */
-    if (SC_LD(&p->sleeping)) { /* wake sleepers; with all workers spinning (back-to-back jobs) the mutex is skipped */
-        pthread_mutex_lock(&p->mu);
-        pthread_cond_broadcast(&p->cv);
+    RLX_ST(&p->fn, fn);
+    RLX_ST(&p->arg, arg);
+    RLX_ST(&p->ntasks, ntasks);
+    RLX_ST(&p->done, 0);
+    SC_ST(&p->open, ((RLX_LD(&p->open) >> 32) + 1) << 32 | (uint32_t)ntasks); /* publish the job */
+    /* Wake sleepers only for tasks that the caller and the spinning workers leave over. */
+    const int asleep = SC_LD(&p->sleeping), wake = asleep - (ntasks < p->n ? p->n - ntasks : 0);
+    if (wake > 0) {
+        pthread_mutex_lock(&p->mu); /* a worker about to sleep holds mu until it waits */
         pthread_mutex_unlock(&p->mu);
+        if (wake == asleep) pthread_cond_broadcast(&p->cv);
+        else
+            for (int i = 0; i < wake; i++) pthread_cond_signal(&p->cv);
     }
     work(p, 0);
-    while (LD(&p->done) < p->n - 1) CPU_RELAX(); /* every worker takes part in every job, then reports */
+    while (LD(&p->done) != ntasks) CPU_RELAX();
 }
 #endif

@@ -2,6 +2,7 @@
 //! and a small GigaAM model with random weights. Each test runs every table that this CPU supports.
 
 use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// `tstt_panels` in `c/src/panels.h`.
 #[repr(C)]
@@ -91,6 +92,14 @@ unsafe extern "C" {
     fn tstt_panel_tables(out: *mut *const Panels, cap: c_int) -> c_int;
     fn tstt_giga_loop_tables(out: *mut *const Loops, cap: c_int) -> c_int;
     fn tstt_load_ex(path: *const c_char, flags: c_int) -> *mut RawModel;
+    fn tstt_pool_new(threads: c_int) -> *mut c_void;
+    fn tstt_pool_free(pool: *mut c_void);
+    fn tstt_pool_run(
+        pool: *mut c_void,
+        tasks: c_int,
+        task: unsafe extern "C" fn(*mut c_void, c_int, c_int),
+        job: *mut c_void,
+    );
 }
 
 fn tables<T>(list: unsafe extern "C" fn(*mut *const T, c_int) -> c_int) -> Vec<&'static T> {
@@ -1005,4 +1014,52 @@ fn a_small_giga_model_reads_the_same_on_every_path() {
         hear(&fast, &audio, 4, Some("en")).full.text,
         "the language conditioning follows the language"
     );
+}
+
+/// One job of the thread pool: how often each task ran, and whether a thread number was too high.
+struct Job {
+    threads: usize,
+    runs: Vec<AtomicU32>,
+    strangers: AtomicU32,
+}
+
+unsafe extern "C" fn count_run(job: *mut c_void, task: c_int, thread: c_int) {
+    // SAFETY: the job lives until tstt_pool_run returns, and all its fields are shared.
+    let job = unsafe { &*job.cast::<Job>() };
+    job.runs[task as usize].fetch_add(1, Ordering::Relaxed);
+    if thread as usize >= job.threads {
+        job.strangers.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn the_thread_pool_runs_each_task_of_each_job_once() {
+    let mut random = Random(77);
+    for threads in [2, 5, 11] {
+        // SAFETY: the pool is freed below, after its last job.
+        let pool = unsafe { tstt_pool_new(threads as c_int) };
+        for round in 0..5_000 {
+            let tasks = 1 + random.next() as usize % 40;
+            // The job is freed after each round, so a late worker that still uses it is found.
+            let mut job = Box::new(Job {
+                threads,
+                runs: (0..tasks).map(|_| AtomicU32::new(0)).collect(),
+                strangers: AtomicU32::new(0),
+            });
+            // SAFETY: the job is alive during the call.
+            unsafe { tstt_pool_run(pool, tasks as c_int, count_run, (&raw mut *job).cast()) };
+            assert!(
+                job.runs
+                    .iter()
+                    .all(|runs| runs.load(Ordering::Relaxed) == 1)
+            );
+            assert_eq!(job.strangers.load(Ordering::Relaxed), 0);
+            if round % 100 == 0 {
+                // The workers fall asleep, and the next job wakes them.
+                std::thread::sleep(std::time::Duration::from_micros(300));
+            }
+        }
+        // SAFETY: no job runs.
+        unsafe { tstt_pool_free(pool) };
+    }
 }

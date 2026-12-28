@@ -5,6 +5,7 @@
 
 mod boundary;
 mod recording;
+mod threads;
 mod timing;
 pub use recording::Recording;
 
@@ -49,10 +50,6 @@ fn padded(lead: usize, part: &[f32]) -> Vec<f32> {
     audio
 }
 
-fn threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
-}
-
 pub(crate) struct Model(vis_inference_c::Model);
 
 #[derive(Clone, Copy)]
@@ -88,7 +85,7 @@ impl Model {
     pub(crate) fn open(dir: &Path) -> Result<Self, String> {
         let model = vis_inference_c::Model::open(&dir.join(FILE)).map_err(|err| err.to_string())?;
         model
-            .set_threads(threads())
+            .set_threads(threads::full())
             .map_err(|err| err.to_string())?;
         Ok(Self(model))
     }
@@ -98,7 +95,7 @@ impl Model {
     pub(crate) fn warm_dictation(&self) -> Result<(), String> {
         let mut stream = self
             .0
-            .stream(LIVE_CHUNK_MS, threads())
+            .stream(LIVE_CHUNK_MS, threads::live())
             .map_err(|err| err.to_string())?;
         stream
             .feed(&[0.0; LIVE_CHUNK + 10 * MS])
@@ -108,7 +105,7 @@ impl Model {
 
     pub(crate) fn dictation(&mut self, hint: Option<&str>) -> Result<LiveText, String> {
         self.0.set_language(hint).map_err(|err| err.to_string())?;
-        LiveText::new(&self.0, threads()).map_err(|err| err.to_string())
+        LiveText::new(&self.0, threads::live()).map_err(|err| err.to_string())
     }
 
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
@@ -118,7 +115,7 @@ impl Model {
             .map_err(|err| err.to_string())?;
         Ok(Stream {
             language: language.map(str::to_owned),
-            inner: LiveText::new(&self.0, threads()).map_err(|err| err.to_string())?,
+            inner: LiveText::new(&self.0, threads::live()).map_err(|err| err.to_string())?,
             text: String::new(),
             model: self.0.clone(),
             pcm: Vec::new(),
@@ -592,7 +589,7 @@ fn stream_reading(
     part: &[f32],
     method: ConfidenceMethod,
 ) -> DecodeResult {
-    let mut stream = model.stream(RETRY_CHUNK_MS, threads())?;
+    let mut stream = model.stream(RETRY_CHUNK_MS, threads::live())?;
     for frame in part.chunks(20 * MS) {
         stream.feed(frame)?;
     }

@@ -85,6 +85,7 @@ unsafe extern "C" {
         cap: c_int,
     ) -> c_int;
     fn tstt_set_threads(model: *mut RawModel, n: c_int) -> c_int;
+    fn tstt_cores(fast: *mut c_int, all: *mut c_int, matrix: *mut c_int);
     fn tstt_set_language(model: *mut RawModel, lang: *const c_char) -> c_int;
     fn tstt_set_mode(model: *mut RawModel, mode: *const c_char) -> c_int;
     fn tstt_info(model: *const RawModel) -> *const c_char;
@@ -331,6 +332,31 @@ fn text(mut call: impl FnMut(*mut c_char, usize) -> c_int) -> Result<String, Err
         if cap > 64 << 20 {
             return Err(Error::Decode);
         }
+    }
+}
+
+/// Physical cores of this computer.
+#[derive(Clone, Copy, Debug)]
+pub struct Cores {
+    /// Cores of the fastest kind.
+    pub fast: usize,
+    /// Cores of every kind. 0 when the system does not tell.
+    pub all: usize,
+    /// The int8 products run on the matrix unit of an Apple chip, which several cores share.
+    pub matrix: bool,
+}
+
+/// Counts the cores. This reads files on Linux, so keep the result.
+#[must_use]
+pub fn cores() -> Cores {
+    let (mut fast, mut all, mut matrix) = (0, 0, 0);
+    // SAFETY: the three pointers are valid during the call.
+    unsafe { tstt_cores(&raw mut fast, &raw mut all, &raw mut matrix) };
+    let count = |n: c_int| usize::try_from(n).unwrap_or(0);
+    Cores {
+        fast: count(fast),
+        all: count(all),
+        matrix: matrix != 0,
     }
 }
 

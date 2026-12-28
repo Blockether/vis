@@ -110,9 +110,12 @@ int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audi
 /* Threads (default 1). n > 1 starts a pool of n-1 worker threads owned by the model; GEMMs are split along output
  * columns, attention along (head, query block), elementwise work along rows. Transcripts are bit-identical for any
  * thread count. Returns the number of threads now in use (1 if threads are unavailable or compiled out with
- * -DTSTT_NO_THREADS). Idle workers sleep after ~0.1 ms. Not thread-safe with a concurrent tstt_transcribe. */
+ * -DTSTT_NO_THREADS). Idle workers sleep after 0.05 ms or less. Not thread-safe with a concurrent tstt_transcribe. */
 int tstt_set_threads(tstt_model *m, int n);
 int tstt_get_threads(const tstt_model *m);
+/* Physical cores of the fastest kind and of all kinds; 0 when the system does not tell. matrix is 1 when the int8
+ * products run on the matrix unit of an Apple chip (SME2). */
+void tstt_cores(int *fast, int *all, int *matrix);
 
 /* Multilingual / transcript-mode options (used by Cohere Transcribe 2 models; ignored / return 0 on other models).
  * lang: 2-letter ISO code ("en", "ar", "zh", ...), or NULL / "" / "auto" for automatic language detection (default).

@@ -3,7 +3,7 @@
 use std::env;
 use std::path::PathBuf;
 
-const SOURCES: [&str; 14] = [
+const SOURCES: [&str; 15] = [
     "d1.c",
     "d1_api.c",
     "d3.c",
@@ -13,6 +13,7 @@ const SOURCES: [&str; 14] = [
     "wav.c",
     "dispatch.c",
     "threads.c",
+    "cores.c",
     "bert.c",
     "bert_tok.c",
     "spm.c",
