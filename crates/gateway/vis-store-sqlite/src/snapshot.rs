@@ -1,8 +1,12 @@
 //! Raw store rows as a JSON snapshot tree. Remap local keys on restore.
 use crate::types::*;
 use crate::{
-    Error, Result, SqliteStore, column_error, new_id, now_ms, one, packed_json, rows,
-    sessions::latest_state, turns::latest_turn,
+    Error, Result, SqliteStore,
+    columns::{Cells, text as sql_text},
+    messages::STEP_INPUT,
+    new_id, now_ms, one, packed_json, rows,
+    sessions::latest_state,
+    turns::latest_turn,
 };
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 use serde::Serialize;
@@ -50,17 +54,17 @@ fn row_map(db: &Connection, sql: &str, id: &str) -> Result<Vec<Fields>> {
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let rows = statement.query_map([id], |row| {
+        let mut cells = Cells::new(row);
         cols.iter()
-            .enumerate()
-            .map(|(i, col)| {
-                let val = match row.get::<_, Sql>(i)? {
+            .map(|col| {
+                let val = match cells.get::<Sql>()? {
                     Sql::Null => S::Null,
                     Sql::Integer(n) => json!(n),
                     Sql::Real(n) => json!(n),
                     Sql::Text(s) => S::String(s),
                     Sql::Blob(b) if col == "tool_calls" => {
-                        let raw = packed_json::unpack(&b).map_err(|e| column_error(row, col, e))?;
-                        S::String(String::from_utf8(raw).map_err(|e| column_error(row, col, e))?)
+                        let raw = packed_json::unpack(&b).map_err(|e| cells.refuse(e))?;
+                        S::String(String::from_utf8(raw).map_err(|e| cells.refuse(e))?)
                     }
                     Sql::Blob(b) => S::String(vis_codec::base64::base64_encode(&b)),
                 };
@@ -205,19 +209,19 @@ impl SqliteStore {
                 };
                 let (state, iterations) = if let Some(state_id) = latest_turn(db,&id)? {
                     let state = one_row(db,"SELECT * FROM session_turn_state WHERE id=?1",state_id.as_str())?;
-                    let iterations = row_map(db,concat!("SELECT i.*,",crate::messages::step_input!()," user_input FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position"),state_id.as_str())?;
+                    let iterations = row_map(db,sql_text!("SELECT i.*,",STEP_INPUT," user_input FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position"),state_id.as_str())?;
                     (map(state),iterations.into_iter().map(map).collect())
                 } else { (S::Null, Vec::new()) };
                 // Keep the exported fields stable. Private viewer keys stay on this gateway.
-                let attachments = row_map(db,&format!("SELECT a.*,
+                let attachments = row_map(db,sql_text!("SELECT a.*,
                     json_extract(live.value,'$.view_id') view_id,
                     json_extract(live.value,'$.invocation_id') live_invocation_id,
                     json_extract(live.value,'$.activity_id') live_activity_id,
                     json_extract(transcript.value,'$.text') transcription,
                     json_extract(transcript.value,'$.segments') transcription_segments,
                     json_extract(transcript.value,'$.status') transcription_status
-                    FROM session_attachment a {} WHERE a.session_turn_soul_id=?1 ORDER BY a.position,a.id",
-                    crate::attachments::METADATA),&id)?
+                    FROM session_attachment a ",crate::attachments::METADATA,
+                    " WHERE a.session_turn_soul_id=?1 ORDER BY a.position,a.id"),&id)?
                     .into_iter().map(|row| raw_attachment(row,&mut blobs,limit)).collect::<Result<Vec<_>>>()?;
                 turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Array(iterations)),("steps", S::Array(steps)),("attachments",S::Array(attachments)),("council-later-entry-ids",S::Array(vec![]))]));
             }

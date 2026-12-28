@@ -896,7 +896,7 @@ impl World {
                 .await
                 .unwrap();
             store
-                .save_prompt_cache(state.unwrap(), Value::Null, 0)
+                .save_prompt_cache(state.unwrap(), "null".into(), 0)
                 .await
                 .unwrap();
         }

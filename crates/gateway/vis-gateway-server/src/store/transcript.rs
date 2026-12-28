@@ -3,7 +3,6 @@ use super::*;
 use vis_contract::{
     agents::Agent,
     event::TurnFile,
-    nullable::Nullable,
     steps::{IterationAttachment, IterationAttachmentStorage, SessionArtifact},
     turns::{
         AttachmentAudience, MessageAuthor, RequestFile, TranscriptTurn, TranscriptTurnStatus,
@@ -47,7 +46,7 @@ impl NativeStore {
                         filename: row.info.filename,
                         ..Default::default()
                     },
-                    base64: row.base64.flatten(),
+                    base64: row.base64.given().flatten(),
                     ..Default::default()
                 })
                 .collect())
@@ -323,7 +322,7 @@ pub(super) fn turn_file(row: db::Attachment) -> TurnAttachment {
         storage_uri: info.storage_uri,
         size: natural(info.size),
         queued_turn_id: info.queued_turn_id.map(Into::into),
-        base64: row.base64.map_or(Nullable::Absent, Nullable::from),
+        base64: row.base64,
         transcription: info.transcription,
         transcription_status: info
             .transcription_status

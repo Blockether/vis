@@ -1,12 +1,32 @@
+use crate::columns::{Cells, Columns, Select, columns, select};
+use crate::iterations::health as stored_health;
 use crate::sql::{CHAIN, TURN_JOIN};
 use crate::types::*;
-use crate::{Result, SqliteStore, one, rows, turns::LATEST_TURN};
-use rusqlite::{Connection, Row, params};
+use crate::{Result, SqliteStore, latest_turn_status, turns::LATEST_TURN};
+use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 use vis_contract::usage::{RequestHealth, StoredHealth};
 use vis_store::{Measurement, with_shares};
 
-const STATS: &str = "SELECT s.session_soul_id,s.turn_count,s.answer_count,s.last_status,s.latest_turn_at FROM session_turn_stats s";
+const STATS: Columns<TurnStats> = columns!(TurnStats {
+    turn_count: "s.turn_count",
+    answer_count: "s.answer_count",
+    is_latest_turn_interrupted: "s.last_status" => is_interrupted,
+    is_latest_turn_failed: "s.last_status" => is_failed,
+    latest_turn_at: "s.latest_turn_at",
+});
+const STATS_OF: Columns<(String, TurnStats)> =
+    columns!(("s.session_soul_id", STATS.list => STATS.read));
+const STATS_BY_ID: Select<TurnStats> = select!(
+    STATS,
+    "FROM session_turn_stats s WHERE s.session_soul_id=?1"
+);
+const ALL_STATS: Select<(String, TurnStats)> = select!(STATS_OF, "FROM session_turn_stats s");
+const LISTED_STATS: Select<(String, TurnStats)> = select!(
+    STATS_OF,
+    "FROM session_turn_stats s JOIN session_soul u ON u.id=s.session_soul_id
+     WHERE u.parent_state_id IS NULL AND u.claimed_at IS NOT NULL"
+);
 const SCOPE:&str="WITH eligible AS (SELECT s.id,q.position,q.created_at,s.duration_ms,s.llm_root_provider,s.llm_root_model
     FROM session_state st CROSS JOIN session_turn_soul q ON q.session_state_id=st.id
     CROSS JOIN session_turn_state s ON s.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
@@ -46,73 +66,72 @@ const LAST_MEASUREMENT: &str = "WITH RECURSIVE walk(next_state_id,hit) AS (
 const MEASURED_CALL: &str = "FROM walk w CROSS JOIN session_turn_iteration i ON i.rowid=w.hit
             CROSS JOIN session_turn_state s ON s.id=i.session_turn_state_id CROSS JOIN session_turn_soul q ON q.id=s.session_turn_soul_id WHERE w.hit IS NOT NULL";
 
-fn stats(r: &Row<'_>) -> rusqlite::Result<TurnStats> {
-    let status = crate::latest_turn_status(r, 3)?;
-    Ok(TurnStats {
-        turn_count: r.get(1)?,
-        answer_count: r.get(2)?,
-        is_latest_turn_interrupted: status == Some(TurnStatus::Interrupted),
-        is_latest_turn_failed: status == Some(TurnStatus::Error),
-        latest_turn_at: r.get(4)?,
-    })
+fn is_interrupted(cells: &mut Cells<'_>) -> rusqlite::Result<bool> {
+    Ok(latest_turn_status(cells)? == Some(TurnStatus::Interrupted))
+}
+
+fn is_failed(cells: &mut Cells<'_>) -> rusqlite::Result<bool> {
+    Ok(latest_turn_status(cells)? == Some(TurnStatus::Error))
 }
 
 /// The number of the call at a turn position and step of a branch, and whether a later one exists.
-pub(crate) fn calls_around_sql() -> String {
-    format!(
-        "{CHAIN} SELECT count(i.id) FILTER (WHERE (-c.depth,q.position,i.position)
-                   <= (-m.depth,?3,?4)),
-           max((-c.depth,q.position,coalesce(i.position,0)) > (-m.depth,?3,?4))
-         FROM chain m CROSS JOIN chain c
-         CROSS JOIN session_state st ON st.id=c.id
-         CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
-         {TURN_JOIN}
-         LEFT JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
-         WHERE m.id=?2 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
-    )
+const AROUND: Columns<(u64, bool)> = columns!((
+    "count(i.id) FILTER (WHERE (-c.depth,q.position,i.position) <= (-m.depth,?3,?4))",
+    "max((-c.depth,q.position,coalesce(i.position,0)) > (-m.depth,?3,?4))",
+));
+pub(crate) const CALLS_AROUND: Select<(u64, bool)> = select!(
+    CHAIN => AROUND,
+    "FROM chain m CROSS JOIN chain c
+     CROSS JOIN session_state st ON st.id=c.id
+     CROSS JOIN session_turn_soul q ON q.session_state_id=c.id ",
+    TURN_JOIN,
+    " LEFT JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
+     WHERE m.id=?2 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)"
+);
+
+/// The last measured call, and the branch of its turn.
+struct MeasuredCall {
+    input_tokens: u64,
+    details: Option<StoredHealth>,
+    turn: u64,
+    iteration: u64,
+    measured_at: u64,
+    branch: String,
 }
 
+const MEASURED: Columns<MeasuredCall> = columns!(MeasuredCall {
+    input_tokens: "i.input_tokens",
+    details: "i.request_health" => stored_health,
+    turn: "q.position",
+    iteration: "i.position",
+    measured_at: "i.created_at",
+    branch: "q.session_state_id",
+});
+const LAST_OWN_CALL: Select<MeasuredCall> = select!(
+    LAST_MEASUREMENT => MEASURED,
+    MEASURED_CALL,
+    " AND EXISTS (SELECT 1 FROM session_state st WHERE st.id=q.session_state_id
+         AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at))"
+);
+
 fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
-    let measured = one(
-        db,
-        &format!(
-            "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health,q.position,i.position,
-             i.created_at,q.session_state_id {MEASURED_CALL}
-             AND EXISTS (SELECT 1 FROM session_state st WHERE st.id=q.session_state_id
-                 AND (st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at))"
-        ),
-        params![sid, Option::<String>::None],
-        |r| {
-            Ok((
-                r.get(0)?,
-                crate::iterations::health(r)?,
-                r.get::<_, u64>(2)?,
-                r.get::<_, u64>(3)?,
-                r.get(4)?,
-                r.get::<_, String>(5)?,
-            ))
-        },
-    )?;
-    let Some((tokens, details, turn, iteration, measured_at, branch)) = measured else {
+    let Some(last) = LAST_OWN_CALL.one(db, params![sid, Option::<String>::None])? else {
         return Ok(None);
     };
     // Positions start over on each branch. Empty later turns also age the reading.
-    let (call, later) = db.query_row(
-        &calls_around_sql(),
-        params![sid, branch, turn, iteration],
-        |r| Ok((r.get(0)?, r.get::<_, bool>(1)?)),
-    )?;
-    let mut saved = details.unwrap_or_default();
+    let around = params![sid, last.branch, last.turn, last.iteration];
+    let (call, later) = CALLS_AROUND.one(db, around)?.unwrap_or_default();
+    let mut saved = last.details.unwrap_or_default();
     if let Some(digest) = saved.roots_digest.take() {
         saved.roots = Some(crate::iterations::roots(db, &digest)?);
     }
     let folded = crate::turns::pressure_stale(db, sid)?;
     let measurement = Measurement {
-        input_tokens: tokens,
+        input_tokens: last.input_tokens,
         call,
-        turn,
-        iteration,
-        measured_at,
+        turn: last.turn,
+        iteration: last.iteration,
+        measured_at: last.measured_at,
         is_stale: folded || later,
         saved,
     };
@@ -121,8 +140,16 @@ fn health(db: &Connection, sid: &str) -> Result<Option<RequestHealth>> {
 
 impl SqliteStore {
     pub fn turn_latest_request_usage(&self, id: &str) -> vis_store::Result<Option<RequestUsage>> {
-        self.read(|db| one(db,&format!("SELECT position,input_tokens FROM session_turn_iteration INDEXED BY idx_iteration_measured WHERE session_turn_state_id=({LATEST_TURN})
-            AND input_tokens>0 ORDER BY position DESC LIMIT 1"),[id],|r|Ok(RequestUsage{position:r.get(0)?,input_tokens:r.get(1)?})))
+        const LATEST: Select<RequestUsage> = select!(
+            columns!(RequestUsage {
+                position: "position",
+                input_tokens: "input_tokens"
+            }),
+            "FROM session_turn_iteration INDEXED BY idx_iteration_measured WHERE session_turn_state_id=(",
+            LATEST_TURN,
+            ") AND input_tokens>0 ORDER BY position DESC LIMIT 1"
+        );
+        self.read(|db| LATEST.one(db, [id]))
     }
 
     pub fn previous_session_request_usage(
@@ -130,55 +157,127 @@ impl SqliteStore {
         sid: &str,
         current_turn: Option<&str>,
     ) -> vis_store::Result<Option<PreviousRequestUsage>> {
-        self.read(|db| one(db,&format!("{LAST_MEASUREMENT} SELECT q.id,q.position,i.position,i.input_tokens {MEASURED_CALL}"),
-            params![sid,current_turn],|r|Ok(PreviousRequestUsage{last_request_turn_id:r.get(0)?,last_request_turn_position:r.get(1)?,last_request_iteration:r.get(2)?,last_request_tokens:r.get(3)?})))
+        const PREVIOUS: Columns<PreviousRequestUsage> = columns!(PreviousRequestUsage {
+            last_request_tokens: "i.input_tokens",
+            last_request_turn_id: "q.id",
+            last_request_turn_position: "q.position",
+            last_request_iteration: "i.position",
+        });
+        const LAST: Select<PreviousRequestUsage> =
+            select!(LAST_MEASUREMENT => PREVIOUS, MEASURED_CALL);
+        self.read(|db| LAST.one(db, params![sid, current_turn]))
     }
 }
 
+const TOTALS: Columns<UsageTotals> = columns!(UsageTotals {
+    iteration_count: "count(*)",
+    input_tokens: "coalesce(sum(i.input_tokens),0)",
+    input_regular_tokens: "coalesce(sum(i.input_regular_tokens),0)",
+    input_cache_write_tokens: "coalesce(sum(i.input_cache_write_tokens),0)",
+    input_cache_read_tokens: "coalesce(sum(i.input_cache_read_tokens),0)",
+    output_tokens: "coalesce(sum(i.output_tokens),0)",
+    output_reasoning_tokens: "coalesce(sum(i.output_reasoning_tokens),0)",
+    cost_usd: COST,
+    prompt_cache_reusable_tokens: "coalesce(sum(i.prompt_cache_reusable_tokens),0)",
+    prompt_cache_reused_tokens: "coalesce(sum(min(i.prompt_cache_reusable_tokens,i.input_cache_read_tokens)),0)",
+    prompt_cache_sample_count: "coalesce(sum(i.prompt_cache_reusable_tokens>0),0)",
+    prompt_cache_estimated_sample_count: "coalesce(sum(i.prompt_cache_reusable_tokens>0
+        AND i.prompt_cache_continuity IN ('rewrite','cache-context-changed')),0)",
+    prompt_cache_rebuild_count: "coalesce(sum(i.prompt_cache_continuity='rewrite'),0)",
+    prompt_cache_expired_count: "coalesce(sum(i.prompt_cache_continuity='expired'),0)",
+    tool_call_count: "coalesce(sum(i.tool_call_count),0)",
+    tool_failure_count: "coalesce(sum(i.tool_failure_count),0)",
+    fold_count: "coalesce(sum(i.fold_count),0)",
+} with {
+    turn_count: 0,
+    duration_ms: 0,
+    first_turn_at: None,
+    last_turn_at: None,
+    provider: None,
+    model: None,
+    health: None,
+    subagents: None,
+    extensions: None,
+    cache_read_share_percent: None,
+    reusable_prefix_coverage_percent: None,
+    reusable_prefix_estimated: false,
+    total_cost_usd: 0.0,
+});
+const TOTALS_OF_SESSION: Select<UsageTotals> = select!(SCOPE => TOTALS, CALLS);
+/// The number of the turns, their time, and the start of the first and of the last one.
+type Turns = (i64, i64, Option<i64>, Option<i64>);
+const TURNS: Columns<Turns> = columns!((
+    "count(*)",
+    "coalesce(sum(duration_ms),0)",
+    "min(created_at)",
+    "max(created_at)",
+));
+const TURNS_OF_SESSION: Select<Turns> = select!(SCOPE => TURNS, "FROM eligible");
+const ROUTE: Columns<(Option<String>, Option<String>)> =
+    columns!(("llm_root_provider", "llm_root_model"));
+const LAST_ROUTE: Select<(Option<String>, Option<String>)> = select!(
+    SCOPE => ROUTE,
+    "FROM eligible WHERE llm_root_model IS NOT NULL ORDER BY created_at DESC LIMIT 1"
+);
+
+const SUBAGENTS: Columns<SubagentUsage> = columns!(SubagentUsage {
+    agent_count: "(SELECT count(*) FROM children)",
+    active_count: "(SELECT count(*) FROM children WHERE status IN ('queued','running'))",
+    iteration_count: "count(i.id)",
+    input_tokens: "coalesce(sum(i.input_tokens),0)",
+    output_tokens: "coalesce(sum(i.output_tokens),0)",
+    cost_usd: COST,
+});
+const SUBAGENTS_OF_SESSION: Select<SubagentUsage> = select!(
+    DESCENDANTS,
+    ", children AS (SELECT a.session_id id,a.status,a.inherited_turns FROM tree t
+        CROSS JOIN session_agent a ON a.session_id=t.id WHERE t.id<>?1),
+     eligible AS (",
+    CHILD_TURNS,
+    " WHERE st.parent_state_id IS NOT NULL OR q.position>c.inherited_turns)" => SUBAGENTS,
+    CALLS
+);
+const EXTENSIONS: Columns<ExtensionUsage> = columns!(ExtensionUsage {
+    session_count: "(SELECT count(*) FROM children)",
+    iteration_count: "count(i.id)",
+    input_tokens: "coalesce(sum(i.input_tokens),0)",
+    output_tokens: "coalesce(sum(i.output_tokens),0)",
+    cost_usd: COST,
+});
+const EXTENSIONS_OF_SESSION: Select<ExtensionUsage> = select!(
+    DESCENDANTS,
+    ", children AS (SELECT t.id FROM tree t
+        WHERE t.id<>?1 AND NOT EXISTS (SELECT 1 FROM session_agent WHERE session_id=t.id)),
+     eligible AS (",
+    CHILD_TURNS,
+    " WHERE st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)" => EXTENSIONS,
+    CALLS
+);
+
 impl UsageStore for SqliteStore {
     fn session_turn_stats(&self, sid: &str) -> vis_store::Result<Option<TurnStats>> {
-        self.read(|db| {
-            one(
-                db,
-                &format!("{STATS} WHERE s.session_soul_id=?1"),
-                [sid],
-                stats,
-            )
-        })
+        self.read(|db| STATS_BY_ID.one(db, [sid]))
     }
 
     fn all_session_turn_stats(
         &self,
         listed_only: bool,
     ) -> vis_store::Result<BTreeMap<String, TurnStats>> {
-        let sql = if listed_only {
-            format!(
-                "{STATS} JOIN session_soul u ON u.id=s.session_soul_id WHERE u.parent_state_id IS NULL AND u.claimed_at IS NOT NULL"
-            )
-        } else {
-            STATS.into()
-        };
-        self.read(|db| {
-            Ok(rows(db, &sql, [], |r| Ok((r.get(0)?, stats(r)?)))?
-                .into_iter()
-                .collect())
-        })
+        let stats = if listed_only { LISTED_STATS } else { ALL_STATS };
+        self.read(|db| Ok(stats.all(db, [])?.into_iter().collect()))
     }
 
     fn session_last_measurement(
         &self,
         sid: &str,
     ) -> vis_store::Result<Option<(i64, StoredHealth)>> {
+        const DETAILS: Columns<(i64, Option<StoredHealth>)> =
+            columns!(("i.input_tokens", "i.request_health" => stored_health));
+        const LAST: Select<(i64, Option<StoredHealth>)> =
+            select!(LAST_MEASUREMENT => DETAILS, MEASURED_CALL);
         self.read(|db| {
-            let item = one(
-                db,
-                &format!(
-                    "{LAST_MEASUREMENT} SELECT i.input_tokens,i.request_health {MEASURED_CALL}"
-                ),
-                params![sid, Option::<String>::None],
-                |r| Ok((r.get(0)?, crate::iterations::health(r)?)),
-            )?;
-            Ok(item.and_then(|(tokens, health)| Some((tokens, health?))))
+            let last = LAST.one(db, params![sid, Option::<String>::None])?;
+            Ok(last.and_then(|(tokens, health)| Some((tokens, health?))))
         })
     }
 
@@ -188,43 +287,38 @@ impl UsageStore for SqliteStore {
         include_empty: bool,
     ) -> vis_store::Result<Option<UsageTotals>> {
         self.read(|db| {
-            let (turn_count,duration_ms,first_turn_at,last_turn_at)=db.query_row(&format!("{SCOPE} SELECT count(*),coalesce(sum(duration_ms),0),min(created_at),max(created_at) FROM eligible"),[sid],|r|Ok((r.get::<_,i64>(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-            if turn_count==0 && !include_empty{return Ok(None);}
-            let latest=one(db,&format!("{SCOPE} SELECT llm_root_provider,llm_root_model FROM eligible WHERE llm_root_model IS NOT NULL ORDER BY created_at DESC LIMIT 1"),[sid],|r|Ok((r.get(0)?,r.get(1)?)))?.unwrap_or_default();
-            let mut usage=db.query_row(&format!("{SCOPE} SELECT count(*),coalesce(sum(i.input_tokens),0),coalesce(sum(i.input_regular_tokens),0),
-                coalesce(sum(i.input_cache_write_tokens),0),coalesce(sum(i.input_cache_read_tokens),0),coalesce(sum(i.output_tokens),0),coalesce(sum(i.output_reasoning_tokens),0),
-                {COST},coalesce(sum(i.prompt_cache_reusable_tokens),0),coalesce(sum(min(i.prompt_cache_reusable_tokens,i.input_cache_read_tokens)),0),
-                coalesce(sum(i.prompt_cache_reusable_tokens>0),0),coalesce(sum(i.prompt_cache_reusable_tokens>0 AND i.prompt_cache_continuity IN ('rewrite','cache-context-changed')),0),
-                coalesce(sum(i.prompt_cache_continuity='rewrite'),0),coalesce(sum(i.prompt_cache_continuity='expired'),0),
-                coalesce(sum(i.tool_call_count),0),coalesce(sum(i.tool_failure_count),0),coalesce(sum(i.fold_count),0) {CALLS}"),[sid],|r|Ok(UsageTotals {
-                    turn_count, duration_ms, first_turn_at, last_turn_at, provider:latest.0, model:latest.1,
-                    iteration_count:r.get(0)?,input_tokens:r.get(1)?,input_regular_tokens:r.get(2)?,input_cache_write_tokens:r.get(3)?,input_cache_read_tokens:r.get(4)?,output_tokens:r.get(5)?,output_reasoning_tokens:r.get(6)?,cost_usd:r.get(7)?,prompt_cache_reusable_tokens:r.get(8)?,prompt_cache_reused_tokens:r.get(9)?,prompt_cache_sample_count:r.get(10)?,prompt_cache_estimated_sample_count:r.get(11)?,prompt_cache_rebuild_count:r.get(12)?,prompt_cache_expired_count:r.get(13)?,tool_call_count:r.get(14)?,tool_failure_count:r.get(15)?,fold_count:r.get(16)?,..Default::default()
-                }))?;
-            usage.health=health(db,sid)?;
-            usage.total_cost_usd=usage.cost_usd;
+            let turns = TURNS_OF_SESSION.one(db, [sid])?.unwrap_or_default();
+            let (turn_count, duration_ms, first_turn_at, last_turn_at) = turns;
+            if turn_count == 0 && !include_empty {
+                return Ok(None);
+            }
+            let (provider, model) = LAST_ROUTE.one(db, [sid])?.unwrap_or_default();
+            let mut usage = UsageTotals {
+                turn_count,
+                duration_ms,
+                first_turn_at,
+                last_turn_at,
+                provider,
+                model,
+                ..TOTALS_OF_SESSION.one(db, [sid])?.unwrap_or_default()
+            };
+            usage.health = health(db, sid)?;
+            usage.total_cost_usd = usage.cost_usd;
             Ok(Some(with_shares(usage)))
         })
     }
 
     fn session_subagent_usage(&self, sid: &str) -> vis_store::Result<Option<SubagentUsage>> {
         self.read(|db| {
-            let usage=db.query_row(&format!("{DESCENDANTS}, children AS (SELECT a.session_id id,a.status,a.inherited_turns FROM tree t
-                CROSS JOIN session_agent a ON a.session_id=t.id WHERE t.id<>?1),
-                eligible AS ({CHILD_TURNS} WHERE st.parent_state_id IS NOT NULL OR q.position>c.inherited_turns)
-                SELECT (SELECT count(*) FROM children),(SELECT count(*) FROM children WHERE status IN ('queued','running')),
-                count(i.id),coalesce(sum(i.input_tokens),0),coalesce(sum(i.output_tokens),0),{COST} {CALLS}"),[sid],|r|Ok(SubagentUsage{
-                    agent_count:r.get(0)?,active_count:r.get(1)?,iteration_count:r.get(2)?,input_tokens:r.get(3)?,output_tokens:r.get(4)?,cost_usd:r.get(5)?}))?;
-            Ok((usage.agent_count>0).then_some(usage))
+            let usage = SUBAGENTS_OF_SESSION.one(db, [sid])?;
+            Ok(usage.filter(|usage| usage.agent_count > 0))
         })
     }
 
     fn session_extension_usage(&self, sid: &str) -> vis_store::Result<Option<ExtensionUsage>> {
         self.read(|db| {
-            let usage=db.query_row(&format!("{DESCENDANTS}, children AS (SELECT t.id FROM tree t WHERE t.id<>?1 AND NOT EXISTS (SELECT 1 FROM session_agent WHERE session_id=t.id)),
-                eligible AS ({CHILD_TURNS} WHERE st.parent_state_id IS NOT NULL OR q.created_at>=st.created_at)
-                SELECT (SELECT count(*) FROM children),count(i.id),coalesce(sum(i.input_tokens),0),coalesce(sum(i.output_tokens),0),{COST} {CALLS}"),[sid],|r|Ok(ExtensionUsage{
-                    session_count:r.get(0)?,iteration_count:r.get(1)?,input_tokens:r.get(2)?,output_tokens:r.get(3)?,cost_usd:r.get(4)?}))?;
-            Ok((usage.session_count>0).then_some(usage))
+            let usage = EXTENSIONS_OF_SESSION.one(db, [sid])?;
+            Ok(usage.filter(|usage| usage.session_count > 0))
         })
     }
 }

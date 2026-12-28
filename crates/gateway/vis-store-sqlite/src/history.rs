@@ -1,10 +1,11 @@
 //! Read only the new turns after a verified model history prefix.
 use crate::types::*;
 
+use crate::columns::{Cells, Select, select};
 use crate::iterations::replay_iterations_on;
 use crate::sql::TURN_JOIN;
-use crate::turns::{HISTORY_FIELDS, read_history, turn_history_on};
-use crate::{Result, SqliteStore, TurnHistory, TurnStatus, one, rows};
+use crate::turns::{HISTORY, turn_history_on};
+use crate::{Result, SqliteStore, TurnHistory, TurnStatus, one};
 use rusqlite::{Connection, params};
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -45,6 +46,13 @@ const CURRENT_ROOT: &str = "SELECT q.session_state_id,q.position FROM session_tu
     WHERE q.id=?2 AND x.parent_state_id IS NULL
       AND x.id=(SELECT id FROM session_state WHERE session_soul_id=?1 ORDER BY version DESC LIMIT 1)
       AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)";
+
+const HISTORY_FROM: Select<TurnHistory> = select!(
+    HISTORY,
+    "FROM session_turn_soul q ",
+    TURN_JOIN,
+    " WHERE q.session_state_id=?1 AND q.position>=?2 AND q.position<?3 ORDER BY q.position"
+);
 
 fn repack_guard(table: &str, trigger: &str) -> &'static str {
     if table == "session_turn_iteration" && trigger == "au" {
@@ -137,32 +145,55 @@ impl SqliteStore {
     ) -> vis_store::Result<HistorySlice> {
         self.writer_snapshot(|db| {
             let Some((state, before)) = one(db, CURRENT_ROOT, params![sid, current], |r| {
-                Ok((SessionStateId::new(r.get::<_, String>(0)?), r.get::<_, i64>(1)?))
-            })? else {
-                let rows = turn_history_on(db, sid)?.into_iter().take_while(|r| r.session_turn_id != current).collect();
+                let mut cells = Cells::new(r);
+                Ok((cells.id::<SessionStateId>()?, cells.get::<i64>()?))
+            })?
+            else {
+                let rows = turn_history_on(db, sid)?
+                    .into_iter()
+                    .take_while(|r| r.session_turn_id != current)
+                    .collect();
                 return slice(db, rows, None, false);
             };
             let version = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
             install_guards(db)?;
             let warm = match old {
-                Some(tip) if tip.state == state && tip.before <= before && tip.version == version => {
-                    one(db, "SELECT ticket FROM vis_history_tip WHERE ticket=?1", [tip.ticket], |r| r.get::<_, i64>(0))?.map(|_| tip)
+                Some(tip)
+                    if tip.state == state && tip.before <= before && tip.version == version =>
+                {
+                    one(
+                        db,
+                        "SELECT ticket FROM vis_history_tip WHERE ticket=?1",
+                        [tip.ticket],
+                        |r| r.get::<_, i64>(0),
+                    )?
+                    .map(|_| tip)
                 }
                 _ => None,
             };
             let (first, ordinal) = warm.map_or((i64::MIN, 0), |tip| (tip.before, tip.ordinal));
-            let mut suffix = rows(db, &format!("SELECT {HISTORY_FIELDS} FROM session_turn_soul q {TURN_JOIN}
-                WHERE q.session_state_id=?1 AND q.position>=?2 AND q.position<?3 ORDER BY q.position"),
-                params![state.as_str(), first, before], read_history)?;
+            let mut suffix = HISTORY_FROM.all(db, params![state.as_str(), first, before])?;
             for (i, row) in suffix.iter_mut().enumerate() {
                 row.turn_pos = ordinal.saturating_add(i);
             }
             let ticket = NEXT_TIP.fetch_add(1, Ordering::Relaxed);
-            db.execute("INSERT INTO vis_history_tip VALUES(?1,?2,?3)
-                ON CONFLICT(state) DO UPDATE SET ticket=excluded.ticket,before=excluded.before", params![ticket, state.as_str(), before])?;
-            db.execute("DELETE FROM vis_history_tip WHERE ticket IN (
-                SELECT ticket FROM vis_history_tip ORDER BY ticket DESC LIMIT -1 OFFSET 8)", [])?;
-            let cursor = HistoryCursor { ticket, state, before, ordinal: ordinal.saturating_add(suffix.len()), version };
+            db.execute(
+                "INSERT INTO vis_history_tip VALUES(?1,?2,?3)
+                ON CONFLICT(state) DO UPDATE SET ticket=excluded.ticket,before=excluded.before",
+                params![ticket, state.as_str(), before],
+            )?;
+            db.execute(
+                "DELETE FROM vis_history_tip WHERE ticket IN (
+                SELECT ticket FROM vis_history_tip ORDER BY ticket DESC LIMIT -1 OFFSET 8)",
+                [],
+            )?;
+            let cursor = HistoryCursor {
+                ticket,
+                state,
+                before,
+                ordinal: ordinal.saturating_add(suffix.len()),
+                version,
+            };
             slice(db, suffix, Some(cursor), warm.is_some())
         })
     }

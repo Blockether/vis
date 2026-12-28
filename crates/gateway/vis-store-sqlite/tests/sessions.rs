@@ -246,14 +246,14 @@ fn a_session_is_in_many_spaces_and_keeps_its_project() {
     assert_eq!(spaces(&a), both);
     assert_eq!(store.space_session_ids(&first.id).unwrap().len(), 2);
     let listed = store
-        .session_list_filtered(&SessionListFilter {
+        .session_pages(&SessionListFilter {
             space_id: Some(second.id.clone()),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, a);
-    assert_eq!(listed[0].project_id.as_deref(), Some(p.as_str()));
+    assert_eq!(listed[0].session.id, a);
+    assert_eq!(listed[0].session.project_id.as_deref(), Some(p.as_str()));
 
     // Neither side changes the other.
     store.session_set_project(&a, Some(&q)).unwrap();

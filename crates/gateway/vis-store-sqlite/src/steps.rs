@@ -1,9 +1,10 @@
 //! The stored transcript steps. A step is stored as the gateway sends it: one row
 //! per turn state and position, replaced while the step is open.
 
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::types::*;
 use crate::{Result, SqliteStore, now_ms, packed_json, rows, turns::latest_run};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 use vis_contract::{
     calls::{StoredCall, Unfinished},
@@ -32,16 +33,35 @@ fn upsert(db: &Connection, state: &TurnStateId, step: &PackedStep) -> Result<()>
     Ok(())
 }
 
-/// The short columns of the row of a step of `turn`.
-fn revision(r: &Row<'_>, turn: &str) -> rusqlite::Result<StepRevision> {
-    let position = r.get("position")?;
-    let status: String = r.get("status")?;
-    Ok(StepRevision {
-        id: StepId::at(turn, position),
-        position,
-        revision: r.get("revision")?,
-        status: StepStatus::from_wire(&status).unwrap_or(StepStatus::Interrupted),
-    })
+/// The short columns of step `p` of turn state `t`.
+struct Head {
+    turn: String,
+    position: u64,
+    revision: u64,
+    status: StepStatus,
+}
+
+const HEAD: Columns<Head> = columns!(Head {
+    turn: "t.turn",
+    position: "p.position",
+    revision: "p.revision",
+    status: "p.status" => status,
+});
+
+fn status(cells: &mut Cells<'_>) -> rusqlite::Result<StepStatus> {
+    let status = cells.text()?.and_then(StepStatus::from_wire);
+    Ok(status.unwrap_or(StepStatus::Interrupted))
+}
+
+impl Head {
+    fn revision(&self) -> StepRevision {
+        StepRevision {
+            id: StepId::at(&self.turn, self.position),
+            position: self.position,
+            revision: self.revision,
+            status: self.status,
+        }
+    }
 }
 
 /// A step that only its short columns still tell about, so that one bad row never hides a turn.
@@ -49,18 +69,61 @@ fn bare(row: StepRevision) -> Step {
     Step::new(row.id, row.position, row.revision, row.status, Vec::new())
 }
 
-fn record(r: &Row<'_>, turn: &str) -> rusqlite::Result<StepRecord> {
-    Ok(match packed_json::read(r, "view", StepRecord::from_json)? {
-        Some(Some(record)) => record,
-        _ => bare(revision(r, turn)?).into(),
-    })
+pub(crate) struct RecordRow {
+    head: Head,
+    /// The id of the model call.
+    call: Option<String>,
+    record: Option<StepRecord>,
+}
+
+const RECORD: Columns<RecordRow> = columns!(RecordRow {
+    head: HEAD.list => HEAD.read,
+    call: "p.iteration_id",
+    record: "p.view" => record,
+});
+
+fn record(cells: &mut Cells<'_>) -> rusqlite::Result<Option<StepRecord>> {
+    Ok(cells.packed(StepRecord::from_json)?.flatten())
+}
+
+impl RecordRow {
+    fn take_record(&mut self) -> StepRecord {
+        let record = self.record.take();
+        record.unwrap_or_else(|| bare(self.head.revision()).into())
+    }
 }
 
 /// The step that a client gets. The calls that wait show only when the step is closed.
-fn step(r: &Row<'_>, row: &StepRevision) -> rusqlite::Result<Option<Step>> {
-    let step = packed_json::read(r, "view", Step::from_json)?;
-    Ok(step.map(|step| step.unwrap_or_else(|| bare(row.clone()))))
+struct ShownRow {
+    head: Head,
+    call: Option<String>,
+    /// Whether the query reads the view.
+    is_shown: bool,
+    /// `None` also when the view is not readable.
+    step: Option<Step>,
 }
+
+const SHOWN: Columns<ShownRow> = columns!(ShownRow {
+    head: HEAD.list => HEAD.read,
+    call: "p.iteration_id",
+    is_shown: "p.position>t.after",
+    step: "CASE WHEN p.position>t.after THEN p.view END" => shown,
+});
+
+fn shown(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Step>> {
+    Ok(cells.packed(Step::from_json)?.flatten())
+}
+
+/// The steps of the latest attempt of each turn in a JSON array. Only the views of the newest `?2`
+/// are read.
+const SHOWN_OF_TURNS: Select<ShownRow> = select!(
+    "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
+         WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
+     whole AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<0 THEN 0 ELSE coalesce(
+         (SELECT position FROM session_turn_step WHERE session_turn_state_id=state
+         ORDER BY position DESC LIMIT 1 OFFSET ?2),0) END after FROM latest)" => SHOWN,
+    "FROM whole t JOIN session_turn_step p ON p.session_turn_state_id=t.state ORDER BY p.position"
+);
 
 /// Close a step that no gateway runs any more.
 pub(crate) fn closed(record: &mut StepRecord, status: StepStatus) {
@@ -72,9 +135,10 @@ pub(crate) fn closed(record: &mut StepRecord, status: StepStatus) {
 
 /// Close each running step of the turn state `state` with `status`.
 pub(crate) fn close(db: &Connection, status: StepStatus, state: &TurnStateId) -> Result<usize> {
-    let open = steps_where(db, state, "AND p.status='running'")?;
+    let open = OPEN_OF_STATE.all(db, [state.as_str()])?;
     let count = open.len();
-    for (_, mut record) in open {
+    for mut row in open {
+        let mut record = row.take_record();
         closed(&mut record, status);
         upsert(db, state, &PackedStep::new(&record)?)?;
     }
@@ -84,27 +148,22 @@ pub(crate) fn close(db: &Connection, status: StepStatus, state: &TurnStateId) ->
 /// A step after the id of its model call.
 type Linked = (Option<String>, StepRecord);
 
+const STATE_FROM: &str =
+    "FROM (SELECT id state,session_turn_soul_id turn FROM session_turn_state WHERE id=?1) t
+    JOIN session_turn_step p ON p.session_turn_state_id=t.state";
+const OF_STATE: Select<RecordRow> = select!(RECORD, STATE_FROM, " ORDER BY p.position");
+const OPEN_OF_STATE: Select<RecordRow> = select!(
+    RECORD,
+    STATE_FROM,
+    " WHERE p.status='running' ORDER BY p.position"
+);
+
 /// The stored steps of one turn state.
 pub(crate) fn state_steps(db: &Connection, state: &TurnStateId) -> Result<Vec<Linked>> {
-    steps_where(db, state, "")
-}
-
-fn steps_where(db: &Connection, state: &TurnStateId, only: &str) -> Result<Vec<Linked>> {
-    rows(
-        db,
-        &format!(
-            "SELECT s.session_turn_soul_id turn,p.position,p.revision,p.status,p.iteration_id,p.view
-             FROM session_turn_step p JOIN session_turn_state s ON s.id=p.session_turn_state_id
-             WHERE p.session_turn_state_id=?1 {only} ORDER BY p.position"
-        ),
-        [state.as_str()],
-        |r| {
-            Ok((
-                r.get("iteration_id")?,
-                record(r, &r.get::<_, String>("turn")?)?,
-            ))
-        },
-    )
+    let rows = OF_STATE.all(db, [state.as_str()])?.into_iter();
+    Ok(rows
+        .map(|mut row| (row.call.take(), row.take_record()))
+        .collect())
 }
 
 /// Write a copy of `record` into `state`. An open step of the copy is cancelled.
@@ -147,30 +206,16 @@ pub(crate) fn turns_steps_on(
     let mut found: BTreeMap<String, Vec<StoredStep>> =
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     for batch in ids.chunks(500) {
-        for (turn, step) in rows(
-            db,
-            "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
-                 WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
-             whole AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<0 THEN 0 ELSE coalesce(
-                 (SELECT position FROM session_turn_step WHERE session_turn_state_id=state
-                 ORDER BY position DESC LIMIT 1 OFFSET ?2),0) END after FROM latest)
-             SELECT whole.turn,p.position,p.iteration_id,p.revision,p.status,
-                 CASE WHEN p.position>whole.after THEN p.view END view
-             FROM whole JOIN session_turn_step p ON p.session_turn_state_id=whole.state
-             ORDER BY p.position",
-            params![serde_json::to_string(batch)?, newest],
-            |r| {
-                let turn: String = r.get(0)?;
-                let revision = revision(r, &turn)?;
-                let stored = StoredStep {
-                    iteration_id: r.get("iteration_id")?,
-                    step: step(r, &revision)?,
-                    revision,
-                };
-                Ok((turn, stored))
-            },
-        )? {
-            found.entry(turn).or_default().push(step);
+        let ids = serde_json::to_string(batch)?;
+        for row in SHOWN_OF_TURNS.all(db, params![ids, newest])? {
+            let revision = row.head.revision();
+            let unreadable = || row.is_shown.then(|| bare(revision.clone()));
+            let step = row.step.or_else(unreadable);
+            found.entry(row.head.turn).or_default().push(StoredStep {
+                iteration_id: row.call,
+                revision,
+                step,
+            });
         }
     }
     Ok(found)
@@ -178,7 +223,7 @@ pub(crate) fn turns_steps_on(
 
 /// The steps without a saved model call of the latest attempt of each turn in a JSON array.
 /// The `CROSS JOIN` sets the order. For the `EXCEPT` alone, SQLite reads the calls of all sessions.
-pub(crate) const UNFINISHED: &str =
+pub(crate) const UNFINISHED: Select<RecordRow> = select!(
     "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
         WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
     open AS MATERIALIZED (
@@ -186,11 +231,11 @@ pub(crate) const UNFINISHED: &str =
         JOIN session_turn_step p ON p.session_turn_state_id=latest.state
         EXCEPT SELECT i.session_turn_state_id,i.position FROM latest
         CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=latest.state
-        WHERE i.status!='interrupted')
-    SELECT latest.turn,p.position,p.revision,p.status,p.view FROM open
-    JOIN latest ON latest.state=open.state
+        WHERE i.status!='interrupted')" => RECORD,
+    "FROM open JOIN latest t ON t.state=open.state
     JOIN session_turn_step p ON p.session_turn_state_id=open.state AND p.position=open.position
-    WHERE p.iteration_id IS NULL ORDER BY p.position";
+    WHERE p.iteration_id IS NULL ORDER BY p.position"
+);
 
 /// The steps of the latest attempt of each turn that have no saved model call. The positions
 /// come from the short columns, so that no other step view is read.
@@ -200,12 +245,10 @@ pub(crate) fn unfinished_on(
 ) -> Result<BTreeMap<String, Vec<ReplayIteration>>> {
     let mut found = BTreeMap::<String, Vec<ReplayIteration>>::new();
     for batch in ids.chunks(500) {
-        for (turn, step) in rows(db, UNFINISHED, [serde_json::to_string(batch)?], |r| {
-            let turn: String = r.get(0)?;
-            let step = unfinished(r.get(1)?, record(r, &turn)?);
-            Ok((turn, step))
-        })? {
-            found.entry(turn).or_default().push(step);
+        for mut row in UNFINISHED.all(db, [serde_json::to_string(batch)?])? {
+            let position = i64::try_from(row.head.position).unwrap_or(i64::MAX);
+            let step = unfinished(position, row.take_record());
+            found.entry(row.head.turn).or_default().push(step);
         }
     }
     Ok(found)

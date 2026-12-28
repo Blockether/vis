@@ -1,69 +1,139 @@
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::sql;
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, blob_text, json_col, one, read_word, rows};
-use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
-use serde_json::json;
+use crate::{Error, Result, SqliteStore, one, rows};
+use rusqlite::{Connection, params, params_from_iter, types::Value as Sql};
 use std::collections::BTreeMap;
 use vis_contract::council::{
     CouncilEntry, CouncilOrigin, CouncilReply, CouncilReplyState, CouncilSource, CouncilThread,
 };
 
-fn read_source(r: &Row<'_>) -> rusqlite::Result<CouncilSource> {
-    Ok(read_word(r, "source", CouncilSource::from_wire)?.unwrap_or_default())
+const ENTRY: Columns<CouncilEntry> = columns!(CouncilEntry {
+    entry_id: "e.id",
+    thread_id: "coalesce(e.thread_id,e.id)",
+    space_id: "e.space_id",
+    author_session_id: "e.author_sid" => Cells::id,
+    content: "e.content",
+    created_at: "e.created_at",
+    source: "e.source" => source,
+    source_ref: "e.source_ref" => origin,
+    title: "e.title",
+    reply_to: "e.reply_to",
+    reply_required: "e.reply_required" => reply_required,
+} with { ping: Vec::new(), replies: None, tasks: None });
+const ENTRY_BY_ID: Select<CouncilEntry> = select!(ENTRY, "FROM council_entry e WHERE e.id=?1");
+const ENTRY_PAGE: Select<CouncilEntry> = select!(
+    ENTRY,
+    "FROM council_entry e WHERE e.space_id=?1 AND e.id>?2 AND (?4 IS NULL OR e.thread_id=?4 OR e.id=?4)
+     ORDER BY e.id LIMIT ?3"
+);
+
+const REPLAY: Columns<CouncilReplay> = columns!(CouncilReplay {
+    fingerprint: "e.fingerprint",
+    entry: ENTRY.list => ENTRY.read,
+} with { inserted: false });
+const REPLAY_BY_KEY: Select<CouncilReplay> = select!(
+    REPLAY,
+    "FROM council_entry e WHERE e.author_sid=?1 AND e.idempotency_key=?2"
+);
+
+const PING: Columns<(u64, CouncilReply)> = columns!(("entry_id", REPLY.list => REPLY.read));
+const REPLY: Columns<CouncilReply> = columns!(CouncilReply {
+    session_id: "recipient_sid" => Cells::id,
+    state: "state" => state,
+    reply_entry_id: "reply_entry_id",
+    delivered_turn_id: "delivered_turn_id" => Cells::id_or_none,
+    delivered_at: "delivered_at",
+});
+
+const THREAD: Columns<CouncilThread> = columns!(CouncilThread {
+    thread_id: "id",
+    title: "title",
+    author_session_id: "author_sid" => Cells::id,
+    created_at: "created_at",
+});
+const THREADS: Select<CouncilThread> = select!(
+    THREAD,
+    "FROM council_entry WHERE space_id=?1 AND id>?2 AND thread_id IS NULL ORDER BY id LIMIT ?3"
+);
+
+const PENDING: Columns<CouncilPending> = columns!(CouncilPending {
+    entry_id: "e.id",
+    thread_id: "coalesce(e.thread_id,e.id)",
+    space_id: "e.space_id",
+    author_session_id: "e.author_sid",
+    created_at: "e.created_at",
+    source: "e.source" => source,
+    source_ref: "e.source_ref" => origin,
+    reply_required: "e.reply_required",
+    reply_to: "e.reply_to",
+    content: "substr(e.content,1,1025)",
+    content_bytes: "length(CAST(e.content AS BLOB))",
+});
+/// A ping waits for any turn of its recipient. State, not a cursor, stops a second delivery.
+const PENDING_OF_SESSION: Select<CouncilPending> = select!(
+    PENDING,
+    "FROM council_ping p JOIN council_entry e ON e.id=p.entry_id
+     WHERE p.recipient_sid=?1 AND p.space_id=?2 AND p.state='pending' ORDER BY p.entry_id LIMIT ?3"
+);
+
+const OBLIGATION: Columns<CouncilObligation> = columns!(CouncilObligation {
+    entry_id: "e.id",
+    thread_id: "coalesce(e.thread_id,e.id)",
+    space_id: "e.space_id",
+    created_at: "e.created_at",
+    reply_required: "e.reply_required",
+    state: "p.state" => ping_state,
+    reply_entry_id: "p.reply_entry_id",
+    has_reply: "EXISTS(SELECT 1 FROM council_ping r WHERE r.entry_id=e.id AND r.reply_entry_id IS NOT NULL)",
+});
+
+const OPEN_REQUEST: Columns<OpenRequest> = columns!(OpenRequest {
+    entry_id: "e.id",
+    thread_id: "coalesce(e.thread_id,e.id)",
+    author_session_id: "e.author_sid",
+});
+const REQUESTS_OF_TURN: Select<OpenRequest> = select!(
+    OPEN_REQUEST,
+    "FROM council_ping p JOIN council_entry e ON e.id=p.entry_id
+     WHERE p.recipient_sid=?1 AND p.delivered_turn_id=?2 AND p.space_id=?3
+     AND p.state='delivered' AND p.reply_entry_id IS NULL AND e.reply_required=1
+     ORDER BY p.entry_id LIMIT 256"
+);
+
+fn source(cells: &mut Cells<'_>) -> rusqlite::Result<CouncilSource> {
+    Ok(cells.word(CouncilSource::from_wire)?.unwrap_or_default())
 }
 
 /// An old entry can name its source in another shape. Such an entry has no source.
-fn read_origin(r: &Row<'_>) -> rusqlite::Result<Option<CouncilOrigin>> {
-    let origin = json_col(r, "source_ref")?;
-    Ok(origin.and_then(|origin| serde_json::from_value(origin).ok()))
+fn origin(cells: &mut Cells<'_>) -> rusqlite::Result<Option<CouncilOrigin>> {
+    cells.json_or(|origin| serde_json::from_value(origin).ok())
 }
 
-fn entry(r: &Row<'_>) -> rusqlite::Result<CouncilEntry> {
-    let id = r.get("id")?;
-    Ok(CouncilEntry {
-        entry_id: id,
-        thread_id: r.get::<_, Option<u64>>("thread_id")?.unwrap_or(id),
-        space_id: r.get("space_id")?,
-        author_session_id: r.get::<_, String>("author_sid")?.into(),
-        content: blob_text(r, "content")?.unwrap_or_default(),
-        created_at: r.get("created_at")?,
-        source: read_source(r)?,
-        source_ref: read_origin(r)?,
-        ping: vec![],
-        replies: None,
-        title: r.get("title")?,
-        reply_to: r.get("reply_to")?,
-        reply_required: r.get::<_, bool>("reply_required")?.then_some(true),
-        tasks: None,
-    })
+fn reply_required(cells: &mut Cells<'_>) -> rusqlite::Result<Option<bool>> {
+    Ok(cells.get::<bool>()?.then_some(true))
 }
+
+fn ping_state(cells: &mut Cells<'_>) -> rusqlite::Result<Option<CouncilReplyState>> {
+    cells.word(CouncilReplyState::from_wire)
+}
+
+fn state(cells: &mut Cells<'_>) -> rusqlite::Result<CouncilReplyState> {
+    Ok(ping_state(cells)?.unwrap_or(CouncilReplyState::Pending))
+}
+
 fn marks(n: usize) -> String {
     std::iter::repeat_n("?", n).collect::<Vec<_>>().join(",")
 }
 fn hydrate(db: &Connection, mut entries: Vec<CouncilEntry>) -> Result<Vec<CouncilEntry>> {
     for batch in entries.chunks_mut(500) {
-        let pings = rows(
-            db,
-            &format!(
-                "{} WHERE entry_id IN ({}) ORDER BY entry_id,recipient_sid",
-                sql::COUNCIL_PINGS,
-                marks(batch.len())
-            ),
-            params_from_iter(batch.iter().map(|e| e.entry_id)),
-            |r| {
-                Ok((
-                    r.get::<_, u64>(0)?,
-                    CouncilReply {
-                        session_id: r.get::<_, String>(1)?.into(),
-                        state: read_word(r, "state", CouncilReplyState::from_wire)?
-                            .unwrap_or(CouncilReplyState::Pending),
-                        reply_entry_id: r.get(3)?,
-                        delivered_turn_id: r.get::<_, Option<String>>(4)?.map(Into::into),
-                        delivered_at: r.get(5)?,
-                    },
-                ))
-            },
-        )?;
+        let sql = format!(
+            "SELECT {} FROM council_ping WHERE entry_id IN ({}) ORDER BY entry_id,recipient_sid",
+            PING.list,
+            marks(batch.len())
+        );
+        let ids = params_from_iter(batch.iter().map(|e| e.entry_id));
+        let pings = rows(db, &sql, ids, |r| PING.row(r))?;
         let mut by_entry = BTreeMap::<u64, Vec<_>>::new();
         for (id, p) in pings {
             by_entry.entry(id).or_default().push(p);
@@ -77,19 +147,21 @@ fn hydrate(db: &Connection, mut entries: Vec<CouncilEntry>) -> Result<Vec<Counci
     Ok(entries)
 }
 fn get(db: &Connection, id: u64) -> Result<Option<CouncilEntry>> {
-    Ok(hydrate(db, rows(db, sql::COUNCIL_GET, [id], entry)?)?.pop())
+    Ok(hydrate(db, ENTRY_BY_ID.all(db, [id])?)?.pop())
 }
 fn replay(db: &Connection, sid: &str, key: &str) -> Result<Option<CouncilReplay>> {
-    let Some((fingerprint, e)) = one(db, sql::COUNCIL_REPLAY, params![sid, key], |r| {
-        Ok((r.get("fingerprint")?, entry(r)?))
-    })?
+    let Some(CouncilReplay {
+        fingerprint,
+        entry,
+        inserted,
+    }) = REPLAY_BY_KEY.one(db, [sid, key])?
     else {
         return Ok(None);
     };
-    Ok(hydrate(db, vec![e])?.pop().map(|entry| CouncilReplay {
+    Ok(hydrate(db, vec![entry])?.pop().map(|entry| CouncilReplay {
         fingerprint,
         entry,
-        inserted: false,
+        inserted,
     }))
 }
 
@@ -101,8 +173,8 @@ impl SqliteStore {
     ) -> vis_store::Result<BTreeMap<i64, CouncilObligation>> {
         self.read(|db|{
             let mut out=BTreeMap::new();for ids in unique_ids(ids).chunks(500){
-                let sql=format!("SELECT e.id,coalesce(e.thread_id,e.id),e.space_id,e.created_at,e.reply_required,p.state,p.reply_entry_id,EXISTS(SELECT 1 FROM council_ping r WHERE r.entry_id=e.id AND r.reply_entry_id IS NOT NULL) FROM council_entry e LEFT JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=? WHERE e.id IN ({})",marks(ids.len()));
-                for r in rows(db,&sql,id_args(sid,ids),|r|Ok(CouncilObligation{entry_id:r.get(0)?,thread_id:r.get(1)?,space_id:r.get(2)?,created_at:r.get(3)?,reply_required:r.get(4)?,state:read_word(r,"state",CouncilReplyState::from_wire)?,reply_entry_id:r.get(6)?,has_reply:r.get(7)?}))?{out.insert(r.entry_id,r);}
+                let sql=format!("SELECT {} FROM council_entry e LEFT JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=? WHERE e.id IN ({})",OBLIGATION.list,marks(ids.len()));
+                for r in rows(db,&sql,id_args(sid,ids),|r| OBLIGATION.row(r))?{out.insert(r.entry_id,r);}
             }Ok(out)
         })
     }
@@ -170,25 +242,35 @@ impl SqliteStore {
         group: &str,
         recipient: &str,
     ) -> vis_store::Result<Option<NewCouncilEntry>> {
-        self.read(|db| one(db, "SELECT e.* FROM council_entry e
-            JOIN council_ping p ON p.entry_id=e.id AND p.space_id=e.space_id
-            WHERE e.id=?1 AND e.space_id=?2 AND p.recipient_sid=?3
-            AND e.source='host' AND e.source_ref IS NULL
-            AND e.thread_id IS NULL AND e.reply_to IS NULL
-            AND NOT EXISTS (SELECT 1 FROM council_ping q WHERE q.entry_id=e.id AND q.recipient_sid<>?3)",
-            params![id,group,recipient], |r| {
-                let root = entry(r)?;
-                Ok(NewCouncilEntry {
-    activation_id: r.get("activation_id")?,
-    source: root.source,
-    title: root.title,
-    content: root.content,
-    reply_required: root.reply_required == Some(true),
-    created_at: root.created_at,
-    fingerprint: r.get("fingerprint")?,
-    ..NewCouncilEntry::new(group.to_owned(), root.author_session_id.to_string(), r.get("idempotency_key")?)
-})
+        const DIRECT: Columns<(String, String, CouncilReplay)> =
+            columns!(("e.activation_id", "e.idempotency_key", REPLAY.list => REPLAY.read));
+        const DIRECT_ROOT: Select<(String, String, CouncilReplay)> = select!(
+            DIRECT,
+            "FROM council_entry e JOIN council_ping p ON p.entry_id=e.id AND p.space_id=e.space_id
+             WHERE e.id=?1 AND e.space_id=?2 AND p.recipient_sid=?3
+             AND e.source='host' AND e.source_ref IS NULL
+             AND e.thread_id IS NULL AND e.reply_to IS NULL
+             AND NOT EXISTS (SELECT 1 FROM council_ping q WHERE q.entry_id=e.id AND q.recipient_sid<>?3)"
+        );
+        self.read(|db| {
+            let root = DIRECT_ROOT.one(db, params![id, group, recipient])?;
+            Ok(root.map(|(activation_id, key, root)| {
+                let CouncilReplay {
+                    fingerprint, entry, ..
+                } = root;
+                let author = entry.author_session_id.to_string();
+                NewCouncilEntry {
+                    activation_id,
+                    source: entry.source,
+                    title: entry.title,
+                    content: entry.content,
+                    reply_required: entry.reply_required == Some(true),
+                    created_at: entry.created_at,
+                    fingerprint,
+                    ..NewCouncilEntry::new(group.to_owned(), author, key)
+                }
             }))
+        })
     }
 
     /// Check authority on every write attempt. The guard must not block or reenter the store.
@@ -210,7 +292,7 @@ impl SqliteStore {
         let source_ref = e
             .source_ref
             .as_ref()
-            .map(|origin| crate::payload::pack(&json!(origin)))
+            .map(serde_json::to_string)
             .transpose()?;
         self.write(|db| {
             if let Some(hit) = replay(db, &e.author_session_id, &e.idempotency_key)? {
@@ -328,7 +410,7 @@ impl CouncilStore for SqliteStore {
     ) -> vis_store::Result<Vec<CouncilEntry>> {
         self.read(|db| {
             let args = params![gid, after, limit, thread];
-            hydrate(db, rows(db, sql::COUNCIL_PAGE, args, entry)?)
+            hydrate(db, ENTRY_PAGE.all(db, args)?)
         })
     }
 
@@ -338,16 +420,7 @@ impl CouncilStore for SqliteStore {
         after: u64,
         limit: u64,
     ) -> vis_store::Result<Vec<CouncilThread>> {
-        self.read(|db| {
-            rows(db, sql::COUNCIL_ROOTS, params![gid, after, limit], |r| {
-                Ok(CouncilThread {
-                    thread_id: r.get(0)?,
-                    title: r.get(1)?,
-                    author_session_id: r.get::<_, String>(2)?.into(),
-                    created_at: r.get(3)?,
-                })
-            })
-        })
+        self.read(|db| THREADS.all(db, params![gid, after, limit]))
     }
 
     fn council_pending(
@@ -356,23 +429,7 @@ impl CouncilStore for SqliteStore {
         gid: &str,
         limit: i64,
     ) -> vis_store::Result<Vec<CouncilPending>> {
-        self.read(|db| {
-            rows(db, sql::COUNCIL_PENDING, params![sid, gid, limit], |r| {
-                Ok(CouncilPending {
-                    entry_id: r.get(0)?,
-                    thread_id: r.get(1)?,
-                    space_id: r.get(2)?,
-                    author_session_id: r.get(3)?,
-                    created_at: r.get(4)?,
-                    source: read_source(r)?,
-                    source_ref: read_origin(r)?,
-                    reply_required: r.get(7)?,
-                    reply_to: r.get(8)?,
-                    content: r.get(9)?,
-                    content_bytes: r.get(10)?,
-                })
-            })
-        })
+        self.read(|db| PENDING_OF_SESSION.all(db, params![sid, gid, limit]))
     }
 
     /// Read only the obligations already delivered to this active session.
@@ -382,24 +439,7 @@ impl CouncilStore for SqliteStore {
         turn: &str,
         group: &str,
     ) -> vis_store::Result<Vec<OpenRequest>> {
-        self.read(|db| {
-            rows(
-                db,
-                "SELECT e.id,coalesce(e.thread_id,e.id),e.author_sid FROM council_ping p
-             JOIN council_entry e ON e.id=p.entry_id
-             WHERE p.recipient_sid=?1 AND p.delivered_turn_id=?2 AND p.space_id=?3
-             AND p.state='delivered' AND p.reply_entry_id IS NULL AND e.reply_required=1
-             ORDER BY p.entry_id LIMIT 256",
-                params![sid, turn, group],
-                |r| {
-                    Ok(OpenRequest {
-                        entry_id: r.get(0)?,
-                        thread_id: r.get(1)?,
-                        author_session_id: r.get(2)?,
-                    })
-                },
-            )
-        })
+        self.read(|db| REQUESTS_OF_TURN.all(db, [sid, turn, group]))
     }
 
     fn council_unanswered(&self, sid: &str, ids: &[i64]) -> vis_store::Result<Vec<i64>> {

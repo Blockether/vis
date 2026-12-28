@@ -1,7 +1,8 @@
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::sql;
 use crate::types::*;
-use crate::{Result, SqliteStore, column_error, json_col, new_id, now_ms, one, read_word, rows};
-use rusqlite::{Connection, Row, params, params_from_iter, types::ValueRef};
+use crate::{Result, SqliteStore, new_id, now_ms, one, rows};
+use rusqlite::{Connection, params, types::ValueRef};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -20,29 +21,103 @@ fn now() -> u64 {
     u64::try_from(now_ms()).unwrap_or(0)
 }
 
-const COLUMNS: &str = "session_id,parent_id,leader_id,team_id,task,role,status,iterations_used,inherited_turns,spawn_fingerprint,created_at,resumed_turns,resumed_at,title,result,outcome,finished_at,ordinal,after,runs,worked_ms,turn_ids,started_at";
+const STORED: Columns<AgentRow> = columns!(AgentRow {
+    session_id: "session_id",
+    parent_id: "parent_id",
+    leader_id: "leader_id",
+    team_id: "team_id",
+    task: "task",
+    role: "role" => role,
+    status: "status" => status,
+    iterations_used: "iterations_used",
+    inherited_turns: "inherited_turns",
+    spawn_fingerprint: "spawn_fingerprint",
+    created_at: "created_at",
+    resumed_turns: "resumed_turns",
+    resumed_at: "resumed_at",
+    title: "title",
+    result: "result",
+    outcome: "outcome" => outcome,
+    finished_at: "finished_at",
+    id: "ordinal" => agent_ref,
+    after: "after" => after,
+    runs: "runs" => Cells::list,
+    worked_ms: "worked_ms",
+    turn_ids: "turn_ids" => Cells::list,
+    started_at: "started_at",
+} with { busy_started_at: None, elapsed_ms: 0 });
+/// The stored row with the work that runs now.
+const AGENT: Columns<AgentRow> = Columns {
+    list: STORED.list,
+    read: |cells| {
+        let mut row = (STORED.read)(cells)?;
+        row.busy_started_at = busy_started_at(row.status, row.started_at, row.finished_at);
+        row.elapsed_ms = elapsed_ms(row.worked_ms, row.busy_started_at, now());
+        Ok(row)
+    },
+};
+const AGENT_BY_ID: Select<AgentRow> = select!(AGENT, "FROM session_agent WHERE session_id=?1");
+const AGENT_BY_KEY: Select<AgentRow> = select!(
+    AGENT,
+    "FROM session_agent WHERE parent_id=?1 AND spawn_key=?2"
+);
+const AGENTS_OF: Select<AgentRow> = select!(
+    AGENT,
+    "FROM session_agent WHERE session_id IN (SELECT value FROM json_each(?1)) ORDER BY session_id"
+);
+// One statement for one leader and for all leaders would read the whole table.
+pub(crate) const AGENTS_OF_LEADER: Select<AgentRow> = select!(
+    AGENT,
+    "FROM session_agent WHERE leader_id=?1 ORDER BY created_at,ordinal,session_id"
+);
+const ALL_AGENTS: Select<AgentRow> = select!(
+    AGENT,
+    "FROM session_agent ORDER BY created_at,ordinal,session_id"
+);
 
-fn read_json<T: serde::de::DeserializeOwned>(
-    r: &Row<'_>,
-    col: &str,
-) -> rusqlite::Result<Option<T>> {
-    let raw: Option<String> = r.get(col)?;
-    raw.as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(|e| column_error(r, col, e))
+/// The work of an agent, for the clocks of its teams.
+struct Work {
+    team_id: String,
+    turn_ids: Vec<String>,
+    status: AgentStatus,
+    started_at: Option<u64>,
+    finished_at: Option<u64>,
+    runs: Vec<AgentRun>,
 }
 
-fn read_status(r: &Row<'_>) -> rusqlite::Result<AgentStatus> {
-    read_word(r, "status", AgentStatus::from_wire)?
-        .ok_or_else(|| column_error(r, "status", rusqlite::types::FromSqlError::InvalidType))
+const WORK: Columns<Work> = columns!(Work {
+    team_id: "team_id",
+    turn_ids: "turn_ids" => Cells::list,
+    status: "status" => status,
+    started_at: "started_at",
+    finished_at: "finished_at",
+    runs: "runs" => Cells::list,
+});
+const WORK_OF_LEADER: Select<Work> = select!(WORK, "FROM session_agent WHERE leader_id=?1");
+
+fn status(cells: &mut Cells<'_>) -> rusqlite::Result<AgentStatus> {
+    cells
+        .word(AgentStatus::from_wire)?
+        .ok_or_else(|| cells.refuse(rusqlite::types::FromSqlError::InvalidType))
+}
+
+fn outcome(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AgentOutcome>> {
+    cells.word(AgentOutcome::from_wire)
 }
 
 /// The column has no check, so an old row can hold any text. Such a row has no role.
-fn read_role(r: &Row<'_>) -> rusqlite::Result<Option<AgentRole>> {
-    let text = r.get_ref("role")?.as_str_or_null();
-    let text = text.map_err(|error| column_error(r, "role", error))?;
-    Ok(text.and_then(AgentRole::from_wire))
+fn role(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AgentRole>> {
+    Ok(cells.text()?.and_then(AgentRole::from_wire))
+}
+
+fn agent_ref(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AgentRef>> {
+    let ordinal: Option<u64> = cells.get()?;
+    Ok(ordinal.and_then(AgentRef::new))
+}
+
+fn after(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<AgentRef>> {
+    let tasks: Vec<u64> = cells.list()?;
+    Ok(tasks.into_iter().filter_map(AgentRef::new).collect())
 }
 
 fn encode_checkpoint(value: &Value) -> Result<Vec<u8>> {
@@ -50,19 +125,13 @@ fn encode_checkpoint(value: &Value) -> Result<Vec<u8>> {
         .map_err(|error| StoreError::Codec(Box::new(error)).into())
 }
 
-fn read_checkpoint(row: &Row<'_>) -> rusqlite::Result<Option<Value>> {
-    let ValueRef::Blob(data) = row.get_ref("checkpoint")? else {
-        return json_col(row, "checkpoint");
-    };
-    if data.is_empty() {
+/// An empty blob is no checkpoint.
+fn checkpoint(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Value>> {
+    let cell = cells.raw()?;
+    if cell == ValueRef::Blob(&[]) {
         return Ok(None);
     }
-    let bytes =
-        vis_codec::compression::decompress(data, vis_codec::compression::MAX_EXPANDED_BYTES)
-            .map_err(|error| column_error(row, "checkpoint", error))?;
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|error| column_error(row, "checkpoint", error))
+    cells.unpack(cell, |text| serde_json::from_slice(text))
 }
 
 fn compact_checkpoint(db: &Connection, id: i64, project: fn(Value) -> Option<Value>) -> Result<()> {
@@ -91,79 +160,74 @@ fn busy_started_at(status: AgentStatus, start: Option<u64>, end: Option<u64>) ->
     }
 }
 
-fn agent_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
-    let started_at = r.get("started_at")?;
-    let finished_at = r.get("finished_at")?;
-    let status = read_status(r)?;
-    let worked_ms = r.get("worked_ms")?;
-    let busy_started_at = busy_started_at(status, started_at, finished_at);
-    Ok(AgentRow {
-        session_id: r.get("session_id")?,
-        parent_id: r.get("parent_id")?,
-        leader_id: r.get("leader_id")?,
-        team_id: r.get("team_id")?,
-        task: r.get("task")?,
-        role: read_role(r)?,
-        iterations_used: r.get("iterations_used")?,
-        inherited_turns: r.get("inherited_turns")?,
-        spawn_fingerprint: r.get("spawn_fingerprint")?,
-        created_at: r.get("created_at")?,
-        resumed_turns: r.get("resumed_turns")?,
-        resumed_at: r.get("resumed_at")?,
-        title: r.get("title")?,
-        result: r.get("result")?,
-        outcome: read_word(r, "outcome", AgentOutcome::from_wire)?,
-        id: r.get::<_, Option<u64>>("ordinal")?.and_then(AgentRef::new),
-        after: read_json::<Vec<u64>>(r, "after")?
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(AgentRef::new)
-            .collect(),
-        runs: read_json(r, "runs")?.unwrap_or_default(),
-        worked_ms,
-        turn_ids: read_json(r, "turn_ids")?.unwrap_or_default(),
-        started_at,
-        finished_at,
-        busy_started_at,
-        elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now()),
-        status,
-    })
-}
-
-/// The agents of one leader, or of all leaders. One statement for both would read the whole table.
-pub(crate) fn list_sql(is_one_leader: bool) -> String {
-    let only = if is_one_leader {
-        "WHERE leader_id=?1"
-    } else {
-        ""
-    };
-    format!("SELECT {COLUMNS} FROM session_agent {only} ORDER BY created_at,ordinal,session_id")
-}
-
-fn agent_info(db: &Connection, sid: &str) -> Result<Option<AgentRow>> {
-    one(db, sql::AGENT_INFO, [sid], agent_row)
+pub(crate) fn agent_info(db: &Connection, sid: &str) -> Result<Option<AgentRow>> {
+    AGENT_BY_ID.one(db, [sid])
 }
 
 fn agent_spawned(db: &Connection, parent: &str, key: &str) -> Result<Option<AgentRow>> {
-    one(db, sql::AGENT_SPAWN_KEY, params![parent, key], agent_row)
+    AGENT_BY_KEY.one(db, [parent, key])
 }
 
-pub(crate) fn agent_many(db: &Connection, ids: &str) -> Result<BTreeMap<String, AgentRow>> {
-    Ok(rows(db,&format!("SELECT {COLUMNS} FROM session_agent WHERE session_id IN (SELECT value FROM json_each(?1))"),[ids],agent_row)?.into_iter().map(|a|(a.session_id.clone(),a)).collect())
+pub(crate) fn team_count(db: &Connection, leader: &str) -> Result<TeamCounts> {
+    let count = one(
+        db,
+        "SELECT count(*),coalesce(sum(status IN (?2,?3)),0) FROM session_agent WHERE leader_id=?1",
+        [
+            leader,
+            AgentStatus::Queued.wire(),
+            AgentStatus::Running.wire(),
+        ],
+        |r| {
+            let (total, active) = (r.get(0)?, r.get(1)?);
+            Ok(TeamCounts { total, active })
+        },
+    )?;
+    Ok(count.unwrap_or_default())
 }
 
-pub(crate) fn team_counts(db: &Connection, ids: &str) -> Result<BTreeMap<String, TeamCounts>> {
-    Ok(rows(db,"SELECT leader_id,count(*),sum(status IN (?2,?3)) FROM session_agent WHERE leader_id IN (SELECT value FROM json_each(?1)) GROUP BY leader_id",params![ids,AgentStatus::Queued.wire(),AgentStatus::Running.wire()],|r|Ok((r.get(0)?,TeamCounts{total:r.get(1)?,active:r.get(2)?})))?.into_iter().collect())
+/// The page of a session in a list that is sorted by session ID.
+fn page_of<'a>(
+    by_id: &'a mut [&mut SessionPageFacts],
+    id: &str,
+) -> Option<&'a mut SessionPageFacts> {
+    let place = by_id.binary_search_by(|page| page.session.id.as_str().cmp(id));
+    by_id.get_mut(place.ok()?).map(|page| &mut **page)
 }
 
-impl SqliteStore {
-    pub fn agent_team_counts(
-        &self,
-        ids: &[String],
-    ) -> vis_store::Result<BTreeMap<String, TeamCounts>> {
-        let ids = serde_json::to_string(ids)?;
-        self.read(|db| team_counts(db, &ids))
+/// Add the agent row and the team of each session.
+pub(crate) fn add_agents(db: &Connection, pages: &mut [SessionPageFacts]) -> Result<()> {
+    if pages.is_empty() {
+        return Ok(());
     }
+    let mut by_id: Vec<_> = pages.iter_mut().collect();
+    by_id.sort_unstable_by(|a, b| a.session.id.cmp(&b.session.id));
+    let ids: Vec<_> = by_id.iter().map(|page| &page.session.id).collect();
+    let ids = serde_json::to_string(&ids)?;
+    for agent in AGENTS_OF.all(db, [&ids])? {
+        if let Some(page) = page_of(&mut by_id, &agent.session_id) {
+            page.agent = Some(agent);
+        }
+    }
+    let teams = rows(
+        db,
+        "SELECT leader_id,count(*),sum(status IN (?2,?3)) FROM session_agent
+         WHERE leader_id IN (SELECT value FROM json_each(?1)) GROUP BY leader_id",
+        [
+            ids.as_str(),
+            AgentStatus::Queued.wire(),
+            AgentStatus::Running.wire(),
+        ],
+        |r| {
+            let (total, active) = (r.get(1)?, r.get(2)?);
+            Ok((r.get::<_, String>(0)?, TeamCounts { total, active }))
+        },
+    )?;
+    for (leader, team) in teams {
+        if let Some(page) = page_of(&mut by_id, &leader) {
+            page.team = team;
+        }
+    }
+    Ok(())
 }
 
 impl SqliteStore {
@@ -235,35 +299,18 @@ fn merge_clock(spans: &mut [Span]) -> Option<Span> {
 
 pub(crate) fn refresh_teams(db: &Connection, leader: &str) -> Result<()> {
     let mut teams = BTreeMap::<String, Vec<Span>>::new();
-    for (team, turns, spans) in rows(
-        db,
-        "SELECT team_id,turn_ids,status,started_at,finished_at,runs FROM session_agent WHERE leader_id=?1",
-        [leader],
-        |r| {
-            let status = read_status(r)?;
-            let start: Option<u64> = r.get("started_at")?;
-            let end: Option<u64> = r.get("finished_at")?;
-            let runs: Vec<AgentRun> = read_json(r, "runs")?.unwrap_or_default();
-            let mut spans = runs
-                .into_iter()
-                .map(|run| (run.start, Some(run.end)))
-                .collect::<Vec<_>>();
-            if let Some(from) = busy_started_at(status, start, end) {
-                spans.push((from, None));
-            } else if let (Some(from), Some(to)) = (start, end) {
-                spans.push((from, Some(to.max(from))));
-            }
-            Ok((
-                r.get::<_, String>("team_id")?,
-                read_json::<Vec<String>>(r, "turn_ids")?.unwrap_or_default(),
-                spans,
-            ))
-        },
-    )? {
-        if turns.is_empty() {
-            teams.entry(team).or_default().extend(spans);
+    for work in WORK_OF_LEADER.all(db, [leader])? {
+        let runs = work.runs.into_iter();
+        let mut spans: Vec<Span> = runs.map(|run| (run.start, Some(run.end))).collect();
+        if let Some(from) = busy_started_at(work.status, work.started_at, work.finished_at) {
+            spans.push((from, None));
+        } else if let (Some(from), Some(to)) = (work.started_at, work.finished_at) {
+            spans.push((from, Some(to.max(from))));
+        }
+        if work.turn_ids.is_empty() {
+            teams.entry(work.team_id).or_default().extend(spans);
         } else {
-            for turn in turns {
+            for turn in work.turn_ids {
                 teams.entry(turn).or_default().extend_from_slice(&spans);
             }
         }
@@ -295,9 +342,16 @@ impl AgentStore for SqliteStore {
 
     fn agent_list(&self, leader: Option<&str>) -> vis_store::Result<Vec<AgentRow>> {
         self.read(|db| {
-            let sql = list_sql(leader.is_some());
-            rows(db, &sql, params_from_iter(leader), agent_row)
+            leader.map_or_else(
+                || ALL_AGENTS.all(db, []),
+                |leader| AGENTS_OF_LEADER.all(db, [leader]),
+            )
         })
+    }
+
+    fn agents_of(&self, sessions: &[String]) -> vis_store::Result<Vec<AgentRow>> {
+        let ids = serde_json::to_string(sessions)?;
+        self.read(|db| AGENTS_OF.all(db, [ids]))
     }
 
     fn agent_latest_notes(
@@ -335,7 +389,7 @@ impl AgentStore for SqliteStore {
                 db,
                 "SELECT checkpoint FROM session_agent WHERE session_id=?1",
                 [sid],
-                read_checkpoint,
+                |r| checkpoint(&mut Cells::new(r)),
             )?
             .flatten())
         })
@@ -390,7 +444,7 @@ impl AgentStore for SqliteStore {
 
     fn agent_claim_iteration(&self, sid: &str) -> vis_store::Result<AgentClaim> {
         self.write(|db| {
-            let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<u64>>(1)?,read_status(r)?)))?;
+            let before=one(db,"SELECT leader_id,started_at,status FROM session_agent WHERE session_id=?1",[sid],|r| {let mut cells=Cells::new(r); Ok((cells.get::<String>()?,cells.get::<Option<u64>>()?,status(&mut cells)?))})?;
             let Some((leader, start, status))=before else{return Ok(AgentClaim::Missing)};
             if status==AgentStatus::Cancelled {return Ok(AgentClaim::Cancelled)}
             let ended=AgentRunStatus::of(status).is_some();
@@ -519,17 +573,13 @@ fn add_steps(db: &Connection, turn: &str, out: &mut Vec<AgentMoment>) -> Result<
             });
         }
     };
-    let steps = rows(db, sql::AGENT_TIMELINE_STEPS, [turn], |r| {
-        let end: Option<u64> = r.get(1)?;
-        let at = end.map_or_else(|| r.get(0), Ok)?;
-        Ok((at, r.get(2)?, json_col(r, "council_publications")?))
-    })?;
-    for (at, note, published) in steps {
-        add(at, AgentMomentKind::Note, note);
-        for entry in published.and_then(publications).unwrap_or_default() {
-            let content = |r: &Row<'_>| crate::blob_text(r, "content");
-            let content = one(db, sql::COUNCIL_GET, [entry.entry_id], content)?;
-            add(at, AgentMomentKind::Message, content.flatten());
+    for step in STEPS_OF_TURN.all(db, [turn])? {
+        let at = step.finished_at.unwrap_or(step.created_at);
+        add(at, AgentMomentKind::Note, step.note);
+        for entry in step.published {
+            let content = "SELECT content FROM council_entry WHERE id=?1";
+            let content = one(db, content, [entry.entry_id], |r| r.get(0))?;
+            add(at, AgentMomentKind::Message, content);
         }
     }
     Ok(())
@@ -541,12 +591,29 @@ struct Published {
     entry_id: i64,
 }
 
-fn publications(stored: Value) -> Option<Vec<Published>> {
-    let Value::Array(entries) = stored else {
-        return None;
-    };
-    let read = |entry| serde_json::from_value(entry).ok();
-    Some(entries.into_iter().filter_map(read).collect())
+/// One model call in the timeline of an agent.
+struct TimelineStep {
+    created_at: u64,
+    finished_at: Option<u64>,
+    note: Option<String>,
+    published: Vec<Published>,
+}
+
+const TIMELINE_STEP: Columns<TimelineStep> = columns!(TimelineStep {
+    created_at: "created_at",
+    finished_at: "finished_at",
+    note: "llm_assistant_prose",
+    published: "council_publications" => published,
+});
+const STEPS_OF_TURN: Select<TimelineStep> = select!(
+    TIMELINE_STEP,
+    "FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position"
+);
+
+/// A publication without an entry is left out.
+fn published(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Published>> {
+    let entries = cells.rows_or(|entry| serde_json::from_value(entry).ok())?;
+    Ok(entries.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -616,41 +683,28 @@ mod tests {
             })
             .unwrap();
         db.session_set_project(&leader, Some(&p.id)).unwrap();
-        let facts = db
-            .session_page_facts(&[
-                leader.clone(),
-                child.clone(),
-                leader.clone(),
-                "missing".into(),
-            ])
-            .unwrap();
-        assert_eq!(facts.len(), 2);
+        let page = |id: &str| db.session_page(id).unwrap();
         for id in [&leader, &child] {
-            let row = &facts[id];
+            let row = page(id).unwrap();
             assert_eq!(row.session, db.session_get(id).unwrap().unwrap());
             assert_eq!(row.state_id, db.session_latest_state_id(id).unwrap());
             assert_eq!(row.agent, db.agent_info(id).unwrap());
-            assert_eq!(
-                row.team,
-                db.agent_team_counts(std::slice::from_ref(id))
-                    .unwrap()
-                    .remove(id)
-                    .unwrap_or_default()
-            );
         }
-        assert_eq!(
-            facts[&leader].session.project_name.as_deref(),
-            Some("facts")
-        );
-        assert_eq!(
-            facts[&leader].team,
-            TeamCounts {
-                active: 1,
-                total: 1
-            }
-        );
-        assert_eq!(facts[&child].root.as_deref(), Some("/work"));
-        assert!(db.session_page_facts(&[]).unwrap().is_empty());
+        let team = page(&leader).unwrap();
+        assert_eq!(team.session.project_name.as_deref(), Some("facts"));
+        assert_eq!((team.team.active, team.team.total), (1, 1));
+        assert_eq!(page(&child).unwrap().root.as_deref(), Some("/work"));
+        assert_eq!(page("missing"), None);
+        let listed = db.session_pages(&SessionListFilter::default()).unwrap();
+        assert_eq!(listed.len(), db.session_list(None).unwrap().len());
+        assert!(listed.contains(&team));
+        for row in listed {
+            assert_eq!(page(&row.session.id), Some(row));
+        }
+        let agents = db.agents_of(&[leader, child.clone(), "missing".into()]);
+        let ids = agents.unwrap().into_iter().map(|agent| agent.session_id);
+        assert_eq!(ids.collect::<Vec<_>>(), [child]);
+        assert!(db.agents_of(&[]).unwrap().is_empty());
     }
 
     #[test]
@@ -879,15 +933,7 @@ mod tests {
                 elapsed_ms: Some(30),
             }
         );
-        assert_eq!(
-            db.agent_team_counts(&[leader])
-                .unwrap()
-                .into_values()
-                .next()
-                .unwrap()
-                .active,
-            0
-        );
+        assert_eq!(db.session_page(&leader).unwrap().unwrap().team.active, 0);
         assert_eq!(
             merge_clock(&mut [(5, Some(14)), (7, Some(21)), (31, None)]),
             Some((16, Some(31)))

@@ -1,42 +1,58 @@
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::sql::{self, READ_MARKS, SPACE_MEMBERS};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn project(r: &Row<'_>) -> rusqlite::Result<ProjectRecord> {
-    Ok(ProjectRecord {
-        id: r.get("id")?,
-        owner_id: r.get("owner_id")?,
-        name: r.get("name")?,
-        color: r.get("color")?,
-        position: r.get("position")?,
-        created_at: r.get("created_at")?,
-        archived_at: r.get("archived_at")?,
-        root: r.get("root")?,
-        session_count: r.get("session_count")?,
-    })
+const PROJECT: Columns<ProjectRecord> = columns!(ProjectRecord {
+    id: "p.id",
+    owner_id: "p.owner_id",
+    name: "p.name",
+    color: "p.color",
+    position: "p.position",
+    created_at: "p.created_at",
+    archived_at: "p.archived_at",
+    root: "p.root",
+    session_count: "(SELECT count(*) FROM session_soul s WHERE s.project_id=p.id)",
+});
+const PROJECT_BY_ID: Select<ProjectRecord> = select!(PROJECT, "FROM project p WHERE p.id=?1");
+const PROJECT_LIST: Select<ProjectRecord> = select!(
+    PROJECT,
+    "FROM project p WHERE p.owner_id=coalesce(?1,'local') AND (?2 IS NULL OR (p.archived_at IS NOT NULL)=?2)
+     ORDER BY p.position,p.created_at"
+);
+const PROJECT_OF_ROOT: Select<ProjectRecord> = select!(
+    PROJECT,
+    "FROM project p WHERE p.owner_id=coalesce(?1,'local') AND p.root=?2"
+);
+
+const SPACE: Columns<Space> = columns!(Space {
+    id: "g.id",
+    owner_id: "g.owner_id",
+    name: "g.name",
+    color: "g.color" => space_color,
+    active_at: "max(g.created_at,coalesce((SELECT max(coalesce(t.created_at,s.created_at)) FROM space_member m
+        JOIN session_soul s ON s.id=m.session_id
+        LEFT JOIN session_state st ON st.session_soul_id=s.id
+        LEFT JOIN session_turn_soul t ON t.session_state_id=st.id WHERE m.space_id=g.id),0))",
+    created_at: "g.created_at",
+    archived_at: "g.archived_at",
+    session_count: "(SELECT count(*) FROM space_member m WHERE m.space_id=g.id)",
+});
+const SPACE_BY_ID: Select<Space> = select!(SPACE, "FROM space g WHERE g.id=?1");
+const SPACE_LIST: Select<Space> = select!(
+    SPACE,
+    "FROM space g WHERE (?1 IS NULL OR g.owner_id=?1) AND (?2 IS NULL OR (g.archived_at IS NOT NULL)=?2)
+     ORDER BY lower(g.name),g.name,g.created_at,g.id"
+);
+
+/// A colour that no client knows shows as slate.
+fn space_color(cells: &mut Cells<'_>) -> rusqlite::Result<SpaceColor> {
+    let color = cells.text()?.and_then(SpaceColor::from_wire);
+    Ok(color.unwrap_or(SpaceColor::Slate))
 }
 
-fn group(r: &Row<'_>) -> rusqlite::Result<Space> {
-    Ok(Space {
-        id: r.get("id")?,
-        owner_id: r.get("owner_id")?,
-        name: r.get("name")?,
-        color: SpaceColor::from_wire(&r.get::<_, String>("color")?).unwrap_or(SpaceColor::Slate),
-        active_at: r.get("active_at")?,
-        created_at: r.get("created_at")?,
-        archived_at: r.get("archived_at")?,
-        session_count: r.get("session_count")?,
-    })
-}
-
-fn get_project(db: &Connection, id: &str) -> Result<Option<ProjectRecord>> {
-    one(db, &sql::project_get(), [id], project)
-}
-fn get_group(db: &Connection, id: &str) -> Result<Option<Space>> {
-    one(db, &sql::space_get(), [id], group)
-}
 fn valid<'a>(v: &'a str, error: &'static str) -> Result<&'a str> {
     if v.trim().is_empty() {
         Err(Error::Invalid(error))
@@ -101,7 +117,7 @@ pub(crate) fn add_to_group(db: &Connection, id: &str, sid: &str) -> Result<bool>
 
 impl NavigationStore for SqliteStore {
     fn project_get(&self, id: &str) -> vis_store::Result<Option<ProjectRecord>> {
-        self.read(|db| get_project(db, id))
+        self.read(|db| PROJECT_BY_ID.one(db, [id]))
     }
 
     fn project_list(
@@ -109,14 +125,7 @@ impl NavigationStore for SqliteStore {
         owner: Option<&str>,
         archive: ArchiveFilter,
     ) -> vis_store::Result<Vec<ProjectRecord>> {
-        self.read(|db| {
-            rows(
-                db,
-                &sql::project_list(),
-                params![owner, archive.condition()],
-                project,
-            )
-        })
+        self.read(|db| PROJECT_LIST.all(db, params![owner, archive.condition()]))
     }
 
     fn project_get_by_root(
@@ -127,7 +136,7 @@ impl NavigationStore for SqliteStore {
         if root.trim().is_empty() {
             return Ok(None);
         }
-        self.read(|db| one(db, &sql::project_root(), params![owner, root], project))
+        self.read(|db| PROJECT_OF_ROOT.one(db, params![owner, root]))
     }
 
     fn project_create(&self, input: &NewProject) -> vis_store::Result<ProjectRecord> {
@@ -139,7 +148,9 @@ impl NavigationStore for SqliteStore {
                 sql::CREATE_PROJECT,
                 params![id, input.owner_id, input.name, input.color, root, now_ms()],
             )?;
-            get_project(db, &id)?.ok_or(Error::Invalid("Missing new project."))
+            PROJECT_BY_ID
+                .one(db, [id])?
+                .ok_or(Error::Invalid("Missing new project."))
         })
     }
 
@@ -160,7 +171,7 @@ impl NavigationStore for SqliteStore {
             return Ok(None);
         }
         self.write(|db| {
-            let Some(before)=get_project(db,id)? else {return Ok(None)};
+            let Some(before)=PROJECT_BY_ID.one(db,[id])? else {return Ok(None)};
             // The host chooses the folder of a member, and no patch can change it.
             if before.owner_id!="local" && input.root.is_some() && input.root!=before.root {
                 return Err(Error::Invalid("The folder of a member project stays."));
@@ -177,13 +188,13 @@ impl NavigationStore for SqliteStore {
                 db.execute("DELETE FROM automation WHERE owner_root=?2 AND (owner_extension,owner_key) IN (SELECT owner_extension,owner_key FROM automation WHERE owner_root=?1)",params![from,to])?;
                 db.execute("UPDATE automation SET owner_root=?2, definition=json_set(definition,'$.target.root',?2),updated_at=max(?3,updated_at+1) WHERE owner_root=?1",params![from,to,now])?;
             }
-            get_project(db,id)
+            PROJECT_BY_ID.one(db,[id])
         })
     }
 
     fn project_delete(&self, id: &str) -> vis_store::Result<bool> {
         self.write(|db| {
-            let project = get_project(db, id)?;
+            let project = PROJECT_BY_ID.one(db, [id])?;
             let n = db.execute("DELETE FROM project WHERE id=?1", [id])?;
             if let Some(root) = project.and_then(|p| p.root) {
                 db.execute("DELETE FROM automation WHERE owner_root=?1", [root])?;
@@ -230,7 +241,7 @@ impl NavigationStore for SqliteStore {
     }
 
     fn space_get(&self, id: &str) -> vis_store::Result<Option<Space>> {
-        self.read(|db| get_group(db, id))
+        self.read(|db| SPACE_BY_ID.one(db, [id]))
     }
 
     fn space_list(
@@ -238,14 +249,7 @@ impl NavigationStore for SqliteStore {
         owner: Option<&str>,
         archive: ArchiveFilter,
     ) -> vis_store::Result<Vec<Space>> {
-        self.read(|db| {
-            rows(
-                db,
-                &sql::space_list(),
-                params![owner, archive.condition()],
-                group,
-            )
-        })
+        self.read(|db| SPACE_LIST.all(db, params![owner, archive.condition()]))
     }
 
     fn space_create(
@@ -259,7 +263,7 @@ impl NavigationStore for SqliteStore {
         self.write(|db| {
             let id=new_id(db)?;
             db.execute("INSERT INTO space(id,owner_id,name,color,created_at) VALUES(?1,coalesce(?2,'local'),?3,?4,?5)",params![id,owner,name,color,now_ms()])?;
-            get_group(db,&id)?.ok_or(Error::Invalid("Missing new group."))
+            SPACE_BY_ID.one(db,[id])?.ok_or(Error::Invalid("Missing new group."))
         })
     }
 
@@ -284,7 +288,7 @@ impl NavigationStore for SqliteStore {
                 archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4 THEN ?5 END WHERE id=?1",
                 params![id, name, color, input.archived, now_ms()],
             )?;
-            get_group(db, id)
+            SPACE_BY_ID.one(db, [id])
         })
     }
 

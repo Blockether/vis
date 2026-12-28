@@ -125,11 +125,9 @@ async fn listed_facts_equal_the_facts_counted_from_each_turn() {
     let expected = store
         .read(|r| {
             let rows = r.db.session_list(None)?;
-            let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
-            let mut pages = r.db.session_page_facts(&ids)?;
             rows.iter()
                 .map(|row| {
-                    let page = pages.remove(&row.id).unwrap();
+                    let page = r.db.session_page(&row.id)?.unwrap();
                     let turns = r.db.session_turns_meta(&row.id)?;
                     Ok(counted(page, row.claimed_at != 0, &turns))
                 })

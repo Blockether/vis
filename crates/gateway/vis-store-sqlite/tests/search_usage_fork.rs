@@ -2,6 +2,7 @@ use serde_json::json;
 use vis_contract::{
     calls::{CacheWarm, StoredCall},
     content::Block,
+    nullable::Nullable,
     steps::StepError,
     usage::{HealthRoot, StoredHealth},
 };
@@ -788,7 +789,7 @@ fn batched_turn_attachments_preserve_rows_without_over_limit_payloads() {
     assert_eq!(limited[&first][1].info, full[&first][1].info);
     assert_eq!(limited[&first][0].info.size, 8);
     assert_eq!(limited[&first][1].info.size, 9);
-    assert_eq!(limited[&first][1].base64, None);
+    assert_eq!(limited[&first][1].base64, Nullable::Absent);
     assert!(
         serde_json::to_value(&limited[&first][1])
             .unwrap()
@@ -878,10 +879,10 @@ fn iteration_attachment_identity_uses_shared_fixture() {
     ] {
         assert_eq!(fields[key], descriptor[key], "{key}");
     }
-    assert_eq!(original.base64, Some(None));
+    assert_eq!(original.base64, Nullable::Null);
     assert!(!meta[&iter][1].has_bytes);
     assert_eq!(
-        batch[&iter][0].base64.as_ref().unwrap().as_deref(),
+        batch[&iter][0].base64.value().map(String::as_str),
         Some("eA==")
     );
     assert!(meta[&iter][0].has_bytes);

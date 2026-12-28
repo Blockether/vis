@@ -10,50 +10,54 @@ pub(super) fn active_session(
     turn: &str,
     state: &TurnStateId,
 ) -> Result<Option<String>> {
-    one(
-        db,
-        &format!(
-            "SELECT st.session_soul_id FROM session_turn_state ts
-             JOIN session_turn_soul q ON q.id=ts.session_turn_soul_id
-             JOIN session_state st ON st.id=q.session_state_id
-             WHERE ts.id=({LATEST_TURN}) AND ts.id=?2 AND ts.status='running'
-               AND NOT EXISTS (SELECT 1 FROM session_state newer
-                   WHERE newer.session_soul_id=st.session_soul_id AND newer.version>st.version)
-               AND NOT EXISTS (SELECT 1 FROM session_turn_soul later
-                   WHERE later.session_state_id=st.id AND later.position>q.position)"
-        ),
-        params![turn, state.as_str()],
-        |r| r.get(0),
-    )
+    const ACTIVE: &str = text!(
+        "SELECT st.session_soul_id FROM session_turn_state ts
+         JOIN session_turn_soul q ON q.id=ts.session_turn_soul_id
+         JOIN session_state st ON st.id=q.session_state_id
+         WHERE ts.id=(",
+        LATEST_TURN,
+        ") AND ts.id=?2 AND ts.status='running'
+           AND NOT EXISTS (SELECT 1 FROM session_state newer
+               WHERE newer.session_soul_id=st.session_soul_id AND newer.version>st.version)
+           AND NOT EXISTS (SELECT 1 FROM session_turn_soul later
+               WHERE later.session_state_id=st.id AND later.position>q.position)"
+    );
+    one(db, ACTIVE, params![turn, state.as_str()], |r| r.get(0))
 }
 
 // Keep only the nearest hit while walking the chain. Read its payload last.
-pub(super) fn latest_sql(column: &str) -> String {
-    format!(
-        "{CHAIN} SELECT {column} FROM session_turn_state WHERE rowid=(
+macro_rules! latest {
+    ($column:literal) => {
+        text!(
+            CHAIN,
+            " SELECT ",
+            $column,
+            " FROM session_turn_state WHERE rowid=(
            SELECT (SELECT s.rowid FROM session_turn_state s
-             INDEXED BY idx_turn_fact_{column}
-             WHERE s.fact_branch=c.id AND s.{column} IS NOT NULL
-             ORDER BY s.fact_position DESC,s.version DESC LIMIT 1) AS candidate FROM chain c
+             INDEXED BY idx_turn_fact_",
+            $column,
+            " WHERE s.fact_branch=c.id AND s.",
+            $column,
+            " IS NOT NULL ORDER BY s.fact_position DESC,s.version DESC LIMIT 1) AS candidate FROM chain c
            WHERE candidate IS NOT NULL ORDER BY depth LIMIT 1)"
-    )
+        )
+    };
 }
-
-fn json(db: &Connection, sid: &str, column: &str) -> Result<Option<Value>> {
-    one(db, &latest_sql(column), [sid], |r| json_col(r, column)).map(Option::flatten)
-}
+const FOLD_REVISION: &str = latest!("fold_revision");
+pub(super) const PRESSURE_MEASUREMENT: &str = latest!("pressure_measurement");
+const PRESSURE_STALE: &str = latest!("pressure_stale");
 
 pub(super) fn revision(db: &Connection, sid: &str) -> Result<u64> {
-    Ok(one(db, &latest_sql("fold_revision"), [sid], |r| r.get(0))?.unwrap_or_default())
+    Ok(one(db, FOLD_REVISION, [sid], |r| r.get(0))?.unwrap_or_default())
 }
 
 pub(crate) fn pressure_stale(db: &Connection, sid: &str) -> Result<bool> {
-    Ok(one(db, &latest_sql("pressure_stale"), [sid], |r| r.get(0))?.unwrap_or_default())
+    Ok(one(db, PRESSURE_STALE, [sid], |r| r.get(0))?.unwrap_or_default())
 }
 
 pub(super) fn pressure(db: &Connection, sid: &str) -> Result<PressureFacts> {
     Ok(PressureFacts {
-        measurement: json(db, sid, "pressure_measurement")?,
+        measurement: one(db, PRESSURE_MEASUREMENT, [sid], |r| Cells::new(r).json())?.flatten(),
         stale: pressure_stale(db, sid)?,
     })
 }
@@ -61,10 +65,8 @@ pub(super) fn pressure(db: &Connection, sid: &str) -> Result<PressureFacts> {
 /// The stored steps by the id of their image, in their stored order.
 type Stored = serde_json::Map<String, Value>;
 
-fn decode_shown(row: &Row<'_>) -> rusqlite::Result<Stored> {
-    let text: String = row.get("image_reinspections")?;
-    serde_json::from_str(&text)
-        .map_err(|error| crate::column_error(row, "image_reinspections", error))
+fn decode_shown(cells: &mut Cells<'_>) -> rusqlite::Result<Stored> {
+    Ok(cells.json()?.unwrap_or_default())
 }
 
 pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Result<Stored> {
@@ -73,7 +75,7 @@ pub(super) fn local_reinspections(db: &Connection, state: &TurnStateId) -> Resul
         "SELECT image_reinspections FROM session_turn_state
          WHERE id=?1 AND image_reinspections IS NOT NULL",
         [state.as_str()],
-        decode_shown,
+        |r| decode_shown(&mut Cells::new(r)),
     )?
     .unwrap_or_default())
 }
@@ -170,28 +172,27 @@ fn pending_position(db: &Connection, turn: &str, state: &TurnStateId) -> Result<
     )
 }
 
-fn reinspection_sql() -> String {
-    format!(
-        "{CHAIN}
-         SELECT s.id,s.session_turn_soul_id,s.image_reinspections
-         FROM chain c CROSS JOIN session_turn_state s INDEXED BY idx_turn_fact_image_reinspections
-         WHERE s.fact_branch=c.id AND s.image_reinspections IS NOT NULL
-           AND s.id=(SELECT latest.id FROM session_turn_state latest
-                     WHERE latest.session_turn_soul_id=s.session_turn_soul_id
-                     ORDER BY latest.version DESC LIMIT 1)
-         ORDER BY c.depth,s.fact_position DESC,s.version DESC"
-    )
-}
+const REINSPECTIONS: &str = text!(
+    CHAIN,
+    " SELECT s.id,s.session_turn_soul_id,s.image_reinspections
+     FROM chain c CROSS JOIN session_turn_state s INDEXED BY idx_turn_fact_image_reinspections
+     WHERE s.fact_branch=c.id AND s.image_reinspections IS NOT NULL
+       AND s.id=(SELECT latest.id FROM session_turn_state latest
+                 WHERE latest.session_turn_soul_id=s.session_turn_soul_id
+                 ORDER BY latest.version DESC LIMIT 1)
+     ORDER BY c.depth,s.fact_position DESC,s.version DESC"
+);
 
 pub(super) fn reinspections(db: &Connection, sid: &str) -> Result<BTreeMap<String, Reinspection>> {
     let mut shown = BTreeMap::new();
     let mut pending = BTreeMap::new();
-    let mut statement = db.prepare_cached(&reinspection_sql())?;
+    let mut statement = db.prepare_cached(REINSPECTIONS)?;
     let mut cursor = statement.query([sid])?;
     while let Some(row) = cursor.next()? {
-        let state = TurnStateId::new(row.get::<_, String>(0)?);
-        let turn: String = row.get(1)?;
-        for (id, scope) in decode_shown(row)? {
+        let mut cells = Cells::new(row);
+        let state: TurnStateId = cells.id()?;
+        let turn: String = cells.get()?;
+        for (id, scope) in decode_shown(&mut cells)? {
             if shown.contains_key(&id) {
                 continue;
             }
@@ -316,27 +317,22 @@ mod tests {
                     assert_eq!(stmt.get_status(FullscanStep), 0, "{query}");
                     Ok(stmt.get_status(VmStep))
                 };
-                let head = events::latest_event_sql();
-                let mut baseline = vec![(measure(&head)?, head)];
+                let head = events::LATEST;
+                let mut baseline = vec![(measure(head)?, head)];
                 // SQLITE_OMIT_EXPLAIN runs the underlying SELECT without emitting a plan.
                 let explains = db
                     .prepare("EXPLAIN QUERY PLAN SELECT 1 WHERE 0")?
                     .exists([])?;
-                for column in [
-                    "fold_revision",
-                    "pressure_measurement",
-                    "pressure_stale",
-                    "image_reinspections",
+                for (column, query) in [
+                    ("fold_revision", FOLD_REVISION),
+                    ("pressure_measurement", PRESSURE_MEASUREMENT),
+                    ("pressure_stale", PRESSURE_STALE),
+                    ("image_reinspections", REINSPECTIONS),
                 ] {
-                    let query = if column == "image_reinspections" {
-                        reinspection_sql()
-                    } else {
-                        latest_sql(column)
-                    };
                     assert!(query.contains(&format!("INDEXED BY idx_turn_fact_{column}")));
                     assert!(!query.split_whitespace().any(|word| word == "session_turn_soul"));
                     let sql = format!("EXPLAIN QUERY PLAN {query}");
-                    baseline.push((measure(&query)?, query));
+                    baseline.push((measure(query)?, query));
                     if !explains {
                         continue;
                     }
@@ -359,7 +355,7 @@ mod tests {
                 }
                 grow(11, 500)?;
                 for (steps, query) in baseline {
-                    assert_eq!(measure(&query)?, steps, "{query}");
+                    assert_eq!(measure(query)?, steps, "{query}");
                 }
                 Ok(())
             })

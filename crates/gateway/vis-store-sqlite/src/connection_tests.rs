@@ -510,15 +510,16 @@ fn upgrades_generation_54_cancelled_goals_to_cleared() {
     drop(db);
     let mut store = SqliteStore::open(&temp.0).unwrap();
     let mut goal = store.session_goal("one").unwrap().unwrap();
-    assert_eq!(goal["objective"], objective);
-    assert_eq!(goal["status"], "cleared");
-    assert_eq!(goal["history"][0]["reason"], "turn_cancelled");
-    assert_eq!(goal["history"][1]["status"], "cleared");
-    assert_eq!(goal["history"][1]["reason"], "clear_command");
+    let shown = serde_json::json!(goal);
+    assert_eq!(shown["objective"], objective);
+    assert_eq!(shown["status"], "cleared");
+    assert_eq!(shown["history"][0]["reason"], "turn_cancelled");
+    assert_eq!(shown["history"][1]["status"], "cleared");
+    assert_eq!(shown["history"][1]["reason"], "clear_command");
     // The next goal moves this one to the history, once.
     let old = goal.clone();
-    goal["objective"] = "Next".into();
-    goal["revision"] = 5.into();
+    goal.objective = "Next".into();
+    goal.revision = 5;
     for saved in [true, false] {
         let next = store.session_compare_goal("one", 4, &goal, Some(&old));
         assert_eq!(next.unwrap(), saved);
@@ -1825,7 +1826,7 @@ fn a_turn_list_reads_only_the_turns_of_its_session() {
     }
     let steps = store
         .read(|db| {
-            let mut stmt = db.prepare(&crate::sql::turn_meta())?;
+            let mut stmt = db.prepare(crate::turns::METAS.sql)?;
             let mut rows = stmt.query([&quiet])?;
             while rows.next()?.is_some() {}
             drop(rows);
@@ -3111,7 +3112,7 @@ fn upgrade_binds_only_committed_local_reinspections_to_their_run() {
                 let delta = db.query_row(
                     "SELECT image_reinspections FROM session_turn_state WHERE id=?1",
                     [state],
-                    |r| crate::packed_json::json(r, "image_reinspections"),
+                    |r| crate::columns::Cells::new(r).json::<serde_json::Value>(),
                 )?;
                 let turn = if state == "parent" { "a" } else { "c" };
                 let scope = json!({"turn_id":turn,"state_id":state,"iteration":1});

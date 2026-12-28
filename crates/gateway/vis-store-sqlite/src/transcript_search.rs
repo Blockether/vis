@@ -1,10 +1,11 @@
+use crate::columns::{Cells, text};
 use crate::sql::{CHAIN, ORDER, TURN_JOIN};
 use crate::types::*;
 use crate::{
-    Result, SqliteStore, blob_text, iterations::user_input, json_col, turns::read_council,
+    Result, SqliteStore, iterations::user_input, messages::STEP_INPUT, turns::read_council,
 };
 use memchr::memmem;
-use rusqlite::{Row, Statement};
+use rusqlite::Statement;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{borrow::Cow, ops::Range};
@@ -27,25 +28,31 @@ impl SqliteStore {
             return Ok(TranscriptSearchPage::default());
         };
         self.read(|db| {
-            let mut turns = db.prepare_cached(&format!(
-                "{CHAIN} SELECT q.id,ts.id,q.request_kind,coalesce(m.display_content,m.content) request,ts.content_json
-                 FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN}
-                 LEFT JOIN session_message m ON m.turn_id=q.id AND m.position=1 {ORDER}"
+            let mut turns = db.prepare_cached(text!(
+                CHAIN,
+                " SELECT q.id,ts.id,q.request_kind,coalesce(m.display_content,m.content),ts.content_json
+                 FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id ",
+                TURN_JOIN,
+                " LEFT JOIN session_message m ON m.turn_id=q.id AND m.position=1 ",
+                ORDER
             ))?;
-            let mut steps = db.prepare_cached(concat!(
-                "SELECT i.id,i.llm_assistant_prose,",
-                crate::messages::step_input!(),
-                " user_input FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position",
+            let mut steps = db.prepare_cached(text!(
+                "SELECT i.id,",
+                STEP_INPUT,
+                ",i.llm_assistant_prose FROM session_turn_iteration i
+                 WHERE i.session_turn_state_id=?1 ORDER BY i.position"
             ))?;
             let mut turns = turns.query([id])?;
             let mut position = 0_usize;
             while let Some(row) = turns.next()? {
-                let turn_id: String = row.get(0)?;
-                let state: String = row.get(1)?;
-                let target = Target { turn_id: &turn_id, position };
-                read_request(db, row, target, &mut page)?;
-                read_steps(&mut steps, &state, target, &mut page)?;
-                read_blocks(row, target, &mut page)?;
+                let mut cells = Cells::new(row);
+                let turn_id = cells.text()?.unwrap_or_default();
+                let state = cells.text()?.unwrap_or_default();
+                let target = Target { turn_id, position };
+                read_request(db, &mut cells, target, &mut page)?;
+                read_steps(&mut steps, state, target, &mut page)?;
+                read_blocks(&mut cells, target, &mut page)?;
+                cells.end();
                 position = position.saturating_add(1);
             }
             Ok(page.finish())
@@ -55,15 +62,17 @@ impl SqliteStore {
 
 fn read_request(
     db: &rusqlite::Connection,
-    row: &Row<'_>,
+    cells: &mut Cells<'_>,
     target: Target<'_>,
     page: &mut Page,
 ) -> Result<()> {
-    if row.get::<_, String>(2)? == "council" {
+    let is_council = cells.text()? == Some("council");
+    let request = cells.text()?;
+    if is_council {
         return read_council_request(db, target, page);
     }
-    if let Some(request) = blob_text(row, "request")? {
-        page.add(target, SearchSide::Request, None, &request);
+    if let Some(request) = request {
+        page.add(target, SearchSide::Request, None, request);
     }
     Ok(())
 }
@@ -90,10 +99,21 @@ fn read_council_request(
     Ok(())
 }
 
-fn read_blocks(row: &Row<'_>, target: Target<'_>, page: &mut Page) -> Result<()> {
-    if let Some(Value::Array(blocks)) = json_col(row, "content_json")? {
+fn read_blocks(cells: &mut Cells<'_>, target: Target<'_>, page: &mut Page) -> Result<()> {
+    let Some(text) = cells.text()? else {
+        return Ok(());
+    };
+    if let Ok(blocks) = serde_json::from_str::<Vec<SpokenBlock<'_>>>(text) {
         for block in blocks {
             read_block(&block, target, page);
+        }
+        return Ok(());
+    }
+    // An older gateway can have saved a row of another shape.
+    let content = serde_json::from_str(text).map_err(|error| cells.refuse(error))?;
+    if let Value::Array(blocks) = content {
+        for block in &blocks {
+            read_block(&foreign::view(block), target, page);
         }
     }
     Ok(())
@@ -109,9 +129,9 @@ fn read_steps(
 ) -> Result<()> {
     let mut steps = steps.query([state])?;
     while let Some(row) = steps.next()? {
-        let step: String = row.get(0)?;
-        let part = Some(step.as_str());
-        if let Some(inputs) = user_input(row)? {
+        let mut cells = Cells::new(row);
+        let part = cells.text()?;
+        if let Some(inputs) = user_input(&mut cells)? {
             let requests = inputs
                 .iter()
                 .map(|input| {
@@ -126,22 +146,22 @@ fn read_steps(
                 page.add(target, SearchSide::Request, part, &requests.join("\n\n"));
             }
         }
-        if let Some(text) = blob_text(row, "llm_assistant_prose")? {
-            page.add(target, SearchSide::Reply, part, &text);
+        if let Some(text) = cells.text()? {
+            page.add(target, SearchSide::Reply, part, text);
         }
+        cells.end();
     }
     Ok(())
 }
 
-fn read_block(block: &Value, target: Target<'_>, page: &mut Page) {
-    let block: SpokenBlock = foreign::view(block);
+fn read_block(block: &SpokenBlock<'_>, target: Target<'_>, page: &mut Page) {
     let text = match block.kind.as_ref() {
-        "prose" => block.markdown,
-        "speech" | "conversation" => block.text,
+        "prose" => &block.markdown,
+        "speech" | "conversation" => &block.text,
         _ => return,
     };
     if let Some(text) = text {
-        page.add(target, SearchSide::Reply, block.id.as_deref(), &text);
+        page.add(target, SearchSide::Reply, block.id.as_deref(), text);
     }
 }
 

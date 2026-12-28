@@ -464,7 +464,7 @@ fn goal_turn(
     let Some(goal) = db.session_goal(sid)? else {
         return Ok(None);
     };
-    let goal: Goal = serde_json::from_value(goal)?;
+    let goal = Goal(goal);
     let is_set_by = |row: &&db::TurnHistory| {
         row.council.is_none()
             && row
@@ -1066,9 +1066,8 @@ mod tests {
             .unwrap();
         }
         let goal = Goal::replace(None, "goal".into(), "Ship it.", Some(9), 1).unwrap();
-        let value = serde_json::to_value(&goal).unwrap();
         assert!(
-            db.session_compare_goal(&session_id, 0, &value, None)
+            db.session_compare_goal(&session_id, 0, &goal.0, None)
                 .unwrap()
         );
         let run = Run {
@@ -1086,8 +1085,7 @@ mod tests {
                 let (db, run, goal) = goal_session();
                 if !is_open {
                     let done = goal.update_goal("complete", 2).unwrap();
-                    let value = serde_json::to_value(&done).unwrap();
-                    let saved = db.session_compare_goal(&run.session_id, 1, &value, None);
+                    let saved = db.session_compare_goal(&run.session_id, 1, &done.0, None);
                     assert!(saved.unwrap());
                 }
                 let folded = if is_summary {

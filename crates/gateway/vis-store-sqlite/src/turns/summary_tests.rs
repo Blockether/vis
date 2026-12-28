@@ -201,9 +201,8 @@ fn a_summary_equals_the_count_of_the_turns() {
         let wanted = serde_json::to_string(&sessions).unwrap();
         let fast = store
             .read(|db| {
-                rows(db, sql::TURN_SUMMARIES, [&wanted], |r| {
-                    r.get::<_, String>("sid")
-                })
+                let found = SUMMARIES.all(db, [&wanted])?;
+                Ok(found.into_iter().map(|(id, _)| id).collect::<Vec<_>>())
             })
             .unwrap();
         seen[0] += fast.len();

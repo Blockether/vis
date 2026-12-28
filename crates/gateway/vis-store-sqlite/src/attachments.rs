@@ -1,14 +1,15 @@
+use crate::columns::{Cells, Columns, Select, columns, select, text};
 use crate::types::*;
 use crate::{
-    Result, SqliteStore, blob_text, column_error, json_col, new_id, one, payload, rows,
-    turns::CHAIN,
+    Result, SqliteStore, messages::REQUEST, new_id, one, payload, sql::TURN_JOIN, turns::CHAIN,
 };
 use base64::{
     Engine as _, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
 };
-use rusqlite::{Connection, Row, named_params, params};
-use std::collections::BTreeMap;
+use rusqlite::{Connection, named_params, params};
+use std::{borrow::Cow, collections::BTreeMap};
+use vis_contract::nullable::Nullable;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const DECODE: GeneralPurpose = GeneralPurpose::new(
@@ -18,97 +19,95 @@ const DECODE: GeneralPurpose = GeneralPurpose::new(
         .with_decode_allow_trailing_bits(true),
 );
 
-const INFO:&str="a.id,a.session_turn_soul_id,a.session_turn_iteration_id,a.tool_call_id,a.position,a.kind,a.media_type,a.filename,a.reference,a.version,
- a.audience,a.storage_uri,a.size_bytes,a.queued_turn_id,
- json_extract(live.value,'$.view_id') view_id,json_extract(live.value,'$.invocation_id') live_invocation_id,
- json_extract(live.value,'$.activity_id') live_activity_id,
- json_extract(transcript.value,'$.text') transcription,json_extract(transcript.value,'$.segments') transcription_segments,
- json_extract(audio.value,'$.duration_ms') duration_ms,json_extract(audio.value,'$.peaks') peaks,
- json_extract(transcript.value,'$.status') transcription_status,origin.value origin";
 pub(crate) const METADATA:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
  LEFT JOIN session_attachment_meta transcript ON transcript.attachment_id=a.id AND transcript.key='transcription'
  LEFT JOIN session_attachment_meta live ON live.attachment_id=a.id AND live.key='live'
  LEFT JOIN session_attachment_meta origin ON origin.attachment_id=a.id AND origin.key='origin'";
 
-fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
-    let iteration: Option<String> = row.get("session_turn_iteration_id")?;
-    let owner: Option<String> = row.get("live_invocation_id")?;
-    let activity_id = row.get("live_activity_id")?;
-    let transcription = blob_text(row, "transcription")?.filter(|s| !s.is_empty());
-    let transcription_status = if transcription.as_ref().is_none_or(|s| s.trim().is_empty()) {
-        row.get("transcription_status")?
+/// A file with the metadata of `METADATA`.
+const INFO: Columns<AttachmentInfo> = columns!(AttachmentInfo {
+    id: "a.id",
+    source: "a.session_turn_iteration_id IS NOT NULL" => source,
+    tool_call_id: "a.tool_call_id",
+    position: "a.position",
+    kind: "a.kind",
+    media_type: "a.media_type",
+    filename: "a.filename",
+    reference: "a.reference",
+    version: "a.version",
+    audience: "a.audience",
+    transcription: "json_extract(transcript.value,'$.text')" => transcription,
+    transcription_segments: "json_extract(transcript.value,'$.segments')" => Cells::json,
+    storage_uri: "a.storage_uri",
+    size: "a.size_bytes",
+    queued_turn_id: "a.queued_turn_id",
+    view_id: "json_extract(live.value,'$.view_id')",
+    owner: "json_extract(live.value,'$.invocation_id'),json_extract(live.value,'$.activity_id')" => owner,
+    duration_ms: "json_extract(audio.value,'$.duration_ms')",
+    peaks: "json_extract(audio.value,'$.peaks')" => Cells::json,
+    transcription_status: "json_extract(transcript.value,'$.text'),json_extract(transcript.value,'$.status')"
+        => transcription_status,
+    origin: "origin.value" => Cells::json,
+});
+const META: Columns<AttachmentMeta> = columns!(AttachmentMeta {
+    info: INFO.list => INFO.read,
+    has_bytes: "a.bytes IS NOT NULL",
+});
+const ATTACHMENT: Columns<Attachment> = columns!(Attachment {
+    info: INFO.list => INFO.read,
+    base64: "a.bytes,a.storage_codec" => base64,
+});
+/// The same without the bytes of a file over the limit `?3`.
+const LIMITED: Columns<Attachment> = columns!(Attachment {
+    info: INFO.list => INFO.read,
+    base64: "CASE WHEN ?3 IS NULL OR a.size_bytes<=?3 THEN a.bytes END,a.storage_codec" => base64,
+});
+
+fn source(cells: &mut Cells<'_>) -> rusqlite::Result<TurnAttachmentSource> {
+    let is_of_tool: bool = cells.get()?;
+    Ok(if is_of_tool {
+        TurnAttachmentSource::Tool
     } else {
-        None
-    };
-    Ok(AttachmentInfo {
-        id: row.get("id")?,
-        source: if iteration.is_some() {
-            TurnAttachmentSource::Tool
-        } else {
-            TurnAttachmentSource::User
-        },
-        tool_call_id: row.get("tool_call_id")?,
-        position: row.get("position")?,
-        kind: row.get("kind")?,
-        media_type: row.get("media_type")?,
-        filename: row.get("filename")?,
-        reference: row.get("reference")?,
-        version: row.get("version")?,
-        audience: row.get("audience")?,
-        transcription,
-        transcription_segments: json_col(row, "transcription_segments")?,
-        storage_uri: row.get("storage_uri")?,
-        size: row.get("size_bytes")?,
-        queued_turn_id: row.get("queued_turn_id")?,
-        view_id: row.get("view_id")?,
-        owner: owner.map(|invocation_id| LiveOwner {
-            invocation_id,
-            activity_id,
-        }),
-        duration_ms: row.get("duration_ms")?,
-        peaks: json_col(row, "peaks")?,
-        transcription_status,
-        origin: json_col(row, "origin")?
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|e| column_error(row, "origin", e))?,
+        TurnAttachmentSource::User
     })
 }
 
-fn bytes(row: &Row<'_>) -> rusqlite::Result<Option<Vec<u8>>> {
-    let Some(bytes) = row.get::<_, Option<Vec<u8>>>("bytes")? else {
-        return Ok(None);
-    };
-    let codec: Option<String> = row.get("storage_codec")?;
-    if codec.as_deref().is_none_or(|c| c == "raw") {
-        return Ok(Some(bytes));
-    }
-    vis_codec::attachment::unpack(Some(&bytes), codec.as_deref(), MAX_BYTES)
-        .map(|v| v.map(std::borrow::Cow::into_owned))
-        .map_err(|e| column_error(row, "bytes", e))
+fn transcription(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
+    let text = cells.text()?.filter(|text| !text.is_empty());
+    Ok(text.map(str::to_owned))
 }
 
-fn attachment(row: &Row<'_>) -> rusqlite::Result<Attachment> {
-    Ok(Attachment {
-        info: info(row)?,
-        base64: Some(bytes(row)?.map(|b| STANDARD.encode(b))),
-    })
+/// Why a recording has no words. Absent when it has some.
+fn transcription_status(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
+    let has_words = cells.text()?.is_some_and(|text| !text.trim().is_empty());
+    let status = cells.text()?.filter(|_| !has_words);
+    Ok(status.map(str::to_owned))
 }
-fn meta(row: &Row<'_>) -> rusqlite::Result<AttachmentMeta> {
-    Ok(AttachmentMeta {
-        info: info(row)?,
-        has_bytes: row.get("has_bytes")?,
-    })
+
+fn owner(cells: &mut Cells<'_>) -> rusqlite::Result<Option<LiveOwner>> {
+    let owner: Option<String> = cells.get()?;
+    let activity_id = cells.get()?;
+    Ok(owner.map(|invocation_id| LiveOwner {
+        invocation_id,
+        activity_id,
+    }))
 }
-fn session_attachment<T>(
-    row: &Row<'_>,
-    map: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
-) -> rusqlite::Result<SessionAttachment<T>> {
-    Ok(SessionAttachment {
-        turn_soul_id: row.get("session_turn_soul_id")?,
-        iteration_id: row.get("session_turn_iteration_id")?,
-        attachment: map(row)?,
-    })
+
+/// The stored bytes of a file and their codec.
+fn bytes<'r>(cells: &mut Cells<'r>) -> rusqlite::Result<Option<Cow<'r, [u8]>>> {
+    let stored = cells.raw()?.as_blob_or_null();
+    let stored = stored.map_err(|error| cells.refuse(error))?;
+    let codec = cells.text()?.filter(|codec| *codec != "raw");
+    let (Some(stored), Some(codec)) = (stored, codec) else {
+        return Ok(stored.map(Cow::Borrowed));
+    };
+    vis_codec::attachment::unpack(Some(stored), Some(codec), MAX_BYTES)
+        .map_err(|error| cells.refuse(error))
+}
+
+fn base64(cells: &mut Cells<'_>) -> rusqlite::Result<Nullable<String>> {
+    let bytes = bytes(cells)?;
+    Ok(bytes.map(|bytes| STANDARD.encode(bytes)).into())
 }
 
 struct AttachmentTarget<'a> {
@@ -278,9 +277,10 @@ impl Compaction {
         }
         let pending = one(
             db,
-            &format!(
-                "SELECT id,{PACKABLE_BYTES} FROM session_attachment
-                      WHERE compaction_pending=1 ORDER BY id LIMIT 1"
+            text!(
+                "SELECT id,",
+                PACKABLE_BYTES,
+                " FROM session_attachment WHERE compaction_pending=1 ORDER BY id LIMIT 1"
             ),
             named_params! {":limit": MAX_BYTES},
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
@@ -315,9 +315,11 @@ impl Compacted {
                        params![self.id, self.raw, packed])?;
         } else {
             db.execute(
-                &format!(
+                text!(
                     "UPDATE session_attachment SET compaction_pending=0
-                WHERE id=:id AND compaction_pending=1 AND ({PACKABLE_BYTES}) IS :raw"
+                WHERE id=:id AND compaction_pending=1 AND (",
+                    PACKABLE_BYTES,
+                    ") IS :raw"
                 ),
                 named_params! {":id": self.id, ":raw": self.raw, ":limit": MAX_BYTES},
             )?;
@@ -390,28 +392,45 @@ pub(crate) fn insert_sent(db: &Connection, sent: &SentAttachments, now: i64) -> 
     Ok(())
 }
 
-/// The user attachments of the turns in a JSON array, or of messages sent into turns of a session.
-/// The unary plus keeps the index of the iterations away: it holds the user attachments of all turns.
-pub(crate) fn user_attachments_sql(is_sent: bool) -> String {
-    let (prefix, source, join) = if is_sent {
-        (
-            format!("{CHAIN},"),
-            "SELECT oldest.queued_turn_id sid,oldest.session_turn_soul_id turn FROM session_attachment oldest WHERE oldest.rowid IN (
-          SELECT min(a.rowid) FROM session_attachment a JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
-          JOIN chain c ON c.id=q.session_state_id WHERE a.queued_turn_id IN (SELECT value FROM json_each(?2)) GROUP BY a.queued_turn_id)",
-            "a.queued_turn_id=source.sid AND a.session_turn_soul_id=source.turn",
-        )
-    } else {
-        (
-            "WITH".to_owned(),
-            "SELECT DISTINCT session_turn_soul_id sid FROM session_attachment WHERE +session_turn_iteration_id IS NULL AND queued_turn_id IS NULL
-          AND session_turn_soul_id IN (SELECT value FROM json_each(?2))",
-            "a.session_turn_soul_id=source.sid AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL",
-        )
-    };
-    format!("{prefix} source AS ({source}) SELECT source.sid,{INFO},CASE WHEN ?3 IS NULL OR a.size_bytes<=?3 THEN a.bytes END bytes,a.storage_codec
-       FROM source LEFT JOIN session_attachment a ON {join} AND (?4 IS NULL OR a.id=?4) {METADATA} ORDER BY source.sid,a.position")
+/// The key of a wanted list, and one of its files. A list without files has one empty row.
+const WANTED: Columns<(String, Option<Attachment>)> = columns!((
+    "source.sid",
+    text!(between ",": "a.id IS NOT NULL", LIMITED.list) => wanted,
+));
+
+fn wanted(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Attachment>> {
+    let is_found = cells.get()?;
+    cells.joined(is_found, &LIMITED)
 }
+
+/// Of the wanted files, the one with the ID `?4` when it is given.
+const WANTED_FILES: &str = text!(
+    " AND (?4 IS NULL OR a.id=?4) ",
+    METADATA,
+    " ORDER BY source.sid,a.position"
+);
+/// The user attachments of the turns in the JSON array `?2`. The unary plus keeps the index of the
+/// iterations away: it holds the user attachments of all turns.
+pub(crate) const FILES_OF_TURNS: Select<(String, Option<Attachment>)> = select!(
+    "WITH source AS (SELECT DISTINCT session_turn_soul_id sid FROM session_attachment
+        WHERE +session_turn_iteration_id IS NULL AND queued_turn_id IS NULL
+        AND session_turn_soul_id IN (SELECT value FROM json_each(?2)))" => WANTED,
+    "FROM source LEFT JOIN session_attachment a ON a.session_turn_soul_id=source.sid
+        AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL",
+    WANTED_FILES
+);
+/// The attachments of the messages in the JSON array `?2` that were sent into turns of session `?1`.
+const FILES_OF_MESSAGES: Select<(String, Option<Attachment>)> = select!(
+    CHAIN,
+    ",source AS (SELECT oldest.queued_turn_id sid,oldest.session_turn_soul_id turn
+        FROM session_attachment oldest WHERE oldest.rowid IN (
+          SELECT min(a.rowid) FROM session_attachment a JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
+          JOIN chain c ON c.id=q.session_state_id WHERE a.queued_turn_id IN (SELECT value FROM json_each(?2))
+          GROUP BY a.queued_turn_id))" => WANTED,
+    "FROM source LEFT JOIN session_attachment a ON a.queued_turn_id=source.sid
+        AND a.session_turn_soul_id=source.turn",
+    WANTED_FILES
+);
 
 fn grouped_user_attachments(
     db: &Connection,
@@ -424,63 +443,68 @@ fn grouped_user_attachments(
         return Ok(result);
     }
     let ids = serde_json::to_string(ids)?;
-    let sql = user_attachments_sql(session.is_some());
-    for (id, value) in rows(
-        db,
-        &sql,
-        params![session, ids, opt.inline_limit, opt.attachment_id],
-        |r| {
-            let a = r
-                .get::<_, Option<String>>("id")?
-                .map(|_| attachment(r))
-                .transpose()?
-                .map(|mut a| {
-                    if opt.inline_limit.is_some() && a.base64.as_ref().is_some_and(Option::is_none)
-                    {
-                        a.base64 = None;
-                    }
-                    a
-                });
-            Ok((r.get::<_, String>("sid")?, a))
-        },
-    )? {
+    let files = if session.is_some() {
+        &FILES_OF_MESSAGES
+    } else {
+        &FILES_OF_TURNS
+    };
+    let params = params![session, ids, opt.inline_limit, opt.attachment_id];
+    for (id, file) in files.all(db, params)? {
         let group = result.entry(id).or_default();
-        if let Some(value) = value {
-            group.push(value);
+        if let Some(mut file) = file {
+            // A file over the limit has no bytes here, but it is not empty.
+            if opt.inline_limit.is_some() && file.base64 == Nullable::Null {
+                file.base64 = Nullable::Absent;
+            }
+            group.push(file);
         }
     }
     Ok(result)
 }
 
+const OF_ITERATIONS: &str = text!(
+    "FROM session_attachment a ",
+    METADATA,
+    " WHERE a.session_turn_iteration_id IN (SELECT value FROM json_each(?1))
+     ORDER BY a.session_turn_iteration_id,a.tool_call_id,a.position"
+);
+const FILE_OF_ITERATION: Columns<(String, Attachment)> =
+    columns!(("a.session_turn_iteration_id", ATTACHMENT.list => ATTACHMENT.read));
+const FILES_OF_ITERATIONS: Select<(String, Attachment)> = select!(FILE_OF_ITERATION, OF_ITERATIONS);
+const META_OF_ITERATION: Columns<(String, AttachmentMeta)> =
+    columns!(("a.session_turn_iteration_id", META.list => META.read));
+const METAS_OF_ITERATIONS: Select<(String, AttachmentMeta)> =
+    select!(META_OF_ITERATION, OF_ITERATIONS);
+
 fn iteration_group<T>(
     db: &Connection,
     ids: &[String],
-    projection: &str,
-    map: impl Fn(&Row<'_>) -> rusqlite::Result<T>,
+    files: &Select<(String, T)>,
 ) -> Result<BTreeMap<String, Vec<T>>> {
-    let ids = serde_json::to_string(ids)?;
     let mut result = BTreeMap::<String, Vec<T>>::new();
-    let sql = format!(
-        "SELECT {INFO},{projection} FROM session_attachment a {METADATA} WHERE a.session_turn_iteration_id IN (SELECT value FROM json_each(?1)) ORDER BY a.session_turn_iteration_id,a.tool_call_id,a.position"
-    );
-    for (id, value) in rows(db, &sql, [ids], |r| {
-        Ok((r.get::<_, String>("session_turn_iteration_id")?, map(r)?))
-    })? {
-        result.entry(id).or_default().push(value);
+    for (id, file) in files.all(db, [serde_json::to_string(ids)?])? {
+        result.entry(id).or_default().push(file);
     }
     Ok(result)
 }
 
 impl SqliteStore {
     pub fn turn_attachments(&self, turn: &str) -> vis_store::Result<Vec<Attachment>> {
-        self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {METADATA} WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL ORDER BY a.position"),[turn],attachment))
+        const FILES: Select<Attachment> = select!(
+            ATTACHMENT,
+            "FROM session_attachment a ",
+            METADATA,
+            " WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL
+              AND a.queued_turn_id IS NULL ORDER BY a.position"
+        );
+        self.read(|db| FILES.all(db, [turn]))
     }
 
     pub fn iterations_attachments(
         &self,
         ids: &[String],
     ) -> vis_store::Result<BTreeMap<String, Vec<Attachment>>> {
-        self.read(|db| iteration_group(db, ids, "a.bytes,a.storage_codec", attachment))
+        self.read(|db| iteration_group(db, ids, &FILES_OF_ITERATIONS))
     }
 
     pub fn append_iteration_attachment(
@@ -542,9 +566,11 @@ fn image_ids(db: &Connection, sid: &str) -> Result<String> {
         return Ok(ids);
     }
     let ids = db.query_row(
-        &format!(
-            "{CHAIN}, {NUMBERED}
-        SELECT CASE WHEN EXISTS (
+        text!(
+            CHAIN,
+            ", ",
+            NUMBERED,
+            " SELECT CASE WHEN EXISTS (
             SELECT 1 FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
             CROSS JOIN session_attachment a ON a.session_turn_soul_id=q.id
             WHERE a.media_type GLOB 'image/*')
@@ -573,12 +599,65 @@ const NUMBERED: &str = "numbered AS (
     FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id)";
 const THROUGH_CURRENT: &str = "JOIN chain c ON c.id=q.session_state_id
     JOIN session_turn_soul cur ON cur.id=?2 JOIN chain head ON head.id=cur.session_state_id";
-const ELIGIBLE: &str = concat!(
+const ELIGIBLE: &str = text!(
     "(c.depth>head.depth OR (c.depth=head.depth AND q.position<=cur.position))
     AND (q.id=?2 OR ts.status!='running') AND coalesce(substr(",
-    crate::messages::request!(),
+    REQUEST,
     ",1,1),'')!='/'"
 );
+
+const REPLAYED: Columns<ReplayImage> = columns!(ReplayImage {
+    turn_id: "a.session_turn_soul_id",
+    attachment: META.list => META.read,
+    scope: text!(
+        "CASE WHEN ",
+        ELIGIBLE,
+        " AND ((a.session_turn_iteration_id IS NULL AND q.id!=?2) OR i.status!='running')
+            THEN json_extract(ids.value,'$[1]') END,coalesce(i.position,0)"
+    ) => scope,
+});
+const REPLAYED_IMAGES: Select<ReplayImage> = select!(
+    CHAIN => REPLAYED,
+    "FROM json_each(?3) ids CROSS JOIN session_attachment a ON a.id=json_extract(ids.value,'$[0]')
+     CROSS JOIN session_turn_soul q ON q.id=a.session_turn_soul_id ",
+    THROUGH_CURRENT,
+    " ",
+    TURN_JOIN,
+    " LEFT JOIN session_turn_iteration i ON i.id=a.session_turn_iteration_id AND i.session_turn_state_id=ts.id ",
+    METADATA,
+    " WHERE a.media_type GLOB 'image/*'
+     ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position,a.rowid"
+);
+const REINSPECTED: Columns<ReplayImage> = columns!(ReplayImage {
+    turn_id: "q.id",
+    attachment: META.list => META.read,
+    scope: "n.ordinal,i.position" => scope,
+});
+const REINSPECTED_IMAGES: Select<ReplayImage> = select!(
+    CHAIN,
+    ", ",
+    NUMBERED => REINSPECTED,
+    "FROM json_each(?3) request
+     CROSS JOIN session_attachment a ON a.id=json_extract(request.value,'$[0]')
+     CROSS JOIN session_turn_soul q ON q.id=json_extract(request.value,'$[1]') ",
+    THROUGH_CURRENT,
+    " ",
+    TURN_JOIN,
+    " JOIN numbered n ON n.id=q.id
+     JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
+        AND i.position=json_extract(request.value,'$[2]') ",
+    METADATA,
+    " WHERE ",
+    ELIGIBLE,
+    " AND i.status!='running' AND a.session_turn_soul_id IN (SELECT id FROM numbered)"
+);
+
+/// The turn and the step that show an image. No turn when the model does not see it.
+fn scope(cells: &mut Cells<'_>) -> rusqlite::Result<Option<(u64, u64)>> {
+    let turn: Option<u64> = cells.get()?;
+    let step = cells.get()?;
+    Ok(turn.map(|turn| (turn, step)))
+}
 
 const SESSION_ATTACHMENT: &str = "SELECT a.id FROM session_attachment a
     JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
@@ -595,26 +674,7 @@ impl AttachmentStore for SqliteStore {
             if ids == "[]" {
                 return Ok(Vec::new());
             }
-            let join = crate::sql::TURN_JOIN;
-            rows(db, &format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes,
-                CASE WHEN {ELIGIBLE} AND ((a.session_turn_iteration_id IS NULL AND q.id!=?2)
-                    OR i.status!='running') THEN json_extract(ids.value,'$[1]') END AS turn_number,
-                coalesce(i.position,0) AS step_number
-                FROM json_each(?3) ids CROSS JOIN session_attachment a ON a.id=json_extract(ids.value,'$[0]')
-                CROSS JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
-                {THROUGH_CURRENT} {join}
-                LEFT JOIN session_turn_iteration i ON i.id=a.session_turn_iteration_id AND i.session_turn_state_id=ts.id
-                {METADATA} WHERE a.media_type GLOB 'image/*'
-                ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position,a.rowid"),
-                params![session, current, ids], |r| {
-                    let turn: Option<u64> = r.get("turn_number")?;
-                    let step = r.get("step_number")?;
-                    Ok(ReplayImage {
-                        turn_id: r.get("session_turn_soul_id")?,
-                        attachment: meta(r)?,
-                        scope: turn.map(|t| (t, step)),
-                    })
-                })
+            REPLAYED_IMAGES.all(db, params![session, current, ids])
         })
     }
 
@@ -627,26 +687,9 @@ impl AttachmentStore for SqliteStore {
         if requests.is_empty() {
             return Ok(Vec::new());
         }
-        let join = crate::sql::TURN_JOIN;
         self.read(|db| {
             let requests = serde_json::to_string(requests)?;
-            rows(db, &format!("{CHAIN}, {NUMBERED}
-                SELECT {INFO},a.bytes IS NOT NULL has_bytes,q.id shown_turn,n.ordinal,i.position step
-                FROM json_each(?3) request
-                CROSS JOIN session_attachment a ON a.id=json_extract(request.value,'$[0]')
-                CROSS JOIN session_turn_soul q ON q.id=json_extract(request.value,'$[1]')
-                {THROUGH_CURRENT} {join}
-                JOIN numbered n ON n.id=q.id
-                JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
-                    AND i.position=json_extract(request.value,'$[2]')
-                {METADATA}
-                WHERE {ELIGIBLE} AND i.status!='running'
-                    AND a.session_turn_soul_id IN (SELECT id FROM numbered)"),
-                params![session, current, requests], |r| Ok(ReplayImage {
-                    turn_id: r.get("shown_turn")?,
-                    attachment: meta(r)?,
-                    scope: Some((r.get("ordinal")?, r.get("step")?)),
-                }))
+            REINSPECTED_IMAGES.all(db, params![session, current, requests])
         })
     }
 
@@ -682,14 +725,13 @@ impl AttachmentStore for SqliteStore {
         key: &str,
     ) -> vis_store::Result<Option<serde_json::Value>> {
         self.read(|db| {
-            let sql = format!(
-                "{CHAIN} SELECT value FROM session_attachment_meta
-                WHERE attachment_id=({SESSION_ATTACHMENT}) AND key=?3"
+            const VALUE: &str = text!(
+                CHAIN,
+                " SELECT value FROM session_attachment_meta WHERE attachment_id=(",
+                SESSION_ATTACHMENT,
+                ") AND key=?3"
             );
-            one(db, &sql, params![sid, id, key], |r| r.get::<_, String>(0))?
-                .as_deref()
-                .map(payload::json)
-                .transpose()
+            Ok(one(db, VALUE, params![sid, id, key], |r| Cells::new(r).json())?.flatten())
         })
     }
 
@@ -705,12 +747,13 @@ impl AttachmentStore for SqliteStore {
         }
         let text = payload::pack(value)?;
         self.write_session_metadata(sid, |db| {
-            let sql = format!(
-                "{CHAIN} INSERT INTO session_attachment_meta(attachment_id,key,value)
-                SELECT id,?3,?4 FROM ({SESSION_ATTACHMENT}) WHERE true
-                ON CONFLICT(attachment_id,key) DO UPDATE SET value=excluded.value"
+            const PUT: &str = text!(
+                CHAIN,
+                " INSERT INTO session_attachment_meta(attachment_id,key,value) SELECT id,?3,?4 FROM (",
+                SESSION_ATTACHMENT,
+                ") WHERE true ON CONFLICT(attachment_id,key) DO UPDATE SET value=excluded.value"
             );
-            if db.execute(&sql, params![sid, id, key, text])? == 0 {
+            if crate::execute_cached(db, PUT, params![sid, id, key, text])? == 0 {
                 return Err(crate::Error::Invalid("Unknown session attachment."));
             }
             Ok(())
@@ -723,7 +766,7 @@ impl AttachmentStore for SqliteStore {
                 db,
                 "SELECT bytes,storage_codec FROM session_attachment WHERE id=?1",
                 [id],
-                bytes,
+                |r| Ok(bytes(&mut Cells::new(r))?.map(Cow::into_owned)),
             )?
             .flatten())
         })
@@ -753,22 +796,39 @@ impl AttachmentStore for SqliteStore {
     }
 
     fn iteration_attachments_meta(&self, id: &str) -> vis_store::Result<Vec<AttachmentMeta>> {
-        self.read(|db| rows(db,&format!("SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM session_attachment a {METADATA} WHERE a.session_turn_iteration_id=?1 ORDER BY a.tool_call_id,a.position"),[id],meta))
+        const METAS: Select<AttachmentMeta> = select!(
+            META,
+            "FROM session_attachment a ",
+            METADATA,
+            " WHERE a.session_turn_iteration_id=?1 ORDER BY a.tool_call_id,a.position"
+        );
+        self.read(|db| METAS.all(db, [id]))
     }
 
     fn iterations_attachments_meta(
         &self,
         ids: &[String],
     ) -> vis_store::Result<BTreeMap<String, Vec<AttachmentMeta>>> {
-        self.read(|db| iteration_group(db, ids, "a.bytes IS NOT NULL has_bytes", meta))
+        self.read(|db| iteration_group(db, ids, &METAS_OF_ITERATIONS))
     }
 
     fn session_attachments_meta(
         &self,
         id: &str,
     ) -> vis_store::Result<Vec<SessionAttachment<AttachmentMeta>>> {
-        self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
-            JOIN session_attachment a ON a.session_turn_soul_id=q.id {METADATA} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,meta)))
+        const OF_SESSION: Columns<SessionAttachment<AttachmentMeta>> = columns!(SessionAttachment {
+            turn_soul_id: "a.session_turn_soul_id",
+            iteration_id: "a.session_turn_iteration_id",
+            attachment: META.list => META.read,
+        });
+        const METAS: Select<SessionAttachment<AttachmentMeta>> = select!(
+            CHAIN => OF_SESSION,
+            "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+             JOIN session_attachment a ON a.session_turn_soul_id=q.id ",
+            METADATA,
+            " ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"
+        );
+        self.read(|db| METAS.all(db, [id]))
     }
 }
 

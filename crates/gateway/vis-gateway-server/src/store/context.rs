@@ -181,7 +181,7 @@ fn last_step((tokens, health): (i64, StoredHealth)) -> Option<Utilization> {
 }
 
 fn read(db: &dyn db::Store, sid: &str) -> db::Result<Option<(Identity, SessionContext)>> {
-    let Some(page) = db.session_page_facts(&[sid.into()])?.remove(sid) else {
+    let Some(page) = db.session_page(sid)? else {
         return Ok(None);
     };
     check_page(&page)?;
@@ -240,7 +240,7 @@ impl Worker {
     }
 
     pub(super) fn session_page(&mut self, sid: &str) -> db::Result<Option<db::SessionPageFacts>> {
-        let page = self.db.session_page_facts(&[sid.into()])?.remove(sid);
+        let page = self.db.session_page(sid)?;
         if let Some(current) = &page {
             self.observe_identity(sid, Identity::from(current));
         } else {

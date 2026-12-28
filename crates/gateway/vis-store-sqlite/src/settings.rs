@@ -1,12 +1,13 @@
 use crate::sql;
 use crate::types::*;
-use crate::{Result, SqliteStore, json_col, rows};
+use crate::{Result, SqliteStore, columns::Cells, rows};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
 pub(crate) fn read(db: &Connection, id: &str) -> Result<Settings> {
     let pairs = rows(db, sql::SCOPED_READ, [id], |r| {
-        Ok((r.get(0)?, json_col(r, "value")?.unwrap_or(Value::Null)))
+        let mut cells = Cells::new(r);
+        Ok((cells.get()?, cells.json()?.unwrap_or(Value::Null)))
     })?;
     Ok(pairs.into_iter().collect())
 }

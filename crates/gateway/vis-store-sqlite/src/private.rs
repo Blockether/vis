@@ -7,6 +7,7 @@ pub(crate) fn open(directory: &Path, file: &'static str) -> Result<Connection> {
     connect(directory, file, OpenFlags::SQLITE_OPEN_CREATE)
 }
 
+#[cfg(feature = "authority")]
 pub(crate) fn existing(directory: &Path, file: &'static str) -> Result<Connection> {
     connect(directory, file, OpenFlags::empty())
 }

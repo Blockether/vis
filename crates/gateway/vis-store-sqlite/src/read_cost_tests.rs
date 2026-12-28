@@ -1,7 +1,7 @@
 //! A read that a turn start, a session list or an open makes must cost the same in a small and in
 //! a large account. SQLite counts its virtual machine steps, so these tests need no clock.
 //! A few steps depend on the place of a random id in an index.
-use crate::{SqliteStore, agents, aggregates, attachments, sql, steps, turns, usage};
+use crate::{SqliteStore, agents, aggregates, attachments, steps, turns, usage};
 use rusqlite::{StatementStatus::VmStep, ToSql};
 use vis_contract::steps::StepRecord;
 use vis_store::*;
@@ -126,28 +126,31 @@ fn the_other_sessions_do_not_make_a_read_longer() {
     };
     let measure = || {
         [
-            ("unfinished steps", cost(&store, steps::UNFINISHED, &[&ids])),
+            (
+                "unfinished steps",
+                cost(&store, steps::UNFINISHED.sql, &[&ids]),
+            ),
             (
                 "user attachments",
                 cost(
                     &store,
-                    &attachments::user_attachments_sql(false),
+                    attachments::FILES_OF_TURNS.sql,
                     &[&none, &ids, &none, &none],
                 ),
             ),
             (
                 "agents of a leader",
-                cost(&store, &agents::list_sql(true), &[&leader]),
+                cost(&store, agents::AGENTS_OF_LEADER.sql, &[&leader]),
             ),
             (
                 "turn summary",
-                cost(&store, sql::TURN_SUMMARIES, &[&sessions]),
+                cost(&store, turns::SUMMARIES.sql, &[&sessions]),
             ),
             (
                 "calls around a call",
                 cost(
                     &store,
-                    &usage::calls_around_sql(),
+                    usage::CALLS_AROUND.sql,
                     &[
                         &leader,
                         &branch.as_ref().map(vis_store::SessionStateId::as_str),
@@ -158,7 +161,7 @@ fn the_other_sessions_do_not_make_a_read_longer() {
             ),
             (
                 "turn history",
-                cost(&store, &turns::history_sql(), &[&leader]),
+                cost(&store, turns::HISTORY_OF_SESSION.sql, &[&leader]),
             ),
             ("receipt of a session", aggregate(&submitted)),
             ("aggregate of a key", aggregate(&named)),
@@ -180,7 +183,7 @@ fn a_turn_summary_does_not_read_each_turn() {
     let store = SqliteStore::memory().unwrap();
     let session = add_session(&store);
     let sessions = serde_json::to_string(&[&session]).unwrap();
-    let measure = || cost(&store, sql::TURN_SUMMARIES, &[&sessions]);
+    let measure = || cost(&store, turns::SUMMARIES.sql, &[&sessions]);
     add_turn(&store, &session);
     let short = measure();
     for _ in 0..20 {

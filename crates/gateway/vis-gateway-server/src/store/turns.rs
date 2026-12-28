@@ -564,7 +564,7 @@ impl NativeStore {
             };
             let state = turn.session_state_id;
             let row = r.db.session_prompt_cache(&state).ok().flatten();
-            let sent = row.and_then(|row| serde_json::from_value(row).ok());
+            let sent = row.and_then(|row| serde_json::from_str(&row).ok());
             Ok((Some(state), sent))
         })
     }
@@ -572,7 +572,7 @@ impl NativeStore {
     pub(crate) fn save_prompt_cache(
         &self,
         state: db::SessionStateId,
-        row: Value,
+        row: String,
         expires_at: i64,
     ) -> StoreFuture<'_, ()> {
         self.call(move |w| w.db.session_set_prompt_cache(&state, &row, expires_at))
@@ -1067,12 +1067,7 @@ impl NativeStore {
         })
     }
     pub(crate) fn load_goal(&self, sid: String) -> StoreFuture<'_, Option<Goal>> {
-        self.read_now(move |r| {
-            r.db.session_goal(&sid)?
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(Into::into)
-        })
+        self.read_now(move |r| Ok(r.db.session_goal(&sid)?.map(Goal)))
     }
 
     /// The goals of the session, oldest first. The last one is the present goal.
@@ -1092,8 +1087,8 @@ impl NativeStore {
                 .ok()
                 .and_then(|revision| revision.checked_sub(1))
                 .ok_or(db::Error::Invalid("Invalid goal revision."))?;
-            let ended = ended.map(|goal| json!(goal));
-            w.db.session_compare_goal(&sid, before, &json!(goal), ended.as_ref())
+            let ended = ended.as_ref().map(|goal| &goal.0);
+            w.db.session_compare_goal(&sid, before, &goal.0, ended)
         })
     }
 

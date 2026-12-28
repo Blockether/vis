@@ -3246,7 +3246,7 @@ impl driver::Policy for TurnPolicy {
 
     async fn save_sent(&self, sent: &vis_engine::cache::Checkpoint) {
         if let Some(state) = &self.cache_state
-            && let Ok(row) = serde_json::to_value(sent)
+            && let Ok(row) = serde_json::to_string(sent)
             && let Err(error) = self
                 .host
                 .0

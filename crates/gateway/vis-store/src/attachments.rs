@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use vis_contract::nullable::Nullable;
 pub use vis_contract::{
     turns::{AttachmentOrigin, TurnAttachmentSource},
     view::LiveOwner,
@@ -62,12 +63,8 @@ pub struct Attachment {
     #[serde(flatten)]
     pub info: AttachmentInfo,
     /// Absent when a byte-limited read omits the payload; null for an external payload.
-    #[serde(
-        default,
-        deserialize_with = "inline_payload",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub base64: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Nullable::is_absent")]
+    pub base64: Nullable<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

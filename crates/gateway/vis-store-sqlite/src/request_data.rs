@@ -1,7 +1,6 @@
 //! Keep only the request data used by usage views and trajectory exports.
-use crate::{Error, Result, execute_cached, now_ms, one, payload};
+use crate::{Error, Result, execute_cached, now_ms, one};
 use rusqlite::{Connection, params};
-use serde_json::Value;
 use vis_store::SessionStateId;
 
 const HEALTH_BATCH: i64 = 32;
@@ -31,15 +30,14 @@ pub(crate) fn prompt_cache_at(
     db: &Connection,
     state: &SessionStateId,
     now: i64,
-) -> Result<Option<Value>> {
-    let bytes = one(
+) -> Result<Option<String>> {
+    Ok(one(
         db,
         "SELECT prompt_cache_state FROM session_state WHERE id=?1 AND prompt_cache_expires_at>?2",
         params![state.as_str(), now],
-        |r| r.get::<_, Option<String>>(0),
+        |r| r.get(0),
     )?
-    .flatten();
-    bytes.as_deref().map(payload::json).transpose()
+    .flatten())
 }
 
 fn sweep_cache(db: &Connection, now: i64, limit: usize) -> Result<usize> {
@@ -122,7 +120,7 @@ mod tests {
                 })
                 .unwrap();
             let state = db.session_latest_state_id(&id).unwrap().unwrap();
-            db.session_set_prompt_cache(&state, &serde_json::json!({}), created + 11)
+            db.session_set_prompt_cache(&state, "{}", created + 11)
                 .unwrap();
             state
         };

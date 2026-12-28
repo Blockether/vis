@@ -1,12 +1,13 @@
-use crate::one;
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::types::*;
 use crate::{
-    Result, SqliteStore, blob_text, json_col, new_id, now_ms, packed_json, payload, rows,
+    Result, SqliteStore,
+    messages::STEP_INPUT,
+    new_id, now_ms, one, packed_json, payload, rows, turn_status,
     turns::{latest_run, latest_turn},
 };
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, params};
 use serde::Deserialize;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use vis_codec::etag::sha256_hex;
 use vis_contract::{
@@ -31,7 +32,7 @@ fn link_council_source(
             db,
             "SELECT source_ref FROM council_entry WHERE id=?1 AND source='host'",
             [id],
-            |r| json_col(r, "source_ref"),
+            |r| Cells::new(r).json(),
         )?
         .flatten();
         if let Some(mut source) = source
@@ -48,80 +49,61 @@ fn link_council_source(
     Ok(())
 }
 
-const DISPLAY: &str = concat!("i.id,i.session_turn_state_id,i.position,i.status,i.created_at,i.finished_at,i.code,i.tool_calls,", crate::messages::step_input!(), " user_input,
-    i.llm_thinking,i.llm_assistant_prose,i.eval_duration_ms,i.llm_full_duration_ms,
-    i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback,i.is_llm_returned_empty_code,
-    i.input_tokens,i.input_regular_tokens,i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
-    i.prompt_cache_reusable_tokens,i.prompt_cache_continuity");
+/// A saved model call. Each query gives `?1`: whether the reader wants the request health.
+const ITERATION: Columns<Iteration> = columns!(Iteration {
+    id: "i.id",
+    position: "i.position",
+    status: "i.status" => turn_status,
+    created_at: "i.created_at",
+    code: "i.code",
+    forms: "i.code,i.tool_calls" => calls,
+    thinking: "i.llm_thinking",
+    assistant_prose: "i.llm_assistant_prose" => prose,
+    duration_ms: "i.eval_duration_ms",
+    llm_full_duration_ms: "i.llm_full_duration_ms",
+    finished_at: "i.finished_at",
+    user_input: STEP_INPUT => user_input,
+    request_health: "CASE WHEN ?1 THEN i.request_health END" => health,
+    provider: "i.llm_actual_provider",
+    model: "i.llm_actual_model",
+    llm_selected_provider: "i.llm_selected_provider",
+    llm_selected_model: "i.llm_selected_model",
+    llm_actual_provider: "i.llm_actual_provider",
+    llm_actual_model: "i.llm_actual_model",
+    is_llm_fallback: "i.is_llm_fallback",
+    is_returned_empty_code: "i.is_llm_returned_empty_code",
+    input_tokens: "coalesce(i.input_tokens,0)",
+    input_regular_tokens: "coalesce(i.input_regular_tokens,0)",
+    input_cache_write_tokens: "coalesce(i.input_cache_write_tokens,0)",
+    input_cache_read_tokens: "coalesce(i.input_cache_read_tokens,0)",
+    output_tokens: "coalesce(i.output_tokens,0)",
+    output_reasoning_tokens: "coalesce(i.output_reasoning_tokens,0)",
+    cost_usd: "coalesce(i.cost_usd,0.0)",
+    prompt_cache_reusable_tokens: "i.prompt_cache_reusable_tokens",
+    prompt_cache_continuity: "i.prompt_cache_continuity",
+} with { kind: "iteration".into(), llm_routing: None });
+const OF_STATE: Select<Iteration> = select!(
+    ITERATION,
+    "FROM session_turn_iteration i WHERE i.session_turn_state_id=?2 ORDER BY i.position"
+);
+const BY_ID: Select<Iteration> = select!(
+    ITERATION,
+    "FROM session_turn_iteration i WHERE i.id IN (SELECT value FROM json_each(?2))"
+);
 
 /// The calls of a model call. `code` has the code of the only one.
-fn stored_calls(r: &Row<'_>, code: &str) -> rusqlite::Result<Vec<StoredCall>> {
-    const COLUMN: &str = "tool_calls";
-    let Some(text) = packed_json::text(r, COLUMN)? else {
-        return Ok(Vec::new());
-    };
-    let mut calls =
-        StoredCall::read_all(&text).map_err(|error| crate::column_error(r, COLUMN, error))?;
+fn calls(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<StoredCall>> {
+    let code = cells.text()?.unwrap_or_default();
+    let mut calls = cells.packed(StoredCall::read_all)?.unwrap_or_default();
     if let [call] = calls.as_mut_slice() {
         call.src.get_or_insert_with(|| code.to_owned());
     }
     Ok(calls)
 }
 
-fn assistant_prose(r: &Row<'_>) -> rusqlite::Result<Option<String>> {
-    Ok(blob_text(r, "llm_assistant_prose")?.filter(|s| !s.trim().is_empty()))
-}
-
-fn iteration(r: &Row<'_>) -> rusqlite::Result<Iteration> {
-    let code = blob_text(r, "code")?.unwrap_or_default();
-    let forms = stored_calls(r, &code)?;
-    let assistant_prose = assistant_prose(r)?;
-    let provider: Option<String> = r.get("llm_actual_provider")?;
-    let model: Option<String> = r.get("llm_actual_model")?;
-    Ok(Iteration {
-        id: r.get("id")?,
-        kind: "iteration".into(),
-        position: r.get("position")?,
-        status: crate::turn_status(r, "status")?,
-        created_at: r.get("created_at")?,
-        code,
-        forms,
-        thinking: blob_text(r, "llm_thinking")?,
-        assistant_prose,
-        duration_ms: r.get("eval_duration_ms")?,
-        llm_full_duration_ms: r.get("llm_full_duration_ms")?,
-        finished_at: r.get("finished_at")?,
-        user_input: user_input(r)?,
-        request_health: health(r)?,
-        llm_actual_provider: provider.clone(),
-        llm_actual_model: model.clone(),
-        provider,
-        model,
-        llm_selected_provider: r.get("llm_selected_provider")?,
-        llm_selected_model: r.get("llm_selected_model")?,
-        llm_routing: None,
-        is_llm_fallback: r.get("is_llm_fallback")?,
-        is_returned_empty_code: r.get("is_llm_returned_empty_code")?,
-        input_tokens: r.get::<_, Option<i64>>("input_tokens")?.unwrap_or_default(),
-        input_regular_tokens: r
-            .get::<_, Option<i64>>("input_regular_tokens")?
-            .unwrap_or_default(),
-        input_cache_write_tokens: r
-            .get::<_, Option<i64>>("input_cache_write_tokens")?
-            .unwrap_or_default(),
-        input_cache_read_tokens: r
-            .get::<_, Option<i64>>("input_cache_read_tokens")?
-            .unwrap_or_default(),
-        output_tokens: r
-            .get::<_, Option<i64>>("output_tokens")?
-            .unwrap_or_default(),
-        output_reasoning_tokens: r
-            .get::<_, Option<i64>>("output_reasoning_tokens")?
-            .unwrap_or_default(),
-        cost_usd: r.get::<_, Option<f64>>("cost_usd")?.unwrap_or_default(),
-        prompt_cache_reusable_tokens: r.get("prompt_cache_reusable_tokens")?,
-        prompt_cache_continuity: r.get("prompt_cache_continuity")?,
-    })
+fn prose(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
+    let prose = cells.text()?.filter(|text| !text.trim().is_empty());
+    Ok(prose.map(str::to_owned))
 }
 
 fn route(provider: Option<String>, model: Option<String>) -> Option<ModelRoute> {
@@ -140,11 +122,16 @@ fn routing_summary(
     })
 }
 
+/// The five columns of a route.
+fn routing(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Routing>> {
+    let selected = route(cells.get()?, cells.get()?);
+    let actual = route(cells.get()?, cells.get()?);
+    Ok(routing_summary(selected, actual, cells.get()?))
+}
+
 /// The request health of a step. A row that is not an object reads as empty.
-pub(crate) fn health(r: &Row<'_>) -> rusqlite::Result<Option<StoredHealth>> {
-    let saved: Option<String> = r.get("request_health")?;
-    let health = saved.as_deref().map(foreign::read).transpose();
-    health.map_err(|error| crate::column_error(r, "request_health", error))
+pub(crate) fn health(cells: &mut Cells<'_>) -> rusqlite::Result<Option<StoredHealth>> {
+    cells.parse(foreign::read)
 }
 
 /// The roots of a digest. Equal roots of many steps are one row.
@@ -156,7 +143,7 @@ pub(crate) fn roots(db: &Connection, digest: &str) -> Result<Vec<HealthRoot>> {
         db,
         "SELECT roots FROM request_roots WHERE digest=?1",
         [digest],
-        |r| json_col::<Saved>(r, "roots"),
+        |r| Cells::new(r).json::<Saved>(),
     )?;
     Ok(saved.flatten().map_or_else(Vec::new, |saved| saved.0))
 }
@@ -188,31 +175,12 @@ fn add_details(db: &Connection, iterations: &mut [Iteration]) -> Result<()> {
     Ok(())
 }
 
-fn select(request_health: bool) -> String {
-    format!(
-        "{DISPLAY},{} AS request_health",
-        if request_health {
-            "i.request_health"
-        } else {
-            "NULL"
-        }
-    )
-}
-
 fn in_state(
     db: &Connection,
     id: &TurnStateId,
     options: IterationReadOptions,
 ) -> Result<Vec<Iteration>> {
-    let mut found = rows(
-        db,
-        &format!(
-            "SELECT {} FROM session_turn_iteration i WHERE i.session_turn_state_id=?1 ORDER BY i.position",
-            select(options.request_health)
-        ),
-        [id.as_str()],
-        iteration,
-    )?;
+    let mut found = OF_STATE.all(db, params![options.request_health, id.as_str()])?;
     add_details(db, &mut found)?;
     Ok(found)
 }
@@ -348,11 +316,14 @@ impl SqliteStore {
         options: IterationReadOptions,
     ) -> vis_store::Result<BTreeMap<String, Iteration>> {
         self.read(|db| {
-            let mut found=BTreeMap::new();
+            let mut found = BTreeMap::new();
             for batch in ids.chunks(500) {
-                let mut iterations=rows(db,&format!("SELECT {} FROM session_turn_iteration i WHERE i.id IN (SELECT value FROM json_each(?1))",select(options.request_health)),[serde_json::to_string(batch)?],iteration)?;
-                add_details(db,&mut iterations)?;
-                found.extend(iterations.into_iter().map(|it|(it.id.clone(),it)));
+                let mut iterations = BY_ID.all(
+                    db,
+                    params![options.request_health, serde_json::to_string(batch)?],
+                )?;
+                add_details(db, &mut iterations)?;
+                found.extend(iterations.into_iter().map(|it| (it.id.clone(), it)));
             }
             Ok(found)
         })
@@ -369,6 +340,24 @@ fn cache_warm_cost(health: Option<&StoredHealth>) -> f64 {
     if cost.is_finite() { cost } else { 0.0 }
 }
 
+const OF_TURN: Columns<(String, Iteration)> =
+    columns!(("wanted.turn", ITERATION.list => ITERATION.read));
+/// The latest attempt of each turn in the JSON array `?2`, from the newest `?3` model calls on and
+/// back to the last call with text. All calls when `?3` is 0.
+const OF_TURNS: Select<(String, Iteration)> = select!(
+    "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
+         WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?2)),
+     wanted AS MATERIALIZED (SELECT turn,state,CASE WHEN ?3<1 THEN 0 ELSE coalesce(
+         (SELECT o.position FROM session_turn_iteration o WHERE o.session_turn_state_id=state
+          AND o.position<=(SELECT position FROM session_turn_iteration
+              WHERE session_turn_state_id=state ORDER BY position DESC LIMIT 1 OFFSET ?3-1)
+          AND (trim(o.llm_assistant_prose,char(9,10,11,12,13,32))<>''
+               OR EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=o.id))
+          ORDER BY o.position DESC LIMIT 1),0) END first FROM latest)" => OF_TURN,
+    "FROM wanted CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=wanted.state
+     WHERE i.position>=wanted.first ORDER BY i.position"
+);
+
 pub(crate) fn turns_iterations_on(
     db: &Connection,
     ids: &[String],
@@ -380,26 +369,7 @@ pub(crate) fn turns_iterations_on(
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        let data = rows(
-            db,
-            &format!(
-                "WITH latest AS MATERIALIZED (SELECT value turn,(SELECT id FROM session_turn_state
-                     WHERE session_turn_soul_id=value ORDER BY version DESC LIMIT 1) state FROM json_each(?1)),
-                 wanted AS MATERIALIZED (SELECT turn,state,CASE WHEN ?2<1 THEN 0 ELSE coalesce(
-                     (SELECT o.position FROM session_turn_iteration o WHERE o.session_turn_state_id=state
-                      AND o.position<=(SELECT position FROM session_turn_iteration
-                          WHERE session_turn_state_id=state ORDER BY position DESC LIMIT 1 OFFSET ?2-1)
-                      AND (trim(o.llm_assistant_prose,char(9,10,11,12,13,32))<>''
-                           OR EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=o.id))
-                      ORDER BY o.position DESC LIMIT 1),0) END first FROM latest)
-                 SELECT {},wanted.turn FROM wanted
-                 CROSS JOIN session_turn_iteration i ON i.session_turn_state_id=wanted.state
-                 WHERE i.position>=wanted.first ORDER BY i.position",
-                select(options.request_health)
-            ),
-            params![requested, newest],
-            |r| Ok((r.get::<_, String>("turn")?, iteration(r)?)),
-        )?;
+        let data = OF_TURNS.all(db, params![options.request_health, requested, newest])?;
         let (turns, mut iterations): (Vec<_>, Vec<_>) = data.into_iter().unzip();
         add_details(db, &mut iterations)?;
         for (id, it) in turns.into_iter().zip(iterations) {
@@ -412,6 +382,23 @@ pub(crate) fn turns_iterations_on(
     Ok(found)
 }
 
+const REPLAY: Columns<ReplayIteration> = columns!(ReplayIteration {
+    position: "i.position",
+    forms: "i.code,i.tool_calls" => calls,
+    assistant_prose: "i.llm_assistant_prose" => prose,
+    user_input: STEP_INPUT => delivered,
+} with { is_unfinished: false });
+const REPLAY_OF_TURN: Columns<(String, ReplayIteration)> =
+    columns!(("wanted.value", REPLAY.list => REPLAY.read));
+const LATEST_CALLS: &str = "FROM json_each(?1) wanted JOIN session_turn_iteration i ON i.session_turn_state_id=(
+        SELECT id FROM session_turn_state WHERE session_turn_soul_id=wanted.value ORDER BY version DESC LIMIT 1)";
+const REPLAY_OF_TURNS: Select<(String, ReplayIteration)> = select!(
+    REPLAY_OF_TURN,
+    LATEST_CALLS,
+    " WHERE i.tool_calls IS NOT NULL OR i.llm_assistant_prose<>''
+      OR EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=i.id)"
+);
+
 /// Read what a later model request replays of the latest attempt: each saved model call,
 /// and each step that the turn left before its model call was saved.
 pub(crate) fn replay_iterations_on(
@@ -421,20 +408,7 @@ pub(crate) fn replay_iterations_on(
     let mut found = crate::steps::unfinished_on(db, ids)?;
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in rows(db, concat!("SELECT wanted.value, i.position, i.code, i.tool_calls, i.llm_assistant_prose, ", crate::messages::step_input!(), " user_input
-            FROM json_each(?1) wanted JOIN session_turn_iteration i ON i.session_turn_state_id=(
-                SELECT id FROM session_turn_state WHERE session_turn_soul_id=wanted.value ORDER BY version DESC LIMIT 1
-            ) WHERE i.tool_calls IS NOT NULL OR i.llm_assistant_prose<>''
-                OR EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=i.id)"), [requested], |r| {
-                let code = blob_text(r, "code")?.unwrap_or_default();
-                Ok((r.get::<_, String>(0)?, ReplayIteration {
-                    position: r.get("position")?,
-                    forms: stored_calls(r, &code)?,
-                    assistant_prose: assistant_prose(r)?,
-                    user_input: user_input(r)?.unwrap_or_default(),
-                    is_unfinished: false,
-                }))
-            })? {
+        for (id, step) in REPLAY_OF_TURNS.all(db, [requested])? {
             found.entry(id).or_default().push(step);
         }
     }
@@ -442,14 +416,25 @@ pub(crate) fn replay_iterations_on(
 }
 
 /// The messages of a step. The column holds the JSON of `StepUserInput`.
-pub(crate) fn user_input(r: &Row<'_>) -> rusqlite::Result<Option<Vec<StepUserInput>>> {
-    Ok(match json_col(r, "user_input")? {
-        Some(Value::Array(rows)) => {
-            Some(rows.into_iter().filter_map(StepUserInput::read).collect())
-        }
-        _ => None,
-    })
+pub(crate) fn user_input(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Vec<StepUserInput>>> {
+    cells.rows_or(StepUserInput::read)
 }
+
+fn delivered(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<StepUserInput>> {
+    Ok(user_input(cells)?.unwrap_or_default())
+}
+
+const DELIVERED: Columns<ReplayIteration> = columns!(ReplayIteration {
+    position: "i.position",
+    user_input: STEP_INPUT => delivered,
+} with { forms: Vec::new(), assistant_prose: None, is_unfinished: false });
+const DELIVERED_OF_TURN: Columns<(String, ReplayIteration)> =
+    columns!(("wanted.value", DELIVERED.list => DELIVERED.read));
+const DELIVERED_OF_TURNS: Select<(String, ReplayIteration)> = select!(
+    DELIVERED_OF_TURN,
+    LATEST_CALLS,
+    " WHERE EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=i.id)"
+);
 
 /// Read the messages that the user sent into each turn, without code or output.
 pub(crate) fn delivered_input_on(
@@ -463,16 +448,7 @@ pub(crate) fn delivered_input_on(
     }
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in rows(db, concat!("SELECT wanted.value, i.position, ", crate::messages::step_input!(), " user_input
-            FROM json_each(?1) wanted JOIN session_turn_iteration i ON i.session_turn_state_id=(
-                SELECT id FROM session_turn_state WHERE session_turn_soul_id=wanted.value ORDER BY version DESC LIMIT 1
-            ) WHERE EXISTS(SELECT 1 FROM session_message m WHERE m.iteration_id=i.id)"), [requested], |r| {
-                Ok((r.get::<_, String>(0)?, ReplayIteration {
-                    position: r.get("position")?,
-                    user_input: user_input(r)?.unwrap_or_default(),
-                    ..ReplayIteration::default()
-                }))
-            })? {
+        for (id, step) in DELIVERED_OF_TURNS.all(db, [requested])? {
             found.entry(id).or_default().push(step);
         }
     }
@@ -487,6 +463,56 @@ fn in_order(
     }
     found
 }
+
+/// The counters and the route of a model call, without its payload columns.
+const USAGE: Columns<IterationUsage> = columns!(IterationUsage {
+    id: "i.id",
+    position: "i.position",
+    status: "i.status" => turn_status,
+    input_tokens: "coalesce(i.input_tokens,0)",
+    input_cache_write_tokens: "coalesce(i.input_cache_write_tokens,0)",
+    input_cache_read_tokens: "coalesce(i.input_cache_read_tokens,0)",
+    output_tokens: "coalesce(i.output_tokens,0)",
+    output_reasoning_tokens: "coalesce(i.output_reasoning_tokens,0)",
+    cost_usd: "coalesce(i.cost_usd,0.0)",
+    cache_warm_cost_usd: "(SELECT coalesce(sum(json_extract(w.value,'$.cost-usd')),0)
+        FROM json_each(i.request_health,'$.cache-warms') w)",
+    finished_at: "i.finished_at",
+    llm_full_duration_ms: "i.llm_full_duration_ms",
+    llm_routing: "i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,
+        i.is_llm_fallback" => routing,
+});
+const LATEST_STATES: &str = "s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(
+        SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)";
+const USAGE_OF_TURN: Columns<(String, IterationUsage)> =
+    columns!(("s.session_turn_soul_id", USAGE.list => USAGE.read));
+const USAGE_OF_TURNS: Select<(String, IterationUsage)> = select!(
+    USAGE_OF_TURN,
+    "FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id WHERE ",
+    LATEST_STATES,
+    " ORDER BY i.position"
+);
+
+const META: Columns<IterationMeta> = columns!(IterationMeta {
+    id: "i.id",
+    position: "i.position",
+    status: "i.status" => turn_status,
+    created_at: "i.created_at",
+    provider: "i.llm_actual_provider",
+    model: "i.llm_actual_model",
+    is_local_command_candidate: "i.llm_actual_provider IS NULL
+        AND ltrim(i.code,char(9)||char(10)||char(13)||' ') LIKE '/%'",
+    replay_revision: "coalesce(r.revision,(SELECT revision FROM session_turn_replay_revision WHERE id=-1))",
+});
+const META_OF_TURN: Columns<(String, IterationMeta)> =
+    columns!(("s.session_turn_soul_id", META.list => META.read));
+const META_OF_TURNS: Select<(String, IterationMeta)> = select!(
+    META_OF_TURN,
+    "FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id
+     LEFT JOIN session_turn_replay_revision r ON r.turn_state_id=s.id WHERE ",
+    LATEST_STATES,
+    " ORDER BY i.position"
+);
 
 impl IterationStore for SqliteStore {
     fn iteration_append(&self, input: &NewIteration) -> vis_store::Result<String> {
@@ -544,23 +570,7 @@ impl IterationStore for SqliteStore {
         }
         let ids = serde_json::to_string(ids)?;
         self.read(|db| {
-            let data = rows(db,"SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.input_tokens,
-                i.input_cache_write_tokens,i.input_cache_read_tokens,i.output_tokens,i.output_reasoning_tokens,i.cost_usd,
-                (SELECT coalesce(sum(json_extract(w.value,'$.cost-usd')),0) FROM json_each(i.request_health,'$.cache-warms') w) cache_warm_cost_usd,
-                i.finished_at,i.llm_full_duration_ms,
-                i.llm_selected_provider,i.llm_selected_model,i.llm_actual_provider,i.llm_actual_model,i.is_llm_fallback
-                FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
-                WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
-                ORDER BY i.position",[ids],|r|Ok((r.get::<_,String>("session_turn_soul_id")?,IterationUsage {
-                    id:r.get("id")?,position:r.get("position")?,status:crate::turn_status(r,"status")?,
-                    input_tokens:r.get::<_,Option<i64>>("input_tokens")?.unwrap_or_default(),input_cache_write_tokens:r.get::<_,Option<i64>>("input_cache_write_tokens")?.unwrap_or_default(),
-                    input_cache_read_tokens:r.get::<_,Option<i64>>("input_cache_read_tokens")?.unwrap_or_default(),output_tokens:r.get::<_,Option<i64>>("output_tokens")?.unwrap_or_default(),
-                    output_reasoning_tokens:r.get::<_,Option<i64>>("output_reasoning_tokens")?.unwrap_or_default(),cost_usd:r.get::<_,Option<f64>>("cost_usd")?.unwrap_or_default(),
-                    cache_warm_cost_usd:r.get("cache_warm_cost_usd")?,
-                    finished_at:r.get("finished_at")?,llm_full_duration_ms:r.get("llm_full_duration_ms")?,
-                    llm_routing:routing_summary(route(r.get("llm_selected_provider")?,r.get("llm_selected_model")?),route(r.get("llm_actual_provider")?,r.get("llm_actual_model")?),r.get("is_llm_fallback")?),
-                })))?;
-            for (id,step) in data {
+            for (id, step) in USAGE_OF_TURNS.all(db, [ids])? {
                 result.entry(id).or_default().push(step);
             }
             Ok(result)
@@ -597,16 +607,14 @@ impl IterationStore for SqliteStore {
         ids: &[String],
     ) -> vis_store::Result<BTreeMap<String, Vec<IterationMeta>>> {
         self.read(|db| {
-            let mut found:BTreeMap<String,Vec<IterationMeta>>=ids.iter().map(|id|(id.clone(),Vec::new())).collect();
+            let mut found: BTreeMap<String, Vec<IterationMeta>> =
+                ids.iter().map(|id| (id.clone(), Vec::new())).collect();
             for batch in ids.chunks(500) {
-                for (turn,it) in rows(db,"SELECT i.id,i.position,i.status,i.created_at,i.llm_actual_provider,i.llm_actual_model,
-                    CASE WHEN i.llm_actual_provider IS NULL AND ltrim(i.code,char(9)||char(10)||char(13)||' ') LIKE '/%' THEN 1 ELSE 0 END,
-                    coalesce(r.revision,(SELECT revision FROM session_turn_replay_revision WHERE id=-1)),s.session_turn_soul_id
-                    FROM session_turn_iteration i JOIN session_turn_state s ON s.id=i.session_turn_state_id LEFT JOIN session_turn_replay_revision r ON r.turn_state_id=s.id
-                    WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id) ORDER BY i.position",
-                    [serde_json::to_string(batch)?],|r| Ok((r.get::<_,String>(8)?,IterationMeta {id:r.get(0)?,position:r.get(1)?,status:crate::turn_status(r,"status")?,created_at:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,is_local_command_candidate:r.get(6)?,replay_revision:r.get(7)?})))? {
-                    let group=found.entry(turn).or_default();
-                    if group.last().is_none_or(|prev|prev.position<it.position){group.push(it);}
+                for (turn, it) in META_OF_TURNS.all(db, [serde_json::to_string(batch)?])? {
+                    let group = found.entry(turn).or_default();
+                    if group.last().is_none_or(|prev| prev.position < it.position) {
+                        group.push(it);
+                    }
                 }
             }
             Ok(found)

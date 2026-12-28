@@ -13,13 +13,17 @@ impl SqliteStore {
         state: &TurnStateId,
     ) -> vis_store::Result<Option<AnswerSources>> {
         self.read(|db| {
-            let sql = format!(
-                "{CHAIN} SELECT q.id,s.content_json FROM chain c
+            const ANSWER: &str = text!(
+                CHAIN,
+                " SELECT q.id,s.content_json FROM chain c
                 JOIN session_turn_soul q ON q.session_state_id=c.id
                 JOIN session_turn_state s ON s.session_turn_soul_id=q.id
                 WHERE q.id=?2 AND s.id=?3 AND s.status='done'"
             );
-            let Some(Some(blocks)) = one(db, &sql, params![session, turn, state.as_str()], answer)?
+            let Some(Some(blocks)) =
+                one(db, ANSWER, params![session, turn, state.as_str()], |r| {
+                    answer(&mut Cells::new(r))
+                })?
             else {
                 return Ok(None);
             };

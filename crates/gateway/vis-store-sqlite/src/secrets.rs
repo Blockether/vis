@@ -2,13 +2,11 @@
 //! never leaves the gateway.
 
 use crate::cipher::Cipher;
+use crate::columns::{Columns, Select, columns, select};
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, execute_cached, rows};
-use rusqlite::{Row, params};
+use crate::{Error, Result, SqliteStore, execute_cached};
+use rusqlite::params;
 
-const LIST: &str = "SELECT session_id,name,kind,source,key_id,sealed,hosts,created_at,expires_at \
-                    FROM secret WHERE (session_id=?1 OR session_id IS NULL) AND expires_at>?2 \
-                    ORDER BY name";
 const PUT: &str = "INSERT INTO secret(session_id,name,kind,source,key_id,sealed,hosts,created_at,\
                    updated_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9) \
                    ON CONFLICT(ifnull(session_id,''),name) DO UPDATE SET kind=excluded.kind,\
@@ -17,7 +15,6 @@ const PUT: &str = "INSERT INTO secret(session_id,name,kind,source,key_id,sealed,
                    expires_at=excluded.expires_at";
 const DELETE: &str = "DELETE FROM secret WHERE name=?2 AND ifnull(session_id,'')=ifnull(?1,'')";
 const EXPIRE: &str = "DELETE FROM secret WHERE expires_at<=?1";
-const ALL: &str = "SELECT id,key_id,sealed FROM secret";
 const RESEAL: &str = "UPDATE secret SET key_id=?2,sealed=?3 WHERE id=?1";
 const DROP: &str = "DELETE FROM secret WHERE id=?1";
 /// A new key every two days.
@@ -36,19 +33,37 @@ struct Sealed {
     expires_at: i64,
 }
 
-fn sealed(row: &Row<'_>) -> rusqlite::Result<Sealed> {
-    Ok(Sealed {
-        session: row.get("session_id")?,
-        name: row.get("name")?,
-        kind: row.get("kind")?,
-        source: row.get("source")?,
-        key_id: row.get("key_id")?,
-        value: row.get("sealed")?,
-        hosts: row.get("hosts")?,
-        created_at: row.get("created_at")?,
-        expires_at: row.get("expires_at")?,
-    })
+const SEALED: Columns<Sealed> = columns!(Sealed {
+    session: "session_id",
+    name: "name",
+    kind: "kind",
+    source: "source",
+    key_id: "key_id",
+    value: "sealed",
+    hosts: "hosts",
+    created_at: "created_at",
+    expires_at: "expires_at",
+});
+const LIST: Select<Sealed> = select!(
+    SEALED,
+    "FROM secret WHERE (session_id=?1 OR session_id IS NULL) AND expires_at>?2 ORDER BY name"
+);
+
+/// The value of a row, for a new key.
+struct Reseal {
+    id: i64,
+    key_id: u32,
+    value: Vec<u8>,
 }
+
+const ALL: Select<Reseal> = select!(
+    columns!(Reseal {
+        id: "id",
+        key_id: "key_id",
+        value: "sealed"
+    }),
+    "FROM secret"
+);
 
 impl Sealed {
     /// The open row, or `None` when no key of the keyring opens it any more.
@@ -79,7 +94,7 @@ impl Sealed {
 impl SecretStore for SqliteStore {
     fn secret_rows(&self, session: &str, now: i64) -> vis_store::Result<Vec<SecretRow>> {
         let cipher = self.cipher()?;
-        let rows = self.read(|db| rows(db, LIST, params![session, now], sealed))?;
+        let rows = self.read(|db| LIST.all(db, params![session, now]))?;
         let mut open = Vec::with_capacity(rows.len());
         for row in rows {
             open.extend(row.opened(cipher)?);
@@ -126,15 +141,8 @@ impl SecretStore for SqliteStore {
         }
         let gone = self.write(|db| {
             let mut gone = execute_cached(db, EXPIRE, [now])?;
-            let all = rows(db, ALL, [], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, u32>(1)?,
-                    row.get::<_, Vec<u8>>(2)?,
-                ))
-            })?;
-            for (id, key_id, bytes) in all {
-                gone = gone.saturating_add(keep_or_drop(db, cipher, rotate, id, key_id, &bytes)?);
+            for row in ALL.all(db, [])? {
+                gone = gone.saturating_add(keep_or_drop(db, cipher, rotate, &row)?);
             }
             Ok(gone)
         })?;
@@ -151,16 +159,14 @@ fn keep_or_drop(
     db: &rusqlite::Connection,
     cipher: &Cipher,
     rotate: bool,
-    id: i64,
-    key_id: u32,
-    bytes: &[u8],
+    row: &Reseal,
 ) -> vis_store::Result<usize> {
-    let Ok(value) = cipher.open(key_id, bytes) else {
-        return Ok(execute_cached(db, DROP, [id])?);
+    let Ok(value) = cipher.open(row.key_id, &row.value) else {
+        return Ok(execute_cached(db, DROP, [row.id])?);
     };
     if rotate {
         let (key_id, sealed) = cipher.seal(&value)?;
-        execute_cached(db, RESEAL, params![id, key_id, sealed])?;
+        execute_cached(db, RESEAL, params![row.id, key_id, sealed])?;
     }
     Ok(0)
 }

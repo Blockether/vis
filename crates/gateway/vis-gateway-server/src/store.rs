@@ -595,16 +595,12 @@ impl NativeStore {
     ) -> StoreFuture<'_, Option<T>> {
         let place = Location::caller();
         Box::pin(async move {
-            let known = self.direct.read(&self.home, place, |r| {
-                match r
-                    .db
-                    .session_page_facts(std::slice::from_ref(&id))?
-                    .remove(&id)
-                {
+            let known = self
+                .direct
+                .read(&self.home, place, |r| match r.db.session_page(&id)? {
                     Some(page) if self.identities.has(&id, &page) => make(r.db, page).map(Some),
                     _ => Ok(None),
-                }
-            });
+                });
             if let Ok(Ok(Some(answer))) = known {
                 return Ok(Some(answer));
             }
@@ -847,8 +843,7 @@ fn with_turns(
 
 fn session(store: &dyn db::Store, id: &str) -> db::Result<Option<SessionFacts>> {
     store
-        .session_page_facts(&[id.into()])?
-        .remove(id)
+        .session_page(id)?
         .map(|page| open_session(page, |page| facts(store, page, true)))
         .transpose()
 }
@@ -1372,23 +1367,18 @@ impl Store for NativeStore {
     }
     fn session_list(&self, filter: SessionLookup) -> StoreFuture<'_, Vec<SessionFacts>> {
         self.read(move |r| {
-            let list = r.db.session_list_filtered(&db::SessionListFilter {
+            let pages = r.db.session_pages(&db::SessionListFilter {
                 owner_id: filter.owner,
                 channel: filter.channel,
                 ..Default::default()
             })?;
-            let ids = list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-            let mut pages = r.db.session_page_facts(&ids)?;
+            let ids: Vec<_> = pages.iter().map(|page| page.session.id.clone()).collect();
             let turns = r.db.sessions_turn_summary(&ids)?;
-            Ok(list
-                .into_iter()
-                .filter_map(|s| {
-                    let turns = turns.get(&s.id).copied().unwrap_or_default();
-                    pages
-                        .remove(&s.id)
-                        .map(|page| with_turns(page, s.claimed_at != 0, turns))
-                })
-                .collect())
+            let facts = pages.into_iter().map(|page| {
+                let turns = turns.get(&page.session.id).copied().unwrap_or_default();
+                with_turns(page, true, turns)
+            });
+            Ok(facts.collect())
         })
     }
     fn session_search(

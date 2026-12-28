@@ -1,35 +1,55 @@
+use crate::columns::{Cells, Columns, columns, text};
 use crate::types::*;
-use crate::{
-    Error, Result, SqliteStore, json_col, new_id, now_ms, one, packed_json, payload, rows,
-};
-use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
+use crate::{Error, Result, SqliteStore, new_id, now_ms, one, packed_json, payload, rows};
+use rusqlite::{Connection, params, params_from_iter, types::Value as Sql};
 use serde_json::Value;
 use vis_store::codec::{encode_aggregate_key, normalized_aggregate_state};
 
-fn row(r: &Row<'_>) -> rusqlite::Result<Aggregate> {
-    Ok(Aggregate {
-        id: r.get("id")?,
-        extension_id: r.get("extension_id")?,
-        aggregate_key: json_col(r, "aggregate_key")?.unwrap_or(Value::Null),
-        kind: json_col(r, "kind")?.unwrap_or(Value::Null),
-        index_data: json_col(r, "index_data")?,
-        content: packed_json::json(r, "content")?,
-        scope: AggregateScope {
-            session_soul_id: r.get("session_soul_id")?,
-            session_state_id: r
-                .get::<_, Option<String>>("session_state_id")?
-                .map(SessionStateId::new),
-            session_turn_state_id: r
-                .get::<_, Option<String>>("session_turn_state_id")?
-                .map(TurnStateId::new),
-            iteration_id: r.get("session_turn_iteration_id")?,
-            iteration_form_index: r.get("session_turn_iteration_block_index")?,
-            iteration_block_id: r.get("session_turn_iteration_block_id")?,
-        },
-        created_at: r.get("created_at")?,
-        updated_at: r.get("updated_at")?,
-    })
+const SCOPE: Columns<AggregateScope> = columns!(AggregateScope {
+    session_soul_id: "session_soul_id",
+    session_state_id: "session_state_id" => Cells::id_or_none,
+    session_turn_state_id: "session_turn_state_id" => Cells::id_or_none,
+    iteration_id: "session_turn_iteration_id",
+    iteration_form_index: "session_turn_iteration_block_index",
+    iteration_block_id: "session_turn_iteration_block_id",
+});
+const ROW: Columns<Aggregate> = columns!(Aggregate {
+    id: "id",
+    extension_id: "extension_id",
+    aggregate_key: "aggregate_key" => key,
+    kind: "kind" => key,
+    index_data: "index_data" => Cells::json,
+    content: "content" => content,
+    scope: SCOPE.list => SCOPE.read,
+    created_at: "created_at",
+    updated_at: "updated_at",
+});
+
+/// A key or a kind. An extension can use any JSON.
+fn key(cells: &mut Cells<'_>) -> rusqlite::Result<Value> {
+    Ok(cells.json()?.unwrap_or_default())
 }
+
+fn content(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Value>> {
+    cells.packed(|text| serde_json::from_slice(text))
+}
+
+const INSERT: &str =
+    "INSERT INTO extension_aggregate(id,extension_id,aggregate_key,kind,index_data,content,
+    session_soul_id,session_state_id,session_turn_state_id,session_turn_iteration_id,
+    session_turn_iteration_block_index,session_turn_iteration_block_id,created_at,updated_at)
+    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13) ";
+const CREATE: &str = text!(INSERT, "RETURNING ", ROW.list);
+const PUT: &str = text!(
+    INSERT,
+    "ON CONFLICT(extension_id,aggregate_key,kind,scope_key) DO UPDATE SET index_data=excluded.index_data,
+        content=excluded.content,session_soul_id=excluded.session_soul_id,session_state_id=excluded.session_state_id,
+        session_turn_state_id=excluded.session_turn_state_id,session_turn_iteration_id=excluded.session_turn_iteration_id,
+        session_turn_iteration_block_index=excluded.session_turn_iteration_block_index,
+        session_turn_iteration_block_id=excluded.session_turn_iteration_block_id,
+        updated_at=max(excluded.updated_at,created_at) RETURNING ",
+    ROW.list
+);
 
 pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result<Aggregate> {
     if input.extension_id.trim().is_empty() {
@@ -65,12 +85,8 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
             .map(|v| payload::pack(v).map(Sql::Text))
             .transpose()?
     };
-    let sql=format!("INSERT INTO extension_aggregate(id,extension_id,aggregate_key,kind,index_data,content,session_soul_id,session_state_id,session_turn_state_id,session_turn_iteration_id,session_turn_iteration_block_index,session_turn_iteration_block_id,created_at,updated_at)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13) {} RETURNING *",if upsert {"ON CONFLICT(extension_id,aggregate_key,kind,scope_key) DO UPDATE SET index_data=excluded.index_data,content=excluded.content,session_soul_id=excluded.session_soul_id,
-        session_state_id=excluded.session_state_id,session_turn_state_id=excluded.session_turn_state_id,session_turn_iteration_id=excluded.session_turn_iteration_id,
-        session_turn_iteration_block_index=excluded.session_turn_iteration_block_index,session_turn_iteration_block_id=excluded.session_turn_iteration_block_id,updated_at=max(excluded.updated_at,created_at)"} else {""});
-    Ok(db.query_row(
-        &sql,
+    let sql = if upsert { PUT } else { CREATE };
+    Ok(db.prepare_cached(sql)?.query_row(
         params![
             new_id(db)?,
             input.extension_id,
@@ -90,7 +106,7 @@ pub(crate) fn put(db: &Connection, input: &NewAggregate, upsert: bool) -> Result
             s.iteration_block_id,
             now_ms()
         ],
-        row,
+        |r| ROW.row(r),
     )?)
 }
 
@@ -204,7 +220,7 @@ fn selection(f: &AggregateFilter) -> Result<(String, Vec<Sql>)> {
 
 fn find(db: &Connection, f: &AggregateFilter) -> Result<Option<Aggregate>> {
     let (sql, p) = read_sql(f, 1)?;
-    one(db, &sql, params_from_iter(p), row)
+    one(db, &sql, params_from_iter(p), |r| ROW.row(r))
 }
 
 /// The statement and values that read the aggregates of a filter, newest first.
@@ -221,7 +237,8 @@ pub(crate) fn read_sql(f: &AggregateFilter, limit: i64) -> Result<(String, Vec<S
     };
     Ok((
         format!(
-            "SELECT * FROM extension_aggregate{w} ORDER BY {updated} DESC,created_at DESC,rowid DESC LIMIT ? OFFSET ?"
+            "SELECT {} FROM extension_aggregate{w} ORDER BY {updated} DESC,created_at DESC,rowid DESC LIMIT ? OFFSET ?",
+            ROW.list
         ),
         p,
     ))
@@ -272,7 +289,7 @@ impl AggregateStore for SqliteStore {
     fn extension_aggregate_list(&self, f: &AggregateFilter) -> vis_store::Result<Vec<Aggregate>> {
         self.read(|db| {
             let (sql, p) = read_sql(f, f.limit.map_or(100, |n| if n > 0 { n } else { -1 }))?;
-            match rows(db, &sql, params_from_iter(p), row) {
+            match rows(db, &sql, params_from_iter(p), |r| ROW.row(r)) {
                 Err(Error::Sqlite(rusqlite::Error::FromSqlConversionFailure(_, _, error)))
                     if f.extension_id.as_deref() == Some(PARKED_STEP_OWNER)
                         && f.kind.as_ref().and_then(Value::as_str) == Some(PARKED_STEP_KIND) =>

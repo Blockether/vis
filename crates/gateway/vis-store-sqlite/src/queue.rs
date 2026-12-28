@@ -1,6 +1,7 @@
+use crate::columns::{Cells, Columns, Select, columns, select, text};
 use crate::types::*;
 use crate::{NewAggregate, Result, SqliteStore, aggregates, now_ms, one, payload, rows};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, params};
 use serde_json::Value;
 use vis_contract::{
     foreign,
@@ -8,39 +9,49 @@ use vis_contract::{
     turns::{QueueHold, QueuePauseReason},
 };
 
-struct Stored {
-    turn_id: String,
-    session_id: String,
-    kind: PendingKind,
-    position: i64,
-    blob: String,
-    owner: PendingOwner,
+const OWNER: Columns<PendingOwner> = columns!(PendingOwner {
+    owner_pid: "owner_pid",
+    owner_started_at: "owner_started_at",
+});
+const PENDING: Columns<PendingTurn> = columns!(PendingTurn {
+    turn_id: "turn_id",
+    session_id: "session_id",
+    kind: "kind" => kind,
+    position: "position",
+    payload: "payload" => payload,
+    owner: OWNER.list => OWNER.read,
+});
+const ALL_PENDING: Select<PendingTurn> = select!(
+    PENDING,
+    "FROM gateway_pending_turn ORDER BY session_id,kind,position"
+);
+const PARKED: Select<PendingTurn> = select!(
+    PENDING,
+    "FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'"
+);
+const PARKED_OF_SESSION: Select<PendingTurn> = select!(
+    PENDING,
+    "FROM gateway_pending_turn WHERE session_id=?1 AND kind='parked' ORDER BY position"
+);
+const QUEUED: Select<PendingTurn> = select!(
+    PENDING,
+    "FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='queued'"
+);
+
+fn kind(cells: &mut Cells<'_>) -> rusqlite::Result<PendingKind> {
+    // The column is NOT NULL, so a row always has a word.
+    Ok(cells
+        .word(PendingKind::from_text)?
+        .unwrap_or(PendingKind::Queued))
 }
-fn pending(r: &Row<'_>) -> rusqlite::Result<Stored> {
-    Ok(Stored {
-        turn_id: r.get(0)?,
-        session_id: r.get(1)?,
-        // The column is NOT NULL, so a row always has a word.
-        kind: crate::read_word(r, "kind", PendingKind::from_text)?.unwrap_or(PendingKind::Queued),
-        position: r.get(3)?,
-        blob: r.get(4)?,
-        owner: PendingOwner {
-            owner_pid: r.get(5)?,
-            owner_started_at: r.get(6)?,
-        },
-    })
-}
+
 /// A row whose payload is not readable JSON keeps its identity and reports an empty
 /// payload. The caller settles that turn instead of failing the whole listing.
-fn decode(row: Stored) -> PendingTurn {
-    PendingTurn {
-        turn_id: row.turn_id,
-        session_id: row.session_id,
-        kind: row.kind,
-        position: row.position,
-        payload: payload::json(&row.blob).unwrap_or(Value::Null),
-        owner: row.owner,
-    }
+fn payload(cells: &mut Cells<'_>) -> rusqlite::Result<Value> {
+    let payload = cells.text()?.map(serde_json::from_str);
+    Ok(payload
+        .and_then(std::result::Result::ok)
+        .unwrap_or_default())
 }
 
 fn put(
@@ -149,7 +160,11 @@ impl SqliteStore {
         sid: &str,
         mut keep_owner: impl FnMut(PendingOwner) -> bool,
     ) -> vis_store::Result<Vec<PendingTurn>> {
-        self.read(|db|Ok(rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE session_id=?1 AND kind='parked' ORDER BY position",[sid],pending)?.into_iter().filter(|r|keep_owner(r.owner)).map(decode).collect::<Vec<_>>()))
+        self.read(|db| {
+            let mut turns = PARKED_OF_SESSION.all(db, [sid])?;
+            turns.retain(|turn| keep_owner(turn.owner));
+            Ok(turns)
+        })
     }
 }
 
@@ -177,12 +192,12 @@ fn interrupt_runs(db: &Connection, runs: &[AbandonedRun]) -> Result<Vec<Abandone
 // A fork or a later turn can leave the old attempt running. Only the last
 // turn of the current branch can resume or put the session queue on hold.
 fn is_current_turn(db: &Connection, sid: &str, tid: &str) -> Result<bool> {
-    let sql = format!(
-        "SELECT id FROM session_turn_soul WHERE session_state_id=({})
-         ORDER BY position DESC LIMIT 1",
-        crate::sessions::LATEST_STATE
+    const LAST: &str = text!(
+        "SELECT id FROM session_turn_soul WHERE session_state_id=(",
+        crate::sessions::LATEST_STATE,
+        ") ORDER BY position DESC LIMIT 1"
     );
-    Ok(one(db, &sql, [sid], |r| r.get::<_, String>(0))?.as_deref() == Some(tid))
+    Ok(one(db, LAST, [sid], |r| r.get::<_, String>(0))?.as_deref() == Some(tid))
 }
 
 fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> Result<bool> {
@@ -215,7 +230,7 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> 
 }
 
 fn parked_on(db: &Connection, id: &str) -> Result<Option<PendingTurn>> {
-    Ok(one(db, "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn WHERE turn_id=?1 AND kind='parked'", [id], pending)?.map(decode))
+    PARKED.one(db, [id])
 }
 
 fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&TurnStateId>) -> Result<bool> {
@@ -238,14 +253,7 @@ fn abandon_on(db: &Connection, row: &PendingTurn, state: Option<&TurnStateId>) -
 }
 
 pub(crate) fn queued_on(db: &Connection, sid: &str, id: &str) -> Result<Option<PendingTurn>> {
-    Ok(one(
-        db,
-        "SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at
-                 FROM gateway_pending_turn WHERE session_id=?1 AND turn_id=?2 AND kind='queued'",
-        params![sid, id],
-        pending,
-    )?
-    .map(decode))
+    QUEUED.one(db, params![sid, id])
 }
 
 fn claim_on(db: &Connection, turn: &NewTurn, at: i64) -> Result<(String, TurnRun)> {
@@ -260,7 +268,7 @@ fn claim_on(db: &Connection, turn: &NewTurn, at: i64) -> Result<(String, TurnRun
         [&id],
         |r| {
             Ok(TurnRun {
-                state_id: TurnStateId::new(r.get::<_, String>(0)?),
+                state_id: TurnStateId::from(r.get::<_, String>(0)?),
                 position: r.get(1)?,
             })
         },
@@ -445,11 +453,19 @@ impl QueueStore for SqliteStore {
     /// single bad row must not stop the start and hide the turns that can recover.
     /// An unreadable hold keeps its session held, as after a failed turn.
     fn list_pending_turns(&self) -> vis_store::Result<PendingTurns> {
-        self.read(|db|{
-            let turns=rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn ORDER BY session_id,kind,position",[],pending)?.into_iter().map(decode).collect::<Vec<_>>();
+        self.read(|db| {
+            let turns = ALL_PENDING.all(db, [])?;
             // A damaged hold keeps its session held: dropping it would run a paused queue.
-            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.into_iter().map(|(id,v)|(id,foreign::read(&v).unwrap_or_default())).collect();
-            Ok(PendingTurns{turns,holds})
+            let holds = rows(
+                db,
+                "SELECT session_id,payload FROM gateway_queue_hold",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )?
+            .into_iter()
+            .map(|(id, v)| (id, foreign::read(&v).unwrap_or_default()))
+            .collect();
+            Ok(PendingTurns { turns, holds })
         })
     }
 }

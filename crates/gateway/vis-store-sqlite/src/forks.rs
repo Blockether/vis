@@ -1,5 +1,6 @@
+use crate::columns::Cells;
 use crate::{
-    Error, Result, SqliteStore, blob_text, new_id, now_ms, one, payload, rows,
+    Error, Result, SqliteStore, new_id, now_ms, one, payload, rows,
     sessions::latest_state,
     turns::{CHAIN, Shown, latest_turn},
 };
@@ -116,7 +117,7 @@ impl CopiedRun<'_> {
     fn turn_facts(&self, db: &Connection, ids: &ForkIds) -> Result<Vec<(&'static str, SqlValue)>> {
         let mut statement = db.prepare_cached(
             "SELECT fold_revision,pressure_measurement,pressure_stale,
-                    CASE WHEN id=?2 THEN image_reinspections END AS shown
+                    CASE WHEN id=?2 THEN image_reinspections END
              FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC",
         )?;
         let mut attempts = statement.query([self.old_turn, self.old_state.as_str()])?;
@@ -127,15 +128,17 @@ impl CopiedRun<'_> {
         ];
         let mut shown = SqlValue::Null;
         while let Some(row) = attempts.next()? {
-            for (field, value) in facts
-                .iter_mut()
-                .filter(|(_, value)| value == &SqlValue::Null)
-            {
-                *value = row.get(*field)?;
+            let mut cells = Cells::new(row);
+            for (_, value) in &mut facts {
+                let older: SqlValue = cells.get()?;
+                if value == &SqlValue::Null {
+                    *value = older;
+                }
             }
-            if let Some(text) = row.get::<_, Option<String>>("shown")? {
-                shown = self.reinspections(db, ids, &text)?;
+            if let Some(text) = cells.text()? {
+                shown = self.reinspections(db, ids, text)?;
             }
+            cells.end();
         }
         facts.push(("image_reinspections", shown));
         Ok(facts)
@@ -213,7 +216,7 @@ fn copy_turn(
             db,
             "SELECT content_json FROM session_turn_state WHERE id=?1",
             [old_state.as_str()],
-            |r| blob_text(r, "content_json"),
+            |r| r.get::<_, Option<String>>(0),
         )?
         .flatten();
         let mut content = old_content

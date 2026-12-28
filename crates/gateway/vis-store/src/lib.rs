@@ -78,21 +78,8 @@ pub struct StoreVersion {
 }
 
 mod prelude {
-    pub(crate) use crate::serde_fields::*;
     pub(crate) use crate::*;
     pub(crate) use serde::{Deserialize, Serialize};
     pub(crate) use serde_json::Value;
     pub(crate) use std::collections::{BTreeMap, BTreeSet};
-}
-
-/// Serde helpers of the row types.
-mod serde_fields {
-    use serde::{Deserialize, Deserializer};
-
-    #[expect(clippy::option_option, reason = "a patch field keeps, clears or sets")]
-    pub(crate) fn inline_payload<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Option<String>>, D::Error> {
-        Option::<String>::deserialize(d).map(Some)
-    }
 }

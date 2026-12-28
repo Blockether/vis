@@ -1,9 +1,10 @@
+use crate::columns::{Cells, Columns, Select, columns, select, text};
 pub(crate) use crate::sql::CHAIN;
-use crate::sql::{self, ORDER, TURN_JOIN};
+use crate::sql::{ORDER, TURN_JOIN};
 use crate::types::*;
 use crate::{
-    Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows,
-    sessions::latest_state,
+    Error, Result, SqliteStore, latest_turn_status, messages::REQUEST, new_id, now_ms, one,
+    payload, rows, sessions::latest_state, turn_status,
 };
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
@@ -42,15 +43,8 @@ pub(crate) fn fold_diff(old: &[Value], new: &[Value]) -> (Vec<usize>, Vec<Value>
 pub(crate) const LATEST_TURN: &str =
     "SELECT id FROM session_turn_state WHERE session_turn_soul_id=?1 ORDER BY version DESC LIMIT 1";
 
-const FULL: &str = concat!("q.*,", crate::messages::request!(), " user_request,
-    (SELECT display_content FROM session_message WHERE turn_id=q.id AND position=1) display_request,ts.status,ts.iteration_count,ts.duration_ms,ts.input_tokens,ts.input_regular_tokens,ts.input_cache_write_tokens,
-    ts.input_cache_read_tokens,ts.output_tokens,ts.output_reasoning_tokens,ts.total_cost_usd,ts.content_json,ts.error,ts.llm_root_provider,
-    ts.llm_root_model,ts.prior_outcome");
-
 pub(crate) fn latest_turn(db: &Connection, id: &str) -> Result<Option<TurnStateId>> {
-    one(db, LATEST_TURN, [id], |r| {
-        Ok(TurnStateId::new(r.get::<_, String>(0)?))
-    })
+    one(db, LATEST_TURN, [id], |r| Cells::new(r).id())
 }
 
 /// The latest attempt of a turn.
@@ -68,59 +62,84 @@ impl LatestRun {
     }
 }
 
+const RUN: Columns<LatestRun> = columns!(LatestRun {
+    state: "ts.id" => Cells::id,
+    is_running: "ts.status='running'",
+    owner: "st.session_soul_id",
+});
+const LATEST_RUN: Select<LatestRun> = select!(
+    RUN,
+    "FROM session_turn_state ts JOIN session_turn_soul q ON q.id=ts.session_turn_soul_id
+     JOIN session_state st ON st.id=q.session_state_id WHERE ts.id=(",
+    LATEST_TURN,
+    ")"
+);
+
 pub(crate) fn latest_run(db: &Connection, turn: &str) -> Result<Option<LatestRun>> {
-    one(
-        db,
-        &format!(
-            "SELECT ts.id,ts.status='running',st.session_soul_id
-             FROM session_turn_state ts JOIN session_turn_soul q ON q.id=ts.session_turn_soul_id
-             JOIN session_state st ON st.id=q.session_state_id WHERE ts.id=({LATEST_TURN})"
-        ),
-        [turn],
-        |r| {
-            Ok(LatestRun {
-                state: TurnStateId::new(r.get::<_, String>(0)?),
-                is_running: r.get(1)?,
-                owner: r.get(2)?,
-            })
-        },
-    )
+    LATEST_RUN.one(db, [turn])
 }
 
-fn meta(r: &Row<'_>) -> rusqlite::Result<TurnMeta> {
-    Ok(TurnMeta {
-        id: r.get("id")?,
-        position: r.get("position")?,
-        status: crate::turn_status(r, "status")?,
-        created_at: r.get("created_at")?,
-        request_kind: request_kind(r)?,
-    })
-}
+const META: Columns<TurnMeta> = columns!(TurnMeta {
+    id: "q.id",
+    position: "q.position",
+    status: "ts.status" => turn_status,
+    created_at: "q.created_at",
+    request_kind: "q.request_kind" => request_kind,
+});
+/// Each turn of the branch in chain `c`. `CROSS JOIN` reads the turns of these states only.
+const BRANCH: &str = "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id ";
+pub(crate) const METAS: Select<TurnMeta> = select!(CHAIN => META, BRANCH, TURN_JOIN, " ", ORDER);
+
+const META_OF_SESSION: Columns<(String, TurnMeta)> = columns!(("c.sid", META.list => META.read));
+/// `METAS` of each session in a JSON array.
+const METAS_OF_SESSIONS: Select<(String, TurnMeta)> = select!(
+    "WITH RECURSIVE chain(sid,id,parent_state_id,depth) AS (
+        SELECT w.value,s.id,s.parent_state_id,0 FROM json_each(?1) w CROSS JOIN session_state s
+            ON s.id=(SELECT id FROM session_state WHERE session_soul_id=w.value ORDER BY version DESC LIMIT 1)
+        UNION ALL SELECT c.sid,s.id,s.parent_state_id,c.depth+1
+            FROM chain c CROSS JOIN session_state s ON s.id=c.parent_state_id)"
+        => META_OF_SESSION,
+    BRANCH,
+    TURN_JOIN,
+    " ",
+    ORDER
+);
 
 fn turns_meta_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, Vec<TurnMeta>>> {
     let wanted = serde_json::to_string(ids)?;
     let mut found = BTreeMap::<String, Vec<TurnMeta>>::new();
-    for (id, turn) in rows(db, sql::TURN_METAS, [wanted], |r| {
-        Ok((r.get::<_, String>("sid")?, meta(r)?))
-    })? {
+    for (id, turn) in METAS_OF_SESSIONS.all(db, [wanted])? {
         found.entry(id).or_default().push(turn);
     }
     Ok(found)
 }
 
+const SUMMARY: Columns<TurnSummary> = columns!(TurnSummary {
+    turn_count: "coalesce(t.turn_count,0)",
+    answer_count: "coalesce(t.answer_count,0)",
+    last_status: "(SELECT (SELECT status FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)
+        FROM session_turn_soul q WHERE q.session_state_id=x.id AND q.request_kind='user' ORDER BY q.position DESC LIMIT 1)"
+        => latest_turn_status,
+    newest_turn_at: "(SELECT max(created_at) FROM session_turn_soul WHERE session_state_id=x.id)",
+});
+const SUMMARY_OF_SESSION: Columns<(String, TurnSummary)> =
+    columns!(("w.value", SUMMARY.list => SUMMARY.read));
+/// The summary of each session in a JSON array. A session with one state has the counts of
+/// its statistics row, so its turns stay unread. The other sessions have no row here: the
+/// statistics count all branches, and an imported turn can be without a state.
+pub(crate) const SUMMARIES: Select<(String, TurnSummary)> = select!(
+    SUMMARY_OF_SESSION,
+    "FROM json_each(?1) w CROSS JOIN session_soul s ON s.id=w.value
+     CROSS JOIN session_state x ON x.session_soul_id=s.id
+     LEFT JOIN session_turn_stats t ON t.session_soul_id=s.id
+     WHERE s.imported_from IS NULL AND x.parent_state_id IS NULL
+     AND NOT EXISTS (SELECT 1 FROM session_state o WHERE o.session_soul_id=s.id AND o.id<>x.id)"
+);
+
 fn turn_summaries_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, TurnSummary>> {
     let wanted = serde_json::to_string(ids)?;
-    let mut found = rows(db, sql::TURN_SUMMARIES, [wanted], |r| {
-        let summary = TurnSummary {
-            turn_count: r.get("turn_count")?,
-            answer_count: r.get("answer_count")?,
-            last_status: crate::latest_turn_status(r, "status")?,
-            newest_turn_at: r.get("newest_turn_at")?,
-        };
-        Ok((r.get("sid")?, summary))
-    })?
-    .into_iter()
-    .collect::<BTreeMap<String, _>>();
+    let known = SUMMARIES.all(db, [wanted])?;
+    let mut found: BTreeMap<_, _> = known.into_iter().collect();
     let rest: Vec<String> = ids
         .iter()
         .filter(|id| !found.contains_key(*id))
@@ -151,63 +170,68 @@ fn summary(turns: &[TurnMeta]) -> TurnSummary {
     total
 }
 
-fn request_kind(r: &Row<'_>) -> rusqlite::Result<RequestKind> {
-    let kind: String = r.get("request_kind")?;
-    Ok(if kind == RequestKind::User.wire() {
+fn request_kind(cells: &mut Cells<'_>) -> rusqlite::Result<RequestKind> {
+    let is_user = cells.text()? == Some(RequestKind::User.wire());
+    Ok(if is_user {
         RequestKind::User
     } else {
         RequestKind::Council
     })
 }
 
-/// The stored answer of a turn. `None` when it stored none. An older gateway saved the text of
-/// an ended goal without an ID.
-fn answer(r: &Row<'_>) -> rusqlite::Result<Option<Vec<Block>>> {
-    let text = crate::blob_text(r, "content_json")?;
-    let content: Option<Value> = text
-        .map(|text| serde_json::from_str(&text))
-        .transpose()
-        .map_err(|error| crate::column_error(r, "content_json", error))?;
-    let mut blocks = content.and_then(Block::read_all);
+/// The ID of a turn and its stored answer. `None` when it stored none. An older gateway saved the
+/// text of an ended goal without an ID.
+fn answer(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Vec<Block>>> {
+    let turn = cells.text()?.unwrap_or_default();
+    let mut blocks = cells.json_or(Block::read_all)?;
     for block in blocks.iter_mut().flatten() {
         if let Block::Prose { id, .. } = block
             && id.is_empty()
         {
-            *id = goal_note_id(r.get_ref("id")?.as_str()?);
+            *id = goal_note_id(turn);
         }
     }
     Ok(blocks)
 }
 
-fn prior_outcome(r: &Row<'_>) -> rusqlite::Result<Option<PriorOutcome>> {
-    let text: Option<String> = r.get("prior_outcome")?;
-    Ok(text.and_then(|text| text.parse().ok()))
+fn content(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<Block>> {
+    Ok(answer(cells)?.unwrap_or_default())
 }
 
-fn turn_row(r: &Row<'_>) -> rusqlite::Result<Turn> {
-    Ok(Turn {
-        meta: meta(r)?,
-        kind: "turn".into(),
-        session_state_id: SessionStateId::new(r.get::<_, String>("session_state_id")?),
-        user_request: crate::blob_text(r, "user_request")?,
-        display_request: r.get("display_request")?,
-        iteration_count: r.get("iteration_count")?,
-        duration_ms: r.get("duration_ms")?,
-        input_tokens: r.get("input_tokens")?,
-        input_regular_tokens: r.get("input_regular_tokens")?,
-        input_cache_write_tokens: r.get("input_cache_write_tokens")?,
-        input_cache_read_tokens: r.get("input_cache_read_tokens")?,
-        output_tokens: r.get("output_tokens")?,
-        output_reasoning_tokens: r.get("output_reasoning_tokens")?,
-        total_cost: r.get("total_cost_usd")?,
-        content: answer(r)?.unwrap_or_default(),
-        error: json_col(r, "error")?,
-        council: None,
-        provider: r.get("llm_root_provider")?,
-        model: r.get("llm_root_model")?,
-        prior_outcome: prior_outcome(r)?,
-    })
+fn prior_outcome(cells: &mut Cells<'_>) -> rusqlite::Result<Option<PriorOutcome>> {
+    Ok(cells.text()?.and_then(|text| text.parse().ok()))
 }
+
+const TURN: Columns<Turn> = columns!(Turn {
+    meta: META.list => META.read,
+    session_state_id: "q.session_state_id" => Cells::id,
+    user_request: REQUEST,
+    display_request: "(SELECT display_content FROM session_message WHERE turn_id=q.id AND position=1)",
+    iteration_count: "ts.iteration_count",
+    duration_ms: "ts.duration_ms",
+    input_tokens: "ts.input_tokens",
+    input_regular_tokens: "ts.input_regular_tokens",
+    input_cache_write_tokens: "ts.input_cache_write_tokens",
+    input_cache_read_tokens: "ts.input_cache_read_tokens",
+    output_tokens: "ts.output_tokens",
+    output_reasoning_tokens: "ts.output_reasoning_tokens",
+    total_cost: "ts.total_cost_usd",
+    content: "q.id,ts.content_json" => content,
+    error: "ts.error" => Cells::json,
+    provider: "ts.llm_root_provider",
+    model: "ts.llm_root_model",
+    prior_outcome: "ts.prior_outcome" => prior_outcome,
+} with { kind: "turn".into(), council: None });
+/// The turns of the branch in chain `c` that a condition names.
+const NAMED: &str = "FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id ";
+const TURNS: Select<Turn> = select!(CHAIN => TURN, BRANCH, TURN_JOIN, " ", ORDER);
+const TURN_BY_ID: Select<Turn> = select!(CHAIN => TURN, NAMED, TURN_JOIN, " WHERE q.id=?2");
+const TURNS_BY_ID: Select<Turn> = select!(
+    CHAIN => TURN,
+    NAMED,
+    TURN_JOIN,
+    " WHERE q.id IN (SELECT value FROM json_each(?2))"
+);
 
 fn council(db: &Connection, turn: &mut Turn) -> Result<()> {
     if turn.meta.request_kind == RequestKind::User {
@@ -218,9 +242,7 @@ fn council(db: &Connection, turn: &mut Turn) -> Result<()> {
 }
 
 pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<TurnCouncil>> {
-    let mut entries=rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.content,e.title,e.author_sid,e.source,e.reply_required,
-        (SELECT st.title FROM session_state st WHERE st.session_soul_id=e.author_sid ORDER BY st.version DESC LIMIT 1) FROM
-        session_message q JOIN council_entry e ON e.id=q.council_entry_id WHERE q.turn_id=?1 ORDER BY q.position",[id],council_entry)?;
+    let mut entries = COUNCIL_OF_TURN.all(db, [id])?;
     let Some(first) = entries.first().cloned() else {
         return Ok(None);
     };
@@ -238,23 +260,33 @@ pub(crate) fn read_council(db: &Connection, id: &str) -> Result<Option<TurnCounc
     }))
 }
 
-fn council_entry(r: &Row<'_>) -> rusqlite::Result<TurnCouncilEntry> {
-    Ok(TurnCouncilEntry {
-        author: None,
-        entry_id: r.get(0)?,
-        thread_id: r.get(1)?,
-        content: r.get(2)?,
-        title: Nullable::from(r.get::<_, Option<String>>(3)?),
-        author_session_id: r.get::<_, String>(4)?.into(),
-        source: r.get(5)?,
-        reply_required: r.get(6)?,
-        author_title: r.get(7)?,
-        note: None,
-    })
+const COUNCIL: Columns<TurnCouncilEntry> = columns!(TurnCouncilEntry {
+    entry_id: "e.id",
+    thread_id: "coalesce(e.thread_id,e.id)",
+    content: "e.content",
+    title: "e.title" => title,
+    author_session_id: "e.author_sid" => Cells::id,
+    source: "e.source",
+    reply_required: "e.reply_required",
+    author_title: "(SELECT st.title FROM session_state st WHERE st.session_soul_id=e.author_sid
+        ORDER BY st.version DESC LIMIT 1)",
+} with { author: None, note: None });
+const COUNCIL_OF_TURN: Select<TurnCouncilEntry> = select!(
+    COUNCIL,
+    "FROM session_message q JOIN council_entry e ON e.id=q.council_entry_id
+     WHERE q.turn_id=?1 ORDER BY q.position"
+);
+
+fn title(cells: &mut Cells<'_>) -> rusqlite::Result<Nullable<String>> {
+    cells.get::<Option<String>>().map(Nullable::from)
 }
 
-fn full_turns(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Turn>> {
-    let mut turns = rows(db, sql, params, turn_row)?;
+fn full_turns(
+    db: &Connection,
+    turns: &Select<Turn>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Turn>> {
+    let mut turns = turns.all(db, params)?;
     for turn in &mut turns {
         council(db, turn)?;
     }
@@ -408,58 +440,64 @@ impl SqliteStore {
 impl SqliteStore {
     pub fn session_transcript(&self, id: &str) -> vis_store::Result<Vec<TranscriptRow>> {
         self.read(|db| {
-            let turns=full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id])?;
-            let ids=turns.iter().map(|t|t.meta.id.clone()).collect::<Vec<_>>();
-            let mut steps=crate::iterations::turns_iterations_on(db,&ids,IterationReadOptions{request_health:false},None)?;
-            Ok(turns.into_iter().map(|turn| {
-                let iterations=steps.remove(&turn.meta.id).unwrap_or_default();
-                TranscriptRow {turn,iterations}
-            }).collect())
+            let turns = full_turns(db, &TURNS, [id])?;
+            let ids = turns.iter().map(|t| t.meta.id.clone()).collect::<Vec<_>>();
+            let mut steps = crate::iterations::turns_iterations_on(
+                db,
+                &ids,
+                IterationReadOptions {
+                    request_health: false,
+                },
+                None,
+            )?;
+            Ok(turns
+                .into_iter()
+                .map(|turn| {
+                    let iterations = steps.remove(&turn.meta.id).unwrap_or_default();
+                    TranscriptRow { turn, iterations }
+                })
+                .collect())
         })
     }
 }
 
-pub(crate) const HISTORY_FIELDS: &str = concat!("q.id,q.created_at,ts.status,", crate::messages::request!(), " user_request,q.request_kind,ts.content_json,
-    (SELECT council_entry_id FROM session_message WHERE turn_id=q.id AND position=1) council_entry_id,
-    (SELECT author_session_id FROM session_message WHERE turn_id=q.id AND position=1) council_author,
-    ", crate::messages::request!(), " LIKE '/%' AND EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=ts.id
-        AND i.llm_actual_provider IS NULL AND i.code LIKE '/%') is_local_command,
-    (SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id) iteration_count");
+const IS_LOCAL_COMMAND: &str = text!(
+    REQUEST,
+    " LIKE '/%' AND EXISTS(SELECT 1 FROM session_turn_iteration i WHERE i.session_turn_state_id=ts.id
+        AND i.llm_actual_provider IS NULL AND i.code LIKE '/%')"
+);
+pub(crate) const HISTORY: Columns<TurnHistory> = columns!(TurnHistory {
+    request_kind: "q.request_kind" => request_kind,
+    council: "(SELECT council_entry_id FROM session_message WHERE turn_id=q.id AND position=1),
+        (SELECT author_session_id FROM session_message WHERE turn_id=q.id AND position=1)" => council_author,
+    is_local_command: IS_LOCAL_COMMAND,
+    session_turn_id: "q.id",
+    created_at: "q.created_at",
+    user_request: REQUEST,
+    status: "ts.status" => turn_status,
+    iteration_count: "(SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id)",
+    content: "q.id,ts.content_json" => shown_answer,
+} with { turn_pos: 0 });
+pub(crate) const HISTORY_OF_SESSION: Select<TurnHistory> =
+    select!(CHAIN => HISTORY, BRANCH, TURN_JOIN, " ", ORDER);
 
-pub(crate) fn history_sql() -> String {
-    format!(
-        "{CHAIN} SELECT {HISTORY_FIELDS} FROM chain c
-        CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"
-    )
+/// The Council entry that started a turn, and its author.
+fn council_author(cells: &mut Cells<'_>) -> rusqlite::Result<Option<(i64, String)>> {
+    let entry: Option<i64> = cells.get()?;
+    let author: Option<String> = cells.get()?;
+    Ok(entry.map(|entry| (entry, author.unwrap_or_default())))
+}
+
+fn shown_answer(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Vec<Block>>> {
+    Ok(answer(cells)?.filter(|blocks| !blocks.is_empty()))
 }
 
 pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHistory>> {
-    let mut result = rows(db, &history_sql(), [id], read_history)?;
+    let mut result = HISTORY_OF_SESSION.all(db, [id])?;
     for (i, row) in result.iter_mut().enumerate() {
         row.turn_pos = i;
     }
     Ok(result)
-}
-
-pub(crate) fn read_history(r: &Row<'_>) -> rusqlite::Result<TurnHistory> {
-    Ok(TurnHistory {
-        request_kind: request_kind(r)?,
-        council: r
-            .get::<_, Option<i64>>("council_entry_id")?
-            .map(|id| {
-                let author: Option<String> = r.get("council_author")?;
-                Ok::<_, rusqlite::Error>((id, author.unwrap_or_default()))
-            })
-            .transpose()?,
-        is_local_command: r.get("is_local_command")?,
-        turn_pos: 0,
-        session_turn_id: r.get("id")?,
-        created_at: r.get("created_at")?,
-        user_request: crate::blob_text(r, "user_request")?,
-        status: crate::turn_status(r, "status")?,
-        iteration_count: r.get("iteration_count")?,
-        content: answer(r)?.filter(|blocks| !blocks.is_empty()),
-    })
 }
 
 fn read_window(row: &Row<'_>) -> rusqlite::Result<(i64, i64, Option<String>)> {
@@ -467,39 +505,73 @@ fn read_window(row: &Row<'_>) -> rusqlite::Result<(i64, i64, Option<String>)> {
 }
 
 /// The newest turn with a run, from the nearest state of the chain that has one.
-macro_rules! tail {
-    () => {
-        "tails AS (
+const TAIL: &str = text!(
+    CHAIN,
+    ", tails AS (
     SELECT depth,(SELECT q.id FROM session_turn_soul q WHERE q.session_state_id=c.id
       AND EXISTS(SELECT 1 FROM session_turn_state WHERE session_turn_soul_id=q.id)
       ORDER BY q.position DESC LIMIT 1) AS id FROM chain c
     ), tail AS (SELECT id FROM tails WHERE id IS NOT NULL ORDER BY depth LIMIT 1)"
-    };
-}
-const CONTEXT_TAIL: &str = concat!(
-    tail!(),
-    " SELECT q.position,ts.llm_root_provider,ts.llm_root_model,
-        coalesce((SELECT max(position) FROM session_turn_iteration WHERE session_turn_state_id=ts.id),1)
-    FROM tail JOIN session_turn_soul q ON q.id=tail.id"
 );
+const TAIL_FROM: &str = "FROM tail JOIN session_turn_soul q ON q.id=tail.id ";
+const CONTEXT: Columns<ContextTail> = columns!(ContextTail {
+    position: "q.position",
+    provider: "ts.llm_root_provider",
+    model: "ts.llm_root_model",
+    iteration: "coalesce((SELECT max(position) FROM session_turn_iteration WHERE session_turn_state_id=ts.id),1)",
+});
+const CONTEXT_TAIL: Select<ContextTail> = select!(TAIL => CONTEXT, TAIL_FROM, TURN_JOIN);
+const ROUTE: Columns<(Option<TurnRoute>,)> =
+    columns!(("ts.llm_root_provider,ts.llm_root_account,ts.llm_root_model" => route));
 /// The route of the newest turn, when it started after the last model choice.
-const ROUTE_TAIL: &str = concat!(
-    tail!(),
-    " SELECT ts.llm_root_provider,ts.llm_root_account,ts.llm_root_model
-    FROM tail JOIN session_turn_soul q ON q.id=tail.id"
+const ROUTE_TAIL: Select<(Option<TurnRoute>,)> = select!(
+    TAIL => ROUTE,
+    TAIL_FROM,
+    TURN_JOIN,
+    " WHERE q.created_at > coalesce((SELECT llm_pref_at FROM session_soul WHERE id=?1),0)"
+);
+
+fn route(cells: &mut Cells<'_>) -> rusqlite::Result<Option<TurnRoute>> {
+    let provider: Option<String> = cells.get()?;
+    let (account, model): (_, Option<String>) = (cells.get()?, cells.get()?);
+    Ok(provider.zip(model).map(|(provider, model)| TurnRoute {
+        provider,
+        account,
+        model,
+    }))
+}
+
+const CHILD: Columns<ChildTurn> = columns!(ChildTurn {
+    id: "q.id",
+    created_at: "q.created_at",
+    status: "ts.status" => turn_status,
+    content: "q.id,ts.content_json" => content,
+    duration_ms: "ts.duration_ms",
+    provider: "ts.llm_root_provider",
+    model: "ts.llm_root_model",
+});
+const NEWEST_CHILD: Columns<(i64, ChildTurn)> =
+    columns!(("(SELECT count(*) FROM eligible)", CHILD.list => CHILD.read));
+/// The number of the turns with a run, and the newest one. No row without such a turn.
+const NEWEST_CHILD_TURN: Select<(i64, ChildTurn)> = select!(
+    CHAIN,
+    ", eligible AS (SELECT q.id,q.created_at,c.depth,q.position FROM chain c
+        CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+        WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)),
+     latest AS (SELECT * FROM eligible ORDER BY depth,position DESC,created_at DESC LIMIT 1)"
+        => NEWEST_CHILD,
+    "FROM latest q ",
+    TURN_JOIN
 );
 
 impl SqliteStore {
     pub fn latest_child_turn(&self, sid: &str) -> vis_store::Result<LatestChildTurn> {
-        self.read(|db|{
-            let sql=format!("{CHAIN}, eligible AS (SELECT q.id,q.created_at,c.depth,q.position FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS(SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)), latest AS (SELECT * FROM eligible ORDER BY depth,position DESC,created_at DESC LIMIT 1) SELECT (SELECT count(*) FROM eligible) total,q.id,q.created_at,ts.status,ts.content_json,ts.duration_ms,ts.llm_root_provider,ts.llm_root_model FROM (SELECT 1) LEFT JOIN latest q ON TRUE LEFT JOIN session_turn_state ts ON ts.id=(SELECT id FROM session_turn_state WHERE session_turn_soul_id=q.id ORDER BY version DESC LIMIT 1)");
-            Ok(db.query_row(&sql,[sid],|r|{
-                let turn=if let Some(id)=r.get::<_,Option<String>>(1)? {
-                    let content=answer(r)?.unwrap_or_default();
-                    Some(ChildTurn{id,created_at:r.get(2)?,status:crate::turn_status(r,"status")?,content,duration_ms:r.get::<_,Option<i64>>(5)?.unwrap_or_default(),provider:r.get(6)?,model:r.get(7)?})
-                }else{None};
-                Ok(LatestChildTurn{total:r.get(0)?,turn})
-            })?)
+        self.read(|db| {
+            let (total, turn) = NEWEST_CHILD_TURN.one(db, [sid])?.unzip();
+            Ok(LatestChildTurn {
+                total: total.unwrap_or_default(),
+                turn,
+            })
         })
     }
 }
@@ -536,13 +608,14 @@ impl TurnStore for SqliteStore {
             return Ok(BTreeMap::new());
         }
         self.read(|db| {
-            let sql = format!(
-                "{CHAIN} SELECT m.turn_id,m.position,m.queued_turn_id,m.council_entry_id,
+            const SENDERS: &str = text!(
+                CHAIN,
+                " SELECT m.turn_id,m.position,m.queued_turn_id,m.council_entry_id,
                     m.author_person_id,m.author_session_id
                 FROM json_each(?2) ids JOIN session_turn_soul q ON q.id=ids.value
                 JOIN chain c ON c.id=q.session_state_id JOIN session_message m ON m.turn_id=q.id"
             );
-            let mut query = db.prepare_cached(&sql)?;
+            let mut query = db.prepare_cached(SENDERS)?;
             let mut rows = query.query(params![session, serde_json::to_string(turns)?])?;
             let mut result = BTreeMap::<String, MessageAuthors>::new();
             while let Some(row) = rows.next()? {
@@ -563,7 +636,12 @@ impl TurnStore for SqliteStore {
 
     fn turn_run_is_active(&self, turn: &str, state: &TurnStateId) -> vis_store::Result<bool> {
         self.read(|db| {
-            Ok(one(db, &format!("SELECT 1 FROM session_turn_state WHERE id=({LATEST_TURN}) AND id=?2 AND status='running'"), params![turn, state.as_str()], |r|r.get::<_,i64>(0))?.is_some())
+            const ACTIVE: &str = text!(
+                "SELECT 1 FROM session_turn_state WHERE id=(",
+                LATEST_TURN,
+                ") AND id=?2 AND status='running'"
+            );
+            Ok(one(db, ACTIVE, params![turn, state.as_str()], |_| Ok(()))?.is_some())
         })
     }
 
@@ -629,16 +707,30 @@ impl TurnStore for SqliteStore {
     }
 
     fn turn_states(&self, id: &str) -> vis_store::Result<Vec<TurnState>> {
-        self.read(|db| rows(db,"SELECT s.id,s.version,s.forked_from_session_turn_state_id,s.status,s.prior_outcome,s.llm_root_provider,s.llm_root_model,s.created_at,
-            (SELECT count(*) FROM session_turn_iteration i WHERE i.session_turn_state_id=s.id) FROM session_turn_state s WHERE s.session_turn_soul_id=?1 ORDER BY s.version",[id],|r|Ok(TurnState {state_id:TurnStateId::new(r.get::<_,String>(0)?),version:r.get(1)?,forked_from_session_turn_state_id:r.get::<_,Option<String>>(2)?.map(TurnStateId::new),status:crate::turn_status(r,"status")?,prior_outcome:prior_outcome(r)?,provider:r.get(5)?,model:r.get(6)?,created_at:r.get(7)?,iteration_count:r.get(8)?})))
+        const STATE: Columns<TurnState> = columns!(TurnState {
+            state_id: "s.id" => Cells::id,
+            version: "s.version",
+            forked_from_session_turn_state_id: "s.forked_from_session_turn_state_id" => Cells::id_or_none,
+            status: "s.status" => turn_status,
+            prior_outcome: "s.prior_outcome" => prior_outcome,
+            provider: "s.llm_root_provider",
+            model: "s.llm_root_model",
+            created_at: "s.created_at",
+            iteration_count: "(SELECT count(*) FROM session_turn_iteration i WHERE i.session_turn_state_id=s.id)",
+        });
+        const STATES: Select<TurnState> = select!(
+            STATE,
+            "FROM session_turn_state s WHERE s.session_turn_soul_id=?1 ORDER BY s.version"
+        );
+        self.read(|db| STATES.all(db, [id]))
     }
 
     fn session_turns(&self, id: &str) -> vis_store::Result<Vec<Turn>> {
-        self.read(|db| full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} {ORDER}"),[id]))
+        self.read(|db| full_turns(db, &TURNS, [id]))
     }
 
     fn session_turns_meta(&self, id: &str) -> vis_store::Result<Vec<TurnMeta>> {
-        self.read(|db| rows(db, &sql::turn_meta(), [id], meta))
+        self.read(|db| METAS.all(db, [id]))
     }
 
     fn sessions_turns_meta(
@@ -657,8 +749,10 @@ impl TurnStore for SqliteStore {
 
     fn session_turn(&self, id: &str, turn: &str) -> vis_store::Result<Option<Turn>> {
         self.read(|db| {
-            let mut row=one(db,&format!("{CHAIN} SELECT {FULL} FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} WHERE q.id=?2"),params![id,turn],turn_row)?;
-            if let Some(turn)=&mut row{ council(db,turn)?; }
+            let mut row = TURN_BY_ID.one(db, [id, turn])?;
+            if let Some(turn) = &mut row {
+                council(db, turn)?;
+            }
             Ok(row)
         })
     }
@@ -669,11 +763,11 @@ impl TurnStore for SqliteStore {
         turns: &[String],
     ) -> vis_store::Result<BTreeMap<String, Turn>> {
         self.read(|db| {
-            let mut result=BTreeMap::new();
+            let mut result = BTreeMap::new();
             for chunk in turns.chunks(500) {
-                let ids=serde_json::to_string(chunk)?;
-                for turn in full_turns(db,&format!("{CHAIN} SELECT {FULL} FROM chain c JOIN session_turn_soul q ON q.session_state_id=c.id {TURN_JOIN} WHERE q.id IN (SELECT value FROM json_each(?2))"),params![id,ids])? {
-                    result.insert(turn.meta.id.clone(),turn);
+                let ids = serde_json::to_string(chunk)?;
+                for turn in full_turns(db, &TURNS_BY_ID, params![id, ids])? {
+                    result.insert(turn.meta.id.clone(), turn);
                 }
             }
             Ok(result)
@@ -686,19 +780,42 @@ impl TurnStore for SqliteStore {
         limit: i64,
         offset: Option<i64>,
     ) -> vis_store::Result<TurnWindow> {
-        let eligible = "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)";
+        const ELIGIBLE: &str =
+            "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
+            WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id=q.id)";
+        const FROM_START: &str = text!(
+            CHAIN,
+            ", ordered AS (SELECT q.id,row_number() OVER (", ORDER, ")-1 ordinal ", ELIGIBLE, "),
+            total(n) AS (SELECT count(*) FROM ordered),bounds(n,start) AS (SELECT n,min(max(0,?3),n) FROM total)
+            SELECT n,start,id FROM bounds LEFT JOIN ordered ON ordinal>=start AND ordinal<start+max(0,?2) ORDER BY ordinal"
+        );
+        const FROM_END: &str = text!(
+            CHAIN,
+            ", total(n) AS (SELECT count(*) ",
+            ELIGIBLE,
+            "),page AS (SELECT q.id,c.depth,q.position,q.created_at ",
+            ELIGIBLE,
+            " ORDER BY c.depth,q.position DESC,q.created_at DESC LIMIT max(0,?2))
+            SELECT n,max(0,n-max(0,?2)),page.id FROM total LEFT JOIN page ON true
+            ORDER BY page.depth DESC,page.position,page.created_at"
+        );
         self.read(|db| {
-            let result=if let Some(offset)=offset {
-                rows(db,&format!("{CHAIN}, ordered AS (SELECT q.id,row_number() OVER ({ORDER})-1 ordinal {eligible}),
-                    total(n) AS (SELECT count(*) FROM ordered),bounds(n,start) AS (SELECT n,min(max(0,?3),n) FROM total)
-                    SELECT n,start,id FROM bounds LEFT JOIN ordered ON ordinal>=start AND ordinal<start+max(0,?2) ORDER BY ordinal"),params![id,limit,offset],read_window)?
+            let result = if let Some(offset) = offset {
+                rows(db, FROM_START, params![id, limit, offset], read_window)?
             } else {
-                rows(db,&format!("{CHAIN}, total(n) AS (SELECT count(*) {eligible}),page AS (SELECT q.id,c.depth,q.position,q.created_at {eligible}
-                    ORDER BY c.depth,q.position DESC,q.created_at DESC LIMIT max(0,?2)) SELECT n,max(0,n-max(0,?2)),page.id FROM total LEFT JOIN page ON true
-                    ORDER BY page.depth DESC,page.position,page.created_at"),params![id,limit],read_window)?
+                rows(db, FROM_END, params![id, limit], read_window)?
             };
-            let (total,offset)=result.first().map_or((0,0),|(total,offset,_)|(*total,*offset));
-            Ok(TurnWindow {total,offset,turns:result.into_iter().filter_map(|(_,_,id)|id.map(|id|TurnId{id})).collect()})
+            let (total, offset) = result
+                .first()
+                .map_or((0, 0), |(total, offset, _)| (*total, *offset));
+            Ok(TurnWindow {
+                total,
+                offset,
+                turns: result
+                    .into_iter()
+                    .filter_map(|(_, _, id)| id.map(|id| TurnId { id }))
+                    .collect(),
+            })
         })
     }
 
@@ -707,21 +824,7 @@ impl TurnStore for SqliteStore {
     }
 
     fn session_context_tail(&self, sid: &str) -> vis_store::Result<Option<ContextTail>> {
-        self.read(|db| {
-            one(
-                db,
-                &format!("{CHAIN}, {CONTEXT_TAIL} {TURN_JOIN}"),
-                [sid],
-                |r| {
-                    Ok(ContextTail {
-                        position: r.get(0)?,
-                        provider: r.get(1)?,
-                        model: r.get(2)?,
-                        iteration: r.get(3)?,
-                    })
-                },
-            )
-        })
+        self.read(|db| CONTEXT_TAIL.one(db, [sid]))
     }
 
     fn session_pinned(&self, sid: &str) -> vis_store::Result<bool> {
@@ -738,24 +841,7 @@ impl TurnStore for SqliteStore {
     }
 
     fn session_route(&self, sid: &str) -> vis_store::Result<Option<TurnRoute>> {
-        self.read(|db| {
-            let route = one(
-                db,
-                &format!(
-                    "{CHAIN}, {ROUTE_TAIL} {TURN_JOIN}
-                    WHERE q.created_at > coalesce((SELECT llm_pref_at FROM session_soul WHERE id=?1),0)"
-                ),
-                [sid],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
-            Ok(route.and_then(|(provider, account, model): (Option<String>, _, Option<String>)| {
-                Some(TurnRoute {
-                    provider: provider?,
-                    account,
-                    model: model?,
-                })
-            }))
-        })
+        self.read(|db| Ok(ROUTE_TAIL.one(db, [sid])?.and_then(|(route,)| route)))
     }
 
     fn context_revision(&self, sid: &str) -> vis_store::Result<Option<(u64, u64)>> {
@@ -945,11 +1031,8 @@ mod prompt_queries {
             store
                 .read(|db| {
                     let mut counts = Vec::new();
-                    for sql in [
-                        format!("{CHAIN}, {CONTEXT_TAIL} {TURN_JOIN}"),
-                        facts::latest_sql("pressure_measurement"),
-                    ] {
-                        let mut stmt = db.prepare(&sql)?;
+                    for sql in [CONTEXT_TAIL.sql, facts::PRESSURE_MEASUREMENT] {
+                        let mut stmt = db.prepare(sql)?;
                         stmt.query_row([&sid], |_| Ok(()))?;
                         counts.push(stmt.get_status(VmStep));
                     }

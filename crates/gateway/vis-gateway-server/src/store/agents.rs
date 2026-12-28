@@ -23,10 +23,8 @@ pub(super) fn list(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec<A
 
 pub(super) fn members(store: &NativeStore, sessions: Vec<String>) -> StoreFuture<'_, Vec<Agent>> {
     store.read(move |r| {
-        let pages = r.db.session_page_facts(&sessions)?.into_values();
-        Ok(pages
-            .filter_map(|page| page.agent.map(Into::into))
-            .collect())
+        let agents = r.db.agents_of(&sessions)?;
+        Ok(agents.into_iter().map(Into::into).collect())
     })
 }
 

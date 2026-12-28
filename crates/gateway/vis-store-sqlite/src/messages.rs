@@ -5,24 +5,14 @@ use vis_contract::steps::StepUserInput;
 use vis_store::NewTurn;
 
 /// The text that started turn `q`. A Council message keeps its text in its entry.
-macro_rules! request {
-    () => {
-        "(SELECT coalesce(m.content,e.content) FROM session_message m
-    LEFT JOIN council_entry e ON e.id=m.council_entry_id WHERE m.turn_id=q.id AND m.position=1)"
-    };
-}
-pub(crate) use request;
+pub(crate) const REQUEST: &str = "(SELECT coalesce(m.content,e.content) FROM session_message m
+    LEFT JOIN council_entry e ON e.id=m.council_entry_id WHERE m.turn_id=q.id AND m.position=1)";
 
 /// The messages sent into step `i`, as the JSON of `StepUserInput`. NULL without one.
-macro_rules! step_input {
-    () => {
-        "(SELECT json_group_array(json_patch('{}',json_object(
+pub(crate) const STEP_INPUT: &str = "(SELECT json_group_array(json_patch('{}',json_object(
     'queued_turn_id',m.queued_turn_id,'request',m.content,'display_request',m.display_content,
     'attachment_previews',json(m.attachments))) ORDER BY m.position)
-    FROM session_message m WHERE m.iteration_id=i.id HAVING count(*)>0)"
-    };
-}
-pub(crate) use step_input;
+    FROM session_message m WHERE m.iteration_id=i.id HAVING count(*)>0)";
 
 /// Save the messages that start a turn, after the turn row. The author of a Council message
 /// is the session of its entry. A verified login supplies a person.

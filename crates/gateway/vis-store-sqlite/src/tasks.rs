@@ -1,7 +1,24 @@
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, json_col, one, payload, rows};
+use crate::{Error, Result, SqliteStore, one, payload};
 use rusqlite::params;
 use serde_json::Value;
+
+const INTENT: Columns<TaskIntent> = columns!(TaskIntent {
+    session_id: "session_id",
+    task_id: "task_id",
+    owner_pid: "owner_pid",
+    owner_started_at: "owner_started_at",
+    started: "started",
+    ended: "ended",
+    payload: "payload" => intent,
+});
+const INTENTS: Select<TaskIntent> =
+    select!(INTENT, "FROM host_task_intent ORDER BY session_id,rowid");
+
+fn intent(cells: &mut Cells<'_>) -> rusqlite::Result<Value> {
+    Ok(cells.json()?.unwrap_or(Value::Null))
+}
 
 fn task_id(row: &Value) -> Result<&str> {
     row.get("id")
@@ -52,24 +69,7 @@ impl SqliteStore {
         })
     }
     pub fn task_intents(&self) -> vis_store::Result<Vec<TaskIntent>> {
-        self.read(|db| {
-            rows(
-                db,
-                "SELECT * FROM host_task_intent ORDER BY session_id,rowid",
-                [],
-                |r| {
-                    Ok(TaskIntent {
-                        session_id: r.get("session_id")?,
-                        task_id: r.get("task_id")?,
-                        owner_pid: r.get("owner_pid")?,
-                        owner_started_at: r.get("owner_started_at")?,
-                        started: r.get("started")?,
-                        ended: r.get("ended")?,
-                        payload: json_col(r, "payload")?.unwrap_or(Value::Null),
-                    })
-                },
-            )
-        })
+        self.read(|db| INTENTS.all(db, []))
     }
 }
 

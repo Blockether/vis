@@ -5,24 +5,28 @@ use super::*;
 mod replay;
 
 // A replacement can advance the revision without changing the array.
-pub(super) fn latest_event_sql() -> String {
-    format!(
-        "{CHAIN}
-         SELECT id,result_count FROM session_fold_event WHERE state_id=(
-             SELECT (SELECT s.id FROM session_turn_state s INDEXED BY idx_turn_fact_fold_revision
-                     WHERE s.fact_branch=c.id AND s.fold_revision IS NOT NULL
-                       AND EXISTS (SELECT 1 FROM session_fold_event WHERE state_id=s.id)
-                     ORDER BY s.fact_position DESC,s.version DESC LIMIT 1) AS candidate
-             FROM chain c WHERE candidate IS NOT NULL ORDER BY c.depth LIMIT 1)
-         ORDER BY id DESC LIMIT 1"
-    )
-}
+pub(super) const LATEST: &str = text!(
+    CHAIN,
+    " SELECT id,result_count FROM session_fold_event WHERE state_id=(
+         SELECT (SELECT s.id FROM session_turn_state s INDEXED BY idx_turn_fact_fold_revision
+                 WHERE s.fact_branch=c.id AND s.fold_revision IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM session_fold_event WHERE state_id=s.id)
+                 ORDER BY s.fact_position DESC,s.version DESC LIMIT 1) AS candidate
+         FROM chain c WHERE candidate IS NOT NULL ORDER BY c.depth LIMIT 1)
+     ORDER BY id DESC LIMIT 1"
+);
+const EVENTS: &str = text!(
+    CHAIN,
+    " SELECT e.removed,e.added,e.result_count FROM chain c
+     CROSS JOIN session_turn_state s INDEXED BY idx_turn_fact_fold_revision
+     CROSS JOIN session_fold_event e INDEXED BY idx_fold_event_state
+     WHERE s.fact_branch=c.id AND s.fold_revision IS NOT NULL AND e.state_id=s.id
+     ORDER BY c.depth DESC,s.fact_position,s.version,e.id"
+);
 
 pub(super) fn latest(db: &Connection, sid: &str) -> Result<(u64, usize)> {
-    Ok(one(db, &latest_event_sql(), [sid], |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })?
-    .unwrap_or_default())
+    let latest = one(db, LATEST, [sid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(latest.unwrap_or_default())
 }
 
 fn validate(removed: &[usize], count: usize) -> Result<()> {
@@ -43,23 +47,17 @@ fn result_count(count: usize, removed: &[usize], added: &[Value]) -> Result<usiz
 }
 
 pub(super) fn replay(db: &Connection, sid: &str) -> Result<Vec<Value>> {
-    let mut statement = db.prepare_cached(&format!(
-        "{CHAIN}
-         SELECT e.removed,e.added,e.result_count FROM chain c
-         CROSS JOIN session_turn_state s INDEXED BY idx_turn_fact_fold_revision
-         CROSS JOIN session_fold_event e INDEXED BY idx_fold_event_state
-         WHERE s.fact_branch=c.id AND s.fold_revision IS NOT NULL AND e.state_id=s.id
-         ORDER BY c.depth DESC,s.fact_position,s.version,e.id"
-    ))?;
+    let mut statement = db.prepare_cached(EVENTS)?;
     let mut rows = statement.query([sid])?;
     let mut intents = replay::Replay::default();
     let mut count = 0;
     while let Some(row) = rows.next()? {
-        let removed: Vec<usize> = serde_json::from_str(&row.get::<_, String>(0)?)?;
-        let added: Vec<Value> = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        let mut cells = Cells::new(row);
+        let removed: Vec<usize> = cells.list()?;
+        let added: Vec<Value> = cells.list()?;
         count = result_count(count, &removed, &added)?;
         intents.apply(&removed, added)?;
-        if count != row.get::<_, usize>(2)? {
+        if count != cells.get::<usize>()? {
             return Err(Error::Invalid("Inconsistent fold count."));
         }
     }

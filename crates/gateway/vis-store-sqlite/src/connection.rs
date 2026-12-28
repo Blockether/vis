@@ -1,3 +1,4 @@
+use crate::columns::Cells;
 use crate::{Error, Result, StoreVersion, now_ms, one, rows, turns::Shown};
 use rusqlite::{Connection, TransactionBehavior, config::DbConfig};
 use serde::{Deserialize, Serialize};
@@ -1075,8 +1076,8 @@ fn inherit_fold_revisions(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn fold_snapshot(row: &rusqlite::Row<'_>) -> Result<Vec<serde_json::Value>> {
-    match crate::packed_json::json(row, "fold_intents")? {
+fn fold_snapshot(cells: &mut Cells<'_>) -> Result<Vec<serde_json::Value>> {
+    match cells.packed(|text| serde_json::from_slice(text))? {
         Some(serde_json::Value::Array(items)) => Ok(items),
         _ => Err(Error::Invalid("Invalid fold snapshot.")),
     }
@@ -1112,17 +1113,17 @@ fn write_fold_events(db: &Connection) -> Result<()> {
         while let Some(run) = runs.next()? {
             if let Some(id) = prior.take() {
                 let mut parent = inherited.query([id])?;
-                old = fold_snapshot(
-                    parent
-                        .next()?
-                        .ok_or(Error::Invalid("Missing fold snapshot."))?,
-                )?;
+                let row = parent.next()?;
+                let row = row.ok_or(Error::Invalid("Missing fold snapshot."))?;
+                old = fold_snapshot(&mut Cells::new(row))?;
             }
-            let new = fold_snapshot(run)?;
+            let mut cells = Cells::new(run);
+            let state = cells.text()?;
+            let new = fold_snapshot(&mut cells)?;
             if old != new {
                 let (removed, added) = crate::turns::fold_diff(&old, &new);
                 insert.execute((
-                    run.get::<_, String>(0)?,
+                    state,
                     serde_json::to_string(&removed)?,
                     serde_json::to_string(&added)?,
                     new.len(),
@@ -1206,12 +1207,18 @@ fn migrate_turn_facts(db: &Connection) -> Result<()> {
             "SELECT rowid,ctx FROM session_turn_state
              WHERE rowid>=?1 AND ctx IS NOT NULL ORDER BY rowid LIMIT 1",
             [first],
-            |r| Ok((r.get::<_, i64>(0)?, crate::packed_json::json(r, "ctx")?)),
+            |r| {
+                let mut cells = Cells::new(r);
+                Ok((
+                    cells.get::<i64>()?,
+                    cells.packed(|text| serde_json::from_slice(text))?,
+                ))
+            },
         )?
         else {
             break;
         };
-        if let Some(value) = snapshot.filter(|v| !v.is_null()) {
+        if let Some(value) = snapshot.filter(|v: &serde_json::Value| !v.is_null()) {
             write_turn_facts(db, id, &value)?;
         }
         start = id.checked_add(1);

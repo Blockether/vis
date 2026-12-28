@@ -1,6 +1,7 @@
+use crate::columns::{Cells, Columns, Select, columns, select};
 use crate::types::*;
-use crate::{Result, SqliteStore, json_col, one, rows};
-use rusqlite::{Connection, Row, params, params_from_iter, types::Value as Sql};
+use crate::{Result, SqliteStore, rows};
+use rusqlite::{Connection, params, params_from_iter, types::Value as Sql};
 use vis_contract::{
     automations::{
         AutomationOwner, AutomationRecord, CallbackRecord, CallbackStatus, Definition, DueCallback,
@@ -9,100 +10,129 @@ use vis_contract::{
     ids::{SessionId, TurnId},
 };
 
-fn automation(r: &Row<'_>) -> rusqlite::Result<AutomationRecord> {
-    let stored = json_col(r, "definition")?.unwrap_or_default();
-    Ok(AutomationRecord {
-        id: r.get("id")?,
-        definition: Definition::read(stored, r.get("name")?, r.get("enabled")?),
-        webhook_secret: r.get("webhook_secret")?,
-        callback_secret: r.get("callback_secret")?,
-        created_at: r.get("created_at")?,
-        updated_at: r.get("updated_at")?,
-        owner: match r.get::<_, Option<String>>("owner_extension")? {
-            Some(extension) => Some(AutomationOwner {
-                extension,
-                key: r.get("owner_key")?,
-                root: r.get("owner_root")?,
-            }),
-            None => None,
-        },
-    })
-}
-fn get(db: &Connection, id: &str) -> Result<Option<AutomationRecord>> {
-    one(db, crate::sql::AUTO_GET, [id], automation)
-}
-fn owned(db: &Connection, owner: &AutomationOwner) -> Result<Option<AutomationRecord>> {
-    one(
-        db,
-        "SELECT * FROM automation WHERE owner_extension=?1 AND owner_key=?2 AND owner_root=?3",
-        params![owner.extension, owner.key, owner.root],
-        automation,
-    )
+const AUTOMATION: Columns<AutomationRecord> = columns!(AutomationRecord {
+    id: "id",
+    definition: "definition,name,enabled" => definition,
+    webhook_secret: "webhook_secret",
+    callback_secret: "callback_secret",
+    created_at: "created_at",
+    updated_at: "updated_at",
+    owner: "owner_extension,owner_key,owner_root" => owner,
+});
+const AUTOMATIONS: Select<AutomationRecord> =
+    select!(AUTOMATION, "FROM automation ORDER BY created_at,id");
+const AUTOMATION_BY_ID: Select<AutomationRecord> =
+    select!(AUTOMATION, "FROM automation WHERE id=?1");
+const AUTOMATION_OF_OWNER: Select<AutomationRecord> = select!(
+    AUTOMATION,
+    "FROM automation WHERE owner_extension=?1 AND owner_key=?2 AND owner_root=?3"
+);
+
+fn definition(cells: &mut Cells<'_>) -> rusqlite::Result<Definition> {
+    let stored = cells.json()?.unwrap_or_default();
+    Ok(Definition::read(stored, cells.get()?, cells.get()?))
 }
 
-/// The table refuses each word that is not in the contract.
-fn decode_run(r: &Row<'_>) -> rusqlite::Result<RunRecord> {
-    let trigger: String = r.get("trigger_kind")?;
-    let status: String = r.get("status")?;
-    let owner = match r.get("owner_pid")? {
-        Some(pid) => Some(RunOwner {
-            pid,
-            started_at: r.get("owner_started_at")?,
-        }),
-        None => None,
+fn owner(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AutomationOwner>> {
+    let extension: Option<String> = cells.get()?;
+    let (key, root): (Option<String>, Option<String>) = (cells.get()?, cells.get()?);
+    let Some(extension) = extension else {
+        return Ok(None);
     };
-    Ok(RunRecord {
-        run: Run {
-            id: r.get("id")?,
-            automation_id: r.get("automation_id")?,
-            // The automation of an old run can be gone.
-            automation_name: r
-                .get::<_, Option<String>>("automation_name")?
-                .unwrap_or_else(|| "Automation".into()),
-            trigger: RunTriggerKind::from_wire(&trigger).unwrap_or(RunTriggerKind::Manual),
-            status: RunStatus::from_wire(&status).unwrap_or(RunStatus::Unknown),
-            reason: r.get("reason")?,
-            scheduled_at: r.get("scheduled_at")?,
-            created_at: r.get("created_at")?,
-            started_at: r.get("started_at")?,
-            finished_at: r.get("finished_at")?,
-            session_id: r.get::<_, Option<String>>("session_id")?.map(Into::into),
-            turn_id: r.get::<_, Option<String>>("turn_id")?.map(Into::into),
-            answer: r.get("answer")?,
-            error: r.get("error")?,
-            is_silent: r.get("is_silent")?,
-        },
-        key: r.get("trigger_key")?,
-        request: r.get("request")?,
-        owner,
-    })
+    let missing = || cells.refuse(rusqlite::types::FromSqlError::InvalidType);
+    let (key, root) = key.zip(root).ok_or_else(missing)?;
+    Ok(Some(AutomationOwner {
+        extension,
+        key,
+        root,
+    }))
 }
 
-fn decode_callback(r: &Row<'_>) -> rusqlite::Result<DueCallback> {
-    let event: String = r.get("event")?;
-    let status: String = r.get("status")?;
-    Ok(DueCallback {
-        request: CallbackRecord {
-            id: r.get("id")?,
-            run_id: r.get("run_id")?,
-            event: RunEventType::from_wire(&event).unwrap_or(RunEventType::RunUnknown),
-            payload: r.get("payload")?,
-            status: CallbackStatus::from_wire(&status).unwrap_or(CallbackStatus::Failed),
-            attempts: r.get("attempts")?,
-            next_attempt_at: r.get("next_attempt_at")?,
-            last_error: r.get("last_error")?,
-            created_at: r.get("created_at")?,
-            updated_at: r.get("updated_at")?,
-        },
-        url: r.get("callback_url")?,
-        secret: r.get("callback_secret")?,
-    })
+fn owned(db: &Connection, owner: &AutomationOwner) -> Result<Option<AutomationRecord>> {
+    AUTOMATION_OF_OWNER.one(db, [&owner.extension, &owner.key, &owner.root])
 }
 
-const RUNS: &str = "SELECT r.*,a.name automation_name FROM automation_run r LEFT JOIN automation a ON a.id=r.automation_id";
+const RUN: Columns<RunRecord> = columns!(RunRecord {
+    run: RUN_FACTS.list => RUN_FACTS.read,
+    key: "r.trigger_key",
+    request: "r.request",
+    owner: "r.owner_pid,r.owner_started_at" => run_owner,
+});
+const RUN_FACTS: Columns<Run> = columns!(Run {
+    id: "r.id",
+    automation_id: "r.automation_id",
+    // The automation of an old run can be gone.
+    automation_name: "coalesce(a.name,'Automation')",
+    trigger: "r.trigger_kind" => trigger,
+    status: "r.status" => run_status,
+    reason: "r.reason",
+    scheduled_at: "r.scheduled_at",
+    created_at: "r.created_at",
+    started_at: "r.started_at",
+    finished_at: "r.finished_at",
+    session_id: "r.session_id" => Cells::id_or_none,
+    turn_id: "r.turn_id" => Cells::id_or_none,
+    answer: "r.answer",
+    error: "r.error",
+    is_silent: "r.is_silent",
+});
+const RUN_FROM: &str = "FROM automation_run r LEFT JOIN automation a ON a.id=r.automation_id";
+const RUN_BY_ID: Select<RunRecord> = select!(RUN, RUN_FROM, " WHERE r.id=?1");
+const RUNS: Select<RunRecord> = select!(RUN, RUN_FROM, " WHERE 1");
 const NEWEST: &str = "r.created_at DESC,r.rowid DESC";
+
+// The table refuses each word that is not in the contract.
+fn trigger(cells: &mut Cells<'_>) -> rusqlite::Result<RunTriggerKind> {
+    let word = cells.text()?.and_then(RunTriggerKind::from_wire);
+    Ok(word.unwrap_or(RunTriggerKind::Manual))
+}
+
+fn run_status(cells: &mut Cells<'_>) -> rusqlite::Result<RunStatus> {
+    let word = cells.text()?.and_then(RunStatus::from_wire);
+    Ok(word.unwrap_or(RunStatus::Unknown))
+}
+
+fn run_owner(cells: &mut Cells<'_>) -> rusqlite::Result<Option<RunOwner>> {
+    let (pid, started_at): (Option<_>, _) = (cells.get()?, cells.get()?);
+    Ok(pid.map(|pid| RunOwner { pid, started_at }))
+}
+
+const DELIVERY: Columns<DueCallback> = columns!(DueCallback {
+    request: CALLBACK.list => CALLBACK.read,
+    url: "json_extract(a.definition,'$.delivery.callback.url')",
+    secret: "a.callback_secret",
+});
+const CALLBACK: Columns<CallbackRecord> = columns!(CallbackRecord {
+    id: "d.id",
+    run_id: "d.run_id",
+    event: "d.event" => event,
+    payload: "d.payload",
+    status: "d.status" => callback_status,
+    attempts: "d.attempts",
+    next_attempt_at: "d.next_attempt_at",
+    last_error: "d.last_error",
+    created_at: "d.created_at",
+    updated_at: "d.updated_at",
+});
+const DUE_DELIVERIES: Select<DueCallback> = select!(
+    DELIVERY,
+    "FROM automation_delivery d LEFT JOIN automation_run r ON r.id=d.run_id
+     LEFT JOIN automation a ON a.id=r.automation_id
+     WHERE d.status='pending' AND d.next_attempt_at<=?1 ORDER BY d.next_attempt_at,d.id LIMIT ?2"
+);
+
+fn event(cells: &mut Cells<'_>) -> rusqlite::Result<RunEventType> {
+    let word = cells.text()?.and_then(RunEventType::from_wire);
+    Ok(word.unwrap_or(RunEventType::RunUnknown))
+}
+
+fn callback_status(cells: &mut Cells<'_>) -> rusqlite::Result<CallbackStatus> {
+    let word = cells.text()?.and_then(CallbackStatus::from_wire);
+    Ok(word.unwrap_or(CallbackStatus::Failed))
+}
+
 fn run(db: &Connection, id: &str) -> Result<Option<RunRecord>> {
-    one(db, crate::sql::AUTO_RUN_GET, [id], decode_run)
+    RUN_BY_ID.one(db, [id])
 }
 fn placeholders(n: usize) -> String {
     std::iter::repeat_n("?", n).collect::<Vec<_>>().join(",")
@@ -116,11 +146,11 @@ fn add_list(sql: &mut String, args: &mut Vec<Sql>, predicate: &str, list: &[&str
 }
 impl AutomationStore for SqliteStore {
     fn automation_list(&self) -> vis_store::Result<Vec<AutomationRecord>> {
-        self.read(|db| rows(db, crate::sql::AUTO_LIST, [], automation))
+        self.read(|db| AUTOMATIONS.all(db, []))
     }
 
     fn automation_get(&self, id: &str) -> vis_store::Result<Option<AutomationRecord>> {
-        self.read(|db| get(db, id))
+        self.read(|db| AUTOMATION_BY_ID.one(db, [id]))
     }
 
     fn automation_put(&self, row: &AutomationRecord) -> vis_store::Result<()> {
@@ -293,7 +323,7 @@ impl AutomationStore for SqliteStore {
     }
 
     fn automation_runs(&self, f: AutomationRunFilter<'_>) -> vis_store::Result<Vec<RunRecord>> {
-        let mut sql = format!("{RUNS} WHERE 1");
+        let mut sql = String::from(RUNS.sql);
         let mut args = Vec::new();
         for (field, val) in [
             ("automation_id", f.automation_id),
@@ -308,7 +338,7 @@ impl AutomationStore for SqliteStore {
         add_list(&mut sql, &mut args, "r.status IN", &statuses);
         sql.push_str(&format!(" ORDER BY {NEWEST} LIMIT ?"));
         args.push(f.limit.unwrap_or(50).into());
-        self.read(|db| rows(db, &sql, params_from_iter(&args), decode_run))
+        self.read(|db| rows(db, &sql, params_from_iter(&args), |r| RUN.row(r)))
     }
 
     fn automation_prune_runs(&self, id: &str, limit: i64) -> vis_store::Result<usize> {
@@ -340,14 +370,7 @@ impl AutomationStore for SqliteStore {
         now: u64,
         limit: i64,
     ) -> vis_store::Result<Vec<DueCallback>> {
-        self.read(|db| {
-            rows(
-                db,
-                crate::sql::AUTO_DELIVERY_DUE,
-                params![now, limit],
-                decode_callback,
-            )
-        })
+        self.read(|db| DUE_DELIVERIES.all(db, params![now, limit]))
     }
 
     fn automation_update_callback(&self, row: &CallbackRecord) -> vis_store::Result<bool> {

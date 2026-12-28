@@ -86,7 +86,9 @@ The host reads them as steps with revision 1 and the status of the row.
 | fork session at turn | `session_fork_with_state` |
 | agent info | `agent_info` |
 | agent list | `agent_list` |
-| session page facts | `session_page_facts` |
+| agents of sessions | `agents_of` |
+| one session page | `session_page` |
+| pages of a session list | `session_pages` |
 | agent checkpoint | `agent_checkpoint` |
 | agent update | `agent_update` |
 | agent claim iteration | `agent_claim_iteration` |

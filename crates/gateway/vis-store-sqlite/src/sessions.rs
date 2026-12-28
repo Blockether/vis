@@ -1,12 +1,16 @@
+use crate::columns::{Cells, Columns, Select, columns, select, text};
 pub(crate) use crate::sql::LATEST_STATE;
-use crate::sql::{self, CREATE_SOUL, CREATE_STATE, ROOTS};
+use crate::sql::{self, CREATE_SOUL, CREATE_STATE, SPACE_IDS};
 use crate::types::*;
-use crate::{Error, Result, SqliteStore, json_col, new_id, now_ms, one, payload, rows};
-use rusqlite::{Connection, Row, params};
+use crate::{Error, Result, SqliteStore, new_id, now_ms, one, rows};
+use rusqlite::{Connection, Params, params};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vis_codec::id::is_uuid;
-use vis_contract::sessions::SessionGoal;
+use vis_contract::{
+    agents::TeamCounts,
+    sessions::{SessionGoal, SessionOrigin},
+};
 
 pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<SessionStateId>> {
     one(db, LATEST_STATE, [sid], |r| {
@@ -17,24 +21,112 @@ pub(crate) fn latest_state(db: &Connection, sid: &str) -> Result<Option<SessionS
 /// How many goals of a session a client can read.
 const PAST_GOALS: i64 = 50;
 
-fn map_goal(r: &Row<'_>) -> rusqlite::Result<Option<Value>> {
-    let mut goal = json_col(r, "goal")?;
-    if let Some(obj) = goal.as_mut().and_then(Value::as_object_mut) {
-        obj.remove("reason");
-    }
-    Ok(goal)
+const SESSION: Columns<SessionRecord> = columns!(SessionRecord {
+    id: "s.id",
+    channel: "s.channel",
+    runtime_id: "s.runtime_id",
+    external_id: "s.external_id",
+    title: "st.title",
+    goal: "s.goal" => goal,
+    model: "st.llm_root_model",
+    version: "coalesce(st.version,0)",
+    created_at: "s.created_at",
+    owner_id: "s.owner_id",
+    project_id: "s.project_id",
+    project_position: "s.project_position",
+    space_ids: SPACE_IDS => Cells::list,
+    favorite_rank: "s.favorite_rank",
+    archived_at: "s.archived_at",
+    origin: "s.origin" => origin,
+    imported_from: "s.imported_from" => Cells::json,
+    provider: "st.llm_root_provider",
+    project_name: "p.name",
+    model_pref: "s.llm_pref_provider,s.llm_pref_model,s.llm_pref_account" => model_pref,
+    forked_from: "s.forked_from_session_id,s.forked_from_turn_id" => forked_from,
+} with { kind: "session".into() });
+const SESSION_FROM: &str = " FROM session_soul s
+    LEFT JOIN session_state st ON st.id=(SELECT id FROM session_state
+        WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
+    LEFT JOIN project p ON p.id=s.project_id";
+const SESSION_BY_ID: Select<SessionRecord> = select!(SESSION, SESSION_FROM, " WHERE s.id=?1");
+
+/// The page of a session. Its agent and its team come from other rows.
+const PAGE: Columns<SessionPageFacts> = columns!(SessionPageFacts {
+    session: SESSION.list => SESSION.read,
+    state_id: "st.id" => Cells::id_or_none,
+    root: "r.root",
+    root_id: "st.root_id",
+} with { agent: None, team: TeamCounts::default() });
+const PAGE_ROOT: &str = " LEFT JOIN session_root r ON r.id=st.root_id";
+const PAGE_BY_ID: Select<SessionPageFacts> =
+    select!(PAGE, SESSION_FROM, PAGE_ROOT, " WHERE s.id=?1");
+const PAGE_LIST: Select<SessionPageFacts> = select!(PAGE, LIST_FROM, PAGE_ROOT, LIST_WHERE);
+
+const LISTED: Columns<SessionListRow> = columns!(SessionListRow {
+    id: "s.id",
+    channel: "s.channel",
+    external_id: "s.external_id",
+    title: "st.title",
+    goal: "s.goal" => goal,
+    version: "st.version",
+    fork_count: "(SELECT count(*) FROM session_state child
+        WHERE child.session_soul_id=s.id AND child.parent_state_id IS NOT NULL)",
+    created_at: "s.created_at",
+    runtime_id: "s.runtime_id",
+    claimed_at: "s.claimed_at",
+    owner_id: "s.owner_id",
+    project_id: "s.project_id",
+    project_position: "s.project_position",
+    project_name: "p.name",
+    space_ids: SPACE_IDS => Cells::list,
+    favorite_rank: "s.favorite_rank",
+    archived_at: "s.archived_at",
+});
+const LIST_FROM: &str = " FROM session_soul s
+    JOIN session_state st ON st.id=(SELECT id FROM session_state
+        WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)
+    LEFT JOIN project p ON p.id=s.project_id";
+/// The parameters are in `list_params`.
+const LIST_WHERE: &str = " WHERE s.parent_state_id IS NULL AND s.claimed_at IS NOT NULL
+    AND coalesce(s.owner_id,'local')=coalesce(?7,'local')
+    AND (?1 IS NULL OR ?1='all' OR s.channel=?1) AND (?2 IS NULL OR s.project_id=?2)
+    AND (?3 IS NULL OR EXISTS(SELECT 1 FROM space_member m WHERE m.session_id=s.id AND m.space_id=?3))
+    AND (?4 IS NULL OR (s.archived_at IS NOT NULL)=?4)
+    ORDER BY s.project_position ASC,s.created_at DESC LIMIT ?5 OFFSET ?6";
+const LIST: Select<SessionListRow> = select!(LISTED, LIST_FROM, LIST_WHERE);
+
+fn list_params(f: &SessionListFilter) -> impl Params + '_ {
+    (
+        &f.channel,
+        &f.project_id,
+        &f.space_id,
+        f.archived,
+        f.limit.map_or(-1, i64::from),
+        f.offset,
+        &f.owner_id,
+    )
 }
 
+const SET_TITLE: &str = text!(
+    "UPDATE session_state SET title=?2 WHERE id=(",
+    LATEST_STATE,
+    ")"
+);
+
 /// The goal of a session row. A row of an older gateway can hold one that no client can read.
-fn row_goal(r: &Row<'_>) -> rusqlite::Result<Option<SessionGoal>> {
-    Ok(json_col(r, "goal")?.and_then(SessionGoal::read))
+fn goal(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionGoal>> {
+    cells.json_or(SessionGoal::read)
+}
+
+/// An origin that this gateway does not know is absent.
+fn origin(cells: &mut Cells<'_>) -> rusqlite::Result<Option<SessionOrigin>> {
+    cells.json_or(|origin| serde_json::from_value(origin).ok())
 }
 
 /// A model without its provider is no choice: the router cannot use it.
-fn model_pref(r: &Row<'_>) -> rusqlite::Result<Option<ModelPref>> {
-    let provider: Option<String> = r.get("llm_pref_provider")?;
-    let model: Option<String> = r.get("llm_pref_model")?;
-    let account = r.get("llm_pref_account")?;
+fn model_pref(cells: &mut Cells<'_>) -> rusqlite::Result<Option<ModelPref>> {
+    let (provider, model): (Option<String>, Option<String>) = (cells.get()?, cells.get()?);
+    let account = cells.get()?;
     let pair = provider.zip(model.filter(|model| !model.is_empty()));
     Ok(pair.map(|(provider, model)| ModelPref {
         provider,
@@ -43,48 +135,23 @@ fn model_pref(r: &Row<'_>) -> rusqlite::Result<Option<ModelPref>> {
     }))
 }
 
-/// Read a JSON array of IDs.
-pub(crate) fn id_list(r: &Row<'_>, column: &str) -> rusqlite::Result<Vec<String>> {
-    let text: String = r.get(column)?;
-    serde_json::from_str(&text).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
-}
-
-fn session_row(r: &Row<'_>) -> rusqlite::Result<SessionRecord> {
-    let from: Option<String> = r.get("forked_from_session_id")?;
-    let turn_id = r.get("forked_from_turn_id")?;
-    Ok(SessionRecord {
-        id: r.get("id")?,
-        kind: "session".into(),
-        channel: r.get("channel")?,
-        runtime_id: r.get("runtime_id")?,
-        external_id: r.get("external_id")?,
-        title: r.get("title")?,
-        goal: row_goal(r)?,
-        model: r.get("llm_root_model")?,
-        version: r.get::<_, Option<i64>>("version")?.unwrap_or_default(),
-        created_at: r.get("created_at")?,
-        owner_id: r.get("owner_id")?,
-        project_id: r.get("project_id")?,
-        project_position: r.get("project_position")?,
-        space_ids: id_list(r, "space_ids")?,
-        favorite_rank: r.get("favorite_rank")?,
-        archived_at: r.get("archived_at")?,
-        origin: json_col(r, "origin")?.and_then(|origin| serde_json::from_value(origin).ok()),
-        imported_from: json_col(r, "imported_from")?,
-        provider: r.get("llm_root_provider")?,
-        project_name: r.get("project_name")?,
-        model_pref: model_pref(r)?,
-        forked_from: from.map(|session_id| ForkedFrom {
-            session_id,
-            turn_id,
-        }),
-    })
+fn forked_from(cells: &mut Cells<'_>) -> rusqlite::Result<Option<ForkedFrom>> {
+    let from: Option<String> = cells.get()?;
+    let turn_id = cells.get()?;
+    Ok(from.map(|session_id| ForkedFrom {
+        session_id,
+        turn_id,
+    }))
 }
 
 pub(crate) fn get_session(db: &Connection, id: &str) -> Result<Option<SessionRecord>> {
-    one(db, &sql::session_by_id(), [id], session_row)
+    SESSION_BY_ID.one(db, [id])
+}
+
+/// A goal for the change of it. Unlike `goal`, this one refuses a goal that does not fit.
+fn whole_goal(text: &str) -> serde_json::Result<SessionGoal> {
+    // A struct refuses a key that comes twice. A `Value` has the last one.
+    serde_json::from_str(text).or_else(|_| serde_json::from_value(serde_json::from_str(text)?))
 }
 
 impl SqliteStore {
@@ -245,52 +312,25 @@ impl SessionStore for SqliteStore {
         })
     }
 
-    fn session_page_facts(
-        &self,
-        ids: &[String],
-    ) -> vis_store::Result<BTreeMap<String, SessionPageFacts>> {
-        if ids.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let ids = serde_json::to_string(ids)?;
+    fn session_page(&self, id: &str) -> vis_store::Result<Option<SessionPageFacts>> {
         self.read(|db| {
-            let sessions = rows(db, &sql::session_page(), [&ids], |r| {
-                Ok((
-                    session_row(r)?,
-                    r.get::<_, Option<String>>("state_id")?
-                        .map(SessionStateId::new),
-                    r.get::<_, Option<String>>("root_id")?,
-                ))
-            })?;
-            let root_ids = serde_json::to_string(
-                &sessions
-                    .iter()
-                    .filter_map(|(_, _, r)| r.as_ref())
-                    .collect::<Vec<_>>(),
-            )?;
-            let roots = rows(db, ROOTS, [root_ids], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?
-            .into_iter()
-            .collect::<BTreeMap<_, _>>();
-            let mut agents = crate::agents::agent_many(db, &ids)?;
-            let mut teams = crate::agents::team_counts(db, &ids)?;
-            Ok(sessions
-                .into_iter()
-                .map(|(session, state_id, root_id)| {
-                    let id = session.id.clone();
-                    let facts = SessionPageFacts {
-                        session,
-                        state_id,
-                        root: root_id.as_ref().and_then(|id| roots.get(id).cloned()),
-                        root_id,
-                        agent: agents.remove(&id),
-                        // The count of the same read has no group for a session without agents.
-                        team: teams.remove(&id).unwrap_or_default(),
-                    };
-                    (id, facts)
-                })
-                .collect())
+            let Some(mut page) = PAGE_BY_ID.one(db, [id])? else {
+                return Ok(None);
+            };
+            page.agent = crate::agents::agent_info(db, id)?;
+            page.team = crate::agents::team_count(db, id)?;
+            Ok(Some(page))
+        })
+    }
+
+    fn session_pages(
+        &self,
+        filter: &SessionListFilter,
+    ) -> vis_store::Result<Vec<SessionPageFacts>> {
+        self.read(|db| {
+            let mut pages = PAGE_LIST.all(db, list_params(filter))?;
+            crate::agents::add_agents(db, &mut pages)?;
+            Ok(pages)
         })
     }
 
@@ -307,48 +347,6 @@ impl SessionStore for SqliteStore {
         } else {
             Ok(is_uuid(selector).then(|| selector.to_ascii_lowercase()))
         }
-    }
-
-    fn session_list_filtered(
-        &self,
-        f: &SessionListFilter,
-    ) -> vis_store::Result<Vec<SessionListRow>> {
-        self.read(|db| {
-            rows(
-                db,
-                &sql::session_list(),
-                params![
-                    f.channel,
-                    f.project_id,
-                    f.space_id,
-                    f.archived,
-                    f.limit.map_or(-1, i64::from),
-                    f.offset,
-                    f.owner_id
-                ],
-                |r| {
-                    Ok(SessionListRow {
-                        id: r.get("id")?,
-                        channel: r.get("channel")?,
-                        external_id: r.get("external_id")?,
-                        title: r.get("title")?,
-                        goal: row_goal(r)?,
-                        version: r.get("version")?,
-                        fork_count: r.get("fork_count")?,
-                        created_at: r.get("created_at")?,
-                        runtime_id: r.get("runtime_id")?,
-                        claimed_at: r.get("claimed_at")?,
-                        owner_id: r.get("owner_id")?,
-                        project_id: r.get("project_id")?,
-                        project_position: r.get("project_position")?,
-                        project_name: r.get("project_name")?,
-                        space_ids: id_list(r, "space_ids")?,
-                        favorite_rank: r.get("favorite_rank")?,
-                        archived_at: r.get("archived_at")?,
-                    })
-                },
-            )
-        })
     }
 
     fn session_is_owned(&self, id: &str, owner: &str) -> vis_store::Result<bool> {
@@ -374,16 +372,15 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_list(&self, channel: Option<&str>) -> vis_store::Result<Vec<SessionListRow>> {
-        self.session_list_filtered(&SessionListFilter {
+        let filter = SessionListFilter {
             channel: channel.map(str::to_owned),
             ..Default::default()
-        })
+        };
+        self.read(|db| LIST.all(db, list_params(&filter)))
     }
 
     fn session_update_title(&self, id: &str, title: Option<&str>) -> vis_store::Result<bool> {
-        self.write_session_metadata(id, |db| {
-            Ok(db.execute(&sql::session_title(), params![id, title])? > 0)
-        })
+        self.write_session_metadata(id, |db| Ok(db.execute(SET_TITLE, params![id, title])? > 0))
     }
 
     fn session_delete_scope(&self, roots: &[String]) -> vis_store::Result<Vec<String>> {
@@ -427,29 +424,34 @@ impl SessionStore for SqliteStore {
     }
 
     fn session_states(&self, id: &str) -> vis_store::Result<Vec<SessionState>> {
-        self.read(|db| rows(db,"SELECT id,version,parent_state_id,title,llm_root_provider,llm_root_model,created_at,
-            (SELECT count(*) FROM session_turn_soul t WHERE t.session_state_id=s.id) FROM session_state s
-            WHERE session_soul_id=?1 ORDER BY version",[id],|r| Ok(SessionState {state_id:SessionStateId::new(r.get::<_, String>(0)?),version:r.get(1)?,parent_state_id:r.get::<_, Option<String>>(2)?.map(SessionStateId::new),title:r.get(3)?,provider:r.get(4)?,model:r.get(5)?,created_at:r.get(6)?,turn_count:r.get(7)?})))
+        const STATE: Columns<SessionState> = columns!(SessionState {
+            state_id: "s.id" => Cells::id,
+            version: "s.version",
+            parent_state_id: "s.parent_state_id" => Cells::id_or_none,
+            title: "s.title",
+            provider: "s.llm_root_provider",
+            model: "s.llm_root_model",
+            created_at: "s.created_at",
+            turn_count: "(SELECT count(*) FROM session_turn_soul t WHERE t.session_state_id=s.id)",
+        });
+        const STATES: Select<SessionState> = select!(
+            STATE,
+            "FROM session_state s WHERE s.session_soul_id=?1 ORDER BY s.version"
+        );
+        self.read(|db| STATES.all(db, [id]))
     }
 
-    fn session_goal(&self, id: &str) -> vis_store::Result<Option<Value>> {
-        self.read(|db| {
-            Ok(one(
-                db,
-                "SELECT goal FROM session_soul WHERE id=?1",
-                [id],
-                map_goal,
-            )?
-            .flatten())
-        })
+    fn session_goal(&self, id: &str) -> vis_store::Result<Option<SessionGoal>> {
+        const GOAL: &str = "SELECT goal FROM session_soul WHERE id=?1";
+        self.read(|db| Ok(one(db, GOAL, [id], |r| Cells::new(r).parse(whole_goal))?.flatten()))
     }
 
     fn session_compare_goal(
         &self,
         id: &str,
         revision: i64,
-        goal: &Value,
-        ended: Option<&Value>,
+        goal: &SessionGoal,
+        ended: Option<&SessionGoal>,
     ) -> vis_store::Result<bool> {
         let goal = serde_json::to_string(goal)?;
         let ended = ended.map(serde_json::to_string).transpose()?;
@@ -474,7 +476,7 @@ impl SessionStore for SqliteStore {
                    UNION ALL SELECT goal,0,position FROM session_past_goal WHERE session_soul_id=?1)
                  ORDER BY is_present DESC,position DESC LIMIT ?2",
                 params![id, PAST_GOALS],
-                row_goal,
+                |r| goal(&mut Cells::new(r)),
             )?;
             goals.reverse();
             Ok(goals.into_iter().flatten().collect())
@@ -547,7 +549,7 @@ impl SessionStore for SqliteStore {
         })
     }
 
-    fn session_prompt_cache(&self, state: &SessionStateId) -> vis_store::Result<Option<Value>> {
+    fn session_prompt_cache(&self, state: &SessionStateId) -> vis_store::Result<Option<String>> {
         self.read(|db| crate::request_data::prompt_cache_at(db, state, now_ms()))
     }
 
@@ -555,11 +557,10 @@ impl SessionStore for SqliteStore {
     fn session_set_prompt_cache(
         &self,
         state: &SessionStateId,
-        value: &Value,
+        sent: &str,
         expires_at: i64,
     ) -> vis_store::Result<()> {
-        let bytes = payload::pack(value)?;
-        self.write(|db| { db.execute("UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state.as_str(),bytes,expires_at])?; Ok(()) })
+        self.write(|db| { db.execute("UPDATE session_state SET prompt_cache_state=?2,prompt_cache_expires_at=?3 WHERE id=?1",params![state.as_str(),sent,expires_at])?; Ok(()) })
     }
 }
 
@@ -577,11 +578,14 @@ mod prompt_cache_tests {
             })
             .unwrap();
         let state = db.session_latest_state_id(&sid).unwrap().unwrap();
-        let row = serde_json::json!({"any":["shape"]});
-        db.session_set_prompt_cache(&state, &row, now_ms() + 60_000)
+        let row = r#"{"any":["shape"]}"#;
+        db.session_set_prompt_cache(&state, row, now_ms() + 60_000)
             .unwrap();
-        assert_eq!(db.session_prompt_cache(&state).unwrap(), Some(row.clone()));
-        db.session_set_prompt_cache(&state, &row, now_ms()).unwrap();
+        assert_eq!(
+            db.session_prompt_cache(&state).unwrap().as_deref(),
+            Some(row)
+        );
+        db.session_set_prompt_cache(&state, row, now_ms()).unwrap();
         assert_eq!(db.session_prompt_cache(&state).unwrap(), None);
     }
 }

@@ -62,25 +62,26 @@ pub trait SessionStore {
     fn recent_root_sessions(&self, limit: u32) -> Result<Vec<String>>;
     /// The sessions of `ids` that the store has.
     fn sessions_known(&self, ids: &[String]) -> Result<BTreeSet<String>>;
-    fn session_page_facts(&self, ids: &[String]) -> Result<BTreeMap<String, SessionPageFacts>>;
+    fn session_page(&self, id: &str) -> Result<Option<SessionPageFacts>>;
+    /// The pages of a list, in the order of the list.
+    fn session_pages(&self, filter: &SessionListFilter) -> Result<Vec<SessionPageFacts>>;
     fn session_resolve_id(&self, selector: &str) -> Result<Option<String>>;
     /// The sessions of the gateway owner.
     fn session_list(&self, channel: Option<&str>) -> Result<Vec<SessionListRow>>;
-    fn session_list_filtered(&self, filter: &SessionListFilter) -> Result<Vec<SessionListRow>>;
     fn session_update_title(&self, id: &str, title: Option<&str>) -> Result<bool>;
     fn session_delete_scope(&self, roots: &[String]) -> Result<Vec<String>>;
     fn session_delete_tree(&self, id: &str) -> Result<DeletedSessionTree>;
     fn session_fork(&self, id: &str, input: &ForkSession) -> Result<Option<SessionStateId>>;
     fn session_states(&self, id: &str) -> Result<Vec<SessionState>>;
-    fn session_goal(&self, id: &str) -> Result<Option<Value>>;
+    fn session_goal(&self, id: &str) -> Result<Option<SessionGoal>>;
     /// Save the next revision of the goal. `ended` is the goal that this one replaces: it
     /// moves to the history of the session.
     fn session_compare_goal(
         &self,
         id: &str,
         revision: i64,
-        goal: &Value,
-        ended: Option<&Value>,
+        goal: &SessionGoal,
+        ended: Option<&SessionGoal>,
     ) -> Result<bool>;
     /// The latest goals of the session, oldest first. The last one is the present goal.
     fn session_goals(&self, id: &str) -> Result<Vec<SessionGoal>>;
@@ -108,12 +109,13 @@ pub trait SessionStore {
     ) -> Result<()>;
     fn session_set_favorite(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
     fn session_set_archived(&self, id: &str, enabled: bool) -> Result<Option<i64>>;
-    fn session_prompt_cache(&self, state: &SessionStateId) -> Result<Option<Value>>;
+    /// The JSON text of the last request.
+    fn session_prompt_cache(&self, state: &SessionStateId) -> Result<Option<String>>;
     /// Keep the last request of the session until `expires_at`. The store does not read it.
     fn session_set_prompt_cache(
         &self,
         state: &SessionStateId,
-        value: &Value,
+        sent: &str,
         expires_at: i64,
     ) -> Result<()>;
     fn snapshot_tree(&self, sid: &str, limit: usize) -> Result<Option<Value>>;
@@ -374,6 +376,8 @@ pub trait UsageStore {
 /// Agent sessions of a team.
 pub trait AgentStore {
     fn agent_info(&self, sid: &str) -> Result<Option<AgentRow>>;
+    /// The agents of `sessions`, by session ID.
+    fn agents_of(&self, sessions: &[String]) -> Result<Vec<AgentRow>>;
     fn agent_list(&self, leader: Option<&str>) -> Result<Vec<AgentRow>>;
     fn agent_latest_notes(&self, children: &[String]) -> Result<BTreeMap<String, String>>;
     fn team_clocks(

@@ -126,10 +126,11 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32], session: Option<&str>) -
              FROM space g ORDER BY g.id",
             [],
             |r| {
+                let mut cells = crate::columns::Cells::new(r);
                 Ok(Space {
-                    id: r.get(0)?,
-                    owner: owner(r.get(1)?),
-                    sessions: crate::sessions::id_list(r, "sessions")?,
+                    id: cells.get()?,
+                    owner: owner(cells.get()?),
+                    sessions: cells.list()?,
                 })
             },
         )?,

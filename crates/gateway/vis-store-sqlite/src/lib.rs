@@ -22,6 +22,7 @@ pub mod authority;
 mod automation;
 mod checkpoints;
 mod cipher;
+mod columns;
 mod connection;
 mod council;
 #[cfg(feature = "authority")]
@@ -69,7 +70,8 @@ use vis_store::StoreVersion;
 pub(crate) mod types {
     pub(crate) use vis_store::*;
 }
-use rusqlite::{Connection, OptionalExtension, Params, Row, RowIndex};
+use columns::Cells;
+use rusqlite::{Connection, OptionalExtension, Params, Row};
 use std::fmt;
 use types::*;
 
@@ -160,22 +162,15 @@ from_error!(Wire, vis_codec::wire::Error);
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Read a turn status column.
-fn turn_status(row: &Row<'_>, column: impl RowIndex) -> rusqlite::Result<TurnStatus> {
-    parse_turn_status(&row.get::<_, String>(column)?)
+fn turn_status(cells: &mut Cells<'_>) -> rusqlite::Result<TurnStatus> {
+    let status = latest_turn_status(cells)?;
+    status.ok_or(rusqlite::Error::InvalidQuery)
 }
 
-/// Read the status column of a turn that a row may not have.
-fn latest_turn_status(
-    row: &Row<'_>,
-    column: impl RowIndex,
-) -> rusqlite::Result<Option<TurnStatus>> {
-    let status: Option<String> = row.get(column)?;
-    status.as_deref().map(parse_turn_status).transpose()
-}
-
-fn parse_turn_status(status: &str) -> rusqlite::Result<TurnStatus> {
-    status.parse().map_err(|_| rusqlite::Error::InvalidQuery)
+/// The status of a turn that a row may not have.
+fn latest_turn_status(cells: &mut Cells<'_>) -> rusqlite::Result<Option<TurnStatus>> {
+    let status = cells.text()?.map(str::parse).transpose();
+    status.map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn now_ms() -> i64 {
@@ -248,54 +243,6 @@ fn new_id(db: &Connection) -> Result<String> {
         substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))",
         )?
         .query_row([], |r| r.get(0))?)
-}
-
-fn json_col<T: serde::de::DeserializeOwned>(
-    r: &Row<'_>,
-    column: &str,
-) -> rusqlite::Result<Option<T>> {
-    let raw: Option<String> = r.get(column)?;
-    raw.as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                r.as_ref().column_index(column).unwrap_or(0),
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })
-}
-
-fn column_error(
-    r: &Row<'_>,
-    col: &str,
-    error: impl std::error::Error + Send + Sync + 'static,
-) -> rusqlite::Error {
-    let index = r.as_ref().column_index(col).unwrap_or(0);
-    let kind = r
-        .get_ref(index)
-        .map_or(rusqlite::types::Type::Null, |v| v.data_type());
-    rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
-}
-/// A word of a closed list. A word that the contract does not have is an error of the column.
-fn read_word<T>(
-    r: &Row<'_>,
-    col: &str,
-    from_wire: fn(&str) -> Option<T>,
-) -> rusqlite::Result<Option<T>> {
-    let text = r.get_ref(col)?.as_str_or_null();
-    let Some(text) = text.map_err(|error| column_error(r, col, error))? else {
-        return Ok(None);
-    };
-    from_wire(text).map(Some).ok_or_else(|| {
-        let message = format!("Unknown word {text:?} in column {col}.");
-        column_error(r, col, std::io::Error::other(message))
-    })
-}
-
-fn blob_text(r: &Row<'_>, col: &str) -> rusqlite::Result<Option<String>> {
-    r.get(col)
 }
 
 mod schema;
