@@ -1,8 +1,6 @@
 //! Keep just the parent context that a child can use on its original task.
 use super::{Message, Role, text_message};
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use serde_json::Value;
 use vis_contract::agents::{Agent, AgentRole};
 use vis_llm_providers::canonical::{Content, MessageKind, Part};
 
@@ -73,29 +71,6 @@ pub(super) struct DelegationCheckpoint {
 impl DelegationCheckpoint {
     /// Read a stored one. An older gateway saved the whole history of the parent.
     pub(super) fn read(text: &str) -> serde_json::Result<Self> {
-        #[cfg(test)]
-        {
-            #[derive(Deserialize)]
-            #[serde(untagged)]
-            enum Old {
-                P(DelegationCheckpoint),
-                L(Vec<Message>),
-            }
-            let old = serde_json::from_str::<Value>(text).and_then(serde_json::from_value::<Old>);
-            let new = if is_history(text) {
-                serde_json::from_str::<Vec<Message>>(text).map(Old::L)
-            } else {
-                serde_json::from_str::<Self>(text).map(Old::P)
-            };
-            let show = |v: serde_json::Result<Old>| {
-                v.ok().map(|v| match v {
-                    Old::P(p) => serde_json::to_string(&p).unwrap(),
-                    Old::L(l) => serde_json::to_string(&l).unwrap(),
-                })
-            };
-            assert_eq!(show(old), show(new), "{text}");
-            eprintln!("SAMECHECKPOINT read {}", text.len());
-        }
         if is_history(text) {
             return serde_json::from_str::<Vec<Message>>(text).map(Self::from);
         }

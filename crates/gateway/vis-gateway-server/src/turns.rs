@@ -3379,20 +3379,7 @@ impl driver::Policy for TurnPolicy {
             });
             let messages = request.request.messages.clone();
             value.parent.checkpoint = Some(ParentCheckpoint::defer(move || {
-                let checkpoint = DelegationCheckpoint::from_messages(&messages);
-                let text = serde_json::to_string(&checkpoint).ok();
-                #[cfg(test)]
-                assert_eq!(
-                    text.as_deref()
-                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()),
-                    serde_json::to_value(&checkpoint).ok()
-                );
-                #[cfg(test)]
-                eprintln!(
-                    "SAMECHECKPOINT write {}",
-                    text.as_deref().map_or(0, str::len)
-                );
-                text
+                serde_json::to_string(&DelegationCheckpoint::from_messages(&messages)).ok()
             }));
         }
     }
