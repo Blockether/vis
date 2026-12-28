@@ -841,15 +841,9 @@ export function LivePanelIcon({ className }: { className?: string }) {
   return <Mark icon={PanelRight} className={className} />;
 }
 
-/**
- * REASONING EFFORT, as a LEVEL — three bars of growing height, because the fact
- * behind this chip is a RANK and bars are the one shape that says a rank without
- * a word. A brain, a diamond and a gauge were drawn and looked at first: at the
- * 12px a `text-chip` line allows, each collapses into one grey blob; three bars
- * keep their count.
- */
+/** REASONING EFFORT — a brain. The slider beside it already draws the rank. */
 export function ReasoningIcon({ className }: { className?: string }) {
-  return <Mark icon={ChartNoAxesColumn} className={className} />;
+  return <Mark icon={Brain} className={className} />;
 }
 
 /**

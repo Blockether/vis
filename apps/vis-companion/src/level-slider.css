@@ -8,11 +8,10 @@
 
 @utility level-slider {
   display: flex;
-  flex: 1;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
-  height: var(--vis-touch-target);
-  padding-inline: var(--layout-xs);
+  min-height: var(--vis-touch-target);
   cursor: grab;
   touch-action: none;
   user-select: none;

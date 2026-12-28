@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { selectionHaptic } from '@/lib/host';
 import { cn } from '@/lib/utils';
 
@@ -10,11 +10,14 @@ function magnet(at: number): number {
 }
 
 /**
- * One value of an ordered list, dragged along a rising ramp. The thumb follows the finger,
+ * One value of an ordered list, dragged along a rising ramp. The name and the level stand over
+ * the ramp, clear of the finger; its ends say what a move buys. The thumb follows the finger,
  * sticks at each level, and saves once, when the finger leaves.
  */
-export function LevelSlider({ label, levels, value, disabled = false, onPick, className }: {
+export function LevelSlider({ label, icon, levels, value, disabled = false, onPick, className }: {
   label: string;
+  /** The mark before the name. */
+  icon?: ReactNode;
   /** Every level, lightest first. */
   levels: readonly string[];
   value: string;
@@ -58,7 +61,12 @@ export function LevelSlider({ label, levels, value, disabled = false, onPick, cl
   }
 
   return (
-    <div className={cn('flex min-w-0 items-center gap-(--layout-md)', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-(--layout-xs)', className)}>
+      <div aria-hidden="true" className="flex min-w-0 items-center gap-(--layout-gap)">
+        {icon}
+        <span className="truncate text-muted">{label}</span>
+        <span className="shrink-0 capitalize text-fg emphasis-label">{shown}</span>
+      </div>
       <div
         role="slider"
         tabIndex={isLocked ? -1 : 0}
@@ -99,14 +107,13 @@ export function LevelSlider({ label, levels, value, disabled = false, onPick, cl
           ))}
           <span aria-hidden="true" className="level-slider-thumb" />
         </div>
+        {last > 0 && (
+          <div aria-hidden="true" className="flex w-full justify-between type-caption text-muted">
+            <span>Faster</span>
+            <span>Smarter</span>
+          </div>
+        )}
       </div>
-      {/* The longest name keeps the width, so the track never moves under the finger. */}
-      <span aria-hidden="true" className="grid shrink-0 text-right capitalize text-fg">
-        {[...levels, value].map((name, index) => (
-          <span key={index} className="invisible col-start-1 row-start-1">{name}</span>
-        ))}
-        <span className="col-start-1 row-start-1">{shown}</span>
-      </span>
     </div>
   );
 }

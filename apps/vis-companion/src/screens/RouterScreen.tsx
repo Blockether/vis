@@ -236,8 +236,8 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         // A fixed height: a switch of provider moves no row.
         className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
-        {/* Search covers every provider, so it spans both columns: its icon stands over the
-            logos and its text over the model names. */}
+        {/* Search covers every provider, so it spans both columns, and the rule between
+            the columns runs up through it. */}
         <SearchInput
           className="picker-search border-b border-edge pointer-coarse:h-(--vis-touch-target)"
           clearLabel="Clear model search"
@@ -479,14 +479,12 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
   const levels = reasoning?.choices.length ? reasoning : null;
   if (!levels && !knobs.length) return null;
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-xs)">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-sm)">
       {/* Reasoning is a rank, so it is a slider; the other knobs are a choice of words. */}
       {levels && (
-        <div role="group" aria-label={levels.label} className="flex min-w-72 flex-1 items-center gap-(--layout-gap) max-sm:min-w-full">
-          <ReasoningIcon className="size-(--vis-icon-row) shrink-0 text-muted" />
-          <span className="shrink-0 text-muted max-sm:sr-only">{levels.label}</span>
+        <div role="group" aria-label={levels.label} className="min-w-72 flex-1 max-sm:min-w-full">
           <LevelSlider
-            className="flex-1"
+            icon={<ReasoningIcon className="size-(--vis-icon-row) shrink-0 text-muted" />}
             label={levels.label}
             levels={levels.choices}
             value={levels.value}

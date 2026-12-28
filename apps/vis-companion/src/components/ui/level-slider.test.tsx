@@ -29,6 +29,12 @@ it('follows the finger, names the nearest level and saves once at the end', () =
   expect(onPick).toHaveBeenCalledExactlyOnceWith('deep');
 });
 
+it('names the level over the ramp and what each end buys', () => {
+  open('deep');
+  expect(screen.getByText('Effort').nextElementSibling).toHaveTextContent('deep');
+  expect(screen.getByText('Faster').nextElementSibling).toHaveTextContent('Smarter');
+});
+
 it('goes back when the system takes the finger away', () => {
   const { slider, onPick } = open();
   fireEvent.pointerDown(slider, { clientX: 190, button: 0, pointerId: 1 });
