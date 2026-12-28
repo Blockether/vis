@@ -1,6 +1,11 @@
 use crate::{Access, Caller, Error, Page, PathGrant, Policy, Replay, Window, integer, page_count};
-use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+};
+use vis_contract::foreign;
 
 #[derive(Clone, Debug, Default)]
 pub struct WalkOptions {
@@ -51,34 +56,67 @@ pub(crate) fn sort_and_filter(
     });
 }
 
-fn options(opts: &Map<String, Value>) -> Result<WalkOptions, Error> {
-    let depth = match opts.get("depth") {
-        None => 1,
-        Some(v) => integer(v)
-            .and_then(|s| s.parse::<i64>().ok())
-            .ok_or_else(|| Error::tool("ls: depth must be a non-negative integer"))?
-            as usize,
-    };
-    for key in ["is_hidden", "is_ignored", "as_paths", "hidden"] {
-        if let Some(v) = opts.get(key)
-            && !(v.is_boolean() || key == "hidden" && v.is_null())
-        {
-            return Err(Error::tool(format!("ls: {key} must be a boolean")));
-        }
+/// The options of `ls`. An entry of `paths` can have its own. Where a null is refused or has
+/// a meaning, it is not the same as no option.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Options {
+    #[serde(deserialize_with = "foreign::given")]
+    depth: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    is_hidden: Option<Value>,
+    /// Another spelling of `is_hidden`. This one wins.
+    hidden: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    is_ignored: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    as_paths: Option<Value>,
+    pattern: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    limit: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    offset: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    max_pages: Option<Value>,
+}
+
+fn flag(key: &str, value: Option<&Value>) -> Result<Option<bool>, Error> {
+    value
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| Error::tool(format!("ls: {key} must be a boolean")))
+        })
+        .transpose()
+}
+
+impl Options {
+    /// What to walk. This checks each flag, also one that the walk does not need.
+    fn walk(&self) -> Result<WalkOptions, Error> {
+        let depth = self.depth.as_ref().map_or(Ok(1), |depth| {
+            integer(depth)
+                .and_then(|s| s.parse::<i64>().ok())
+                .map(|depth| depth as usize)
+                .ok_or_else(|| Error::tool("ls: depth must be a non-negative integer"))
+        })?;
+        let is_hidden = flag("is_hidden", self.is_hidden.as_ref())?;
+        let is_ignored = flag("is_ignored", self.is_ignored.as_ref())?;
+        flag("as_paths", self.as_paths.as_ref())?;
+        let hidden = flag("hidden", self.hidden.as_ref())?;
+        Ok(WalkOptions {
+            depth,
+            hidden: hidden.or(is_hidden).unwrap_or(false),
+            ignored: is_ignored.unwrap_or(false),
+        })
     }
-    let hidden = opts
-        .get("hidden")
-        .and_then(Value::as_bool)
-        .or_else(|| opts.get("is_hidden").and_then(Value::as_bool))
-        .unwrap_or(false);
-    Ok(WalkOptions {
-        depth,
-        hidden,
-        ignored: opts
-            .get("is_ignored")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    })
+}
+
+/// An entry of `paths` that has its own options.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Place<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    path: Option<Cow<'a, str>>,
 }
 
 fn count(label: &str, value: &Value, min: usize, nullable: bool) -> Result<Option<usize>, Error> {
@@ -308,8 +346,9 @@ pub(crate) fn ls(
     caller: &Caller,
     args: &Replay,
 ) -> Result<Window, Error> {
-    let opts = args.options_after(1);
-    options(&opts)?;
+    let mut opts = args.options_after(1);
+    let options: Options = foreign::view(&opts);
+    options.walk()?;
     let paths = if args.arg(0).is_null() {
         json!(".")
     } else {
@@ -320,12 +359,9 @@ pub(crate) fn ls(
         .as_array()
         .cloned()
         .unwrap_or_else(|| vec![paths.clone()]);
-    let max_pages = page_count(opts.get("max_pages"))?;
-    let as_paths = opts
-        .get("as_paths")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if as_paths && (opts.contains_key("limit") || opts.contains_key("offset")) {
+    let max_pages = page_count(options.max_pages.as_ref())?;
+    let as_paths = options.as_paths == Some(Value::Bool(true));
+    if as_paths && (options.limit.is_some() || options.offset.is_some()) {
         return Err(Error::tool(
             "ls: limit and offset require a text page, not as_paths=True",
         ));
@@ -333,8 +369,8 @@ pub(crate) fn ls(
     if specs.is_empty() {
         return Err(Error::tool("ls `paths` must be a non-empty array of paths"));
     }
-    let limit = count("limit", opts.get("limit").unwrap_or(&json!(250)), 1, true)?;
-    let raw_offset = opts.get("offset").cloned().unwrap_or(json!(0));
+    let limit = count("limit", &options.limit.unwrap_or(json!(250)), 1, true)?;
+    let raw_offset = options.offset.unwrap_or(json!(0));
     let offsets = if let Some(offsets) = raw_offset
         .as_array()
         .filter(|v| batch && v.len() == specs.len())
@@ -351,7 +387,8 @@ pub(crate) fn ls(
         .map(|spec| {
             let path = spec
                 .as_str()
-                .or_else(|| spec.get("path").and_then(Value::as_str))
+                .map(Cow::Borrowed)
+                .or_else(|| foreign::view::<Place<'_>>(spec).path)
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| {
                     Error::tool(
@@ -362,20 +399,20 @@ pub(crate) fn ls(
             if let Some(per) = spec.as_object() {
                 per_path.extend(per.clone());
             }
-            let walk = options(&per_path)?;
-            let pattern = match per_path.get("pattern") {
-                None | Some(Value::Null) => None,
-                Some(p) => Some(
-                    p.as_str()
-                        .ok_or_else(|| Error::tool("ls: `pattern` must be a glob string or None"))?
-                        .to_owned(),
-                ),
+            let own: Options = foreign::view(&per_path);
+            let walk = own.walk()?;
+            let pattern = match own.pattern {
+                None => None,
+                Some(Value::String(pattern)) => Some(pattern),
+                Some(_) => {
+                    return Err(Error::tool("ls: `pattern` must be a glob string or None"));
+                }
             };
             let grant = tools
                 .policy
-                .path(caller, Access::List, path)
+                .path(caller, Access::List, &path)
                 .map_err(|e| Error::tool(format!("ls blocked: {e}")))?;
-            Ok::<_, Error>((path.to_owned(), grant, walk, pattern))
+            Ok::<_, Error>((path.into_owned(), grant, walk, pattern))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let adapter = tools
@@ -412,7 +449,7 @@ pub(crate) fn ls(
         }
         return Ok(Window::Value(json!(out)));
     }
-    let is_window = opts.contains_key("max_pages");
+    let is_window = options.max_pages.is_some();
     let window_limit = if is_window {
         limit.zip(max_pages).map(|(a, b)| a.saturating_mul(b))
     } else {
@@ -429,9 +466,7 @@ pub(crate) fn ls(
     } else {
         json!(cursors.first())
     };
-    let mut next_opts = opts;
-    next_opts.remove("max_pages");
-    let all = Replay::new("ls", vec![paths.clone()], next_opts.clone());
+    let all = Replay::new("ls", vec![paths.clone()], opts.clone());
     let active: Vec<_> = specs
         .into_iter()
         .zip(cursors)
@@ -454,11 +489,11 @@ pub(crate) fn ls(
         None
     } else if batch {
         let (specs, offsets): (Vec<_>, Vec<_>) = active.into_iter().unzip();
-        next_opts.insert("offset".into(), json!(offsets));
-        Some(Replay::new("ls", vec![json!(specs)], next_opts))
+        opts.insert("offset".into(), json!(offsets));
+        Some(Replay::new("ls", vec![json!(specs)], opts))
     } else {
-        next_opts.insert("offset".into(), cursor.clone());
-        Some(Replay::new("ls", vec![paths], next_opts))
+        opts.insert("offset".into(), cursor.clone());
+        Some(Replay::new("ls", vec![paths], opts))
     };
     Ok(Window::Page(Box::new(Page {
         text,

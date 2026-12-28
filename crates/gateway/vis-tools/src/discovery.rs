@@ -5,7 +5,10 @@
 //! It sends these facts with each call. The host ranks and formats them.
 
 use crate::{Error, Guide, matcher};
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{borrow::Cow, collections::BTreeMap};
+use vis_contract::foreign;
 
 const BODY: usize = 160;
 
@@ -90,22 +93,58 @@ fn builtin(name: &str) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
-fn table<'a>(facts: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
-    facts.get(key).and_then(Value::as_object)
+/// Empty for a value of another type.
+#[derive(Default, Deserialize)]
+struct Text<'a>(#[serde(borrow, deserialize_with = "foreign::text")] Cow<'a, str>);
+
+/// One text for each name.
+#[derive(Default, Deserialize)]
+#[serde(transparent)]
+struct Table<'a>(#[serde(borrow)] BTreeMap<String, Text<'a>>);
+
+impl Table<'_> {
+    /// Empty when the table does not have the name.
+    fn text(&self, name: &str) -> &str {
+        self.0.get(name).map_or("", |text| &text.0)
+    }
 }
 
-fn text(facts: &Value, key: &str, name: &str) -> String {
-    table(facts, key)
-        .and_then(|rows| rows.get(name))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+/// What the runtime knows of its session.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Facts<'a> {
+    #[serde(borrow, deserialize_with = "foreign::texts")]
+    names: Vec<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    docs: Table<'a>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    kinds: Table<'a>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    calls: Table<'a>,
+    /// The arguments of a tool. They follow its name.
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    sigs: Table<'a>,
+    /// The helpers that the session defined itself.
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    def_docs: Table<'a>,
+    #[serde(borrow, deserialize_with = "foreign::object")]
+    def_calls: Table<'a>,
+}
+
+/// What the runtime found at the name itself.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Live<'a> {
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    doc: Cow<'a, str>,
+    #[serde(borrow, deserialize_with = "foreign::text")]
+    signature: Cow<'a, str>,
 }
 
 /// The tools of the session, then the guides and skills that the host reads.
 /// A tool name wins over a guide or a skill with the same name.
 fn corpus(facts: &Value, guides: Vec<Guide>) -> Vec<Entry> {
-    let mut entries = tools(facts);
+    let mut entries = tools(&foreign::view(facts));
     for guide in guides {
         if entries.iter().any(|entry| entry.name == guide.name) {
             continue;
@@ -121,57 +160,29 @@ fn corpus(facts: &Value, guides: Vec<Guide>) -> Vec<Entry> {
     entries
 }
 
-fn tools(facts: &Value) -> Vec<Entry> {
-    let mut names: Vec<String> = facts
-        .get("names")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    let mut documented: Vec<String> = table(facts, "docs")
-        .into_iter()
-        .flat_map(|rows| rows.keys().cloned())
-        .collect();
-    documented.sort();
-    for name in documented {
-        if !names.contains(&name) {
+fn tools(facts: &Facts<'_>) -> Vec<Entry> {
+    let mut names: Vec<&str> = facts.names.iter().map(Cow::as_ref).collect();
+    for name in facts.docs.0.keys() {
+        if !names.contains(&name.as_str()) {
             names.push(name);
         }
     }
+    let filled = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
     names
         .into_iter()
         .map(|name| {
-            let registered = Some(text(facts, "docs", &name))
-                .filter(|doc| !doc.is_empty())
-                .or_else(|| builtin(&name).map(str::to_owned))
-                .unwrap_or_default();
             // A name with a def gist is the session's own helper.
-            let own_def = table(facts, "def_docs").is_some_and(|rows| rows.contains_key(&name));
-            let kind = Some(text(facts, "kinds", &name))
-                .filter(|kind| !kind.is_empty())
-                .unwrap_or_else(|| if own_def { "local" } else { "tool" }.to_owned());
-            let own = if registered.is_empty() {
-                text(facts, "def_docs", &name)
-            } else {
-                registered
-            };
-            let call = [
-                text(facts, "calls", &name),
-                Some(text(facts, "sigs", &name))
-                    .filter(|sig| !sig.is_empty())
-                    .map(|sig| format!("{name}{sig}"))
-                    .unwrap_or_default(),
-                text(facts, "def_calls", &name),
-            ]
-            .into_iter()
-            .find(|call| !call.is_empty());
+            let is_own = facts.def_docs.0.contains_key(name);
+            let kind = filled(facts.kinds.text(name));
+            let text = filled(facts.docs.text(name)).or_else(|| builtin(name).map(str::to_owned));
+            let signed = || filled(facts.sigs.text(name)).map(|sig| format!("{name}{sig}"));
             Entry {
-                name,
-                kind,
-                text: own,
-                call,
+                name: name.to_owned(),
+                kind: kind.unwrap_or_else(|| if is_own { "local" } else { "tool" }.to_owned()),
+                text: text.unwrap_or_else(|| facts.def_docs.text(name).to_owned()),
+                call: filled(facts.calls.text(name))
+                    .or_else(signed)
+                    .or_else(|| filled(facts.def_calls.text(name))),
                 guide: None,
             }
         })
@@ -284,16 +295,9 @@ pub(crate) fn doc(facts: &Value, target: &str, live: &Value, guides: Vec<Guide>)
         let head = entry.call.clone().unwrap_or_else(|| entry.name.clone());
         return json!(format!("{head}\n\n{}", entry.text));
     }
-    if let Some(prose) = live
-        .get("doc")
-        .and_then(Value::as_str)
-        .filter(|doc| !doc.is_empty())
-    {
-        let signature = live
-            .get("signature")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        return json!(format!("{target}{signature}\n\n{prose}"));
+    let Live { doc, signature } = foreign::view(live);
+    if !doc.is_empty() {
+        return json!(format!("{target}{signature}\n\n{doc}"));
     }
     if let Some(entry) = found {
         return json!(format!(

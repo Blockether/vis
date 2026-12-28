@@ -7,14 +7,18 @@ use crate::{Error, Replay};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use vis_contract::shell::{
-    Base64, LaunchOp, MAX_LAUNCH_OPS, ShellRange, ShellStart, ShellStream, Stdin,
+use std::borrow::Cow;
+use vis_contract::{
+    foreign,
+    shell::{Base64, LaunchOp, MAX_LAUNCH_OPS, ShellRange, ShellStart, ShellStream, Stdin},
 };
 
 pub(crate) const MAX_PASS_FDS: usize = 64;
 /// The most bytes of one binary read or write.
 pub(super) const STREAM_CHUNK: usize = 64 * 1024;
 
+/// The options of a call as they come. `Launch::set` walks them, and the first wrong key names
+/// the error. So the keys that count before the launch are taken out by name.
 type Options = Map<String, Value>;
 
 /// Join a running process by its name, or start one.
@@ -379,6 +383,16 @@ pub(super) fn range(options: Options) -> Result<ShellRange, Error> {
         .map_err(|_| Error::tool("Name a stream, stdout or stderr, and a byte offset."))
 }
 
+/// The options of `read_bytes`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ByteOptions<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    stream: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "foreign::count")]
+    offset: Option<u64>,
+}
+
 /// One binary window of a stream.
 pub(super) struct ByteRange {
     pub stream: Stream,
@@ -391,16 +405,29 @@ pub(super) fn bad_offset() -> Error {
 
 impl ByteRange {
     pub(crate) fn read(options: &Options) -> Result<Self, Error> {
-        let name = options.get("stream").and_then(Value::as_str);
-        let stream = name
-            .and_then(Stream::named)
+        let ByteOptions { stream, offset } = foreign::view(options);
+        let stream = stream
+            .and_then(|name| Stream::named(&name))
             .ok_or_else(|| Error::tool("Name a stream: stdout, stderr or out."))?;
-        let offset = options.get("offset").and_then(Value::as_u64);
         let offset = offset
             .and_then(|offset| usize::try_from(offset).ok())
             .ok_or_else(bad_offset)?;
         Ok(Self { stream, offset })
     }
+}
+
+/// The options of `send`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SendOptions {
+    text: Option<Value>,
+    /// Binary data. A null is refused as such data.
+    #[serde(deserialize_with = "foreign::given")]
+    data: Option<Value>,
+    is_enter: Option<Value>,
+    /// Another spelling of `is_enter`.
+    enter: Option<Value>,
+    is_last: Option<Value>,
 }
 
 /// Bytes for stdin of a running process.
@@ -427,24 +454,23 @@ impl Input {
     }
 
     pub(crate) fn read(options: &Options, task: &Task) -> Result<Self, Error> {
-        let given = |key: &str| options.get(key).filter(|value| !value.is_null());
-        let flag = |key: &str, value: Option<&Value>, default| {
+        let options: SendOptions = foreign::view(options);
+        let flag = |key: &str, value: Option<Value>, default| {
             value.map_or(Ok(default), |value| {
                 value
                     .as_bool()
                     .ok_or_else(|| Error::tool(format!("bash `{key}` must be a bool.")))
             })
         };
-        let data = options.get("data");
-        let enter = given("is_enter").or_else(|| options.get("enter"));
-        let is_enter = flag("is_enter", enter.filter(|v| !v.is_null()), data.is_none())?;
-        let is_last = flag("is_last", given("is_last"), false)?;
-        let Some(data) = data else {
-            let text = given("text").map_or(Some(""), Value::as_str);
+        let enter = options.is_enter.or(options.enter);
+        let is_enter = flag("is_enter", enter, options.data.is_none())?;
+        let is_last = flag("is_last", options.is_last, false)?;
+        let Some(data) = options.data else {
+            let text = options.text.as_ref().map_or(Some(""), Value::as_str);
             let text = text.ok_or_else(|| Error::tool("bash `text` must be a string."))?;
             return Ok(Self::text(text, is_enter, is_last, task));
         };
-        if given("text").is_some() {
+        if options.text.is_some() {
             return Err(Error::tool("Give either text or data, not both."));
         }
         if is_enter {

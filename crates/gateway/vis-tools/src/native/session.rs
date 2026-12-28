@@ -1,7 +1,7 @@
 use crate::native::{FileAuthority, Scope};
 use crate::{
-    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, Listing, MediaInfo, Random,
-    TaskNumber, Tools,
+    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, FileVerb, Listing, MediaInfo,
+    Random, TaskNumber, Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
 use serde::Deserialize;
@@ -393,6 +393,12 @@ impl Attachments for AttachmentOutput<'_> {
     }
 }
 
+/// The verb of a file call. The arguments stay unread: an edit can be long.
+#[derive(Deserialize)]
+struct CalledVerb {
+    tool: FileVerb,
+}
+
 /// Only callers of these verbs may use a per-call dispatcher. Page replay can
 /// also run shell operations, so it stays on the stateful dispatcher.
 fn read_only(request: &HostRequest) -> bool {
@@ -402,7 +408,8 @@ fn read_only(request: &HostRequest) -> bool {
             .arguments
             .args
             .first()
-            .is_some_and(|args| args.get("tool").and_then(Value::as_str) == Some("show")),
+            .and_then(|call| CalledVerb::deserialize(call).ok())
+            .is_some_and(|call| matches!(call.tool, FileVerb::Show)),
         _ => false,
     }
 }

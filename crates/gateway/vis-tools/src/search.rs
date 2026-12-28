@@ -2,11 +2,13 @@ use crate::{
     Access, Caller, Error, Page, Replay, Window, file::lines, glob::Pattern, integer, page_count,
 };
 use regex_automata::meta::Regex;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     fmt::{self, Write},
 };
+use vis_contract::foreign;
 
 const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESULT_BYTES: usize = 50 * 1024;
@@ -127,8 +129,65 @@ fn string_list(
         .collect())
 }
 
-fn pick<'a>(spec: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
-    keys.iter().find_map(|k| spec.get(*k))
+/// The spec of a `grep` call. Some keys have more than one spelling: the first one that is
+/// there counts, also with a null.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Options {
+    #[serde(deserialize_with = "foreign::given")]
+    pub query: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    any: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    all: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    pattern: Option<Value>,
+    is_literal: Option<Value>,
+    /// Gone. A spec that still has it is refused.
+    #[serde(deserialize_with = "foreign::given")]
+    is_regex: Option<Value>,
+    is_files_only: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    paths: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    path: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    include: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    glob: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    globs: Option<Value>,
+    exclude: Option<Value>,
+    is_hidden: Option<Value>,
+    is_ignored: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    context: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    context_lines: Option<Value>,
+    before: Option<Value>,
+    after: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    limit: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    max_results: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    max_count: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    max_matches: Option<Value>,
+    offset: Option<Value>,
+}
+
+/// The option of the call itself, not of its spec.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Paging {
+    #[serde(deserialize_with = "foreign::given")]
+    max_pages: Option<Value>,
+}
+
+/// Any value but null and false sets a switch.
+fn is_set(switch: Option<&Value>) -> bool {
+    switch.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
 }
 
 fn nonnegative(label: &str, value: Option<&Value>, fallback: usize) -> Result<usize, Error> {
@@ -531,24 +590,23 @@ fn grep_page(
     let search = tools
         .search
         .ok_or_else(|| Error::tool("Search is not available on this host."))?;
-    if raw.contains_key("is_regex") {
+    let options: Options = foreign::view(raw);
+    if options.is_regex.is_some() {
         return Err(Error::tool(
             "grep: \"is_regex\" is gone. A query is a regex; add \"is_literal\": True to match the exact text.",
         ));
     }
-    let q = pick(raw, &["query", "any", "all", "pattern"]);
-    let regex = !raw.get("is_literal").is_some_and(crate::truthy);
-    let files_only = raw.get("is_files_only").is_some_and(crate::truthy);
-    let terms = if q.is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()))
-    {
-        Vec::new()
-    } else {
-        string_list(q, false, &[])?
-    };
+    let query = options.query.or(options.any);
+    let query = query.or(options.all).or(options.pattern);
+    let regex = !is_set(options.is_literal.as_ref());
+    let files_only = is_set(options.is_files_only.as_ref());
+    let is_blank = |query: &Value| query.as_str().is_some_and(|s| s.trim().is_empty());
+    let terms = string_list(query.filter(|q| !is_blank(q)).as_ref(), false, &[])?;
     let tests = LineMatcher::compile(&terms, regex)?;
-    let paths = string_list(pick(raw, &["paths", "path"]), false, &["."])?;
-    let includes = string_list(pick(raw, &["include", "glob", "globs"]), true, &[])?;
-    let excludes = string_list(raw.get("exclude"), true, &[])?;
+    let paths = string_list(options.paths.or(options.path).as_ref(), false, &["."])?;
+    let includes = options.include.or(options.glob).or(options.globs);
+    let includes = string_list(includes.as_ref(), true, &[])?;
+    let excludes = string_list(options.exclude.as_ref(), true, &[])?;
     let globs = |list: &[String]| {
         list.iter()
             .map(|s| Pattern::new(s))
@@ -556,21 +614,25 @@ fn grep_page(
     };
     let includes = globs(&includes)?;
     let excludes = globs(&excludes)?;
-    let context = nonnegative("context", pick(raw, &["context", "context_lines"]), 0)?;
+    let context = options.context.or(options.context_lines);
+    let context = nonnegative("context", context.as_ref(), 0)?;
+    let limit = options.limit.or(options.max_results);
+    let limit = limit.or(options.max_count).or(options.max_matches);
     let spec = GrepSpec {
         terms: terms.clone(),
         regex,
         files_only,
-        hidden: raw.get("is_hidden").is_some_and(crate::truthy),
-        ignored: raw.get("is_ignored").is_some_and(crate::truthy),
-        limit: pick(raw, &["limit", "max_results", "max_count", "max_matches"])
+        hidden: is_set(options.is_hidden.as_ref()),
+        ignored: is_set(options.is_ignored.as_ref()),
+        limit: limit
+            .as_ref()
             .and_then(integer)
             .and_then(|s| s.parse().ok())
             .filter(|n| *n > 0)
             .unwrap_or(if files_only { 500 } else { 50 }),
-        offset: nonnegative("offset", raw.get("offset"), 0)?,
-        before: nonnegative("before", raw.get("before"), context)?,
-        after: nonnegative("after", raw.get("after"), context)?,
+        offset: nonnegative("offset", options.offset.as_ref(), 0)?,
+        before: nonnegative("before", options.before.as_ref(), context)?,
+        after: nonnegative("after", options.after.as_ref(), context)?,
         deadline_ms: clock.monotonic_ms().saturating_add(BUDGET_MS),
     };
     let mut roots = paths
@@ -689,13 +751,11 @@ pub(crate) fn grep(
             "grep takes one spec map: {\"query\": [...], \"paths\": [...]}.",
         ));
     };
-    let opts = args.options_after(1);
-    let max = opts.get("max_pages");
-    spec.remove("max_pages");
+    let Paging { max_pages } = foreign::view(args.options_after(1));
     let all = Replay::new("grep", vec![json!(spec)], Map::new());
     let (mut text, mut next) = grep_page(tools, caller, &spec)?;
-    if max.is_some() {
-        let maximum = page_count(max)?;
+    if max_pages.is_some() {
+        let maximum = page_count(max_pages.as_ref())?;
         let mut pages = 1;
         while let Some(at) = next {
             if maximum.is_some_and(|max| pages >= max) {

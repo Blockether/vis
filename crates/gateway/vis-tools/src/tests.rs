@@ -656,10 +656,110 @@ fn grep_doc_names_every_key_that_the_search_reads() {
         "max_pages",
     ] {
         assert!(
-            source.contains(&format!("\"{key}\"")),
+            source.contains(&format!(" {key}: Option<Value>,")),
             "{key} is no longer read"
         );
         assert!(named(key), "doc(\"grep\") does not name {key}");
+    }
+}
+
+#[test]
+fn grep_reads_the_first_spelling_that_is_there() {
+    let file = TestFile(Lock::new(b"needle\n".to_vec()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    let mut grep = |spec: Value| {
+        let page = call(
+            &mut tools,
+            &caller("session"),
+            "grep",
+            json!([spec]),
+            Value::Null,
+        );
+        page["__vis_page__"]["text"].as_str().unwrap().to_owned()
+    };
+    assert!(grep(json!({"pattern":"needle"})).starts_with("grep 'needle'  1 hit"));
+    assert!(grep(json!({"pattern":"x","any":"needle"})).starts_with("grep 'needle'  1 hit"));
+    // A null is there too, so the search has no query. A count in the spec asks for no pages.
+    let listed = grep(json!({"query":null,"any":"needle","max_pages":2}));
+    assert!(
+        listed.starts_with("grep '' — file listing  8 files"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn show_keeps_its_options_on_the_next_page() {
+    let file = TestFile(Lock::new(b"a\nb\nc\n".to_vec()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids);
+    let mut run = |name: &str, args, options| {
+        let reply = call(&mut tools, &caller("reader"), name, args, options);
+        (
+            reply["__vis_page__"]["next"].clone(),
+            reply["__vis_page__"]["text"].clone(),
+        )
+    };
+    // An option wins over the same argument by its place.
+    let options = json!({"start":1,"limit":1,"display":"shown"});
+    let (next, text) = run("show", json!(["rows", 3]), options);
+    assert_eq!(text, "shown  1-1 of 3\n1│ a");
+    let (_, text) = run("__vis_page_call__", json!([next]), Value::Null);
+    assert_eq!(text, "shown  2-2 of 3\n2│ b");
+}
+
+#[test]
+fn ls_tells_a_null_from_an_absent_option() {
+    struct Asked(Lock<Vec<(usize, bool)>>);
+    impl Search for Asked {
+        fn list(&self, _: &Caller, _: &PathGrant, walk: &WalkOptions) -> Result<Listing, Error> {
+            self.0.lock().push((walk.depth, walk.hidden));
+            Ok(Listing {
+                path: ".".into(),
+                entries: Vec::new(),
+            })
+        }
+        fn candidates(
+            &self,
+            _: &Caller,
+            _: &[PathGrant],
+            _: &GrepSpec,
+        ) -> Result<Candidates, Error> {
+            Ok(Candidates::default())
+        }
+    }
+    let file = TestFile(Lock::new(Vec::new()), None);
+    let ids = Ids::default();
+    let asked = Asked(Lock::new(Vec::new()));
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&asked, &TestClock);
+    let mut ls = |paths: Value, options: Value| {
+        let reply = tools.call(&caller("session"), "ls", args(json!([paths]), options));
+        match reply.unwrap() {
+            HostResult::Error { error, .. } => error,
+            HostResult::Value { .. } => String::new(),
+        }
+    };
+    // `hidden` wins, but not with a null. A path has its own options over those of the call.
+    let paths = json!([".", {"path":"a","hidden":true}, {"path":"b","depth":3}]);
+    assert_eq!(ls(paths, json!({"is_hidden":true,"hidden":false})), "");
+    assert_eq!(ls(json!("."), json!({"is_hidden":true,"hidden":null})), "");
+    assert_eq!(
+        asked.0.take(),
+        [(1, false), (1, true), (3, false), (1, true)]
+    );
+    for (options, message) in [
+        (json!({"is_hidden":null}), "ls: is_hidden must be a boolean"),
+        (
+            json!({"depth":null}),
+            "ls: depth must be a non-negative integer",
+        ),
+        (
+            json!({"offset":null}),
+            "ls: offset must be an int >= 0, got None",
+        ),
+        (json!({"limit":null}), ""),
+    ] {
+        assert_eq!(ls(json!("."), options.clone()), message, "{options}");
     }
 }
 

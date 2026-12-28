@@ -1,7 +1,11 @@
 use crate::{Access, Caller, Error, Files, Policy, Replay, Window, page_count};
-use serde_json::{Value, json};
-use std::fmt::Write;
-use vis_contract::activity::{DiffLine, DiffLineKind, Evidence};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{borrow::Cow, fmt::Write};
+use vis_contract::{
+    activity::{DiffLine, DiffLineKind, Evidence},
+    foreign,
+};
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -57,28 +61,44 @@ fn path_arg(path: &Value) -> Result<&str, Error> {
         .ok_or_else(|| Error::file("TypeError", "Give a file path string."))
 }
 
+/// The options of `show`. A null is not the same as no option.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ShowOptions<'a> {
+    #[serde(deserialize_with = "foreign::given")]
+    start: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    end: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    limit: Option<Value>,
+    #[serde(deserialize_with = "foreign::given")]
+    max_pages: Option<Value>,
+    /// The name of the file in the text.
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    display: Option<Cow<'a, str>>,
+}
+
 pub(crate) fn show(
     tools: &crate::Tools<'_>,
     caller: &Caller,
     replay: &Replay,
 ) -> Result<Window, Error> {
     let positional = &replay.args;
-    let mut options = replay.options_after(if positional.get(1).is_some_and(Value::is_object) {
+    let options = replay.options_after(if positional.get(1).is_some_and(Value::is_object) {
         1
     } else {
         3
     });
-    let start_raw = options.remove("start").unwrap_or_else(|| {
+    let options: ShowOptions<'_> = foreign::view(&options);
+    let start_raw = options.start.unwrap_or_else(|| {
         positional
             .get(1)
             .filter(|v| !v.is_object())
             .cloned()
             .unwrap_or(json!(1))
     });
-    let end_raw = options
-        .remove("end")
-        .unwrap_or_else(|| replay.arg(2).clone());
-    let limit_raw = options.get("limit").cloned().unwrap_or(json!(250));
+    let end_raw = options.end.unwrap_or_else(|| replay.arg(2).clone());
+    let limit_raw = options.limit.unwrap_or(json!(250));
     let invalid = |field: &str| {
         Error::file(
             "ValueError",
@@ -100,7 +120,7 @@ pub(crate) fn show(
                 .ok_or_else(|| invalid("end"))?,
         )
     };
-    let count = page_count(options.get("max_pages"))?;
+    let count = page_count(options.max_pages.as_ref())?;
     if end
         .as_ref()
         .is_some_and(|end| (end.len(), end) < (start.len(), &start))
@@ -112,12 +132,8 @@ pub(crate) fn show(
     }
     let path = spelling(path_arg(replay.arg(0))?);
     let permit = tools.policy.path(caller, Access::Read, &path)?;
-    let is_window = options.remove("max_pages").is_some();
-    let display = options
-        .get("display")
-        .and_then(Value::as_str)
-        .unwrap_or(&permit.display);
-    let display = tools.path_label(display);
+    let is_window = options.max_pages.is_some();
+    let display = tools.path_label(options.display.as_deref().unwrap_or(&permit.display));
     let bytes = tools.files.read(caller, &permit, MAX_TEXT_BYTES)?;
     let text = decode(&display, &bytes)?;
     let bound = |s: &str| s.parse::<usize>().unwrap_or(usize::MAX);
@@ -153,11 +169,12 @@ pub(crate) fn show(
     let text = format!("{display}  {region} of {total}{body}");
     let cursor = (end.is_none() && stop < total).then_some(stop + 1);
     let footer = cursor.map(|next| format!("… more lines remain; next starts at {next}."));
+    let kept = json!({"limit":limit_raw,"display":options.display});
     let request = |start, end| {
         Replay::new(
             "show",
-            vec![replay.arg(0).clone(), start, end],
-            options.clone(),
+            vec![replay.arg(0).clone(), start, end, kept.clone()],
+            Map::new(),
         )
     };
     if let Some(search) = tools.search {
@@ -179,12 +196,21 @@ pub(crate) fn show(
     })))
 }
 
+/// The options of `edit`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EditOptions {
+    #[serde(deserialize_with = "foreign::given")]
+    verbose: Option<Value>,
+}
+
+/// Write the new text. Gives the preview that a runtime prints.
 pub(crate) fn edit(
     files: &dyn Files,
     policy: &dyn Policy,
     caller: &Caller,
     args: &Replay,
-) -> Result<(Value, Option<Evidence>), Error> {
+) -> Result<(String, Option<Evidence>), Error> {
     let old = args.arg(1);
     let new = args.arg(2);
     let single;
@@ -201,7 +227,8 @@ pub(crate) fn edit(
         single = vec![json!([old, new])];
         &single
     };
-    let verbose = match args.options.get("verbose").unwrap_or_else(|| args.arg(3)) {
+    let EditOptions { verbose } = foreign::view(&args.options);
+    let verbose = match verbose.as_ref().unwrap_or_else(|| args.arg(3)) {
         Value::Null => false,
         Value::Bool(v) => *v,
         Value::String(_) | Value::Array(_) | Value::Object(_) | Value::Number(_) => {
@@ -224,7 +251,7 @@ pub(crate) fn edit(
         }
         file.commit(policy, caller, &current, after.as_bytes())?;
     }
-    Ok((json!({"__vis_print__":null, "value":preview}), evidence))
+    Ok((preview, evidence))
 }
 
 const ACTIVITY_CHANGES: usize = 6;

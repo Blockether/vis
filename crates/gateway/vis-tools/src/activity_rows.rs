@@ -2,13 +2,14 @@
 //! counts it by its signal, and a client draws it as `verb · object`. A command row
 //! shows its terminal, as the shell gallery of the contract does.
 
-use crate::{Error, listing::Listing, page::Replay};
+use crate::{Error, listing::Listing, page::Replay, search};
 use serde_json::Value;
 use vis_contract::{
     activity::{
         ContentTerminal, ContentTerminalLines, ContentTerminalLinesStream, Evidence, Fallback,
         Presentation, Presenter, Projection, Resource, Row, Signal, State, Verdict,
     },
+    foreign,
     shell::{ShellResult, ShellStatus},
 };
 
@@ -130,8 +131,9 @@ fn quiet(operation: &str, signal: Signal, verb: &str, object: &str) -> Row {
 /// The words a `grep` call looked for.
 fn query(replay: &Replay) -> String {
     let spec = replay.arg(0).as_object().unwrap_or(&replay.options);
-    match spec.get("query") {
-        Some(Value::String(text)) => text.clone(),
+    let search::Options { query, .. } = foreign::view(spec);
+    match query {
+        Some(Value::String(text)) => text,
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(Value::as_str)

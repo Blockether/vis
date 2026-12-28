@@ -1,10 +1,14 @@
 use crate::{Access, Caller, Error, PathGrant, Replay, Window, shell_log};
 use options::{Ask, ByteRange, Handle, Input, Launch, ListRange, STREAM_CHUNK, seconds};
-use serde::{Deserialize as _, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 use vis_codec::{lock::Lock, signal::Signal};
 use vis_contract::{
+    foreign,
     nullable::Nullable,
     refs::Ref,
     shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
@@ -1135,23 +1139,36 @@ fn handle_operation(
     Ok(Window::Value(value))
 }
 
+/// The arguments of the session services. Each service reads its own of them.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ServiceCall<'a> {
+    #[serde(deserialize_with = "foreign::fields")]
+    options: Option<Map<String, Value>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    operation: Option<Cow<'a, str>>,
+    handle: Value,
+    handles: Value,
+    timeout: Value,
+}
+
 fn session_service_call(
     tools: &crate::Tools<'_>,
     caller: &Caller,
     request: &Replay,
 ) -> Result<Window, Error> {
-    let get = |key| request.options.get(key).unwrap_or(&Value::Null);
+    let call: ServiceCall<'_> = foreign::view(&request.options);
     let value = match request.tool.as_str() {
         "session.shell" => {
-            let options = get("options")
-                .as_object()
-                .filter(|opts| !opts.contains_key("wait"))
+            let options = call
+                .options
+                .filter(|options| !options.contains_key("wait"))
                 .ok_or_else(|| {
                     Error::tool("Supply shell options. Use the wait service to wait for exit.")
                 })?;
             let call = Call {
                 door: ShellDoor::Sandbox,
-                ask: Ask::service(options.clone())?,
+                ask: Ask::service(options)?,
                 wait_ms: 0,
                 can_join: false,
             };
@@ -1159,25 +1176,26 @@ fn session_service_call(
             described(&task, &result)
         }
         "session.shell_operation" => {
-            let options = get("options").as_object().cloned().unwrap_or_default();
-            let operation = get("operation").as_str();
-            let handle = get("handle");
-            if handle.is_null() {
+            let options = call.options.unwrap_or_default();
+            let operation = call.operation.as_deref();
+            if call.handle.is_null() {
                 by_id_operation(tools, caller, operation, &options)?
             } else {
-                let task = tools.tasks.admit(caller, handle)?;
+                let task = tools.tasks.admit(caller, &call.handle)?;
                 return handle_operation(tools, caller, &task, operation, options);
             }
         }
         "session.shell_wait" => {
-            let handles = get("handles");
+            let ServiceCall {
+                handles, timeout, ..
+            } = call;
             if !handles
                 .as_array()
                 .is_some_and(|rows| (1..=64).contains(&rows.len()))
             {
                 return Err(Error::tool("Give one to 64 shell handles."));
             }
-            json!(wait_first(tools, caller, handles, get("timeout"), true)?)
+            json!(wait_first(tools, caller, &handles, &timeout, true)?)
         }
         _ => return Err(Error::tool("Unknown session shell service.")),
     };
@@ -1193,14 +1211,22 @@ pub(crate) fn owns(name: &str) -> bool {
         )
 }
 
+/// The option of `wait` and `result`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WaitOptions {
+    #[serde(deserialize_with = "foreign::count")]
+    timeout_ms: Option<u64>,
+}
+
 /// The time that `wait` and `result` give a process to end.
 fn verb_wait(request: &Replay) -> Result<u64, Error> {
     let limit = request.arg(1);
     if !limit.is_null() {
         return seconds(limit, "Give a time limit in seconds or nil.");
     }
-    let given = request.options.get("timeout_ms").and_then(Value::as_u64);
-    Ok(given.unwrap_or_default())
+    let WaitOptions { timeout_ms } = foreign::view(&request.options);
+    Ok(timeout_ms.unwrap_or_default())
 }
 
 /// `result` refuses a process that did not end by itself.

@@ -2,7 +2,7 @@ use crate::{Access, Caller, Error, PathGrant, Replay, Window, python_text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use vis_contract::{steps::IterationAttachmentStorage, turns::AttachmentAudience};
+use vis_contract::{foreign, steps::IterationAttachmentStorage, turns::AttachmentAudience};
 
 pub const ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const KEYS: [&str; 6] = [
@@ -65,18 +65,33 @@ pub trait Attachments {
     }
 }
 
-fn aliases(key: &str) -> Option<&'static str> {
-    match key {
-        "name" | "file_name" | "fname" => Some("filename"),
-        "path" | "file" | "src" => Some("source"),
-        "title" | "caption" | "description" | "alt" => Some("label"),
-        "mime" | "mime_type" | "content_type" => Some("media_type"),
-        "type" => Some("kind"),
-        _ => None,
+/// The keywords of a call under their own names. A null counts as absent.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Keywords {
+    source: Option<Value>,
+    filename: Option<Value>,
+    kind: Option<Value>,
+    media_type: Option<Value>,
+    label: Option<Value>,
+    audience: Option<Value>,
+}
+
+impl Keywords {
+    /// The keyword that another spelling means.
+    fn meant(&mut self, spelled: &str) -> Option<(&'static str, &mut Option<Value>)> {
+        match spelled {
+            "name" | "file_name" | "fname" => Some(("filename", &mut self.filename)),
+            "path" | "file" | "src" => Some(("source", &mut self.source)),
+            "title" | "caption" | "description" | "alt" => Some(("label", &mut self.label)),
+            "mime" | "mime_type" | "content_type" => Some(("media_type", &mut self.media_type)),
+            "type" => Some(("kind", &mut self.kind)),
+            _ => None,
+        }
     }
 }
 
-/// The keywords of `attach`.
+/// The checked keywords of `attach`.
 #[derive(Default)]
 struct Options {
     source: Option<Value>,
@@ -88,22 +103,20 @@ struct Options {
 }
 
 /// Put each keyword under its own name. `given` tells that the call has a source already.
-fn resolve(raw: Map<String, Value>, given: bool) -> Result<Map<String, Value>, Error> {
-    let (mut resolved, others): (Map<_, _>, Map<_, _>) = raw
+fn resolve(raw: Map<String, Value>, given: bool) -> Result<Keywords, Error> {
+    let (known, others): (Map<_, _>, Map<_, _>) = raw
         .into_iter()
         .map(|(key, value)| (key.replace('-', "_"), value))
         .partition(|(key, _)| KEYS.contains(&key.as_str()));
-    let is_given = |resolved: &Map<String, Value>, key: &str| {
-        resolved.get(key).is_some_and(|value| !value.is_null())
-    };
-    if given && is_given(&resolved, "source") {
+    let mut keywords: Keywords = foreign::view(known);
+    if given && keywords.source.is_some() {
         return Err(Error::file(
             "TypeError",
             "attach: source named twice - pass one.",
         ));
     }
     for (spelled, value) in others {
-        let key = aliases(&spelled).ok_or_else(|| {
+        let (key, slot) = keywords.meant(&spelled).ok_or_else(|| {
             Error::file(
                 "TypeError",
                 format!(
@@ -112,21 +125,29 @@ fn resolve(raw: Map<String, Value>, given: bool) -> Result<Map<String, Value>, E
                 ),
             )
         })?;
-        if key == "source" && given || is_given(&resolved, key) {
+        if key == "source" && given || slot.is_some() {
             return Err(Error::file(
                 "TypeError",
                 format!("attach: {key} named twice, as '{spelled}' and as '{key}' - pass one."),
             ));
         }
-        resolved.insert(key.into(), value);
+        *slot = Some(value).filter(|value| !value.is_null());
     }
-    Ok(resolved)
+    Ok(keywords)
+}
+
+fn word(key: &str, value: Option<Value>) -> Result<Option<String>, Error> {
+    match value {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(Error::file(
+            "TypeError",
+            format!("attach: {key} must be a string."),
+        )),
+    }
 }
 
 fn audience(value: &Value) -> Result<AttachmentAudience, Error> {
-    if value.is_null() {
-        return Ok(AttachmentAudience::Both);
-    }
     let word = value.as_str().unwrap_or_default().trim().to_lowercase();
     AttachmentAudience::from_wire(&word).ok_or_else(|| {
         Error::file(
@@ -138,22 +159,14 @@ fn audience(value: &Value) -> Result<AttachmentAudience, Error> {
 
 impl Options {
     fn read(raw: Map<String, Value>, given: bool) -> Result<Self, Error> {
-        let mut raw = resolve(raw, given)?;
-        let mut word = |key: &str| match raw.remove(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text)),
-            Some(_) => Err(Error::file(
-                "TypeError",
-                format!("attach: {key} must be a string."),
-            )),
-        };
+        let keywords = resolve(raw, given)?;
         Ok(Self {
-            filename: word("filename")?,
-            kind: word("kind")?,
-            media_type: word("media_type")?,
-            label: word("label")?,
-            audience: raw.get("audience").map(audience).transpose()?,
-            source: raw.remove("source").filter(|source| !source.is_null()),
+            filename: word("filename", keywords.filename)?,
+            kind: word("kind", keywords.kind)?,
+            media_type: word("media_type", keywords.media_type)?,
+            label: word("label", keywords.label)?,
+            audience: keywords.audience.as_ref().map(audience).transpose()?,
+            source: keywords.source,
         })
     }
 
@@ -384,6 +397,7 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
         .as_object()
         .cloned()
         .ok_or_else(|| Error::file("TypeError", "attach: options must be a map."))?;
+    // What stays are the keywords. `resolve` walks them, and the first wrong one names the error.
     let app = flat.remove("app").filter(|v| !v.is_null());
     let hooks = flat.remove("hooks");
     let mut source = Map::new();

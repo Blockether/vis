@@ -166,11 +166,6 @@ pub trait EditFile {
     ) -> Result<(), Error>;
 }
 
-/// Return decimal digits when the wire value is a nonnegative JSON integer.
-fn truthy(value: &Value) -> bool {
-    !value.is_null() && value.as_bool() != Some(false)
-}
-
 fn python_text(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
@@ -194,6 +189,7 @@ fn python_text(value: &Value) -> String {
     }
 }
 
+/// Return decimal digits when the wire value is a nonnegative JSON integer.
 fn integer(value: &Value) -> Option<String> {
     let digits = value.as_number()?.to_string();
     digits.bytes().all(|b| b.is_ascii_digit()).then_some(digits)
@@ -416,14 +412,10 @@ impl<'a> Tools<'a> {
             FileVerb::Edit => "edit",
         };
         let args = Replay::new(name, args.unwrap_or_default(), kwargs.unwrap_or_default());
-        let window = self.invoke(caller, &args)?;
-        let mut result = self.seal(caller, window)?;
-        if tool == FileVerb::Edit
-            && let Some(map) = result.as_object_mut()
-        {
-            map.remove("__vis_print__");
+        match self.invoke(caller, &args)? {
+            Window::Edited(preview) => Ok(json!({"value":preview})),
+            window @ (Window::Value(_) | Window::Page(_)) => self.seal(caller, window),
         }
-        Ok(result)
     }
 
     fn ls_bridge(&mut self, caller: &Caller, request: &Replay) -> Result<Value, Error> {
@@ -488,10 +480,10 @@ impl<'a> Tools<'a> {
         )?;
         let (result, diff) = if name == "edit" {
             match file::edit(self.files, self.policy, caller, replay) {
-                Ok((value, None)) => return Ok(Window::Value(value)),
-                Ok((value, evidence)) => {
+                Ok((preview, None)) => return Ok(Window::Edited(preview)),
+                Ok((preview, evidence)) => {
                     self.changed(caller, replay);
-                    (Ok(Window::Value(value)), evidence)
+                    (Ok(Window::Edited(preview)), evidence)
                 }
                 Err(error) => (Err(error), None),
             }
@@ -547,6 +539,7 @@ impl<'a> Tools<'a> {
     fn seal(&mut self, caller: &Caller, window: Window) -> Result<Value, Error> {
         match window {
             Window::Value(value) => Ok(value),
+            Window::Edited(preview) => Ok(json!({"__vis_print__":null,"value":preview})),
             Window::Page(page) => self.pages.seal(self.random, caller, *page),
         }
     }
@@ -614,7 +607,7 @@ struct FileCall {
     kwargs: Option<Map<String, Value>>,
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum FileVerb {
     Show,

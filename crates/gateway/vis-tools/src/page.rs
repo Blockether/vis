@@ -35,6 +35,8 @@ impl Replay {
 
 pub(crate) enum Window {
     Value(Value),
+    /// The preview of a finished `edit`.
+    Edited(String),
     Page(Box<Page>),
 }
 

@@ -168,6 +168,38 @@ fn attachment_fixture_validates_normalization_and_readers() {
 }
 
 #[test]
+fn attach_takes_each_keyword_once_under_any_spelling() {
+    let ids = Ids::default();
+    let store = Store::default();
+    let file = TestFile(Lock::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
+    let mut attach = |options: Value| {
+        let args = json!([held(b"x")]);
+        let mut reply = call(&mut tools, &caller("spelled"), "attach", args, options);
+        let error = reply["__vis_file_error__"]["message"].take();
+        (reply["value"]["filename"].take(), error)
+    };
+    // A null counts as absent.
+    let (name, error) = attach(json!({"filename":null,"fname":null,"file-name":"a.txt"}));
+    assert_eq!((name, error), (json!("a.txt"), Value::Null));
+    let twice = "attach: filename named twice, as 'name' and as 'filename' - pass one.";
+    assert_eq!(attach(json!({"name":"b","filename":"a"})).1, twice);
+    // No number is so large that it hides a mistake.
+    let huge: Value = serde_json::from_str("36893488147419103232").unwrap();
+    assert_eq!(
+        attach(json!({"title":huge})).1,
+        "attach: label must be a string."
+    );
+    let (_, error) = attach(json!({"size":huge}));
+    assert!(
+        error
+            .as_str()
+            .unwrap()
+            .starts_with("attach: no keyword 'size'.")
+    );
+}
+
+#[test]
 fn a_model_only_table_stays_private_and_can_be_read() {
     let ids = Ids::default();
     let store = Store::default();
