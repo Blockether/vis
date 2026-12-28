@@ -134,12 +134,12 @@ pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
         }
     }
     let control = Control::deserialize(value).map_err(|_| ControlError::Control)?;
-    match &control {
-        Control::Cancel { turn_id } if !crate::routes::common::valid_uuid(turn_id) => {
-            Err(ControlError::Control)
-        }
-        _ => Ok(control),
+    if let Control::Cancel { turn_id } = &control
+        && !crate::routes::common::valid_uuid(turn_id)
+    {
+        return Err(ControlError::Control);
     }
+    Ok(control)
 }
 
 #[cfg(test)]

@@ -4,13 +4,12 @@ include!("gateway_gen.rs");
 
 use crate::{
     event::{StepTextField, TurnFile},
-    open::{Object, fitting},
+    open::fitting,
 };
-use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// A file of a turn request, with its bytes. The queue keeps it until the turn starts.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct RequestFile {
     #[serde(flatten)]
     pub file: TurnFile,
@@ -23,9 +22,9 @@ pub struct RequestFile {
 }
 
 /// A client writes the row. A field that does not fit counts as absent, and another key is dropped.
-impl<'de> Deserialize<'de> for RequestFile {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        let mut fields = Object::deserialize(from)?;
+impl<'de> serde::Deserialize<'de> for RequestFile {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let mut fields = crate::open::Object::deserialize(from)?;
         let base64 = match fields.remove("base64") {
             Some(Value::String(text)) => Some(text),
             _ => None,
