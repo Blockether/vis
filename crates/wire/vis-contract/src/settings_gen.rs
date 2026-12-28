@@ -175,10 +175,10 @@ pub struct Setting {
     /// Settings that belong under this row, in display order. Children can have children.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<Setting>>,
-    /// Static data for the editor. A presets row carries presets_options. A model row carries none:
-    /// its choices are the chat models of GET /v1/models.
+    /// Static data for the editor. Only a presets row has it. The choices of a model row are the
+    /// chat models of GET /v1/models.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub editor_options: Option<crate::open::Object>,
+    pub editor_options: Option<crate::gateway::PresetsOptions>,
 }
 
 impl Setting {

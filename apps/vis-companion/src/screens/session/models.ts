@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onSettingChange } from '../../lib/gateway';
-import type { SessionModelPair, Setting } from '../../lib/wire.generated';
-import type { RouterModelDetails, RouterProvider } from '../../lib/types';
+import type { RouterModel, RouterProvider, SessionModelPair, Setting } from '../../lib/wire.generated';
 import { hasHardwarePointer } from '../../lib/pointer';
 import { onWake } from '../../lib/wake';
 import type { SessionParts } from './model';
@@ -45,7 +44,7 @@ function nearestRung(
  * next turn sends for the saved effort. A model without rungs keeps the modes.
  */
 function reasoningChoices(
-  model: RouterModelDetails | undefined,
+  model: RouterModel | undefined,
   level: Setting | null,
   effort: Setting | null,
   simplified: Setting | null,

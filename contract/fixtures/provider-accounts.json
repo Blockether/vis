@@ -2,7 +2,55 @@
   "description": "Provider accounts on the wire. `row` is one fleet provider row with its accounts. `add` is the body of POST /v1/providers/:provider-id/accounts. `pins` holds pin text cases: `provider/model` or `provider@label/model`; the model may hold `/`. A label never holds `/` or `@`. `null` means the text is not a pin.",
   "row": {
     "id": "openai-codex",
-    "is_authenticated": true,
+    "label": "OpenAI (Subscription)",
+    "is_managed": false,
+    "auth_kind": "oauth",
+    "base_url": "https://chatgpt.com/backend-api",
+    "models": [
+      "gpt-5"
+    ],
+    "model_details": [
+      {
+        "name": "gpt-5",
+        "recording_inputs": [],
+        "is_reasoning_effort_configurable": true,
+        "reasoning_effort_options": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "verbosity_style": "openai-text",
+        "thinking_display_style": null,
+        "modalities": {
+          "input": [
+            "image",
+            "text"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      }
+    ],
+    "is_default": true,
+    "default_model": "gpt-5",
+    "is_fallback": false,
+    "fallback_model": null,
+    "reasoning_level": null,
+    "reasoning_effort": null,
+    "status": {
+      "auth_state": "verified",
+      "is_authenticated": true
+    },
+    "limits": {
+      "provider_id": "openai-codex",
+      "status": "ok",
+      "fetched_at": 1794928362700,
+      "static": {},
+      "dynamic": {
+        "limits": []
+      }
+    },
     "accounts": [
       {
         "account": "5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f",

@@ -3,9 +3,7 @@
 
 import type {
   MessageAuthor,
-  ProviderAccount,
   ProviderAuth,
-  ProviderReport,
   RequestKind,
   SessionAttached as WireSessionAttached,
   SessionSlashes,
@@ -64,61 +62,12 @@ export interface GatewayConn {
   pinned?: boolean;
 }
 
-/** One persisted request enriched by gateway session metrics. Clients format only:
- * they never sum breakdown rows, derive budget pressure, percentages or deltas.
- * Missing optional facts remain unknown; derived fields are supplied by /usage.
- */
-export interface SessionHealthData {
-  last_request_tokens: number;
-  budget_tokens?: number;
-  reminder_tokens?: number;
-  model_input_limit?: number;
-  call: number;
-  turn?: number;
-  iteration?: number;
-  measured_at?: number;
-  /** The projection moved after this measurement: it awaits the next measured call. */
-  stale?: boolean;
-  /** Projected input after the last fold. An estimate, never a measurement. */
-  projected_input_tokens?: number;
-  /** Measured input of the call before the fold this measurement followed. */
-  before_fold_input_tokens?: number;
-  counted_projection?: 'prepared-request' | 'logical-request';
-  budget_state:
-    | 'budget-unreported'
-    | 'within-budget'
-    | 'fold-reminder'
-    | 'over-budget'
-    | 'input-limit';
-  budget_used_percent?: number;
-  budget_used_ratio?: number;
-  budget_remaining_tokens?: number;
-  budget_overage_tokens?: number;
-  root_count?: number;
-  estimated_root_count?: number;
-  breakdown?: { label: string; tokens: number; path?: string }[];
-  roots?: {
-    path: string;
-    guidance?:
-      | { status: 'available'; path: string; tokens: number }
-      | { status: 'missing' | 'error' };
-  }[];
-}
-
 /**
  * GET /v1/sessions/:sid/usage — the whole-life rollup for one session. Fetched
  * on demand only and deliberately absent from the session list; the gateway
  * memoizes each decoded iteration's tool-call tally.
  */
-export type SessionUsageTotals = NonNullable<SessionUsage['usage']> & {
-  health?: SessionHealthData;
-  /** Provider cache reads over all logical input: the cost-facing denominator. */
-  cache_read_share_percent?: number;
-  /** Reused prefix reads over reusable prior input: the architecture-facing denominator. */
-  reusable_prefix_coverage_percent?: number;
-  provider?: string;
-  model?: string;
-};
+export type SessionUsageTotals = NonNullable<SessionUsage['usage']>;
 
 export type SlashCommand = SessionSlashes['commands'][number];
 
@@ -141,74 +90,6 @@ export type SettingsProjectExtensions = NonNullable<Settings['project_extensions
 // Wire keys are snake_case strings and boolean flags are `is_<foo>` — these
 // mirror the gateway EDN (`:is-authenticated`) mechanically. Never rename a
 // field on the way in.
-
-/** Safe model capabilities supplied by the gateway's Svar-normalized router. */
-export interface RouterModelDetails {
-  recording_inputs?: ('audio' | 'video')[];
-  name: string;
-  is_reasoning_effort_configurable: boolean;
-  verbosity_style: string | null;
-  /** Set only for Claude adaptive thinking; an older gateway omits it. */
-  thinking_display_style?: string | null;
-  /**
-   * Exact reasoning levels, lightest first, for the level list when simplified
-   * thinking modes are off. Empty when the model has none; an older gateway omits it.
-   */
-  reasoning_effort_options?: string[];
-  /** What the model reads and writes: text, image, pdf, audio, video. An older gateway omits it. */
-  modalities?: { input: string[]; output: string[] };
-}
-
-export interface RouterProvider {
-  id: string;
-  label: string;
-  /** The registering extension owns this provider; manual removal is not allowed. */
-  is_managed: boolean;
-  /** How the gateway signs this provider in. An older gateway omits it. */
-  auth_kind?: ProviderPreset['auth_kind'] | 'managed';
-  base_url?: string;
-  models: string[];
-  /** Missing metadata is unknown support, never permission to send a wire field. */
-  model_details?: RouterModelDetails[];
-  is_default: boolean;
-  default_model: string | null;
-  /** The FALLBACK tag — always a different provider than the default one. */
-  is_fallback: boolean;
-  fallback_model: string | null;
-  /** The default `reasoning_level` of sessions on this provider; null uses the built-in one. */
-  reasoning_level?: string | null;
-  /** The default `reasoning_effort` rung of sessions on this provider, for exact levels. */
-  reasoning_effort?: string | null;
-  /** The live auth evidence, classified by the gateway so that every client shows the same. */
-  status?: ProviderAccount['status'];
-  limits?: ProviderReport;
-  /**
-   * The accounts of this provider in router order, primary first. The gateway router
-   * picks among them; a client never does. A gateway without accounts omits it.
-   */
-  accounts?: ProviderAccount[];
-}
-
-/**
- * One row of the "Add provider" picker: a provider this machine knows how to
- * configure and does NOT carry yet (`GET /v1/provider-presets`).
- *
- * `auth_kind` is the second step the client owes the user right after the add —
- * `oauth` starts a flow, `api-key` collects a key, `none` is a local runtime
- * that needs no credential at all — and `is_local` marks the presets whose
- * `base_url` the USER owns, because LM Studio and Ollama listen wherever that
- * machine put them.
- */
-export interface ProviderPreset {
-  id: string;
-  label: string;
-  auth_kind: 'oauth' | 'api-key' | 'none' | 'command';
-  is_local: boolean;
-  base_url?: string;
-  api_style?: string;
-  /** The catalog the provider ships with; added verbatim. */
-  models: string[];
-}
 
 /**
  * A live provider sign-in that the gateway holds open. `kind` decides the UX:

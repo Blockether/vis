@@ -1,5 +1,4 @@
-import type { RouterProvider } from '../lib/types';
-import type { ProviderLimitRow } from '../lib/wire.generated';
+import type { ProviderLimitRow, RouterProvider } from '../lib/wire.generated';
 
 /** `12m`, `3h`, `6d` — coarse on purpose: this is a hint, not a countdown. */
 export function humanMs(ms: number): string {

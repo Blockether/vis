@@ -36,11 +36,26 @@ import STORY_DOC_HTML from './story-coverage.html?raw';
 import liveViewWire from '../lib/live-view.fixture.json';
 import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import { createComposerPaste, type ComposerPaste } from '../lib/paste';
-import type { ActivityProjection, AutomationsAutomation, AutomationsDelivery, AutomationsDeliveryInput, AutomationsRun, ContentBlock, FilePreview, ProviderLimitRow, QueuePausedMarker, Session, Space, Step } from '../lib/wire.generated';
-import type { FileSuggestion, GatewayConn, QueuedTurn, RouterProvider, SlashCommand, HeldTurn, SessionHealthData, SessionUsageTotals } from '../lib/types';
+import type {
+  ActivityProjection,
+  AutomationsAutomation,
+  AutomationsDelivery,
+  AutomationsDeliveryInput,
+  AutomationsRun,
+  ContentBlock,
+  FilePreview,
+  ProviderLimitRow,
+  QueuePausedMarker,
+  RequestHealth,
+  RouterProvider,
+  Session,
+  Space,
+  Step,
+} from '../lib/wire.generated';
+import type { FileSuggestion, GatewayConn, QueuedTurn, SlashCommand, HeldTurn, SessionUsageTotals } from '../lib/types';
 import type { GwHealth } from '../components/fleet-health';
 import type { ProviderAuth } from '../components/provider-auth';
-import { spaceRow, sessionRow } from '../test-wire';
+import { routerProvider, spaceRow, sessionRow } from '../test-wire';
 import { spaceColor } from '../lib/space-colors';
 
 /**
@@ -730,7 +745,7 @@ export const STORY_SESSION_USAGE: SessionUsageTotals = {
 };
 
 /** Deterministic /usage response fixture, not live gateway data. */
-export const STORY_SESSION_HEALTH: SessionHealthData = {
+export const STORY_SESSION_HEALTH: RequestHealth = {
   last_request_tokens: 138_020,
   budget_tokens: 200_000,
   reminder_tokens: 150_000,
@@ -742,6 +757,10 @@ export const STORY_SESSION_HEALTH: SessionHealthData = {
   root_count: 3,
   estimated_root_count: 1,
   call: 23,
+  turn: 1,
+  iteration: 23,
+  measured_at: Date.UTC(2030, 0, 2, 11, 58, 0),
+  stale: false,
   breakdown: [
     { label: 'System instructions', tokens: 9_400 },
     { label: 'Main AGENTS.md', tokens: 3_100, path: '~/vis/AGENTS.md' },
@@ -1122,7 +1141,7 @@ export const STORY_LIVE_FORM: LiveView = (() => {
 
 /** A fleet with something to say: the default, the fallback, and one never signed in. */
 export const STORY_PROVIDERS: RouterProvider[] = [
-  {
+  routerProvider({
     id: 'anthropic',
     is_managed: false,
     label: 'Anthropic',
@@ -1136,8 +1155,8 @@ export const STORY_PROVIDERS: RouterProvider[] = [
       is_authenticated: true,
       auth_state: 'verified',
     },
-  },
-  {
+  }),
+  routerProvider({
     id: 'openai',
     is_managed: false,
     label: 'OpenAI',
@@ -1151,8 +1170,8 @@ export const STORY_PROVIDERS: RouterProvider[] = [
       auth_state: 'degraded',
       error: 'The last live check timed out; the credential still works.',
     },
-  },
-  {
+  }),
+  routerProvider({
     id: 'ollama',
     is_managed: false,
     label: 'Ollama',
@@ -1167,7 +1186,7 @@ export const STORY_PROVIDERS: RouterProvider[] = [
       auth_state: 'unverified',
       detail: 'No credential on this machine',
     },
-  },
+  }),
 ];
 
 const HOUR = 3_600_000;
@@ -1206,7 +1225,7 @@ const pct = (
  * one never signed in.
  */
 export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
-  {
+  routerProvider({
     id: 'anthropic',
     is_managed: false,
     label: 'Anthropic',
@@ -1230,8 +1249,8 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
         ],
       },
     },
-  },
-  {
+  }),
+  routerProvider({
     id: 'openai-codex',
     is_managed: false,
     label: 'OpenAI Codex',
@@ -1255,8 +1274,8 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
         ],
       },
     },
-  },
-  {
+  }),
+  routerProvider({
     id: 'alibaba-token-plan',
     is_managed: false,
     label: 'Alibaba Token Plan',
@@ -1281,8 +1300,8 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     is_fallback: false,
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
-  },
-  {
+  }),
+  routerProvider({
     id: 'openrouter',
     is_managed: false,
     label: 'OpenRouter',
@@ -1312,8 +1331,8 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
         }],
       },
     },
-  },
-  {
+  }),
+  routerProvider({
     id: 'google-antigravity',
     is_managed: true,
     label: 'Google Antigravity',
@@ -1328,8 +1347,8 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
       auth_state: 'degraded',
       error: 'Could not check the account limits.',
     },
-  },
-  {
+  }),
+  routerProvider({
     id: 'github-copilot',
     is_managed: false,
     label: 'GitHub Copilot',
@@ -1340,7 +1359,7 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     is_fallback: false,
     fallback_model: null,
     status: { is_authenticated: false, auth_state: 'unverified', detail: 'Not signed in' },
-  },
+  }),
 ];
 
 /** The model picker over the full fleet, pinned to the default model. */

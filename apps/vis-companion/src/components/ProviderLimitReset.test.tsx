@@ -2,9 +2,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mockGateway, reply } from '../test-gateway';
-import { providerReport } from '../test-wire';
+import { providerReport, routerProvider } from '../test-wire';
 import { GatewayClient } from '../lib/gateway';
-import type { GatewayConn, RouterProvider } from '../lib/types';
+import type { GatewayConn } from '../lib/types';
 import type { ProviderResetOutcome } from '../lib/wire.generated';
 import { ProviderRows } from './ProviderAuth';
 import { useProviderAuth, useProviderFleet } from './provider-auth';
@@ -135,7 +135,7 @@ it('refreshes missing reset data from the row action without consuming a reset',
     url: 'https://gateway.example.com',
     token: 'test',
   } as GatewayConn);
-  const provider: RouterProvider = {
+  const provider = routerProvider({
     id: 'openai-codex',
     label: 'OpenAI Codex',
     models: ['gpt-5'],
@@ -146,10 +146,10 @@ it('refreshes missing reset data from the row action without consuming a reset',
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
     limits: providerReport(),
-  };
+  });
   vi.spyOn(client, 'router').mockResolvedValue([provider]);
-  vi.spyOn(client, 'providerStatus').mockResolvedValue(provider.status!);
-  const read = vi.spyOn(client, 'providerLimits').mockResolvedValue(provider.limits!);
+  vi.spyOn(client, 'providerStatus').mockResolvedValue(provider.status);
+  const read = vi.spyOn(client, 'providerLimits').mockResolvedValue(provider.limits);
   const consume = vi.spyOn(client, 'consumeProviderResetCredit');
   render(<ConnectedRows client={client} />);
   fireEvent.click(await screen.findByRole('button', { name: /^OpenAI Codex/i, expanded: false }));
@@ -168,7 +168,7 @@ it('refreshes missing reset data from the row action without consuming a reset',
 it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a lost response after reopening', async () => {
   let count = 1;
   let failRefresh = false;
-  const provider: RouterProvider = {
+  const provider = routerProvider({
     id: 'openai-codex',
     label: 'OpenAI Codex',
     models: ['gpt-5'],
@@ -178,7 +178,7 @@ it('crosses the real rows, hook and HTTP client; refreshes quotas and retries a 
     is_fallback: false,
     fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
-  };
+  });
   const limits = () => ({
     status: 'ok',
     dynamic: {
@@ -232,7 +232,7 @@ it.each([false, true])(
   'updates mounted limits views after reset even if status fails: %s',
   async (failStatus) => {
     let used = 100;
-    const provider: RouterProvider = {
+    const provider = routerProvider({
       id: 'openai-codex',
       label: 'OpenAI Codex',
       models: ['gpt-5'],
@@ -242,7 +242,7 @@ it.each([false, true])(
       is_fallback: false,
       fallback_model: null,
       status: { is_authenticated: true, auth_state: 'verified' },
-    };
+    });
     // The current gateway shape of the provider limits.
     const limits = () => ({
       status: 'ok',

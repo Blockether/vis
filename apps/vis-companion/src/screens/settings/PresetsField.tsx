@@ -15,7 +15,7 @@ import { homeifyPath } from '../../lib/path';
 import type { PresetsOptions, PresetsValue, Setting, SettingValue } from '../../lib/wire.generated';
 import { SettingMachine } from './setting-context';
 import { SettingTag } from './SettingField';
-import { presetsOptions, presetsValue, presetSlots } from './preset-values';
+import { presetsValue, presetSlots } from './preset-values';
 
 /** A name that no other preset has, without regard to case. */
 function freeName(value: PresetsValue, options: PresetsOptions): string {
@@ -59,6 +59,9 @@ type PresetsFieldProps = {
   onSave: (value: SettingValue) => Promise<boolean>;
 };
 
+/** The options of a row that brings none. */
+const NO_OPTIONS: PresetsOptions = { slots: [], builtin: [] };
+
 function usePresetEditor({
   toggle,
   busy,
@@ -67,7 +70,7 @@ function usePresetEditor({
   status,
   onSave,
 }: PresetsFieldProps) {
-  const options = presetsOptions(toggle);
+  const options = toggle.editor_options ?? NO_OPTIONS;
   const [optimistic, setOptimistic] = useState<PresetsValue | null>(null);
   const value = optimistic ?? presetsValue(toggle.value, options);
   const machine = useContext(SettingMachine);

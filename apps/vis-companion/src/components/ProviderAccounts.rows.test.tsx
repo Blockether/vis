@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/provider-accounts.json';
 import { GatewayClient, GatewayError } from '../lib/gateway';
-import type { AuthFlow, GatewayConn, RouterProvider } from '../lib/types';
+import type { AuthFlow, GatewayConn } from '../lib/types';
+import type { ProviderAccount } from '../lib/wire.generated';
+import { routerProvider } from '../test-wire';
 import { ProviderRows } from './ProviderAuth';
 import { useProviderAuth } from './provider-auth';
 
@@ -13,19 +15,15 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const provider = {
-  ...fixture.row,
+const provider = routerProvider({
+  id: fixture.row.id,
+  accounts: fixture.row.accounts as ProviderAccount[],
   label: 'OpenAI Codex',
   models: ['gpt-5'],
-  is_managed: false,
   is_default: true,
   default_model: 'gpt-5',
-  is_fallback: false,
-  fallback_model: null,
-  auth_kind: 'oauth',
   status: { is_authenticated: true, auth_state: 'verified' },
-  limits: { status: 'ok', dynamic: { limits: [] } },
-} as unknown as RouterProvider;
+});
 const [work, personal] = provider.accounts!;
 
 function Rows({ client }: { client: GatewayClient }) {

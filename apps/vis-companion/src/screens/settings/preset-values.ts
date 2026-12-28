@@ -1,26 +1,4 @@
-import type { JsonValue, PresetsEntry, PresetsOptions, PresetsValue, Setting, SettingValue } from '../../lib/wire.generated';
-
-const presetsEntries = (value: JsonValue | undefined): PresetsEntry[] =>
-  (Array.isArray(value) ? value : []).flatMap((entry) =>
-    entry && typeof entry === 'object' && !Array.isArray(entry)
-      && typeof entry.id === 'string' && typeof entry.label === 'string'
-      ? [{
-          id: entry.id,
-          label: entry.label,
-          ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
-        }]
-      : [],
-  );
-
-/** The options of a presets row, with a missing or broken part read as empty. */
-export function presetsOptions({ editor_options: raw }: Pick<Setting, 'editor_options'>): PresetsOptions {
-  return {
-    slots: presetsEntries(raw?.slots),
-    builtin: presetsEntries(raw?.builtin),
-    ...(raw?.is_previewable === true ? { is_previewable: true } : {}),
-    ...(typeof raw?.max_custom === 'number' ? { max_custom: raw.max_custom } : {}),
-  };
-}
+import type { PresetsOptions, PresetsValue, SettingValue } from '../../lib/wire.generated';
 
 /** The value of a presets row, with a missing or broken part read as empty. */
 export function presetsValue(value: SettingValue | undefined, options: PresetsOptions): PresetsValue {

@@ -16,10 +16,10 @@ import {
 import { useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuthFlow, ProviderPreset, RouterProvider } from '../lib/types';
-import type { ProviderReport } from '../lib/wire.generated';
+import type { AuthFlow } from '../lib/types';
+import type { ProviderPreset, ProviderReport, RouterProvider } from '../lib/wire.generated';
 import { GatewayClient } from '../lib/gateway';
-import { limitRow, providerReport } from '../test-wire';
+import { limitRow, providerReport, routerModel, routerProvider } from '../test-wire';
 import {
   AddProviderButton,
   AddProviderPicker,
@@ -46,18 +46,11 @@ const preset = (id: string): ProviderPreset => ({
   auth_kind: 'oauth',
   is_local: false,
   models: [],
+  base_url: 'https://example.com/v1',
 });
 
-const provider = (id: string): RouterProvider => ({
-  id,
-  is_managed: false,
-  label: id.toUpperCase(),
-  models: ['m1'],
-  is_default: false,
-  default_model: null,
-  is_fallback: false,
-  fallback_model: null,
-});
+const provider = (id: string): RouterProvider =>
+  routerProvider({ id, label: id.toUpperCase(), models: ['m1'] });
 
 /**
  * Only the fields the band reads: what the gateway said is addable, what is in
@@ -321,7 +314,7 @@ describe('live provider authentication', () => {
   });
 
   it('keeps newer Alibaba readings through a late response and a failed refresh', async () => {
-    const row = provider('alibaba-token-plan');
+    const row = { ...provider('alibaba-token-plan'), status: { is_authenticated: true, auth_state: 'verified' } };
     const good = { status: 'ok', fetched_at: 2000, dynamic: { limits: [{ id: '5h', used: 40 }] } };
     const router = vi.fn(async () => [{ ...row, limits: good }]);
     const client = { cachedRouter: () => null, router, onProviderLimits: () => () => {} } as unknown as GatewayClient;
@@ -436,7 +429,7 @@ describe('ProviderRows', () => {
     expect(screen.queryByRole('button', { name: /Alibaba Cloud/ })).toBeNull();
   });
 
-  it.each(['api-key', 'command'] as const)(
+  it.each(['api-key', 'managed'] as const)(
     'does not offer OAuth reconnection for %s credentials',
     (auth_kind) => {
       render(<ProviderRows auth={state({ providers: [signedIn({ auth_kind })] })} />);
@@ -510,12 +503,11 @@ describe('ProviderRows', () => {
     const row = signedIn({
       reasoning_effort: 'xhigh',
       model_details: [
-        {
+        routerModel({
           name: 'gpt-5',
           is_reasoning_effort_configurable: true,
-          verbosity_style: null,
           reasoning_effort_options: ['low', 'high', 'xhigh'],
-        },
+        }),
       ],
     });
     expect(providerThinkingChoices(row, false)).toEqual({
@@ -535,6 +527,7 @@ describe('ProviderRows', () => {
     const menu = within(await screen.findByRole('dialog', { name: 'GITHUB-COPILOT actions' }));
     expect(menu.getAllByRole('button').map((verb) => verb.textContent)).toEqual([
       'Refresh',
+      'Reconnect',
       'Thinking level',
       'Remove',
     ]);
@@ -674,9 +667,11 @@ it('accepts custom models when no presets remain', async () => {
   fireEvent.click(screen.getByText('OpenAI Chat Completions'));
   fireEvent.click(await screen.findByText('Anthropic Messages'));
   fireEvent.click(screen.getByText('Add custom provider'));
-  expect(addProvider).toHaveBeenCalledWith(expect.objectContaining({
-    id: 'local-test', models: ['org/model', 'alpha'], api_style: 'anthropic',
-  }), 'https://example.org/v1', {api_style: 'anthropic', models: ['org/model', 'alpha']});
+  expect(addProvider).toHaveBeenCalledWith(
+    { id: 'local-test', label: 'local-test', auth_kind: 'api-key' },
+    'https://example.org/v1',
+    { api_style: 'anthropic', models: ['org/model', 'alpha'] },
+  );
 });
 
 it('saves a long masked key only on confirmation', () => {

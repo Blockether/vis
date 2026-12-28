@@ -3,7 +3,8 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockGateway } from '../test-gateway';
 import { GatewayClient } from '../lib/gateway';
-import type { AuthFlow, RouterProvider } from '../lib/types';
+import type { AuthFlow } from '../lib/types';
+import { routerProvider } from '../test-wire';
 import { useProviderAuth } from './provider-auth';
 
 vi.mock('@capacitor/core', () => ({
@@ -16,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const provider = { id: 'openai-codex' } as RouterProvider;
+const provider = routerProvider({ id: 'openai-codex' });
 const flow: AuthFlow = {
   flow_id: 'test-flow',
   provider_id: provider.id,
@@ -117,7 +118,7 @@ describe('browser-flow lifecycle in the shared Companion UI', () => {
     client.pollProviderAuth.mockResolvedValueOnce({ status: 'pending', instructions: printed });
     client.pollProviderAuth.mockResolvedValue({ status: 'pending' });
     const { result } = renderHook(() => useProviderAuth(client as unknown as GatewayClient));
-    await act(async () => result.current.signIn({ id: 'corp', is_managed: true } as RouterProvider));
+    await act(async () => result.current.signIn(routerProvider({ id: 'corp', is_managed: true })));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2500);
     });

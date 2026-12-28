@@ -2,10 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { onRouterRefresh, type GatewayClient } from '../lib/gateway';
 import type {
   AuthFlow,
-  ProviderPreset,
-  RouterProvider,
 } from '../lib/types';
-import type { ProviderAccount, ProviderAuthPurpose, ProviderReport, ProviderResetOutcome } from '../lib/wire.generated';
+import type { ProviderAccount, ProviderAdd, ProviderAuthPurpose, ProviderPreset, ProviderReport, ProviderResetOutcome, RouterProvider } from '../lib/wire.generated';
 import { accountErrorText } from '../lib/provider-accounts';
 import { legacyQuotaValue } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
@@ -27,7 +25,7 @@ export function isProviderAuthed(provider: RouterProvider): boolean {
 
 /**
  * The verb that signs a signed-out provider in, from the auth kind the gateway reports.
- * OAuth and API keys need a person; a minted, managed or local credential has no such
+ * OAuth and API keys need a person; a managed or local credential has no such
  * step, so it gets null. An older gateway omits the kind and keeps the old Sign in.
  */
 export function providerSignInVerb(provider: RouterProvider): string | null {
@@ -201,7 +199,7 @@ export interface ProviderAuth extends ProviderFleet {
    */
   presets: ProviderPreset[] | null;
   loadPresets: () => Promise<void>;
-  addProvider: (preset: ProviderPreset, baseUrl?: string, custom?: Pick<ProviderPreset, 'api_style' | 'models'>) => Promise<void>;
+  addProvider: (preset: Pick<ProviderPreset, 'id' | 'label' | 'auth_kind'>, baseUrl?: string, custom?: Pick<ProviderAdd, 'api_style' | 'models'>) => Promise<void>;
   removeProvider: (provider: RouterProvider) => Promise<void>;
   /**
    * Whether the gateway uses simplified thinking modes. It chooses the list of the
@@ -729,7 +727,7 @@ export function useProviderAuth(
    * exists.
    */
   const addProvider = useCallback(
-    async (preset: ProviderPreset, baseUrl?: string, custom?: Pick<ProviderPreset, 'api_style' | 'models'>) => {
+    async (preset: Pick<ProviderPreset, 'id' | 'label' | 'auth_kind'>, baseUrl?: string, custom?: Pick<ProviderAdd, 'api_style' | 'models'>) => {
       setPending(`add:${preset.id}`);
       setErr(null);
       setNote(null);
@@ -895,7 +893,6 @@ function filledFields(values: Record<string, string>): Record<string, string> {
 export function presetHint(preset: ProviderPreset): string {
   if (preset.is_local) return 'Local runtime';
   if (preset.auth_kind === 'oauth') return 'Sign in';
-  if (preset.auth_kind === 'command') return 'Machine credential';
   return 'API key';
 }
 

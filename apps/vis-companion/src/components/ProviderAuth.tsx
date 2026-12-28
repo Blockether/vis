@@ -2,8 +2,8 @@ import { Select } from '@/components/ui/select';
 import { keyed } from '../lib/keyed';
 import { FormLabel } from '@/components/ui/form-label';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AuthFlow, ProviderPreset, RouterProvider } from '../lib/types';
-import type { ProviderLimitRow } from '../lib/wire.generated';
+import type { AuthFlow } from '../lib/types';
+import type { ProviderAdd, ProviderLimitRow, ProviderPreset, RouterProvider } from '../lib/wire.generated';
 import { ProviderLimitReset } from './ProviderLimitReset';
 import { ProviderMark } from './ProviderMark';
 import { ProviderAccounts } from './ProviderAccounts';
@@ -363,7 +363,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
       <div className="min-w-0">
         <Input aria-label="Search providers" placeholder="Search providers" value={query} onChange={event => setQuery(event.target.value)} />
         <Item onClick={() => {
-          setChosen({ id: '', label: 'custom provider', models: [], is_local: false, auth_kind: 'api-key' });
+          setChosen({ id: '', label: 'custom provider', models: [], is_local: false, auth_kind: 'api-key', base_url: 'http://localhost:1234/v1' });
         }}>Custom provider</Item>
         {presets.filter(row => `${row.label} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase())).map((preset) => {
           const adding = pending === `add:${preset.id}`;
@@ -851,6 +851,9 @@ function validEndpoint(chosen: ProviderPreset, url: string, id: string, models: 
   return /^[a-z][a-z0-9-]{0,63}$/.test(id) && models.length > 0 && !taken.some(row => row.id === id);
 }
 
+/** An API format that a provider without a preset can have. */
+type ApiStyle = NonNullable<ProviderAdd['api_style']>;
+
 const providerField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-1 focus:ring-accent-ink';
 
 function ProviderEndpoint({auth, chosen, onBack, onClose}: {
@@ -863,7 +866,7 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
 
   const [id, setId] = useState('');
   const [models, setModels] = useState('');
-  const [style, setStyle] = useState('openai-compatible-chat');
+  const [style, setStyle] = useState<ApiStyle>('openai-compatible-chat');
   const { pending } = auth;
 
   const custom = chosen.id === '';
@@ -881,7 +884,7 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
               <Input inputClassName={providerField} placeholder="my-provider" value={id} autoCapitalize="off" onChange={event => setId(event.target.value)} />
             </FormLabel>
             <FormLabel label="API format">
-              <Select className={`${providerField} enabled:hover:bg-ink aria-expanded:border-accent-ink`} aria-label="API format" value={style} onValueChange={setStyle} options={[
+              <Select className={`${providerField} enabled:hover:bg-ink aria-expanded:border-accent-ink`} aria-label="API format" value={style} onValueChange={(value) => setStyle(value as ApiStyle)} options={[
                 {value: 'openai-compatible-chat', label: 'OpenAI Chat Completions'},
                 {value: 'openai-compatible-responses', label: 'OpenAI Responses'},
                 {value: 'anthropic', label: 'Anthropic Messages'},
@@ -900,14 +903,14 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              placeholder={chosen.base_url ?? 'http://localhost:1234/v1'}
+              placeholder={chosen.base_url}
               onChange={(event) => setBaseUrl(event.target.value)}
             />
           </FormLabel>
           <Text as="p" variant="description" className="break-words">
             {custom ? 'Use a unique lowercase ID with letters, digits and hyphens. Include the API prefix, such as /v1. Connect with your API key after adding.'
               : cloudflare ? 'Replace {account} and {gateway} with your IDs. Use a gateway with unified billing.'
-              : `Leave it blank for ${chosen.base_url ?? 'the default'}. The gateway resolves this address.`}
+              : `Leave it blank for ${chosen.base_url}. The gateway resolves this address.`}
           </Text>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
@@ -921,7 +924,7 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
               void (async () => {
                 if (custom) {
                   const config = { api_style: style, models: modelIds };
-                  await auth.addProvider({ ...chosen, id, label: id, ...config }, baseUrl.trim(), config);
+                  await auth.addProvider({ id, label: id, auth_kind: chosen.auth_kind }, baseUrl.trim(), config);
                 } else {
                   await auth.addProvider(chosen, baseUrl.trim() || undefined);
                 }

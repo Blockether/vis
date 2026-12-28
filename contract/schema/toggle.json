@@ -160,7 +160,7 @@
         },
         "editor_options": {
           "type": "object",
-          "description": "Static data that the editor of an object setting needs, such as the slots and built-in entries of a presets editor."
+          "description": "Static data that the editor of an object setting needs. Only a presets editor has it, as presets_options of the gateway setting schema says."
         },
         "validate_fn": {
           "description": "Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person."

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
-import type { SessionHealthData } from '../lib/types';
+import type { RequestHealth } from '../lib/wire.generated';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Text } from '@/components/ui/text';
 
@@ -12,7 +12,7 @@ function netChange(before: number, after: number): string {
 }
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
-export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
+export function SessionHealth({ snapshot }: { snapshot?: RequestHealth }) {
   if (!snapshot)
     return (
       <section aria-label="Session health" className="mb-(--layout-lg)">
@@ -91,7 +91,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
   );
 }
 
-function HealthDetails({ snapshot }: { snapshot: SessionHealthData }) {
+function HealthDetails({ snapshot }: { snapshot: RequestHealth }) {
   const [partsOpen, setPartsOpen] = useState(false);
   const [rootsOpen, setRootsOpen] = useState(false);
   const id = useId();
@@ -203,7 +203,7 @@ function BudgetProjection({ projected, beforeFold, stale, input, reminder, remai
   reminder: number | undefined;
   remaining: number | undefined;
   overage: number | undefined;
-  snapshot: SessionHealthData;
+  snapshot: RequestHealth;
 }) {
   return (
     <>

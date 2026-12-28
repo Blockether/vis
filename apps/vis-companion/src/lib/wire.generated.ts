@@ -34,14 +34,13 @@
 //   gateway.json/$defs/mcp_app_envelope/properties/arguments
 //   gateway.json/$defs/mcp_app_envelope/properties/permissions/additionalProperties
 //   gateway.json/$defs/mcp_app_envelope/properties/result
+//   gateway.json/$defs/mcp_app_envelope/properties/tool/properties/_meta
+//   gateway.json/$defs/mcp_app_envelope/properties/tool/properties/inputSchema
 //   gateway.json/$defs/mcp_app_rpc/properties/params
 //   gateway.json/$defs/mcp_app_rpc_answer/oneOf/0/properties/result
-//   gateway.json/$defs/models_catalog/properties/models/items
 //   gateway.json/$defs/openapi_document/properties/info
 //   gateway.json/$defs/openapi_document/properties/paths
-//   gateway.json/$defs/provider_presets/properties/presets/items
 //   gateway.json/$defs/router_edit/properties/value
-//   gateway.json/$defs/router_fleet/properties/providers/items
 //   gateway.json/$defs/sdk_event_request/properties/data
 //   gateway.json/$defs/sdk_input_request/properties/nodes/items
 //   gateway.json/$defs/sdk_state_entries/properties/value
@@ -60,7 +59,6 @@
 //   gateway.json/$defs/session_history/properties/turns/items
 //   gateway.json/$defs/session_resources/properties/resources/items
 //   gateway.json/$defs/session_suggestions/items
-//   gateway.json/$defs/setting/properties/editor_options
 //   gateway.json/$defs/setting/properties/own_value
 //   gateway.json/$defs/setting_value
 //   gateway.json/$defs/setting_value/items
@@ -1812,7 +1810,7 @@ export interface Setting {
   /** Settings that belong under this row, in display order. */
   children?: Setting[];
   /** Static data for the editor. */
-  editor_options?: { [key: string]: JsonValue };
+  editor_options?: PresetsOptions;
 }
 
 export interface Settings {
@@ -2523,6 +2521,8 @@ export interface SessionUsage {
   /** The usage rollup, or null when the session has no turns and no extension children. */
   usage:
     | {
+        /** Percent of all input that came from a provider cache. */
+        cache_read_share_percent?: number;
         cost_usd: number;
         duration_ms: number;
         /** Usage of extension children at all depths. */
@@ -2535,12 +2535,15 @@ export interface SessionUsage {
         };
         first_turn_at?: number;
         fold_count: number;
+        health?: RequestHealth;
         input_cache_read_tokens: number;
         input_cache_write_tokens: number;
         input_regular_tokens: number;
         input_tokens: number;
         iteration_count: number;
         last_turn_at?: number;
+        /** The model of the last turn that had one. */
+        model?: string;
         output_reasoning_tokens: number;
         output_tokens: number;
         prompt_cache_estimated_sample_count: number;
@@ -2549,6 +2552,10 @@ export interface SessionUsage {
         prompt_cache_reusable_tokens: number;
         prompt_cache_reused_tokens: number;
         prompt_cache_sample_count: number;
+        /** The provider of the last turn that had one. */
+        provider?: string;
+        /** Percent of the reusable earlier input that came from a provider cache. */
+        reusable_prefix_coverage_percent?: number;
         reusable_prefix_estimated: boolean;
         /** Usage of Council subagents at all depths. */
         subagents?: {
@@ -2565,6 +2572,68 @@ export interface SessionUsage {
         turn_count: number;
       }
     | null;
+}
+
+/** The input of the last measured model call against its budget. */
+export interface RequestHealth {
+  /** The input that the provider reported. */
+  last_request_tokens: number;
+  /** The number of this model call in the session. */
+  call: number;
+  turn: number;
+  iteration: number;
+  /** Unix milliseconds. */
+  measured_at: number;
+  /** The context changed after this call, so the next call gives another reading. */
+  stale: boolean;
+  /** The estimated input after the last fold. */
+  projected_input_tokens?: number;
+  /** The measured input of the call before the fold that this call followed. */
+  before_fold_input_tokens?: number;
+  budget_state:
+    | 'budget-unreported'
+    | 'within-budget'
+    | 'fold-reminder'
+    | 'over-budget'
+    | 'input-limit';
+  /** The input size at which Vis compresses the session. */
+  budget_tokens?: number;
+  /** The input size at which Vis reminds the model to fold. */
+  reminder_tokens?: number;
+  model_input_limit?: number;
+  /** Can be more than 100. */
+  budget_used_percent?: number;
+  budget_used_ratio?: number;
+  /** Absent when the input reached the budget. */
+  budget_remaining_tokens?: number;
+  /** Only when the input reached the budget. */
+  budget_overage_tokens?: number;
+  /** What the breakdown splits: the request as it was sent, or its messages and tools. */
+  counted_projection?: 'prepared-request' | 'logical-request';
+  /** The parts of the reported input. */
+  breakdown?: {
+    label: string;
+    tokens: number;
+    path?: string;
+  }[];
+  /** The other filesystem roots of the session. */
+  roots?: {
+    path: string;
+    /** The guidance file of the root. */
+    guidance?:
+      | {
+          status: 'available';
+          path: string;
+          /** An estimate. */
+          tokens: number;
+        }
+      | {
+          status: 'missing' | 'error';
+        };
+  }[];
+  root_count?: number;
+  /** How many roots have a guidance file with a token estimate. */
+  estimated_root_count?: number;
 }
 
 export type TaskBaseline = {
@@ -3069,11 +3138,28 @@ export interface ModelsCatalog {
     id: string;
     doc?: string | null;
   }[];
-  models: { [key: string]: JsonValue }[];
+  models: ProviderModel[];
 }
 
 export interface ProviderPresets {
-  presets: { [key: string]: JsonValue }[];
+  presets: ProviderPreset[];
+}
+
+/** How a provider signs in. */
+export type ProviderAuthKind = 'api-key' | 'none' | 'oauth';
+
+/** One provider that this gateway knows and that the fleet does not have. */
+export interface ProviderPreset {
+  id: string;
+  label: string;
+  auth_kind: ProviderAuthKind;
+  /** The provider runs on a machine of the person, who also owns its `base_url`. */
+  is_local: boolean;
+  /** The models that the provider gets when a client adds it. */
+  models: string[];
+  base_url: string;
+  /** The protocol of the provider. */
+  api_style?: 'anthropic' | 'cloud-code' | 'gemini' | 'openai-compatible-responses';
 }
 
 export interface ProviderLimits {
@@ -3101,7 +3187,66 @@ export interface ProviderStatus {
 
 /** The provider fleet. */
 export interface RouterFleet {
-  providers: { [key: string]: JsonValue }[];
+  providers: RouterProvider[];
+  /** Only the answer of a removal: whether the fleet had the provider. */
+  is_removed?: boolean;
+}
+
+/** What a picker needs to offer the options of one model. */
+export interface RouterModel {
+  name: string;
+  /** The recordings that a message to this model can carry. */
+  recording_inputs?: ('audio' | 'video')[];
+  is_reasoning_effort_configurable: boolean;
+  /** The exact effort levels, from low to high. */
+  reasoning_effort_options: string[];
+  /** How a request sets the verbosity. */
+  verbosity_style: 'openai-text' | null;
+  /** How a request asks for a summary of the reasoning. */
+  thinking_display_style: 'anthropic-display' | null;
+  modalities: {
+    input: CommonNonBlankString[];
+    output: CommonNonBlankString[];
+  };
+}
+
+/** One provider of the fleet, with its sign-in and its limits. */
+export interface RouterProvider {
+  id: string;
+  label: string;
+  /** An extension or another machine owns this provider. */
+  is_managed: boolean;
+  /** How this gateway signs the provider in. */
+  auth_kind: ProviderAuthKind | 'managed';
+  /** The address of the provider API. */
+  base_url: string | null;
+  models: string[];
+  model_details: RouterModel[];
+  is_default: boolean;
+  /** The model of the default route, when this provider has it. */
+  default_model: string | null;
+  /** This provider has the fallback route. */
+  is_fallback: boolean;
+  /** The model of the fallback route, when this provider has it. */
+  fallback_model: string | null;
+  /** The default reasoning level of its sessions. */
+  reasoning_level: string | null;
+  /** The default exact effort of its sessions. */
+  reasoning_effort: string | null;
+  status: {
+    /** `verified`: the provider accepted the sign-in. */
+    auth_state: 'degraded' | 'rejected' | 'signed_out' | 'unverified' | 'verified';
+    is_authenticated: boolean;
+    /** What the person must do about the sign-in. */
+    error?: string;
+    /** Who owns the sign-in, when it is not this gateway. */
+    detail?: string;
+    /** Only for an Alibaba plan: whether an Alibaba Cloud sign-in reads its quota from the console. */
+    console?: 'linked' | 'available';
+  };
+  limits: ProviderReport;
+  /** The accounts in router order, primary first. */
+  accounts?: ProviderAccount[];
 }
 
 /** A provider sign-in step. */
@@ -3563,7 +3708,8 @@ export interface McpServer {
     | 'killed';
   is_managed: boolean;
   is_killed?: boolean;
-  tools?: number | null;
+  /** How many tools the connected server offers. */
+  tools: number;
   /** Small PNG data URL cached by the gateway for this HTTP origin. */
   favicon?: string;
   /** The gateway is refreshing this icon in the background. */
@@ -3677,8 +3823,13 @@ export interface McpAppEnvelope {
   protocol_version: '2026-01-26';
   call_id: string;
   server: string;
+  /** The tool as its MCP server lists it. */
   tool: {
     name: string;
+    title?: string;
+    description?: string;
+    inputSchema?: { [key: string]: JsonValue };
+    _meta?: { [key: string]: JsonValue };
   };
   resource_uri: string;
   arguments: { [key: string]: JsonValue };
@@ -7307,7 +7458,7 @@ export interface ToggleContribution {
   inheritance?: 'override' | 'restrict';
   /** Settings editor of an object setting, from the editor names of the gateway setting schema. */
   editor?: string;
-  /** Static data that the editor of an object setting needs, such as the slots and built-in entries of a presets editor. */
+  /** Static data that the editor of an object setting needs. */
   editor_options?: { [key: string]: JsonValue };
   /** Local callback that receives a candidate object value and returns nil when it is valid, else a message for the person. */
   validate_fn?: JsonValue;

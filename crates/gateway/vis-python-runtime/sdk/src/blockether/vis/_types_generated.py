@@ -2372,7 +2372,7 @@ class McpServer(TypedDict):
     ]
     is_managed: bool
     is_killed: NotRequired[bool]
-    tools: NotRequired[int | None]
+    tools: int
     favicon: NotRequired[str]
     favicon_pending: NotRequired[bool]
     is_authorized: NotRequired[bool]
@@ -2444,9 +2444,155 @@ class ModelsCatalogProvidersItem(TypedDict):
     doc: NotRequired[str | None]
 
 
+class ProviderPricingTier(TypedDict):
+    """USD rates per million tokens that apply when a request uses more than
+    above_tokens input tokens.
+    """
+
+    input: NotRequired[float]
+    output: NotRequired[float]
+    cache_read: NotRequired[float]
+    cache_write: NotRequired[float]
+    cache_write_5m: NotRequired[float]
+    cache_write_1h: NotRequired[float]
+    above_tokens: int
+
+
+class ProviderPricing(TypedDict):
+    """USD rates per million tokens. Cost estimates use the same rates."""
+
+    input: float
+    output: float
+    cache_read: NotRequired[float]
+    cache_write: NotRequired[float]
+    cache_write_5m: NotRequired[float]
+    cache_write_1h: NotRequired[float]
+    tiers: NotRequired[list[ProviderPricingTier]]
+
+
+class ProviderModelModalities(TypedDict):
+    input: list[CommonNonBlankString]
+    output: list[CommonNonBlankString]
+
+
+class ProviderReportStatic(TypedDict):
+    rpm: NotRequired[int]
+    tpm: NotRequired[int]
+
+
+class ProviderWindow(TypedDict):
+    kind: Literal["calendar", "lifetime", "rolling"]
+    unit: NotRequired[Literal["day", "hour", "minute", "month", "week", "year"]]
+    size: NotRequired[int]
+    duration_ms: NotRequired[int]
+    resets_at: NotRequired[int]
+
+
+class ProviderLimitFooterCell(TypedDict):
+    """A cell for the compact footer. Display cells in rank order."""
+
+    rank: int
+    text: str
+    group_label: NotRequired[str]
+    grouped_text: NotRequired[str]
+
+
+class ProviderLimitPresentation(TypedDict):
+    """Quota display values set by the gateway. Display rows in rank order."""
+
+    rank: int
+    label: str
+    value: str
+    summary_text: str
+    is_exhausted: bool
+    percent_left: NotRequired[int]
+    footer: NotRequired[ProviderLimitFooterCell]
+
+
+class ProviderLimitRow(TypedDict):
+    id: CommonNonBlankString
+    label: CommonNonBlankString
+    scope: Literal["account", "model", "plan", "workspace"]
+    subject: NotRequired[dict[str, JSONValue]]
+    kind: Literal["credits", "rate", "requests", "sessions", "tokens", "usd"]
+    precision: Literal["derived", "estimate", "exact", "unknown"]
+    source: Literal["derived", "local", "provider-api", "static"]
+    used: NotRequired[float]
+    limit: NotRequired[float]
+    remaining: NotRequired[float]
+    is_unlimited: bool
+    note: NotRequired[str]
+    window: NotRequired[ProviderWindow]
+    presentation: NotRequired[ProviderLimitPresentation]
+
+
+class ProviderResetCredits(TypedDict):
+    """Account-scoped allowance for explicitly confirmed limit resets. Missing
+    availability is never zero. Credentials must not appear here.
+    """
+
+    status: Literal["error", "ok", "unsupported"]
+    available_count: NotRequired[int]
+    account_id: NotRequired[CommonNonBlankString]
+    message: NotRequired[str]
+
+
+class ProviderReportDynamic(TypedDict):
+    limits: list[ProviderLimitRow]
+    quota_mark: NotRequired[str]
+    reset_credits: NotRequired[ProviderResetCredits]
+    note: NotRequired[str]
+
+
+class ProviderReportErrorData(TypedDict):
+    status: NotRequired[int]
+
+
+class ProviderReportError(TypedDict):
+    type: CommonNonBlankString
+    message: CommonNonBlankString
+    data: NotRequired[ProviderReportErrorData]
+
+
+class ProviderReport(TypedDict):
+    provider_id: CommonNonBlankString
+    status: Literal["error", "ok", "unauthenticated", "unknown-provider", "unsupported"]
+    fetched_at: int
+    static: ProviderReportStatic
+    dynamic: ProviderReportDynamic
+    error: NotRequired[ProviderReportError]
+
+
+class ProviderModel(TypedDict):
+    """One model that the pickers show, with price, billing, capabilities and the
+    limits report of its provider.
+    """
+
+    provider: CommonNonBlankString
+    name: CommonNonBlankString
+    label: CommonNonBlankString
+    family: NotRequired[None | CommonNonBlankString]
+    pricing: None | ProviderPricing
+    pricing_source: NotRequired[None | Literal["catalog", "provider"]]
+    billing: Literal["local", "metered", "subscription"]
+    context: NotRequired[None | int]
+    input_limit: NotRequired[None | int]
+    output_limit: NotRequired[None | int]
+    is_reasoning_supported: bool
+    reasoning_options: list[CommonNonBlankString]
+    is_tools_supported: bool
+    is_vision_supported: bool
+    modalities: ProviderModelModalities
+    knowledge_cutoff: NotRequired[None | CommonNonBlankString]
+    release_date: NotRequired[None | CommonNonBlankString]
+    is_available: bool
+    is_default: bool
+    limits: ProviderReport
+
+
 class ModelsCatalog(TypedDict):
     providers: list[ModelsCatalogProvidersItem]
-    models: list[dict[str, JSONValue]]
+    models: list[ProviderModel]
 
 
 class Project(TypedDict):
@@ -3645,6 +3791,21 @@ class SettingOverriddenBy(TypedDict):
     value: NotRequired[SettingValue]
 
 
+class PresetsEntry(TypedDict):
+    id: str
+    label: str
+    description: NotRequired[str]
+
+
+class PresetsOptions(TypedDict):
+    """The editor options of a presets row. A preset gives one value to each slot."""
+
+    slots: list[PresetsEntry]
+    builtin: list[PresetsEntry]
+    is_previewable: NotRequired[bool]
+    max_custom: NotRequired[int]
+
+
 class Setting(TypedDict):
     id: str
     label: str
@@ -3693,7 +3854,7 @@ class Setting(TypedDict):
     change_error: NotRequired[str]
     parent: NotRequired[str]
     children: NotRequired[list[Setting]]
-    editor_options: NotRequired[dict[str, JSONValue]]
+    editor_options: NotRequired[PresetsOptions]
 
 
 class SessionResponseControls(TypedDict):
@@ -3852,19 +4013,37 @@ class ProjectOverview(TypedDict):
     server_time_ms: int
 
 
+ProviderAuthKind: TypeAlias = Literal["api-key", "none", "oauth"]
+
+
+class ProviderPreset(TypedDict):
+    """One provider that this gateway knows and that the fleet does not have."""
+
+    id: str
+    label: str
+    auth_kind: ProviderAuthKind
+    is_local: bool
+    models: list[str]
+    base_url: str
+    api_style: NotRequired[
+        Literal["anthropic", "cloud-code", "gemini", "openai-compatible-responses"]
+    ]
+
+
 class ProviderPresets(TypedDict):
-    presets: list[dict[str, JSONValue]]
+    presets: list[ProviderPreset]
 
 
-class RouterFleet(TypedDict):
-    """The provider fleet. A provider removal also gives is_removed. A selection change
-    gives the default and fallback fields.
-    """
+class RouterModel(TypedDict):
+    """What a picker needs to offer the options of one model."""
 
-    providers: list[dict[str, JSONValue]]
-
-
-ProviderAccountId: TypeAlias = str
+    name: str
+    recording_inputs: NotRequired[list[Literal["audio", "video"]]]
+    is_reasoning_effort_configurable: bool
+    reasoning_effort_options: list[str]
+    verbosity_style: Literal["openai-text"] | None
+    thinking_display_style: Literal["anthropic-display"] | None
+    modalities: ProviderModelModalities
 
 
 class ProviderStatusStatus(TypedDict):
@@ -3875,92 +4054,7 @@ class ProviderStatusStatus(TypedDict):
     console: NotRequired[Literal["linked", "available"]]
 
 
-class ProviderReportStatic(TypedDict):
-    rpm: NotRequired[int]
-    tpm: NotRequired[int]
-
-
-class ProviderWindow(TypedDict):
-    kind: Literal["calendar", "lifetime", "rolling"]
-    unit: NotRequired[Literal["day", "hour", "minute", "month", "week", "year"]]
-    size: NotRequired[int]
-    duration_ms: NotRequired[int]
-    resets_at: NotRequired[int]
-
-
-class ProviderLimitFooterCell(TypedDict):
-    """A cell for the compact footer. Display cells in rank order."""
-
-    rank: int
-    text: str
-    group_label: NotRequired[str]
-    grouped_text: NotRequired[str]
-
-
-class ProviderLimitPresentation(TypedDict):
-    """Quota display values set by the gateway. Display rows in rank order."""
-
-    rank: int
-    label: str
-    value: str
-    summary_text: str
-    is_exhausted: bool
-    percent_left: NotRequired[int]
-    footer: NotRequired[ProviderLimitFooterCell]
-
-
-class ProviderLimitRow(TypedDict):
-    id: CommonNonBlankString
-    label: CommonNonBlankString
-    scope: Literal["account", "model", "plan", "workspace"]
-    subject: NotRequired[dict[str, JSONValue]]
-    kind: Literal["credits", "rate", "requests", "sessions", "tokens", "usd"]
-    precision: Literal["derived", "estimate", "exact", "unknown"]
-    source: Literal["derived", "local", "provider-api", "static"]
-    used: NotRequired[float]
-    limit: NotRequired[float]
-    remaining: NotRequired[float]
-    is_unlimited: bool
-    note: NotRequired[str]
-    window: NotRequired[ProviderWindow]
-    presentation: NotRequired[ProviderLimitPresentation]
-
-
-class ProviderResetCredits(TypedDict):
-    """Account-scoped allowance for explicitly confirmed limit resets. Missing
-    availability is never zero. Credentials must not appear here.
-    """
-
-    status: Literal["error", "ok", "unsupported"]
-    available_count: NotRequired[int]
-    account_id: NotRequired[CommonNonBlankString]
-    message: NotRequired[str]
-
-
-class ProviderReportDynamic(TypedDict):
-    limits: list[ProviderLimitRow]
-    quota_mark: NotRequired[str]
-    reset_credits: NotRequired[ProviderResetCredits]
-    note: NotRequired[str]
-
-
-class ProviderReportErrorData(TypedDict):
-    status: NotRequired[int]
-
-
-class ProviderReportError(TypedDict):
-    type: CommonNonBlankString
-    message: CommonNonBlankString
-    data: NotRequired[ProviderReportErrorData]
-
-
-class ProviderReport(TypedDict):
-    provider_id: CommonNonBlankString
-    status: Literal["error", "ok", "unauthenticated", "unknown-provider", "unsupported"]
-    fetched_at: int
-    static: ProviderReportStatic
-    dynamic: ProviderReportDynamic
-    error: NotRequired[ProviderReportError]
+ProviderAccountId: TypeAlias = str
 
 
 class ProviderAccount(TypedDict):
@@ -3974,6 +4068,34 @@ class ProviderAccount(TypedDict):
     is_primary: bool
     status: ProviderStatusStatus
     limits: NotRequired[None | ProviderReport]
+
+
+class RouterProvider(TypedDict):
+    """One provider of the fleet, with its sign-in and its limits."""
+
+    id: str
+    label: str
+    is_managed: bool
+    auth_kind: ProviderAuthKind | Literal["managed"]
+    base_url: str | None
+    models: list[str]
+    model_details: list[RouterModel]
+    is_default: bool
+    default_model: str | None
+    is_fallback: bool
+    fallback_model: str | None
+    reasoning_level: str | None
+    reasoning_effort: str | None
+    status: ProviderStatusStatus
+    limits: ProviderReport
+    accounts: NotRequired[list[ProviderAccount]]
+
+
+class RouterFleet(TypedDict):
+    """The provider fleet. A provider removal also gives is_removed."""
+
+    providers: list[RouterProvider]
+    is_removed: NotRequired[bool]
 
 
 class ProviderAuthVariant1FieldsItem(TypedDict):
@@ -5103,6 +5225,63 @@ class SessionUsageUsageExtensions(TypedDict):
     session_count: int
 
 
+class RequestHealthBreakdownItem(TypedDict):
+    label: str
+    tokens: int
+    path: NotRequired[str]
+
+
+class RequestHealthRootsItemGuidance1(TypedDict):
+    status: Literal["available"]
+    path: str
+    tokens: int
+
+
+class RequestHealthRootsItemGuidance2(TypedDict):
+    status: Literal["missing", "error"]
+
+
+class RequestHealthRootsItem(TypedDict):
+    path: str
+    guidance: NotRequired[
+        RequestHealthRootsItemGuidance1 | RequestHealthRootsItemGuidance2
+    ]
+
+
+class RequestHealth(TypedDict):
+    """The input of the last measured model call against its budget. The gateway can
+    add diagnostic fields.
+    """
+
+    last_request_tokens: int
+    call: int
+    turn: int
+    iteration: int
+    measured_at: int
+    stale: bool
+    projected_input_tokens: NotRequired[int]
+    before_fold_input_tokens: NotRequired[int]
+    budget_state: Literal[
+        "budget-unreported",
+        "within-budget",
+        "fold-reminder",
+        "over-budget",
+        "input-limit",
+    ]
+    budget_tokens: NotRequired[int]
+    reminder_tokens: NotRequired[int]
+    model_input_limit: NotRequired[int]
+    budget_used_percent: NotRequired[int]
+    budget_used_ratio: NotRequired[float]
+    budget_remaining_tokens: NotRequired[int]
+    budget_overage_tokens: NotRequired[int]
+    counted_projection: NotRequired[Literal["prepared-request", "logical-request"]]
+    breakdown: NotRequired[list[RequestHealthBreakdownItem]]
+    roots: NotRequired[list[RequestHealthRootsItem]]
+    root_count: NotRequired[int]
+    estimated_root_count: NotRequired[int]
+
+
 class SessionUsageUsageSubagents(TypedDict):
     """Usage of Council subagents at all depths."""
 
@@ -5119,17 +5298,20 @@ class SessionUsageUsage(TypedDict):
     children.
     """
 
+    cache_read_share_percent: NotRequired[int]
     cost_usd: float
     duration_ms: int
     extensions: NotRequired[SessionUsageUsageExtensions]
     first_turn_at: NotRequired[int]
     fold_count: int
+    health: NotRequired[RequestHealth]
     input_cache_read_tokens: int
     input_cache_write_tokens: int
     input_regular_tokens: int
     input_tokens: int
     iteration_count: int
     last_turn_at: NotRequired[int]
+    model: NotRequired[str]
     output_reasoning_tokens: int
     output_tokens: int
     prompt_cache_estimated_sample_count: int
@@ -5138,6 +5320,8 @@ class SessionUsageUsage(TypedDict):
     prompt_cache_reusable_tokens: int
     prompt_cache_reused_tokens: int
     prompt_cache_sample_count: int
+    provider: NotRequired[str]
+    reusable_prefix_coverage_percent: NotRequired[int]
     reusable_prefix_estimated: bool
     subagents: NotRequired[SessionUsageUsageSubagents]
     tool_call_count: int

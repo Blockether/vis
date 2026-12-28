@@ -167,7 +167,7 @@ describe('provider reads with a session context', () => {
 
 it('sends the API format and models for a custom provider', async () => {
   const gateway = mockGateway({ addProvider: { providers: [] } });
-  const config = { api_style: 'anthropic', models: ['org/model'] };
+  const config = { api_style: 'anthropic' as const, models: ['org/model'] };
   await new GatewayClient(CONN).addProvider('my-host', 'https://example.org/v1', config);
   expect(gateway.calls[0]?.body).toEqual({ id: 'my-host', base_url: 'https://example.org/v1', ...config });
 });

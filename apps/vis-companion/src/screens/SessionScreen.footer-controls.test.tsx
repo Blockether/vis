@@ -6,28 +6,25 @@ import userEvent from '@testing-library/user-event';
 import { mockGateway } from '../test-gateway';
 import { pointing } from '../test-pointer';
 import { GatewayClient } from '../lib/gateway';
-import type { RouterProvider } from '../lib/types';
+import type { RouterProvider } from '../lib/wire.generated';
+import { routerModel, routerProvider as providerRow } from '../test-wire';
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 
+const astra = routerModel({
+  name: 'gpt-6-astra',
+  is_reasoning_effort_configurable: true,
+  verbosity_style: 'openai-text',
+});
+
 function routerProvider(id: string, overrides: Partial<RouterProvider> = {}): RouterProvider {
-  return {
+  return providerRow({
     id,
-    is_managed: false,
-    label: id,
-    models: ['gpt-6-astra'],
+    models: [astra.name],
     is_default: true,
-    default_model: 'gpt-6-astra',
-    is_fallback: false,
-    fallback_model: null,
-    model_details: [
-      {
-        name: 'gpt-6-astra',
-        is_reasoning_effort_configurable: true,
-        verbosity_style: 'openai-text',
-      },
-    ],
+    default_model: astra.name,
+    model_details: [astra],
     ...overrides,
-  };
+  });
 }
 
 function turnSubmitter() {
@@ -298,12 +295,11 @@ describe('composer response controls', () => {
         models: ['claude-opus-5'],
         default_model: 'claude-opus-5',
         model_details: [
-          {
+          routerModel({
             name: 'claude-opus-5',
             is_reasoning_effort_configurable: true,
-            verbosity_style: null,
             thinking_display_style: 'anthropic-display',
-          },
+          }),
         ],
       }),
     ];
@@ -432,12 +428,7 @@ describe('composer response controls', () => {
     const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     const exactModel = routerProvider('openai-codex', {
       model_details: [
-        {
-          name: 'gpt-6-astra',
-          is_reasoning_effort_configurable: true,
-          verbosity_style: null,
-          reasoning_effort_options: ['low', 'medium', 'high', 'xhigh'],
-        },
+        { ...astra, verbosity_style: null, reasoning_effort_options: ['low', 'medium', 'high', 'xhigh'] },
       ],
     });
 
@@ -635,24 +626,15 @@ describe('composer response controls', () => {
     },
   );
 
-  it.each([null])(
-    'hides verbosity and omits its request field when wire capability is %s, even on Codex',
-    async (style) => {
+  it(
+    'hides verbosity and omits its request field without the wire capability, even on Codex',
+    async () => {
       const user = userEvent.setup();
       const pref = { provider: 'openai-codex', model: 'gpt-6-astra' };
       const verbosity = toggle('verbosity', 'Verbosity', 'high', ['low', 'medium', 'high']);
       const fleet = [
         routerProvider(pref.provider, {
-          model_details:
-            style === undefined
-              ? undefined
-              : [
-                  {
-                    name: pref.model,
-                    is_reasoning_effort_configurable: true,
-                    verbosity_style: style,
-                  },
-                ],
+          model_details: [{ ...astra, verbosity_style: null }],
         }),
       ];
       const submitTurn = turnSubmitter();
@@ -788,12 +770,8 @@ describe('composer response controls', () => {
         is_default: false,
         models: ['gpt-6-astra', 'claude-opus-5'],
         model_details: [
-          {
-            name: 'gpt-6-astra',
-            is_reasoning_effort_configurable: true,
-            verbosity_style: 'openai-text',
-          },
-          { name: 'claude-opus-5', is_reasoning_effort_configurable: true, verbosity_style: null },
+          astra,
+          routerModel({ name: 'claude-opus-5', is_reasoning_effort_configurable: true }),
         ],
       }),
     ];

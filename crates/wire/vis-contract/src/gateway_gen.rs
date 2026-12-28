@@ -613,8 +613,8 @@ pub struct McpServerRow {
     pub is_managed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_killed: Option<bool>,
-    #[serde(default, skip_serializing_if = "crate::nullable::Nullable::is_absent")]
-    pub tools: crate::nullable::Nullable<i64>,
+    /// How many tools the connected server offers. 0 without a connection.
+    pub tools: u64,
     /// Small PNG data URL cached by the gateway for this HTTP origin.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favicon: Option<String>,
@@ -666,6 +666,7 @@ impl McpServerRow {
         is_connected: bool,
         status: McpServerStatus,
         is_managed: bool,
+        tools: u64,
     ) -> Self {
         Self {
             name,
@@ -675,7 +676,7 @@ impl McpServerRow {
             status,
             is_managed,
             is_killed: None,
-            tools: crate::nullable::Nullable::Absent,
+            tools,
             favicon: None,
             favicon_pending: None,
             is_authorized: None,
@@ -802,6 +803,61 @@ impl ModelPref {
 pub struct ModelRoute {
     pub provider: Option<String>,
     pub model: Option<String>,
+}
+
+/// `gateway.json` `/$defs/presets_entry`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PresetsEntry {
+    /// Bounds: `pattern` `^[a-z][a-z0-9_]*$`.
+    pub id: String,
+    /// Bounds: `minLength` 1.
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl PresetsEntry {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(id: String, label: String) -> Self {
+        Self {
+            id,
+            label,
+            description: None,
+        }
+    }
+}
+
+/// The editor options of a presets row. A preset gives one value to each slot.
+/// `gateway.json` `/$defs/presets_options`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PresetsOptions {
+    /// The parts of each preset, in display order.
+    /// Bounds: `minItems` 1.
+    pub slots: Vec<PresetsEntry>,
+    /// Presets that Vis includes. They cannot change. Their ids are also valid slot values.
+    pub builtin: Vec<PresetsEntry>,
+    /// Whether POST /v1/settings/:id/preview can preview one slot value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_previewable: Option<bool>,
+    /// Bounds: `minimum` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_custom: Option<u64>,
+}
+
+impl PresetsOptions {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(slots: Vec<PresetsEntry>, builtin: Vec<PresetsEntry>) -> Self {
+        Self {
+            slots,
+            builtin,
+            is_previewable: None,
+            max_custom: None,
+        }
+    }
 }
 
 /// `gateway.json` `/$defs/project`.

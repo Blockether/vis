@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { RouterProvider } from '../lib/types';
-import type { ProviderAccount, ProviderReport } from '../lib/wire.generated';
+import type { ProviderAccount, ProviderReport, RouterProvider } from '../lib/wire.generated';
 import { accountErrorText, providerAccounts } from '../lib/provider-accounts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

@@ -91,16 +91,23 @@ import type {
   PromptAuditSend,
   PromptAuditSendRequest,
   ProviderAccount,
+  ProviderAdd,
   ProviderAuthPurpose,
   ProviderLimits,
+  ProviderPreset,
+  ProviderPresets,
   ProviderReport,
   ProviderResetOutcome,
+  ProviderStatus,
   Proxy,
   QueuePausedMarker,
   Removed,
   RequestKind,
   ReviewRequest,
   ReviewSnapshot,
+  RouterFleet,
+  RouterModel,
+  RouterProvider,
   RunningProcesses,
   Session,
   SessionAlert,
@@ -124,6 +131,7 @@ import type {
   SessionShelfRest,
   SessionSlashes,
   SessionTeam,
+  SessionUsage,
   SessionWrapped,
   Setting,
   SettingPreviewResult,
@@ -168,9 +176,6 @@ import type {
   BandWindow,
   QueuedAttachment,
   QueuedTurn,
-  ProviderPreset,
-  RouterModelDetails,
-  RouterProvider,
   GatewayAttachment,
   GatewayConn,
   FileSuggestion,
@@ -1165,7 +1170,7 @@ const asrAnswers = new Map<string, { at: number; state?: VoiceModel }>();
 const ASR_SHARE_MS = 2_000;
 interface CreationControls {
   settings: Partial<Record<string, Setting>>;
-  detail: RouterModelDetails | null;
+  detail: RouterModel | null;
   provider?: string;
 }
 
@@ -3979,7 +3984,7 @@ export class GatewayClient {
     if (!inflight) {
       const at = Date.now();
       const path = withContextSession(opts?.probe ? `/v1/router?probe=${opts.probe}` : '/v1/router', context);
-      const read: Promise<RouterProvider[]> = this.request<{ providers: RouterProvider[] }>('GET', path)
+      const read: Promise<RouterProvider[]> = this.request<RouterFleet>('GET', path)
         .then((response) => {
           const rows = response.providers;
           if (!Array.isArray(rows)) throw new Error('Gateway returned no provider list.');
@@ -4015,7 +4020,7 @@ export class GatewayClient {
    * is NOT configured yet, so the picker can never offer a duplicate.
    */
   async providerPresets(signal?: AbortSignal): Promise<ProviderPreset[]> {
-    const response = await this.request<{ presets?: ProviderPreset[] }>(
+    const response = await this.request<ProviderPresets>(
       'GET',
       '/v1/provider-presets',
       undefined,
@@ -4029,8 +4034,8 @@ export class GatewayClient {
    * LOCAL preset, whose address the user owns. The answer IS the new fleet, so
    * the caller repaints from it instead of racing a second read.
    */
-  async addProvider(providerId: string, baseUrl?: string, custom?: Pick<ProviderPreset, 'models' | 'api_style'>): Promise<RouterProvider[]> {
-    const response = await this.request<{ providers: RouterProvider[] }>('POST', '/v1/providers', {
+  async addProvider(providerId: string, baseUrl?: string, custom?: Pick<ProviderAdd, 'models' | 'api_style'>): Promise<RouterProvider[]> {
+    const response = await this.request<RouterFleet>('POST', '/v1/providers', {
       id: providerId,
       base_url: baseUrl,
       api_style: custom?.api_style,
@@ -4045,7 +4050,7 @@ export class GatewayClient {
    * remains.
    */
   async removeProvider(providerId: string): Promise<RouterProvider[]> {
-    const response = await this.request<{ providers: RouterProvider[] }>(
+    const response = await this.request<RouterFleet>(
       'DELETE',
       `/v1/providers/${encodeURIComponent(providerId)}`,
     );
@@ -4063,7 +4068,7 @@ export class GatewayClient {
     setting: 'reasoning_level' | 'reasoning_effort',
     value: string | null,
   ): Promise<void> {
-    await this.request<{ providers: RouterProvider[] }>('PATCH', '/v1/router', {
+    await this.request<RouterFleet>('PATCH', '/v1/router', {
       role: 'thinking',
       provider,
       setting,
@@ -4361,8 +4366,8 @@ export class GatewayClient {
     providerId: string,
     signal?: AbortSignal,
     contextSessionId?: string,
-  ): Promise<NonNullable<RouterProvider['status']>> {
-    const { status } = await this.request<Pick<RouterProvider, 'status'>>(
+  ): Promise<RouterProvider['status']> {
+    const { status } = await this.request<ProviderStatus>(
       'GET',
       withContextSession(`/v1/providers/${encodeURIComponent(providerId)}/status`, contextSessionId),
       undefined,
@@ -5829,13 +5834,13 @@ export class GatewayClient {
    * a session that has no turns yet. The gateway memoizes each decoded iteration.
    */
   async sessionUsage(sid: string, signal?: AbortSignal): Promise<SessionUsageTotals | null> {
-    const res = await this.request<{ usage: SessionUsageTotals | null }>(
+    const res = await this.request<SessionUsage>(
       'GET',
       `/v1/sessions/${encodeURIComponent(sid)}/usage`,
       undefined,
       signal,
     );
-    return res.usage ?? null;
+    return res.usage;
   }
 
   async sessionReview(sid: string, input: ReviewRequest, signal?: AbortSignal): Promise<ReviewSnapshot> {

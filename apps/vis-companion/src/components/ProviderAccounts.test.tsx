@@ -3,16 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../../../contract/fixtures/provider-accounts.json';
 import { GatewayError } from '../lib/gateway';
-import type { RouterProvider } from '../lib/types';
 import type { ProviderAccount } from '../lib/wire.generated';
-import { limitRow, providerReport } from '../test-wire';
+import { limitRow, providerReport, routerProvider } from '../test-wire';
 import { ProviderAccounts } from './ProviderAccounts';
 
 afterEach(cleanup);
 
-const row = { ...fixture.row, label: 'Codex', models: [], is_managed: false, is_default: false,
-  default_model: null, is_fallback: false, fallback_model: null } as unknown as RouterProvider;
-const [work, personal] = row.accounts as ProviderAccount[];
+const accounts = fixture.row.accounts as ProviderAccount[];
+const row = routerProvider({ id: fixture.row.id, label: 'Codex', accounts });
+const [work, personal] = accounts;
 const notYet = () => Promise.reject(new GatewayError(501, 'Not Implemented'));
 
 function view(props: Partial<Parameters<typeof ProviderAccounts>[0]> = {}) {

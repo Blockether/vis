@@ -28,7 +28,7 @@ import openai from '@lobehub/icons-static-svg/icons/openai.svg';
 import opencode from '@lobehub/icons-static-svg/icons/opencode.svg';
 import openrouter from '@lobehub/icons-static-svg/icons/openrouter-color.svg';
 import zai from '@lobehub/icons-static-svg/icons/zai.svg';
-import type { RouterProvider } from '../lib/types';
+import type { RouterProvider } from '../lib/wire.generated';
 
 const logos = new Map([
   ['deepseek', deepseek],

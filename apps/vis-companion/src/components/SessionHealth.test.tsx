@@ -6,10 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { STORY_SESSION_HEALTH, STORY_HEALTH_USAGE, STORY_SESSION_ROW } from '../dev/story-data';
 import { humanizeCount } from '../lib/usage';
 import healthCases from '../../../../contract/fixtures/session-health.json';
-import type { SessionHealthData } from '../lib/types';
+import type { RequestHealth } from '../lib/wire.generated';
 import { SessionStatsPanel } from './SessionList';
 
-function paint(health: SessionHealthData | undefined = STORY_SESSION_HEALTH) {
+function paint(health: RequestHealth | undefined = STORY_SESSION_HEALTH) {
   return render(
     <SessionStatsPanel
       session={STORY_SESSION_ROW}
@@ -28,7 +28,7 @@ describe('session health in metrics', () => {
         usage={{
           ...STORY_HEALTH_USAGE,
           ...healthCases.usage,
-          health: (health ?? undefined) as SessionHealthData | undefined,
+          health: (health ?? undefined) as RequestHealth | undefined,
         }}
         phase="ready"
       />,
@@ -125,7 +125,7 @@ describe('session health in metrics', () => {
       last_request_tokens: 100,
       budget_tokens: 200,
       call: 1,
-    } as SessionHealthData);
+    } as RequestHealth);
     expect(screen.queryByRole('meter')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Context breakdown/ })).not.toBeInTheDocument();
     expect(screen.getByText('Budget not reported')).toBeInTheDocument();

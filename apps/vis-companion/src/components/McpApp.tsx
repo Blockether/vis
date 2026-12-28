@@ -22,8 +22,8 @@ const INLINE_START_HEIGHT = 320;
 
 /** The name of the tool, as its view shows it. */
 function appTitle(envelope: McpAppEnvelope): string {
-  const title = 'title' in envelope.tool ? envelope.tool.title : undefined;
-  return typeof title === 'string' && title.trim() ? title : envelope.tool.name;
+  const { title, name } = envelope.tool;
+  return title?.trim() ? title : name;
 }
 
 /** A message that the view asks to send, until the person decides. */

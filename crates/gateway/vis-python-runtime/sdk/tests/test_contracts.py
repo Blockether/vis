@@ -1257,9 +1257,6 @@ _OPEN = {
         gateway.json#/$defs/client_lease/properties/extensions/properties/packages
         gateway.json#/$defs/decision_answer/properties/answers
         gateway.json#/$defs/decision_answer/properties/usage
-        gateway.json#/$defs/models_catalog/properties/models/items
-        gateway.json#/$defs/provider_presets/properties/presets/items
-        gateway.json#/$defs/router_fleet/properties/providers/items
         gateway.json#/$defs/session/properties/response_controls/properties/detail
         gateway.json#/$defs/session_context
         gateway.json#/$defs/session_history/properties/matches/items
@@ -1267,7 +1264,6 @@ _OPEN = {
         gateway.json#/$defs/session_history/properties/turns/items
         gateway.json#/$defs/session_resources/properties/resources/items
         gateway.json#/$defs/session_suggestions/items
-        gateway.json#/$defs/setting/properties/editor_options
         gateway.json#/$defs/step_block/properties/render_segments
         gateway.json#/$defs/step_error/properties/data
         gateway.json#/$defs/transcript_turn/properties/llm_routing_trace/anyOf/0/items

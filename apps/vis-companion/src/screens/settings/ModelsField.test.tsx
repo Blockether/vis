@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderOpenBands } from '../../test-settings';
 import { GatewayClient } from '../../lib/gateway';
-import type { RouterProvider } from '../../lib/types';
+import { routerProvider } from '../../test-wire';
 import type { Setting, SettingValue, Settings, SettingsTarget } from '../../lib/wire.generated';
 import { DEFAULT_SPEECH_PREFS } from '../../lib/storage';
 import { MachineSettings } from './MachineSettings';
@@ -17,31 +17,22 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const target: SettingsTarget = { scope: 'project', target_id: 'p' };
 const chosen = fixture.row.value.custom;
 const added = fixture.write.value.custom[2];
-const fleet: RouterProvider[] = [
-  {
+const fleet = [
+  routerProvider({
     id: chosen[0].provider,
     label: 'Anthropic',
-    is_managed: false,
     models: [chosen[0].model, added.model],
     is_default: true,
-    default_model: null,
-    is_fallback: false,
-    fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
     accounts: [{ account: 'acct-home', label: 'Home', provider_account: null, is_primary: true,
       status: { is_authenticated: true, auth_state: 'verified' } }],
-  },
-  {
+  }),
+  routerProvider({
     id: chosen[1].provider,
     label: 'OpenAI',
-    is_managed: false,
     models: [chosen[1].model],
-    is_default: false,
-    default_model: null,
-    is_fallback: false,
-    fallback_model: null,
     status: { is_authenticated: true, auth_state: 'verified' },
-  },
+  }),
 ];
 
 it('shows subagent models separately even when the parent switches are off', () => {

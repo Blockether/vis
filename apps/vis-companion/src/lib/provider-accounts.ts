@@ -2,8 +2,7 @@
 // the account routes. The gateway router picks accounts; a client only names one
 // that the person chose (sign-in, sign-out, a limits read or a pin).
 import { GatewayError } from './gateway';
-import type { RouterProvider } from './types';
-import type { ProviderAccount } from './wire.generated';
+import type { ProviderAccount, RouterProvider } from './wire.generated';
 
 /** A session pin as text: `provider/model` or `provider@label/model`. */
 export interface ProviderPin {

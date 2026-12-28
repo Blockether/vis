@@ -2,15 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../lib/gateway';
-import type { RouterProvider } from '../lib/types';
-import { gatewayStatus, limitRow, providerReport } from '../test-wire';
+import { gatewayStatus, limitRow, providerReport, routerProvider } from '../test-wire';
 import { UsageBar } from './UsageBar';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function setup(supported = true, note?: string, compact = false) {
   const client = new GatewayClient({ url: 'http://usage.example.com' });
-  const provider: RouterProvider = {
+  const provider = routerProvider({
     id: 'openai-codex', label: 'Codex', is_managed: false, models: [],
     is_default: true, default_model: null, is_fallback: false, fallback_model: null,
     limits: providerReport({ note, limits: [80, 40].map((left, index) => limitRow({
@@ -20,7 +19,7 @@ function setup(supported = true, note?: string, compact = false) {
         summary_text: '', percent_left: left, is_exhausted: false,
       },
     })) }, { fetched_at: Math.floor(Date.now() / 60_000) * 60_000 - 300_000 }),
-  };
+  });
   const router = vi.spyOn(client, 'router').mockResolvedValue([provider, {
     ...provider, id: 'anthropic', label: 'Anthropic',
     limits: providerReport({ limits: [limitRow({ presentation: {
@@ -225,14 +224,14 @@ it('shows the first subscription as soon as another client finishes sign-in', as
   const conn = { url: 'http://first-login.example.com' };
   const client = new GatewayClient(conn);
   vi.spyOn(client, 'status').mockResolvedValue(gatewayStatus());
-  const router = vi.spyOn(client, 'router').mockResolvedValueOnce([]).mockResolvedValue([{
+  const router = vi.spyOn(client, 'router').mockResolvedValueOnce([]).mockResolvedValue([routerProvider({
     id: 'anthropic', label: 'Claude', models: [], is_managed: false,
     is_default: true, default_model: null, is_fallback: false, fallback_model: null,
     limits: providerReport({ limits: [limitRow({ presentation: {
       rank: 0, label: 'Weekly', value: '81% left',
       summary_text: '', percent_left: 81, is_exhausted: false,
     } })] }),
-  }]);
+  })]);
   render(<UsageBar client={client} onManage={vi.fn()} />);
   await screen.findByText('—');
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })));

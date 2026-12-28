@@ -18,7 +18,6 @@ use vis_contract::{
     gateway::{
         McpAuthFlow, McpAuthStatus, McpCallbackMode, McpServerRow, McpServerStatus, McpTokenStatus,
     },
-    nullable::Nullable,
     settings::SettingScope,
 };
 
@@ -777,7 +776,6 @@ impl Registry {
         let spec = &def.spec;
         let mut row = McpServerRow {
             is_killed: (!scoped).then_some(killed),
-            tools: Nullable::Value(catalog.map_or(0, |c| c.tools.len()) as i64),
             timeout_ms: spec.timeout_ms,
             source: scoped.then(|| owner_scope(owner)),
             is_override: scoped.then(|| owners.last() == Some(owner)),
@@ -788,6 +786,7 @@ impl Registry {
                 connected,
                 status,
                 scoped || def.managed,
+                catalog.map_or(0, |c| c.tools.len()) as u64,
             )
         };
         let names = |map: &Option<BTreeMap<String, String>>| {

@@ -12,7 +12,11 @@ import {
 import { ProviderRouterDialog } from './RouterScreen';
 import accountsFixture from '../../../../contract/fixtures/provider-accounts.json';
 import { GatewayClient } from '../lib/gateway';
-import type { GatewayConn, RouterProvider } from '../lib/types';
+import type { GatewayConn } from '../lib/types';
+import type { ProviderAccount } from '../lib/wire.generated';
+import { routerModel, routerProvider } from '../test-wire';
+
+const accounts = accountsFixture.row.accounts as ProviderAccount[];
 
 const noop = () => {};
 
@@ -135,7 +139,7 @@ describe('the subtitle shows the pin as pin text', () => {
   it('names the account of the pin by its label', async () => {
     cleanup();
     const client = new GatewayClient({ id: 'pin-text', url: 'https://gw.example', token: 't' } as GatewayConn);
-    vi.spyOn(client, 'router').mockResolvedValue([accountsFixture.row as unknown as RouterProvider]);
+    vi.spyOn(client, 'router').mockResolvedValue([routerProvider({ id: accountsFixture.row.id, accounts })]);
     const pin = { provider: 'openai-codex', model: 'gpt-5', account: accountsFixture.row.accounts[0].account };
     render(<ProviderRouterDialog client={client} sid="s1" pin={pin} onClose={noop} />);
     expect(await screen.findByText('openai-codex@work/gpt-5')).toBeTruthy();
@@ -193,21 +197,18 @@ describe('the anchored model picker', () => {
   // User report: the strongest model was not first, and a row did not say what the model reads.
   it('keeps the gateway order and shows the inputs of each model', async () => {
     cleanup();
-    const codex = {
+    const codex = routerProvider({
       id: 'openai-codex',
       label: 'Codex',
-      is_managed: false,
       models: ['gpt-6.3-astra', 'gpt-6-luna'],
       model_details: [
-        { name: 'gpt-6.3-astra', modalities: { input: ['audio', 'image', 'text'], output: ['text'] } },
-        { name: 'gpt-6-luna', modalities: { input: ['image', 'text'], output: ['text'] } },
+        routerModel({ name: 'gpt-6.3-astra', modalities: { input: ['audio', 'image', 'text'], output: ['text'] } }),
+        routerModel({ name: 'gpt-6-luna', modalities: { input: ['image', 'text'], output: ['text'] } }),
       ],
       is_default: true,
       default_model: 'gpt-6-luna',
-      is_fallback: false,
-      fallback_model: null,
-      status: { is_authenticated: true },
-    } as unknown as RouterProvider;
+      status: { is_authenticated: true, auth_state: 'verified' },
+    });
     const client = new GatewayClient({ id: 'model-rows', url: 'https://gw.example', token: 't' } as GatewayConn);
     vi.spyOn(client, 'router').mockResolvedValue([codex]);
     const button = document.createElement('button');
@@ -223,13 +224,13 @@ describe('the anchored model picker', () => {
 
 // A provider with several accounts lists one pin per signed-in account.
 describe('the picker pins a model on a chosen account', () => {
-  const codex = {
-    ...(accountsFixture.row as unknown as RouterProvider),
+  const codex = routerProvider({
+    id: accountsFixture.row.id,
     label: 'Codex',
     models: ['gpt-5'],
-    status: { is_authenticated: true },
-    accounts: accountsFixture.row.accounts.map((a) => ({ ...a, status: { ...a.status, is_authenticated: true } })),
-  } as unknown as RouterProvider;
+    status: { is_authenticated: true, auth_state: 'verified' },
+    accounts: accounts.map((a) => ({ ...a, status: { ...a.status, is_authenticated: true } })),
+  });
   const [work, priv] = accountsFixture.row.accounts.map((a) => a.account);
 
   const openCodex = async (pin: { provider: string; model: string; account?: string } | null) => {

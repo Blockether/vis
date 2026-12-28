@@ -7,6 +7,8 @@ import type {
   ProjectOverview,
   ProviderLimitRow,
   ProviderReport,
+  RouterModel,
+  RouterProvider,
   Session,
   SessionAgent,
   Space,
@@ -127,6 +129,42 @@ export function providerReport(
   fields: Partial<Omit<ProviderReport, 'dynamic'>> = {},
 ): ProviderReport {
   return { provider_id: 'p1', status: 'ok', fetched_at: 0, static: {}, ...fields, dynamic: { limits: [], ...dynamic } };
+}
+
+/** One provider of the fleet, signed out and without models. */
+export function routerProvider(fields: Partial<RouterProvider> = {}): RouterProvider {
+  const { id = 'p1' } = fields;
+  return {
+    id,
+    label: id,
+    is_managed: false,
+    auth_kind: 'oauth',
+    base_url: null,
+    models: [],
+    model_details: [],
+    is_default: false,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    reasoning_level: null,
+    reasoning_effort: null,
+    status: { is_authenticated: false, auth_state: 'unverified' },
+    limits: providerReport({}, { provider_id: id }),
+    ...fields,
+  };
+}
+
+/** The options of one text model without a reasoning effort. */
+export function routerModel(fields: Partial<RouterModel> = {}): RouterModel {
+  return {
+    name: 'm1',
+    is_reasoning_effort_configurable: false,
+    reasoning_effort_options: [],
+    verbosity_style: null,
+    thinking_display_style: null,
+    modalities: { input: ['text'], output: ['text'] },
+    ...fields,
+  };
 }
 
 /** What a machine can wake. Without fields, it has no credentials and no relay. */

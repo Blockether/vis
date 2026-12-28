@@ -8,8 +8,8 @@ use std::{
     sync::LazyLock,
 };
 use vis_contract::{
+    gateway::PresetsOptions,
     nullable::Nullable,
-    open::Object,
     settings::{
         Setting, SettingApplies, SettingEditor, SettingInheritance, SettingScope, SettingSource,
         SettingType, SoundPresets,
@@ -56,7 +56,7 @@ pub struct SettingSpec {
     pub choices: Option<Vec<String>>,
     pub channels: Option<Vec<String>>,
     pub editor: Option<SettingEditor>,
-    pub editor_options: Option<Object>,
+    pub editor_options: Option<PresetsOptions>,
     #[serde(default)]
     pub is_experimental: bool,
     #[serde(default)]
@@ -826,6 +826,16 @@ mod tests {
             (json!({"default":false,"type":null}), false),
             (
                 json!({"default":{},"type":"object","editor":"color"}),
+                false,
+            ),
+            (
+                json!({"default":{},"type":"object","editor":"presets","editor_options":
+                    {"slots":[{"id":"finish","label":"Finish"}],"builtin":[]}}),
+                true,
+            ),
+            (
+                json!({"default":{},"type":"object","editor":"presets","editor_options":
+                    {"slots":[{"id":"finish"}],"builtin":[]}}),
                 false,
             ),
         ] {

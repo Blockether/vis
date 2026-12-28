@@ -5,7 +5,7 @@ import type { SignInFlow } from './types';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { useProviderAuth } from '../components/provider-auth';
 import type { GatewayClient } from './gateway';
-import type { RouterProvider } from './types';
+import { routerProvider } from '../test-wire';
 const host = vi.hoisted(() => ({
   available: true,
   authorize: vi.fn(),
@@ -161,7 +161,7 @@ it('expires a native browser independently of a stalled native callback', async 
 });
 it('closes the actual provider UI and refreshes the same remote gateway after a native return', async () => {
   host.authorize.mockResolvedValue({ url: callback });
-  const provider = { id: 'generic-oauth' } as RouterProvider;
+  const provider = routerProvider({ id: 'generic-oauth' });
   const client = {
     base: remote,
     cachedRouter: () => [],

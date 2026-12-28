@@ -7,8 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockGateway } from '../test-gateway';
 
-import type { RouterProvider } from './types';
 import type { McpServer } from './wire.generated';
+import { routerProvider } from '../test-wire';
 
 const conn = { url: 'http://gateway.example.com:7890' };
 
@@ -32,17 +32,14 @@ const servers: McpServer[] = [
   },
 ];
 
-const providers: RouterProvider[] = [
-  {
+const providers = [
+  routerProvider({
     id: 'anthropic',
-    is_managed: false,
     label: 'Anthropic',
     models: ['claude-opus-5'],
     is_default: true,
     default_model: 'claude-opus-5',
-    is_fallback: false,
-    fallback_model: null,
-  },
+  }),
 ];
 
 /** What a cold start is: the tab is gone, its storage is not. */
