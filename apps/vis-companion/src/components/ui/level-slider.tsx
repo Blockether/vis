@@ -89,6 +89,15 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
     pick(next);
   }
 
+  // Drawn twice: on the paper, and in ink inside the block, cut where the block ends.
+  const words = (
+    <span aria-hidden="true" className="level-slider-words">
+      {icon}
+      <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-heading" style={{ marginLeft: nameShift }}>{word}</span>
+      <span className="level-slider-word level-slider-hint ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
+    </span>
+  );
+
   return (
     <div
       ref={row}
@@ -125,22 +134,21 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
       onPointerCancel={() => setDrag(null)}
       onLostPointerCapture={() => setDrag(null)}
     >
-      {[2, 1, 0].map((depth) => <span key={depth} aria-hidden="true" data-liquid={depth} className="level-slider-fill" />)}
+      {words}
+      {[2, 1, 0].map((depth) => (
+        <span key={depth} aria-hidden="true" data-liquid={depth} className="level-slider-fill">{depth === 0 && words}</span>
+      ))}
       {/* The edge stands on the tick of the chosen level. */}
       {levels.slice(1).map((next, index) => index !== level && (
         <span
           key={next}
           aria-hidden="true"
+          data-lit={index < level || undefined}
           className="level-slider-stop"
           style={{ left: `${((index + 1) / levels.length) * 100}%` }}
         />
       ))}
       <span aria-hidden="true" data-liquid="edge" className="level-slider-edge" />
-      <span aria-hidden="true" className="level-slider-words">
-        {icon}
-        <span className="level-slider-word shrink-0 capitalize type-composer-copy emphasis-label" style={{ marginLeft: nameShift }}>{word}</span>
-        <span className="level-slider-word level-slider-hint ml-auto truncate" style={{ marginRight: hintShift }}>{hint?.(shown)}</span>
-      </span>
     </div>
   );
 }

@@ -200,9 +200,9 @@
 }
 
 /* The colours of the model picker. The frame is one solid line: around the picker, below the
-   search and above the foot. The accent is the cool end of the slider: amber on paper is brown. */
+   search and above the foot. The colours are those of the logo:
+   ink, paper and one flat yellow block. A mix of the yellow into paper or ink turns brown. */
 @utility picker-panel {
-  --picker-accent: var(--color-link);
   --picker-frame: var(--vis-color-dialog-border);
   --picker-rule: color-mix(in oklab, var(--vis-color-fg) 17%, var(--color-panel));
   --picker-tint: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
@@ -235,29 +235,26 @@
   box-shadow: inset 1px 0 var(--picker-frame);
 }
 
-/* The search is a bright field with a cool light at its mark. While it has the keyboard, the
-   light of the slider runs along its foot. */
+/* The search is a bright field. While it has the keyboard, a yellow band lies on its foot. */
 @utility picker-search {
   position: relative;
-  background:
-    linear-gradient(90deg, color-mix(in oklab, var(--picker-accent) 16%, transparent), transparent 60%),
-    var(--color-input);
+  background: var(--color-input);
   border-bottom: 1px solid var(--picker-frame);
 
   &:focus-within::after {
     content: '';
     position: absolute;
-    inset: auto 0 -1px;
-    height: 2px;
-    background: var(--level-light);
+    inset: auto 0 0;
+    height: 3px;
+    background: var(--color-primary);
   }
 
   & .rail-icon {
-    color: var(--picker-accent);
+    color: var(--vis-color-fg);
   }
 
   & input {
-    caret-color: var(--picker-accent);
+    caret-color: var(--vis-color-fg);
   }
 }
 
@@ -293,7 +290,7 @@
 
   &[aria-pressed='true'] {
     background: var(--color-panel);
-    box-shadow: inset 4px 0 var(--picker-accent);
+    box-shadow: inset 4px 0 var(--color-primary);
 
     &::before {
       inset-inline: 4px 0;
@@ -303,7 +300,8 @@
 }
 
 /* The low foot of the column, as tall as a slider with its rule: the two make one row.
-   It stays while the providers scroll. The accent marks it as an action, not a provider. */
+   It stays while the providers scroll. An ink block with a yellow mark, as the app icon: an action,
+   not a provider. */
 @utility picker-add {
   position: relative;
   display: flex;
@@ -322,15 +320,19 @@
     width: 1px;
     background: var(--picker-frame);
   }
-  background: color-mix(in oklab, var(--picker-accent) 10%, var(--color-panel));
-  color: var(--picker-accent);
+  background: var(--vis-color-button-bg);
+  color: var(--vis-color-button-fg);
+
+  & svg {
+    color: var(--color-primary);
+  }
 
   @variant mouse {
     height: calc(--spacing(8) + 1px);
   }
 
   &:hover {
-    background: color-mix(in oklab, var(--picker-accent) 20%, var(--color-panel));
+    background: color-mix(in oklab, var(--vis-color-button-fg) 12%, var(--vis-color-button-bg));
   }
 }
 

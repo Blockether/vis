@@ -289,7 +289,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                 className="app-focus-ring picker-add picker-edge"
               >
                 <PlusIcon className="size-(--vis-icon-row)" />
-                <span className="truncate max-sm:hidden">Add provider</span>
+                <span className="truncate emphasis-strong max-sm:hidden">Add provider</span>
               </ButtonBase>
             )}
           </nav>
@@ -668,8 +668,8 @@ function PanelRow({
         <Marked text={modelName(model)} needle={query} />
       </span>
       {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
-      <span className="flex w-4 shrink-0 text-(--picker-accent)" aria-hidden>
-        {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
+      <span className={cn('grid size-4 shrink-0 place-items-center', isActive && 'bg-primary text-primary-foreground')} aria-hidden>
+        {isActive && <CheckIcon className="size-(--vis-icon-mark)" />}
       </span>
       <span className="flex-1" />
       {aside && <span className="shrink-0 type-caption text-muted">{aside}</span>}

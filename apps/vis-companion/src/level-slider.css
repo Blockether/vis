@@ -1,10 +1,7 @@
-/* The level slider: a row that fills with light up to the chosen level. `--level-at` places the
+/* The level slider: a row that fills with yellow up to the chosen level. `--level-at` places the
    light at rest. While it moves, `lib/liquid.ts` shapes each layer with a clip path of its own. */
 
 @utility level-slider {
-  /* Light in every theme: the white token turns dark in a light one. */
-  --level-gloss: oklch(from var(--vis-color-link-fg) 0.98 0.01 h / 0.4);
-
   container-type: inline-size;
   position: relative;
   overflow: hidden;
@@ -20,15 +17,6 @@
     height: --spacing(8);
   }
 
-  /* The empty track is a cool shade. Gold this thin reads as brown. */
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: var(--vis-color-link-fg);
-    opacity: 0.08;
-  }
-
   &[data-dragging] {
     cursor: grabbing;
   }
@@ -38,24 +26,29 @@
   }
 }
 
-/* The colour belongs to the place in the row: cool at the light end, gold at the deep one.
-   Three layers make the full light, so one that trails shows as a depth inside it. */
+/* One flat yellow block, as in the logo. The front layer is solid; the ones that trail show
+   behind it as a paler yellow. */
 @utility level-slider-fill {
   position: absolute;
   inset: 0;
-  /* A gloss on the upper half makes it a liquid behind glass. */
-  background:
-    linear-gradient(var(--level-gloss), transparent 52%),
-    var(--level-light);
-  opacity: 0.17;
+  background: var(--color-primary);
   clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 0);
+
+  &:not([data-liquid='0']) {
+    opacity: 0.35;
+  }
+
+  /* The front layer carries its own words: ink on the yellow, in every theme. */
+  & .level-slider-words {
+    color: var(--color-primary-foreground);
+  }
 }
 
-/* The last 3px of the light, at full strength. */
+/* The last 3px of the block. */
 @utility level-slider-edge {
   position: absolute;
   inset: 0;
-  background: var(--level-light);
+  background: var(--vis-color-fg);
   clip-path: inset(0 calc((1 - var(--level-at)) * 100%) 0 calc(var(--level-at) * 100% - 3px));
 }
 
@@ -67,6 +60,10 @@
   height: 4px;
   translate: -100%;
   background: var(--color-muted);
+
+  &[data-lit] {
+    background: var(--color-primary-foreground);
+  }
 }
 
 @utility level-slider-word {

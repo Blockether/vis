@@ -72,6 +72,14 @@ it('names the level and what it gives inside the row', () => {
   expect(slider).toHaveTextContent('deepHard problems');
 });
 
+it('writes the words again inside the block, hidden from a reader', () => {
+  const { slider } = open('deep');
+  const front = slider.querySelector('[data-liquid="0"]')!;
+  expect(front).toHaveTextContent('deepHard problems');
+  expect(front).toHaveAttribute('aria-hidden', 'true');
+  expect(slider).toHaveAttribute('aria-valuetext', 'deep');
+});
+
 // Reported twice: marks under the slider did not line up with it.
 it('ends the light of a level where its tick was, and draws no tick beside the edge', () => {
   const read = (level: string) => {
