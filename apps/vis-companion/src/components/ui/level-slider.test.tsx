@@ -13,19 +13,48 @@ function open(value = 'balanced', levels = LEVELS) {
   return { slider, onPick };
 }
 
-it('follows the finger, names the nearest level and saves once at the end', () => {
+it('follows the finger, names the level it asks for and saves once at the end', () => {
   const { slider, onPick } = open();
-  fireEvent.pointerDown(slider, { clientX: 100, button: 0, pointerId: 1 });
+  fireEvent.pointerDown(slider, { clientX: 133, button: 0, pointerId: 1 });
   fireEvent.pointerMove(slider, { clientX: 30, pointerId: 1 });
   expect(slider).toHaveAttribute('aria-valuetext', 'quick');
-  fireEvent.pointerMove(slider, { clientX: 150, pointerId: 1 });
+  fireEvent.pointerMove(slider, { clientX: 170, pointerId: 1 });
   expect(slider).toHaveAttribute('aria-valuetext', 'deep');
-  // Between two levels the edge leans to the nearest, but does not stand on it yet.
-  const at = Number(slider.style.getPropertyValue('--level-at'));
-  expect(at).toBeGreaterThan(0.9);
-  expect(at).toBeLessThan(1);
+  // The edge is under the finger, not on a level yet.
+  expect(Number(slider.style.getPropertyValue('--level-at'))).toBeCloseTo(0.85, 4);
   expect(onPick).not.toHaveBeenCalled();
   fireEvent.pointerUp(slider, { clientX: 170, pointerId: 1 });
+  expect(onPick).toHaveBeenCalledExactlyOnceWith('deep');
+});
+
+// Reported: a level changed only when the press was exactly on its mark. The marks are at 67,
+// 133 and 200 px.
+it.each([
+  ['balanced', 58, 'quick'], // just before a mark
+  ['balanced', 78, 'quick'], // just after a mark
+  ['balanced', 110, 'quick'], // inside the light, clear of the edge
+  ['balanced', 155, 'deep'], // past the edge
+  ['quick', 90, 'balanced'], // a little past the edge
+  ['deep', 180, 'balanced'], // a little before the edge
+  ['deep', 5, 'quick'], // at the far end
+  ['balanced', 126, null], // on the edge itself
+  ['quick', 20, null], // below the lightest level
+] as const)('from %s a tap at %i px picks %s', (value, clientX, picked) => {
+  const { slider, onPick } = open(value);
+  fireEvent.pointerDown(slider, { clientX, button: 0, pointerId: 1 });
+  // A finger never holds quite still. The light goes to the level, not under the finger.
+  fireEvent.pointerMove(slider, { clientX: clientX + 1, pointerId: 1 });
+  const end = (LEVELS.indexOf(picked ?? value) + 1) / LEVELS.length;
+  expect(Number(slider.style.getPropertyValue('--level-at'))).toBeCloseTo(end, 4);
+  fireEvent.pointerUp(slider, { clientX: clientX + 1, pointerId: 1 });
+  expect(onPick.mock.calls).toEqual(picked ? [[picked]] : []);
+});
+
+it('takes a short pull of the edge as one step', () => {
+  const { slider, onPick } = open();
+  fireEvent.pointerDown(slider, { clientX: 133, button: 0, pointerId: 1 });
+  fireEvent.pointerMove(slider, { clientX: 152, pointerId: 1 });
+  fireEvent.pointerUp(slider, { clientX: 152, pointerId: 1 });
   expect(onPick).toHaveBeenCalledExactlyOnceWith('deep');
 });
 

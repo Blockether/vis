@@ -3,17 +3,28 @@ import { selectionHaptic } from '@/lib/host';
 import { useLiquid } from '@/lib/liquid';
 import { cn } from '@/lib/utils';
 
-/** Pull a position toward its nearest level: the edge rests on a level and leaves it with force. */
-function magnet(at: number): number {
-  const level = Math.round(at);
-  const off = (at - level) * 2;
-  return level + (Math.sign(off) * Math.abs(off) ** 2.2) / 2;
+/** A press this near the edge, in px, holds the edge. Farther away it asks for a change. */
+const HOLD_PX = 14;
+/** A finger that moves less than this, in px, taps. */
+const TAP_PX = 5;
+
+/** A press on the row: the place of the finger in levels, and the level it asks for. */
+type Press = { from: number; at: number; level: number; isDrag: boolean };
+
+/**
+ * The level a finger at `at` asks for: the nearest one. When that is the saved level and the
+ * finger is clear of its edge, the person wants the next one on that side.
+ */
+function aim(at: number, saved: number, hold: number): number {
+  const nearest = Math.round(at);
+  if (nearest !== saved || Math.abs(at - saved) <= hold) return nearest;
+  return saved + Math.sign(at - saved);
 }
 
 /**
  * One value of an ordered list as a whole row that fills with liquid light. Each level owns an equal
- * share of the row, and the light ends where the share of the level ends. The edge follows the
- * finger, sticks at each level, and saves once, when the finger leaves.
+ * share of the row, and the light ends where the share of the level ends. A tap needs no precise
+ * place, a drag moves the edge with the finger, and the level saves once, when the finger leaves.
  */
 export function LevelSlider({ label, icon, levels, value, name, hint, onPick, className }: {
   label: string;
@@ -30,14 +41,14 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
   className?: string;
 }) {
   const row = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<number | null>(null);
+  const [drag, setDrag] = useState<Press | null>(null);
   const last = levels.length - 1;
   const saved = levels.indexOf(value);
-  const level = drag === null ? saved : Math.round(drag);
+  const level = drag?.level ?? saved;
   const shown = levels[level] ?? value;
   const word = name?.(shown) ?? shown;
   const isLocked = last < 1;
-  const at = ((drag === null ? saved : magnet(drag)) + 1) / levels.length;
+  const at = ((drag?.isDrag ? drag.at : level) + 1) / levels.length;
   useLiquid(row, at);
   // The edge must not cross a word. Near the start it pushes the name to its right; near the
   // end the hint moves into the light, to its left.
@@ -45,15 +56,22 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
   const nameShift = end > 0 && end <= 0.2 ? `calc(${end * 100}% - 28px)` : undefined;
   const hintShift = end > 0.7 && end < 1 ? `calc(${(1 - end) * 100}% + 8px)` : undefined;
 
-  function read(event: PointerEvent): number {
+  function read(event: PointerEvent): Press {
     const box = event.currentTarget.getBoundingClientRect();
     const share = box.width ? (event.clientX - box.left) / box.width : 0;
-    return Math.min(last, Math.max(0, share * levels.length - 0.5));
+    // The edge of a level is at the end of its share, so the finger is on the edge it asks for.
+    const at = Math.min(last, Math.max(0, share * levels.length - 1));
+    const hold = box.width ? Math.min(0.3, (HOLD_PX / box.width) * levels.length) : 0;
+    const from = drag?.from ?? event.clientX;
+    return {
+      from, at, level: aim(at, saved, hold),
+      isDrag: drag?.isDrag || Math.abs(event.clientX - from) > TAP_PX,
+    };
   }
 
   function move(event: PointerEvent) {
     const next = read(event);
-    if (Math.round(next) !== level) selectionHaptic();
+    if (next.level !== level) selectionHaptic();
     setDrag(next);
   }
 
@@ -96,7 +114,7 @@ export function LevelSlider({ label, icon, levels, value, name, hint, onPick, cl
       onPointerUp={(event) => {
         if (drag === null) return;
         setDrag(null);
-        pick(Math.round(read(event)));
+        pick(read(event).level);
       }}
       onPointerCancel={() => setDrag(null)}
       onLostPointerCapture={() => setDrag(null)}
