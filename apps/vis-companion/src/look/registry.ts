@@ -24,6 +24,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['gallery', 'edit'],
     load: async () => (await import('./image-viewer')).ImageViewerScene,
   },
+  LiveVoice: {
+    states: ['failed', 'connecting'],
+    load: async () => (await import('./live-voice')).LiveVoiceScene,
+  },
   ModelPicker: {
     states: ['quick', 'balanced', 'deep', 'exact', 'first', 'strong'],
     load: async () => (await import('./model-picker')).ModelPickerScene,

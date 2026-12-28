@@ -1,0 +1,27 @@
+import { useEffect } from 'react';
+import { LiveVoicePanelContent } from '../components/LiveVoicePanel';
+
+const noop = () => undefined;
+
+/** The hands-free voice panel above the composer. States: failed, connecting. */
+export function LiveVoiceScene({ state, ready }: { state: string; ready: () => void }) {
+  useEffect(ready, [ready]);
+  const isFailed = state === 'failed';
+  return (
+    <div className="mx-auto max-w-3xl p-(--layout-lg)">
+      <LiveVoicePanelContent
+        view={null}
+        connecting={!isFailed}
+        disabled={false}
+        reason={isFailed ? 'Install ZONOS3-Mini for live speech output.' : null}
+        onStart={noop}
+        onMute={noop}
+        onOutputMute={noop}
+        onStopSpeech={noop}
+        onCancelTask={noop}
+        onEnd={noop}
+        onDismiss={noop}
+      />
+    </div>
+  );
+}

@@ -196,6 +196,14 @@ describe('hands-free panel', () => {
     expect(client.liveVoiceCapabilities).not.toHaveBeenCalled();
     expect(media.factory).not.toHaveBeenCalled();
   });
+  // User report: a voice failure looked like plain text on the page background.
+  it('shows a failure on the error surface and a connection on the page', async () => {
+    const client = gateway(false);
+    render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
+    expect(screen.getByRole('region', { name: 'Hands-free voice' })).not.toHaveClass('bg-err-surface');
+    await screen.findByText('Voice stopped');
+    expect(screen.getByRole('region', { name: 'Hands-free voice' })).toHaveClass('bg-err-surface', 'border-err-edge');
+  });
   it('reports an unavailable gateway after an explicit request and allows retry', async () => {
     const client = gateway(false);
     render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);

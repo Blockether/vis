@@ -298,7 +298,7 @@ export function LiveVoicePanelContent({
   return (
     <section
       aria-label="Hands-free voice"
-      className="px-(--layout-md) py-(--layout-xs) face-app"
+      className={`px-(--layout-md) face-app ${stopped ? 'border border-err-edge bg-err-surface pt-(--layout-xs) pb-(--layout-md)' : 'py-(--layout-xs)'}`}
     >
       {face && (
         <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
@@ -562,7 +562,7 @@ function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowM
             </>
           )}
           {!stopped && <Button variant="ghost" onClick={onDismiss}>Cancel</Button>}
-          <Button disabled={disabled || (mobile && !allowMobileTest)} onClick={onStart}>
+          <Button variant={stopped ? 'outline' : 'default'} disabled={disabled || (mobile && !allowMobileTest)} onClick={onStart}>
             {stopped ? 'Retry voice' : 'Start voice'}
           </Button>
         </div>
