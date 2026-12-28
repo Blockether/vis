@@ -168,7 +168,7 @@ describe("FilePanel", () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
-    expect(screen.getByRole("article")).toHaveClass("w-full", "max-w-none");
+    expect(screen.getByRole("article")).toHaveClass("type-document-copy", "px-(--layout-gutter)");
     fireEvent.click(toggle);
     expect(screen.getByRole("textbox")).toHaveValue("Draft");
   });
@@ -226,6 +226,11 @@ describe("FilePanel", () => {
     const bar = screen.getByLabelText("Close files").parentElement!;
     const finder = await within(bar).findByRole("button", { name: "Open in Finder" });
     expect(finder.textContent).toBe("");
+    // User report: the gaps between the icons of this bar were not equal. A chevron
+    // is narrower than the other glyphs, so it gives back its empty sides.
+    expect(within(bar).getByRole("button", { name: "Open in" })).toHaveClass("narrow-glyph");
+    expect(within(bar).getByRole("button", { name: "List open files" })).toHaveClass("narrow-glyph");
+    expect(within(bar).getByRole("button", { name: "Close files" })).toHaveClass("narrow-glyph");
     fireEvent.click(finder);
     await waitFor(() =>
       expect(client.openPath).toHaveBeenCalledWith("s1", APP, {

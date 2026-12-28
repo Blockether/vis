@@ -3,7 +3,7 @@ import { memo, type ReactElement, type ReactNode, useEffect, useState } from 're
 import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
 import { useOpenPath } from '../lib/open-path';
 import { InlineButton } from './ui/button';
-import { Markdown } from './Markdown';
+import { MarkdownDocument } from './MarkdownDocument';
 import { readArtifactText } from './text-reader';
 import { Text } from '@/components/ui/text';
 
@@ -15,8 +15,8 @@ export type DocumentChrome = (parts: {
 /**
  * A NOTE, READ AS PROSE.
  *
- * Opening a note renders it — headings as headings, through the transcript's
- * own `Markdown`, so there is one renderer and one set of type decisions in the
+ * Opening a note renders it — headings as headings, through the shared
+ * `MarkdownDocument`, so there is one renderer and one set of type decisions in the
  * app. A `.txt` or a `.log` is read verbatim instead. The reader only reads: a
  * conversation about a change belongs in an app attachment, whose threads the
  * host stores and the agent answers.
@@ -67,8 +67,12 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
     actions: null,
     note: '',
     body: (
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-(--layout-gutter) py-(--layout-md) type-document-copy text-foreground">
-        {plain ? <PlainText text={text} /> : <Markdown onOpenAttachment={onOpenAttachment}>{text}</Markdown>}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel">
+        {plain ? (
+          <div className="px-(--layout-gutter) py-(--layout-md)"><PlainText text={text} /></div>
+        ) : (
+          <MarkdownDocument onOpenAttachment={onOpenAttachment}>{text}</MarkdownDocument>
+        )}
       </div>
     ),
   });

@@ -351,9 +351,9 @@
   }
 }
 
-/* A chevron leaves 6 of 24 units of its icon empty on each side, other glyphs about 2.
-   It gives back the difference, so the gaps of a bar look equal. */
-@utility chevron-flush { margin-inline: calc(var(--vis-icon-action) * -4 / 24); }
+/* A chevron or a cross leaves 6 of 24 units of its icon empty on each side, other glyphs
+   about 2. It gives back the difference, so the gaps of a bar look equal. */
+@utility narrow-glyph { margin-inline: calc(var(--vis-icon-action) * -4 / 24); }
 
 /* Separators split the crop toolbar gap. The hit areas follow the icons. */
 @utility crop-tools {

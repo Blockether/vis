@@ -117,9 +117,9 @@ export function OpenInMenu({
         variant={compact ? "outline" : "band"}
         label="Open in"
         align="end"
-        className={compact ? "text-dialog-hint" :
+        className={compact ? "narrow-glyph text-dialog-hint" :
           "w-6 text-current enabled:hover:text-accent-ink mouse:w-5"}
-        icon={<ChevronIcon open className={iconSize.mark} />}
+        icon={<ChevronIcon open className={compact ? iconSize.action : iconSize.mark} />}
         disabled={isOpening}
         items={openers.map((opener) => ({
           id: opener.id,

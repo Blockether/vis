@@ -3,7 +3,7 @@ import { keyed } from '../lib/keyed';
 import { memo, useCallback, useState } from 'react';
 import { isMarkdownMedia, isSubtitleMedia } from '../lib/artifacts';
 import { parseSubtitles, type SubtitleCue } from '../lib/subtitles';
-import { Markdown } from './Markdown';
+import { MarkdownDocument } from './MarkdownDocument';
 import { clockTime } from './media-info';
 import { Text } from '@/components/ui/text';
 import { readArtifactText } from './text-reader';
@@ -31,11 +31,7 @@ export const TextBody = memo(function TextBody({
   const cues = !raw && isSubtitleMedia(mime, name) ? parseSubtitles(text) : [];
   if (cues.length > 0) return <SubtitleBody cues={cues} name={name} />;
   if (!raw && isMarkdownMedia(mime, name)) {
-    return (
-      <article className="min-w-0 bg-panel px-(--layout-gutter) py-(--layout-md) face-interface type-document-copy text-foreground">
-        <Markdown>{text}</Markdown>
-      </article>
-    );
+    return <MarkdownDocument>{text}</MarkdownDocument>;
   }
   return (
     <pre

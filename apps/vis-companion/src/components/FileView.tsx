@@ -18,7 +18,7 @@ import {
 import { fileName, type SessionFileRead } from "../lib/session-file";
 import type { FilePreview, IterationAttachment, TranscriptionSegment } from '../lib/wire.generated';
 import { commentLines, type FileComment } from "../lib/file-comments";
-import { Markdown } from "./Markdown";
+import { MarkdownDocument } from "./MarkdownDocument";
 import { MediaRecording, RecordingPlayer } from "./Media";
 import { mediaMeta } from "./media-info";
 import { Button, ButtonBase } from "@/components/ui/button";
@@ -371,14 +371,7 @@ export function FileBody({
       {preview === "HTML" && (
         <HtmlPreview name={name} source={file.lines.join("\n")} />
       )}
-      {preview === "Markdown" && (
-        <article className="w-full max-w-none px-(--layout-lg) py-(--layout-xxl) type-file-reader text-foreground
-          [&_h1]:mb-(--layout-xl) [&_h1]:border-0 [&_h2]:mt-(--layout-action) [&_h2]:pb-(--layout-sm) [&_h3]:mt-(--layout-xxl)
-          [&_p]:my-(--layout-lg) [&_p]:text-left [&_p]:hyphens-none [&_li]:my-(--layout-xs)
-          [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-(--layout-xs) [&_code.bg-result-path]:text-fg">
-          <Markdown>{file.lines.join("\n")}</Markdown>
-        </article>
-      )}
+      {preview === "Markdown" && <MarkdownDocument>{file.lines.join("\n")}</MarkdownDocument>}
       {file.is_truncated ? (
         <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-sm)">
           Partial preview of a long file. Open it on its machine to read the rest.

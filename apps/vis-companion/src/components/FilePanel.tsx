@@ -255,7 +255,7 @@ export function FilePanel({
     return (
       <Button variant="ghost" size="icon" ref={back ? leftArrow : rightArrow} aria-label={label} title={label}
         disabled={back ? !edges.left : !edges.right} onClick={scroll}
-        className={cn("disabled:opacity-30", back && "ml-(--layout-edge)")}>
+        className={cn("disabled:opacity-30", back ? "ml-(--layout-edge)" : "narrow-glyph")}>
         <ChevronIcon back={back} className="size-(--vis-icon-action)" />
       </Button>
     );
@@ -379,7 +379,7 @@ export function FilePanel({
         {tabArrow(false)}
         {files.length > 1 && (
           <DropdownMenu label="List open files" align="end"
-            className="text-dialog-hint"
+            className="narrow-glyph text-dialog-hint"
             icon={<ChevronIcon open className="size-(--vis-icon-action)" />}
             items={files.map((file) => ({
               id: file.path,
@@ -397,7 +397,7 @@ export function FilePanel({
           <CloseButton
             aria-label="Close files"
             size="sm"
-            className="self-center"
+            className="narrow-glyph self-center"
             onClick={onClose}
           />
         )}
