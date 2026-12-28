@@ -9,9 +9,12 @@
 @utility level-slider {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-end;
   min-width: 0;
   min-height: var(--vis-touch-target);
+
+  /* The ramp and its ends are 36px. The rest of the touch target lies over the name. */
+  margin-top: min(0px, --spacing(9) - var(--vis-touch-target));
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -32,7 +35,7 @@
 @utility level-slider-track {
   position: relative;
   width: 100%;
-  height: --spacing(6);
+  height: --spacing(5);
 }
 
 @utility level-slider-ramp {

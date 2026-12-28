@@ -233,8 +233,9 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         size="menu"
         label="Model"
         at={at}
-        // A fixed height: a switch of provider moves no row.
-        className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
+        // A fixed height: a switch of provider moves no row. A phone stacks the knobs in the
+        // foot and has taller logos, so it needs more.
+        className="h-[min(22rem,70vh)] max-sm:h-[min(25rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
         {/* Search covers every provider, so it spans both columns, and the rule between
             the columns runs up through it. */}
@@ -479,7 +480,7 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
   const levels = reasoning?.choices.length ? reasoning : null;
   if (!levels && !knobs.length) return null;
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-sm)">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs)">
       {/* Reasoning is a rank, so it is a slider; the other knobs are a choice of words. */}
       {levels && (
         <div role="group" aria-label={levels.label} className="min-w-72 flex-1 max-sm:min-w-full">
