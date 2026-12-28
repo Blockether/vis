@@ -197,6 +197,64 @@ fn read(ledger: &mut Ledger) -> crate::Result<State> {
 }
 
 #[test]
+fn a_new_gateway_cannot_reuse_project_consent_at_the_same_epoch() {
+    let (dir, slot, mut ledger) = fixture();
+    let first = NonZeroU64::MIN;
+    let next = NonZeroU64::new(2).unwrap();
+    let (id, unused) = ledger
+        .update(
+            || true,
+            |s| {
+                s.enter_project(first, [1; 32], 0)?;
+                s.revision += 1;
+                s.grants.push(Grant {
+                    person: [2; 32],
+                    space: None,
+                    rights: Right::SHARED.to_vec(),
+                    epoch: first,
+                    revision: s.revision,
+                });
+                let id = s.operation([1; 16])?;
+                s.admit(
+                    id,
+                    Receipt {
+                        revision: s.revision,
+                        ..pending()
+                    },
+                )?;
+                Some((id, s.operation([2; 16])?))
+            },
+        )
+        .unwrap();
+    drop(ledger);
+    let mut db = Ledger::open(&dir.0, SCOPE, slot.clone()).unwrap();
+    assert!(
+        db.update(|| true, |s| s.enter_project(first, [2; 32], 0))
+            .is_err()
+    );
+    assert!(
+        db.update(|| true, |s| s.enter_project(first, [1; 32], 1))
+            .is_err()
+    );
+    slot.0.lock().unwrap().reject = true;
+    assert!(
+        db.update(|| true, |s| s.enter_project(next, [2; 32], 0))
+            .is_err()
+    );
+    slot.0.lock().unwrap().reject = false;
+    assert_eq!(read(&mut db).unwrap().next_pending(), Some(id));
+    db.update(|| true, |s| s.enter_project(next, [2; 32], 0))
+        .unwrap();
+    let mut state = read(&mut db).unwrap();
+    assert_eq!(state.receipts[&id].phase, Phase::Withdrawn);
+    assert!(state.grants.is_empty() && state.next_pending().is_none());
+    assert!(state.admit(unused, pending()).is_none());
+    assert!(state.enter_project(first, [1; 32], 0).is_none());
+    state.enter_project(next, [2; 32], 2).unwrap();
+    assert!(state.enter_project(next, [2; 32], 0).is_none());
+}
+
+#[test]
 fn frequent_restarts_bound_receipts_and_deny_old_ids() {
     let mut state = State::default();
     state.enter_executor(NonZeroU64::MIN).unwrap();
@@ -282,6 +340,7 @@ fn round_trip_and_read_without_advancing() {
         }]),
         window: None,
         executor: None,
+        project: None,
         invitations: vec![Invitation {
             issued_at_ms: 1500,
             issued_ticks_ms: 100,

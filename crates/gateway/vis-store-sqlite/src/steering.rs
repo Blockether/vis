@@ -42,6 +42,15 @@ pub struct State {
     window: Option<Window>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     executor: Option<NonZeroU64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<Project>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Project {
+    boot: [u8; 32],
+    epoch: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +181,57 @@ impl Window {
 }
 
 impl State {
+    /// The project counter is local to one gateway process. Only a fenced
+    /// executor change may cross a process boundary. A project change alone
+    /// cannot certify that an already running worker stopped.
+    pub fn enter_project(
+        &mut self,
+        executor: NonZeroU64,
+        boot: [u8; 32],
+        epoch: u64,
+    ) -> Option<()> {
+        if !epoch.is_multiple_of(2)
+            || self.project.is_some_and(|old| {
+                if old.boot == boot {
+                    old.epoch > epoch
+                } else {
+                    self.executor.is_none_or(|previous| executor <= previous)
+                }
+            })
+        {
+            return None;
+        }
+        let project = Project { boot, epoch };
+        let changed = self.project != Some(project);
+        let needs_rotation = self.executor == Some(executor);
+        self.enter_executor(executor)?;
+        if changed {
+            // Legacy grants cannot prove continuity. Close unused IDs too.
+            if needs_rotation {
+                self.rotate_window()?;
+            }
+            self.revision = self.revision.checked_add(1)?;
+            self.grants.clear();
+            self.invitations.clear();
+            for receipt in self.receipts.values_mut() {
+                if receipt.phase == Phase::Pending {
+                    receipt.phase = Phase::Withdrawn;
+                }
+            }
+            self.prune_queue();
+            self.project = Some(project);
+        }
+        Some(())
+    }
+
+    fn rotate_window(&mut self) -> Option<()> {
+        let mut window = self.current_window()?;
+        window.number = window.number.checked_add(1)?;
+        self.compact(window);
+        self.window = Some(window);
+        Some(())
+    }
+
     /// The host fences the previous worker before advancing this generation.
     /// A reconnect reuses the same generation. Never infer one from a clock,
     /// a peer, or a reopened database. Unmarked snapshots predate fencing.
@@ -185,10 +245,7 @@ impl State {
         // Close unused IDs. Compact before retiring active work so even old
         // starts retain their unknown outcome through this transition.
         if self.executor.is_some() || self.window.is_some() || !self.receipts.is_empty() {
-            let mut window = self.current_window()?;
-            window.number = window.number.checked_add(1)?;
-            self.compact(window);
-            self.window = Some(window);
+            self.rotate_window()?;
         }
         let direct: std::collections::BTreeSet<_> = self
             .grants
