@@ -124,7 +124,17 @@ fn reader<'a>(main: &'a SqliteStore, owner: HumanId, row: &'a Row<'_>) -> Assign
 /// invitations and reviews end when the gateway stops.
 #[path = "chat.rs"]
 pub(crate) mod chat;
+#[path = "chat_steering.rs"]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Private MSG-06 adapter has no runtime entry point"
+    )
+)]
+pub(crate) mod chat_steering;
 pub(crate) struct Desk {
+    steering: chat_steering::Fences,
     chat: chat::Chat,
     host: Genesis,
     owner: HumanId,
@@ -152,6 +162,7 @@ impl Desk {
     ) -> Result<Self> {
         let mut desk = Self {
             chat: Default::default(),
+            steering: Default::default(),
             host,
             owner,
             main,
@@ -543,7 +554,13 @@ impl Desk {
     /// Drop every link of a removed person.
     pub(crate) fn forget(&mut self, person: IdentityId) -> Result<()> {
         self.chat.invalidate();
-        self.links.retain(|_, link| link.seat.person.id() != person);
+        self.links.retain(|session, link| {
+            if link.seat.person.id() != person {
+                return true;
+            }
+            self.steering.retire(session);
+            false
+        });
         self.spaces
             .delete_links_of(person.as_bytes())
             .map_err(|_| Error::Closed)
@@ -572,6 +589,7 @@ impl Desk {
             let used = linked(Some(connection));
             connection.keep_approved(&approvals(&self.main, &used, false)?);
             if connection.destinations().len() != used.len() {
+                self.steering.retire(id);
                 self.chat.invalidate();
                 changed.push(id.clone());
             }
@@ -592,6 +610,7 @@ impl Desk {
     ) -> Result<Reply> {
         let link = self.links.get_mut(session).ok_or(Error::Closed)?;
         if matches!(action, Action::Replace(..) | Action::Decide(..)) {
+            self.steering.retire(session);
             self.chat.invalidate();
         }
         let projects = approvals(&self.main, &linked(link.connection.as_ref()), true)?;

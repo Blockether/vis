@@ -212,6 +212,19 @@ impl<'s, 'a, R: Admissions> Live<'s, 'a, R> {
             participant,
         })
     }
+    pub(super) fn pin_chat<'p>(
+        &self,
+        access: &'p crate::store::project_admin::note_share::desk::chat_steering::Access,
+        sender: Option<&crate::client_proof::credentials::Credential>,
+    ) -> Result<vis_codec::lock::Guard<'p, bool>, Invalid> {
+        let [a, b] = access.people();
+        let admission = |id| {
+            self.registry
+                .admission(self.owner.gateway, id)
+                .map(|(p, _)| p.admission)
+        };
+        access.pin([admission(a)?, admission(b)?], sender)
+    }
     pub(super) fn author_row(&self) -> Result<&str, Invalid> {
         self.participant
             .as_ref()

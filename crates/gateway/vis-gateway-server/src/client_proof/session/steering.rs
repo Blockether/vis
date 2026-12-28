@@ -375,6 +375,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 desk.host
                     .pending
                     .prune(scope_key(desk.owner, &desk.id, desk.personal), state)?;
+                let _chat = request.chat(desk, Some(client))?;
                 if let Some(saved) = state.receipts.get(&request.operation) {
                     return (saved.person == *person.as_bytes()
                         && saved.revision == revision
@@ -442,6 +443,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
                 return Err(Invalid);
             }
             let (saved, current) = desk.receipt(state, sender, request, Phase::Started)?;
+            let _chat = request.chat(desk, None)?;
             desk.publication(request, *saved, current.epoch, reply)
         })
     }
@@ -458,6 +460,7 @@ impl<'a, R: Admissions> Desk<'a, R> {
             desk.host
                 .pending
                 .prune(scope_key(desk.owner, &desk.id, desk.personal), state)?;
+            let _chat = request.chat(desk, Some(client))?;
             state.claim(request.operation).ok_or(Invalid)?;
             Ok(Run {
                 scope,
@@ -627,12 +630,13 @@ impl<'a, R: Admissions> Desk<'a, R> {
                     Origin::Direct => None,
                 };
                 let guard = pin()?;
+                let chat = request.chat(desk, Some(client))?;
                 state
                     .settle(request.operation, Phase::Released)
                     .ok_or(Invalid)?;
-                Ok((guard, consent, current))
+                Ok((guard, consent, chat, current))
             },
-            |(_guard, _consent, expected), access, current| {
+            |(_guard, _consent, _chat, expected), access, current| {
                 // Commit before crossing the boundary. An expired proof or a lost
                 // acknowledgement cannot make this operation replayable.
                 let policy = access.current(client.target.human, request.origin);

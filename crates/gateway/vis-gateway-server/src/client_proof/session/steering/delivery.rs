@@ -202,6 +202,7 @@ impl Routes<'_> {
             .ok_or(Invalid)?;
         desk.live(sender, |access, state, person| {
             let (saved, current) = access.receipt(state, person, request, Phase::Pending)?;
+            let _chat = request.chat(access, Some(sender))?;
             if saved.revision != bound.revision || current.epoch != bound.route.epoch {
                 return Err(Invalid);
             }
