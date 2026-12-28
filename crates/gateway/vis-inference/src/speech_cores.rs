@@ -9,7 +9,7 @@ use std::{
 };
 
 /// More readings wait in line. Up to this number each one stays faster than its playback.
-const READINGS: usize = 6;
+const READINGS: usize = 4;
 
 /// The first kind goes first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
