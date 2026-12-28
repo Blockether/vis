@@ -58,10 +58,11 @@ it.each([[IPHONE, true], [ANDROID, false]])('stops the zoom on focus only on iOS
   vi.restoreAllMocks();
 });
 
-it('gives list, menu and settings rows the 44px height of a finger', () => {
+it('gives list and settings rows the 44px height of a finger, and menu rows 32px', () => {
   const layout = read('src/layout.css');
   expect(layout).toMatch(/--layout-row: --spacing\(11\);/);
-  expect(layout).toContain('--layout-menu-row: var(--vis-touch-target);');
+  // User report: rows of 44px made each menu too tall on a phone.
+  expect(layout).toContain('--layout-menu-row: var(--layout-action);');
   expect(layout).toMatch(/@utility project-list \{\s*--layout-project-row: var\(--layout-row\);/);
   expect(layout).toMatch(/@utility settings-view \{\s*--layout-project-row: var\(--layout-row\);/);
 });

@@ -77,7 +77,7 @@
     --layout-safe-top-lg: max(1rem, env(safe-area-inset-top));
     --layout-safe-top-xl: max(1.25rem, env(safe-area-inset-top));
 
-    --layout-menu-row: var(--vis-touch-target);
+    --layout-menu-row: var(--layout-action);
     --layout-menu-gap: --spacing(1.5);
     --layout-menu-inset: var(--layout-gutter);
     --layout-menu-back-inset: calc(var(--layout-menu-inset) - var(--layout-menu-gap));
