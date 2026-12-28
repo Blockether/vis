@@ -337,7 +337,7 @@ fn run_retried(
     let mut frames = ready(driver.request(call(messages))).unwrap();
     loop {
         match ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))).expect("frame") {
-            ProviderFrame::Reply(reply) => return reply.parts,
+            ProviderFrame::Reply(reply) => return reply.parts.to_vec(),
             ProviderFrame::Failure(error) => panic!("{error:?}"),
             ProviderFrame::Classified(error) => panic!("{error:?}"),
             ProviderFrame::Retry(retry) => retries.push(*retry),

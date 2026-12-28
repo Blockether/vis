@@ -167,7 +167,8 @@ impl Provider for Model {
                             text: r#"{"suggestion":"Run the tests"}"#.into(),
                         }
                         .into(),
-                    ],
+                    ]
+                    .into(),
                     ..Default::default()
                 };
                 Ok(
@@ -190,7 +191,7 @@ impl Provider for Model {
                     });
                 };
                 let reply = FinalResponse {
-                    parts: vec![Content::Text { text: text.into() }.into()],
+                    parts: vec![Content::Text { text: text.into() }.into()].into(),
                     usage,
                     finish: Some(canonical::FinishReason::Stop),
                     ..Default::default()
@@ -267,7 +268,7 @@ impl Provider for Model {
                 )
             };
             let reply = FinalResponse {
-                parts: vec![part.into()],
+                parts: vec![part.into()].into(),
                 usage: counted
                     .or(self.0.measured.get())
                     .map(|input| canonical::Usage {

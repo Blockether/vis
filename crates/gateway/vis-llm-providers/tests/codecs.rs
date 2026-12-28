@@ -274,7 +274,8 @@ fn responses_separate_summary_parts_and_fill_missing_deltas_once() {
         vec![
             thinking("**First**\n\n**Second**", &first.to_string()),
             thinking("\n\n**Third**", &second.to_string())
-        ],
+        ]
+        .into(),
     );
     let mut snapshot = responses::Stream::default();
     feed(
@@ -1082,7 +1083,7 @@ fn commentary_messages_are_paragraphs_across_deltas_and_snapshots() {
     assert_eq!(live, "One.\n\nTwo.\n\nThree.");
     assert_eq!(
         stream.response().parts,
-        vec![text("One."), text("\n\nTwo."), text("\n\nThree.")]
+        vec![text("One."), text("\n\nTwo."), text("\n\nThree.")].into()
     );
 }
 

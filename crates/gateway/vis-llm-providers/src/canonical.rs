@@ -178,7 +178,7 @@ struct Named {
 
 /// Clones share the parts and what was measured on them. A provider can change its own
 /// copy of a message.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Parts(
     Arc<Vec<Part>>,
@@ -371,7 +371,7 @@ impl Message {
         self
     }
 
-    pub fn new(role: Role, parts: Vec<Part>) -> Self {
+    pub fn new(role: Role, parts: impl Into<Parts>) -> Self {
         Self {
             role,
             parts: parts.into(),
@@ -597,7 +597,7 @@ pub struct GeneratedImage {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FinalResponse {
-    pub parts: Vec<Part>,
+    pub parts: Parts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generated_images: Vec<GeneratedImage>,
     pub usage: Option<Usage>,

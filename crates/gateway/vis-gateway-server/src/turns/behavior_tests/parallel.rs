@@ -83,7 +83,8 @@ impl ProviderStream for Talk {
                     text: self.text.clone(),
                 }
                 .into(),
-            ],
+            ]
+            .into(),
             finish: Some(canonical::FinishReason::Stop),
             ..Default::default()
         };

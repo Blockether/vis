@@ -505,7 +505,8 @@ mod tests {
         FinalResponse {
             parts: vec![Part::from(Content::Text {
                 text: "reply".into(),
-            })],
+            })]
+            .into(),
             finish: Some(FinishReason::Stop),
             continuation: vis_llm_providers::canonical::ContinuationFacts {
                 response_id: Some("message_1".into()),

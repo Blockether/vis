@@ -102,7 +102,7 @@ impl ProviderStream for Reply {
             }
         };
         Poll::Ready(Some(ProviderFrame::Reply(Box::new(FinalResponse {
-            parts: vec![content.into()],
+            parts: vec![content.into()].into(),
             finish: Some(FinishReason::Stop),
             ..Default::default()
         }))))

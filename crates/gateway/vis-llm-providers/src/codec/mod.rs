@@ -649,7 +649,8 @@ impl Output {
 
     fn response(&self) -> FinalResponse {
         let mut data = self.data.clone();
-        data.parts = self.slots.values().filter_map(|s| s.part.clone()).collect();
+        let parts = self.slots.values().filter_map(|slot| slot.part.clone());
+        data.parts = parts.collect::<Vec<_>>().into();
         data
     }
 

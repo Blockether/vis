@@ -412,7 +412,7 @@ fn gemini_signatures_replay_on_the_originating_parts() {
     assert_eq!(result.finish, Some(FinishReason::ToolCalls));
     input.messages.push(Message {
         role: Role::Assistant,
-        parts: result.parts.into(),
+        parts: result.parts,
         origin: result.route.map(Into::into),
         finish: result.finish,
     });

@@ -13,7 +13,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{HashMap, hash_map::Entry};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, hash_map::Entry},
+};
 use vis_contract::{
     activity::Projection,
     calls::{StoredCall, Unfinished},
@@ -24,7 +27,7 @@ use vis_contract::{
 };
 use vis_gateway_core::tool_output::inline;
 use vis_llm_providers::canonical::{
-    Content, FinishReason, GeneratedImage, Message, MessageKind, ModelFallback, Part, Role, Route,
+    Content, FinishReason, GeneratedImage, Message, MessageKind, ModelFallback, Parts, Role, Route,
     ToolCall, Usage,
 };
 
@@ -111,7 +114,7 @@ impl ToolResult {
     }
 
     /// One bounded stdout for the live wire and the saved transcript.
-    pub fn display_stdout(&self) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn display_stdout(&self) -> Option<Cow<'_, str>> {
         self.stdout
             .as_deref()
             .map(|raw| raw.trim_end_matches(whitespace))
@@ -695,19 +698,57 @@ fn turn_ending(turn: &Turn) -> Vec<Message> {
     messages
 }
 
-pub fn normalize_calls(parts: &mut [Part]) {
-    for part in parts {
-        if let Content::ToolCall(call) = &mut part.content {
-            if call.input.is_object() {
-                normalize_value(&mut call.input);
-            } else {
-                call.input = json!({});
-            }
+/// Replace the arguments of each call that Vis cannot run as they are.
+pub fn normalize_calls(parts: &mut Parts) {
+    for index in 0..parts.len() {
+        let call = parts.get(index).and_then(|part| part.content.call());
+        let Some(Cow::Owned(input)) = call.map(|call| call_input(&call.input)) else {
+            continue;
+        };
+        // The provider keeps the same parts for its next request, so a write copies them.
+        if let Some(part) = parts.get_mut(index)
+            && let Content::ToolCall(call) = &mut part.content
+        {
+            call.input = input;
         }
     }
 }
 
-pub(crate) fn normalize_value(value: &mut Value) {
+/// The arguments of a call without what a model can leave in them from its call format.
+pub(crate) fn call_input(input: &Value) -> Cow<'_, Value> {
+    if !input.is_object() {
+        return Cow::Owned(json!({}));
+    }
+    if is_normal(input) {
+        return Cow::Borrowed(input);
+    }
+    let mut input = input.clone();
+    normalize_value(&mut input);
+    Cow::Owned(input)
+}
+
+/// Whether `normalize_value` changes nothing.
+fn is_normal(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().all(|(key, value)| {
+            !value.as_str().is_some_and(protocol_leak)
+                && plain_key(key).is_none()
+                && is_normal(value)
+        }),
+        Value::Array(values) => values.iter().all(is_normal),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+    }
+}
+
+/// The name in a key such as `:name`.
+fn plain_key(key: &str) -> Option<&str> {
+    key.strip_prefix(':').filter(|name| {
+        let first = name.chars().next();
+        first.is_some_and(|first| first.is_alphabetic() || first == '_')
+    })
+}
+
+fn normalize_value(value: &mut Value) {
     match value {
         Value::Object(map) => {
             *map = std::mem::take(map)
@@ -717,15 +758,7 @@ pub(crate) fn normalize_value(value: &mut Value) {
                         return None;
                     }
                     normalize_value(&mut value);
-                    let key = key
-                        .strip_prefix(':')
-                        .filter(|s| {
-                            s.chars()
-                                .next()
-                                .is_some_and(|c| c.is_alphabetic() || c == '_')
-                        })
-                        .unwrap_or(&key)
-                        .to_owned();
+                    let key = plain_key(&key).map(str::to_owned).unwrap_or(key);
                     Some((key, value))
                 })
                 .collect();
@@ -828,6 +861,34 @@ mod tests {
             "forms": [{"call": call, "code": "", "finished_at": 1, "result": ToolResult::default()}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_a_wrong_call_copies_the_parts_of_a_reply() {
+        for (input, wanted) in [
+            (
+                json!({"code":"a = ':b'","list":["</invoke>",{"b":null}],":":1}),
+                None,
+            ),
+            (json!({":code":"a"}), Some(json!({"code":"a"}))),
+            (
+                json!({"code":"a","list":[{"b":"</invoke>"}]}),
+                Some(json!({"code":"a","list":[{}]})),
+            ),
+            (json!("code"), Some(json!({}))),
+        ] {
+            let call = ToolCall {
+                id: "a".into(),
+                name: "run".into(),
+                input: input.clone(),
+            };
+            let sent = Parts::from(vec![Content::ToolCall(call).into()]);
+            let mut parts = sent.clone();
+            normalize_calls(&mut parts);
+            assert_eq!(std::ptr::eq(&*parts, &*sent), wanted.is_none(), "{input}");
+            let call = parts[0].content.call().unwrap();
+            assert_eq!(call.input, wanted.unwrap_or(input));
+        }
     }
 
     #[test]

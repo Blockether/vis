@@ -448,7 +448,8 @@ fn only_complete_image_descriptions_can_be_cached() {
                         text: "blue".into(),
                     }
                     .into(),
-                ],
+                ]
+                .into(),
                 finish,
                 ..Default::default()
             },

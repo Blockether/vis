@@ -6,7 +6,7 @@ use vis_engine::{
     transcript::{Step, ToolResult, fold_message, project_history, text_message},
 };
 use vis_llm_providers::{
-    canonical::{CanonicalRequest, Content, Message, MessageKind, Role, Route, ToolCall},
+    canonical::{CanonicalRequest, Content, Message, MessageKind, Part, Role, Route, ToolCall},
     codec::{chat, messages, responses},
     presets::{ApiStyle, preset},
 };
@@ -155,7 +155,7 @@ fn step(id: &str, thinking: Option<Content>) -> [Message; 2] {
         name: "read".into(),
         input: json!({}),
     });
-    let parts = thinking.into_iter().chain([call]).map(Into::into).collect();
+    let parts: Vec<Part> = thinking.into_iter().chain([call]).map(Into::into).collect();
     let result = Content::ToolResult {
         id: id.into(),
         text: "read result".into(),

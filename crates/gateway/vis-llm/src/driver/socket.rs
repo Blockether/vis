@@ -267,7 +267,7 @@ impl ModelDriver {
         socket.history.extend_from_slice(&request.messages);
         socket.history.push(Message {
             role: Role::Assistant,
-            parts: reply.parts.clone().into(),
+            parts: reply.parts.clone(),
             origin: reply.route.clone().map(Arc::new),
             finish: reply.finish.clone(),
         });

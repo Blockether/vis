@@ -10,8 +10,8 @@ use crate::{
     reducer::{AnswerGate, Outcome, Reducer, Settled, Streamed, bounded, error_block},
     step_view::{Change, StepViews, Steps, form_block},
     transcript::{
-        Form, Step, ToolResult, answer_text, finish_replay, normalize_calls, progress_prose,
-        replay_current, text_message,
+        Form, Step, ToolResult, answer_text, call_input, finish_replay, normalize_calls,
+        progress_prose, replay_current, text_message,
     },
 };
 use serde::Deserialize;
@@ -1132,7 +1132,7 @@ impl<P: Policy> Driver<'_, P> {
         let route = reply.route.as_ref().or(request.route.as_ref());
         let mut assistant = Message {
             role: Role::Assistant,
-            parts: reply.parts.clone().into(),
+            parts: reply.parts.clone(),
             origin: route.cloned().map(Arc::new),
             finish: reply.finish.clone(),
         };
@@ -1365,10 +1365,7 @@ impl<P: Policy> Driver<'_, P> {
     fn wait_calls(&self, reply: &FinalResponse) {
         let calls = reply.parts.iter().filter_map(|part| part.content.call());
         let waiting = (0..).zip(calls).map(|(index, call)| {
-            let mut input = call.input.clone();
-            if input.is_object() {
-                crate::transcript::normalize_value(&mut input);
-            }
+            let input = call_input(&call.input);
             let source = input.get(&self.plan.source_key).and_then(Value::as_str);
             let mut block = self.block(index);
             block.status = StepStatus::Cancelled;

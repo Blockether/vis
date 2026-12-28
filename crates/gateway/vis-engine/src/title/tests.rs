@@ -57,7 +57,8 @@ fn a_title_that_arrives_after_the_project_changes_is_not_saved() {
                         text: r#"{"title":"Late title"}"#.into(),
                     }
                     .into(),
-                ],
+                ]
+                .into(),
                 ..FinalResponse::default()
             }))))
         }

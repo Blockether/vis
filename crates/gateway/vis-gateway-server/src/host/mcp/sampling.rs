@@ -202,7 +202,8 @@ mod tests {
                         text: "Hello".into(),
                     }
                     .into(),
-                ],
+                ]
+                .into(),
                 finish: self.1.clone(),
                 ..FinalResponse::default()
             };

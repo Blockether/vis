@@ -509,7 +509,7 @@ impl ThreadSample {
         Some(Self {
             assistant: Message {
                 role: Role::Assistant,
-                parts: reply.parts.clone().into(),
+                parts: reply.parts.clone(),
                 origin: Some(route.into()),
                 finish: reply.finish.clone(),
             }

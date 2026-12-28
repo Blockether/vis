@@ -293,7 +293,7 @@ fn reply(text: &str) -> Script {
 }
 fn finish(parts: Vec<Part>, finish: FinishReason) -> ProviderFrame {
     ProviderFrame::Reply(Box::new(FinalResponse {
-        parts,
+        parts: parts.into(),
         finish: Some(finish),
         route: Some(route("p")),
         usage: Some(Usage {

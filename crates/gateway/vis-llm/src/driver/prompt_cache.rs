@@ -266,7 +266,7 @@ impl Prepared<'_> {
         sent.messages.push(
             Message {
                 role: Role::Assistant,
-                parts: reply.parts.clone().into(),
+                parts: reply.parts.clone(),
                 origin: Some(self.route.clone().into()),
                 finish: reply.finish.clone(),
             }

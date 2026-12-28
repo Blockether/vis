@@ -479,7 +479,7 @@ mod fingerprint_tests {
             .collect();
         let mut whole = Message::new(
             Role::Assistant,
-            contents.into_iter().map(Part::from).collect(),
+            contents.into_iter().map(Part::from).collect::<Vec<_>>(),
         );
         whole.origin = Some(Arc::new(Route {
             provider: "p".into(),
