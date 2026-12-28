@@ -113,6 +113,30 @@ describe('a queued message delivered into the turn', () => {
     expect(stamp().querySelector('[data-queue-rule]')).toBeNull();
   });
 
+  // User report: only a normal message had a copy button, and its header was higher, so the text began lower.
+  it('has the header of a normal message, with a small copy button', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    try {
+      const { container } = render(<>
+        <UserMessage>Fix the slider.</UserMessage>
+        <StepTrace whole steps={storySteps([{ position: 2, user_input: [
+          { queued_turn_id: 'q-1', request: 'First.' }, { queued_turn_id: 'q-2', request: 'Second.' },
+        ] }])} />
+      </>);
+      const sent = container.querySelector('[data-transcript-message]')!.firstElementChild!;
+      const queued = bands(container)[0].firstElementChild!;
+      expect(queued.className).toBe(sent.className);
+      expect(sent).toHaveClass('h-[1lh]', 'mb-(--layout-hairline)');
+      const copies = [sent, queued].map((header) => header.querySelector('[data-slot="copy-button"]')!);
+      for (const copy of copies) expect(copy).toHaveClass('[&_svg]:size-(--vis-icon-mark)');
+      await act(async () => { fireEvent.click(copies[1]); });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('First.\n\nSecond.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('paints the message above the reasoning of the step it reached', () => {
     const { container } = render(<StepTrace steps={storySteps(iterations)} whole />);
 

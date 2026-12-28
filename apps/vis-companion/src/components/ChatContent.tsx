@@ -2474,12 +2474,14 @@ function DeliveredMessage({
 
 const requestBand = 'min-w-0 rounded-none bleed-band py-(--layout-sm) text-you-message-foreground';
 const requestArticle = `${requestBand} bg-code mt-(--layout-lg)`;
+// One line high, also with the taller time button of a phone, so the text of each message begins at the same place.
+const requestHeader = 'mb-(--layout-hairline) flex h-[1lh] items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number';
 const requestText = `block break-words type-request ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
  * start of a step, so they paint above that step's reasoning. They look like the
- * request bubble on a light tint, under one header: the author, then `(from queue)` and the time that
+ * request bubble on a light tint, under the same header: the author and copy, then `(from queue)` and the time that
  * the step began.
  */
 function DeliveredUserInputBand({
@@ -2498,9 +2500,9 @@ function DeliveredUserInputBand({
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div className={`${requestBand} bg-queued-surface queued-gaps`} data-search-side="request" data-transcript-user-input>
-      {/* One line high, also with the taller time button of a phone: the space above the header equals the space below the text. */}
-      <div className="mb-(--layout-hairline) flex h-[1lh] items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
-        {only && <span className="text-code-syntax-number" data-message-author>{only}</span>}
+      <div className={requestHeader}>
+        {only && <span data-message-author>{only}</span>}
+        <MessageActions isInHeader text={messages.map((message) => userCopyText(parseUserMessage(deliveredText(message)))).join('\n\n')} />
         <span className="ml-auto flex items-center gap-(--layout-gap) emphasis-regular text-dialog-hint" data-queued-stamp>
           <span>(from queue)</span>
           {deliveredAt != null && <span aria-hidden="true" className="h-3.5 border-l border-field-edge" data-queue-rule />}
@@ -4403,12 +4405,16 @@ function TapTime({ date }: { date: Date }) {
 
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
-const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)';
+const messageActionBase =
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:h-(--vis-touch-target) after:w-8 hover:bg-transparent hover:text-accent-ink mouse:size-auto';
+const messageAction = `${messageActionBase} [&_svg]:size-(--vis-icon-row) [&_.fork-mark]:size-(--vis-icon-row)`;
+/** Beside the small author name of a request. */
+const headerAction = `${messageActionBase} [&_svg]:size-(--vis-icon-mark)`;
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
-function MessageActions({ text, base, onFork, isForking = false }: {
+function MessageActions({ text, base, onFork, isForking = false, isInHeader = false }: {
   text: string;
+  isInHeader?: boolean;
   /** The gateway of an agent answer. Only an answer can go to a Council. */
   base?: string;
   onFork?: () => void;
@@ -4417,7 +4423,7 @@ function MessageActions({ text, base, onFork, isForking = false }: {
   if (!text && !onFork) return null;
   return (
     <div className="flex shrink-0 items-center icon-row" data-message-actions>
-      {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
+      {text && <CopyButton value={text} label="Copy message" size="sm" className={isInHeader ? headerAction : messageAction} />}
       {text && base && <ShareToCouncil text={text} base={base} className={messageAction} />}
       {onFork && (
         <Button
@@ -5808,9 +5814,9 @@ function UserMessageHeading({ position, createdAt, parts, author }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-(--layout-hairline) flex min-h-6 flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number">
+    <div className={requestHeader}>
       <span data-message-author>{author}</span>
-      <MessageActions text={userCopyText(parts)} />
+      <MessageActions isInHeader text={userCopyText(parts)} />
       <div className="ml-auto">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
       </div>
