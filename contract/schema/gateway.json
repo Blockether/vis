@@ -11692,73 +11692,79 @@
       "type": "string",
       "pattern": "^[a-zA-Z0-9_-]{1,64}$"
     },
+    "generation_model": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/generation_model_id"
+        },
+        "projector": {
+          "type": "boolean"
+        },
+        "backend": {
+          "$ref": "#/$defs/generation_backend_id"
+        },
+        "available": {
+          "type": "boolean",
+          "description": "The backend is ready. This does not test the model weights."
+        }
+      },
+      "required": [
+        "id",
+        "projector",
+        "backend",
+        "available"
+      ],
+      "additionalProperties": false
+    },
+    "generation_backend": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/generation_backend_id"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "media": {
+          "type": "boolean"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "available",
+        "media",
+        "devices",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "generation_models": {
       "type": "object",
       "properties": {
         "models": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/generation_model_id"
-              },
-              "projector": {
-                "type": "boolean"
-              },
-              "backend": {
-                "$ref": "#/$defs/generation_backend_id"
-              },
-              "available": {
-                "type": "boolean",
-                "description": "The backend is ready. This does not test the model weights."
-              }
-            },
-            "required": [
-              "id",
-              "projector",
-              "backend",
-              "available"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/generation_model"
           }
         },
         "backends": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/generation_backend_id"
-              },
-              "available": {
-                "type": "boolean"
-              },
-              "media": {
-                "type": "boolean"
-              },
-              "devices": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_-]*$"
-                }
-              },
-              "reason": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "id",
-              "available",
-              "media",
-              "devices",
-              "reason"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/generation_backend"
           }
         }
       },
@@ -23377,6 +23383,150 @@
       ],
       "additionalProperties": true
     },
+    "decision_routing": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "model_ref": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "precision": {
+          "$ref": "#/$defs/decision_precision"
+        }
+      },
+      "required": [
+        "model",
+        "model_ref",
+        "precision"
+      ],
+      "additionalProperties": true
+    },
+    "decision_result": {
+      "description": "The answer to one question.",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Yes or no.",
+          "properties": {
+            "type": {
+              "const": "noul"
+            },
+            "noul": {
+              "description": "The probability of yes.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "type",
+            "noul",
+            "confidence"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "One label of the criteria.",
+          "properties": {
+            "type": {
+              "const": "choice"
+            },
+            "choice": {
+              "type": "string"
+            },
+            "probabilities": {
+              "description": "The probability of each label.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "type",
+            "choice",
+            "probabilities",
+            "confidence"
+          ]
+        },
+        {
+          "type": "object",
+          "description": "A place on the scale of the criteria.",
+          "properties": {
+            "type": {
+              "const": "score"
+            },
+            "score": {
+              "description": "The mean index of the scale, from 0.",
+              "type": "number",
+              "minimum": 0
+            },
+            "legend": {
+              "description": "The text of each label.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "probabilities": {
+              "description": "The probability of each label.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "type",
+            "score",
+            "legend",
+            "probabilities",
+            "confidence"
+          ]
+        }
+      ]
+    },
+    "decision_usage": {
+      "type": "object",
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens"
+      ]
+    },
     "decision_answer": {
       "type": "object",
       "properties": {
@@ -23384,35 +23534,24 @@
           "type": "string"
         },
         "routing": {
-          "type": "object",
-          "properties": {
-            "model": {
-              "type": "string"
-            },
-            "model_ref": {
-              "type": "string"
-            },
-            "precision": {
-              "$ref": "#/$defs/decision_precision"
-            }
-          },
-          "required": [
-            "model",
-            "model_ref"
-          ],
-          "additionalProperties": true
+          "$ref": "#/$defs/decision_routing"
         },
         "answers": {
-          "type": "object"
+          "description": "The answer of each question, by the id of the question.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/decision_result"
+          }
         },
         "usage": {
-          "type": "object"
+          "$ref": "#/$defs/decision_usage"
         }
       },
       "required": [
         "model",
         "routing",
-        "answers"
+        "answers",
+        "usage"
       ],
       "additionalProperties": true
     },

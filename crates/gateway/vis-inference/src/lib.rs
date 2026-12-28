@@ -65,9 +65,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
-use vis_contract::voice::{
-    ModelTerms, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice,
-    VoiceEdit,
+use vis_contract::{
+    decisions::DecisionAnswer,
+    generation::{Generation, GenerationModels},
+    voice::{
+        ModelTerms, SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice,
+        VoiceEdit,
+    },
 };
 use vis_gateway_core::{
     ApiError,
@@ -503,17 +507,20 @@ fn terms(rows: &[&Asset]) -> Vec<ModelTerms> {
 }
 
 impl Inference for NativeInference {
-    fn generate(&self, input: vis_gateway_core::ports::LocalGeneration) -> ApiFuture<'_, Value> {
+    fn generate(
+        &self,
+        input: vis_gateway_core::ports::LocalGeneration,
+    ) -> ApiFuture<'_, Generation> {
         Box::pin(self.generation.clone().run(input))
     }
-    fn generation_models(&self) -> ApiFuture<'_, Value> {
+    fn generation_models(&self) -> ApiFuture<'_, GenerationModels> {
         Box::pin(self.generation.clone().list())
     }
 
     fn decide(
         &self,
         request: vis_gateway_core::ports::LocalDecision,
-    ) -> vis_gateway_core::ports::DecisionFuture<'_, Value> {
+    ) -> vis_gateway_core::ports::DecisionFuture<'_, DecisionAnswer> {
         let decisions = self.decisions.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || decisions.predict(request))
@@ -1096,22 +1103,23 @@ mod tests {
         let model = "d3-edge";
         assert!(port.decisions.residency(model, precision).installed);
         let predict = |state: &str, questions| {
-            let result = port
-                .decisions
-                .predict(LocalDecision {
-                    model_ref: model.into(),
-                    model_id: model.into(),
-                    revision: None,
-                    precision,
-                    input: DecisionInput {
-                        model: model.into(),
-                        state: json!(state),
-                        images: Vec::new(),
-                        files: Vec::new(),
-                        questions,
-                    },
-                })
-                .expect("predict with the pinned Q8 model");
+            let result = json!(
+                port.decisions
+                    .predict(LocalDecision {
+                        model_ref: model.into(),
+                        model_id: model.into(),
+                        revision: None,
+                        precision,
+                        input: DecisionInput {
+                            model: model.into(),
+                            state: json!(state),
+                            images: Vec::new(),
+                            files: Vec::new(),
+                            questions,
+                        },
+                    })
+                    .expect("predict with the pinned Q8 model")
+            );
             assert_eq!(result["model"], model);
             assert_eq!(result["usage"]["output_tokens"], 0);
             result
@@ -1195,27 +1203,28 @@ mod tests {
         let media = env_path("VIS_INFERENCE_TEST_MEDIA");
         for model in ["d1-omni-600M", "d1-3B"] {
             let predict = |state, images, files, instructions, criteria| {
-                let result = port
-                    .decisions
-                    .predict(LocalDecision {
-                        model_ref: model.to_owned(),
-                        model_id: model.to_owned(),
-                        revision: None,
-                        precision: Precision::Int8,
-                        input: DecisionInput {
-                            model: model.to_owned(),
-                            state,
-                            images,
-                            files,
-                            questions: vec![DecisionQuestion {
-                                id: "test".into(),
-                                kind: QuestionKind::Choice,
-                                instructions,
-                                criteria,
-                            }],
-                        },
-                    })
-                    .expect("predict with the installed Liquid model");
+                let result = json!(
+                    port.decisions
+                        .predict(LocalDecision {
+                            model_ref: model.to_owned(),
+                            model_id: model.to_owned(),
+                            revision: None,
+                            precision: Precision::Int8,
+                            input: DecisionInput {
+                                model: model.to_owned(),
+                                state,
+                                images,
+                                files,
+                                questions: vec![DecisionQuestion {
+                                    id: "test".into(),
+                                    kind: QuestionKind::Choice,
+                                    instructions,
+                                    criteria,
+                                }],
+                            },
+                        })
+                        .expect("predict with the installed Liquid model")
+                );
                 assert_eq!(result["model"], model);
                 assert_eq!(result["usage"]["output_tokens"], 0);
                 result["answers"]["test"]["choice"].clone()

@@ -4,9 +4,13 @@ use crate::{ApiError, services::ApiFuture};
 use futures_core::Stream;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::pin::Pin;
+use std::{collections::BTreeMap, pin::Pin};
+pub use vis_contract::decisions::Precision;
 use vis_contract::{
-    decisions::DecisionModelResidency,
+    decisions::{
+        DecisionAnswer, DecisionModelResidency, DecisionResult, DecisionRouting, DecisionUsage,
+    },
+    generation::{Generation, GenerationModels},
     voice::{
         SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
         VoiceLimits,
@@ -84,11 +88,6 @@ pub struct Residency {
     pub state: DecisionModelResidency,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Precision {
-    Int8,
-}
-
 #[derive(Clone, Debug)]
 pub struct DecisionQuestion {
     pub id: String,
@@ -130,6 +129,30 @@ pub struct LocalDecision {
     pub model_id: String,
     pub revision: Option<String>,
     pub precision: Precision,
+}
+
+impl LocalDecision {
+    /// The answer to this request, with the model that gave it.
+    pub fn answer(
+        &self,
+        answers: BTreeMap<String, DecisionResult>,
+        input_tokens: u64,
+    ) -> DecisionAnswer {
+        DecisionAnswer {
+            model: self.model_id.clone(),
+            routing: DecisionRouting {
+                model: self.input.model.clone(),
+                model_ref: self.model_ref.clone(),
+                revision: self.revision.clone(),
+                precision: self.precision,
+            },
+            answers,
+            usage: DecisionUsage {
+                input_tokens,
+                output_tokens: 0,
+            },
+        }
+    }
 }
 
 /// Decision refusers do not include request text or model paths in public errors.
@@ -366,11 +389,11 @@ pub fn remote_engine(engine: &str) -> bool {
 /// Reads must not load a model or start a download. Preparation starts only on
 /// request. Work owns its inputs.
 pub trait Inference: Send + Sync {
-    fn generate(&self, _input: LocalGeneration) -> ApiFuture<'_, Value> {
+    fn generate(&self, _input: LocalGeneration) -> ApiFuture<'_, Generation> {
         unavailable()
     }
 
-    fn generation_models(&self) -> ApiFuture<'_, Value> {
+    fn generation_models(&self) -> ApiFuture<'_, GenerationModels> {
         unavailable()
     }
 
@@ -470,7 +493,7 @@ pub trait Inference: Send + Sync {
         Box::pin(async { Ok(Residency::default()) })
     }
     /// Return the contract decision answer or a typed decision refusal.
-    fn decide(&self, _request: LocalDecision) -> DecisionFuture<'_, Value> {
+    fn decide(&self, _request: LocalDecision) -> DecisionFuture<'_, DecisionAnswer> {
         Box::pin(async {
             Err(DecisionRefusal::Unavailable(
                 "Decision model runtime is not available".into(),

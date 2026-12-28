@@ -15,7 +15,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 use vis_contract::{
     decisions::{DecisionModel, DecisionModelVariants, DecisionModelVariantsInt8, DecisionModels},
     foreign,
@@ -193,35 +193,63 @@ fn text(value: &Value) -> String {
         .map_or_else(|| value.to_string(), str::to_owned)
 }
 
-fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
-    let state = request.get("state").ok_or(Refusal::InvalidRequest)?;
+/// The body of a request. A field that is there must be right, so null is no absent field.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Body {
+    #[serde(default = "default_model")]
+    model: String,
+    #[serde(default = "default_precision")]
+    precision: Precision,
+    #[serde(default, deserialize_with = "foreign::given")]
+    state: Option<Value>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    questions: Option<Value>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    task: Option<Value>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    criteria: Option<Value>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    images: Option<Value>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    files: Option<Value>,
+}
+
+fn default_model() -> String {
+    DEFAULT_MODEL.into()
+}
+
+const fn default_precision() -> Precision {
+    Precision::Int8
+}
+
+fn input(request: Body) -> Result<DecisionInput, Refusal> {
+    let Body { model, state, .. } = request;
+    let state = state.ok_or(Refusal::InvalidRequest)?;
     if !(state.is_null() || state.is_string() || state.is_array() || state.is_object()) {
         return Err(Refusal::InvalidRequest);
     }
-    let state_text = text(state);
+    let state_text = text(&state);
     if state_text.encode_utf16().count() > 65536 {
         return Err(Refusal::InvalidRequest);
     }
-    let questions = match (
-        request.get("task"),
-        request.get("questions"),
-        request.get("criteria"),
-    ) {
-        (Some(task), None, criteria) => vec![preset(task, criteria)?],
+    let questions = match (&request.task, &request.questions, &request.criteria) {
+        (Some(task), None, criteria) => vec![preset(task, criteria.as_ref())?],
         (None, Some(questions), None) => custom_questions(questions)?,
         _ => return Err(Refusal::InvalidRequest),
     };
     if model == DEFAULT_MODEL
         && (request
-            .get("images")
+            .images
+            .as_ref()
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
-            || request.get("files").is_some())
+            || request.files.is_some())
     {
         return Err(Refusal::InvalidRequest);
     }
-    let images = inference_media::images(request.get("images")).ok_or(Refusal::InvalidRequest)?;
-    let files = match request.get("files") {
+    let images = inference_media::images(request.images.as_ref()).ok_or(Refusal::InvalidRequest)?;
+    let files = match request.files {
         None => Vec::new(),
         Some(value) => value
             .as_array()
@@ -238,7 +266,7 @@ fn input(model: String, request: &Value) -> Result<DecisionInput, Refusal> {
     }
     Ok(DecisionInput {
         model,
-        state: state.clone(),
+        state,
         images,
         files,
         questions,
@@ -327,68 +355,44 @@ fn decide<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 .public(message)
                 .extra("reason", "request-too-large"));
         }
-        let body: Value = serde_json::from_slice(&bytes).map_err(|_| Refusal::InvalidRequest)?;
-        let fields = body.as_object().ok_or(Refusal::InvalidRequest)?;
-        if fields.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "model"
-                    | "precision"
-                    | "state"
-                    | "questions"
-                    | "task"
-                    | "criteria"
-                    | "images"
-                    | "files"
-            )
-        }) || fields.get("precision").is_some_and(|value| value != "int8")
-        {
-            return Err(Refusal::InvalidRequest.into());
-        }
-        let name = match body.get("model") {
-            None => DEFAULT_MODEL,
-            Some(value) => value.as_str().ok_or(Refusal::InvalidRequest)?,
-        };
+        let body: Body = serde_json::from_slice(&bytes).map_err(|_| Refusal::InvalidRequest)?;
+        let precision = body.precision;
         let (name, revision) = PINNED
             .iter()
-            .find(|row| row.0 == name)
+            .find(|row| row.0 == body.model)
             .ok_or(Refusal::UnknownModel)?;
-        let input = input((*name).into(), &body)?;
+        let input = input(body)?;
         if !residency(g, name).await?.installed {
             if *name == DEFAULT_MODEL && !input.images.is_empty() {
                 return Err(Refusal::ProjectorNotInstalled.into());
             }
             return Err(Refusal::ModelNotInstalled.into());
         }
-        let answer = if input.questions.is_empty() {
-            json!({
-                "model": name,
-                "routing": {"model": name, "model_ref": name, "revision": revision, "precision": "int8"},
-                "answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0},
-            })
-        } else {
-            let local = g
-                .services()
-                .inference
-                .as_deref()
-                .ok_or(Refusal::ModelNotInstalled)?;
-            local
-                .decide(LocalDecision {
-                    input,
-                    model_ref: (*name).into(),
-                    model_id: (*name).into(),
-                    revision: Some((*revision).into()),
-                    precision: Precision::Int8,
-                })
-                .await?
+        let work = LocalDecision {
+            input,
+            model_ref: (*name).into(),
+            model_id: (*name).into(),
+            revision: Some((*revision).into()),
+            precision,
         };
-        Ok(Response::json(200, &answer))
+        if work.input.questions.is_empty() {
+            return answer(200, work.answer(BTreeMap::new(), 0));
+        }
+        let local = g.services().inference.as_deref();
+        let local = local.ok_or(Refusal::ModelNotInstalled)?;
+        answer(200, local.decide(work).await?)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asked(model: &str, request: &Value) -> Result<DecisionInput, Refusal> {
+        let mut body: Body = serde_json::from_value(request.clone()).unwrap();
+        body.model = model.into();
+        input(body)
+    }
 
     #[test]
     fn decision_media_arrives_as_bytes_in_request_order() {
@@ -397,11 +401,8 @@ mod tests {
             "task": "completion",
             "images": ["data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/"]
         });
-        let images = input(OMNI.into(), &request).unwrap().images;
-        assert_eq!(
-            input(DEFAULT_MODEL.into(), &request).unwrap().images,
-            images
-        );
+        let images = asked(OMNI, &request).unwrap().images;
+        assert_eq!(asked(DEFAULT_MODEL, &request).unwrap().images, images);
         assert_eq!(
             images,
             vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()]
@@ -412,7 +413,7 @@ mod tests {
             "task": "completion",
             "files": ["data:audio/wav;base64,UklGRgAAAABXQVZF"]
         });
-        let files = input(OMNI.into(), &request).unwrap().files;
+        let files = asked(OMNI, &request).unwrap().files;
         assert_eq!(files, vec![b"RIFF\0\0\0\0WAVE".to_vec()]);
     }
 
@@ -430,7 +431,7 @@ mod tests {
         ] {
             let request = json!({"state": null, "task": "completion", "images": [uri]});
             assert_eq!(
-                input(OMNI.into(), &request).unwrap_err(),
+                asked(OMNI, &request).unwrap_err(),
                 Refusal::InvalidRequest,
                 "{uri}"
             );

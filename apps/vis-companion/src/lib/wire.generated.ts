@@ -20,8 +20,6 @@
 //   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/activity
 //   gateway.json/$defs/client_extensions/properties/extensions/items/properties/symbols/items/properties/contract
 //   gateway.json/$defs/client_lease/properties/extensions/properties/packages/items
-//   gateway.json/$defs/decision_answer/properties/answers
-//   gateway.json/$defs/decision_answer/properties/usage
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/0/properties/instructions/items
 //   gateway.json/$defs/decision_request/properties/questions/additionalProperties/oneOf/1/properties/instructions
@@ -832,21 +830,25 @@ export type GenerationBackendId = 'llama.cpp' | 'mlx';
 
 export type GenerationModelId = string;
 
+export interface GenerationModel {
+  id: GenerationModelId;
+  projector: boolean;
+  backend: GenerationBackendId;
+  /** The backend is ready. */
+  available: boolean;
+}
+
+export interface GenerationBackend {
+  id: GenerationBackendId;
+  available: boolean;
+  media: boolean;
+  devices: string[];
+  reason: string | null;
+}
+
 export interface GenerationModels {
-  models: {
-    id: GenerationModelId;
-    projector: boolean;
-    backend: GenerationBackendId;
-    /** The backend is ready. */
-    available: boolean;
-  }[];
-  backends: {
-    id: GenerationBackendId;
-    available: boolean;
-    media: boolean;
-    devices: string[];
-    reason: string | null;
-  }[];
+  models: GenerationModel[];
+  backends: GenerationBackend[];
 }
 
 export interface GenerationRequest {
@@ -4042,15 +4044,50 @@ export interface DecisionModel {
   notice?: string;
 }
 
+export interface DecisionRouting {
+  model: string;
+  model_ref: string;
+  revision?: string;
+  precision: DecisionPrecision;
+}
+
+/** The answer to one question. */
+export type DecisionResult =
+  | {
+      type: 'noul';
+      /** The probability of yes. */
+      noul: number;
+      confidence: number;
+    }
+  | {
+      type: 'choice';
+      choice: string;
+      /** The probability of each label. */
+      probabilities: { [key: string]: number };
+      confidence: number;
+    }
+  | {
+      type: 'score';
+      /** The mean index of the scale, from 0. */
+      score: number;
+      /** The text of each label. */
+      legend: { [key: string]: string };
+      /** The probability of each label. */
+      probabilities: { [key: string]: number };
+      confidence: number;
+    };
+
+export interface DecisionUsage {
+  input_tokens: number;
+  output_tokens: number;
+}
+
 export interface DecisionAnswer {
   model: string;
-  routing: {
-    model: string;
-    model_ref: string;
-    precision?: DecisionPrecision;
-  };
-  answers: { [key: string]: JsonValue };
-  usage?: { [key: string]: JsonValue };
+  routing: DecisionRouting;
+  /** The answer of each question, by the id of the question. */
+  answers: { [key: string]: DecisionResult };
+  usage: DecisionUsage;
 }
 
 /** The bytes of an MCP App attachment (media type application/vnd.vis.mcp-app+json): the app that one tool call opened, as a surface hosts it. */

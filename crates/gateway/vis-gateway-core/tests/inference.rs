@@ -4,7 +4,7 @@
 use futures_core::Stream;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     future::poll_fn,
     pin::Pin,
     sync::{
@@ -14,9 +14,13 @@ use std::{
     task::{Context, Poll},
 };
 use vis_codec::lock::Lock;
-use vis_contract::voice::{
-    SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechPhase, SpeechVoice,
-    VoiceEdit, VoiceLiveStart,
+use vis_contract::{
+    decisions::DecisionAnswer,
+    generation::{Generation, GenerationModels},
+    voice::{
+        SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechPhase, SpeechVoice,
+        VoiceEdit, VoiceLiveStart,
+    },
 };
 use vis_gateway_core::{
     Body, Config, Gateway, Ports, Request, Response,
@@ -34,6 +38,10 @@ use vis_testkit::assert_schema;
 const SID: &str = "00000000-0000-4000-8000-000000000022";
 const VID: &str = "00000000-0000-4000-8000-000000000033";
 const CLIENT: &str = "00000000-0000-4000-8000-000000000044";
+
+fn typed<T: serde::de::DeserializeOwned>(answer: Value) -> T {
+    serde_json::from_value(answer).unwrap()
+}
 
 struct StoredSession {
     archived: bool,
@@ -515,9 +523,9 @@ fn generation_dispatches_validated_requests_and_lists_models() {
     #[derive(Default)]
     struct Generator(Lock<Vec<LocalGeneration>>);
     impl Inference for Generator {
-        fn generation_models(&self) -> ApiFuture<'_, Value> {
+        fn generation_models(&self) -> ApiFuture<'_, GenerationModels> {
             Box::pin(async {
-                Ok(json!({
+                Ok(typed(json!({
                     "models":[
                         {"id":"test_1-a","projector":true,"backend":"llama.cpp","available":true},
                         {"id":"other","projector":false,"backend":"mlx","available":false}
@@ -526,12 +534,16 @@ fn generation_dispatches_validated_requests_and_lists_models() {
                         {"id":"llama.cpp","available":true,"media":false,"devices":["cpu"],"reason":null},
                         {"id":"mlx","available":false,"media":false,"devices":[],"reason":"Not installed"}
                     ]
-                }))
+                })))
             })
         }
-        fn generate(&self, input: LocalGeneration) -> ApiFuture<'_, Value> {
+        fn generate(&self, input: LocalGeneration) -> ApiFuture<'_, Generation> {
             self.0.lock().push(input);
-            Box::pin(async { Ok(json!({"text":"hello","prompt_tokens":12,"generated_tokens":1})) })
+            Box::pin(async {
+                Ok(typed(
+                    json!({"text":"hello","prompt_tokens":12,"generated_tokens":1}),
+                ))
+            })
         }
     }
     refusal(
@@ -912,7 +924,7 @@ impl Inference for Models {
             })
         })
     }
-    fn decide(&self, work: LocalDecision) -> DecisionFuture<'_, Value> {
+    fn decide(&self, work: LocalDecision) -> DecisionFuture<'_, DecisionAnswer> {
         Box::pin(async move {
             assert_eq!(work.model_id, "d3-edge");
             assert_eq!(work.precision, Precision::Int8);
@@ -937,9 +949,7 @@ impl Inference for Models {
                 other => panic!("unexpected question: {other}"),
             }
             if q.id != "check" {
-                return Ok(
-                    json!({"model":work.model_id,"routing":{"model":work.input.model,"model_ref":work.model_ref,"precision":"int8"},"answers":{}}),
-                );
+                return Ok(work.answer(BTreeMap::new(), 0));
             }
             self.record("decision");
             if work.input.state == "shutdown" {

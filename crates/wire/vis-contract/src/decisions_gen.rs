@@ -7,6 +7,22 @@ crate::vocab::vocabulary! {
         Loading => "loading",
         Ready => "ready",
     }
+    /// Bounds: `default` `int8`.
+    /// `gateway.json` `/$defs/decision_precision`.
+    Precision {
+        Int8 => "int8",
+    }
+}
+
+/// `gateway.json` `/$defs/decision_answer`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionAnswer {
+    pub model: String,
+    pub routing: DecisionRouting,
+    /// The answer of each question, by the id of the question.
+    pub answers: std::collections::BTreeMap<String, DecisionResult>,
+    pub usage: DecisionUsage,
 }
 
 /// `gateway.json` `/$defs/decision_model`.
@@ -74,4 +90,137 @@ pub struct DecisionModelVariantsInt8 {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DecisionModels {
     pub models: Vec<DecisionModel>,
+}
+
+/// The answer to one question.
+/// `gateway.json` `/$defs/decision_result`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", try_from = "DecisionResultFields")]
+pub enum DecisionResult {
+    /// Yes or no.
+    /// Other keys are allowed. This type drops them.
+    #[serde(rename = "noul")]
+    Noul {
+        /// The probability of yes.
+        /// Bounds: `minimum` 0, `maximum` 1.
+        noul: f64,
+        /// Bounds: `minimum` 0, `maximum` 1.
+        confidence: f64,
+    },
+    /// One label of the criteria.
+    /// Other keys are allowed. This type drops them.
+    #[serde(rename = "choice")]
+    Choice {
+        choice: String,
+        /// The probability of each label.
+        probabilities: std::collections::BTreeMap<String, f64>,
+        /// Bounds: `minimum` 0, `maximum` 1.
+        confidence: f64,
+    },
+    /// A place on the scale of the criteria.
+    /// Other keys are allowed. This type drops them.
+    #[serde(rename = "score")]
+    Score {
+        /// The mean index of the scale, from 0.
+        /// Bounds: `minimum` 0.
+        score: f64,
+        /// The text of each label.
+        legend: std::collections::BTreeMap<String, String>,
+        /// The probability of each label.
+        probabilities: std::collections::BTreeMap<String, f64>,
+        /// Bounds: `minimum` 0, `maximum` 1.
+        confidence: f64,
+    },
+}
+
+#[derive(serde::Deserialize)]
+enum DecisionResultWord {
+    #[serde(rename = "noul")]
+    Noul,
+    #[serde(rename = "choice")]
+    Choice,
+    #[serde(rename = "score")]
+    Score,
+}
+
+/// The fields of each `DecisionResult`.
+#[derive(serde::Deserialize)]
+struct DecisionResultFields {
+    r#type: DecisionResultWord,
+    noul: Option<serde_json::Value>,
+    confidence: Option<f64>,
+    choice: Option<serde_json::Value>,
+    probabilities: Option<serde_json::Value>,
+    score: Option<serde_json::Value>,
+    legend: Option<serde_json::Value>,
+}
+
+impl DecisionResultFields {
+    fn into_noul(self) -> Result<DecisionResult, String> {
+        Ok(DecisionResult::Noul {
+            noul: crate::open::needed_field(self.noul, "noul")?,
+            confidence: crate::open::needed(self.confidence, "confidence")?,
+        })
+    }
+
+    fn into_choice(self) -> Result<DecisionResult, String> {
+        Ok(DecisionResult::Choice {
+            choice: crate::open::needed_field(self.choice, "choice")?,
+            probabilities: crate::open::needed_field(self.probabilities, "probabilities")?,
+            confidence: crate::open::needed(self.confidence, "confidence")?,
+        })
+    }
+
+    fn into_score(self) -> Result<DecisionResult, String> {
+        Ok(DecisionResult::Score {
+            score: crate::open::needed_field(self.score, "score")?,
+            legend: crate::open::needed_field(self.legend, "legend")?,
+            probabilities: crate::open::needed_field(self.probabilities, "probabilities")?,
+            confidence: crate::open::needed(self.confidence, "confidence")?,
+        })
+    }
+}
+
+impl TryFrom<DecisionResultFields> for DecisionResult {
+    type Error = String;
+
+    fn try_from(fields: DecisionResultFields) -> Result<Self, String> {
+        match fields.r#type {
+            DecisionResultWord::Noul => fields.into_noul(),
+            DecisionResultWord::Choice => fields.into_choice(),
+            DecisionResultWord::Score => fields.into_score(),
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/decision_routing`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionRouting {
+    pub model: String,
+    pub model_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    pub precision: Precision,
+}
+
+impl DecisionRouting {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(model: String, model_ref: String, precision: Precision) -> Self {
+        Self {
+            model,
+            model_ref,
+            revision: None,
+            precision,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/decision_usage`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DecisionUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }

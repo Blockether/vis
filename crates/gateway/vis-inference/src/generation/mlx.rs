@@ -1,6 +1,6 @@
 //! One local MLX process per resident model. Never search PATH or pass prompts in argv.
-use serde_json::Value;
 use std::{path::Path, sync::atomic::AtomicBool};
+use vis_contract::generation::Generation;
 use vis_gateway_core::ports::LocalGeneration;
 
 const UNAVAILABLE: &str = "MLX requires vis-mlx and Metal on Apple Silicon";
@@ -43,14 +43,14 @@ impl Worker {
         input: &LocalGeneration,
         raw: bool,
         cancel: &AtomicBool,
-    ) -> Result<Value, String> {
+    ) -> Result<Generation, String> {
         let _ = (input, raw, cancel);
         Err(UNAVAILABLE.into())
     }
 }
 
 #[cfg(unix)]
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::{
     io::{self, Read, Write},
@@ -70,6 +70,32 @@ const INVALID: &str = "Invalid MLX response";
 const POLL: Duration = Duration::from_millis(10);
 #[cfg(unix)]
 const MAX_LINE: usize = 1024 * 1024;
+
+/// What the helper reads for one text.
+#[cfg(unix)]
+#[derive(Serialize)]
+struct Job<'a> {
+    prompt: &'a str,
+    max_tokens: i32,
+    temperature: f32,
+    raw: bool,
+}
+
+/// What the helper writes when it only looks for devices.
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Devices {
+    devices: Vec<String>,
+}
+
+/// What the helper writes in place of a text. The message may include a local path or a prompt.
+#[cfg(unix)]
+#[derive(Deserialize)]
+struct Failure {
+    #[serde(rename = "error")]
+    _private: String,
+}
 
 #[cfg(unix)]
 impl Drop for Worker {
@@ -107,10 +133,11 @@ impl Worker {
     fn devices(&mut self) -> Result<Vec<String>, String> {
         self.socket.shutdown(Shutdown::Write).map_err(|_| FAILED)?;
         let reply = self.exchange(&[], &AtomicBool::new(false), Duration::from_secs(5))?;
-        if reply != json!({"devices":["metal"]}) {
+        let Devices { devices } = serde_json::from_slice(&reply).map_err(|_| UNAVAILABLE)?;
+        if devices != ["metal"] {
             return Err(UNAVAILABLE.into());
         }
-        Ok(vec!["metal".into()])
+        Ok(devices)
     }
 
     pub(super) fn generate(
@@ -118,7 +145,7 @@ impl Worker {
         input: &LocalGeneration,
         raw: bool,
         cancel: &AtomicBool,
-    ) -> Result<Value, String> {
+    ) -> Result<Generation, String> {
         if !input.media.is_empty()
             || input.audio
             || input.prompt.len() > 65536
@@ -129,18 +156,17 @@ impl Worker {
         {
             return Err("Invalid MLX text request".into());
         }
-        let mut line = json!({
-            "prompt": input.prompt,
-            "max_tokens": input.max_tokens,
-            "temperature": input.temperature,
-            "raw": raw,
-        })
-        .to_string()
-        .into_bytes();
+        let job = Job {
+            prompt: &input.prompt,
+            max_tokens: input.max_tokens,
+            temperature: input.temperature,
+            raw,
+        };
+        let mut line = serde_json::to_vec(&job).map_err(|_| FAILED)?;
         line.push(b'\n');
         let result = self
             .exchange(&line, cancel, Duration::from_secs(300))
-            .and_then(|reply| validate(reply, input.max_tokens));
+            .and_then(|line| read(&line, input.max_tokens));
         if result.is_err() {
             // A late response must never become the next request's answer.
             self.stop();
@@ -153,7 +179,7 @@ impl Worker {
         mut request: &[u8],
         cancel: &AtomicBool,
         timeout: Duration,
-    ) -> Result<Value, String> {
+    ) -> Result<Vec<u8>, String> {
         let probe = request.is_empty();
         let limit = if probe { 1024 } else { MAX_LINE };
         let deadline = Instant::now().checked_add(timeout).ok_or(FAILED)?;
@@ -206,38 +232,26 @@ impl Worker {
                 break;
             }
         }
-        let body = line.strip_suffix(b"\n").ok_or(INVALID)?;
-        if body.contains(&b'\n') {
+        if line.pop() != Some(b'\n') || line.contains(&b'\n') {
             return Err(INVALID.into());
         }
-        serde_json::from_slice(body).map_err(|_| INVALID.into())
+        Ok(line)
     }
 }
 
 #[cfg(unix)]
-fn validate(reply: Value, max_tokens: i32) -> Result<Value, String> {
-    if reply.get("error").is_some_and(Value::is_string) {
-        // The helper may include a local path or prompt in its diagnostic.
-        return Err("MLX generation failed".into());
-    }
-    if reply.as_object().is_some_and(|o| o.len() == 3)
-        && reply
-            .get("text")
-            .and_then(Value::as_str)
-            .is_some_and(|text| text.len() <= 256 * 1024)
-        && matches!(
-            reply.get("prompt_tokens").and_then(Value::as_i64),
-            Some(1..=131072)
-        )
-        && reply
-            .get("generated_tokens")
-            .and_then(Value::as_i64)
-            .is_some_and(|n| (0..=i64::from(max_tokens)).contains(&n))
-    {
-        Ok(reply)
-    } else {
-        Err(INVALID.into())
-    }
+fn read(line: &[u8], max_tokens: i32) -> Result<Generation, String> {
+    let answer: Generation =
+        serde_json::from_slice(line).map_err(|_| {
+            match serde_json::from_slice::<Failure>(line) {
+                Ok(_) => "MLX generation failed",
+                Err(_) => INVALID,
+            }
+        })?;
+    let fits = answer.text.len() <= 256 * 1024
+        && (1..=131_072).contains(&answer.prompt_tokens)
+        && u64::try_from(max_tokens).is_ok_and(|max| answer.generated_tokens <= max);
+    fits.then_some(answer).ok_or_else(|| INVALID.into())
 }
 
 #[cfg(all(test, unix))]
@@ -280,7 +294,7 @@ mod tests {
             let reply = process
                 .generate(&input(), true, &AtomicBool::new(false))
                 .unwrap();
-            assert_eq!(reply["text"], i);
+            assert_eq!(reply.text, i);
         }
     }
 
@@ -298,13 +312,7 @@ mod tests {
             assert!(!err.contains("private"));
             assert!(process.child.try_wait().unwrap().is_some());
         }
-        assert!(
-            validate(
-                json!({"text":"", "prompt_tokens":3, "generated_tokens":5}),
-                4
-            )
-            .is_err()
-        );
+        assert!(read(br#"{"text":"","prompt_tokens":3,"generated_tokens":5}"#, 4).is_err());
     }
 
     #[test]

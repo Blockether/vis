@@ -4,6 +4,11 @@ use super::gateway::request;
 use crate::{CallContext, Error, Result, base64};
 use serde::Serialize;
 use serde_json::{Value, json};
+use vis_contract::decisions::DecisionModels;
+pub use vis_contract::decisions::{
+    DecisionAnswer, DecisionModel as InstalledDecisionModel, DecisionResult, DecisionRouting,
+    DecisionUsage,
+};
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub enum DecisionModel {
@@ -128,20 +133,24 @@ impl Infer {
 
 impl CallContext {
     /// Return decision scores, routing and token usage from the local gateway.
-    pub async fn infer(&self, input: Infer) -> Result<Value> {
-        request(
+    pub async fn infer(&self, input: Infer) -> Result<DecisionAnswer> {
+        let reply = request(
             self,
             "POST",
             "/v1/systemone".into(),
             None,
             Some(input.body()?),
         )
-        .await
+        .await?;
+        serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
     }
 
     /// List local decision models and their installation and load state.
-    pub async fn decision_models(&self) -> Result<Value> {
-        request(self, "GET", "/v1/decisions/models".into(), None, None).await
+    pub async fn decision_models(&self) -> Result<Vec<InstalledDecisionModel>> {
+        let reply = request(self, "GET", "/v1/decisions/models".into(), None, None).await?;
+        let DecisionModels { models } =
+            serde_json::from_value(reply).map_err(|_| Error::InvalidResult)?;
+        Ok(models)
     }
 }
 

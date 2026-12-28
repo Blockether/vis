@@ -1,7 +1,11 @@
 //! In-process Liquid decisions. Each question gets its own model evaluation.
-use crate::liquid_prompt::render;
-use serde_json::{Map, Value, json};
+use crate::{
+    liquid_prompt::render,
+    question::{self, index},
+};
+use serde_json::Value;
 use std::path::Path;
+use vis_contract::decisions::DecisionAnswer;
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, QuestionKind};
 use vis_inference_c::d1::{self, Model, Question};
 const MAX_REQUEST: usize = 8 * 1024 * 1024;
@@ -43,9 +47,7 @@ impl Runner {
         &mut self,
         work: &LocalDecision,
         media: &[Vec<u8>],
-    ) -> Result<Value, DecisionRefusal> {
-        let mut answers = Map::new();
-        let mut tokens = 0_u64;
+    ) -> Result<DecisionAnswer, DecisionRefusal> {
         let items = &work.input.questions;
         let prompts = items
             .iter()
@@ -55,7 +57,7 @@ impl Runner {
             .iter()
             .zip(&prompts)
             .map(|(q, prompt)| Question {
-                kind: crate::question::native(q.kind),
+                kind: question::native(q.kind),
                 parts: &prompt.parts,
                 labels: &prompt.labels,
                 count: prompt.keys.len(),
@@ -65,93 +67,28 @@ impl Runner {
             .model
             .eval(&questions, media, !work.input.files.is_empty())
             .map_err(refusal)?;
-        for ((q, prompt), prediction) in items.iter().zip(prompts).zip(predictions) {
-            tokens = tokens.saturating_add(prediction.tokens);
-            let value = answer(
-                q.kind,
-                &q.criteria,
-                &prompt.keys,
-                &prediction.logits,
-                prediction.temperature,
-            )?;
-            if answers.insert(q.id.clone(), value).is_some() {
-                return Err(DecisionRefusal::InvalidRequest);
-            }
-        }
-        Ok(json!({
-            "model": work.model_id,
-            "routing": {"model": work.input.model, "model_ref": work.model_ref,
-                        "revision": work.revision, "precision": "int8"},
-            "answers": answers,
-            "usage": {"input_tokens": tokens, "output_tokens": 0},
-        }))
+        let labels = prompts.into_iter().map(|prompt| prompt.keys);
+        question::reply(work, labels, &predictions, confidence)
     }
 }
-fn answer(
-    kind: QuestionKind,
-    criteria: &Value,
-    keys: &[String],
-    logits: &[f32],
-    temperature: f32,
-) -> Result<Value, DecisionRefusal> {
-    let (best, &peak) = logits
-        .iter()
-        .enumerate()
-        .rev()
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .ok_or(DecisionRefusal::InvalidRequest)?;
-    let max = f64::from(peak);
-    let mut probs = logits
-        .iter()
-        .map(|&v| ((f64::from(v) - max) / f64::from(temperature)).exp())
-        .collect::<Vec<_>>();
-    let total = probs.iter().sum::<f64>();
-    for p in &mut probs {
-        *p /= total;
-    }
-    let probabilities = keys
-        .iter()
-        .cloned()
-        .zip(probs.iter().map(|p| json!(p)))
-        .collect::<Map<_, _>>();
-    let index = |i| {
-        u16::try_from(i)
-            .map(f64::from)
-            .map_err(|_| DecisionRefusal::InvalidRequest)
-    };
+/// D1 compares a choice with a blind guess, and a score with the spread of an even scale.
+fn confidence(kind: QuestionKind, probs: &[f64], best: usize) -> Result<f64, DecisionRefusal> {
     let n = index(probs.len())?;
-    Ok(match kind {
-        QuestionKind::Noul => {
-            let p = probabilities
-                .get("true")
-                .and_then(Value::as_f64)
-                .ok_or(DecisionRefusal::InvalidRequest)?;
-            json!({"type":"noul","noul":p,"confidence":p.max(1.-p)})
+    if kind == QuestionKind::Score {
+        let mut distance = 0.;
+        let mut baseline = 0.;
+        for (i, p) in probs.iter().enumerate() {
+            distance += index(i.abs_diff(best))? * p;
+            baseline += (index(i)? - (n - 1.) / 2.).abs() / n;
         }
-        QuestionKind::Choice => {
-            let uniform = 1. / n;
-            let choice = keys.get(best).ok_or(DecisionRefusal::InvalidRequest)?;
-            let confidence = if n == 1. {
-                1.
-            } else {
-                ((1. / total - uniform) / (1. - uniform)).max(0.)
-            };
-            json!({"type":"choice","choice":choice,"probabilities":probabilities,"confidence":confidence})
-        }
-        QuestionKind::Score => {
-            let mut score = 0.;
-            let mut distance = 0.;
-            let mut baseline = 0.;
-            let mut legend = Map::new();
-            for (i, (p, key)) in probs.iter().zip(keys).enumerate() {
-                score += index(i)? * p;
-                distance += index(i.abs_diff(best))? * p;
-                baseline += (index(i)? - (n - 1.) / 2.).abs() / n;
-                legend.insert(key.clone(), criteria[i].clone());
-            }
-            json!({"type":"score","score":score,"legend":legend,"probabilities":probabilities,"confidence":(1.-distance/baseline).max(0.)})
-        }
-    })
+        return Ok((1. - distance / baseline).max(0.));
+    }
+    if n == 1. {
+        return Ok(1.);
+    }
+    let uniform = 1. / n;
+    let peak = probs.get(best).ok_or(DecisionRefusal::InvalidRequest)?;
+    Ok(((peak - uniform) / (1. - uniform)).max(0.))
 }
 pub(crate) fn media(work: &LocalDecision) -> Result<&[Vec<u8>], DecisionRefusal> {
     let input = &work.input;
@@ -209,6 +146,8 @@ pub(crate) fn embedded_media(state: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::question::answer;
+    use serde_json::json;
     use vis_gateway_core::ports::{DecisionInput, DecisionQuestion, Precision};
 
     fn work(kind: QuestionKind, criteria: Value) -> LocalDecision {
@@ -267,7 +206,8 @@ mod tests {
     fn calibrated_answers() {
         let keys = ["false".into(), "true".into()];
         let logits = [1000., 1000.];
-        let get = |kind| answer(kind, &json!(["low", "high"]), &keys, &logits, 1.).unwrap();
+        let scale = json!(["low", "high"]);
+        let get = |kind| json!(answer(kind, &scale, &keys, &logits, 1., confidence).unwrap());
         assert_eq!(get(QuestionKind::Noul)["noul"], 0.5);
         assert_eq!(get(QuestionKind::Choice)["confidence"], 0.0);
         assert_eq!(get(QuestionKind::Score)["score"], 0.5);

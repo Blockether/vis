@@ -380,8 +380,8 @@ async fn host_exec_round_trip() {
 
 #[tool]
 async fn score_inputs(cx: &CallContext, _: Empty) -> Result<Value> {
-    use vis_extension::services::{DecisionModel, DecisionTask, Infer};
-    cx.decision_models().await?;
+    use vis_extension::services::{DecisionModel, DecisionResult, DecisionTask, Infer};
+    assert!(cx.decision_models().await?.is_empty());
     cx.infer(Infer::new("hello", DecisionTask::Intent)).await?;
     cx.infer(
         Infer::new(
@@ -393,8 +393,12 @@ async fn score_inputs(cx: &CallContext, _: Empty) -> Result<Value> {
         .model(DecisionModel::D1ThreeB),
     )
     .await?;
-    cx.infer(Infer::new(Value::Null, DecisionTask::Completion).wav(b"RIFF"))
-        .await
+    let done = Infer::new(Value::Null, DecisionTask::Completion).wav(b"RIFF");
+    let reply = cx.infer(done).await?;
+    let Some(DecisionResult::Noul { noul, .. }) = reply.answers.get("completion") else {
+        return Err(Error::InvalidResult);
+    };
+    Ok(json!([reply.model, noul]))
 }
 
 #[tokio::test]
@@ -403,18 +407,19 @@ async fn infer_switches_models_and_media_per_call() {
         host.hello().await.expect("hello");
         host.bind(json!({"tools":[{"id":"score_inputs"}]})).await.expect("bind");
         let call = host.call("one","score_inputs",json!({})).await.expect("call");
-        for expected in [
-            json!({"method":"GET","route":"/v1/decisions/models"}),
-            json!({"method":"POST","route":"/v1/systemone","body":{"state":"hello","task":"intent","model":"d3-edge"}}),
-            json!({"method":"POST","route":"/v1/systemone","body":{"state":null,"task":"routing","criteria":["a","b"],"model":"d1-3B","images":["data:image/png;base64,YWJj","data:image/jpeg;base64,eHl6"]}}),
-            json!({"method":"POST","route":"/v1/systemone","body":{"state":null,"task":"completion","model":"d1-omni-600M","files":["data:audio/wav;base64,UklGRg=="]}}),
+        let answer = "eyJtb2RlbCI6ImQxLW9tbmktNjAwTSIsInJvdXRpbmciOnsibW9kZWwiOiJkMS1vbW5pLTYwME0iLCJtb2RlbF9yZWYiOiJkMS1vbW5pLTYwME0iLCJwcmVjaXNpb24iOiJpbnQ4In0sImFuc3dlcnMiOnsiY29tcGxldGlvbiI6eyJ0eXBlIjoibm91bCIsIm5vdWwiOjAuNzUsImNvbmZpZGVuY2UiOjAuNzV9fSwidXNhZ2UiOnsiaW5wdXRfdG9rZW5zIjozLCJvdXRwdXRfdG9rZW5zIjowfX0=";
+        for (expected, content) in [
+            (json!({"method":"GET","route":"/v1/decisions/models"}), "eyJtb2RlbHMiOltdfQ=="),
+            (json!({"method":"POST","route":"/v1/systemone","body":{"state":"hello","task":"intent","model":"d3-edge"}}), answer),
+            (json!({"method":"POST","route":"/v1/systemone","body":{"state":null,"task":"routing","criteria":["a","b"],"model":"d1-3B","images":["data:image/png;base64,YWJj","data:image/jpeg;base64,eHl6"]}}), answer),
+            (json!({"method":"POST","route":"/v1/systemone","body":{"state":null,"task":"completion","model":"d1-omni-600M","files":["data:audio/wav;base64,UklGRg=="]}}), answer),
         ] {
             let request = host.receive_control().await.expect("request");
             assert_eq!(request["service"],"gateway-request");
             assert_eq!(request["payload"],expected);
-            host.answer(&request,json!({"status":200,"headers":{},"content":"eyJhbnN3ZXJzIjp7fX0="})).await.expect("reply");
+            host.answer(&request,json!({"status":200,"headers":{},"content":content})).await.expect("reply");
         }
-        assert_eq!(host.success(call).await.expect("result"),json!({"answers":{}}));
+        assert_eq!(host.success(call).await.expect("result"),json!(["d1-omni-600M",0.75]));
         host.stop().await.expect("stop");
     }).await.expect("worker exit");
 }

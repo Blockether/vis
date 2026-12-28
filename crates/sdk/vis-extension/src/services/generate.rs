@@ -2,52 +2,12 @@
 
 use super::gateway::request;
 use crate::{CallContext, Error, Result, base64};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
-
-/// Engine used to run a local generation model.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum GenerationBackendId {
-    #[serde(rename = "llama.cpp")]
-    LlamaCpp,
-    #[serde(rename = "mlx")]
-    Mlx,
-}
-
-/// Local engine readiness and detected devices.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GenerationBackend {
-    pub id: GenerationBackendId,
-    pub available: bool,
-    pub media: bool,
-    pub devices: Vec<String>,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    pub reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct GenerationCatalog {
-    models: Vec<GenerationModel>,
-    backends: Vec<GenerationBackend>,
-}
-
-/// One installed model and its backend.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GenerationModel {
-    pub id: String,
-    pub projector: bool,
-    pub backend: GenerationBackendId,
-    /// The backend is ready. This does not test the model weights.
-    pub available: bool,
-}
-
-/// Generated text and the number of input and output tokens.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Generation {
-    pub text: String,
-    pub prompt_tokens: u64,
-    pub generated_tokens: u64,
-}
+use vis_contract::generation::GenerationModels;
+pub use vis_contract::generation::{
+    Generation, GenerationBackend, GenerationBackendId, GenerationModel,
+};
 
 /// A single prompt with optional images or audio.
 #[derive(Clone, Debug, Serialize)]
@@ -156,7 +116,7 @@ impl CallContext {
         serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
     }
 
-    async fn generation_catalog(&self) -> Result<GenerationCatalog> {
+    async fn generation_catalog(&self) -> Result<GenerationModels> {
         let reply = request(self, "GET", "/v1/generate/models".into(), None, None).await?;
         serde_json::from_value(reply).map_err(|_| Error::InvalidResult)
     }

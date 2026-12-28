@@ -5963,14 +5963,14 @@ GenerationModelId: TypeAlias = str
 GenerationBackendId: TypeAlias = Literal["llama.cpp", "mlx"]
 
 
-class GenerationModelsModelsItem(TypedDict):
+class GenerationModel(TypedDict):
     id: GenerationModelId
     projector: bool
     backend: GenerationBackendId
     available: bool
 
 
-class GenerationModelsBackendsItem(TypedDict):
+class GenerationBackend(TypedDict):
     id: GenerationBackendId
     available: bool
     media: bool
@@ -5979,8 +5979,8 @@ class GenerationModelsBackendsItem(TypedDict):
 
 
 class GenerationModels(TypedDict):
-    models: list[GenerationModelsModelsItem]
-    backends: list[GenerationModelsBackendsItem]
+    models: list[GenerationModel]
+    backends: list[GenerationBackend]
 
 
 class GenerationAnswer(TypedDict):
@@ -6017,17 +6017,55 @@ class DecisionModels(TypedDict):
 DecisionPrecision: TypeAlias = Literal["int8"]
 
 
-class DecisionAnswerRouting(TypedDict):
+class DecisionRouting(TypedDict):
     model: str
     model_ref: str
-    precision: NotRequired[DecisionPrecision]
+    revision: NotRequired[str]
+    precision: DecisionPrecision
+
+
+class DecisionResultVariant1(TypedDict):
+    """Yes or no."""
+
+    type: Literal["noul"]
+    noul: float
+    confidence: float
+
+
+class DecisionResultVariant2(TypedDict):
+    """One label of the criteria."""
+
+    type: Literal["choice"]
+    choice: str
+    probabilities: dict[str, float]
+    confidence: float
+
+
+class DecisionResultVariant3(TypedDict):
+    """A place on the scale of the criteria."""
+
+    type: Literal["score"]
+    score: float
+    legend: dict[str, str]
+    probabilities: dict[str, float]
+    confidence: float
+
+
+DecisionResult: TypeAlias = (
+    DecisionResultVariant1 | DecisionResultVariant2 | DecisionResultVariant3
+)
+
+
+class DecisionUsage(TypedDict):
+    input_tokens: int
+    output_tokens: int
 
 
 class DecisionAnswer(TypedDict):
     model: str
-    routing: DecisionAnswerRouting
-    answers: dict[str, JSONValue]
-    usage: NotRequired[dict[str, JSONValue]]
+    routing: DecisionRouting
+    answers: dict[str, DecisionResult]
+    usage: DecisionUsage
 
 
 class WebLaunch(TypedDict):

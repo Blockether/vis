@@ -28,6 +28,7 @@ pub mod decisions;
 pub mod event;
 pub mod extensions;
 pub mod foreign;
+pub mod generation;
 pub mod ids;
 pub mod language;
 

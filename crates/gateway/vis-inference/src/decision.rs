@@ -3,14 +3,14 @@ use crate::{
     catalog::{self, Asset},
     edge, env_path, liquid, lock,
 };
-use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fmt, io,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vis_contract::decisions::DecisionModelResidency;
+use vis_contract::decisions::{DecisionAnswer, DecisionModelResidency};
 use vis_gateway_core::ports::{DecisionRefusal, LocalDecision, Precision, Residency};
 
 enum Runner {
@@ -106,7 +106,10 @@ impl Store {
             .ok_or(DecisionRefusal::ProjectorNotInstalled)
     }
 
-    pub(crate) fn predict(&self, mut work: LocalDecision) -> Result<Value, DecisionRefusal> {
+    pub(crate) fn predict(
+        &self,
+        mut work: LocalDecision,
+    ) -> Result<DecisionAnswer, DecisionRefusal> {
         let model = catalog::decision(&work.model_id).ok_or(DecisionRefusal::UnknownModel)?;
         if work.model_id != work.model_ref {
             return Err(DecisionRefusal::UnknownModel);
@@ -132,12 +135,7 @@ impl Store {
             (liquid::media(&work)?, None)
         };
         if work.input.questions.is_empty() {
-            return Ok(json!({
-                "model": work.model_id,
-                "routing": {"model": work.input.model, "model_ref": work.model_ref,
-                            "revision": work.revision, "precision": "int8"},
-                "answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0}
-            }));
+            return Ok(work.answer(BTreeMap::new(), 0));
         }
         self.with_runner(model, |runner| match runner {
             Runner::Edge(runner) => runner.predict(&work, media, projector.as_deref()),
@@ -275,6 +273,7 @@ pub fn install_d3_projector(home: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},

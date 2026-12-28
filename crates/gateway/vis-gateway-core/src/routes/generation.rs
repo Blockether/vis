@@ -1,13 +1,19 @@
 //! Text generation with installed local models.
 mod limits;
 
-use super::inference_media::{self, MAX_BODY};
+use super::{
+    common::answer,
+    inference_media::{self, MAX_BODY},
+};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     ports::{Inference, LocalGeneration},
     services::ApiFuture,
 };
+use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
+use vis_contract::foreign;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/generate/models", models),
@@ -25,22 +31,40 @@ fn engine(g: &Gateway) -> Result<&dyn Inference, ApiError> {
 }
 
 fn models<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move { Ok(Response::json(200, &engine(g)?.generation_models().await?)) })
+    Box::pin(async move { answer(200, engine(g)?.generation_models().await?) })
+}
+
+/// The body of a request. Images and audio that are there must be media, so null is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Body<'a> {
+    #[serde(borrow)]
+    model: Cow<'a, str>,
+    #[serde(borrow)]
+    prompt: Cow<'a, str>,
+    #[serde(default = "output_limit")]
+    max_tokens: u64,
+    #[serde(default)]
+    temperature: f64,
+    #[serde(default, deserialize_with = "foreign::given")]
+    images: Option<Value>,
+    #[serde(default, deserialize_with = "foreign::given")]
+    audio: Option<Value>,
+}
+
+const fn output_limit() -> u64 {
+    256
 }
 
 fn input(bytes: &[u8]) -> Option<LocalGeneration> {
-    let body: Value = serde_json::from_slice(bytes).ok()?;
-    let fields = body.as_object()?;
-    if fields.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "model" | "prompt" | "max_tokens" | "temperature" | "images" | "audio"
-        )
-    }) {
-        return None;
-    }
-    let model = fields.get("model")?.as_str()?;
-    let prompt = fields.get("prompt")?.as_str()?;
+    let Body {
+        model,
+        prompt,
+        max_tokens,
+        temperature,
+        images,
+        audio,
+    } = serde_json::from_slice(bytes).ok()?;
     if !(1..=64).contains(&model.len())
         || !model
             .bytes()
@@ -51,18 +75,10 @@ fn input(bytes: &[u8]) -> Option<LocalGeneration> {
     {
         return None;
     }
-    let tokens = fields
-        .get("max_tokens")
-        .unwrap_or(&Value::from(256))
-        .as_u64()?;
-    let temperature = fields
-        .get("temperature")
-        .unwrap_or(&Value::from(0))
-        .as_f64()?;
-    if !(1..=2048).contains(&tokens) || !(0.0..=2.0).contains(&temperature) {
+    if !(1..=2048).contains(&max_tokens) || !(0.0..=2.0).contains(&temperature) {
         return None;
     }
-    let (media, audio) = match (fields.get("images"), fields.get("audio")) {
+    let (media, audio) = match (images.as_ref(), audio.as_ref()) {
         (Some(_), Some(_)) => return None,
         (None, Some(item)) => {
             let wav = inference_media::wav(item)?;
@@ -78,7 +94,7 @@ fn input(bytes: &[u8]) -> Option<LocalGeneration> {
     Some(LocalGeneration {
         model: model.into(),
         prompt: prompt.into(),
-        max_tokens: i32::try_from(tokens).ok()?,
+        max_tokens: i32::try_from(max_tokens).ok()?,
         temperature: temperature as f32,
         media,
         audio,
@@ -98,6 +114,6 @@ fn generate<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a
             let message = "Check the generation request fields and limits.";
             ApiError::new(400, "invalid-request", message).public(message)
         })?;
-        Ok(Response::json(200, &engine(g)?.generate(request).await?))
+        answer(200, engine(g)?.generate(request).await?)
     })
 }

@@ -1,50 +1,37 @@
 //! Resolve only installed bundles. A model ID is never a library name or a command.
 use super::{mlx, valid_id};
 use crate::failure;
-use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
+use vis_contract::generation::{
+    GenerationBackend, GenerationBackendId as Backend, GenerationModel, GenerationModels,
+};
 use vis_gateway_core::ApiError;
 use vis_inference_c::d1::generate;
 
 pub(super) const LLAMA_MISSING: &str = "Check libllama, GGML and VIS_D1_LIB_DIR on the gateway.";
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Backend {
-    Llama,
-    Mlx,
-}
-impl Backend {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Llama => "llama.cpp",
-            Self::Mlx => "mlx",
-        }
-    }
-    fn probe(self) -> Status {
-        let result = match self {
-            Self::Llama => llama()
-                .map(|caps| (caps.devices, caps.media))
-                .map_err(|_| LLAMA_MISSING.to_owned()),
-            Self::Mlx => mlx::probe().map(|devices| (devices, false)),
-        };
-        match result {
-            Ok((devices, media)) => Status {
-                backend: self,
-                devices,
-                media,
-                reason: None,
-            },
-            Err(reason) => Status {
-                backend: self,
-                devices: Vec::new(),
-                media: false,
-                reason: Some(reason),
-            },
-        }
+/// Whether the engine is on this computer, and which devices it can use.
+fn probe(id: Backend) -> GenerationBackend {
+    let result = match id {
+        Backend::LlamaCpp => llama()
+            .map(|caps| (caps.devices, caps.media))
+            .map_err(|_| LLAMA_MISSING.to_owned()),
+        Backend::Mlx => mlx::probe().map(|devices| (devices, false)),
+    };
+    let (devices, media, reason) = match result {
+        Ok((devices, media)) => (devices, media, None),
+        Err(reason) => (Vec::new(), false, Some(reason)),
+    };
+    GenerationBackend {
+        id,
+        available: reason.is_none(),
+        media,
+        devices,
+        reason,
     }
 }
 pub(super) fn library() -> Result<PathBuf, ApiError> {
@@ -52,19 +39,6 @@ pub(super) fn library() -> Result<PathBuf, ApiError> {
 }
 pub(super) fn llama() -> Result<generate::Capabilities, ApiError> {
     generate::probe(&library()?).map_err(|_| failure(LLAMA_MISSING))
-}
-
-#[derive(Debug)]
-pub(super) struct Status {
-    backend: Backend,
-    devices: Vec<String>,
-    media: bool,
-    reason: Option<String>,
-}
-impl Status {
-    fn row(&self) -> Value {
-        json!({"id":self.backend.name(),"available":self.reason.is_none(),"devices":self.devices,"media":self.media,"reason":self.reason})
-    }
 }
 
 // Reload a resident model after an atomic replacement or a change to its tokenizer.
@@ -126,7 +100,7 @@ impl Bundle {
                 ));
             }
             (false, false) => return Ok(None),
-            (true, false) => Backend::Llama,
+            (true, false) => Backend::LlamaCpp,
             (false, true) => Backend::Mlx,
         };
         files.sort_by(|a, b| a.name.cmp(&b.name));
@@ -145,10 +119,10 @@ impl Bundle {
     }
 }
 
-pub(super) fn list(root: &Path) -> Result<Value, ApiError> {
-    catalog(root, &[Backend::Llama.probe(), Backend::Mlx.probe()])
+pub(super) fn list(root: &Path) -> Result<GenerationModels, ApiError> {
+    catalog(root, vec![probe(Backend::LlamaCpp), probe(Backend::Mlx)])
 }
-fn catalog(root: &Path, backends: &[Status]) -> Result<Value, ApiError> {
+fn catalog(root: &Path, backends: Vec<GenerationBackend>) -> Result<GenerationModels, ApiError> {
     let mut models = BTreeMap::new();
     match fs::read_dir(root) {
         Ok(entries) => {
@@ -165,40 +139,50 @@ fn catalog(root: &Path, backends: &[Status]) -> Result<Value, ApiError> {
                 };
                 let available = backends
                     .iter()
-                    .any(|b| b.backend == bundle.backend && b.reason.is_none());
-                let row = json!({"id":id,"projector":bundle.projector,"backend":bundle.backend.name(),"available":available});
+                    .any(|b| b.id == bundle.backend && b.available);
+                let row = GenerationModel {
+                    id: id.clone(),
+                    projector: bundle.projector,
+                    backend: bundle.backend,
+                    available,
+                };
                 models.insert(id, row);
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Err(failure("Cannot read the generation catalog")),
     }
-    let models: Vec<_> = models.into_values().collect();
-    Ok(json!({"models":models,"backends":backends.iter().map(Status::row).collect::<Vec<_>>()}))
+    Ok(GenerationModels {
+        models: models.into_values().collect(),
+        backends,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{assets::Scratch, nonce};
+    use serde_json::json;
     #[test]
     fn formats_are_independent_of_devices_and_probe_failures() {
         let root = Scratch(std::env::temp_dir().join(nonce().unwrap()));
-        let backends = [
-            Status {
-                backend: Backend::Llama,
+        let backends = vec![
+            GenerationBackend {
+                id: Backend::LlamaCpp,
+                available: true,
                 devices: vec!["cpu".into()],
                 media: false,
                 reason: None,
             },
-            Status {
-                backend: Backend::Mlx,
+            GenerationBackend {
+                id: Backend::Mlx,
+                available: false,
                 devices: vec![],
                 media: false,
                 reason: Some("Metal unavailable".into()),
             },
         ];
-        let read = || catalog(&root.0, &backends).unwrap();
+        let read = || json!(catalog(&root.0, backends.clone()).unwrap());
         assert_eq!(read()["models"], json!([]));
         for id in ["gg", "apple", "bad.name", "incomplete", "both"] {
             let dir = root.0.join(id);

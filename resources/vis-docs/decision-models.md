@@ -109,7 +109,7 @@ let voice = cx.infer(
 ).await?;
 ```
 
-Chain `.png()` and `.jpeg()` to send several images. Use `DecisionTask::Questions` for a JSON object of custom questions. Read `answers` in the reply. For speech to text or text to speech, use `cx.speech()` instead.
+Chain `.png()` and `.jpeg()` to send several images. Use `DecisionTask::Questions` for a JSON object of custom questions. The reply has one `DecisionResult` in `answers` for each question. For speech to text or text to speech, use `cx.speech()` instead.
 
 ## Request limits
 

@@ -3,9 +3,8 @@
 mod mlx;
 mod registry;
 
-use self::registry::{Backend, Bundle};
+use self::registry::Bundle;
 use crate::{ModelIdle, failure, pressure, resident};
-use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{
@@ -15,6 +14,7 @@ use std::{
     time::Instant,
 };
 use tokio::sync::Semaphore;
+use vis_contract::generation::{Generation, GenerationBackendId as Backend, GenerationModels};
 use vis_gateway_core::{ApiError, ports::LocalGeneration};
 use vis_inference_c::d1::{
     Error,
@@ -88,17 +88,17 @@ impl Bundle {
                 "invalid-request",
                 "MLX accepts text only",
             )),
-            Backend::Llama if !self.projector => Err(ApiError::new(
+            Backend::LlamaCpp if !self.projector => Err(ApiError::new(
                 409,
                 "engine-unavailable",
                 "This model needs a media projector",
             )),
-            Backend::Llama => Ok(()),
+            Backend::LlamaCpp => Ok(()),
         }
     }
     fn prepare(&self, media: bool) -> Result<(), ApiError> {
         match self.backend {
-            Backend::Llama => {
+            Backend::LlamaCpp => {
                 let caps = registry::llama()?;
                 if media && !caps.media {
                     return Err(failure("Media needs matching libmtmd"));
@@ -115,7 +115,7 @@ impl Bundle {
             return Err(failure("Not enough memory to load this model"));
         }
         match self.backend {
-            Backend::Llama => Generator::open(
+            Backend::LlamaCpp => Generator::open(
                 &registry::library()?,
                 &self.dir.join("model.gguf"),
                 media.then(|| self.dir.join("mmproj.gguf")).as_deref(),
@@ -133,7 +133,7 @@ impl Loaded {
         &mut self,
         input: &LocalGeneration,
         cancel: &AtomicBool,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<Generation, ApiError> {
         let raw = self.bundle.dir.join("raw").is_file();
         match &mut self.engine {
             Engine::Mlx(worker) => worker.generate(input, raw, cancel).map_err(failure),
@@ -151,9 +151,12 @@ impl Loaded {
                         cancel,
                     )
                     .map_err(native)?;
-                Ok(
-                    json!({"text":answer.text,"prompt_tokens":answer.prompt_tokens,"generated_tokens":answer.generated_tokens}),
-                )
+                let count = |n| u64::try_from(n).map_err(|_| native(Error::Inference));
+                Ok(Generation {
+                    text: answer.text,
+                    prompt_tokens: count(answer.prompt_tokens)?,
+                    generated_tokens: count(answer.generated_tokens)?,
+                })
             }
         }
     }
@@ -173,7 +176,7 @@ impl Store {
             probes: Arc::new(Semaphore::new(1)),
         }
     }
-    pub(crate) async fn list(self: Arc<Self>) -> Result<Value, ApiError> {
+    pub(crate) async fn list(self: Arc<Self>) -> Result<GenerationModels, ApiError> {
         let permit = self
             .probes
             .clone()
@@ -196,7 +199,10 @@ impl Store {
         }
     }
 
-    pub(crate) async fn run(self: Arc<Self>, input: LocalGeneration) -> Result<Value, ApiError> {
+    pub(crate) async fn run(
+        self: Arc<Self>,
+        input: LocalGeneration,
+    ) -> Result<Generation, ApiError> {
         let permit = self
             .slots
             .clone()
@@ -211,7 +217,11 @@ impl Store {
         .await
         .map_err(|_| failure("Generation worker failed"))?
     }
-    fn generate(&self, input: &LocalGeneration, cancel: &AtomicBool) -> Result<Value, ApiError> {
+    fn generate(
+        &self,
+        input: &LocalGeneration,
+        cancel: &AtomicBool,
+    ) -> Result<Generation, ApiError> {
         if !valid_id(&input.model) {
             return Err(invalid());
         }
@@ -318,16 +328,15 @@ mod tests {
         let flag = AtomicBool::default();
         let catalog = registry::list(&store.root).unwrap();
         assert!(
-            catalog["models"]
-                .as_array()
-                .unwrap()
+            catalog
+                .models
                 .iter()
-                .any(|row| row["id"] == "test" && row["available"] == true),
-            "{catalog}"
+                .any(|row| row.id == "test" && row.available),
+            "{catalog:?}"
         );
         let first = store.generate(&input("test"), &flag).unwrap();
-        assert!(!first["text"].as_str().unwrap().is_empty());
-        assert!((1..=16).contains(&first["generated_tokens"].as_u64().unwrap()));
+        assert!(!first.text.is_empty());
+        assert!((1..=16).contains(&first.generated_tokens));
         assert_eq!(first, store.generate(&input("test"), &flag).unwrap());
     }
 }
