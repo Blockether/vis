@@ -108,8 +108,7 @@
           "type": "integer"
         },
         "kind": {
-          "description": "`line`, `branch` or `expression`.",
-          "type": "string"
+          "$ref": "#/$defs/sdk_8_3"
         },
         "line": {
           "description": "1-based first line, or 0 when the tool located nothing.",
@@ -233,11 +232,20 @@
       "type": "object"
     },
     "sdk_8_3": {
+      "description": "What a coverage gap is.",
+      "enum": [
+        "line",
+        "branch",
+        "expression"
+      ],
+      "type": "string"
+    },
+    "sdk_8_4": {
       "description": "One failing test.",
       "properties": {
         "also": {
           "items": {
-            "$ref": "#/$defs/sdk_8_4"
+            "$ref": "#/$defs/sdk_8_5"
           },
           "type": "array"
         },
@@ -276,7 +284,7 @@
       ],
       "type": "object"
     },
-    "sdk_8_4": {
+    "sdk_8_5": {
       "properties": {
         "line": {
           "format": "uint32",
@@ -1047,7 +1055,7 @@
               },
               "failures": {
                 "items": {
-                  "$ref": "#/$defs/sdk_8_3"
+                  "$ref": "#/$defs/sdk_8_4"
                 },
                 "type": "array"
               },
