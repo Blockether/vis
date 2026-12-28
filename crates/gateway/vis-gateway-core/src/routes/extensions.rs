@@ -10,7 +10,7 @@ use crate::{
     extensions::{Channel, Keybinding, client},
     services::ApiFuture,
     store::SessionFacts,
-    views::Sent,
+    views::{Sent, fields},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -105,18 +105,25 @@ fn app_launchers<'a>(g: &'a Gateway, _: &'a Request, p: Params<'a>) -> ApiFuture
     })
 }
 
+/// The app to open.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Launch {
+    extension: Sent<String>,
+    key: Sent<String>,
+}
+
 fn launch_app<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = session(g, p).await?;
         let sid = &facts.session.id;
-        let body = r.body_json().await?;
-        let extension = body.get("extension").and_then(Value::as_str);
-        let key = body.get("key").and_then(Value::as_str);
+        let Launch { extension, key } = fields(r.body_json().await?);
+        let key = key.into_value();
         let app = launchers(g, &facts)
             .await?
             .into_iter()
-            .find(|app| Some(app.extension.as_str()) == extension && Some(app.key.as_str()) == key)
-            .ok_or_else(|| not_found("app", key.unwrap_or_default()))?;
+            .find(|app| Some(&app.extension) == extension.value() && Some(&app.key) == key.as_ref())
+            .ok_or_else(|| not_found("app", key.as_deref().unwrap_or_default()))?;
         g.views().restore_session_apps(g, sid).await?;
         let old = g.views().launched_app(sid, &app);
         if let Some((id, true)) = &old {

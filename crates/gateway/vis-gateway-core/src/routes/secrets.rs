@@ -7,9 +7,9 @@ use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     secrets::{SecretError, SecretRow, Source},
     services::ApiFuture,
+    views::{Sent, fields},
 };
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use vis_contract::secrets::SecretList;
 
 pub(super) const ROUTES: super::Area = &[
@@ -74,6 +74,16 @@ async fn write_row(g: &Gateway, sid: &str, row: &SecretRow) -> Result<(), ApiErr
         .map_err(refused)
 }
 
+/// A secret as a client sends it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NewSecret {
+    value: Sent<String>,
+    kind: Sent<String>,
+    scope: Sent<String>,
+    hosts: Sent<Vec<Sent<String>>>,
+}
+
 fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let facts = known(g, &path_id(p, "sid")).await?;
@@ -84,22 +94,26 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
         if !body.is_object() {
             return Err(invalid("The body must be an object."));
         }
+        let body: NewSecret = fields(body);
         if !vis_secrets_masking::is_name(&name) {
             return Err(refused(SecretError::Invalid(
                 vis_secrets_masking::InsertError::Name,
             )));
         }
-        let value = text(&body, "value").unwrap_or_default();
+        let value = body.value.into_value().unwrap_or_default();
         if value.is_empty() {
             return Err(refused(SecretError::Invalid(
                 vis_secrets_masking::InsertError::Empty,
             )));
         }
-        let kind = text(&body, "kind").unwrap_or_else(|| "secret".to_owned());
+        let kind = body
+            .kind
+            .into_value()
+            .unwrap_or_else(|| "secret".to_owned());
         if kind.is_empty() || kind.len() > 64 {
             return Err(invalid("kind is 1 to 64 characters."));
         }
-        let session = match text(&body, "scope").as_deref() {
+        let session = match body.scope.value().map(String::as_str) {
             None | Some("session") => Some(sid.clone()),
             Some("global") if is_member => {
                 return Err(ApiError::new(
@@ -111,10 +125,10 @@ fn store_secret<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFutur
             Some("global") => None,
             Some(_) => return Err(invalid("scope must be session or global.")),
         };
-        let hosts = match body.get("hosts") {
-            None | Some(Value::Null) => None,
-            Some(Value::Array(list)) => Some(hosts(list)?),
-            Some(_) => return Err(invalid("hosts must be an array or null.")),
+        let hosts = match body.hosts {
+            Sent::Absent | Sent::Null => None,
+            Sent::Value(list) => Some(hosts(list)?),
+            Sent::Wrong => return Err(invalid("hosts must be an array or null.")),
         };
         let now = i64::try_from(g.ports().clock.wall_ms()).unwrap_or(i64::MAX);
         let row = SecretRow {
@@ -171,19 +185,16 @@ fn busy() -> ApiError {
 }
 
 /// The text field `key` of `body`, when it is a string.
-fn text(body: &Value, key: &str) -> Option<String> {
-    Some(body.get(key)?.as_str()?.to_owned())
-}
-
 /// The hosts of the request, each a name of 1 to 253 characters.
-fn hosts(list: &[Value]) -> Result<Vec<String>, ApiError> {
+fn hosts(list: Vec<Sent<String>>) -> Result<Vec<String>, ApiError> {
     if list.len() > 64 {
         return Err(invalid("hosts holds at most 64 names."));
     }
-    list.iter()
-        .map(|host| match host.as_str() {
-            Some(host) if !host.is_empty() && host.len() <= 253 => Ok(host.to_owned()),
-            _ => Err(invalid("A host is 1 to 253 characters.")),
+    let named = |host: &String| (1..=253).contains(&host.len());
+    list.into_iter()
+        .map(|host| {
+            let host = host.into_value().filter(named);
+            host.ok_or_else(|| invalid("A host is 1 to 253 characters."))
         })
         .collect()
 }

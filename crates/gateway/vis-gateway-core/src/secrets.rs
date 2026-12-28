@@ -6,9 +6,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 
+use serde::Deserialize;
 use serde_json::Value;
 use vis_contract::{
     event::{Payload, SecretsStored},
+    foreign,
     secrets::SecretInfo,
     sessions::Reach,
 };
@@ -647,13 +649,30 @@ pub fn looks_secret(name: &str, value: &str) -> bool {
     ) || !vis_secrets_masking::scan(&format!("{name}={value}")).is_empty()
 }
 
+/// The settings of a configuration layer for secrets.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Layer {
+    #[serde(deserialize_with = "foreign::object")]
+    jail: Jail,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Jail {
+    #[serde(deserialize_with = "foreign::flag")]
+    secrets_redact: Option<bool>,
+    #[serde(deserialize_with = "foreign::integer")]
+    secrets_retention_days: Option<i64>,
+}
+
+fn jail(layer: &Value) -> Jail {
+    foreign::view::<Layer>(layer).jail
+}
+
 /// `jail.secrets_redact` of the global configuration layer: on unless it is `false`.
 pub fn redact_setting(global: &Value) -> bool {
-    global
-        .get("jail")
-        .and_then(|jail| jail.get("secrets_redact"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
+    jail(global).secrets_redact.unwrap_or(true)
 }
 
 /// The longest time the gateway keeps a stored secret: 3 days.
@@ -661,11 +680,8 @@ pub const MAX_RETENTION_DAYS: i64 = 3;
 
 /// The days that `jail.secrets_retention_days` of `layer` asks for, within 1..=3.
 fn retention_days(layer: &Value) -> i64 {
-    layer
-        .get("jail")
-        .and_then(|jail| jail.get("secrets_retention_days"))
-        .and_then(Value::as_i64)
-        .map_or(MAX_RETENTION_DAYS, |days| days.clamp(1, MAX_RETENTION_DAYS))
+    let days = jail(layer).secrets_retention_days;
+    days.map_or(MAX_RETENTION_DAYS, |days| days.clamp(1, MAX_RETENTION_DAYS))
 }
 
 /// How long a secret lives, in milliseconds: the shorter of the global and the
