@@ -990,7 +990,7 @@ mod tests {
         };
         let one = std::slice::from_ref(&intent);
         // Old rows and calls through a helper have no evidence.
-        let told = "folded t3/i1, summary is in working memory";
+        let told = "folded t3/i1";
         let whole = |sent: &str| sent.contains("fold_session") && !sent.contains(told);
         assert!(whole(&replay(&step, one)));
         let start = code.find("first finding").unwrap();
@@ -1002,7 +1002,7 @@ mod tests {
         // A printed receipt already says it.
         let mut printed = step.clone();
         printed.forms[0].result.stdout = Some("folded t3/i1 · estimated".into());
-        assert!(!replay(&printed, one).contains(told));
+        assert_eq!(replay(&printed, one).matches(told).count(), 1);
         let replaced = replay(&step, &[intent.clone(), later.clone()]);
         assert!(replaced.contains(code.lines().last().unwrap()));
         assert!(replaced.contains("new result"));

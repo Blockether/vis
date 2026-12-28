@@ -531,7 +531,7 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: SessionRole) ->
     if runtime.presentation.fold_call.is_some() {
         let example = runtime.fold_call("t2/i1-i4");
         parts.push(PromptPart::new("context:fold", "Folding settled work", format!(
-            "Make one larger fold of the settled work at the end of a turn, not several small ones. Fold earlier only for a large result you have read and no longer need, or when a notice asks for it. Example: {example}. Use real step IDs and replace the sample gist. Keep constraints, decisions, exact paths, test results, unresolved errors and next steps, not a timeline. Merge earlier gists only if all needed facts survive. Never fold a receipt. If a fold fails, rethink the scope before retrying. A fold changes your view, not the saved history.\n"
+            "Make one larger fold of the settled work at the end of a turn, not several small ones. Fold earlier only for a large result you have read and no longer need, or when a notice asks for it. Example: {example}. Use real step IDs and replace the sample gist. Keep constraints, decisions, exact paths, test results, unresolved errors and next steps, not a timeline. Merge earlier gists only if all needed facts survive. Never fold a receipt. A finished fold leaves your code: its result says `folded` and the gist stands in working memory. If a fold fails, rethink the scope before retrying. A fold changes your view, not the saved history.\n"
         )));
     }
     let mut blocks = vec![wrap("extensions", &join_parts(&parts))];

@@ -252,7 +252,7 @@ class FoldReplayTest(unittest.TestCase):
                 if tool == "py3" and index >= 6:
                     self.assertRegex(outputs[2], r"\nbefore; fold\nfolded t1/i5[^\n]*\nafter fold$")
                 if tool == "py3" and index >= 8:
-                    told = "folded t1/i7, summary is in working memory"
+                    told = "folded t1/i7"
                     self.assertEqual(outputs[3].splitlines()[1:], ["17", "29", told])
                 if tool == "py3" and index >= len(blocks):
                     self.assertRegex(
@@ -391,7 +391,7 @@ class FoldReplayTest(unittest.TestCase):
                 mixed = "print(6 * 7)"
                 self.assertEqual(code, [mixed, BLOCKS[6], BLOCKS[8]])
                 self.assertEqual([r["tool_call_id"] for r in results], [c["id"] for c in calls])
-                told = "42\nfolded t1/i5, summary is in working memory"
+                told = "42\nfolded t1/i5"
                 self.assertIn(told, results[0]["content"])
 
 

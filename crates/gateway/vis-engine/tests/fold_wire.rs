@@ -123,7 +123,7 @@ fn a_mixed_fold_leaves_the_replayed_call_and_its_result_says_so() {
             let wire = String::from_utf8(encode(&route, &signed)).unwrap();
             for value in [
                 "Łódź checked",
-                "folded t1/i1, summary is in working memory",
+                "folded t1/i1",
                 "real result",
                 "more",
                 "route reasoning",

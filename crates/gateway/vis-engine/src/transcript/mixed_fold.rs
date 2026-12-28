@@ -70,5 +70,5 @@ fn tell(text: &mut String, keys: &str) {
     if !text.is_empty() {
         text.push('\n');
     }
-    text.push_str(&format!("folded {keys}, summary is in working memory"));
+    text.push_str(&format!("folded {keys}"));
 }
