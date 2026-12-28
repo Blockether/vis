@@ -1,5 +1,6 @@
 use serde_json::Value;
 use serde_json::json;
+use vis_contract::turns::{QueueHold, QueuePauseReason};
 use vis_store::*;
 use vis_store_sqlite::SqliteStore;
 
@@ -35,14 +36,14 @@ fn queue_replace_keeps_parked_rows_and_does_not_restore_claimed_turn() {
         &QueueUpdate {
             turns: vec![turn(&claimed), turn("later")],
             owner,
-            hold: Some(Value::Bool(true)),
+            hold: Some(QueueHold::default()),
             claimed_turn_id: Some(claimed),
             ..Default::default()
         },
     )
     .unwrap();
     let pending = db.list_pending_turns().unwrap();
-    assert_eq!(pending.holds[&sid], Value::Bool(true));
+    assert_eq!(pending.holds[&sid], QueueHold::default());
     assert_eq!(pending.turns.len(), 2);
     assert_eq!(pending.turns[1].turn_id, "later");
     assert_eq!(pending.turns[1].position, 0);
@@ -313,7 +314,9 @@ fn interrupting_the_current_run_still_holds_queued_work() {
             .unwrap()
     );
     let pending = db.list_pending_turns().unwrap();
-    assert_eq!(pending.holds[&sid]["reason"], "turn_interrupted");
+    let hold = pending.holds[&sid];
+    assert_eq!(hold.reason, QueuePauseReason::TurnInterrupted);
+    assert_eq!(hold.generation, 1);
 }
 
 #[test]

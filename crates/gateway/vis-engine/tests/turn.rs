@@ -26,10 +26,11 @@ use vis_engine::{
         Policy, Ports, Provider, ProviderFrame, ProviderStream, Record, Run, RunError, RunResult,
         Tools, TurnPlan, run_turn,
     },
-    queue::{Admission, Previews, SessionQueue, validate_submission},
+    queue::{Admission, SessionQueue},
     reducer::AnswerGate,
     transcript::{ToolResult, text_message},
 };
+use vis_gateway_core::turns::{Previews, Submission};
 use vis_llm_providers::{
     canonical::{
         CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind, Part, Role,
@@ -231,7 +232,7 @@ fn plan_for(body: Value) -> TurnPlan {
         .submit(Admission {
             turn_id: "t".into(),
             now: 42,
-            input: validate_submission(body, None).unwrap(),
+            input: Submission::read(body).unwrap(),
             previews: Previews::default(),
         })
         .unwrap()

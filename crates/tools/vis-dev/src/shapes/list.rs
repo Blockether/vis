@@ -472,6 +472,12 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("turns", "/$defs/turn_cost", "TurnCost"),
     gateway("turns", "/$defs/turn_utilization", "TurnUtilization"),
     gateway("turns", "/$defs/queued_turn_edit_hold", "TurnEditHold"),
+    gateway("turns", "/$defs/turn_comment", "TurnComment"),
+    gateway(
+        "turns",
+        "/$defs/turn_queue_edit/properties/edit_action",
+        "TurnEditAction",
+    ),
     gateway("turns", "/$defs/queue_paused_marker", "QueuePaused"),
     gateway("turns", "/$defs/queue_pause_reason", "QueuePauseReason"),
     Shape {

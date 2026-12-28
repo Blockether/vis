@@ -20,7 +20,7 @@ use vis_engine::{
         CallRequest, Cancel, Clock, Events, Invocation, Journal, Ordinary, Ports, Provider,
         ProviderFrame, Record, Run, RunError, RunResult, Tools, TurnPlan, run_turn,
     },
-    queue::{Admission, Previews, SessionQueue, validate_submission},
+    queue::{Admission, SessionQueue},
     transcript::{ToolResult, text_message},
 };
 use vis_gateway_core::services::{
@@ -188,15 +188,14 @@ impl Tools for Turn {
 }
 fn plan(prompt: &str) -> TurnPlan {
     let mut queue = SessionQueue::new("session".into());
-    let turn = queue
-        .submit(Admission {
-            turn_id: "turn".into(),
-            now: 42,
-            input: validate_submission(json!({"request":prompt}), None).unwrap(),
-            previews: Previews::default(),
-        })
-        .unwrap()
-        .turn;
+    let mut admission = Admission {
+        turn_id: "turn".into(),
+        now: 42,
+        input: Default::default(),
+        previews: Default::default(),
+    };
+    admission.input.request = prompt.into();
+    let turn = queue.submit(admission).unwrap().turn;
     TurnPlan {
         turn,
         run_id: "run".into(),

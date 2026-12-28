@@ -49,7 +49,7 @@ impl NativeStore {
                         ..Default::default()
                     },
                     base64: row.base64.flatten(),
-                    audience: None,
+                    ..Default::default()
                 })
                 .collect())
         })

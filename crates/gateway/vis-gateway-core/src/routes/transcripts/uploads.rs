@@ -22,45 +22,32 @@ struct Upload {
     bytes: Vec<u8>,
 }
 
-/// A file of a turn request that names a staged upload.
-#[derive(Deserialize)]
-struct StagedFile {
-    upload_id: String,
-    #[serde(default, deserialize_with = "or_default")]
-    native_input: bool,
-    #[serde(default, deserialize_with = "or_default")]
-    reference: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
-    origin: Option<AttachmentOrigin>,
-}
-
-impl StagedFile {
-    /// The same file with the bytes of its upload.
-    fn uploaded(self, upload: &Upload) -> RequestFile {
-        let media = upload.media.as_str();
-        let kind = if media.starts_with("image/") {
-            "image"
-        } else if matches!(
-            media,
-            "text/html" | "application/xhtml+xml" | "application/pdf"
-        ) {
-            "doc"
-        } else {
-            "file"
-        };
-        RequestFile {
-            file: TurnFile {
-                filename: Some(upload.filename.clone()),
-                media_type: Some(media.to_owned()),
-                kind: Some(kind.to_owned()),
-                size: u64::try_from(upload.bytes.len()).ok(),
-                native_input: self.native_input.then_some(true),
-                reference: self.reference,
-                origin: self.origin.filter(is_label),
-            },
-            base64: Some(base64_encode(&upload.bytes)),
-            audience: None,
-        }
+/// The same file with the bytes of its upload.
+fn uploaded(staged: &TurnFile, upload: &Upload) -> RequestFile {
+    let media = upload.media.as_str();
+    let kind = if media.starts_with("image/") {
+        "image"
+    } else if matches!(
+        media,
+        "text/html" | "application/xhtml+xml" | "application/pdf"
+    ) {
+        "doc"
+    } else {
+        "file"
+    };
+    RequestFile {
+        file: TurnFile {
+            filename: Some(upload.filename.clone()),
+            media_type: Some(media.to_owned()),
+            kind: Some(kind.to_owned()),
+            size: u64::try_from(upload.bytes.len()).ok(),
+            native_input: staged.native_input.filter(|native| *native),
+            reference: staged.reference.clone(),
+            origin: staged.origin.clone().filter(is_label),
+        },
+        base64: Some(base64_encode(&upload.bytes)),
+        audience: None,
+        upload_id: None,
     }
 }
 
@@ -93,26 +80,24 @@ impl Uploads {
         rows.push_back(upload);
     }
 
-    pub(crate) fn resolve(&self, sid: &str, now: u64, body: &mut Value) -> Result<(), ApiError> {
-        let Some(input) = body.get_mut("attachments").and_then(Value::as_array_mut) else {
-            return Ok(());
-        };
-        if input.len() > MAX_FILES as usize {
+    /// Put the uploaded bytes into each file that names an upload of the session.
+    pub(crate) fn resolve(
+        &self,
+        sid: &str,
+        now: u64,
+        files: &mut [RequestFile],
+    ) -> Result<(), ApiError> {
+        if files.len() > MAX_FILES as usize {
             return Err(invalid("too many attachments"));
         }
         let rows = self.0.lock();
-        let upload = |file: &StagedFile| {
-            rows.iter().find(|row| {
-                row.id == file.upload_id && row.sid == sid && now.saturating_sub(row.at) <= TTL_MS
-            })
+        let upload = |id: &str| {
+            rows.iter()
+                .find(|row| row.id == id && row.sid == sid && now.saturating_sub(row.at) <= TTL_MS)
         };
-        let files: Vec<Option<StagedFile>> = input.iter().map(object).collect();
-        let named = files.iter().flatten();
-        let missing: Vec<_> = named
-            .filter(|file| upload(file).is_none())
-            .map(|file| &file.upload_id)
-            .collect();
-        if !missing.is_empty() || input.iter().any(Value::is_null) {
+        let named = files.iter().filter_map(|file| file.upload_id.as_deref());
+        let missing: Vec<_> = named.filter(|id| upload(id).is_none()).collect();
+        if !missing.is_empty() {
             return Err(ApiError::new(
                 400,
                 "invalid-upload",
@@ -120,11 +105,9 @@ impl Uploads {
             )
             .extra("upload_ids", json!(missing)));
         }
-        for (entry, file) in input.iter_mut().zip(files) {
-            if let Some(file) = file
-                && let Some(row) = upload(&file)
-            {
-                *entry = json!(file.uploaded(row));
+        for file in files {
+            if let Some(row) = file.upload_id.as_deref().and_then(upload) {
+                *file = uploaded(&file.file, row);
             }
         }
         Ok(())
@@ -219,15 +202,22 @@ mod tests {
             at: 5,
             bytes: vec![1, 2, 3],
         });
-        let request = json!({"attachments":[{"upload_id":"known","reference":"clip"}]});
+        let staged = |more: Value| {
+            let mut row = json!({"upload_id":"known","reference":"clip"});
+            row.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            [serde_json::from_value::<RequestFile>(row).unwrap()]
+        };
         for (sid, now) in [("two", 5), ("one", TTL_MS + 6)] {
-            let err = uploads.resolve(sid, now, &mut request.clone()).unwrap_err();
+            let err = uploads
+                .resolve(sid, now, &mut staged(json!({})))
+                .unwrap_err();
             assert_eq!(err.envelope()["error"]["upload_ids"], json!(["known"]));
         }
-        let mut native = request.clone();
-        native["attachments"][0]["native_input"] = true.into();
+        let mut native = staged(json!({"native_input":true}));
         uploads.resolve("one", 5, &mut native).unwrap();
-        assert_eq!(native["attachments"][0]["native_input"], true);
+        assert_eq!(native[0].file.native_input, Some(true));
         let origin = json!({"author":"Bob","delivery":"d1","version":1});
         for (sent, kept) in [
             (origin.clone(), Some(&origin)),
@@ -242,16 +232,15 @@ mod tests {
             ),
             (json!({"author":"Bob","delivery":"d1","version":0}), None),
         ] {
-            let mut input = request.clone();
-            input["attachments"][0]["origin"] = sent;
+            let mut input = staged(json!({"origin":sent}));
             uploads.resolve("one", 5, &mut input).unwrap();
-            assert_eq!(input["attachments"][0].get("origin"), kept);
+            assert_eq!(json!(input[0]).get("origin"), kept);
         }
         for now in [5, TTL_MS + 5] {
-            let mut input = request.clone();
+            let mut input = staged(json!({}));
             uploads.resolve("one", now, &mut input).unwrap();
             assert_eq!(
-                input["attachments"][0],
+                json!(input[0]),
                 json!({"filename":"clip.wav","media_type":"audio/wav","kind":"file","reference":"clip","size":3,"base64":"AQID"})
             );
         }

@@ -758,11 +758,13 @@ fn rejects_oversized_start_fields_but_accepts_long_prompt_text() {
     impl Turns for Admit {
         fn call(&self, call: Call) -> ApiFuture<'_, Response> {
             Box::pin(async move {
-                assert_eq!(call.op, Operation::Submit);
+                let Operation::Submit(message) = call.op else {
+                    panic!("not a message");
+                };
                 self.calls.fetch_add(1, Ordering::SeqCst);
-                let mut start = call.body.as_object().unwrap().clone();
-                start.insert("turn_id".into(), json!(TURN));
-                let start = Payload::read(Kind::TurnStarted, &Value::Object(start)).unwrap();
+                let mut start = json!(message);
+                start["turn_id"] = json!(TURN);
+                let start = Payload::read(Kind::TurnStarted, &start).unwrap();
                 self.hub
                     .publish(&call.session.session.id, 0, start, true)
                     .unwrap();

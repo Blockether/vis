@@ -13,7 +13,7 @@ use vis_gateway_core::{
         StoreFuture,
     },
     testing::{CountedIds, InlineSpawner, ManualClock},
-    turns::{Call, Turns},
+    turns::{Call, Operation, Submission, Turns},
 };
 
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
@@ -81,7 +81,7 @@ struct World {
     sessions: Lock<Vec<SessionFacts>>,
     settings: Lock<BTreeMap<String, Settings>>,
     created: AtomicUsize,
-    sent: Lock<Vec<Value>>,
+    sent: Lock<Vec<Submission>>,
 }
 
 impl World {
@@ -259,7 +259,10 @@ impl vis_gateway_core::services::PromptAuditStore for World {
 
 impl Turns for World {
     fn call(&self, call: Call) -> ApiFuture<'_, Response> {
-        self.sent.lock().push(call.body);
+        let Operation::Submit(message) = call.op else {
+            panic!("not a message");
+        };
+        self.sent.lock().push(*message);
         Box::pin(async { Ok(Response::json(202, &json!({"turn_id": "turn-1"}))) })
     }
 }
@@ -781,7 +784,7 @@ fn send_queues_the_open_requests_and_refuses_when_none_is_open() {
     assert_eq!(status, 202);
     assert_eq!(sent["turn_id"], "turn-1");
     let queued = world.sent.lock();
-    let request = queued[0]["request"].as_str().unwrap();
+    let request = &queued[0].request;
     assert!(request.contains("The prompt audit sent change requests"));
     assert!(request.contains(&format!("- id: {}", row["id"].as_str().unwrap())));
     assert!(request.contains("- source: /project/.vis/SYSTEM.md"));
@@ -789,8 +792,8 @@ fn send_queues_the_open_requests_and_refuses_when_none_is_open() {
     assert!(request.contains("```text\nrules\n```"));
     assert!(request.contains("Note from the person: be careful"));
     assert_eq!(
-        queued[0]["display_request"],
-        "Prompt audit: apply 1 change request(s)"
+        queued[0].display_request.as_deref(),
+        Some("Prompt audit: apply 1 change request(s)")
     );
 
     // Only the named open requests go out; a closed one is not resent.

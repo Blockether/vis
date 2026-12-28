@@ -8,7 +8,7 @@ use crate::{
     prompt_audit::{self as audit, ChangeRequest, Decision},
     services::{ApiFuture, AuditLedger, AuditWrite, PromptOptions},
     store::{ModelPin, NewSession, SessionFacts, SettingOwner},
-    turns::{Call, Operation, Query},
+    turns::{Call, Operation, Query, Submission},
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
@@ -307,13 +307,13 @@ fn send<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
             .services()
             .turns
             .call(Call {
-                op: Operation::Submit,
+                op: Operation::Submit(Box::new(Submission {
+                    request,
+                    display_request: Some(format!("Prompt audit: apply {count} change request(s)")),
+                    ..Default::default()
+                })),
                 session: audit.facts.clone(),
                 turn_id: String::new(),
-                body: json!({
-                    "request": request,
-                    "display_request": format!("Prompt audit: apply {count} change request(s)"),
-                }),
                 query: Query::for_request(req),
             })
             .await?;

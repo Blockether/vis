@@ -45,7 +45,7 @@ use vis_contract::{
 use vis_gateway_core::{
     Body, Gateway,
     ports::{Inference, LiveUpdate, LiveWork},
-    turns::{Call, Operation, Query},
+    turns::{Call, Operation, Query, Submission},
     voice_pcm::{FRAME_SAMPLES as MAX_FRAME, decode as decode_pcm},
     voice_session::{Control, ControlError, parse_control},
 };
@@ -303,14 +303,7 @@ impl Media {
                     return Ok(());
                 }
                 if cancellation_requested(
-                    call(
-                        &self.gateway,
-                        &self.lease.sid,
-                        Operation::Cancel,
-                        &id,
-                        Value::Null,
-                    )
-                    .await,
+                    call(&self.gateway, &self.lease.sid, Operation::Cancel, &id).await,
                 ) {
                     if let Some(task) = self.turns.get_mut(&id) {
                         task.status = Agent::Cancelling;
@@ -565,11 +558,8 @@ impl Media {
             let response = call(
                 &self.gateway,
                 &self.lease.sid,
-                Operation::Submit,
+                Operation::Submit(Box::new(Submission::spoken(text.into(), key.clone()))),
                 "",
-                json!({
-                "request": text, "idempotency_key": key,
-                "turn_features": {"voice_projection": true, "voice_segments": true}}),
             )
             .await;
             let answer: Answer = response.map(foreign::view).unwrap_or_default();
@@ -933,16 +923,10 @@ fn cancellation_requested(response: Option<Value>) -> bool {
     answer.status.as_deref() == Some(Agent::Cancelling.wire())
 }
 
-async fn call(
-    gateway: &Gateway,
-    sid: &str,
-    op: Operation,
-    tid: &str,
-    body: Value,
-) -> Option<Value> {
+async fn call(gateway: &Gateway, sid: &str, op: Operation, tid: &str) -> Option<Value> {
     let service = gateway.services();
     let session = service.store.session_get(sid.into()).await.ok().flatten()?;
-    if op == Operation::Submit && session.session.archived_at.is_some() {
+    if matches!(op, Operation::Submit(_)) && session.session.archived_at.is_some() {
         return None;
     }
     let response = service
@@ -951,7 +935,6 @@ async fn call(
             op,
             session,
             turn_id: tid.into(),
-            body,
             query: Query::default(),
         })
         .await

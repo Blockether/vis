@@ -48,6 +48,15 @@ crate::vocab::vocabulary! {
         TurnEnd => "turn_end",
         NextIteration => "next_iteration",
     }
+    /// `hold` takes the row for editing or extends the hold, `cancel` releases it and leaves the
+    /// turn queued, `save` applies the edit and releases it. A held row waits while other queued
+    /// turns run.
+    /// `gateway.json` `/$defs/turn_queue_edit/properties/edit_action`.
+    TurnEditAction {
+        Hold => "hold",
+        Cancel => "cancel",
+        Save => "save",
+    }
     /// `gateway.json` `/$defs/turn/properties/role`.
     TurnRole {
         Assistant => "assistant",
@@ -466,6 +475,36 @@ pub struct TurnAttachment {
     pub owner: Option<crate::view::LiveOwner>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<AttachmentOrigin>,
+}
+
+/// A saved app draft that a turn adds.
+/// `gateway.json` `/$defs/turn_comment`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnComment {
+    /// Bounds: `minLength` 1.
+    pub view_id: String,
+    /// Bounds: `minLength` 1.
+    pub node_id: String,
+    /// Bounds: `minLength` 1.
+    pub thread_id: String,
+    /// The marker of the comment in the request, when the request holds it.
+    /// Bounds: `minLength` 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+impl TurnComment {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(view_id: String, node_id: String, thread_id: String) -> Self {
+        Self {
+            view_id,
+            node_id,
+            thread_id,
+            reference: None,
+        }
+    }
 }
 
 /// The price of a turn in USD. The parts are there only while the gateway that ran the turn still

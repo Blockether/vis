@@ -2,7 +2,11 @@ use crate::types::*;
 use crate::{NewAggregate, Result, SqliteStore, aggregates, now_ms, one, payload, rows};
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
-use vis_contract::steps::StepStatus;
+use vis_contract::{
+    foreign,
+    steps::StepStatus,
+    turns::{QueueHold, QueuePauseReason},
+};
 
 struct Stored {
     turn_id: String,
@@ -104,11 +108,7 @@ fn replace_on(db: &Connection, sid: &str, queue: &QueueUpdate, at: i64) -> Resul
             at,
         )?;
     }
-    if let Some(hold) = queue
-        .hold
-        .as_ref()
-        .filter(|v| !matches!(v, Value::Null | Value::Bool(false)))
-    {
+    if let Some(hold) = &queue.hold {
         crate::execute_cached(
             db,
             "INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at",
@@ -204,8 +204,11 @@ fn interrupt_run(db: &Connection, sid: &str, tid: &str, state: &TurnStateId) -> 
     .is_some()
     {
         let now = now_ms();
-        let hold =
-            payload::pack(&serde_json::json!({"reason":"turn_interrupted","gen":1,"at":now}))?;
+        let hold = payload::pack(&QueueHold {
+            reason: QueuePauseReason::TurnInterrupted,
+            at: u64::try_from(now).unwrap_or_default(),
+            ..Default::default()
+        })?;
         db.execute("INSERT INTO gateway_queue_hold(session_id,payload,updated_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",params![sid,hold,now])?;
     }
     Ok(true)
@@ -440,12 +443,12 @@ impl QueueStore for SqliteStore {
 
     /// Every queued and parked row. One damaged payload never fails the listing: a
     /// single bad row must not stop the start and hide the turns that can recover.
-    /// An unreadable hold keeps its session held, with an empty marker.
+    /// An unreadable hold keeps its session held, as after a failed turn.
     fn list_pending_turns(&self) -> vis_store::Result<PendingTurns> {
         self.read(|db|{
             let turns=rows(db,"SELECT turn_id,session_id,kind,position,payload,owner_pid,owner_started_at FROM gateway_pending_turn ORDER BY session_id,kind,position",[],pending)?.into_iter().map(decode).collect::<Vec<_>>();
             // A damaged hold keeps its session held: dropping it would run a paused queue.
-            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.into_iter().map(|(id,v)|(id,payload::json(&v).unwrap_or(Value::Null))).collect();
+            let holds=rows(db,"SELECT session_id,payload FROM gateway_queue_hold",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.into_iter().map(|(id,v)|(id,foreign::read(&v).unwrap_or_default())).collect();
             Ok(PendingTurns{turns,holds})
         })
     }
@@ -559,6 +562,6 @@ mod tests {
         let payload = |row: &PendingTurn| row.payload.clone();
         assert_eq!(payload(&listed.turns[0]), serde_json::json!({"format": 1}));
         assert_eq!(payload(&listed.turns[1]), Value::Null);
-        assert_eq!(listed.holds.get(&sid), Some(&Value::Null));
+        assert_eq!(listed.holds[&sid], QueueHold::default());
     }
 }

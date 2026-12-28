@@ -7,21 +7,25 @@ use vis_contract::{
     turns::{Turn, TurnStatus},
 };
 
+mod message;
 pub mod slashes;
+
+pub use message::{Previews, QueueEdit, Submission};
 
 /// Configured default when the host does not supply an override.
 pub const DEFAULT_CONCURRENCY_LIMIT: usize = 50;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
     List,
-    Submit,
+    Submit(Box<Submission>),
     Get,
     Cancel,
-    CancelCurrent,
+    /// Cancel the running turn that this idempotency key started.
+    CancelCurrent(String),
     /// Cancel a child after the team controller checks its parent.
     CancelActiveChild,
-    Edit,
+    Edit(Box<QueueEdit>),
     Delete,
     Drain,
     Resume,
@@ -83,7 +87,6 @@ pub struct Call {
     pub op: Operation,
     pub session: SessionFacts,
     pub turn_id: String,
-    pub body: Value,
     pub query: Query,
 }
 

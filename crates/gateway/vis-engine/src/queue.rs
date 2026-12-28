@@ -14,113 +14,21 @@ use vis_contract::{
     },
     nullable::Nullable,
     steps::StepUserInput,
-    turns::{AttachmentPreview, QueuePaused, RequestFile, RequestKind, TurnEditHold, TurnRole},
+    turns::{
+        AttachmentPreview, QueueHold, QueuePauseReason, RequestKind, TurnEditAction, TurnEditHold,
+        TurnRole,
+    },
 };
-use vis_gateway_core::ApiError;
+use vis_gateway_core::{
+    ApiError,
+    turns::{Previews, QueueEdit, Submission},
+};
 
 mod preview;
 pub use preview::{attachment_previews, format_bytes, request_previews};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdmissionError {
-    pub status: u16,
-    pub code: &'static str,
-    pub message: &'static str,
-}
-
-fn invalid(message: &'static str) -> AdmissionError {
-    AdmissionError {
-        status: 400,
-        code: "invalid-request",
-        message,
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Submission {
-    /// Private queue metadata. Set after parsing an untrusted request.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub author_person_id: Option<String>,
-    /// Set by the scheduler, including when it targets an existing web session.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub automation: bool,
-    pub request: String,
-    pub idempotency_key: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub reasoning_default: Value,
-    pub extra_body: Option<serde_json::Map<String, Value>>,
-    pub turn_features: Option<serde_json::Map<String, Value>>,
-    pub attachments: Vec<RequestFile>,
-    pub comments: Vec<serde_json::Map<String, Value>>,
-    pub display_request: Option<String>,
-    /// The root of this turn when it is not the session root. Only the gateway
-    /// sets it: a `/skill:` turn of a skill of a nested project runs in that
-    /// project. It is not a wire key.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn_root: Option<String>,
-}
-
-impl Submission {
-    pub fn live_voice(&self) -> bool {
-        self.turn_features.as_ref().is_some_and(|features| {
-            features.get("voice_projection") == Some(&Value::Bool(true))
-                && features.get("voice_segments") == Some(&Value::Bool(true))
-        })
-    }
-}
-
-fn reject_authorship(body: &Value) -> Result<(), AdmissionError> {
-    if [
-        "author",
-        "author_kind",
-        "author_person_id",
-        "author_session_id",
-    ]
-    .iter()
-    .any(|key| body.get(*key).is_some())
-    {
-        return Err(invalid("The gateway sets the message author."));
-    }
-    Ok(())
-}
-
-/// The host checks archive status and resolves uploads and comments before admission.
-/// Pass resolved comment text here; the host clears the drafts after acceptance.
-pub fn validate_submission(
-    mut body: Value,
-    comments: Option<&str>,
-) -> Result<Submission, AdmissionError> {
-    reject_authorship(&body)?;
-    let input = body
-        .as_object_mut()
-        .ok_or_else(|| invalid("invalid request"))?;
-    if let Some(comments) = comments.filter(|s| !blank(s)) {
-        let with_comments = |text: Option<&Value>| -> Result<String, AdmissionError> {
-            match text {
-                None | Some(Value::Null) => Ok(comments.into()),
-                Some(Value::String(s)) if blank(s) => Ok(comments.into()),
-                Some(Value::String(s)) => Ok(format!("{s}\n\n{comments}")),
-                _ => Err(invalid("request must be a non-blank string")),
-            }
-        };
-        let request = with_comments(input.get("request"))?;
-        if input.get("display_request").is_some_and(|v| !v.is_null()) {
-            let display = with_comments(input.get("display_request"))?;
-            input.insert("display_request".into(), json!(display));
-        }
-        input.insert("request".into(), json!(request));
-    }
-    if !input
-        .get("request")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !blank(s))
-    {
-        return Err(invalid("request must be a non-blank string"));
-    }
-    input.remove("automation");
-    serde_json::from_value(body).map_err(|_| invalid("invalid request"))
+fn invalid(message: &'static str) -> ApiError {
+    ApiError::new(400, "invalid-request", message)
 }
 
 pub(crate) use vis_gateway_core::prompt::{blank, whitespace};
@@ -334,12 +242,6 @@ impl Turn {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Previews {
-    pub request: Option<String>,
-    pub attachments: Vec<AttachmentPreview>,
-}
-
 /// The caller supplies a unique ID and the current time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Admission {
@@ -367,45 +269,6 @@ pub struct QueueEffects {
     pub events: Vec<Payload>,
     /// Launch after committing this transition. The queue holds the running slot.
     pub launch: Option<String>,
-}
-
-pub use vis_contract::turns::QueuePauseReason as HoldReason;
-
-/// The pause marker of a held queue: the reason, a counter
-/// that goes up for each pause, and the pause time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hold {
-    pub reason: HoldReason,
-    pub generation: u64,
-    pub at: u64,
-}
-
-impl Hold {
-    /// A stored marker. A marker that an older gateway saved has only a
-    /// reason: it is the first pause.
-    pub fn stored(value: &Value) -> Self {
-        let number = |key: &str| value.get(key).and_then(Value::as_u64);
-        let reason = value.get("reason").and_then(Value::as_str);
-        Self {
-            reason: reason
-                .and_then(HoldReason::from_wire)
-                .unwrap_or(HoldReason::TurnFailed),
-            generation: number("gen").unwrap_or(1),
-            at: number("at").unwrap_or_default(),
-        }
-    }
-    /// The marker to store.
-    pub fn store(&self) -> Value {
-        json!({"reason":self.reason,"gen":self.generation,"at":self.at})
-    }
-    /// The wire marker, with the number of held turns.
-    pub fn marker(&self, held: usize) -> QueuePaused {
-        QueuePaused {
-            r#gen: Some(self.generation),
-            at: i64::try_from(self.at).ok(),
-            ..QueuePaused::new(self.reason, u64::try_from(held).unwrap_or(u64::MAX))
-        }
-    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -445,158 +308,9 @@ pub struct SessionQueue {
     keys: BTreeMap<String, String>,
     running: Option<String>,
     draining: bool,
-    paused: Option<Hold>,
+    paused: Option<QueueHold>,
     epoch: u64,
     cancel_floor: Option<u64>,
-}
-
-/// What the editing client asks of a queued turn besides its new text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EditAction {
-    /// Acquire the hold, or extend the one this client owns.
-    Hold,
-    /// Release the hold and leave the turn queued.
-    Cancel,
-    /// Apply the edit and release the hold.
-    Save,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct QueueEdit {
-    pub author_person_id: Option<String>,
-    pub request: Option<String>,
-    pub display_request: Option<String>,
-    pub attachments: Option<Vec<RequestFile>>,
-    /// Previews of the new request and attachments, resolved by the host.
-    pub previews: Previews,
-    pub deliver: Option<Deliver>,
-    pub queue_position: Option<usize>,
-    pub action: Option<EditAction>,
-    /// The random UUID of the client that holds the row.
-    pub token: Option<String>,
-}
-
-impl QueueEdit {
-    /// Parse the queue body before resolving any new preview data.
-    pub fn parse(body: &Value) -> Result<Self, AdmissionError> {
-        reject_authorship(body)?;
-        if !QUEUE_EDIT_FIELDS.iter().any(|key| body.get(*key).is_some()) {
-            return Err(invalid(
-                "request, display_request, attachments, deliver, queue_position or edit_action is required",
-            ));
-        }
-        let action = edit_action(body)?;
-        let token = edit_token(body)?;
-        if matches!(action, Some(EditAction::Hold | EditAction::Cancel)) && token.is_none() {
-            return Err(invalid(
-                "edit_token is required to hold or drop a queued turn",
-            ));
-        }
-        Ok(Self {
-            author_person_id: None,
-            request: request_field(body)?,
-            display_request: display_request_field(body)?,
-            attachments: attachments_field(body)?,
-            previews: Previews::default(),
-            deliver: deliver_field(body)?,
-            queue_position: position_field(body)?,
-            action,
-            token,
-        })
-    }
-}
-
-/// The body keys of an edit. One of them must be present.
-const QUEUE_EDIT_FIELDS: [&str; 6] = [
-    "request",
-    "display_request",
-    "attachments",
-    "deliver",
-    "queue_position",
-    "edit_action",
-];
-
-fn edit_action(body: &Value) -> Result<Option<EditAction>, AdmissionError> {
-    body.get("edit_action")
-        .map(|value| match value.as_str() {
-            Some("hold") => Ok(EditAction::Hold),
-            Some("cancel") => Ok(EditAction::Cancel),
-            Some("save") => Ok(EditAction::Save),
-            _ => Err(invalid("edit_action must be hold, cancel or save")),
-        })
-        .transpose()
-}
-
-fn edit_token(body: &Value) -> Result<Option<String>, AdmissionError> {
-    let Some(value) = body.get("edit_token") else {
-        return Ok(None);
-    };
-    value
-        .as_str()
-        .filter(|text| !blank(text))
-        .map(str::to_owned)
-        .map(Some)
-        .ok_or_else(|| invalid("edit_token must be a non-blank string"))
-}
-
-fn request_field(body: &Value) -> Result<Option<String>, AdmissionError> {
-    let Some(value) = body.get("request") else {
-        return Ok(None);
-    };
-    value
-        .as_str()
-        .filter(|text| !blank(text))
-        .map(str::to_owned)
-        .map(Some)
-        .ok_or_else(|| invalid("request must be a non-blank string"))
-}
-
-fn display_request_field(body: &Value) -> Result<Option<String>, AdmissionError> {
-    let Some(value) = body.get("display_request") else {
-        return Ok(None);
-    };
-    value
-        .as_str()
-        .map(str::to_owned)
-        .map(Some)
-        .ok_or_else(|| invalid("display_request must be a string"))
-}
-
-fn attachments_field(body: &Value) -> Result<Option<Vec<RequestFile>>, AdmissionError> {
-    let Some(value) = body.get("attachments") else {
-        return Ok(None);
-    };
-    let rows = value
-        .as_array()
-        .ok_or_else(|| invalid("attachments must be an array"))?;
-    rows.iter()
-        .map(|row| {
-            RequestFile::deserialize(row).map_err(|_| invalid("each attachment must be an object"))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
-}
-
-fn deliver_field(body: &Value) -> Result<Option<Deliver>, AdmissionError> {
-    body.get("deliver")
-        .map(|value| match value.as_str() {
-            Some(word) if let Some(deliver) = Deliver::from_wire(word) => Ok(deliver),
-            _ => Err(invalid("deliver must be turn_end or next_iteration")),
-        })
-        .transpose()
-}
-
-fn position_field(body: &Value) -> Result<Option<usize>, AdmissionError> {
-    let Some(value) = body.get("queue_position") else {
-        return Ok(None);
-    };
-    value
-        .as_u64()
-        .filter(|place| *place > 0)
-        .map(|place| usize::try_from(place).unwrap_or(usize::MAX))
-        .map(Some)
-        .ok_or_else(|| invalid("queue_position must be a positive integer"))
 }
 
 /// Refuse an edit that names nothing, or a hold without the client that takes it.
@@ -609,8 +323,10 @@ fn validate_edit(edit: &QueueEdit) -> Result<(), QueueError> {
             && edit.deliver.is_none()
             && edit.queue_position.is_none()
             && edit.action.is_none())
-        || (matches!(edit.action, Some(EditAction::Hold | EditAction::Cancel))
-            && edit.token.is_none())
+        || (matches!(
+            edit.action,
+            Some(TurnEditAction::Hold | TurnEditAction::Cancel)
+        ) && edit.token.is_none())
     {
         return Err(QueueError::InvalidEdit);
     }
@@ -751,7 +467,7 @@ impl SessionQueue {
         }
     }
     /// Rebuild the ordered queue and its submit keys after the host opens the store.
-    pub fn restore(&mut self, turns: Vec<Turn>, paused: Option<Hold>) {
+    pub fn restore(&mut self, turns: Vec<Turn>, paused: Option<QueueHold>) {
         self.paused = paused;
         for mut turn in turns {
             if turn.session_id != self.session_id
@@ -891,10 +607,10 @@ impl SessionQueue {
     pub fn is_paused(&self) -> bool {
         self.paused.is_some()
     }
-    pub fn hold_reason(&self) -> Option<HoldReason> {
+    pub fn hold_reason(&self) -> Option<QueuePauseReason> {
         self.paused.map(|hold| hold.reason)
     }
-    pub fn hold(&self) -> Option<Hold> {
+    pub fn hold(&self) -> Option<QueueHold> {
         self.paused
     }
     pub fn set_draining(&mut self, draining: bool) {
@@ -903,7 +619,7 @@ impl SessionQueue {
 
     /// Commit queue state and its receipt together before exposing the new turn.
     /// During drain, use a copy and discard it if the durable write fails.
-    pub fn submit(&mut self, admission: Admission) -> Result<Accepted, AdmissionError> {
+    pub fn submit(&mut self, admission: Admission) -> Result<Accepted, ApiError> {
         self.submit_with_source(admission, None)
     }
 
@@ -926,7 +642,7 @@ impl SessionQueue {
         &mut self,
         admission: Admission,
         entry: i64,
-    ) -> Result<Accepted, AdmissionError> {
+    ) -> Result<Accepted, ApiError> {
         let taken = self
             .turns
             .values()
@@ -946,7 +662,7 @@ impl SessionQueue {
         &mut self,
         admission: Admission,
         council_entry_id: Option<i64>,
-    ) -> Result<Accepted, AdmissionError> {
+    ) -> Result<Accepted, ApiError> {
         let Admission {
             turn_id,
             now,
@@ -1067,11 +783,14 @@ impl SessionQueue {
             edit.deliver,
             now,
         )?;
-        let hold = (edit.action == Some(EditAction::Hold)).then(|| EditHold {
+        let hold = (edit.action == Some(TurnEditAction::Hold)).then(|| EditHold {
             token: edit.token.clone().unwrap_or_default(),
             expires_at: now.saturating_add(EDIT_HOLD_MS),
         });
-        let release = matches!(edit.action, Some(EditAction::Cancel | EditAction::Save));
+        let release = matches!(
+            edit.action,
+            Some(TurnEditAction::Cancel | TurnEditAction::Save)
+        );
         let mut events = Vec::new();
         let changed = self.queued_turn_mut(id)?.apply(&mut edit, hold, release);
         if changed && let Some(turn) = self.turns.get(id) {
@@ -1099,7 +818,7 @@ impl SessionQueue {
     fn guard_edit(
         &mut self,
         id: &str,
-        action: Option<EditAction>,
+        action: Option<TurnEditAction>,
         token: Option<&str>,
         request: Option<&str>,
         deliver: Option<Deliver>,
@@ -1115,7 +834,7 @@ impl SessionQueue {
         if live.as_deref().is_some_and(|held| Some(held) != token) {
             return Err(QueueError::EditHeld);
         }
-        if action == Some(EditAction::Save) && token.is_some() && live.is_none() {
+        if action == Some(TurnEditAction::Save) && token.is_some() && live.is_none() {
             turn.presentation.edit = None;
             return Err(QueueError::EditExpired);
         }
@@ -1362,8 +1081,8 @@ impl SessionQueue {
             Landing::Shutdown => return effects,
             Landing::UserCancelled => effects.events.extend(self.drop_before_floor()),
             Landing::Failed if !self.queue.is_empty() => {
-                self.paused = Some(Hold {
-                    reason: HoldReason::TurnFailed,
+                self.paused = Some(QueueHold {
+                    reason: QueuePauseReason::TurnFailed,
                     generation: self
                         .paused
                         .map_or(0, |hold| hold.generation)
@@ -1371,7 +1090,7 @@ impl SessionQueue {
                     at: now,
                 });
                 effects.events.push(Payload::QueuePaused(Paused {
-                    reason: HoldReason::TurnFailed,
+                    reason: QueuePauseReason::TurnFailed,
                     held: u64::try_from(self.queue.len()).unwrap_or(u64::MAX),
                 }));
                 return effects;
@@ -1438,26 +1157,6 @@ mod staged_tests {
     use super::*;
 
     #[test]
-    fn only_the_host_sets_a_message_author() {
-        for field in [
-            "author",
-            "author_kind",
-            "author_person_id",
-            "author_session_id",
-        ] {
-            let forged = json!({"request":"run",(field):"forged"});
-            assert!(validate_submission(forged.clone(), None).is_err());
-            assert!(QueueEdit::parse(&forged).is_err());
-        }
-        let mut input = validate_submission(json!({"request":"run"}), None).unwrap();
-        assert_eq!(input.author_person_id, None);
-        input.author_person_id = Some("member".into());
-        assert_eq!(
-            serde_json::from_value::<Submission>(json!(input)).unwrap(),
-            input
-        );
-    }
-    #[test]
     fn moving_keeps_the_author_but_replacing_text_uses_the_editor() {
         let mut queue = SessionQueue::new("session".into());
         for id in ["run", "one", "two"] {
@@ -1511,22 +1210,6 @@ mod staged_tests {
                 .unwrap()
                 .contains("author_person_id")
         );
-    }
-
-    #[test]
-    fn only_the_scheduler_marks_a_submission_as_automated() {
-        let mut input =
-            validate_submission(json!({"request":"run","automation":true}), None).unwrap();
-        assert!(!input.automation);
-        assert!(
-            serde_json::to_value(&input)
-                .unwrap()
-                .get("automation")
-                .is_none()
-        );
-        input.automation = true;
-        let saved = serde_json::to_value(&input).unwrap();
-        assert_eq!(serde_json::from_value::<Submission>(saved).unwrap(), input);
     }
 
     #[test]

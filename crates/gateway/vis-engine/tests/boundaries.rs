@@ -7,6 +7,7 @@ use vis_engine::{
     queue::{self, SessionQueue},
     transcript::text_message,
 };
+use vis_gateway_core::turns::Submission;
 use vis_llm_providers::canonical::{CacheTtl, Content, Message, MessageKind, Role, Route, Usage};
 use vis_testkit::assert_schema;
 
@@ -299,8 +300,7 @@ fn cancel_handler_has_distinct_refusal_and_accepted_wire_forms() {
         turn_id: id.into(),
         now: 42,
         previews: Default::default(),
-        input: queue::validate_submission(json!({"request":"Hello","idempotency_key":id}), None)
-            .unwrap(),
+        input: Submission::read(json!({"request":"Hello","idempotency_key":id})).unwrap(),
     };
     queue.submit(submit("r")).unwrap();
     queue.submit(submit("q")).unwrap();

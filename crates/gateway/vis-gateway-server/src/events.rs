@@ -15,7 +15,7 @@ use vis_contract::{
     event::{SessionCreated, SessionDeleted, TitleUpdated, TurnEnded},
     steps::StepRevision,
     task::Task,
-    turns::{QueuePaused, RequestKind, Turn, TurnSettledStatus},
+    turns::{QueueHold, QueuePaused, RequestKind, Turn, TurnSettledStatus},
 };
 use vis_events::{Fleet, Hub, Kind, Limits, Payload, ReadyMetadata, SequenceError};
 use vis_gateway_core::{
@@ -57,7 +57,7 @@ struct ShellTasks {
     tasks: Vec<Task>,
 }
 
-type QueueSnapshot = (Vec<Turn>, Option<vis_engine::queue::Hold>);
+type QueueSnapshot = (Vec<Turn>, Option<QueueHold>);
 
 pub(crate) struct TurnSlots {
     permits: Semaphore,
@@ -293,12 +293,7 @@ impl NativeEvents {
         true
     }
 
-    pub(crate) fn set_queue(
-        &self,
-        sid: &str,
-        turns: Vec<Turn>,
-        held: Option<vis_engine::queue::Hold>,
-    ) {
+    pub(crate) fn set_queue(&self, sid: &str, turns: Vec<Turn>, held: Option<QueueHold>) {
         let mut queues = self.queues.lock();
         if turns.is_empty() && held.is_none() {
             queues.remove(sid);

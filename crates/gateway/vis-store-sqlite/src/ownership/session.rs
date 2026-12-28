@@ -1093,7 +1093,7 @@ mod tests {
                                 payload: serde_json::json!({"input":input}),
                             })
                             .to_vec(),
-                        hold: held.then_some(serde_json::json!(true)),
+                        hold: held.then(Default::default),
                         ..Default::default()
                     },
                 )

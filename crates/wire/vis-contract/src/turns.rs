@@ -3,8 +3,9 @@
 
 include!("turns_gen.rs");
 
-use crate::{event::TurnFile, open::fitting};
+use crate::{event::TurnFile, foreign, open::fitting};
 use serde_json::Value;
+use std::borrow::Cow;
 
 /// A file of a turn request, with its bytes. The queue keeps it until the turn starts.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
@@ -17,21 +18,26 @@ pub struct RequestFile {
     /// A client does not list a queued file that is for the model alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audience: Option<AttachmentAudience>,
+    /// The upload that has the bytes. The gateway replaces the row with the uploaded file.
+    #[serde(skip_serializing)]
+    pub upload_id: Option<String>,
 }
 
 /// A client writes the row. A field that does not fit counts as absent, and another key is dropped.
 impl<'de> serde::Deserialize<'de> for RequestFile {
     fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let mut fields = crate::open::Object::deserialize(from)?;
-        let base64 = match fields.remove("base64") {
+        let mut text = |key| match fields.remove(key) {
             Some(Value::String(text)) => Some(text),
             _ => None,
         };
+        let (base64, upload_id) = (text("base64"), text("upload_id"));
         let audience = fields.remove("audience");
         Ok(Self {
             file: fitting(fields, &[]).unwrap_or_default(),
             base64,
             audience: audience.and_then(|word| serde_json::from_value(word).ok()),
+            upload_id,
         })
     }
 }
@@ -60,5 +66,93 @@ impl ModelRoute {
             Some(provider) => format!("{provider}/{model}"),
             None => model,
         })
+    }
+}
+
+/// The saved pause of a queue. A pause that is not readable is the first one after a failed
+/// turn, so its queue stays paused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct QueueHold {
+    pub reason: QueuePauseReason,
+    /// It goes up with each pause.
+    #[serde(rename = "gen")]
+    pub generation: u64,
+    /// When the queue paused.
+    pub at: u64,
+}
+
+impl Default for QueueHold {
+    fn default() -> Self {
+        Self {
+            reason: QueuePauseReason::TurnFailed,
+            generation: 1,
+            at: 0,
+        }
+    }
+}
+
+impl QueueHold {
+    /// The marker for clients, with the number of held turns.
+    #[must_use]
+    pub fn marker(&self, held: usize) -> QueuePaused {
+        QueuePaused {
+            r#gen: Some(self.generation),
+            at: i64::try_from(self.at).ok(),
+            ..QueuePaused::new(self.reason, u64::try_from(held).unwrap_or(u64::MAX))
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for QueueHold {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        #[derive(Default, serde::Deserialize)]
+        #[serde(default)]
+        struct Saved<'a> {
+            #[serde(borrow, deserialize_with = "foreign::word")]
+            reason: Option<Cow<'a, str>>,
+            #[serde(rename = "gen", deserialize_with = "foreign::count")]
+            generation: Option<u64>,
+            #[serde(deserialize_with = "foreign::count")]
+            at: Option<u64>,
+        }
+        let saved = Saved::deserialize(from)?;
+        let first = Self::default();
+        let reason = saved
+            .reason
+            .as_deref()
+            .and_then(QueuePauseReason::from_wire);
+        Ok(Self {
+            reason: reason.unwrap_or(first.reason),
+            generation: saved.generation.unwrap_or(first.generation),
+            at: saved.at.unwrap_or(first.at),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An older gateway saved only the reason, and one saved a plain `true`.
+    #[test]
+    fn a_saved_pause_always_reads() {
+        let saved = |text| foreign::read::<QueueHold>(text).unwrap_or_default();
+        let first = QueueHold::default();
+        let stopped = QueueHold {
+            reason: QueuePauseReason::TurnInterrupted,
+            ..first
+        };
+        assert_eq!(saved(r#"{"reason":"turn_interrupted"}"#), stopped);
+        for text in ["true", "}", "{}", r#"{"reason":"gone","gen":"2","at":-1}"#] {
+            assert_eq!(saved(text), first, "{text}");
+        }
+        let third = QueueHold {
+            generation: 3,
+            at: 7,
+            ..stopped
+        };
+        let text = serde_json::to_string(&third).unwrap();
+        assert_eq!(text, r#"{"reason":"turn_interrupted","gen":3,"at":7}"#);
+        assert_eq!(saved(&text), third);
     }
 }

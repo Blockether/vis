@@ -3,11 +3,8 @@
 use super::*;
 use crate::discovery::pid_alive;
 use serde::{Deserialize, Serialize};
-use vis_engine::{
-    driver::Run,
-    queue::{Submission, Turn},
-    transcript::Step,
-};
+use vis_engine::{driver::Run, queue::Turn, transcript::Step};
+use vis_gateway_core::turns::Submission;
 use vis_llm_providers::canonical::{ReplayMarks, Route};
 
 pub(crate) struct Checkpoint {

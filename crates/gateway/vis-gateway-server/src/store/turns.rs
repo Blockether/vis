@@ -7,12 +7,12 @@ use vis_contract::{
     content::Block,
     foreign,
     steps::{IterationAttachment, StepError, StepStatus, StepUserInput},
-    turns::{RequestFile, RequestKind, TurnSettledStatus as Settled, TurnUtilization},
+    turns::{QueueHold, RequestFile, RequestKind, TurnSettledStatus as Settled, TurnUtilization},
 };
 use vis_engine::{
     driver::{Record, Run},
     goal::Goal,
-    queue::{Hold, Turn},
+    queue::Turn,
     transcript::{Step, ToolResult},
 };
 
@@ -772,7 +772,7 @@ impl NativeStore {
         &self,
         sid: String,
         turns: Vec<Turn>,
-        paused: Option<Hold>,
+        paused: Option<QueueHold>,
         launch: Option<restart::Checkpoint>,
         sent: Vec<Turn>,
         owner: db::PendingOwner,
@@ -828,7 +828,7 @@ impl NativeStore {
                 sent_receipts,
                 sent_attachments,
                 owner,
-                hold: paused.map(|hold| hold.store()),
+                hold: paused,
                 ..Default::default()
             };
             if let Some(checkpoint) = launch {
@@ -1014,10 +1014,13 @@ impl NativeStore {
         })
     }
 
-    pub(crate) fn load_queue(&self, sid: String) -> StoreFuture<'_, (Vec<Turn>, Option<Hold>)> {
+    pub(crate) fn load_queue(
+        &self,
+        sid: String,
+    ) -> StoreFuture<'_, (Vec<Turn>, Option<QueueHold>)> {
         self.read(move |r| {
             let rows = r.db.list_pending_turns()?;
-            let paused = rows.holds.get(&sid).map(Hold::stored);
+            let paused = rows.holds.get(&sid).copied();
             let mut turns = Vec::new();
             for row in rows
                 .turns
@@ -1441,7 +1444,8 @@ mod tests {
 
     #[test]
     fn queued_author_survives_private_storage_only() {
-        use vis_engine::queue::{Admission, SessionQueue, Submission};
+        use vis_engine::queue::{Admission, SessionQueue};
+        use vis_gateway_core::turns::Submission;
         let mut queue = SessionQueue::new("session".into());
         for id in ["run", "queued"] {
             queue

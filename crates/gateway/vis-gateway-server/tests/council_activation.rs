@@ -3,7 +3,8 @@
 //! ping and a reply-required one. A ping belongs to its recipient: any running
 //! turn may show it once. No queue eviction, crash, network or pause.
 //! Handoff settles the old dispatcher's active turn but keeps the queue receipt.
-use vis_engine::queue::{Admission, CouncilTarget, Landing, SessionQueue, Submission};
+use vis_engine::queue::{Admission, CouncilTarget, Landing, SessionQueue};
+use vis_gateway_core::turns::Submission;
 use vis_store::{CouncilStore, NewCouncilEntry};
 use vis_store_sqlite::SqliteStore;
 

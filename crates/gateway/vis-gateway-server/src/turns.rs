@@ -1,7 +1,7 @@
 //! One local turn owner per session. The store thread owns all SQLite calls.
 
 use serde::Deserialize;
-use std::{borrow::Cow, collections::BTreeMap};
+use std::collections::BTreeMap;
 use vis_codec::lock::Lock;
 use vis_contract::{
     agents::{Agent, AgentStatus},
@@ -13,7 +13,7 @@ use vis_contract::{
     provider::Pricing,
     sessions::SessionRole,
     steps::{IterationAttachment, StepRevision, StepUserInput},
-    turns::{RequestFile, TurnCost, TurnList, TurnSettledStatus as Settled},
+    turns::{RequestFile, TurnCost, TurnEditAction, TurnList, TurnSettledStatus as Settled},
     usage::{HealthRoot, StoredHealth},
 };
 use vis_llm::pricing as cost;
@@ -62,13 +62,10 @@ use tokio::{
 use vis_engine::{
     driver::{self, Cancel, Ports, Record, Run, RunError, RunResult, TurnPlan},
     prompt::{self, Guide, Runtime},
-    queue::{
-        self, Admission, Landing, QueueEffects, QueueError, SessionQueue, Status, Submission, Turn,
-    },
+    queue::{self, Admission, Landing, QueueEffects, QueueError, SessionQueue, Status, Turn},
     reducer::AnswerGate,
     transcript::text_message,
 };
-use vis_gateway_core::turns::terminal_fields;
 use vis_gateway_core::{
     ApiError, Gateway, Response,
     agents::{self, ParentCheckpoint, ParentContext},
@@ -77,7 +74,7 @@ use vis_gateway_core::{
     secrets::Origin,
     services::{ApiFuture, Events as _},
     store::{ModelPin, SessionFacts, SettingOwner, Store as _},
-    turns::{Call, Drain, Operation, Turns},
+    turns::{Call, Drain, Operation, QueueEdit, Submission, Turns, terminal_fields},
 };
 use vis_llm::cache_warmer::{CacheWarmer, WarmCost};
 use vis_llm_providers::{
@@ -246,11 +243,10 @@ impl Observation {
     }
 }
 impl Session {
-    async fn lock_for(state: &Mutex<Self>, op: Operation) -> tokio::sync::MutexGuard<'_, Self> {
+    /// The session for a new message, after the previous turn ends completely.
+    async fn lock_settled(state: &Mutex<Self>) -> tokio::sync::MutexGuard<'_, Self> {
         let mut slot = state.lock().await;
-        while op == Operation::Submit
-            && let Some(settling) = slot.settling.clone()
-        {
+        while let Some(settling) = slot.settling.clone() {
             // Wait without holding the queue lock needed by the previous turn.
             let wait = settling.notified();
             drop(slot);
@@ -1619,12 +1615,7 @@ fn named_files(
 }
 
 /// Previews for a queued edit: what it carries, else the row's own text and files.
-fn edit_previews(
-    rows: &SessionQueue,
-    tid: &str,
-    edit: &mut queue::QueueEdit,
-    session: &SessionFacts,
-) {
+fn edit_previews(rows: &SessionQueue, tid: &str, edit: &mut QueueEdit, session: &SessionFacts) {
     if edit.request.is_none() && edit.attachments.is_none() {
         return;
     }
@@ -1868,22 +1859,20 @@ impl NativeTurns {
             .ok_or_else(|| ApiError::new(500, "internal-error", "Cannot generate a turn ID."))?;
         let mut queue = slot.queue.clone();
         queue.set_draining(self.draining());
-        let accepted = queue
-            .submit_council(
-                Admission {
-                    turn_id,
-                    now: self.wall_ms(),
-                    previews: Default::default(),
-                    input: Submission {
-                        request: entry.content,
-                        provider: facts.session.provider.clone(),
-                        model: facts.session.model.clone(),
-                        ..Default::default()
-                    },
+        let accepted = queue.submit_council(
+            Admission {
+                turn_id,
+                now: self.wall_ms(),
+                previews: Default::default(),
+                input: Submission {
+                    request: entry.content,
+                    provider: facts.session.provider.clone(),
+                    model: facts.session.model.clone(),
+                    ..Default::default()
                 },
-                entry.entry_id.cast_signed(),
-            )
-            .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
+            },
+            entry.entry_id.cast_signed(),
+        )?;
         if accepted.is_replay {
             return Ok(true);
         }
@@ -1970,7 +1959,7 @@ impl NativeTurns {
     /// Release the edit holds of a session that ran out and start the row.
     async fn expire_edits(&self, sid: &str) -> Result<(), ApiError> {
         let state = self.session(sid);
-        let mut slot = Session::lock_for(&state, Operation::Edit).await;
+        let mut slot = state.lock().await;
         if !slot.loaded {
             return Ok(());
         }
@@ -2011,7 +2000,7 @@ impl NativeTurns {
         let state = self.session(sid);
         let changed = state.lock().await.changed.clone();
         let read = async || {
-            let mut slot = Session::lock_for(&state, call.op).await;
+            let mut slot = state.lock().await;
             self.load(&mut slot, sid).await?;
             self.detail(&slot, sid, &call.turn_id).await
         };
@@ -2158,12 +2147,17 @@ impl NativeTurns {
             op,
             session,
             turn_id: tid,
-            body,
             query,
         } = call;
         let sid = session.session.id.clone();
         let state = self.session(&sid);
-        let mut slot = Session::lock_for(&state, op).await;
+        let is_submit = matches!(op, Operation::Submit(_));
+        let is_edit = matches!(op, Operation::Edit(_));
+        let mut slot = if is_submit {
+            Session::lock_settled(&state).await
+        } else {
+            state.lock().await
+        };
         self.load(&mut slot, &sid).await?;
         // Checked with the session locked: `end_member` empties the queue under this lock.
         let only_reads_or_ends = matches!(
@@ -2179,7 +2173,7 @@ impl NativeTurns {
         let mut effects = QueueEffects::default();
         let mut signal = None;
         let mut status = 200;
-        let submit_seq = (op == Operation::Submit).then(|| self.0.events.cursor(&sid));
+        let submit_seq = is_submit.then(|| self.0.events.cursor(&sid));
         let mut reply = match op {
             Operation::List => {
                 let list = if query.queued_only {
@@ -2201,9 +2195,7 @@ impl NativeTurns {
                 }
                 return Ok(Response::json(200, &json!(turn)));
             }
-            Operation::Submit => {
-                let mut input = queue::validate_submission(body, None)
-                    .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
+            Operation::Submit(mut input) => {
                 input.automation = query.automation;
                 input.author_person_id = query.author_person_id;
                 goals::refuse_control(&input.request)?;
@@ -2243,14 +2235,12 @@ impl NativeTurns {
                     &input.attachments,
                     named_files(&input.request, &session),
                 );
-                let accepted = queue
-                    .submit(Admission {
-                        turn_id,
-                        now,
-                        input,
-                        previews,
-                    })
-                    .map_err(|e| ApiError::new(e.status, e.code, e.message))?;
+                let accepted = queue.submit(Admission {
+                    turn_id,
+                    now,
+                    input: *input,
+                    previews,
+                })?;
                 status = accepted.http_status();
                 if accepted.is_replay {
                     return Ok(self.submission_replay(&sid, status, accepted.turn.wire()));
@@ -2258,10 +2248,11 @@ impl NativeTurns {
                 effects = accepted.effects;
                 Reply::Turn(Box::new(accepted.turn.wire()))
             }
-            Operation::Cancel | Operation::CancelCurrent | Operation::CancelActiveChild => {
+            op @ (Operation::Cancel
+            | Operation::CancelCurrent(_)
+            | Operation::CancelActiveChild) => {
                 let actual = queue.running().unwrap_or(&tid).to_owned();
-                let result = match op {
-                    Operation::Cancel => queue.cancel_turn(&tid, now),
+                let result = match &op {
                     Operation::CancelActiveChild if actual.is_empty() => {
                         return Ok(Response::json(
                             200,
@@ -2269,7 +2260,8 @@ impl NativeTurns {
                         ));
                     }
                     Operation::CancelActiveChild => queue.cancel_turn(&actual, now),
-                    _ => queue.cancel_current(&CancelCurrent::read(&body).idempotency_key, now),
+                    Operation::CancelCurrent(key) => queue.cancel_current(key, now),
+                    _ => queue.cancel_turn(&tid, now),
                 };
                 let result = match result {
                     Err(QueueError::Missing) => {
@@ -2313,10 +2305,7 @@ impl NativeTurns {
                 }
                 Reply::Other(response)
             }
-            Operation::Edit => {
-                let mut edit = queue::QueueEdit::parse(&body).map_err(|e| {
-                    ApiError::new(e.status, e.code, e.message).extra("turn_id", tid.as_str())
-                })?;
+            Operation::Edit(mut edit) => {
                 if let Some(request) = &edit.request {
                     goals::refuse_control(request)?;
                 }
@@ -2324,13 +2313,10 @@ impl NativeTurns {
                 edit_previews(&queue, &tid, &mut edit, &session);
                 let action = edit.action;
                 effects.events = self
-                    .queue_result(&sid, &tid, queue.edit(&tid, edit, now))
+                    .queue_result(&sid, &tid, queue.edit(&tid, *edit, now))
                     .await?;
                 // A released row starts at once when nothing else runs.
-                if matches!(
-                    action,
-                    Some(queue::EditAction::Cancel | queue::EditAction::Save)
-                ) {
+                if matches!(action, Some(TurnEditAction::Cancel | TurnEditAction::Save)) {
                     let next = queue.drain_idle(now);
                     effects.events.extend(next.events);
                     effects.launch = next.launch;
@@ -2346,7 +2332,7 @@ impl NativeTurns {
                     .push(self.queue_result(&sid, &tid, queue.delete(&tid)).await?);
                 Reply::Other(json!({"status":"deleted"}))
             }
-            Operation::Drain | Operation::Resume => {
+            op @ (Operation::Drain | Operation::Resume) => {
                 effects = if op == Operation::Drain {
                     queue.drain_idle(now)
                 } else {
@@ -2365,7 +2351,7 @@ impl NativeTurns {
         };
         // A queued turn that cannot be saved is not accepted.
         let waits = matches!(&reply, Reply::Turn(turn) if turn.status == Status::Queued);
-        let queued = op == Operation::Submit && (waits || self.draining());
+        let queued = is_submit && (waits || self.draining());
         let started = self
             .transition(&mut slot, queue, effects, &session, state.clone())
             .await
@@ -2380,13 +2366,11 @@ impl NativeTurns {
         }
         if let Reply::Turn(turn) = &mut reply {
             let row = slot.queue.get(turn.turn_id.as_str());
-            let changed = row.filter(|row| match op {
+            let changed = row.filter(|row| match (turn.status, row.status) {
                 // Keep the admission receipt unless a concurrent drain deferred the launch.
-                Operation::Submit => {
-                    turn.status == Status::Streaming && row.status == Status::Queued
-                }
+                (Status::Streaming, Status::Queued) => is_submit,
                 // An edit that released the row let it start, so read it again.
-                Operation::Edit => turn.status == Status::Queued && row.status != Status::Queued,
+                (Status::Queued, now) => is_edit && now != Status::Queued,
                 _ => false,
             });
             if let Some(row) = changed {
@@ -2395,7 +2379,7 @@ impl NativeTurns {
             turn.seq = submit_seq.and_then(|seq| seq.try_into().ok());
         }
         // A hold ends the row's wait by itself when its client disappears.
-        if op == Operation::Edit
+        if is_edit
             && let Some(expires_at) = slot
                 .queue
                 .get(&tid)
@@ -2454,20 +2438,6 @@ type Observed = (
     Vec<compaction::usage::PricedCall>,
     Option<Vec<StepUserInput>>,
 );
-
-/// The body of a cancel of the turn that runs.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct CancelCurrent<'a> {
-    #[serde(borrow, deserialize_with = "foreign::text")]
-    idempotency_key: Cow<'a, str>,
-}
-
-impl<'a> CancelCurrent<'a> {
-    fn read(body: &'a Value) -> Self {
-        foreign::view(body)
-    }
-}
 
 /// Add the costs of the cache warms and of the side calls to the request health.
 fn with_side_costs(
@@ -3983,7 +3953,7 @@ mod tests {
             .unwrap();
         let counts = (turns.status_running_count(), turns.running_count());
         let state = turns.session(&sid);
-        let mut next = std::pin::pin!(Session::lock_for(&state, Operation::Submit));
+        let mut next = std::pin::pin!(Session::lock_settled(&state));
         let pending = {
             let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
             std::future::Future::poll(next.as_mut(), &mut cx).is_pending()

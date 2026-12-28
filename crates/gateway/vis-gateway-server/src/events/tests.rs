@@ -974,8 +974,8 @@ async fn session_queue_snapshot_is_scoped_and_replaced() {
     native.set_queue(
         sid,
         vec![turn(sid, "one"), turn(sid, "two")],
-        Some(vis_engine::queue::Hold {
-            reason: vis_engine::queue::HoldReason::TurnFailed,
+        Some(vis_contract::turns::QueueHold {
+            reason: vis_contract::turns::QueuePauseReason::TurnFailed,
             generation: 1,
             at: 7,
         }),

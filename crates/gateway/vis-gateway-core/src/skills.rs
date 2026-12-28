@@ -6,22 +6,14 @@
 //! names the skill and lets the model read it with `doc`, so no state is kept
 //! between two requests.
 
-use crate::{ApiError, Gateway, store::SessionFacts};
-use serde::{Deserialize, Deserializer};
+use crate::{ApiError, Gateway, store::SessionFacts, turns::Submission};
 use serde_json::{Value, json};
-use std::borrow::Cow;
-use vis_contract::{
-    foreign,
-    settings::{SettingInheritance, SettingType},
-};
+use vis_contract::settings::{SettingInheritance, SettingType};
 
 /// The prefix of the setting ID of a skill switch.
 pub const SETTING_PREFIX: &str = "skills_";
 /// The slash prefix of a skill request.
 pub const SLASH: &str = "/skill:";
-/// The key of a turn request that holds the root of the turn. Only the
-/// gateway sets it.
-pub const TURN_ROOT: &str = "turn_root";
 /// The setting group of the skill switches.
 pub const GROUP: &str = "skills";
 
@@ -156,38 +148,14 @@ pub fn parse(request: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then(|| (name, task.trim()))
 }
 
-/// The texts of a turn request that a skill replaces.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Asked {
-    #[serde(deserialize_with = "owned")]
-    request: Option<String>,
-    #[serde(deserialize_with = "owned")]
-    display_request: Option<String>,
-}
-
-/// A text with characters. A command name never starts in an empty one.
-fn owned<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    let text = foreign::word(from)?.filter(|text| !text.is_empty());
-    Ok(text.map(Cow::into_owned))
-}
-
 /// Replace a `/skill:<name> [task]` request with the text for the model. The
 /// person continues to see the request that they wrote.
-pub async fn expand(g: &Gateway, facts: &SessionFacts, body: &mut Value) -> Result<(), ApiError> {
-    // Only a skill of a nested project sets the root of a turn.
-    let Some(input) = body.as_object_mut() else {
-        return Ok(());
-    };
-    input.remove(TURN_ROOT);
-    let Asked {
-        request: Some(request),
-        display_request,
-    } = foreign::view(&*input)
-    else {
-        return Ok(());
-    };
-    let Some((name, task)) = parse(&request) else {
+pub async fn expand(
+    g: &Gateway,
+    facts: &SessionFacts,
+    message: &mut Submission,
+) -> Result<(), ApiError> {
+    let Some((name, task)) = parse(&message.request) else {
         return Ok(());
     };
     let found = found(g, facts).await?;
@@ -210,13 +178,12 @@ pub async fn expand(g: &Gateway, facts: &SessionFacts, body: &mut Value) -> Resu
         }
     }
     let text = request_text(skill, task, facts.root.as_deref());
-    if display_request.is_none() {
-        input.insert("display_request".into(), Value::String(request));
+    let asked = std::mem::replace(&mut message.request, text);
+    if message.display_request.as_deref().is_none_or(str::is_empty) {
+        message.display_request = Some(asked);
     }
-    input.insert("request".into(), Value::String(text));
-    if let Some(project) = nested(skill, facts.root.as_deref()) {
-        input.insert(TURN_ROOT.into(), Value::String(project.to_owned()));
-    }
+    // Only a skill of a nested project sets the root of a turn.
+    message.turn_root = nested(skill, facts.root.as_deref()).map(str::to_owned);
     Ok(())
 }
 

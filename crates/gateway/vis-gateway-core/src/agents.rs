@@ -1491,7 +1491,6 @@ fn cancel_child(gw: &Gateway, row: Agent) -> ApiFuture<'_, AgentCancelled> {
                     op: Operation::CancelActiveChild,
                     session,
                     turn_id: String::new(),
-                    body: Value::Null,
                     query: Query::default(),
                 })
                 .await

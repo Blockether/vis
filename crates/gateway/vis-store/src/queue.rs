@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use vis_contract::turns::QueueHold;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct PendingOwner {
@@ -72,7 +73,7 @@ pub struct SentMessage {
 pub struct QueueUpdate {
     pub sent_messages: Vec<SentMessage>,
     pub turns: Vec<PendingTurnInput>,
-    pub hold: Option<Value>,
+    pub hold: Option<QueueHold>,
     pub owner: PendingOwner,
     pub sent_receipts: Vec<NewAggregate>,
     pub sent_attachments: Vec<SentAttachments>,
@@ -82,7 +83,7 @@ pub struct QueueUpdate {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PendingTurns {
     pub turns: Vec<PendingTurn>,
-    pub holds: BTreeMap<String, Value>,
+    pub holds: BTreeMap<String, QueueHold>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

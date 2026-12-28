@@ -16,12 +16,12 @@ use vis_engine::{
     context::{self, Limits},
     fold::{self, Scope, Universe},
     prompt::{self, Extension, Guidance, GuidanceIndex, GuidanceScope, PromptInput, Runtime},
-    queue::{
-        Admission, Deliver, EDIT_HOLD_MS, Landing, Previews, QueueEdit, QueueError, SessionQueue,
-        Status, validate_submission,
-    },
+    queue::{Admission, Deliver, EDIT_HOLD_MS, Landing, QueueError, SessionQueue, Status},
 };
-use vis_gateway_core::services::{PromptOptions, ShellUpdate};
+use vis_gateway_core::{
+    services::{PromptOptions, ShellUpdate},
+    turns::{Previews, QueueEdit, Submission},
+};
 use vis_llm_providers::canonical::{CacheTtl, Role};
 use vis_testkit::assert_schema;
 
@@ -29,7 +29,7 @@ fn admission(id: &str, text: &str, key: &str) -> Admission {
     Admission {
         turn_id: id.into(),
         now: 42,
-        input: validate_submission(json!({"request":text,"idempotency_key":key}), None).unwrap(),
+        input: Submission::read(json!({"request":text,"idempotency_key":key})).unwrap(),
         previews: Previews::default(),
     }
 }
@@ -146,7 +146,7 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
         assert_schema("gateway", "turn", &json!(accepted.turn));
         accepted.effects.events.iter().for_each(wire_event);
     }
-    let edit = QueueEdit::parse(&json!({"queue_position":1})).unwrap();
+    let edit = QueueEdit::read(json!({"queue_position":1})).unwrap();
     q.edit("b", edit, 42).unwrap().iter().for_each(wire_event);
     let sent = q.send_now(42);
     assert_eq!(sent.marked, ["b", "a"]);
@@ -156,7 +156,7 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
     assert_eq!(
         q.edit(
             "b",
-            QueueEdit::parse(&json!({"request":"! command"})).unwrap(),
+            QueueEdit::read(json!({"request":"! command"})).unwrap(),
             42
         ),
         Err(QueueError::NotSteerable)
@@ -194,7 +194,7 @@ fn queue_marks_moves_and_holds_a_sent_receipt() {
 #[test]
 fn a_held_queued_turn_waits_for_its_editor_alone() {
     let hold =
-        |token: &str| QueueEdit::parse(&json!({"edit_action":"hold","edit_token":token})).unwrap();
+        |token: &str| QueueEdit::read(json!({"edit_action":"hold","edit_token":token})).unwrap();
     let mut q = SessionQueue::new("s".into());
     q.submit(admission("r", "first", "r")).unwrap();
     q.submit(admission("a", "alpha", "a")).unwrap();
@@ -238,7 +238,7 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
     assert!(q.queued().any(|turn| turn.turn_id == "a"));
 
     // Saving applies the edit, drops the hold and keeps ID and mode.
-    let mut save = QueueEdit::parse(&json!({
+    let mut save = QueueEdit::read(json!({
         "edit_action":"save","edit_token":"t-a","request":"alpha edited",
         "display_request":"Alpha","attachments":[{"filename":"a.txt"}]
     }))
@@ -275,7 +275,7 @@ fn a_held_queued_turn_waits_for_its_editor_alone() {
 #[test]
 fn an_expired_hold_releases_the_row() {
     let hold =
-        |token: &str| QueueEdit::parse(&json!({"edit_action":"hold","edit_token":token})).unwrap();
+        |token: &str| QueueEdit::read(json!({"edit_action":"hold","edit_token":token})).unwrap();
     let mut q = SessionQueue::new("s".into());
     q.submit(admission("r", "first", "r")).unwrap();
     q.submit(admission("a", "alpha", "a")).unwrap();
@@ -300,7 +300,7 @@ fn an_expired_hold_releases_the_row() {
     let cancelled = q
         .edit(
             "c",
-            QueueEdit::parse(&json!({"edit_action":"cancel","edit_token":"t-c"})).unwrap(),
+            QueueEdit::read(json!({"edit_action":"cancel","edit_token":"t-c"})).unwrap(),
             320,
         )
         .unwrap();
@@ -317,9 +317,9 @@ fn a_save_after_its_hold_ran_out_is_refused() {
     let mut q = SessionQueue::new("s".into());
     q.submit(admission("r", "first", "r")).unwrap();
     q.submit(admission("a", "alpha", "a")).unwrap();
-    let hold = QueueEdit::parse(&json!({"edit_action":"hold","edit_token":"t-a"})).unwrap();
+    let hold = QueueEdit::read(json!({"edit_action":"hold","edit_token":"t-a"})).unwrap();
     q.edit("a", hold, 100).unwrap();
-    let stale = QueueEdit::parse(&json!({
+    let stale = QueueEdit::read(json!({
         "edit_action":"save","edit_token":"t-a","request":"too late"
     }))
     .unwrap();
@@ -384,20 +384,6 @@ fn route_is_frozen_and_new_real_input_reopens_failed_queue() {
     let a = q.get("a").unwrap();
     assert_eq!(a.input.provider, None);
     assert_eq!(a.input.model.as_deref(), Some("explicit"));
-}
-
-#[test]
-fn submission_requires_text_after_composing_drafts() {
-    let body = json!({"request":"  ","display_request":"shown"});
-    assert_schema("gateway", "turn_request", &body);
-    assert_eq!(
-        validate_submission(body.clone(), None).unwrap_err().message,
-        "request must be a non-blank string"
-    );
-    let req = validate_submission(body, Some("draft")).unwrap();
-    assert_eq!(req.request, "draft");
-    assert_eq!(req.display_request.as_deref(), Some("shown\n\ndraft"));
-    assert!(validate_submission(json!({"request":42}), None).is_err());
 }
 
 fn runtime() -> Runtime {

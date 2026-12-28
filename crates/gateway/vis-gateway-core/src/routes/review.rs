@@ -3,7 +3,7 @@ use super::{common::*, sessions};
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
     services::ApiFuture,
-    turns::{Call, Operation, Query},
+    turns::{Call, Operation, Query, Submission},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -60,10 +60,12 @@ fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             g.services()
                 .turns
                 .call(Call {
-                    op: Operation::Submit,
+                    op: Operation::Submit(Box::new(Submission {
+                        request,
+                        ..Default::default()
+                    })),
                     session: facts,
                     turn_id: String::new(),
-                    body: json!({"request":request}),
                     query: Query::for_request(req),
                 })
                 .await?;
