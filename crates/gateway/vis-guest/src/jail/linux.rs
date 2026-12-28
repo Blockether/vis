@@ -62,7 +62,7 @@ fn resolver_links(out: &mut Vec<(PathBuf, PathBuf)>) -> io::Result<()> {
                     next.pop();
                 }
                 Component::CurDir => {}
-                part => next.push(part),
+                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => next.push(part),
             }
         }
         if !next.exists() {

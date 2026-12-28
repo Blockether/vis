@@ -93,8 +93,8 @@ fn check_sockets(profile: &Profile) -> io::Result<()> {
     Ok(())
 }
 
-fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
-    let restricted = profile.exec_root.is_some();
+/// The system files of a command. A restricted one gets only the libraries that it loads.
+fn system_grants(restricted: bool) -> io::Result<Grants> {
     let mut grants = Grants::new();
     for path in (if restricted { LOADER_DATA } else { SYSTEM })
         .iter()
@@ -113,6 +113,12 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
     } else if let Some(path) = resolver_file() {
         grant(&mut grants, &path, 0)?;
     }
+    Ok(grants)
+}
+
+fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
+    let restricted = profile.exec_root.is_some();
+    let mut grants = system_grants(restricted)?;
     for path in [
         "/dev/null",
         "/dev/zero",
