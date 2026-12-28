@@ -302,10 +302,10 @@ export function FilePanel({
   return (
     <aside
       aria-label="Files"
-      className="flex h-full min-h-0 min-w-0 flex-col border-t border-edge-strong bg-panel"
+      className="flex h-full min-h-0 min-w-0 flex-col bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-center icon-row border-b border-edge-strong edge-end mouse:min-h-8">
+      <div className="flex min-h-9 shrink-0 items-center icon-row edge-end mouse:min-h-8">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1 self-stretch">
           <div

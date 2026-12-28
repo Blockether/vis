@@ -242,6 +242,9 @@ describe("FilePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close NOTES.md" }));
     expect(onCloseFile).toHaveBeenCalledWith(NOTES);
     const bar = screen.getByLabelText("Close files").parentElement!;
+    // User report: lines above and below the bar left a gap around the fill of the tab.
+    expect(bar).not.toHaveClass("border-b");
+    expect(screen.getByRole("complementary", { name: "Files" })).not.toHaveClass("border-t");
     const finder = await within(bar).findByRole("button", { name: "Open in Finder" });
     expect(finder.textContent).toBe("");
     // User report: the chevron stood as far from its folder as another control. The two
