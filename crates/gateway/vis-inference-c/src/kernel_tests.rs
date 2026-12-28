@@ -660,8 +660,17 @@ fn plain_mel(inputs: &Inputs) -> Vec<f32> {
 fn encoder_loops_follow_their_formulas_in_every_table() {
     let inputs = inputs();
     let plain = plain(&inputs);
-    for table in tables(tstt_giga_loop_tables) {
+    let tables = tables(tstt_giga_loop_tables);
+    let first = results(tables[0], &inputs);
+    for table in tables {
+        let start = std::time::Instant::now();
         let got = results(table, &inputs);
+        println!("loops {}: {:?}", name(table.name), start.elapsed());
+        // The tables of one processor type agree in every bit.
+        for ((loop_name, a), (_, b)) in got.iter().zip(&first) {
+            let bits = |values: &[f32]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(a), bits(b), "{}: {loop_name}", name(table.name));
+        }
         assert_eq!(got.len(), plain.len());
         for (loop_name, want) in &plain {
             let (_, got) = got.iter().find(|(n, _)| n == loop_name).unwrap();

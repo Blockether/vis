@@ -15,13 +15,27 @@ static const uint64_t powers[32] = {
     0x3fef5818dcfba487, 0x3fef7c97337b9b5f, 0x3fefa4afa2a490da, 0x3fefd0765b6e4540,
 };
 
-#if defined(TSTT_X86_256)
+#if defined(__AVX512F__)
+typedef __m512d vd;
+#define vd_set1 _mm512_set1_pd
+#define vd_sub _mm512_sub_pd
+#define vd_mul _mm512_mul_pd
+#define vd_fma(acc, a, b) _mm512_fmadd_pd(a, b, acc)
+static inline vd vd_power(vd z) { /* 2^(k / 32) for the k in the low bits of z */
+    const __m512i k = _mm512_castpd_si512(z);
+    const __m512i t = _mm512_i64gather_epi64(_mm512_and_si512(k, _mm512_set1_epi64(31)), powers, 8);
+    return _mm512_castsi512_pd(_mm512_add_epi64(t, _mm512_slli_epi64(k, 47)));
+}
+#define vw_low(x) _mm512_cvtps_pd(_mm512_castps512_ps256(x))
+#define vw_high(x) _mm512_cvtps_pd(_mm512_extractf32x8_ps(x, 1))
+#define vw_narrow(a, b) _mm512_insertf32x8(_mm512_castps256_ps512(_mm512_cvtpd_ps(a)), _mm512_cvtpd_ps(b), 1)
+#elif defined(TSTT_X86_256)
 typedef __m256d vd;
 #define vd_set1 _mm256_set1_pd
 #define vd_sub _mm256_sub_pd
 #define vd_mul _mm256_mul_pd
 #define vd_fma(acc, a, b) _mm256_fmadd_pd(a, b, acc)
-static inline vd vd_power(vd z) { /* 2^(k / 32) for the k in the low bits of z */
+static inline vd vd_power(vd z) {
     const __m256i k = _mm256_castpd_si256(z);
     const __m256i t = _mm256_i64gather_epi64((const long long *)powers, _mm256_and_si256(k, _mm256_set1_epi64x(31)), 8);
     return _mm256_castsi256_pd(_mm256_add_epi64(t, _mm256_slli_epi64(k, 47)));

@@ -8,7 +8,7 @@
  *   tstt_kernels_base (baseline x86-64, scalar code that the compiler may auto-vectorize with SSE2).
  * Otherwise: the single table tstt_kernels_default, built with whatever flags the compiler was given.
  * Two more choices sit beside the kernel table: packed int8 products (panels.h) with SME2, smmla, AVX-512 or AVX2, and
- * the GigaAM float loops (giga_loops.h) with SME2, NEON, AVX2 or plain C.
+ * the GigaAM float loops (giga_loops.h) with SME2, NEON, AVX-512, AVX2 or plain C.
  *
  * TSTT_ACCELERATE (Apple, optional): f32 GEMMs go through Accelerate's cblas_sgemm (AMX / SME), int8 stays on the
  * kernel table. Off by default so the default build has no dependency at all. */
@@ -94,7 +94,7 @@ extern const giga_loops tstt_giga_loops_sme;
 #endif
 #elif defined(TSTT_DISPATCH_X86)
 extern const tstt_panels tstt_panels_avx2, tstt_panels_avx512;
-extern const giga_loops tstt_giga_loops_base, tstt_giga_loops_avx2;
+extern const giga_loops tstt_giga_loops_base, tstt_giga_loops_avx2, tstt_giga_loops_avx512;
 #else
 extern const giga_loops tstt_giga_loops_default;
 #endif
@@ -124,6 +124,7 @@ int tstt_giga_loop_tables(const giga_loops **out, int cap) {
 #elif defined(TSTT_DISPATCH_X86)
     if (n < cap) out[n++] = &tstt_giga_loops_base;
     if (n < cap && cpu_has_avx2()) out[n++] = &tstt_giga_loops_avx2;
+    if (n < cap && cpu_has_avx512vnni()) out[n++] = &tstt_giga_loops_avx512;
 #else
     if (n < cap) out[n++] = &tstt_giga_loops_default;
 #endif

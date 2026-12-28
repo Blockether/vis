@@ -137,6 +137,7 @@ fn kernel_tables(arch: &str, sme: bool) {
             kernel("base", "kernels.c", &[], &[]);
             giga_loops("base", &[], &[]);
             giga_loops("avx2", &["-mavx2", "-mfma"], &[]);
+            giga_loops("avx512", &["-mfma", "-mavx512f", "-mavx512dq"], &[]);
             kernel(
                 "avx2",
                 "kernels.c",

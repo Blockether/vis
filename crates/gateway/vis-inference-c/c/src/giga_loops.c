@@ -12,22 +12,33 @@
 
 /* vw: the widest float vector of the target, VW lanes */
 #if defined(TSTT_X86_256)
+#if defined(__AVX512F__)
+#define VW 16
+#define VX(op) _mm512_##op
+typedef __m512 vw;
+typedef __m512i vwi;
+#define vw_from_bits _mm512_castsi512_ps
+#else
 #define VW 8
+#define VX(op) _mm256_##op
 typedef __m256 vw;
-#define vw_set1 _mm256_set1_ps
-#define vw_load _mm256_loadu_ps
-#define vw_store _mm256_storeu_ps
-#define vw_add _mm256_add_ps
-#define vw_sub _mm256_sub_ps
-#define vw_mul _mm256_mul_ps
-#define vw_div _mm256_div_ps
-#define vw_max _mm256_max_ps
-static inline vw vw_fma(vw acc, vw a, vw b) { return _mm256_add_ps(acc, _mm256_mul_ps(a, b)); }
+typedef __m256i vwi;
+#define vw_from_bits _mm256_castsi256_ps
+#endif
+#define vw_set1 VX(set1_ps)
+#define vw_load VX(loadu_ps)
+#define vw_store VX(storeu_ps)
+#define vw_add VX(add_ps)
+#define vw_sub VX(sub_ps)
+#define vw_mul VX(mul_ps)
+#define vw_div VX(div_ps)
+#define vw_max VX(max_ps)
+static inline vw vw_fma(vw acc, vw a, vw b) { return vw_add(acc, vw_mul(a, b)); }
 static inline vw vw_fexp(vw x) { /* tstt_fexp */
-    x = _mm256_min_ps(_mm256_max_ps(x, vw_set1(TSTT_EXP_LO)), vw_set1(TSTT_EXP_HI));
-    const vw h = _mm256_or_ps(vw_set1(0.5f), _mm256_and_ps(vw_set1(-0.f), x));
-    const __m256i ni = _mm256_cvttps_epi32(vw_fma(h, x, vw_set1(TSTT_LOG2E)));
-    const vw n = _mm256_cvtepi32_ps(ni);
+    x = VX(min_ps)(vw_max(x, vw_set1(TSTT_EXP_LO)), vw_set1(TSTT_EXP_HI));
+    const vw h = VX(or_ps)(vw_set1(0.5f), VX(and_ps)(vw_set1(-0.f), x));
+    const vwi ni = VX(cvttps_epi32)(vw_fma(h, x, vw_set1(TSTT_LOG2E)));
+    const vw n = VX(cvtepi32_ps)(ni);
     const vw r = vw_add(vw_mul(n, vw_set1(TSTT_EXP_C2)), vw_sub(x, vw_mul(n, vw_set1(TSTT_EXP_C1))));
     vw p = vw_set1(1.9875691500E-4f);
     p = vw_fma(vw_set1(1.3981999507E-3f), p, r);
@@ -36,7 +47,7 @@ static inline vw vw_fexp(vw x) { /* tstt_fexp */
     p = vw_fma(vw_set1(1.6666665459E-1f), p, r);
     p = vw_fma(vw_set1(5.0000001201E-1f), p, r);
     p = vw_add(vw_fma(r, vw_mul(p, r), r), vw_set1(1.f));
-    return vw_mul(p, _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(ni, _mm256_set1_epi32(127)), 23)));
+    return vw_mul(p, vw_from_bits(VX(slli_epi32)(VX(add_epi32)(ni, VX(set1_epi32)(127)), 23)));
 }
 #elif defined(__ARM_NEON) && !defined(TSTT_SCALAR_PATH)
 #define VW 4
@@ -249,7 +260,14 @@ static void pack(const float *x, size_t ld, int rows, int n, float *out) {
         }
     }
 }
-#define KEYS 4 /* keys per tile: 16 of 32 registers on NEON, 8 of 16 on AVX2 */
+/* Keys per tile of scores and queries per tile of mix: 16 of 32 registers on NEON and AVX-512, 8 of 16 on AVX2 */
+#if VW == 16
+#define KEYS 16
+#define QUERIES 4
+#else
+#define KEYS 4
+#define QUERIES 1
+#endif
 static void scores(const float *qp, int nq, const float *kp, int nk, float *out) {
     for (int p = 0; p < nq; p++, qp += 1024)
         for (int s = 0; s < 16 * nk; s += KEYS, out += 16 * KEYS) {
@@ -284,20 +302,27 @@ static void softmax(float *s, int n, const int *begin) {
         for (int l = 0; l < VN(16); l++) vw_store(s + 16 * k + l * VW, vw_mul(vw_load(s + 16 * k + l * VW), sum[l]));
 }
 static void mix(const float *a, int n, const float *v, size_t ld, float *out) {
-    for (int t = 0; t < 16; t++, a++, out += 64) {
-        vw o[VN(64)];
-        UNROLL for (int l = 0; l < VN(64); l++) o[l] = vw_set1(0.f);
+    for (int t = 0; t < 16; t += QUERIES, a += QUERIES, out += 64 * QUERIES) {
+        vw o[QUERIES * VN(64)];
+        UNROLL for (int l = 0; l < QUERIES * VN(64); l++) o[l] = vw_set1(0.f);
         for (int s = 0; s < n; s++) {
-            const vw w = vw_set1(a[16 * s]);
             const float *r = v + (size_t)s * ld;
-            UNROLL for (int l = 0; l < VN(64); l++) o[l] = vw_fma(o[l], w, vw_load(r + l * VW));
+            UNROLL for (int q = 0; q < QUERIES; q++) {
+                const vw w = vw_set1(a[16 * s + q]);
+                UNROLL for (int l = 0; l < VN(64); l++) o[q * VN(64) + l] = vw_fma(o[q * VN(64) + l], w, vw_load(r + l * VW));
+            }
         }
-        UNROLL for (int l = 0; l < VN(64); l++) vw_store(out + l * VW, o[l]);
+        UNROLL for (int l = 0; l < QUERIES * VN(64); l++) vw_store(out + l * VW, o[l]);
     }
 }
 
 #define GIGA_ROWS mel, conv1, swish_r, swish_l, gate, swish_gate, scale_add, mul_add, add_rows, rope, rms, layer_out
-const giga_loops GIGA_LOOPS_NAME = {TSTT_SIMD_NAME, 1, GIGA_ROWS, pack, scores, softmax, mix, argmax, NULL};
+#if VW == 16
+#define LOOPS_NAME "avx512"
+#else
+#define LOOPS_NAME TSTT_SIMD_NAME
+#endif
+const giga_loops GIGA_LOOPS_NAME = {LOOPS_NAME, 1, GIGA_ROWS, pack, scores, softmax, mix, argmax, NULL};
 #ifdef TSTT_SME
 void tstt_sme_scores(const float *q, int nq, const float *k, int nk, float *out);
 void tstt_sme_mix(const float *a, int n, const float *v, size_t ld, float *out);
