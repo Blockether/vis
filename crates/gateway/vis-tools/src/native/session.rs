@@ -10,13 +10,12 @@ use std::{
     fmt,
     future::Future,
     io,
-    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    task::{Context, Poll, Waker},
+    task::{Poll, Waker},
     thread,
 };
 use vis_codec::{future::BoxFuture, lock::Lock, signal::Signal};
@@ -135,52 +134,47 @@ impl BlockActivity {
 }
 
 impl PendingActivity {
-    /// The next event. The result of the evaluation comes as the error, after all events.
-    fn next<T>(
-        queue: &Mutex<Self>,
-        evaluation: Pin<&mut impl Future<Output = T>>,
-        result: &mut Option<T>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<ActivityRecord, T>> {
-        if result.is_none()
-            && let Poll::Ready(value) = evaluation.poll(cx)
-        {
-            *result = Some(value);
-        }
-        let mut pending = queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(event) = pending.events.pop_front() {
-            return Poll::Ready(Ok(event));
-        }
-        if let Some(value) = result.take() {
-            return Poll::Ready(Err(value));
-        }
-        pending.waiter = Some(cx.waker().clone());
-        Poll::Pending
-    }
-
+    /// Run `evaluation` and publish the rows of the block while it runs. The evaluation goes on
+    /// during a publication. The updates of that time go out together in the next one, so a
+    /// block with hundreds of commands does not send all its rows for each of them.
     async fn follow<'a, T>(
         queue: &Mutex<Self>,
         evaluation: impl Future<Output = T>,
-        publish: impl Fn(Projection) -> BoxFuture<'a, ()>,
+        mut publish: impl FnMut(Projection) -> BoxFuture<'a, ()>,
     ) -> (T, Option<Projection>) {
         let mut evaluation = std::pin::pin!(evaluation);
         let mut activity = BlockActivity::default();
         let mut result = None;
-        loop {
-            let poll =
-                |cx: &mut Context<'_>| Self::next(queue, evaluation.as_mut(), &mut result, cx);
-            let event = match std::future::poll_fn(poll).await {
-                Ok(event) => event,
-                Err(value) => return (value, activity.finish()),
-            };
-            if activity.record(&event)
-                && let Some(view) = crate::activity_rows::projection(activity.0.clone())
+        let mut sending: Option<BoxFuture<'a, ()>> = None;
+        let mut has_news = false;
+        let value = std::future::poll_fn(|cx| {
+            if result.is_none()
+                && let Poll::Ready(value) = evaluation.as_mut().poll(cx)
             {
-                publish(view).await;
+                result = Some(value);
             }
-        }
+            {
+                let mut pending = queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for event in pending.events.drain(..) {
+                    has_news |= activity.record(&event);
+                }
+                pending.waiter = Some(cx.waker().clone());
+            }
+            loop {
+                if let Some(publication) = &mut sending {
+                    std::task::ready!(publication.as_mut().poll(cx));
+                    sending = None;
+                }
+                if !std::mem::take(&mut has_news) {
+                    return result.take().map_or(Poll::Pending, Poll::Ready);
+                }
+                sending = crate::activity_rows::projection(activity.0.clone()).map(&mut publish);
+            }
+        })
+        .await;
+        (value, activity.finish())
     }
 }
 
@@ -1234,9 +1228,8 @@ mod evaluation_tests {
         event("b", ShellStatus::Running);
         event("b", ShellStatus::Exited);
         assert!(run.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(views.lock()[1]["counts"]["running"], 2);
-        assert_eq!(views.lock()[2]["rows"][0]["state"], "running");
-        assert_eq!(views.lock()[2]["rows"][1]["state"], "succeeded");
+        assert_eq!(views.lock()[1]["rows"][0]["state"], "running");
+        assert_eq!(views.lock()[1]["rows"][1]["state"], "succeeded");
         event("a", ShellStatus::Exited);
         done.store(true, Ordering::SeqCst);
         let Poll::Ready((output, Some(receipt))) = run.as_mut().poll(&mut cx) else {
@@ -1245,8 +1238,8 @@ mod evaluation_tests {
         let receipt = json!(receipt);
         assert_eq!(output, "block output");
         let views = views.lock();
-        assert_eq!(views.len(), 4);
-        assert_eq!(receipt, views[3]);
+        assert_eq!(views.len(), 3);
+        assert_eq!(receipt, views[2]);
         assert_eq!(receipt["counts"]["succeeded"], 2);
         assert_eq!(receipt["counts"]["running"], 0);
         assert_eq!(receipt["rows"][0]["id"], views[0]["rows"][0]["id"]);
@@ -1254,6 +1247,72 @@ mod evaluation_tests {
         for view in views.iter() {
             vis_testkit::assert_schema("activity", "projection", view);
         }
+    }
+
+    /// A block started 656 commands. Each change sent all rows again and the block waited.
+    #[test]
+    fn a_slow_publication_does_not_hold_the_block_and_joins_later_updates() {
+        use std::sync::atomic::AtomicUsize;
+        use std::task::Context;
+        use vis_contract::shell::ShellStatus;
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let lease = Arc::new(Lease {
+            id: CallId("block".into()),
+            revoked: Default::default(),
+            activity: Mutex::default(),
+            attachments: Mutex::default(),
+        });
+        let reports = Reports(Lock::new(Some(lease.clone())));
+        let polls = AtomicUsize::new(0);
+        let is_sent = Arc::new(AtomicBool::new(false));
+        let done = AtomicBool::new(false);
+        let counts = Lock::new(Vec::new());
+        let evaluation = std::future::poll_fn(|_| {
+            polls.fetch_add(1, Ordering::SeqCst);
+            if done.load(Ordering::SeqCst) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        });
+        let mut run = std::pin::pin!(PendingActivity::follow(
+            &lease.activity,
+            evaluation,
+            |view| {
+                counts.lock().push(view.rows.len());
+                let is_sent = is_sent.clone();
+                Box::pin(std::future::poll_fn(move |_| {
+                    if is_sent.load(Ordering::SeqCst) {
+                        Poll::Ready(())
+                    } else {
+                        Poll::Pending
+                    }
+                }))
+            }
+        ));
+        let start = |id: usize| {
+            let result = crate::shell_tests::result(&id.to_string(), "ls", ShellStatus::Running);
+            reports.append(ActivityRecord::Shell(Box::new(result), String::new()));
+        };
+        start(0);
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        let before = polls.load(Ordering::SeqCst);
+        (1..=100).for_each(start);
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        assert!(
+            polls.load(Ordering::SeqCst) > before,
+            "the publication held the block"
+        );
+        assert_eq!(*counts.lock(), [1]);
+        is_sent.store(true, Ordering::SeqCst);
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(*counts.lock(), [1, 101]);
+        done.store(true, Ordering::SeqCst);
+        let Poll::Ready(((), Some(receipt))) = run.as_mut().poll(&mut cx) else {
+            panic!("missing block result");
+        };
+        assert_eq!(receipt.rows.len(), 101);
     }
 
     #[test]
