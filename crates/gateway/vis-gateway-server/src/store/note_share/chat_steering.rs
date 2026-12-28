@@ -129,6 +129,7 @@ pub(crate) struct Access {
     admissions: Vec<Stamp>,
     epoch: u64,
     gate: Arc<Lock<bool>>,
+    message: Option<i64>,
 }
 impl Access {
     pub(crate) fn audience(&self) -> &[Stamp] {
@@ -303,6 +304,69 @@ impl Desk {
         }
         self.select(client, space, message, Some(room))
     }
+    pub(crate) fn owns_selection(&self, access: &Access) -> bool {
+        self.steering
+            .0
+            .get(&(access.space().as_str().to_owned(), access.message))
+            .and_then(|gate| gate.live.upgrade())
+            .is_some_and(|gate| Arc::ptr_eq(&gate, &access.gate))
+    }
+    /// The caller holds the access pin. Do not reacquire its locks here.
+    pub(crate) fn record(
+        &mut self,
+        publication: crate::client_proof::session::steering::executor::Publication<'_>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(), Invalid> {
+        let (access, post) = publication.into_parts();
+        if !self.owns_selection(access) {
+            return Err(Invalid);
+        }
+        self.spaces
+            .append_approved(access.space(), post, current)
+            .map_err(|_| Invalid)?;
+        Ok(())
+    }
+    /// A private projection. Do not resolve a viewer from a supplied name or stamp.
+    pub(crate) fn steering_history<R: Admissions>(
+        &mut self,
+        client: &Client<'_, R>,
+        space: &SharedSpaceId,
+        after: i64,
+    ) -> Result<Vec<vis_store_sqlite::spaces::chat::agent::Entry>, Invalid> {
+        if after < 0 {
+            return Err(Invalid);
+        }
+        let (access, _) = self.select_for_session(client, space, None)?.into_parts();
+        client.authority.interactive_registry(
+            client.credential,
+            client.target,
+            client.parties,
+            |proof, registry| {
+                let admissions = access
+                    .people()
+                    .iter()
+                    .map(|id| {
+                        registry
+                            .admission(self.host.id(), *id)
+                            .map(|(person, _)| person.admission)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let index = access
+                    .people()
+                    .iter()
+                    .position(|p| *p == client.target.human)
+                    .ok_or(Invalid)?;
+                crate::host::hand_over(|| {
+                    let _pin = access.pin(&admissions, Some(client.credential))?;
+                    let entries = self
+                        .spaces
+                        .private_history(space, &access.audience()[index], after)
+                        .map_err(|_| Invalid)?;
+                    proof.current().then_some(entries).ok_or(Invalid)
+                })
+            },
+        )
+    }
     fn select<R: Admissions>(
         &mut self,
         client: &Client<'_, R>,
@@ -411,6 +475,7 @@ impl Desk {
                     login: client.credential.login(),
                     admissions,
                     gate,
+                    message,
                 };
                 crate::host::hand_over(|| {
                     if !access.alive() || !proof.current() {

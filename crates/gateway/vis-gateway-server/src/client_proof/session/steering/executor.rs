@@ -2,7 +2,7 @@
 //! for this exact scope. No session driver, command parsing, tools or transcript.
 use super::{
     Admissions, Client, Desk, Invalid, Phase, Run, Stop,
-    delivery::{Delivery, Permit},
+    delivery::{Delivery, Destination, Permit},
 };
 use std::{future::poll_fn, sync::Arc, task::Poll};
 use vis_engine::{
@@ -57,7 +57,74 @@ pub(crate) struct Completed<'a> {
     text: String,
     vault: Vault,
 }
+/// Only created after owner consent and the irreversible release commit.
+pub(crate) struct Publication<'a> {
+    access: &'a crate::store::project_admin::note_share::desk::chat_steering::Access,
+    post: vis_store_sqlite::spaces::chat::agent::Approved<'a>,
+}
+impl<'a> Publication<'a> {
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        &'a crate::store::project_admin::note_share::desk::chat_steering::Access,
+        vis_store_sqlite::spaces::chat::agent::Approved<'a>,
+    ) {
+        (self.access, self.post)
+    }
+}
 impl Completed<'_> {
+    pub(crate) fn publish<R: Admissions>(
+        &self,
+        desk: &mut Desk<'_, R>,
+        sender: &Client<'_, R>,
+        chat: &mut crate::store::project_admin::note_share::desk::Desk,
+    ) -> Result<Delivery, Invalid> {
+        use super::{Origin, Sha256};
+        let _host = self.permit.pin(desk, sender)?;
+        let request = self.permit.request;
+        let (Destination::History, Origin::Space(space), Some(mention)) =
+            (self.permit.destination, request.origin, request.mention)
+        else {
+            return Err(Invalid);
+        };
+        let access = mention.chat.as_deref().ok_or(Invalid)?;
+        if space != access.space() || !chat.owns_selection(access) {
+            return Err(Invalid);
+        }
+        let agent = Sha256::new()
+            .chain_update(b"vis:chat-agent\0")
+            .chain_update(space.as_str().as_bytes())
+            .chain_update(self.run.scope)
+            .finalize();
+        let key = Sha256::new()
+            .chain_update(b"vis:chat-publication\0")
+            .chain_update(self.run.scope)
+            .chain_update(self.run.operation)
+            .finalize();
+        desk.release_checked(
+            sender,
+            request,
+            &self.text,
+            || self.vault.pin(request.session),
+            |current| {
+                let Ok(sent_at) = i64::try_from(crate::server::wall_ms()) else {
+                    return Delivery::Unconfirmed;
+                };
+                let post = vis_store_sqlite::spaces::chat::agent::Approved {
+                    key,
+                    agent,
+                    audience: &mention.audience,
+                    sent_at,
+                    body: &self.text,
+                };
+                if chat.record(Publication { access, post }, current).is_ok() {
+                    Delivery::Accepted
+                } else {
+                    Delivery::Unconfirmed
+                }
+            },
+        )
+    }
     pub(crate) fn review(&self) -> &str {
         &self.text
     }
@@ -70,6 +137,9 @@ impl Completed<'_> {
         sender: &Client<'_, R>,
     ) -> Result<Delivery, Invalid> {
         let _host = self.permit.pin(desk, sender)?;
+        let Destination::Local(receiver) = self.permit.destination else {
+            return Err(Invalid);
+        };
         let owner = desk.access.owner.human;
         let request = self.permit.request;
         desk.release_checked(
@@ -77,7 +147,7 @@ impl Completed<'_> {
             request,
             &self.text,
             || self.vault.pin(request.session),
-            || self.permit.deliver(owner, &self.text),
+            |_| receiver.accept(self.permit.reply(owner, &self.text)),
         )
     }
 }

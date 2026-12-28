@@ -66,6 +66,12 @@ pub(crate) enum Delivery {
     Unconfirmed,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Destination<'a> {
+    Local(&'a dyn Receiver),
+    History,
+}
+
 pub(crate) struct Permit<'a> {
     issuer: &'a RwLock<u64>,
     generation: u64,
@@ -74,7 +80,7 @@ pub(crate) struct Permit<'a> {
     sender: Target,
     pub(super) request: Send<'a>,
     pub(super) model: Model<'a>,
-    receiver: &'a dyn Receiver,
+    pub(super) destination: Destination<'a>,
 }
 
 impl<'p> Host<'p> {
@@ -123,7 +129,10 @@ impl<'p> Host<'p> {
             let mut seen = std::collections::BTreeSet::new();
             let mut bound = Vec::new();
             for route in routes {
-                if route.model.name.trim().is_empty()
+                if matches!(
+                    (route.destination, &route.origin),
+                    (Destination::History, Origin::Direct)
+                ) || route.model.name.trim().is_empty()
                     || !seen.insert((
                         *route.sender.as_bytes(),
                         route.origin.space().map(str::to_owned),
@@ -161,7 +170,7 @@ pub(crate) struct Route<'a> {
     pub origin: Origin,
     pub epoch: NonZeroU64,
     pub model: Model<'a>,
-    pub receiver: &'a dyn Receiver,
+    pub destination: Destination<'a>,
 }
 struct BoundRoute<'a> {
     route: Route<'a>,
@@ -216,7 +225,7 @@ impl Routes<'_> {
             sender: sender.target,
             request,
             model: bound.route.model,
-            receiver: bound.route.receiver,
+            destination: bound.route.destination,
         })
     }
 }
@@ -240,8 +249,8 @@ impl Permit<'_> {
         }
         Ok(guard)
     }
-    pub(super) fn deliver(&self, owner: IdentityId, text: &str) -> Delivery {
-        self.receiver.accept(Reply {
+    pub(super) fn reply<'s>(&'s self, owner: IdentityId, text: &'s str) -> Reply<'s> {
+        Reply {
             gateway: self.sender.gateway,
             owner,
             sender: self.sender.human,
@@ -250,6 +259,6 @@ impl Permit<'_> {
             operation: self.request.operation,
             text,
             audience: self.request.mention.map(|m| m.audience.as_slice()),
-        })
+        }
     }
 }

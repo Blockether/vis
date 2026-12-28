@@ -154,7 +154,7 @@ pub(crate) struct Window<'a> {
 }
 
 pub(crate) struct Mention {
-    chat: Option<std::sync::Arc<chat::Access>>,
+    pub(super) chat: Option<std::sync::Arc<chat::Access>>,
     lease: Lease,
     scope: [u8; 32],
     sender: IdentityId,

@@ -109,7 +109,7 @@ impl ProviderStream for Reply {
     }
 }
 use crate::client_proof::session::steering::delivery::{
-    Delivery, Receiver, Reply as Delivered, Route,
+    Delivery, Destination, Receiver, Reply as Delivered, Route,
 };
 struct Inbox<'a> {
     request: Send<'a>,
@@ -473,7 +473,11 @@ pub(super) async fn exercise(
             origin: origin.clone(),
             epoch: std::num::NonZeroU64::new(generation.get()).unwrap(),
             model: model(),
-            receiver: &inbox,
+            destination: if from_chat {
+                Destination::History
+            } else {
+                Destination::Local(&inbox)
+            },
         };
         assert!(wrong.configure(desk, owner, vec![route(origin)]).is_err());
         assert!(host.configure(desk, user, vec![route(origin)]).is_err());
@@ -599,6 +603,7 @@ pub(super) async fn exercise(
             let completed = future.await.unwrap();
             assert_eq!(host.pending_count(), 0);
             assert_eq!(completed.review(), "answer");
+            assert!(completed.publish(desk, user, &mut chat).is_err());
             if text != "direct" {
                 assert!(completed.deliver(desk, user).is_err());
                 publish
@@ -614,10 +619,41 @@ pub(super) async fn exercise(
                     .unwrap();
             }
             assert!(completed.deliver(desk, phone).is_err());
+            assert!(completed.publish(desk, phone, &mut chat).is_err());
+            assert!(completed.publish(desk, user, &mut legacy).is_err());
+            use vis_store_sqlite::spaces::chat::agent::Entry;
+            if text == "chat file" {
+                let after = message.unwrap();
+                assert!(
+                    chat.steering_history(user, &room, after)
+                        .unwrap()
+                        .is_empty()
+                );
+                assert!(completed.deliver(desk, user).is_err());
+                assert_eq!(
+                    completed.publish(desk, user, &mut chat).unwrap(),
+                    Delivery::Accepted
+                );
+                assert!(completed.publish(desk, user, &mut chat).is_err());
+                let page = chat.steering_history(user, &room, after).unwrap();
+                assert!(
+                    matches!(page.as_slice(),[Entry::Agent{body,agent,..}] if body=="answer"&&*agent!=[0;32])
+                );
+                assert_eq!(chat.steering_history(owner, &room, after).unwrap(), page);
+                assert_eq!(
+                    desk.status(user, origin, request.operation).unwrap(),
+                    Phase::Released
+                );
+                assert_eq!(inbox.calls.get(), 0);
+                publish.set(None).unwrap();
+                continue;
+            }
             assert_eq!(inbox.calls.get(), 0);
             if text == "revoke access" {
                 chat.unshare_fixture(&local, user.target.human, admission);
                 assert!(!snapshot.alive());
+                assert!(completed.publish(desk, user, &mut chat).is_err());
+                assert!(chat.steering_history(user, &room, 0).is_err());
                 assert!(chat.select_for_session(user, &room, None).is_err());
                 assert!(completed.deliver(desk, user).is_err());
                 assert_eq!(
@@ -629,6 +665,22 @@ pub(super) async fn exercise(
                     .unwrap()
                     .into_parts();
                 assert_ne!(renewed.audience(), audience);
+                assert!(completed.publish(desk, user, &mut chat).is_err());
+                assert!(
+                    !chat
+                        .steering_history(user, &room, 0)
+                        .unwrap()
+                        .iter()
+                        .any(|e| matches!(e, Entry::Agent { .. }))
+                );
+                assert_eq!(
+                    chat.steering_history(owner, &room, 0)
+                        .unwrap()
+                        .iter()
+                        .filter(|e| matches!(e, Entry::Agent { .. }))
+                        .count(),
+                    1
+                );
                 assert!(chat.select_for_session(user, &room, message).is_err());
                 assert!(completed.deliver(desk, user).is_err());
                 assert_eq!(inbox.calls.get(), 0);
@@ -638,7 +690,8 @@ pub(super) async fn exercise(
             }
             if matches!(text, "reset" | "fenced" | "withdrawn before return") {
                 if text == "withdrawn before return" {
-                    chat.withdraw_fixture(&room, writer, message.unwrap())
+                    chat.withdraw_fixture(&room, writer, message.unwrap());
+                    assert!(completed.publish(desk, user, &mut chat).is_err());
                 } else if text == "reset" {
                     gateway.secrets().lock().reset()
                 } else {
