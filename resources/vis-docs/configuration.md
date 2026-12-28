@@ -305,6 +305,8 @@ toggles:
 Set `mode: recommended` and `preset: quality`, `balanced` or `cost` to use a preset.
 Use `custom: null` if you have no saved order. Vis skips unavailable models and providers
 out of quota. An empty custom list leaves the choice to the provider configuration.
+An entry uses each account of its provider in order. Add `account: <id>` to use only that one,
+and then the next entry. `GET /v1/providers` lists the ids.
 A session pin takes precedence. `--model provider/model` selects for one run.
 
 ```bash
