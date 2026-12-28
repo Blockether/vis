@@ -108,14 +108,16 @@ struct Started {
     scratch: Option<Held>,
 }
 
+fn log_failure(error: &io::Error) {
+    glog!("Cannot start the MCP server: {error}");
+}
+
 impl stdio::Jail for Jail {
     fn open(&self, definition: Definition) -> ApiFuture<'_, Box<dyn ChildPipe>> {
         Box::pin(async move {
             let started = self
                 .start(definition, |home, root, policy, spec| {
-                    spawn(home, root, policy, spec).inspect_err(|error| {
-                        glog!("Cannot start the MCP server: {error}");
-                    })
+                    spawn(home, root, policy, spec).inspect_err(log_failure)
                 })
                 .await?;
             let (input, output) = bridge(started.stdin, started.stdout).map_err(|_| failed())?;

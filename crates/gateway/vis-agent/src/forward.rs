@@ -6,42 +6,6 @@ use std::{
     process::{Command, ExitCode},
 };
 
-/// Raise the soft open-file limit for Vis and every child it starts.
-///
-/// The gateway, its sessions, SQLite, the HTTP server and sandbox programs share
-/// one descriptor table; a small default limit can starve the control plane.
-/// The limit only goes up, never above the hard limit. A failure is not fatal.
-#[cfg(unix)]
-pub(crate) fn raise_open_files() {
-    const TARGET: libc::rlim_t = 65_536;
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: getrlimit writes one rlimit value to a valid pointer.
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
-        return;
-    }
-    let wanted = limit.rlim_cur.max(TARGET).min(limit.rlim_max);
-    // macOS refuses a value above kern.maxfilesperproc; then try its usual default.
-    for value in [wanted, wanted.min(10_240)] {
-        if value <= limit.rlim_cur {
-            return;
-        }
-        let next = libc::rlimit {
-            rlim_cur: value,
-            rlim_max: limit.rlim_max,
-        };
-        // SAFETY: setrlimit reads one rlimit value from a valid pointer.
-        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const next) } == 0 {
-            return;
-        }
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn raise_open_files() {}
-
 /// Replace this process with `program` (Unix), or run it and return its exit
 /// status (Windows, which has no exec).
 pub(crate) fn run(program: &Path, args: &[String], env: &[(&str, &OsStr)]) -> io::Result<ExitCode> {

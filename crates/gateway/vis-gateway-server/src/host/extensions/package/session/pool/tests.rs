@@ -18,6 +18,7 @@ fn snapshot(
     fs::write(
         frozen.join("proof.py"),
         r#"import os
+import sys
 from pathlib import Path
 
 from blockether.vis.aio import context
@@ -30,7 +31,7 @@ async def crash():
 
 async def proof():
     return [
-        os.getpid(),
+        vars(sys).setdefault("proof_process", os.urandom(8).hex()),
         os.environ["VIS_HOME"],
         os.environ["TMPDIR"],
         os.environ.get("VIS_EXTENSION_EXECUTABLES"),
@@ -256,6 +257,7 @@ async fn loose(home: &Path, runtime: &Arc<Package>, resources: &Path) -> Snapsho
     fs::write(
         directory.join("gamma.py"),
         r#"import os
+import sys
 from blockether.vis import Extension, context
 ext = Extension("gamma", description="Inspect this worker.", prompt="Use proof.")
 
@@ -263,7 +265,7 @@ async def proof() -> list:
     """Inspect this worker."""
     assert context.is_detached() is False
     return [
-        os.getpid(),
+        vars(sys).setdefault("proof_process", os.urandom(8).hex()),
         os.environ["VIS_HOME"],
         os.environ["TMPDIR"],
         os.environ.get("VIS_EXTENSION_EXECUTABLES"),
@@ -361,7 +363,7 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
         catalog.add(&mut tools, worker, bound, &declaration);
     }
     catalog.tools = Arc::new(tools);
-    let [alpha, beta, gamma] = proof_pids(&catalog).await;
+    let [alpha, beta, gamma] = proofs(&catalog).await;
     assert_eq!(alpha[0] == beta[0], shared, "{alpha}, {beta}");
     assert_eq!(catalog.live_workers(), 3);
     assert_eq!(catalog.live_processes(), if shared { 1 } else { 3 });
@@ -388,7 +390,9 @@ async fn prove(runtime: Arc<Package>, resources: &Path, jailed: bool, shared: bo
     assert_eq!(inspect(&catalog, "beta/proof").await, beta);
 }
 
-async fn proof_pids(catalog: &Extensions) -> [Value; 3] {
+/// Each proof starts with the mark of its process. A PID does not tell two processes
+/// apart: on Linux each jail counts its own PIDs.
+async fn proofs(catalog: &Extensions) -> [Value; 3] {
     let (alpha, beta, gamma) = tokio::join!(
         inspect(catalog, "alpha/proof"),
         inspect(catalog, "beta/proof"),
@@ -409,7 +413,7 @@ async fn recover(catalog: &Extensions, prior: [&Value; 3]) {
             .join("crashed")
             .exists()
     );
-    let [alpha, beta, gamma] = proof_pids(catalog).await;
+    let [alpha, beta, gamma] = proofs(catalog).await;
     assert_ne!(alpha[0], prior[0][0]);
     assert_eq!(alpha[0], beta[0]);
     assert_eq!(alpha[0], gamma[0]);

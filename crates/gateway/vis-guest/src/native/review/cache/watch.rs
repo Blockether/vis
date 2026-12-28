@@ -45,6 +45,7 @@ pub(super) use platform::Watch;
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{Budget, Entry, PathBuf};
+    use crate::native::open_files;
     use std::{
         fs::{File, OpenOptions},
         os::{
@@ -72,29 +73,9 @@ mod platform {
     }
 
     fn descriptor_limit(need: usize) -> usize {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: The pointer refers to a writable rlimit value.
-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
-            return 0;
-        }
-        let want = u64::try_from(need.saturating_mul(2).saturating_add(super::RESERVE * 2))
-            .unwrap_or(u64::MAX)
-            .min(limit.rlim_max)
-            .min(OPEN_MAX);
-        if limit.rlim_cur < want {
-            let raised = libc::rlimit {
-                rlim_cur: want,
-                rlim_max: limit.rlim_max,
-            };
-            // SAFETY: The pointer refers to a valid rlimit value. A refusal keeps the old limit.
-            if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const raised) } == 0 {
-                limit.rlim_cur = want;
-            }
-        }
-        usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX)
+        let want = need.saturating_mul(2).saturating_add(super::RESERVE * 2);
+        let want = u64::try_from(want).unwrap_or(u64::MAX).min(OPEN_MAX);
+        usize::try_from(open_files::raise(want)).unwrap_or(usize::MAX)
     }
 
     /// Open one entry for events only and add its watch. A change before the

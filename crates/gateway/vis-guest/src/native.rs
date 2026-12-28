@@ -4,6 +4,8 @@ mod environment;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod exit;
 mod installed;
+#[cfg(unix)]
+pub mod open_files;
 #[cfg(any(unix, windows))]
 mod package;
 #[cfg(any(unix, windows))]

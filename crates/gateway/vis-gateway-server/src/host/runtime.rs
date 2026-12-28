@@ -50,7 +50,7 @@ use std::{
 use std::{fs::canonicalize, os::unix::fs::DirBuilderExt};
 use tokio::sync::Mutex;
 use vis_codec::lock::Lock;
-use vis_config::{Config, ConfigSources, Sandboxes};
+use vis_config::{Config, ConfigSources, ProviderConfig, Sandboxes};
 use vis_contract::{
     activity::Projection, agents::Agent, calls::Unfinished, config::Sandbox, foreign,
 };
@@ -518,33 +518,7 @@ impl Installed {
                     .extend(installed.names().map(|name| name.replace('/', ".")));
             }
             if input.model.is_none() && input.model_pref.is_none() {
-                let config = config.providers();
-                let provider = config
-                    .default_models
-                    .default_provider
-                    .as_deref()
-                    .or_else(|| {
-                        installed.provider_ids().find(|id| {
-                            installed.provider(id).is_some_and(|row| {
-                                ProviderDeclaration::read(row).is_managed == Some(true)
-                            }) || config.providers.iter().any(|entry| entry.id == *id)
-                        })
-                    });
-                if let Some(provider) = provider
-                    && let Some(row) = installed.provider(provider)
-                    && let Some(model) = config.default_models.default_model.clone().or_else(|| {
-                        ProviderDeclaration::read(row)
-                            .preset
-                            .default_models
-                            .into_iter()
-                            .next()
-                    })
-                {
-                    input.model = Some(ModelPin {
-                        provider: provider.into(),
-                        model,
-                    });
-                }
+                input.model = default_model(&installed, &config.providers());
             }
         }
         if let Some(wire) = input.client_extensions.as_ref() {
@@ -796,6 +770,34 @@ impl Installed {
             },
         )))
     }
+}
+
+/// The model of a new session that names none: the default provider of the config, or the
+/// first one of an extension that is managed or has an entry in the config.
+fn default_model(
+    installed: &super::extensions::Installed,
+    config: &ProviderConfig,
+) -> Option<ModelPin> {
+    let usable = |id: &&str| {
+        installed
+            .provider(id)
+            .is_some_and(|row| ProviderDeclaration::read(row).is_managed == Some(true))
+            || config.providers.iter().any(|entry| entry.id == *id)
+    };
+    let defaults = &config.default_models;
+    let provider = defaults
+        .default_provider
+        .as_deref()
+        .or_else(|| installed.provider_ids().find(usable))?;
+    let preset = ProviderDeclaration::read(installed.provider(provider)?).preset;
+    let model = defaults
+        .default_model
+        .clone()
+        .or_else(|| preset.default_models.into_iter().next())?;
+    Some(ModelPin {
+        provider: provider.into(),
+        model,
+    })
 }
 
 fn can_run(package: &Package) -> bool {

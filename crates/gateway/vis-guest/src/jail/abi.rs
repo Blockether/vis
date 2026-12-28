@@ -346,7 +346,10 @@ impl Jail {
         let argv_len = abi_len(&argv)?;
         let env_len = abi_len(&env)?;
         #[cfg(target_os = "linux")]
-        ensure_reaper()?;
+        {
+            ensure_open_files(policy)?;
+            ensure_reaper()?;
+        }
         let code = if policy.needs_v2() {
             let spawn_v2 = self.0.spawn_v2.ok_or_else(|| {
                 io::Error::new(
@@ -542,6 +545,22 @@ fn reap_pending() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+/// The namespace jail opens one descriptor for each mount before it mounts the first one.
+/// A worker gets each system library as its own mount, more than the usual limit of 1024.
+#[cfg(target_os = "linux")]
+fn ensure_open_files(policy: &LaunchPolicy) -> io::Result<()> {
+    use crate::native::open_files::{PLENTY, raise};
+    // Each mount is an option with a source and a target.
+    let needed = u64::try_from(policy.prefix.len() / 3).unwrap_or(u64::MAX);
+    let limit = raise(PLENTY);
+    if limit > needed {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "The process jail needs {needed} open files, but the limit is {limit}. Raise the hard limit (ulimit -Hn) and restart Vis."
+    )))
 }
 
 #[cfg(target_os = "linux")]
