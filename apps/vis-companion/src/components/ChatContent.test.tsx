@@ -71,8 +71,13 @@ describe('authentication error recovery', () => {
     const card = view.getByRole('alert');
     expect(card.querySelector('.border-t')).toBeNull();
     const column = view.getByRole('heading').parentElement!;
-    expect(column).toContainElement(view.getByText('Provider'));
-    expect(column).toContainElement(view.getByRole('button', { name: 'Diagnostics' }));
+    // User request: no Diagnostics toggle. The code shows at once, and each label is bold with a colon.
+    expect(view.queryByRole('button', { name: 'Diagnostics' })).toBeNull();
+    for (const label of ['Provider:', 'Error code:']) {
+      expect(column).toContainElement(view.getByText(label));
+      expect(view.getByText(label)).toHaveClass('emphasis-heading');
+    }
+    expect(view.getByText('provider_auth')).toBeVisible();
     fireEvent.click(view.getByRole('button', { name: 'Sign in' }));
     expect(manage).toHaveBeenCalledExactlyOnceWith('anthropic-coding-plan');
     view.rerender(

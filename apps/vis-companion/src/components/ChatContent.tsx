@@ -3243,7 +3243,7 @@ function providerAttemptText(value: unknown): string | undefined {
 
 type ErrorBlock = Extract<ContentBlock, { type: 'error' }>;
 
-/** One failure, with the human decision first and machine evidence on demand. */
+/** One failure, with the human decision first and the machine evidence under it. */
 function failureDetails(block: ErrorBlock) {
   const structuredTitle = errorText(block.title);
   const title = structuredTitle ?? 'Turn failed';
@@ -3258,25 +3258,21 @@ function failureDetails(block: ErrorBlock) {
     .filter((one): one is string => Boolean(one));
   const code = errorText(block.code);
   const body = errorText(block.body);
-  const hasFacts = Boolean(status || provider || requestId || logId);
-  const hasDiagnostics = Boolean(code || attempts.length > 0 || body);
-  const providerLabel = block.kind === 'unroutable' ? 'Route' : 'Provider';
+  const facts = [
+    { label: 'HTTP', value: status, isError: true },
+    { label: block.kind === 'unroutable' ? 'Route' : 'Provider', value: provider, isError: false },
+    { label: 'Request', value: requestId, isError: false },
+    { label: 'Log id', value: logId, isError: false },
+    { label: 'Error code', value: code, isError: true },
+  ].filter((fact) => fact.value);
   const headingId = `failure-${block.id}`;
 
-  return {
-    title, explanation, nextStep, provider, requestId, logId, status, attempts, code, body,
-    hasFacts, hasDiagnostics, providerLabel, headingId,
-  };
+  return { title, explanation, nextStep, provider, facts, attempts, body, headingId };
 }
 
 export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  useHoldChunk(diagnosticsOpen);
   const manageProviders = useContext(ProviderSettingsContext);
-  const {
-    title, explanation, nextStep, provider, requestId, logId, status, attempts, code, body,
-    hasFacts, hasDiagnostics, providerLabel, headingId,
-  } = failureDetails(block);
+  const { title, explanation, nextStep, provider, facts, attempts, body, headingId } = failureDetails(block);
 
   return (
     <section
@@ -3308,79 +3304,32 @@ export function ErrorBlockCard({ block }: { block: ErrorBlock }) {
           </div>
         )}
 
-        {hasFacts && (
-          <dl className="flex flex-wrap gap-x-(--layout-xl) gap-y-(--layout-xs) mt-(--layout-control) face-app type-trace-caption">
-            {status && (
-              <div>
-                <dt className="inline text-dialog-hint">HTTP</dt>{' '}
-                <dd className="inline emphasis-heading text-err">{status}</dd>
+        {facts.length > 0 && (
+          <dl className="mt-(--layout-control) grid gap-(--layout-xs) face-app type-trace-caption">
+            {facts.map(({ label, value, isError }) => (
+              <div key={label} className="min-w-0">
+                <dt className="inline emphasis-heading">{label}:</dt>{' '}
+                <dd className={`inline break-words ${isError ? 'text-err' : ''}`}>{value}</dd>
               </div>
-            )}
-            {provider && (
-              <div>
-                <dt className="inline text-dialog-hint">{providerLabel}</dt>{' '}
-                <dd className="inline">{provider}</dd>
-              </div>
-            )}
-            {requestId && (
-              <div className="min-w-0">
-                <dt className="inline text-dialog-hint">Request</dt>{' '}
-                <dd className="inline break-all">{requestId}</dd>
-              </div>
-            )}
-            {logId && (
-              <div className="min-w-0">
-                <dt className="inline text-dialog-hint">Log id</dt>{' '}
-                <dd className="inline break-all">{logId}</dd>
-              </div>
-            )}
+            ))}
           </dl>
         )}
 
-        {hasDiagnostics && (
-          <div className="mt-(--layout-xs)">
-            <CollapsibleTrigger
-              open={diagnosticsOpen}
-              variant="caption"
-              inlineChevron
-              className="px-0"
-              data-search-toggle
-              onClick={() => setDiagnosticsOpen((open) => !open)}
-            >
-              Diagnostics
-            </CollapsibleTrigger>
-            <CollapsibleContent open={diagnosticsOpen}>
-              <div className="space-y-(--layout-sm) pt-(--layout-xs) face-app type-trace-caption text-dialog-hint">
-                {code && (
-                  <p>
-                    Error code <span className="text-err">{code}</span>
-                  </p>
-                )}
-                {attempts.length > 0 && (
-                  <div>
-                    <p className="emphasis-heading casing-heading spacing-label">Providers tried</p>
-                    <ul className="mt-(--layout-xs) grid gap-(--layout-hairline)">
-                      {attempts.map((attempt, index) => (
-                        <li
-                          key={`${index}-${attempt}`}
-                          className="break-words text-answer-foreground"
-                        >
-                          {attempt}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {body && (
-                  <div>
-                    <p className="emphasis-heading casing-heading spacing-label">Provider response</p>
-                    <pre className="mt-(--layout-xs) whitespace-pre-wrap break-words text-answer-foreground">
-                      {body}
-                    </pre>
-                  </div>
-                )}
-              </div>
-            </CollapsibleContent>
+        {attempts.length > 0 && (
+          <div className="mt-(--layout-control) face-app type-trace-caption">
+            <p className="emphasis-heading">Providers tried:</p>
+            <ul className="mt-(--layout-xs) grid gap-(--layout-hairline)">
+              {attempts.map((attempt, index) => (
+                <li key={`${index}-${attempt}`} className="break-words">{attempt}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {body && (
+          <div className="mt-(--layout-control) face-app type-trace-caption">
+            <p className="emphasis-heading">Provider response:</p>
+            <pre className="mt-(--layout-xs) max-h-60 overflow-y-auto whitespace-pre-wrap break-words">{body}</pre>
           </div>
         )}
       </div>
