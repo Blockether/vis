@@ -5,7 +5,6 @@ use crate::store::{
     folds::{Entry, Prior},
 };
 use std::{
-    cmp,
     ops::Range,
     sync::{
         Arc,
@@ -274,7 +273,7 @@ impl FoldAudit {
         self.record(FoldKind::Manual, FoldOutcome::Rejected, ledger, None);
     }
 
-    pub(crate) fn manual(&self, before: &FoldSnapshot, after: &FoldSnapshot, receipt: &mut String) {
+    pub(crate) fn manual(&self, before: &FoldSnapshot, after: &FoldSnapshot) {
         if after.is_empty() {
             self.record(FoldKind::Manual, FoldOutcome::Unchanged, before, None);
             return;
@@ -286,24 +285,6 @@ impl FoldAudit {
             .as_ref()
             .and_then(|r| Some((r.price(before, &images)?, r.price(after, &images)?)));
         self.record(FoldKind::Manual, FoldOutcome::Applied, after, prices);
-        if let Some((old, new)) = prices {
-            let delta = match old.cmp(&new) {
-                cmp::Ordering::Greater => format!("reduction {}", old.abs_diff(new)),
-                cmp::Ordering::Less => format!("growth {}", new.abs_diff(old)),
-                cmp::Ordering::Equal => "no reduction".into(),
-            };
-            receipt.push_str(&format!(
-                " · estimated {delta} tokens ({old} → {new}, before receipt)"
-            ));
-        } else {
-            receipt.push_str(" · estimate unavailable: no replay projection");
-        }
-        if let Some(input) = self.measured.get() {
-            receipt.push_str(&format!(" · last measured input {input}"));
-        }
-        if self.cap.load(Ordering::SeqCst) > 0 {
-            receipt.push_str(&format!(" · budget {}", self.cap.load(Ordering::SeqCst)));
-        }
     }
 
     pub(super) fn settle(
@@ -355,9 +336,7 @@ mod tests {
     #[test]
     fn no_usage_cannot_charge_an_unchanged_fold_to_a_later_request() {
         let audit = FoldAudit::default();
-        let mut receipt = "No change".to_string();
-        audit.manual(&snapshot("first"), &FoldSnapshot::default(), &mut receipt);
-        assert_eq!(receipt, "No change");
+        audit.manual(&snapshot("first"), &FoldSnapshot::default());
         let mut health = StoredHealth::default();
         audit.settle(&mut health, None, 1000, None);
         let event = &health.fold_events[0];
@@ -403,10 +382,7 @@ mod tests {
             messages: vec![prefix, fold_message(&first.intents()[0]).unwrap(), tail],
             ..Default::default()
         };
-        let mut receipt = String::new();
-        audit.manual(&FoldSnapshot::default(), &first, &mut receipt);
-        assert!(receipt.contains("estimated reduction"));
-        assert!(receipt.contains("last measured input 980"));
+        audit.manual(&FoldSnapshot::default(), &first);
         assert_eq!(raw.messages.len(), 5);
         let mut health = StoredHealth::default();
         audit.settle(
@@ -426,9 +402,7 @@ mod tests {
         assert_eq!(event.measured_delta_tokens, Some(-730));
         assert_eq!(event.hint_after, Some(ContextPressure::Normal));
         assert_eq!(event.reusable_prefix_tokens, Some(80));
-        let mut replacement = String::new();
-        audit.manual(&first, &snapshot(&"larger".repeat(300)), &mut replacement);
-        assert!(replacement.contains("estimated growth"));
+        audit.manual(&first, &snapshot(&"larger".repeat(300)));
         let reduction = audit.pending.lock()[0].estimated_reduction_tokens;
         assert!(reduction.is_some_and(|tokens| tokens < 0));
     }

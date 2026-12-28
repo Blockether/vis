@@ -654,8 +654,8 @@ async fn dispatch(
                     .fold_session(run, iteration, key, gist)
                     .await
                     .map_err(|_| fold_failed())?
-                    .map(|(mut receipt, after)| {
-                        audit.manual(&before, &after, &mut receipt);
+                    .map(|(receipt, after)| {
+                        audit.manual(&before, &after);
                         (receipt, after)
                     })
                     .map_err(|error| {
