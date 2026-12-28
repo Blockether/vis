@@ -260,14 +260,14 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
       >
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Providers" className="picker-column">
-            {rows.map(columnItem)}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{rows.map(columnItem)}</div>
             {onManageProvider && (
               <ButtonBase
                 type="button"
                 aria-label="Add provider"
                 title="Add provider"
                 onClick={() => manage()}
-                className="app-focus-ring picker-provider text-muted hover:text-fg"
+                className="app-focus-ring picker-add"
               >
                 <PlusIcon className="size-(--vis-icon-action)" />
                 <span className="truncate max-sm:hidden">Add provider</span>
@@ -491,12 +491,14 @@ function ModelDialog({ picker, options }: { picker: PickerView; options: Props }
                 </div>
               );
             })}
-            {providers !== null && onManageProvider && (
-              <Item className="min-w-0 gap-(--layout-md) text-muted" onClick={() => manage()}>
-                <PlusIcon className="size-(--vis-icon-action)" />
-                Add provider
-              </Item>
-            )}
+          </div>
+        )}
+        {providers !== null && onManageProvider && (
+          <div className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-edge-strong bg-panel-2">
+            <Item className="min-h-9 min-w-0 gap-(--layout-md) py-0 text-muted mouse:min-h-8" onClick={() => manage()}>
+              <PlusIcon className="size-(--vis-icon-action)" />
+              Add provider
+            </Item>
           </div>
         )}
       </DialogContent>

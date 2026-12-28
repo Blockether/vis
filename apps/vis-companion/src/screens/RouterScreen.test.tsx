@@ -175,6 +175,9 @@ describe('a provider that cannot run a turn now', () => {
     const { rail, onManageProvider, onClose } = await openAnchored([spent(), free]);
     const plus = within(rail).getByRole('button', { name: 'Add provider' });
     expect(within(rail).getAllByRole('button').at(-1)).toBe(plus);
+    // Reported: it was as tall as a provider and scrolled away with them.
+    expect(plus.parentElement).toBe(rail);
+    expect(plus).not.toHaveClass('picker-provider');
     fireEvent.click(plus);
     expect(onClose).toHaveBeenCalledOnce();
     expect(onManageProvider).toHaveBeenCalledExactlyOnceWith(undefined);
