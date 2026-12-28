@@ -474,6 +474,28 @@ p + .markdown-list {
   margin-top: 0;
 }
 
+/* A description in an item starts where the points below it start, close to its title. */
+.markdown-list > li > p:not(:first-child) {
+  margin-left: calc(var(--layout-marker) - var(--item-column));
+}
+
+.markdown-list > li > p:first-child:has(+ p) {
+  margin-bottom: 0;
+}
+
+.markdown-list > li > p:first-child + p {
+  margin-top: var(--layout-hairline);
+}
+
+/* "2. Two", a description and "- a" without indents are three blocks that read as one item. */
+ol.markdown-list:has(> li:only-child):has(+ p + ul.markdown-list) {
+  margin-bottom: 0;
+}
+
+ol.markdown-list:has(> li:only-child) + p:has(+ ul.markdown-list) {
+  margin-top: var(--layout-hairline);
+}
+
 .markdown-list > li {
   --item-column: var(--layout-marker);
 

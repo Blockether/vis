@@ -64,3 +64,23 @@ it.each(['1. One\n- a\n- b\n\n2. Two', '1. One\n\n- a\n- b\n\n2. Two', '1. One\n
     expect(getComputedStyle(list.previousElementSibling!).marginBottom).toBe('0px');
   }
 });
+
+// User report: the description below "2." stood far below it, and not where the points start.
+it.each([
+  ['inside the item', '1. One\n\n   Text.\n\n   - a\n2. Two', '-7px'],
+  ['between two lists', '1. One\n\nText.\n\n- a', '0px'],
+])('keeps a description %s close to its number and level with the points', (_, source, shift) => {
+  const style = document.createElement('style');
+  style.dataset.test = '';
+  style.textContent = [...css.matchAll(/^[^\s@}/*][^{};]*\{[^{}]*\}/gm)].map(([rule]) => rule)
+    .filter((rule) => rule.includes('.markdown-list')).join('\n')
+    // jsdom does not resolve a variable in a margin.
+    .replaceAll('calc(var(--layout-marker) - var(--item-column))', '-7px')
+    .replaceAll('var(--layout-hairline)', '2px');
+  document.head.append(style);
+  render(<Markdown>{source}</Markdown>);
+  const text = screen.getByText('Text.');
+  expect(getComputedStyle(text).marginTop).toBe('2px');
+  expect(getComputedStyle(text.previousElementSibling!).marginBottom).toBe('0px');
+  expect(getComputedStyle(text).marginLeft).toBe(shift);
+});
