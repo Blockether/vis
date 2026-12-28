@@ -4,10 +4,7 @@ use super::{approval::Programs, bad, session::grants::Grant};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::Value;
 use std::{collections::BTreeMap, io, ops::Deref};
-use vis_contract::{
-    open::or_default,
-    view::{AppScope, AppSurfaces},
-};
+use vis_contract::{open::or_default, view::AppSurfaces};
 
 /// Top-level keys that moved into `permissions`.
 pub(in crate::host::extensions) const MOVED: [&str; 4] =
@@ -400,12 +397,21 @@ pub(in crate::host) struct Keybinding {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(in crate::host) struct App {
-    pub placement: AppScope,
+    pub placement: Placement,
     pub key: String,
     pub title: String,
     pub icon: Option<String>,
     pub surfaces: Option<AppSurfaces>,
     pub roles: Option<Vec<String>>,
+}
+
+/// Which app an extension declares: one for a session, or one without a session.
+/// It is a word of the declaration of a package. `AppScope` tells clients who owns an open app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::host) enum Placement {
+    Session,
+    Global,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
