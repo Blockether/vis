@@ -360,7 +360,8 @@
           "$ref": "#/$defs/state"
         },
         "capabilities": {
-          "type": "object"
+          "type": "object",
+          "description": "The capabilities of the start answer. They stay open here, because clients check each event with this schema and a new field must not end a call."
         },
         "limits": {
           "type": "object"

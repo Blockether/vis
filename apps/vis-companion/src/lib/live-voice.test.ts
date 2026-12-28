@@ -213,10 +213,11 @@ describe('hands-free live session', () => {
   it('keeps the output muted when the gateway has no speech engine', async () => {
     const h = harness();
     const opened = await h.gateway.startLiveVoice('s', 'c', false);
+    const { engines } = voiceCapabilities();
     vi.mocked(h.gateway.startLiveVoice).mockResolvedValue({
       ...opened,
       capabilities: voiceCapabilities({
-        engines: { available: true, asr: { available: true }, tts: { available: false } },
+        engines: { ...engines, tts: { ...engines.tts, available: false } },
       }),
     });
     await h.session.start();

@@ -95,7 +95,7 @@ async fn readiness(g: &Gateway) -> LiveReadiness {
 }
 
 fn capabilities<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
-    Box::pin(async move { Ok(Response::json(200, &readiness(g).await.capabilities())) })
+    Box::pin(async move { answer(200, readiness(g).await.capabilities()) })
 }
 
 fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {

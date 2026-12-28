@@ -5,7 +5,7 @@
 //! `output-<epoch>-<segment>.wav`, `events.jsonl` and `summary.json`. Only the newest
 //! `KEEP` voice sessions stay. A write error turns recording off; the call goes on.
 
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -13,7 +13,10 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vis_contract::{event::VoicePlayback, voice::VoiceEvent};
+use vis_contract::{
+    event::VoicePlayback,
+    voice::{VoiceEvent, VoiceLiveCapabilities},
+};
 
 const KEEP: usize = 20;
 
@@ -98,10 +101,168 @@ struct Inner {
     events: BufWriter<File>,
     cuts: BTreeMap<u32, Cut>,
     segments: BTreeMap<(u32, u32), Segment>,
-    asr: Vec<Value>,
-    tts: Vec<Value>,
+    asr: Vec<Heard>,
+    tts: Vec<Spoken>,
     skipped: BTreeMap<String, u32>,
     playback: bool,
+}
+
+/// One line of `events.jsonl`.
+#[derive(Serialize)]
+struct Line<'a> {
+    #[serde(flatten)]
+    entry: &'a Entry<'a>,
+    t_ms: u64,
+}
+
+/// What happened in the call.
+#[derive(Serialize)]
+#[serde(tag = "event")]
+pub(super) enum Entry<'a> {
+    #[serde(rename = "session.opened")]
+    Opened {
+        session_id: &'a str,
+        voice_session_id: &'a str,
+        wall_ms: u64,
+        asr_rate: u32,
+        tts_rate: u32,
+        capabilities: &'a VoiceLiveCapabilities,
+    },
+    #[serde(rename = "session.closed")]
+    Closed { reason: &'a str },
+    #[serde(rename = "preparation_failed")]
+    PreparationFailed,
+    #[serde(rename = "fault")]
+    Fault { code: &'a str, message: &'a str },
+    #[serde(rename = "playback")]
+    Playback { on: bool, input_sample: u64 },
+    #[serde(rename = "asr.open")]
+    CutOpened {
+        utterance_id: u32,
+        accepted: bool,
+        input_sample: u64,
+    },
+    #[serde(rename = "asr.end")]
+    CutEnded(CutEnd),
+    #[serde(rename = "asr.partial")]
+    Partial {
+        utterance_id: u32,
+        revision: u32,
+        text: &'a str,
+        first_partial_ms: Option<u64>,
+    },
+    #[serde(rename = "asr.final")]
+    Heard(&'a Heard),
+    #[serde(rename = "asr.failed")]
+    RecognitionFailed { utterance_id: u32, code: &'a str },
+    #[serde(rename = "asr.unheard")]
+    Unheard { utterance_id: u32 },
+    #[serde(rename = "tts.request")]
+    SpeechRequested {
+        turn_id: &'a str,
+        source: &'a str,
+        text: &'a str,
+        skipped: Option<&'a str>,
+    },
+    #[serde(rename = "tts.committed")]
+    Committed(&'a VoiceEvent),
+    #[serde(rename = "tts.first_audio")]
+    FirstAudio {
+        output_epoch: u32,
+        segment_id: u32,
+        first_audio_ms: u64,
+    },
+    #[serde(rename = "tts.finished")]
+    Spoken(&'a Spoken),
+    #[serde(rename = "tts.aborted")]
+    Aborted { reason: &'a str, output_epoch: u32 },
+    #[serde(rename = "tts.abort_acknowledged")]
+    AbortAcknowledged(&'a VoiceEvent),
+}
+
+/// The end of the audio of an utterance. The times are absent when no cut was open.
+#[derive(Default, Serialize)]
+pub(super) struct CutEnd {
+    utterance_id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_s: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_sample: Option<u64>,
+}
+
+/// The text of an utterance. The times are absent when no cut was open.
+#[derive(Default, Serialize)]
+pub(super) struct Heard {
+    utterance_id: u32,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_s: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_sample: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_partial_ms: Option<u64>,
+    /// How long the user waits after they stop speaking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_to_final_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_to_final_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtf: Option<f64>,
+}
+
+/// One segment of speech. The times are absent when no segment was open.
+#[derive(Default, Serialize)]
+pub(super) struct Spoken {
+    output_epoch: u32,
+    segment_id: u32,
+    receipt: Option<VoicePlayback>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_s: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_audio_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    synth_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtf: Option<f64>,
+}
+
+/// `summary.json`.
+#[derive(Serialize)]
+struct Summary<'a> {
+    reason: &'a str,
+    duration_ms: u64,
+    input_s: f64,
+    asr: Recognition<'a>,
+    tts: Speech<'a>,
+}
+
+#[derive(Serialize)]
+struct Recognition<'a> {
+    utterances: usize,
+    unfinished: Vec<u32>,
+    avg_end_to_final_ms: Option<f64>,
+    avg_first_partial_ms: Option<f64>,
+    avg_rtf: Option<f64>,
+    rows: &'a [Heard],
+}
+
+#[derive(Serialize)]
+struct Speech<'a> {
+    segments: usize,
+    unfinished: Vec<String>,
+    skipped: &'a BTreeMap<String, u32>,
+    avg_first_audio_ms: Option<f64>,
+    avg_rtf: Option<f64>,
+    rows: &'a [Spoken],
+}
+
+fn average(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let values: Vec<f64> = values.collect();
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / float(values.len()))
 }
 
 /// A recorder that does nothing unless the gateway is a dev build.
@@ -117,19 +278,9 @@ fn float(count: impl TryInto<u32>) -> f64 {
     count.try_into().map_or(f64::from(u32::MAX), f64::from)
 }
 
-/// Sets the real-time factor, processing time over audio time, when there is audio.
-fn set_rtf(metric: &mut Value, elapsed_ms: u64, seconds: f64) {
-    if seconds > 0.0 {
-        let elapsed = Duration::from_millis(elapsed_ms).as_secs_f64();
-        set(metric, "rtf", json!(elapsed / seconds));
-    }
-}
-
-/// Sets `key` on a JSON object; other values stay as they are.
-fn set(fields: &mut Value, key: &str, value: Value) {
-    if let Some(map) = fields.as_object_mut() {
-        map.insert(key.to_owned(), value);
-    }
+/// The real-time factor, processing time over audio time, when there is audio.
+fn rtf(elapsed_ms: u64, seconds: f64) -> Option<f64> {
+    (seconds > 0.0).then(|| Duration::from_millis(elapsed_ms).as_secs_f64() / seconds)
 }
 
 /// The output epoch and the segment ID of synthesized speech.
@@ -186,22 +337,14 @@ impl Record {
         root: Option<&Path>,
         session: &str,
         voice: &str,
-        capabilities: &Value,
+        capabilities: &VoiceLiveCapabilities,
     ) -> Self {
         let Some(root) = root else {
             return Self(None);
         };
-        let rate = |engine: &str| {
-            capabilities
-                .get("engines")
-                .and_then(|engines| engines.get(engine))
-                .and_then(|engine| engine.get("sample_rate"))
-                .and_then(Value::as_u64)
-                .and_then(|r| u32::try_from(r).ok())
-                .filter(|r| *r > 0)
-                .unwrap_or(24_000)
-        };
-        let (asr_rate, tts_rate) = (rate("asr"), rate("tts"));
+        let engines = &capabilities.engines;
+        let rate = |rate| u32::try_from(rate).unwrap_or(24_000);
+        let (asr_rate, tts_rate) = (rate(engines.asr.sample_rate), rate(engines.tts.sample_rate));
         let opened = (|| -> io::Result<Inner> {
             prune(root, KEEP - 1);
             let dir = root.join(safe(session)).join(safe(voice));
@@ -222,11 +365,14 @@ impl Record {
             })
         })();
         let mut record = Self(opened.ok());
-        record.event(
-            "session.opened",
-            json!({"session_id": session, "voice_session_id": voice, "wall_ms": wall_ms(),
-                "asr_rate": asr_rate, "tts_rate": tts_rate, "capabilities": capabilities}),
-        );
+        record.event(&Entry::Opened {
+            session_id: session,
+            voice_session_id: voice,
+            wall_ms: wall_ms(),
+            asr_rate,
+            tts_rate,
+            capabilities,
+        });
         record
     }
 
@@ -239,20 +385,15 @@ impl Record {
         }
     }
 
-    pub(super) fn event(&mut self, kind: &str, mut fields: Value) {
+    pub(super) fn event(&mut self, entry: &Entry<'_>) {
         self.with(|inner| {
-            if !fields.is_object() {
-                fields = json!({"value": fields});
-            }
-            set(&mut fields, "event", json!(kind));
-            set(&mut fields, "t_ms", json!(ms(inner.start, Instant::now())));
-            serde_json::to_writer(&mut inner.events, &fields)?;
+            let t_ms = ms(inner.start, Instant::now());
+            serde_json::to_writer(&mut inner.events, &Line { entry, t_ms })?;
             inner.events.write_all(b"\n")?;
             inner.events.flush()
         });
     }
 
-    /// The whole microphone stream, before endpointing cuts it.
     /// The whole microphone stream, before endpointing cuts it. Echo suppression while the
     /// assistant plays can drop words, so the record marks where playback starts and stops.
     pub(super) fn input(&mut self, pcm: &[i16], playback: bool) {
@@ -262,7 +403,10 @@ impl Record {
         inner.playback = playback;
         self.with(|inner| inner.input.push(pcm));
         if edge {
-            self.event("playback", json!({"on": playback, "input_sample": sample}));
+            self.event(&Entry::Playback {
+                on: playback,
+                input_sample: sample,
+            });
         }
     }
 
@@ -286,10 +430,11 @@ impl Record {
             }
             Ok(())
         });
-        self.event(
-            "asr.open",
-            json!({"utterance_id": id, "accepted": accepted, "input_sample": sample}),
-        );
+        self.event(&Entry::CutOpened {
+            utterance_id: id,
+            accepted,
+            input_sample: sample,
+        });
     }
 
     pub(super) fn cut_frame(&mut self, id: u32, pcm: &[i16]) {
@@ -300,18 +445,21 @@ impl Record {
     }
 
     pub(super) fn cut_end(&mut self, id: u32) {
-        let mut fields = json!({"utterance_id": id});
+        let mut end = CutEnd {
+            utterance_id: id,
+            ..CutEnd::default()
+        };
         self.with(|inner| {
             if let Some(cut) = inner.cuts.get_mut(&id) {
                 let now = Instant::now();
                 cut.ended = Some(now);
-                set(&mut fields, "audio_s", json!(cut.wav.seconds()));
-                set(&mut fields, "open_ms", json!(ms(cut.opened, now)));
-                set(&mut fields, "input_sample", json!(inner.input.samples));
+                end.audio_s = Some(cut.wav.seconds());
+                end.open_ms = Some(ms(cut.opened, now));
+                end.input_sample = Some(inner.input.samples);
             }
             Ok(())
         });
-        self.event("asr.end", fields);
+        self.event(&Entry::CutEnded(end));
     }
 
     pub(super) fn partial(&mut self, id: u32, revision: u32, text: &str) {
@@ -326,36 +474,39 @@ impl Record {
             }
             Ok(())
         });
-        self.event(
-            "asr.partial",
-            json!({"utterance_id": id, "revision": revision, "text": text, "first_partial_ms": latency}),
-        );
+        self.event(&Entry::Partial {
+            utterance_id: id,
+            revision,
+            text,
+            first_partial_ms: latency,
+        });
     }
 
     pub(super) fn final_text(&mut self, id: u32, text: &str) {
-        let mut metric = json!({"utterance_id": id, "text": text});
+        let mut heard = Heard {
+            utterance_id: id,
+            text: text.into(),
+            ..Heard::default()
+        };
         self.with(|inner| {
             if let Some(cut) = inner.cuts.remove(&id) {
                 let now = Instant::now();
                 let seconds = cut.wav.seconds();
-                set(&mut metric, "audio_s", json!(seconds));
-                set(&mut metric, "input_sample", json!(cut.input_sample));
-                let first_partial = cut.first_partial.map(|t| ms(cut.opened, t));
-                set(&mut metric, "first_partial_ms", json!(first_partial));
-                // Time the user waits after they stop speaking.
-                set(
-                    &mut metric,
-                    "end_to_final_ms",
-                    json!(cut.ended.map(|t| ms(t, now))),
-                );
-                set(&mut metric, "open_to_final_ms", json!(ms(cut.opened, now)));
-                set_rtf(&mut metric, ms(cut.opened, now), seconds);
+                let open_ms = ms(cut.opened, now);
+                heard.audio_s = Some(seconds);
+                heard.input_sample = Some(cut.input_sample);
+                heard.first_partial_ms = cut.first_partial.map(|t| ms(cut.opened, t));
+                heard.end_to_final_ms = cut.ended.map(|t| ms(t, now));
+                heard.open_to_final_ms = Some(open_ms);
+                heard.rtf = rtf(open_ms, seconds);
                 cut.wav.close()?;
             }
-            inner.asr.push(metric.clone());
             Ok(())
         });
-        self.event("asr.final", metric);
+        self.event(&Entry::Heard(&heard));
+        if let Some(inner) = &mut self.0 {
+            inner.asr.push(heard);
+        }
     }
 
     /// One spoken reply, or the reason it stays silent.
@@ -366,10 +517,12 @@ impl Record {
             let count = inner.skipped.entry(reason.to_owned()).or_default();
             *count = count.saturating_add(1);
         }
-        self.event(
-            "tts.request",
-            json!({"turn_id": turn, "source": source, "text": text, "skipped": skipped}),
-        );
+        self.event(&Entry::SpeechRequested {
+            turn_id: turn,
+            source,
+            text,
+            skipped,
+        });
     }
 
     pub(super) fn segment_committed(&mut self, key: SegmentKey, event: &VoiceEvent, text: &str) {
@@ -387,7 +540,7 @@ impl Record {
             );
             Ok(())
         });
-        self.event("tts.committed", json!(event));
+        self.event(&Entry::Committed(event));
     }
 
     pub(super) fn segment_pcm(&mut self, epoch: u32, id: u32, pcm: &[i16]) {
@@ -404,36 +557,44 @@ impl Record {
             None => Ok(()),
         });
         if let Some(first) = first {
-            self.event(
-                "tts.first_audio",
-                json!({"output_epoch": epoch, "segment_id": id, "first_audio_ms": first}),
-            );
+            self.event(&Entry::FirstAudio {
+                output_epoch: epoch,
+                segment_id: id,
+                first_audio_ms: first,
+            });
         }
     }
 
     pub(super) fn segment_finished(&mut self, key: SegmentKey, receipt: Option<&VoicePlayback>) {
-        let mut metric = json!({"output_epoch": key.0, "segment_id": key.1, "receipt": receipt});
+        let mut spoken = Spoken {
+            output_epoch: key.0,
+            segment_id: key.1,
+            receipt: receipt.cloned(),
+            ..Spoken::default()
+        };
         self.with(|inner| {
             if let Some(segment) = inner.segments.remove(&key) {
                 let now = Instant::now();
                 let seconds = segment.wav.seconds();
-                set(&mut metric, "text", json!(segment.text));
-                set(&mut metric, "audio_s", json!(seconds));
-                let first_audio = segment.first_pcm.map(|t| ms(segment.committed, t));
-                set(&mut metric, "first_audio_ms", json!(first_audio));
-                set(&mut metric, "synth_ms", json!(ms(segment.committed, now)));
-                set_rtf(&mut metric, ms(segment.committed, now), seconds);
+                let synth_ms = ms(segment.committed, now);
+                spoken.first_audio_ms = segment.first_pcm.map(|t| ms(segment.committed, t));
+                spoken.text = Some(segment.text);
+                spoken.audio_s = Some(seconds);
+                spoken.synth_ms = Some(synth_ms);
+                spoken.rtf = rtf(synth_ms, seconds);
                 segment.wav.close()?;
             }
-            inner.tts.push(metric.clone());
             Ok(())
         });
-        self.event("tts.finished", metric);
+        self.event(&Entry::Spoken(&spoken));
+        if let Some(inner) = &mut self.0 {
+            inner.tts.push(spoken);
+        }
     }
 
     /// Closes open files and writes the summary; unfinished cuts and segments are marked so.
     pub(super) fn close(&mut self, reason: &str) {
-        self.event("session.closed", json!({"reason": reason}));
+        self.event(&Entry::Closed { reason });
         let Some(mut inner) = self.0.take() else {
             return;
         };
@@ -455,30 +616,39 @@ impl Record {
         for wav in wavs {
             wav.close().ok();
         }
-        let average = |rows: &[Value], key: &str| {
-            let values: Vec<f64> = rows
-                .iter()
-                .filter_map(|r| r.get(key).and_then(Value::as_f64))
-                .collect();
-            (!values.is_empty()).then(|| values.iter().sum::<f64>() / float(values.len()))
+        let (asr, tts) = (&inner.asr, &inner.tts);
+        let summary = Summary {
+            reason,
+            duration_ms: ms(inner.start, Instant::now()),
+            input_s: inner.input.seconds(),
+            asr: Recognition {
+                utterances: asr.len(),
+                unfinished: unfinished_asr,
+                avg_end_to_final_ms: average(
+                    asr.iter().filter_map(|row| row.end_to_final_ms).map(float),
+                ),
+                avg_first_partial_ms: average(
+                    asr.iter().filter_map(|row| row.first_partial_ms).map(float),
+                ),
+                avg_rtf: average(asr.iter().filter_map(|row| row.rtf)),
+                rows: asr,
+            },
+            tts: Speech {
+                segments: tts.len(),
+                unfinished: unfinished_tts,
+                skipped: &inner.skipped,
+                avg_first_audio_ms: average(
+                    tts.iter().filter_map(|row| row.first_audio_ms).map(float),
+                ),
+                avg_rtf: average(tts.iter().filter_map(|row| row.rtf)),
+                rows: tts,
+            },
         };
-        let summary = json!({
-            "reason": reason,
-            "duration_ms": ms(inner.start, Instant::now()),
-            "input_s": inner.input.seconds(),
-            "asr": {"utterances": inner.asr.len(), "unfinished": unfinished_asr,
-                "avg_end_to_final_ms": average(&inner.asr, "end_to_final_ms"),
-                "avg_first_partial_ms": average(&inner.asr, "first_partial_ms"),
-                "avg_rtf": average(&inner.asr, "rtf"), "rows": inner.asr},
-            "tts": {"segments": inner.tts.len(), "unfinished": unfinished_tts,
-                "skipped": inner.skipped,
-                "avg_first_audio_ms": average(&inner.tts, "first_audio_ms"),
-                "avg_rtf": average(&inner.tts, "rtf"), "rows": inner.tts},
-        });
+        let summary = serde_json::to_vec_pretty(&summary);
         // Recording never stops the call, so the last writes are best effort too.
         inner.input.close().ok();
         inner.events.flush().ok();
-        if let Ok(text) = serde_json::to_vec_pretty(&summary) {
+        if let Ok(text) = summary {
             fs::write(inner.dir.join("summary.json"), text).ok();
         }
     }
@@ -495,6 +665,8 @@ impl Drop for Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+    use vis_gateway_core::ports::LiveReadiness;
 
     fn read(path: &Path) -> Vec<u8> {
         fs::read(path).unwrap()
@@ -504,8 +676,8 @@ mod tests {
     fn dev_builds_keep_raw_input_cuts_speech_and_timings() {
         let root = std::env::temp_dir().join(format!("vis-voice-record-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let caps =
-            json!({"engines": {"asr": {"sample_rate": 16000}, "tts": {"sample_rate": 24000}}});
+        let mut caps = LiveReadiness::default().capabilities();
+        caps.engines.asr.sample_rate = 16_000;
         let mut record = Record::open(Some(&root), "sess", "voice", &caps);
         record.input(&[1; 100], false);
         record.cut_open(1, true);

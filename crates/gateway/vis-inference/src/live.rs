@@ -315,21 +315,21 @@ fn live_voice_requires_recognition_but_not_speech() {
     use crate::{vad, zonos};
     let fallback = readiness(|_| true);
     assert_eq!(fallback.tts, Some(zonos::ENGINE));
-    assert_eq!(fallback.capabilities()["available"], true);
+    assert!(fallback.capabilities().available);
     assert!(!readiness(|id| id != vad::ASSET).asr);
     let silent = readiness(|id| id == asr::ASSET || id == vad::ASSET);
     assert_eq!(silent.tts, None);
     assert!(silent.admits(None, None));
     let answer = silent.capabilities();
-    assert_eq!(answer["available"], true);
-    assert_eq!(answer["reason"], serde_json::Value::Null);
-    assert_eq!(answer["engines"]["tts"]["available"], false);
+    assert!(answer.available);
+    assert_eq!(answer.reason, None);
+    assert!(!answer.engines.tts.available);
     assert!(!silent.admits(None, Some("openai-codex/speech")));
     let deaf = readiness(|id| id == zonos::ASSET);
     assert!(!deaf.admits(None, None));
     assert_eq!(
-        deaf.capabilities()["reason"],
-        "Install GigaAM with FireRedVAD for live speech recognition."
+        deaf.capabilities().reason.as_deref(),
+        Some("Install GigaAM with FireRedVAD for live speech recognition.")
     );
 }
 

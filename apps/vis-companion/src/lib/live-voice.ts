@@ -198,7 +198,7 @@ export class LiveVoiceSession {
       }
       if (opened.state.voice_session_id !== opened.voice_session_id)
         throw new Error('Voice session identity does not match.');
-      if (opened.capabilities?.engines?.tts?.available === false)
+      if (!opened.capabilities.engines.tts.available)
         this.update({ speaks: false, outputMuted: true });
       const socket = this.socketFactory(this.gateway.liveVoiceMediaUrl(opened.media_path), [
         'vis-voice.v1',

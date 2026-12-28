@@ -1040,8 +1040,8 @@ mod tests {
         let home = env_path("VIS_INFERENCE_TEST_HOME").expect("set the test home");
         let port = NativeInference::open(&home);
         let caps = port.work.live_readiness().capabilities();
-        assert_eq!(caps["available"], true);
-        assert_eq!(caps["engines"]["tts"]["engine"], zonos::ENGINE);
+        assert!(caps.available);
+        assert_eq!(caps.engines.tts.engine, zonos::ENGINE);
         port.work
             .prepare_live(true, true)
             .expect("prepare local voice");

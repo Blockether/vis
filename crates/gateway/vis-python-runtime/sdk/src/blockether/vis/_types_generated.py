@@ -5649,35 +5649,41 @@ class VoiceLiveLimits(TypedDict):
     max_pending_inputs: int
 
 
-class VoiceLiveCapabilitiesEnginesAsr(TypedDict):
+class VoiceLiveRecognizer(TypedDict):
+    """What turns speech into text."""
+
     available: bool
-    engine: NotRequired[str]
-    sample_rate: NotRequired[int]
-    max_samples: NotRequired[int]
-    providers: NotRequired[list[str]]
-    languages: NotRequired[list[str]]
-    concurrency: NotRequired[int]
-    abort_bound_ms: NotRequired[int | None]
+    engine: str
+    sample_rate: int
+    max_samples: int
+    providers: list[str]
+    languages: list[str]
+    concurrency: int
+    abort_bound_ms: int | None
 
 
-class VoiceLiveCapabilitiesEnginesTts(TypedDict):
+class VoiceLiveSpeech(TypedDict):
+    """What speaks the answers. It is not available when a session answers in text
+    only.
+    """
+
     available: bool
-    engine: NotRequired[str]
-    sample_rate: NotRequired[int]
-    providers: NotRequired[list[str]]
-    max_characters: NotRequired[int]
-    concurrency: NotRequired[int]
-    abort_bound_ms: NotRequired[int | None]
+    engine: str
+    sample_rate: int
+    providers: list[str]
+    max_characters: int
+    concurrency: int
+    abort_bound_ms: int | None
 
 
-class VoiceLiveCapabilitiesEngines(TypedDict):
+class VoiceLiveEngines(TypedDict):
     available: bool
     reason: NotRequired[str]
-    asr: NotRequired[VoiceLiveCapabilitiesEnginesAsr]
-    tts: NotRequired[VoiceLiveCapabilitiesEnginesTts]
+    asr: VoiceLiveRecognizer
+    tts: VoiceLiveSpeech
 
 
-class VoiceLiveCapabilitiesProfile(TypedDict):
+class VoiceLiveProfile(TypedDict):
     language: str
     privacy: str
     concurrency: int
@@ -5695,8 +5701,8 @@ class VoiceLiveCapabilities(TypedDict):
     available: bool
     reason: str | None
     limits: VoiceLiveLimits
-    engines: VoiceLiveCapabilitiesEngines | None
-    profile: VoiceLiveCapabilitiesProfile
+    engines: VoiceLiveEngines
+    profile: VoiceLiveProfile
 
 
 class VoiceLiveStart(TypedDict):

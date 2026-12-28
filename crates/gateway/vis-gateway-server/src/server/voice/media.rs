@@ -12,8 +12,9 @@ use crate::store::NativeStore;
 use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
-use record::Record;
-use serde_json::{Value, json};
+use record::{Entry, Record};
+use serde::Serialize;
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::{pending, poll_fn},
@@ -162,6 +163,14 @@ fn state_event(lease: &Lease) -> VoiceEvent {
     }
 }
 
+/// The fields of `value`, for a part of an event that the contract keeps open.
+fn object(value: &impl Serialize) -> Map<String, Value> {
+    match serde_json::to_value(value) {
+        Ok(Value::Object(fields)) => fields,
+        _ => Map::new(),
+    }
+}
+
 fn error_event(code: &str, message: &str, fatal: bool) -> VoiceEvent {
     VoiceEvent::Error {
         code: code.into(),
@@ -218,10 +227,10 @@ impl Media {
     }
 
     async fn abort_output(&mut self, reason: &str, events: &mut Events) {
-        self.record.event(
-            "tts.aborted",
-            json!({"reason": reason, "output_epoch": self.output.epoch()}),
-        );
+        self.record.event(&Entry::Aborted {
+            reason,
+            output_epoch: self.output.epoch(),
+        });
         for played in self.output.playback(&self.lease.id, reason) {
             self.publish(Payload::VoicePlayback(played)).await;
         }
@@ -449,8 +458,10 @@ impl Media {
             return Ok(());
         };
         let update = update.inspect_err(|Fault(code, _)| {
-            self.record
-                .event("asr.failed", json!({"utterance_id": id, "code": code}));
+            self.record.event(&Entry::RecognitionFailed {
+                utterance_id: id,
+                code,
+            });
         })?;
         match update {
             LiveUpdate::Partial { text, revision } => {
@@ -479,8 +490,7 @@ impl Media {
             }
             LiveUpdate::Unheard => {
                 self.input.pending.remove(&id);
-                self.record
-                    .event("asr.unheard", json!({"utterance_id": id}));
+                self.record.event(&Entry::Unheard { utterance_id: id });
                 self.utterance(Utterance::Rejected);
                 events.push(rejected(id, Rejection::TranscriptionFailed));
                 events.push(state_event(&self.lease));
@@ -1074,7 +1084,7 @@ pub(super) async fn run(
             result = &mut prepare => {
                 let result = result.and_then(|()| port.speech_detector()).map(|detector| media.input.detector = Some(detector));
                 if result.is_err() {
-                    media.record.event("preparation_failed", json!({}));
+                    media.record.event(&Entry::PreparationFailed);
                     let _ = send(&mut write, &error_event("preparation_failed", "Local speech is not ready", true)).await;
                     lease.close("preparation_failed");
                 }
@@ -1105,11 +1115,10 @@ pub(super) async fn run(
             break false;
         }
     };
-    let object = |value: &Value| value.as_object().cloned().unwrap_or_default();
     let ready = VoiceEvent::SessionReady {
         state: lease.state(),
         capabilities: object(&lease.capabilities),
-        limits: object(&json!(lease.limits)),
+        limits: object(&lease.limits),
     };
     if prepared && send(&mut write, &ready).await.is_ok() {
         loop {
@@ -1142,7 +1151,7 @@ pub(super) async fn run(
                 update = media.output.next(&port, &lease) => {
                     match update {
                         Ok(output::Update::Aborted(event)) => {
-                            media.record.event("tts.abort_acknowledged", json!(event));
+                            media.record.event(&Entry::AbortAcknowledged(&event));
                             events.push(event);
                             Ok(())
                         }
@@ -1174,9 +1183,7 @@ pub(super) async fn run(
                 },
             };
             if let Err(Fault(code, message)) = io {
-                media
-                    .record
-                    .event("fault", json!({"code": code, "message": message}));
+                media.record.event(&Entry::Fault { code, message });
                 let _ = send(&mut write, &error_event(code, message, true)).await;
                 lease.close(code);
                 break;
@@ -1234,6 +1241,7 @@ async fn send(write: &mut (impl AsyncWrite + Unpin), event: &VoiceEvent) -> io::
 mod tests {
     use super::super::Registry;
     use super::*;
+    use serde_json::json;
     use vis_contract::event::TurnStarted;
     use vis_gateway_core::{
         Config, Ports,
@@ -1273,7 +1281,7 @@ mod tests {
             store: Arc::new(store.0),
             turns: BTreeMap::new(),
             views: BTreeMap::new(),
-            record: Record::open(None, sid, id, &Value::Null),
+            record: Record::default(),
         }
     }
 
@@ -1312,10 +1320,7 @@ mod tests {
         let sid = "00000000-0000-0000-0000-000000000002";
         let mut media = voice(sid, None).await;
         assert_eq!(media.lease.state().output, Speech::Muted);
-        assert_eq!(
-            media.lease.capabilities["engines"]["tts"]["available"],
-            false
-        );
+        assert!(!media.lease.capabilities.engines.tts.available);
         assert!(media.output.muted);
         let unmute = Control::MuteOutput { muted: false };
         assert!(media.command(unmute, &mut Events::new()).await.is_ok());

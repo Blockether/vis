@@ -441,6 +441,8 @@ pub enum VoiceEvent {
     #[serde(rename = "session.ready")]
     SessionReady {
         state: VoiceState,
+        /// The capabilities of the start answer. They stay open here, because clients check each
+        /// event with this schema and a new field must not end a call.
         capabilities: crate::open::Object,
         limits: crate::open::Object,
     },
@@ -762,6 +764,98 @@ pub struct VoiceLimits {
     pub max_pending_inputs: u64,
 }
 
+/// The answer of the live voice capabilities route. reason says why voice is not available. enabled
+/// is always true.
+/// `gateway.json` `/$defs/voice_live_capabilities`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveCapabilities {
+    pub enabled: bool,
+    pub available: bool,
+    pub reason: Option<String>,
+    pub limits: VoiceLimits,
+    pub engines: VoiceLiveEngines,
+    pub profile: VoiceLiveProfile,
+}
+
+/// `gateway.json` `/$defs/voice_live_engines`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveEngines {
+    pub available: bool,
+    /// Why live voice cannot run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub asr: VoiceLiveRecognizer,
+    pub tts: VoiceLiveSpeech,
+}
+
+impl VoiceLiveEngines {
+    /// The required fields. Each other field is absent.
+    #[must_use]
+    pub const fn new(available: bool, asr: VoiceLiveRecognizer, tts: VoiceLiveSpeech) -> Self {
+        Self {
+            available,
+            reason: None,
+            asr,
+            tts,
+        }
+    }
+}
+
+/// `gateway.json` `/$defs/voice_live_profile`.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveProfile {
+    /// Bounds: `minLength` 1.
+    pub language: String,
+    /// Bounds: `minLength` 1.
+    pub privacy: String,
+    /// Bounds: `minimum` 1.
+    pub concurrency: u64,
+    pub clients: Vec<String>,
+    pub mobile_qualified: bool,
+    /// Bounds: `minLength` 1.
+    pub playback_precision: String,
+}
+
+/// What turns speech into text.
+/// `gateway.json` `/$defs/voice_live_recognizer`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveRecognizer {
+    pub available: bool,
+    /// Bounds: `minLength` 1.
+    pub engine: String,
+    /// Bounds: `minimum` 1.
+    pub sample_rate: u64,
+    /// Bounds: `minimum` 1.
+    pub max_samples: u64,
+    /// Provider engine ids that a session can name in the start body.
+    pub providers: Vec<String>,
+    pub languages: Vec<String>,
+    /// Bounds: `minimum` 1.
+    pub concurrency: u64,
+    pub abort_bound_ms: Option<i64>,
+}
+
+/// What speaks the answers. It is not available when a session answers in text only.
+/// `gateway.json` `/$defs/voice_live_speech`.
+/// Other keys are allowed. This type drops them.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VoiceLiveSpeech {
+    pub available: bool,
+    /// Bounds: `minLength` 1.
+    pub engine: String,
+    /// Bounds: `minimum` 1.
+    pub sample_rate: u64,
+    /// Provider engine ids that a session can name in the start body.
+    pub providers: Vec<String>,
+    /// Bounds: `minimum` 1.
+    pub max_characters: u64,
+    /// Bounds: `minimum` 1.
+    pub concurrency: u64,
+    pub abort_bound_ms: Option<i64>,
+}
+
 /// The answer to a live voice start. ticket opens media_path one time.
 /// `gateway.json` `/$defs/voice_live_start`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -776,7 +870,7 @@ pub struct VoiceLiveStart {
     pub ticket: String,
     pub state: VoiceState,
     pub limits: VoiceLimits,
-    pub capabilities: Option<crate::open::Any>,
+    pub capabilities: VoiceLiveCapabilities,
 }
 
 /// `gateway.json` `/$defs/voice_model`.

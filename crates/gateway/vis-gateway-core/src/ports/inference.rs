@@ -2,8 +2,7 @@
 
 use crate::{ApiError, services::ApiFuture};
 use futures_core::Stream;
-use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, pin::Pin};
 pub use vis_contract::decisions::Precision;
 use vis_contract::{
@@ -13,7 +12,8 @@ use vis_contract::{
     generation::{Generation, GenerationModels},
     voice::{
         SpeechDirection, SpeechJob, SpeechModelState, SpeechModelStatus, SpeechVoice, VoiceEdit,
-        VoiceLimits,
+        VoiceLimits, VoiceLiveCapabilities, VoiceLiveEngines, VoiceLiveProfile,
+        VoiceLiveRecognizer, VoiceLiveSpeech,
     },
 };
 
@@ -231,15 +231,6 @@ impl From<DecisionRefusal> for ApiError {
     }
 }
 
-#[derive(Serialize)]
-struct LiveEngines {
-    available: bool,
-    asr: Value,
-    tts: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'static str>,
-}
-
 pub type DecisionFuture<'a, T> = super::BoxFuture<'a, Result<T, DecisionRefusal>>;
 
 #[derive(Clone, Debug, Default)]
@@ -266,31 +257,50 @@ impl LiveReadiness {
     }
 
     /// Use the same capabilities in the capability reply, admission and media stream.
-    pub fn capabilities(&self) -> Value {
-        let tts = self.tts;
+    pub fn capabilities(&self) -> VoiceLiveCapabilities {
         let limits = Self::limits();
-        let rate = limits.sample_rate;
-        let max_samples = rate * limits.max_utterance_ms / 1000;
-        let asr = self.asr || (self.detector && !self.asr_providers.is_empty());
-        let speaks = tts.is_some() || !self.tts_providers.is_empty();
+        let sample_rate = limits.sample_rate;
+        let available = self.asr || (self.detector && !self.asr_providers.is_empty());
         // Without a speech engine the answers stay text, so only recognition is required.
-        let reason =
-            (!asr).then_some("Install GigaAM with FireRedVAD for live speech recognition.");
-        let engines = LiveEngines {
-            available: asr,
-            asr: json!({"available": asr, "engine": "gigaam-local", "sample_rate": rate,
-                "max_samples": max_samples, "concurrency": 1, "providers": self.asr_providers,
-                "languages": ASR_LANGUAGES, "abort_bound_ms": null}),
-            tts: json!({"available": speaks, "engine": tts.unwrap_or("zonos3-local"), "sample_rate": rate,
-                "providers": self.tts_providers,
-                "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}),
-            reason,
-        };
-        json!({"enabled": true, "available": asr, "reason": reason,
-            "limits": limits, "engines": engines,
-            "profile": {"language": "en", "privacy": "local_speech", "concurrency": 1,
-                "clients": ["companion_desktop", "companion_ios_test", "companion_android_test", "tui_headset"],
-                "mobile_qualified": false, "playback_precision": "rendered_minus_latency"}})
+        let reason = (!available)
+            .then(|| "Install GigaAM with FireRedVAD for live speech recognition.".to_owned());
+        VoiceLiveCapabilities {
+            enabled: true,
+            available,
+            reason: reason.clone(),
+            limits,
+            engines: VoiceLiveEngines {
+                available,
+                reason,
+                asr: VoiceLiveRecognizer {
+                    available,
+                    engine: "gigaam-local".into(),
+                    sample_rate,
+                    max_samples: sample_rate * limits.max_utterance_ms / 1000,
+                    providers: self.asr_providers.clone(),
+                    languages: ASR_LANGUAGES.map(str::to_owned).into(),
+                    concurrency: 1,
+                    abort_bound_ms: None,
+                },
+                tts: VoiceLiveSpeech {
+                    available: self.tts.is_some() || !self.tts_providers.is_empty(),
+                    engine: self.tts.unwrap_or("zonos3-local").into(),
+                    sample_rate,
+                    providers: self.tts_providers.clone(),
+                    max_characters: 600,
+                    concurrency: 1,
+                    abort_bound_ms: None,
+                },
+            },
+            profile: VoiceLiveProfile {
+                language: "en".into(),
+                privacy: "local_speech".into(),
+                concurrency: 1,
+                clients: LIVE_CLIENTS.map(str::to_owned).into(),
+                mobile_qualified: false,
+                playback_precision: "rendered_minus_latency".into(),
+            },
+        }
     }
 }
 
@@ -316,6 +326,14 @@ impl LiveReadiness {
             })
     }
 }
+
+/// The clients that live voice was tested with.
+const LIVE_CLIENTS: [&str; 4] = [
+    "companion_desktop",
+    "companion_ios_test",
+    "companion_android_test",
+    "tui_headset",
+];
 
 /// Languages the live recognizer can be told to expect. Any other start language decodes with detection.
 pub const ASR_LANGUAGES: [&str; 21] = [

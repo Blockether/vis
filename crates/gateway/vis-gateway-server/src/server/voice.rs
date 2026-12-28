@@ -12,7 +12,6 @@ use ring::{
     hmac,
 };
 use serde::Deserialize;
-use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -28,8 +27,8 @@ use vis_codec::{base64::base64_encode, id::is_uuid};
 use vis_contract::{
     foreign,
     voice::{
-        VoiceLimits, VoiceLiveStart, VoiceReceipt, VoiceSnapshot, VoiceState, VoiceStateCapture,
-        VoiceStateOutput, VoiceStateUtterance,
+        VoiceLimits, VoiceLiveCapabilities, VoiceLiveStart, VoiceReceipt, VoiceSnapshot,
+        VoiceState, VoiceStateCapture, VoiceStateOutput, VoiceStateUtterance,
     },
 };
 use vis_gateway_core::{
@@ -96,7 +95,7 @@ struct Lease {
     closed: watch::Sender<Option<(&'static str, Instant)>>,
     state: Lock<VoiceState>,
     receipts: Lock<BTreeMap<u32, VoiceReceipt>>,
-    capabilities: Value,
+    capabilities: VoiceLiveCapabilities,
     limits: VoiceLimits,
     /// Recognizer language; `None` detects it.
     language: Option<String>,
@@ -279,7 +278,7 @@ impl VoiceMedia for Registry {
             let until = Instant::now() + LEASE;
             let speaks = request.readiness.speaks(start.tts_engine.as_deref());
             let mut capabilities = request.readiness.capabilities();
-            capabilities["engines"]["tts"]["available"] = speaks.into();
+            capabilities.engines.tts.available = speaks;
             let mut state = initial_state(&id, start.muted == Some(true));
             if !speaks {
                 state.output = VoiceStateOutput::Muted;
@@ -312,7 +311,7 @@ impl VoiceMedia for Registry {
                 ticket,
                 state: lease.state(),
                 limits: lease.limits,
-                capabilities: Some(lease.capabilities.clone()),
+                capabilities: lease.capabilities.clone(),
             };
             rows.insert(id, Arc::new(lease));
             Ok(created)
@@ -476,11 +475,9 @@ mod tests {
             },
         };
         let row = registry.start(start()).await.unwrap();
-        let capabilities = row.capabilities.unwrap();
-        assert_eq!(capabilities["enabled"], true);
-        assert_eq!(capabilities["available"], true);
-        assert_eq!(capabilities["engines"]["asr"]["sample_rate"], 24_000);
-        assert_eq!(capabilities["limits"], json!(row.limits));
+        assert!(row.capabilities.enabled && row.capabilities.available);
+        assert_eq!(row.capabilities.engines.asr.sample_rate, 24_000);
+        assert_eq!(row.capabilities.limits, row.limits);
         let voice = row.voice_session_id.as_str().to_owned();
         let raw = row.ticket.as_str();
         assert_eq!(registry.start(start()).await.unwrap_err().status, 409);

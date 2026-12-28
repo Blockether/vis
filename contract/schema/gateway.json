@@ -25193,6 +25193,173 @@
         "max_pending_inputs"
       ]
     },
+    "voice_live_recognizer": {
+      "type": "object",
+      "description": "What turns speech into text.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "engine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sample_rate": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_samples": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "providers": {
+          "type": "array",
+          "description": "Provider engine ids that a session can name in the start body.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "abort_bound_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "engine",
+        "sample_rate",
+        "max_samples",
+        "providers",
+        "languages",
+        "concurrency",
+        "abort_bound_ms"
+      ]
+    },
+    "voice_live_speech": {
+      "type": "object",
+      "description": "What speaks the answers. It is not available when a session answers in text only.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "engine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sample_rate": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "providers": {
+          "type": "array",
+          "description": "Provider engine ids that a session can name in the start body.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "max_characters": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "abort_bound_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "engine",
+        "sample_rate",
+        "providers",
+        "max_characters",
+        "concurrency",
+        "abort_bound_ms"
+      ]
+    },
+    "voice_live_engines": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why live voice cannot run."
+        },
+        "asr": {
+          "$ref": "#/$defs/voice_live_recognizer"
+        },
+        "tts": {
+          "$ref": "#/$defs/voice_live_speech"
+        }
+      },
+      "required": [
+        "available",
+        "asr",
+        "tts"
+      ]
+    },
+    "voice_live_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "privacy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "mobile_qualified": {
+          "type": "boolean"
+        },
+        "playback_precision": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "language",
+        "privacy",
+        "concurrency",
+        "clients",
+        "mobile_qualified",
+        "playback_precision"
+      ]
+    },
     "voice_live_capabilities": {
       "type": "object",
       "description": "The answer of the live voice capabilities route. reason says why voice is not available. enabled is always true.",
@@ -25214,150 +25381,10 @@
           "$ref": "#/$defs/voice_live_limits"
         },
         "engines": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "available": {
-              "type": "boolean"
-            },
-            "reason": {
-              "type": "string"
-            },
-            "asr": {
-              "type": "object",
-              "properties": {
-                "available": {
-                  "type": "boolean"
-                },
-                "engine": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sample_rate": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "max_samples": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "providers": {
-                  "type": "array",
-                  "description": "Provider engine ids that a session can name in the start body.",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "languages": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "concurrency": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "abort_bound_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "available"
-              ]
-            },
-            "tts": {
-              "type": "object",
-              "properties": {
-                "available": {
-                  "type": "boolean"
-                },
-                "engine": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sample_rate": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "providers": {
-                  "type": "array",
-                  "description": "Provider engine ids that a session can name in the start body.",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "max_characters": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "concurrency": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "abort_bound_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "available"
-              ]
-            }
-          },
-          "required": [
-            "available"
-          ]
+          "$ref": "#/$defs/voice_live_engines"
         },
         "profile": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "language": {
-              "type": "string",
-              "minLength": 1
-            },
-            "privacy": {
-              "type": "string",
-              "minLength": 1
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "clients": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "mobile_qualified": {
-              "type": "boolean"
-            },
-            "playback_precision": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "language",
-            "privacy",
-            "concurrency",
-            "clients",
-            "mobile_qualified",
-            "playback_precision"
-          ]
+          "$ref": "#/$defs/voice_live_profile"
         }
       },
       "required": [

@@ -4577,47 +4577,56 @@ export interface VoiceLiveLimits {
   max_pending_inputs: number;
 }
 
+/** What turns speech into text. */
+export interface VoiceLiveRecognizer {
+  available: boolean;
+  engine: string;
+  sample_rate: number;
+  max_samples: number;
+  /** Provider engine ids that a session can name in the start body. */
+  providers: string[];
+  languages: string[];
+  concurrency: number;
+  abort_bound_ms: number | null;
+}
+
+/** What speaks the answers. */
+export interface VoiceLiveSpeech {
+  available: boolean;
+  engine: string;
+  sample_rate: number;
+  /** Provider engine ids that a session can name in the start body. */
+  providers: string[];
+  max_characters: number;
+  concurrency: number;
+  abort_bound_ms: number | null;
+}
+
+export interface VoiceLiveEngines {
+  available: boolean;
+  /** Why live voice cannot run. */
+  reason?: string;
+  asr: VoiceLiveRecognizer;
+  tts: VoiceLiveSpeech;
+}
+
+export interface VoiceLiveProfile {
+  language: string;
+  privacy: string;
+  concurrency: number;
+  clients: string[];
+  mobile_qualified: boolean;
+  playback_precision: string;
+}
+
 /** The answer of the live voice capabilities route. */
 export interface VoiceLiveCapabilities {
   enabled: boolean;
   available: boolean;
   reason: string | null;
   limits: VoiceLiveLimits;
-  engines:
-    | {
-        available: boolean;
-        reason?: string;
-        asr?: {
-          available: boolean;
-          engine?: string;
-          sample_rate?: number;
-          max_samples?: number;
-          /** Provider engine ids that a session can name in the start body. */
-          providers?: string[];
-          languages?: string[];
-          concurrency?: number;
-          abort_bound_ms?: number | null;
-        };
-        tts?: {
-          available: boolean;
-          engine?: string;
-          sample_rate?: number;
-          /** Provider engine ids that a session can name in the start body. */
-          providers?: string[];
-          max_characters?: number;
-          concurrency?: number;
-          abort_bound_ms?: number | null;
-        };
-      }
-    | null;
-  profile: {
-    language: string;
-    privacy: string;
-    concurrency: number;
-    clients: string[];
-    mobile_qualified: boolean;
-    playback_precision: string;
-  };
+  engines: VoiceLiveEngines;
+  profile: VoiceLiveProfile;
 }
 
 /** The result of one spoken request. */
@@ -9622,6 +9631,7 @@ export interface VoiceState {
 export interface VoiceEventSessionReady {
   type: 'session.ready';
   state: VoiceState;
+  /** The capabilities of the start answer. */
   capabilities: { [key: string]: JsonValue };
   limits: { [key: string]: JsonValue };
 }

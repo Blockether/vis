@@ -814,6 +814,19 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("voice", "/$defs/voice_live_receipt", "VoiceReceipt"),
     gateway("voice", "/$defs/voice_live_snapshot", "VoiceSnapshot"),
     gateway("voice", "/$defs/voice_live_start", "VoiceLiveStart"),
+    gateway(
+        "voice",
+        "/$defs/voice_live_capabilities",
+        "VoiceLiveCapabilities",
+    ),
+    gateway("voice", "/$defs/voice_live_engines", "VoiceLiveEngines"),
+    gateway(
+        "voice",
+        "/$defs/voice_live_recognizer",
+        "VoiceLiveRecognizer",
+    ),
+    gateway("voice", "/$defs/voice_live_speech", "VoiceLiveSpeech"),
+    gateway("voice", "/$defs/voice_live_profile", "VoiceLiveProfile"),
     Shape {
         derives: &["Copy"],
         ..gateway("voice", "/$defs/voice_live_limits", "VoiceLimits")
@@ -983,8 +996,6 @@ pub(super) const PLAIN: &[(&str, &str, Kind)] = &[
         "/$defs/sdk_view_event/properties/values",
         Kind::Object,
     ),
-    // One function writes them for clients, and no Rust code reads them.
-    ("gateway", "/$defs/voice_live_capabilities", Kind::Any),
     // An event as it went out, with its payload beside the envelope.
     (
         "gateway",
