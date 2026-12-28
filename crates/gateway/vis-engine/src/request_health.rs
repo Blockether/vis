@@ -9,6 +9,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::VecDeque;
+use vis_codec::wire::json_len;
 use vis_contract::{
     turns::TurnUtilization,
     usage::{
@@ -547,7 +548,7 @@ pub fn named_estimate(
         groups.add(
             "Tool declarations",
             None,
-            serde_json::to_string(&request.tools).map_or(0, |json| estimate(json.len())),
+            estimate(json_len(&request.tools)),
         );
     }
     let estimated = groups.0.iter().map(|row| row.2).sum::<u64>();

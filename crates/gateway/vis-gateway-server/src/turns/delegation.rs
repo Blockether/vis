@@ -1,6 +1,7 @@
 //! Keep just the parent context that a child can use on its original task.
 use super::{Message, Role, text_message};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::Value;
 use vis_contract::agents::{Agent, AgentRole};
 use vis_llm_providers::canonical::{Content, MessageKind, Part};
@@ -61,38 +62,6 @@ Give the result once, in your final answer. Send no reply to #{entry}.{verifier}
     )
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(super) enum StoredCheckpoint {
-    Projected(DelegationCheckpoint),
-    Legacy(Vec<Message>),
-}
-
-impl StoredCheckpoint {
-    pub(super) fn project(self) -> DelegationCheckpoint {
-        match self {
-            Self::Projected(checkpoint) if checkpoint.filtered => checkpoint,
-            Self::Projected(mut checkpoint) => {
-                checkpoint.dialogue = checkpoint.dialogue.and_then(|dialogue| {
-                    // Old checkpoints may already contain an emitted hint.
-                    let mut blocks = dialogue.split("\n\n");
-                    let heading = blocks.next()?;
-                    let blocks = blocks
-                        .filter(|block| {
-                            !block
-                                .strip_prefix(PARENT_REQUEST)
-                                .is_some_and(pressure_message)
-                        })
-                        .collect::<Vec<_>>();
-                    (!blocks.is_empty()).then(|| format!("{heading}\n\n{}", blocks.join("\n\n")))
-                });
-                checkpoint
-            }
-            Self::Legacy(messages) => DelegationCheckpoint::from(messages),
-        }
-    }
-}
-
 #[derive(Deserialize, Serialize)]
 pub(super) struct DelegationCheckpoint {
     rules: Vec<Message>,
@@ -102,6 +71,53 @@ pub(super) struct DelegationCheckpoint {
 }
 
 impl DelegationCheckpoint {
+    /// Read a stored one. An older gateway saved the whole history of the parent.
+    pub(super) fn read(text: &str) -> serde_json::Result<Self> {
+        #[cfg(test)]
+        {
+            #[derive(Deserialize)]
+            #[serde(untagged)]
+            enum Old {
+                P(DelegationCheckpoint),
+                L(Vec<Message>),
+            }
+            let old = serde_json::from_str::<Value>(text).and_then(serde_json::from_value::<Old>);
+            let new = if is_history(text) {
+                serde_json::from_str::<Vec<Message>>(text).map(Old::L)
+            } else {
+                serde_json::from_str::<Self>(text).map(Old::P)
+            };
+            let show = |v: serde_json::Result<Old>| {
+                v.ok().map(|v| match v {
+                    Old::P(p) => serde_json::to_string(&p).unwrap(),
+                    Old::L(l) => serde_json::to_string(&l).unwrap(),
+                })
+            };
+            assert_eq!(show(old), show(new), "{text}");
+            eprintln!("SAMECHECKPOINT read {}", text.len());
+        }
+        if is_history(text) {
+            return serde_json::from_str::<Vec<Message>>(text).map(Self::from);
+        }
+        let mut checkpoint: Self = serde_json::from_str(text)?;
+        if !checkpoint.filtered {
+            checkpoint.dialogue = checkpoint.dialogue.and_then(|dialogue| {
+                // Old checkpoints may already contain an emitted hint.
+                let mut blocks = dialogue.split("\n\n");
+                let heading = blocks.next()?;
+                let blocks = blocks
+                    .filter(|block| {
+                        !block
+                            .strip_prefix(PARENT_REQUEST)
+                            .is_some_and(pressure_message)
+                    })
+                    .collect::<Vec<_>>();
+                (!blocks.is_empty()).then(|| format!("{heading}\n\n{}", blocks.join("\n\n")))
+            });
+        }
+        Ok(checkpoint)
+    }
+
     pub(super) fn from_messages(history: &[Message]) -> Self {
         let dialogue = parent_tail(history);
         let rules = history
@@ -124,9 +140,15 @@ impl From<Vec<Message>> for DelegationCheckpoint {
     }
 }
 
-pub(crate) fn project_agent_checkpoint(value: Value) -> Option<Value> {
-    let messages = serde_json::from_value::<Vec<Message>>(value).ok()?;
-    serde_json::to_value(DelegationCheckpoint::from(messages)).ok()
+/// Whether the JSON text is the whole history of a parent.
+pub(crate) fn is_history(text: &str) -> bool {
+    text.trim_start().starts_with('[')
+}
+
+/// The context of a child from the whole history of its parent. Both are JSON text.
+pub(crate) fn project_agent_checkpoint(history: &str) -> Option<String> {
+    let messages: Vec<Message> = serde_json::from_str(history).ok()?;
+    serde_json::to_string(&DelegationCheckpoint::from(messages)).ok()
 }
 
 fn project_rule(mut message: Message) -> Message {
@@ -321,12 +343,10 @@ mod tests {
     fn delegation_retains_the_sender_inside_the_parent_quote() {
         let source = vis_store::MessageAuthors::member("session", "private-row");
         let request = crate::store::turns::authors::initial(&source, "review this");
-        let saved = serde_json::to_value(DelegationCheckpoint::from_messages(&[request])).unwrap();
-        let context = serde_json::from_value::<StoredCheckpoint>(saved)
-            .unwrap()
-            .project()
-            .dialogue
-            .unwrap();
+        let saved =
+            serde_json::to_string(&DelegationCheckpoint::from_messages(&[request])).unwrap();
+        let read = DelegationCheckpoint::read(&saved).unwrap();
+        let context = read.dialogue.unwrap();
         assert!(context.contains(&crate::store::turns::authors::framed(
             Some(&source),
             "review this"
@@ -363,10 +383,8 @@ mod tests {
             text_message(Role::Assistant, "visible answer")
                 .with_kind(MessageKind::AssistantResponse),
         );
-        let saved = serde_json::to_value(DelegationCheckpoint::from(history)).unwrap();
-        let projected = serde_json::from_value::<StoredCheckpoint>(saved)
-            .unwrap()
-            .project();
+        let saved = serde_json::to_string(&DelegationCheckpoint::from(history)).unwrap();
+        let projected = DelegationCheckpoint::read(&saved).unwrap();
         let tail = projected.dialogue.unwrap();
         assert!(tail.contains(quote));
         assert!(tail.contains("visible answer"));
@@ -374,6 +392,32 @@ mod tests {
         assert_eq!(tail.matches(PARENT_REQUEST).count(), 1);
         assert_eq!(tail.matches("PARENT-MEMORY").count(), 3);
         assert_eq!(tail.matches("fact ").count(), 3);
+    }
+
+    /// An older gateway saved the whole history of the parent, with its calls.
+    #[test]
+    fn a_stored_history_reads_as_its_projection() {
+        let call = Content::ToolCall(vis_llm_providers::canonical::ToolCall {
+            id: "call".into(),
+            name: "py3".into(),
+            input: serde_json::json!({"rows": 3, "share": 0.5, "code": "print(1)"}),
+        });
+        let history = vec![
+            text_message(Role::System, "Shared rules."),
+            text_message(Role::User, "Do it.").with_kind(MessageKind::UserRequest),
+            Message::new(Role::Assistant, vec![call.into()]),
+        ];
+        let saved = serde_json::to_string(&history).unwrap();
+        assert!(is_history(&saved));
+        let projected = project_agent_checkpoint(&saved).unwrap();
+        assert!(!is_history(&projected));
+        for text in [&saved, &projected] {
+            let read = DelegationCheckpoint::read(text).unwrap();
+            assert_eq!(serde_json::to_string(&read).unwrap(), projected);
+        }
+        for damaged in ["", "null", "[1]", "{}", r#"{"rules":[]"#] {
+            assert!(DelegationCheckpoint::read(damaged).is_err(), "{damaged}");
+        }
     }
 
     #[test]
@@ -411,15 +455,13 @@ mod tests {
 
     #[test]
     fn stored_parent_pressure_is_not_replayed_on_retry() {
-        let history = StoredCheckpoint::Projected(DelegationCheckpoint {
-            rules: vec![],
-            filtered: false,
-            dialogue: Some(format!(
-                "Parent tail.\n\n{PARENT_REQUEST}Keep this request.\n\n{PARENT_REQUEST}ACTION REQUIRED: Input limit reached: 1k of 1k. Keep tool output small.\n"
-            )),
-        });
+        // An older gateway did not save `filtered`.
+        let saved = serde_json::json!({"rules": [], "dialogue": format!(
+            "Parent tail.\n\n{PARENT_REQUEST}Keep this request.\n\n{PARENT_REQUEST}ACTION REQUIRED: Input limit reached: 1k of 1k. Keep tool output small.\n"
+        )});
+        let read = DelegationCheckpoint::read(&saved.to_string()).unwrap();
         assert_eq!(
-            history.project().dialogue.as_deref(),
+            read.dialogue.as_deref(),
             Some("Parent tail.\n\n;; -- PARENT-REQUEST --\nKeep this request.")
         );
     }

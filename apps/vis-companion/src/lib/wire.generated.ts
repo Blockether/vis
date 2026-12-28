@@ -707,6 +707,7 @@ export interface VisualizationState {
     variant?: number;
     path?: string;
     label?: string;
+    comment_group?: string;
     comment?: string;
     group?: number;
     field?: number;
@@ -720,6 +721,13 @@ export interface VisualizationState {
         path: string;
         label: string;
         comment: string;
+      }
+    | {
+        variant: number;
+        path: string;
+        label: string;
+        comment: string;
+        comment_group: string;
       }
     | {
         group: number;

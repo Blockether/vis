@@ -397,7 +397,6 @@ pub trait Store: Send + Sync {
         agent_resume(id: String, turns: u64, at: u64) -> Option<Agent>;
         agent_timeline(id: String, since: u64) -> Vec<AgentMoment>;
         agent_answer(id: String, after: u64) -> Option<Vec<Block>>;
-        agent_checkpoint(id: String) -> Option<Value>;
         council_unavailable(id: u64, session: String) -> ();
         council_deliver_reply(session: String, id: u64) -> ();
         council_take_pings(session: String, space: String, turn: Option<String>, at: u64) -> Vec<CouncilPing>;

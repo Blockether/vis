@@ -1,10 +1,7 @@
 use crate::columns::{Cells, Columns, columns, text};
 use crate::types::*;
 use crate::{Error, Result, SqliteStore, new_id, now_ms, one, packed_json, rows};
-use rusqlite::{
-    Connection, params, params_from_iter,
-    types::{ToSqlOutput, ValueRef},
-};
+use rusqlite::{Connection, params, params_from_iter, types::ToSqlOutput};
 use vis_contract::foreign;
 
 const ROW: Columns<Aggregate> = columns!(Aggregate {
@@ -27,13 +24,7 @@ fn index(cells: &mut Cells<'_>) -> rusqlite::Result<Option<AggregateIndex>> {
 /// The JSON text of the content, which can be a Zstandard frame.
 fn content(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
     let cell = cells.raw()?;
-    if let ValueRef::Blob(frame) = cell {
-        let text = packed_json::unpack(frame).map_err(|error| cells.refuse(error))?;
-        let text = String::from_utf8(text).map_err(|error| cells.refuse(error))?;
-        return Ok(Some(text));
-    }
-    let text = cell.as_str_or_null().map_err(|error| cells.refuse(error))?;
-    Ok(text.map(str::to_owned))
+    cells.unpack_text(cell)
 }
 
 /// A row with the same key and scope gets the new values.

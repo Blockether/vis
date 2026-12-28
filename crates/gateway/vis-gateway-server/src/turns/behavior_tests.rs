@@ -946,7 +946,7 @@ fn a_child_follow_up_stays_on_the_route_it_ran_on() {
         let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
+        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![text_message(
             Role::User,
             "Inherited.",
         )]))
@@ -999,7 +999,7 @@ fn a_pinned_child_runs_on_its_pin() {
         let h = Harness::start(&home, Scripted { script: script.clone(), titles:false },
             "toggles:\n  subagent_models: {mode: custom, preset: balanced, custom: [{provider: test, model: first}, {provider: test, model: second}]}\n").await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
+        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![text_message(
             Role::User,
             "Inherited.",
         )]))
@@ -1027,7 +1027,7 @@ fn a_pinned_child_runs_on_its_pin() {
 }
 
 /// A child of `parent` that stores `checkpoint` as its parent context.
-pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> String {
+pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: String) -> String {
     let child = NativeRandom.uuid().unwrap();
     h.store
         .agent_create(AgentCreate {
@@ -1070,7 +1070,7 @@ fn a_running_child_keeps_the_streamed_answer_as_progress() {
         )
         .await;
         let sid = h.session(Some("Leader")).await;
-        let child = child_of(&h, &sid, json!([])).await;
+        let child = child_of(&h, &sid, "[]".into()).await;
         h.store
             .agent_patch(child.clone(), AgentStatus::Running.into())
             .await
@@ -1108,7 +1108,7 @@ async fn team(home: &Home, script: &Arc<Script>) -> (Harness, String) {
     };
     let h = Harness::start(home, factories, "{}").await;
     let leader = h.session(Some("Leader")).await;
-    let checkpoint = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
+    let checkpoint = serde_json::to_string(&DelegationCheckpoint::from_messages(&[])).unwrap();
     let child = child_of(&h, &leader, checkpoint).await;
     (h, child)
 }
@@ -1223,7 +1223,7 @@ fn check_tool_fields(automation: bool) {
             )
             .await;
         let leader = web["id"].as_str().unwrap();
-        let checkpoint = serde_json::to_value(DelegationCheckpoint::from_messages(&[])).unwrap();
+        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from_messages(&[])).unwrap();
         let child = child_of(&h, leader, checkpoint).await;
         script.reply("First tool call.");
         for sid in [api.as_str(), leader, child.as_str()] {
@@ -1283,7 +1283,7 @@ fn a_retry_and_a_follow_up_of_a_child_keep_its_spawn_context() {
         )
         .await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![
+        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![
             text_message(Role::System, "Inherited checkpoint rule."),
             text_message(Role::User, "Inherited checkpoint dialogue."),
         ]))
@@ -1335,14 +1335,14 @@ fn a_retry_and_a_follow_up_of_a_child_keep_its_spawn_context() {
 #[test]
 fn a_child_with_a_malformed_parent_checkpoint_fails_before_the_provider() {
     run(check_parent_error(
-        json!({"rules":"broken","dialogue":null}),
+        json!({"rules":"broken","dialogue":null}).to_string(),
         false,
     ));
 }
 
 #[test]
 fn a_child_checkpoint_read_error_stops_before_the_provider() {
-    let checkpoint = serde_json::to_value(DelegationCheckpoint::from(vec![text_message(
+    let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(vec![text_message(
         Role::System,
         "Inherited checkpoint rule.",
     )]))
@@ -1350,7 +1350,7 @@ fn a_child_checkpoint_read_error_stops_before_the_provider() {
     run(check_parent_error(checkpoint, true));
 }
 
-async fn check_parent_error(checkpoint: Value, fail_read: bool) {
+async fn check_parent_error(checkpoint: String, fail_read: bool) {
     let home = Home::new();
     let script = Arc::new(Script::default());
     script.reply("Should not run.");

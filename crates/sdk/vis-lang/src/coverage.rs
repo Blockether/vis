@@ -2,9 +2,10 @@
 
 use crate::{CoverageGap, CoverageResult, FileCoverage, GapKind};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Component, Path, PathBuf},
 };
+use vis_extension::CallContext;
 
 /// How much of the text of a line a gap keeps.
 const DETAIL_LIMIT: usize = 100;
@@ -163,6 +164,132 @@ pub fn lcov(
     CoverageResult::of(language, "lines", files.collect(), String::new())
 }
 
+/// Which files of a project a run could measure.
+#[derive(Debug)]
+pub struct Sources<IsSource, HasCode> {
+    /// The ends of the names of source files, each with its dot.
+    pub suffixes: &'static [&'static str],
+    /// The file that makes a folder a package of its own. A package without a measured file
+    /// has a test run of its own.
+    pub manifest: Option<&'static str>,
+    /// Whether the file is no test and no setting. It gets the path from the root with `/`.
+    pub is_source: IsSource,
+    /// Whether the text of the file has something to run.
+    pub has_code: HasCode,
+}
+
+/// Folders with code that no test run should measure.
+const SIDE_FOLDERS: &[&str] = &[
+    "__fixtures__",
+    "bench",
+    "benches",
+    "benchmark",
+    "benchmarks",
+    "doc",
+    "docs",
+    "example",
+    "examples",
+    "fixtures",
+    "third_party",
+    "vendor",
+];
+
+/// The most files that the search looks at.
+const SOURCE_LIMIT: usize = 5000;
+
+impl<IsSource: Fn(&str) -> bool, HasCode: Fn(&str) -> bool> Sources<IsSource, HasCode> {
+    /// Put the source files that the run did not measure into the result. The files beside a
+    /// measured one come first.
+    pub async fn add_unmeasured(&self, cx: &CallContext, root: &Path, result: &mut CoverageResult) {
+        if result.total > 0 {
+            let files = self.files(cx, root).await;
+            result.unmeasured = self.unmeasured(root, files, &result.files);
+        }
+    }
+
+    /// The files that Git knows or could add. Without Git, all files.
+    async fn files(&self, cx: &CallContext, root: &Path) -> Vec<String> {
+        let argv = ["git", "ls-files", "-z", "-co", "--exclude-standard"];
+        let listed = crate::run(cx, argv).cwd(root).await;
+        if let Ok(listed) = listed
+            && listed.is_ok()
+        {
+            let files = listed.out.split('\0');
+            let files = files.filter(|file| self.suffixes.iter().any(|end| file.ends_with(end)));
+            return files.map(str::to_owned).collect();
+        }
+        let base = crate::real_path(root).unwrap_or_else(|_| root.to_path_buf());
+        let found = crate::source_files(&[&base], self.suffixes, SOURCE_LIMIT);
+        let found = found.unwrap_or_default().into_iter();
+        let inside = found.filter_map(|file| {
+            let file = file.strip_prefix(&base).ok()?;
+            Some(file.to_string_lossy().replace('\\', "/"))
+        });
+        inside.collect()
+    }
+
+    fn unmeasured(
+        &self,
+        root: &Path,
+        files: Vec<String>,
+        measured: &[FileCoverage],
+    ) -> Vec<String> {
+        let names: HashSet<&str> = measured.iter().map(|file| file.path.as_str()).collect();
+        // The library of Clojure names a file from its source folder when it cannot find it.
+        let loose: Vec<_> = names
+            .iter()
+            .filter(|name| !crate::fs::is_file(root.join(name)))
+            .map(|name| format!("/{name}"))
+            .collect();
+        let mut packages = HashMap::new();
+        let mut package = |file: &str| {
+            let manifest = self.manifest?;
+            let folder = folder(file);
+            let found = packages.entry(folder.to_owned()).or_insert_with(|| {
+                let mut around = Path::new(folder).ancestors();
+                let around = around.find(|at| crate::fs::is_file(root.join(at).join(manifest)));
+                around.unwrap_or(Path::new("")).to_path_buf()
+            });
+            Some(found.clone())
+        };
+        let mut tested: HashSet<_> = names.iter().map(|name| package(name)).collect();
+        tested.insert(self.manifest.map(|_| PathBuf::new()));
+        let mut found: Vec<_> = files
+            .into_iter()
+            .filter(|file| {
+                !names.contains(file.as_str())
+                    && !loose.iter().any(|name| file.ends_with(name.as_str()))
+                    && !is_aside(file)
+                    && (self.is_source)(file)
+                    && tested.contains(&package(file))
+            })
+            .take(SOURCE_LIMIT)
+            .filter(|file| {
+                let text = crate::fs::read_to_string(root.join(file));
+                text.is_ok_and(|text| (self.has_code)(&text))
+            })
+            .collect();
+        let near: HashSet<_> = names.iter().map(|name| folder(name)).collect();
+        found.sort_by_cached_key(|file| (!near.contains(folder(file)), file.clone()));
+        found.dedup();
+        found
+    }
+}
+
+/// The folder of a path with `/`, or an empty string.
+fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// Whether the file is in a folder that holds no code of the product.
+fn is_aside(path: &str) -> bool {
+    folder(path).split('/').any(|part| {
+        part.starts_with('.')
+            || SIDE_FOLDERS.contains(&part)
+            || crate::IGNORED_DIRECTORIES.contains(&part)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +327,47 @@ mod tests {
             .collect();
         // Line 5 is not measured, so it does not end the gap. The branch of line 3 is in it.
         assert_eq!(gaps, [(2, 2, "branch 2 of 2: if two {"), (3, 6, "three")]);
+    }
+
+    #[test]
+    fn files_that_no_test_loads_are_named() {
+        let root = std::env::temp_dir().join(format!("vis-lang-unmeasured-{}", std::process::id()));
+        let files = [
+            ("package.json", "{}"),
+            ("a.js", "code"),
+            ("lib/far.js", "code"),
+            ("src/near.js", "code"),
+            ("src/run.js", "code"),
+            ("src/types.js", "types"),
+            ("src/run.test.js", "code"),
+            ("docs/page.js", "code"),
+            ("app/package.json", "{}"),
+            ("app/other.js", "code"),
+            ("core/package.json", "{}"),
+            ("core/used.js", "code"),
+            ("core/in/left.js", "code"),
+        ];
+        for (path, text) in files {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let sources = Sources {
+            suffixes: &[".js"],
+            manifest: Some("package.json"),
+            is_source: |path: &str| !path.contains(".test."),
+            has_code: |text: &str| text == "code",
+        };
+        let measured = ["src/run.js", "core/used.js"].map(|path| FileCoverage {
+            path: path.into(),
+            ..FileCoverage::default()
+        });
+        let given = files.iter().map(|(path, _)| (*path).to_owned()).collect();
+        let found = sources.unmeasured(&root, given, &measured);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            found,
+            ["src/near.js", "a.js", "core/in/left.js", "lib/far.js"]
+        );
     }
 
     #[test]

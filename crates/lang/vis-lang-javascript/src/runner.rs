@@ -144,7 +144,10 @@ async fn run(
         counted.output = format!("{}\n{}", details(), counted.output);
     }
     if let Some(coverage) = coverage {
-        coverage.add_to(&mut counted, root, name);
+        coverage.add_to(cx, &mut counted, root, name).await;
+        if let Some(found) = &mut counted.coverage {
+            found.is_partial = !options.paths.is_empty() || !options.keyword.is_empty();
+        }
     }
     Ok(counted)
 }
@@ -165,7 +168,7 @@ impl Coverage {
         }
         if name == "vitest" && !has_vitest_coverage(root) {
             return Ok(Some(Self::Missing(
-                "Vitest needs the package @vitest/coverage-v8 in the version of vitest. Add it to devDependencies.".into(),
+                "Vitest needs the package @vitest/coverage-v8 or @vitest/coverage-istanbul in the version of vitest. Add one to devDependencies.".into(),
             )));
         }
         let folder = scratch.join("coverage");
@@ -180,7 +183,7 @@ impl Coverage {
         }
     }
 
-    fn add_to(self, counted: &mut TestResult, root: &Path, name: &str) {
+    async fn add_to(self, cx: &CallContext, counted: &mut TestResult, root: &Path, name: &str) {
         let read = match self {
             Self::Folder(folder) => vis_lang::fs::read_to_string(folder.join(Self::REPORT))
                 .map_err(|_| format!("{name} wrote no coverage report.")),
@@ -189,7 +192,14 @@ impl Coverage {
         match read {
             Ok(report) => {
                 let is_source = |path: &str| !is_test_file(path);
-                let found = vis_lang::coverage::lcov(&report, root, "javascript", is_source);
+                let mut found = vis_lang::coverage::lcov(&report, root, "javascript", is_source);
+                let sources = vis_lang::coverage::Sources {
+                    suffixes: SOURCES,
+                    manifest: Some("package.json"),
+                    is_source: |path: &str| is_source(path) && !is_setting(path),
+                    has_code,
+                };
+                sources.add_unmeasured(cx, root, &mut found).await;
                 counted.coverage = Some(found);
             }
             Err(why) => {
@@ -207,6 +217,44 @@ fn has_vitest_coverage(root: &Path) -> bool {
         packages.join("coverage-v8").entry_exists()
             || packages.join("coverage-istanbul").entry_exists()
             || folder.join(".pnp.cjs").entry_exists()
+    })
+}
+
+/// The files that a test can load.
+const SOURCES: &[&str] = &[
+    ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte",
+];
+
+/// Whether the file sets up a tool or only declares types.
+fn is_setting(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.starts_with('.')
+        || [".config.", ".d.", ".setup.", ".stories."]
+            .iter()
+            .any(|part| name.contains(part))
+}
+
+/// Whether the text has more than types and exports of other files.
+fn has_code(text: &str) -> bool {
+    text.lines().any(|line| {
+        let mut words = line.split(|part: char| !part.is_alphanumeric() && part != '_');
+        let word = words.find(|word| !matches!(*word, "" | "export" | "default" | "async"));
+        matches!(
+            word,
+            Some(
+                "function"
+                    | "class"
+                    | "abstract"
+                    | "const"
+                    | "let"
+                    | "var"
+                    | "enum"
+                    | "module"
+                    | "exports"
+                    | "if"
+                    | "for"
+            )
+        )
     })
 }
 
@@ -1671,6 +1719,31 @@ TypeError: boom
             let args = argv(project.path(), "jest", &limited, Path::new("r"), None).unwrap();
             assert_eq!(args[1..], expected, "{manifest}");
         }
+    }
+
+    #[test]
+    fn only_a_file_with_code_can_miss_from_a_report() {
+        for text in [
+            "export const a = 1",
+            "  function b() {}",
+            "export default class {}",
+            "exports.a = b",
+        ] {
+            assert!(has_code(text), "{text}");
+        }
+        for text in [
+            "",
+            "export interface A {\n  a: number\n}",
+            "export * from './a'",
+            "type A = 'const'",
+        ] {
+            assert!(!has_code(text), "{text}");
+        }
+        assert!(
+            is_setting("vite.config.ts")
+                && is_setting("src/a.d.ts")
+                && !is_setting("src/config.ts")
+        );
     }
 
     #[test]

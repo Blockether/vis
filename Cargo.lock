@@ -4264,6 +4264,7 @@ dependencies = [
  "regex-automata",
  "serde_json",
  "vis-codec",
+ "vis-testkit",
 ]
 
 [[package]]
@@ -4298,6 +4299,7 @@ dependencies = [
  "vis-crypto",
  "vis-schema",
  "vis-store",
+ "vis-testkit",
 ]
 
 [[package]]

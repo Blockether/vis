@@ -409,7 +409,7 @@ impl<'a> Eval<'a, '_> {
                 }
                 covered = true;
             }
-            if covered && self.index.annotate {
+            if covered && self.index.annotate() {
                 out.seen.insert(i);
             }
         }
@@ -461,7 +461,7 @@ impl<'a> Eval<'a, '_> {
             } else {
                 break;
             }
-            if self.index.annotate {
+            if self.index.annotate() {
                 out.seen.insert(i);
             }
         }
@@ -475,7 +475,7 @@ impl<'a> Eval<'a, '_> {
                     .ok()
                 {
                     hits += 1;
-                    if self.index.annotate {
+                    if self.index.annotate() {
                         out.seen.insert(i);
                     }
                 }

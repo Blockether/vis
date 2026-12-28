@@ -8,9 +8,9 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
 };
 use rusqlite::{Connection, named_params, params};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{borrow::Cow, collections::BTreeMap};
-use vis_contract::{nullable::Nullable, voice::SpeechSegment};
+use vis_contract::{nullable::Nullable, view::LiveOwner, voice::SpeechSegment};
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const DECODE: GeneralPurpose = GeneralPurpose::new(
@@ -145,6 +145,15 @@ fn transcription_value(
     })?)
 }
 
+/// The view that a file belongs to and the call that owns the view.
+#[derive(Serialize)]
+struct Live<'a> {
+    #[serde(flatten)]
+    owner: Option<&'a LiveOwner>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view_id: Option<&'a str>,
+}
+
 pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) -> Result<()> {
     if let Some(origin) = &input.origin {
         db.execute(
@@ -153,15 +162,10 @@ pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) 
         )?;
     }
     if input.view_id.is_some() || input.owner.is_some() {
-        let mut live = match &input.owner {
-            Some(owner) => serde_json::to_value(owner)?,
-            None => serde_json::json!({}),
+        let live = Live {
+            owner: input.owner.as_ref(),
+            view_id: input.view_id.as_deref(),
         };
-        if let Some(view) = &input.view_id
-            && let Some(live) = live.as_object_mut()
-        {
-            live.insert("view_id".into(), view.as_str().into());
-        }
         db.execute(
             "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'live',?2)",
             params![id, payload::pack(&live)?],
@@ -455,7 +459,7 @@ fn grouped_user_attachments(
         &FILES_OF_TURNS
     };
     let params = params![session, ids, opt.inline_limit, opt.attachment_id];
-    for (id, file) in files.all(db, params)? {
+    files.each(db, params, |(id, file)| {
         let group = result.entry(id).or_default();
         if let Some(mut file) = file {
             // A file over the limit has no bytes here, but it is not empty.
@@ -464,7 +468,8 @@ fn grouped_user_attachments(
             }
             group.push(file);
         }
-    }
+        Ok(())
+    })?;
     Ok(result)
 }
 
@@ -488,9 +493,7 @@ fn iteration_group<T>(
     files: &Select<(String, T)>,
 ) -> Result<BTreeMap<String, Vec<T>>> {
     let mut result = BTreeMap::<String, Vec<T>>::new();
-    for (id, file) in files.all(db, [serde_json::to_string(ids)?])? {
-        result.entry(id).or_default().push(file);
-    }
+    files.group(db, [serde_json::to_string(ids)?], &mut result)?;
     Ok(result)
 }
 
@@ -888,6 +891,23 @@ mod replay_tests {
         let rows = shown();
         assert_eq!(rows.len(), requests.len());
         assert!(rows.iter().all(|row| row.scope == Some((1, 2))));
+    }
+
+    /// Older rows have this text. A reader finds each key by its name.
+    #[test]
+    fn the_owner_of_a_view_has_one_stored_form() {
+        let owner = |activity: Option<&str>| LiveOwner {
+            invocation_id: "call".into(),
+            activity_id: activity.map(Into::into),
+        };
+        let (named, bare) = (owner(Some("activity")), owner(None));
+        let text = |owner, view_id| payload::pack(&Live { owner, view_id }).unwrap();
+        assert_eq!(
+            text(Some(&named), Some("view")),
+            r#"{"invocation_id":"call","activity_id":"activity","view_id":"view"}"#
+        );
+        assert_eq!(text(Some(&bare), None), r#"{"invocation_id":"call"}"#);
+        assert_eq!(text(None, Some("view")), r#"{"view_id":"view"}"#);
     }
 
     /// An older gateway or an import can have written them. The file still shows.

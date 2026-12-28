@@ -1,7 +1,6 @@
 //! Project stored session history into ATIF without a host dependency.
 use crate::{ApiError, store::SessionRecord};
 use serde::Serialize;
-use serde_json::{Value, json};
 pub use vis_contract::calls::CacheWarm;
 use vis_contract::{calls::StoredCall, content::Block};
 
@@ -72,7 +71,7 @@ pub struct Document {
     session_id: String,
     trajectory_id: String,
     agent: Agent,
-    steps: Vec<Value>,
+    steps: Vec<Step>,
     final_metrics: Totals,
     extra: SessionExtra,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -125,8 +124,16 @@ struct SessionExtra {
     cwd: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum Step {
+    Message(MessageStep),
+    Call(Box<CallStep>),
+    Warm(WarmStep),
+}
+
 /// A step that has only a message: a request of the user, or an answer without a model call.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct MessageStep {
     step_id: usize,
     source: Source,
@@ -137,38 +144,38 @@ struct MessageStep {
     extra: Option<Attached>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Source {
     User,
     Agent,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Attached {
     attachments: Vec<File>,
 }
 
 /// A step of a model call.
-#[derive(Serialize)]
-struct CallStep<'a> {
+#[derive(Debug, Serialize)]
+struct CallStep {
     step_id: usize,
     source: Source,
     message: String,
     timestamp: String,
     extra: CallStepExtra,
-    metrics: &'a Metrics,
+    metrics: Metrics,
     #[serde(skip_serializing_if = "Option::is_none")]
     model_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_content: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    tool_calls: Vec<ToolCall<'a>>,
+    tool_calls: Vec<ToolCall>,
     #[serde(skip_serializing_if = "Observation::is_empty")]
     observation: Observation,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct CallStepExtra {
     iteration: i64,
     is_final: bool,
@@ -179,33 +186,33 @@ struct CallStepExtra {
     attachments: Vec<File>,
 }
 
-#[derive(Serialize)]
-struct ToolCall<'a> {
+#[derive(Debug, Serialize)]
+struct ToolCall {
     tool_call_id: String,
-    function_name: &'a str,
+    function_name: String,
     arguments: Arguments,
-    extra: ToolCallExtra<'a>,
+    extra: ToolCallExtra,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Arguments {
     code: String,
 }
 
-#[derive(Serialize)]
-struct ToolCallExtra<'a> {
+#[derive(Debug, Serialize)]
+struct ToolCallExtra {
     r#ref: String,
     is_repaired: bool,
     is_timeout: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<&'a str>,
+    error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    repaired_source: Option<&'a str>,
+    repaired_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stdout_chars: Option<u64>,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Debug, Default, Serialize)]
 struct Observation {
     results: Vec<Observed>,
 }
@@ -216,35 +223,35 @@ impl Observation {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Observed {
     source_call_id: String,
     content: String,
 }
 
 /// A step that only kept the prompt cache warm.
-#[derive(Serialize)]
-struct WarmStep<'a> {
+#[derive(Debug, Serialize)]
+struct WarmStep {
     step_id: usize,
     source: Source,
     message: &'static str,
-    extra: WarmExtra<'a>,
+    extra: WarmExtra,
     #[serde(skip_serializing_if = "Option::is_none")]
     timestamp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    model_name: Option<&'a str>,
+    model_name: Option<String>,
     #[serde(skip_serializing_if = "WarmMetrics::is_empty")]
     metrics: WarmMetrics,
 }
 
-#[derive(Serialize)]
-struct WarmExtra<'a> {
+#[derive(Debug, Serialize)]
+struct WarmExtra {
     is_cache_warm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    provider: Option<&'a str>,
+    provider: Option<String>,
 }
 
-#[derive(PartialEq, Default, Serialize)]
+#[derive(Debug, PartialEq, Default, Serialize)]
 struct WarmMetrics {
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_tokens: Option<u64>,
@@ -264,7 +271,7 @@ impl WarmMetrics {
     }
 }
 
-#[derive(PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 struct CacheCreated {
     cache_creation_tokens: u64,
 }
@@ -272,7 +279,7 @@ struct CacheCreated {
 #[derive(Debug)]
 pub struct Trajectory<'a> {
     session: &'a SessionRecord,
-    steps: Vec<Value>,
+    steps: Vec<Step>,
     tokens: [i64; 3],
     cost: f64,
     latest: Option<i64>,
@@ -309,7 +316,7 @@ impl<'a> Trajectory<'a> {
                     attachments: turn.files,
                 }),
             };
-            budget.step(&mut self.steps, json!(user))?;
+            budget.step(&mut self.steps, Step::Message(user))?;
             self.latest = Some(turn.created_at);
         }
         let count = turn.calls.len();
@@ -326,7 +333,7 @@ impl<'a> Trajectory<'a> {
                 timestamp: None,
                 extra: None,
             };
-            budget.step(&mut self.steps, json!(step))?;
+            budget.step(&mut self.steps, Step::Message(step))?;
         }
         Ok(())
     }
@@ -339,10 +346,10 @@ impl<'a> Trajectory<'a> {
         call: ModelCall,
         answer: Option<&str>,
     ) -> Result<(), ApiError> {
-        for warm in &call.warms {
+        for warm in call.warms {
+            self.cost += warm_cost(&warm).unwrap_or_default();
             let step = warm_step(warm, self.steps.len() + 1);
-            self.cost += warm_cost(warm).unwrap_or_default();
-            budget.step(&mut self.steps, json!(step))?;
+            budget.step(&mut self.steps, Step::Warm(step))?;
         }
         if self.provider.is_none() {
             self.provider.clone_from(&call.provider);
@@ -352,7 +359,9 @@ impl<'a> Trajectory<'a> {
         }
         let message = answer.or(call.prose.as_deref()).unwrap_or_default();
         let thought = call.thinking.filter(|text| !text.is_empty());
-        let (tool_calls, observation) = budget.tools(&call.calls, turn, call.position);
+        let (tool_calls, observation) = budget.tools(call.calls, turn, call.position);
+        self.latest = Some(call.created_at);
+        self.cost += call.metrics.cost_usd;
         let step = CallStep {
             step_id: self.steps.len() + 1,
             source: Source::Agent,
@@ -365,16 +374,13 @@ impl<'a> Trajectory<'a> {
                 provider: call.provider,
                 attachments: call.files,
             },
-            metrics: &call.metrics,
+            metrics: call.metrics,
             model_name: call.model,
             reasoning_content: thought.map(|thought| clip(&thought)),
             tool_calls,
             observation,
         };
-        budget.step(&mut self.steps, json!(step))?;
-        self.latest = Some(call.created_at);
-        self.cost += call.metrics.cost_usd;
-        Ok(())
+        budget.step(&mut self.steps, Step::Call(Box::new(step)))
     }
 
     pub fn finish(
@@ -392,7 +398,7 @@ impl<'a> Trajectory<'a> {
                 timestamp: None,
                 extra: None,
             };
-            budget.step(&mut self.steps, json!(step))?;
+            budget.step(&mut self.steps, Step::Message(step))?;
         }
         let session = self.session;
         let [input, output, cached] = self.tokens;
@@ -451,18 +457,19 @@ fn warm_cost(warm: &CacheWarm) -> Option<f64> {
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
 }
 
-fn warm_step(warm: &CacheWarm, id: usize) -> WarmStep<'_> {
+fn warm_step(warm: CacheWarm, id: usize) -> WarmStep {
     let tokens = &warm.tokens;
+    let cost_usd = warm_cost(&warm);
     WarmStep {
         step_id: id,
         source: Source::Agent,
         message: "",
         extra: WarmExtra {
             is_cache_warm: true,
-            provider: warm.provider.as_deref(),
+            provider: warm.provider,
         },
         timestamp: warm.created_at.map(iso_timestamp),
-        model_name: warm.model.as_deref(),
+        model_name: warm.model,
         metrics: WarmMetrics {
             prompt_tokens: tokens.input,
             completion_tokens: tokens.output,
@@ -472,7 +479,7 @@ fn warm_step(warm: &CacheWarm, id: usize) -> WarmStep<'_> {
                 .map(|cache_creation_tokens| CacheCreated {
                     cache_creation_tokens,
                 }),
-            cost_usd: warm_cost(warm),
+            cost_usd,
         },
     }
 }
@@ -493,7 +500,7 @@ impl Budget {
         }
     }
 
-    fn step(&mut self, steps: &mut Vec<Value>, step: Value) -> Result<(), ApiError> {
+    fn step(&mut self, steps: &mut Vec<Step>, step: Step) -> Result<(), ApiError> {
         self.bytes = self
             .bytes
             .saturating_add(vis_codec::wire::canonical_json_len(&step));
@@ -502,16 +509,16 @@ impl Budget {
         Ok(())
     }
 
-    fn tools<'a>(
+    fn tools(
         &mut self,
-        rows: &'a [StoredCall],
+        rows: Vec<StoredCall>,
         turn: i64,
         iteration: i64,
-    ) -> (Vec<ToolCall<'a>>, Observation) {
+    ) -> (Vec<ToolCall>, Observation) {
         let mut calls = Vec::new();
         let mut observation = Observation::default();
-        for (call, index) in rows.iter().take(128).zip(1..) {
-            let Some(name) = &call.tool_name else {
+        for (call, index) in rows.into_iter().take(128).zip(1..) {
+            let Some(name) = call.tool_name else {
                 continue;
             };
             self.calls += 1;
@@ -519,26 +526,26 @@ impl Budget {
             let stdout = call.stdout.as_deref();
             let chars = call.atif_stdout_chars;
             let code = call.src.as_deref().unwrap_or_default();
+            let shown = [stdout, call.error.as_deref()].into_iter().flatten();
+            let shown = shown.filter(|text| !text.trim().is_empty());
+            let output = call.atif_output;
+            let output = output.unwrap_or_else(|| shown.collect::<Vec<_>>().join("\n"));
+            observation.results.push(Observed {
+                source_call_id: id.clone(),
+                content: clip(&output),
+            });
             calls.push(ToolCall {
-                tool_call_id: id.clone(),
+                tool_call_id: id,
                 function_name: name,
                 arguments: Arguments { code: clip(code) },
                 extra: ToolCallExtra {
                     r#ref: format!("t{turn}/i{iteration}/f{index}"),
                     is_repaired: call.is_repaired,
                     is_timeout: call.is_timeout,
-                    error: call.error.as_deref(),
-                    repaired_source: call.repaired_source.as_deref(),
                     stdout_chars: chars.or_else(|| Some(stdout?.chars().count() as u64)),
+                    error: call.error,
+                    repaired_source: call.repaired_source,
                 },
-            });
-            let shown = [stdout, call.error.as_deref()].into_iter().flatten();
-            let shown = shown.filter(|text| !text.trim().is_empty());
-            let output = call.atif_output.clone();
-            let output = output.unwrap_or_else(|| shown.collect::<Vec<_>>().join("\n"));
-            observation.results.push(Observed {
-                source_call_id: id,
-                content: clip(&output),
             });
         }
         (calls, observation)
@@ -617,15 +624,22 @@ mod tests {
 
     #[test]
     fn snapshot_budget_accepts_steps_past_32_mib() {
-        let mut budget = Budget::new(32 * 1024 * 1024 + 18);
+        let last = || {
+            Step::Message(MessageStep {
+                step_id: 1,
+                source: Source::User,
+                message: "last".into(),
+                timestamp: None,
+                extra: None,
+            })
+        };
+        let size = r#"{"step_id":1,"source":"user","message":"last"}"#.len();
+        let mut budget = Budget::new(32 * 1024 * 1024 + size);
         budget.bytes = 32 * 1024 * 1024;
         let mut steps = Vec::new();
-        budget.step(&mut steps, json!({"message":"last"})).unwrap();
+        budget.step(&mut steps, last()).unwrap();
         assert_eq!(budget.bytes, budget.limit);
-        assert_eq!(
-            budget.step(&mut steps, Value::Null).unwrap_err().status,
-            413
-        );
+        assert_eq!(budget.step(&mut steps, last()).unwrap_err().status, 413);
         assert_eq!(steps.len(), 1);
     }
 }

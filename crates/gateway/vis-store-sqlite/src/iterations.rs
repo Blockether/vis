@@ -64,14 +64,8 @@ const ITERATION: Columns<Iteration> = columns!(Iteration {
     finished_at: "i.finished_at",
     user_input: STEP_INPUT => user_input,
     request_health: "CASE WHEN ?1 THEN i.request_health END" => health,
-    provider: "i.llm_actual_provider",
-    model: "i.llm_actual_model",
-    llm_selected_provider: "i.llm_selected_provider",
-    llm_selected_model: "i.llm_selected_model",
     llm_actual_provider: "i.llm_actual_provider",
     llm_actual_model: "i.llm_actual_model",
-    is_llm_fallback: "i.is_llm_fallback",
-    is_returned_empty_code: "i.is_llm_returned_empty_code",
     input_tokens: "coalesce(i.input_tokens,0)",
     input_regular_tokens: "coalesce(i.input_regular_tokens,0)",
     input_cache_write_tokens: "coalesce(i.input_cache_write_tokens,0)",
@@ -81,7 +75,7 @@ const ITERATION: Columns<Iteration> = columns!(Iteration {
     cost_usd: "coalesce(i.cost_usd,0.0)",
     prompt_cache_reusable_tokens: "i.prompt_cache_reusable_tokens",
     prompt_cache_continuity: "i.prompt_cache_continuity",
-} with { kind: "iteration".into(), llm_routing: None });
+});
 const OF_STATE: Select<Iteration> = select!(
     ITERATION,
     "FROM session_turn_iteration i WHERE i.session_turn_state_id=?2 ORDER BY i.position"
@@ -110,23 +104,17 @@ fn route(provider: Option<String>, model: Option<String>) -> Option<ModelRoute> 
     (provider.is_some() || model.is_some()).then_some(ModelRoute { provider, model })
 }
 
-fn routing_summary(
-    selected: Option<ModelRoute>,
-    actual: Option<ModelRoute>,
-    fallback: bool,
-) -> Option<Routing> {
-    (selected.is_some() || actual.is_some() || fallback).then_some(Routing {
-        selected,
-        actual,
-        fallback,
-    })
-}
-
 /// The five columns of a route.
 fn routing(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Routing>> {
     let selected = route(cells.get()?, cells.get()?);
     let actual = route(cells.get()?, cells.get()?);
-    Ok(routing_summary(selected, actual, cells.get()?))
+    let fallback = cells.get()?;
+    let is_known = selected.is_some() || actual.is_some() || fallback;
+    Ok(is_known.then_some(Routing {
+        selected,
+        actual,
+        fallback,
+    }))
 }
 
 /// The request health of a step. A row that is not an object reads as empty.
@@ -148,29 +136,23 @@ pub(crate) fn roots(db: &Connection, digest: &str) -> Result<Vec<HealthRoot>> {
     Ok(saved.flatten().map_or_else(Vec::new, |saved| saved.0))
 }
 
-fn add_details(db: &Connection, iterations: &mut [Iteration]) -> Result<()> {
-    let mut known = BTreeMap::new();
-    for it in iterations {
-        if let Some(health) = &mut it.request_health
-            && let Some(digest) = health.roots_digest.take()
-        {
-            let shared = match known.entry(digest) {
-                Entry::Occupied(shared) => shared.into_mut(),
-                Entry::Vacant(place) => {
-                    let shared = roots(db, place.key())?;
-                    place.insert(shared)
-                }
-            };
-            health.roots = Some(shared.clone());
-        }
-        it.llm_routing = routing_summary(
-            route(
-                it.llm_selected_provider.clone(),
-                it.llm_selected_model.clone(),
-            ),
-            route(it.provider.clone(), it.model.clone()),
-            it.is_llm_fallback,
-        );
+/// Read the roots of a step whose health names them. `known` has the ones of the steps before.
+fn add_roots(
+    db: &Connection,
+    known: &mut BTreeMap<String, Vec<HealthRoot>>,
+    step: &mut Iteration,
+) -> Result<()> {
+    if let Some(health) = &mut step.request_health
+        && let Some(digest) = health.roots_digest.take()
+    {
+        let shared = match known.entry(digest) {
+            Entry::Occupied(shared) => shared.into_mut(),
+            Entry::Vacant(place) => {
+                let shared = roots(db, place.key())?;
+                place.insert(shared)
+            }
+        };
+        health.roots = Some(shared.clone());
     }
     Ok(())
 }
@@ -180,8 +162,14 @@ fn in_state(
     id: &TurnStateId,
     options: IterationReadOptions,
 ) -> Result<Vec<Iteration>> {
-    let mut found = OF_STATE.all(db, params![options.request_health, id.as_str()])?;
-    add_details(db, &mut found)?;
+    let mut known = BTreeMap::new();
+    let mut found = Vec::new();
+    let params = params![options.request_health, id.as_str()];
+    OF_STATE.each(db, params, |mut step| {
+        add_roots(db, &mut known, &mut step)?;
+        found.push(step);
+        Ok(())
+    })?;
     Ok(found)
 }
 
@@ -194,29 +182,34 @@ pub(crate) fn latest_for_turn(
 }
 
 fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String>> {
-    let Some(mut health) = input.request_health.clone() else {
+    let Some(health) = &input.request_health else {
         return Ok(None);
     };
     let tokens = input.tokens.as_ref().and_then(|tokens| tokens.input);
     if tokens.unwrap_or_default() <= 0 {
         // Without a measured input only what happened beside the call has a meaning.
+        if health.cache_warms.is_empty() && health.fold_events.is_empty() {
+            return Ok(None);
+        }
         let beside = StoredHealth {
-            cache_warms: health.cache_warms,
-            fold_events: health.fold_events,
+            cache_warms: health.cache_warms.clone(),
+            fold_events: health.fold_events.clone(),
             ..StoredHealth::default()
         };
-        let is_empty = beside == StoredHealth::default();
-        return (!is_empty).then(|| payload::pack(&beside)).transpose();
+        return Ok(Some(payload::pack(&beside)?));
     }
-    if let Some(roots) = health.roots.take_if(|roots| !roots.is_empty()) {
-        let roots = payload::pack(&roots)?;
-        let digest = sha256_hex(roots.as_ref());
-        db.execute(
-            "INSERT INTO request_roots(digest,roots) VALUES (?1,?2) ON CONFLICT(digest) DO NOTHING",
-            params![digest, roots],
-        )?;
-        health.roots_digest = Some(digest);
-    }
+    let Some(roots) = health.roots.as_ref().filter(|roots| !roots.is_empty()) else {
+        return Ok(Some(payload::pack(health)?));
+    };
+    let roots = payload::pack(roots)?;
+    let digest = sha256_hex(roots.as_ref());
+    db.execute(
+        "INSERT INTO request_roots(digest,roots) VALUES (?1,?2) ON CONFLICT(digest) DO NOTHING",
+        params![digest, roots],
+    )?;
+    let mut health = health.clone();
+    health.roots = None;
+    health.roots_digest = Some(digest);
     Ok(Some(payload::pack(&health)?))
 }
 
@@ -316,14 +309,15 @@ impl SqliteStore {
         options: IterationReadOptions,
     ) -> vis_store::Result<BTreeMap<String, Iteration>> {
         self.read(|db| {
+            let mut known = BTreeMap::new();
             let mut found = BTreeMap::new();
             for batch in ids.chunks(500) {
-                let mut iterations = BY_ID.all(
-                    db,
-                    params![options.request_health, serde_json::to_string(batch)?],
-                )?;
-                add_details(db, &mut iterations)?;
-                found.extend(iterations.into_iter().map(|it| (it.id.clone(), it)));
+                let batch = serde_json::to_string(batch)?;
+                BY_ID.each(db, params![options.request_health, batch], |mut step| {
+                    add_roots(db, &mut known, &mut step)?;
+                    found.insert(step.id.clone(), step);
+                    Ok(())
+                })?;
             }
             Ok(found)
         })
@@ -367,17 +361,21 @@ pub(crate) fn turns_iterations_on(
     let newest = newest.map_or(0, |count| i64::try_from(count).unwrap_or(i64::MAX));
     let mut found: BTreeMap<String, Vec<Iteration>> =
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
+    let mut known = BTreeMap::new();
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        let data = OF_TURNS.all(db, params![options.request_health, requested, newest])?;
-        let (turns, mut iterations): (Vec<_>, Vec<_>) = data.into_iter().unzip();
-        add_details(db, &mut iterations)?;
-        for (id, it) in turns.into_iter().zip(iterations) {
-            let group = found.entry(id).or_default();
-            if group.last().is_none_or(|prev| prev.position < it.position) {
-                group.push(it);
+        let params = params![options.request_health, requested, newest];
+        OF_TURNS.each(db, params, |(turn, mut step)| {
+            let group = found.entry(turn).or_default();
+            if group
+                .last()
+                .is_none_or(|prev| prev.position < step.position)
+            {
+                add_roots(db, &mut known, &mut step)?;
+                group.push(step);
             }
-        }
+            Ok(())
+        })?;
     }
     Ok(found)
 }
@@ -408,9 +406,7 @@ pub(crate) fn replay_iterations_on(
     let mut found = crate::steps::unfinished_on(db, ids)?;
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in REPLAY_OF_TURNS.all(db, [requested])? {
-            found.entry(id).or_default().push(step);
-        }
+        REPLAY_OF_TURNS.group(db, [requested], &mut found)?;
     }
     Ok(in_order(found))
 }
@@ -448,9 +444,7 @@ pub(crate) fn delivered_input_on(
     }
     for batch in ids.chunks(500) {
         let requested = serde_json::to_string(batch)?;
-        for (id, step) in DELIVERED_OF_TURNS.all(db, [requested])? {
-            found.entry(id).or_default().push(step);
-        }
+        DELIVERED_OF_TURNS.group(db, [requested], &mut found)?;
     }
     Ok(in_order(found))
 }
@@ -587,9 +581,7 @@ impl IterationStore for SqliteStore {
         }
         let ids = serde_json::to_string(ids)?;
         self.read(|db| {
-            for (id, step) in USAGE_OF_TURNS.all(db, [ids])? {
-                result.entry(id).or_default().push(step);
-            }
+            USAGE_OF_TURNS.group(db, [ids], &mut result)?;
             Ok(result)
         })
     }
@@ -641,12 +633,16 @@ impl IterationStore for SqliteStore {
             let mut found: BTreeMap<String, Vec<IterationMeta>> =
                 ids.iter().map(|id| (id.clone(), Vec::new())).collect();
             for batch in ids.chunks(500) {
-                for (turn, it) in META_OF_TURNS.all(db, [serde_json::to_string(batch)?])? {
+                META_OF_TURNS.each(db, [serde_json::to_string(batch)?], |(turn, step)| {
                     let group = found.entry(turn).or_default();
-                    if group.last().is_none_or(|prev| prev.position < it.position) {
-                        group.push(it);
+                    if group
+                        .last()
+                        .is_none_or(|prev| prev.position < step.position)
+                    {
+                        group.push(step);
                     }
-                }
+                    Ok(())
+                })?;
             }
             Ok(found)
         })

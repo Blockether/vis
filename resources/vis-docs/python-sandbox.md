@@ -56,13 +56,21 @@ Errors come first, then warnings. Repeats of one finding share a row. A warning
 `check/coverage` names a check that the project expects and that did not run.
 
 `run_tests(coverage=True)` also measures coverage, in each language. The result shows the share of
-lines that ran and the files with the largest gaps. `result.coverage` has all files. If there is no
-coverage, the tests still run and the result says why:
+lines that ran and the files with the largest gaps: lines that never ran, and lines that ran in
+part. `result.coverage` has all files. If there is no coverage, the tests still run and the result
+says why.
+
+The result also names the source files that the run did not measure. The share leaves them out, so a
+high share does not mean that all files have tests. With `paths` or `keyword`, the result says that
+only the selected tests count.
 
 - `py` needs coverage.py, and Vis can install it.
-- Vitest needs `@vitest/coverage-v8` in the project. Jest, Bun and Node measure on their own.
+- Vitest needs `@vitest/coverage-v8` or `@vitest/coverage-istanbul` in the project. Jest, Bun and
+  Node measure on their own. Bun counts no branches.
 - Rust needs the rustup component `llvm-tools`. Vis installs it when the session may write to the
-  folder of rustup. The first run builds the packages of the workspace once more.
+  folder of rustup. The first run builds the packages of the workspace once more. Before Rust 1.91,
+  it also builds the dependencies again. Only a nightly Rust counts branches. A stable one shows
+  the parts of a line that never ran.
 
 `format` writes the files you name in `paths`. Without `paths`, `rs.format(dry=True)`,
 `py.format(dry=True)` and `clj.format(dry=True)` check the whole project, like

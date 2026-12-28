@@ -1,7 +1,7 @@
 //! The text of a result. The fields of the result stay beside it for a program.
 use crate::results::{
-    BuildResult, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind, Level,
-    LintResult, ReplResult, ReplSession, TestFailure, TestResult,
+    BuildResult, CoverageGap, CoverageResult, Diagnostic, FileCoverage, FormatResult, GapKind,
+    Level, LintResult, ReplResult, ReplSession, TestFailure, TestResult,
     grouped::{DiagnosticSite, Group, TestSite, group},
 };
 use serde::{Deserialize, Serialize, de::IgnoredAny};
@@ -165,18 +165,26 @@ impl Present for ReplSession {
 /// The start of the output line that says why a run has no coverage.
 pub const NO_COVERAGE: &str = "No coverage:";
 
-/// The share that ran, then the least covered files with the lines that never ran.
+/// How many files, and how many places of one file, the text of a result names.
+const FILES: usize = 5;
+const PLACES: usize = 6;
+
+/// The share that ran, then the least covered files with the lines that never ran or ran in
+/// part, then the files that the run did not measure.
 fn append_coverage(text: &mut String, coverage: &CoverageResult) {
-    const FILES: usize = 5;
-    const PLACES: usize = 6;
     if coverage.total == 0 {
         text.push_str(&format!(
             "\n{NO_COVERAGE} the run measured no source file. Look at the coverage settings of the project."
         ));
         return;
     }
+    let by = if coverage.is_partial {
+        " by the selected tests"
+    } else {
+        ""
+    };
     text.push_str(&format!(
-        "\nCoverage: {:.1}% of {} ({}/{})",
+        "\nCoverage{by}: {:.1}% of {} ({}/{})",
         coverage.percent(),
         coverage.unit,
         coverage.covered,
@@ -188,30 +196,67 @@ fn append_coverage(text: &mut String, coverage: &CoverageResult) {
             coverage.branches_covered, coverage.branches_total
         ));
     }
-    let is_partial = |file: &&FileCoverage| file.covered < file.total;
-    for file in coverage.files.iter().filter(is_partial).take(FILES) {
+    let has_gap = |file: &&FileCoverage| file.covered < file.total || !file.gaps.is_empty();
+    for file in coverage.files.iter().filter(has_gap).take(FILES) {
         text.push_str(&format!("\n{:.1}% {}", file.percent(), file.path));
-        let mut places: Vec<_> = file
-            .gaps
-            .iter()
-            .filter(|gap| gap.kind != GapKind::Branch && gap.line != 0)
-            .map(|gap| match gap.end_line {
-                end if end > gap.line => format!("{}-{end}", gap.line),
-                _ => gap.line.to_string(),
-            })
-            .collect();
-        let left = hidden(places.len(), PLACES);
-        places.truncate(PLACES);
-        if !places.is_empty() {
-            text.push_str(&format!(" never ran: {}", places.join(", ")));
-        }
-        if let Some(left) = left {
-            text.push_str(&format!(" and {left} more"));
-        }
+        // In a file that counts lines, an expression is a part of a line that ran.
+        let is_part = |gap: &&CoverageGap| match gap.kind {
+            GapKind::Line => false,
+            GapKind::Branch => true,
+            GapKind::Expression => coverage.unit == "lines",
+        };
+        let (parts, whole): (Vec<_>, Vec<_>) = file.gaps.iter().partition(is_part);
+        let said = [("never ran", whole), ("ran in part", parts)];
+        let said = said.iter().filter_map(|(what, gaps)| {
+            let places = places(gaps)?;
+            Some(format!(" {what}: {places}"))
+        });
+        text.push_str(&said.collect::<Vec<_>>().join(";"));
     }
-    if let Some(left) = hidden(coverage.files.iter().filter(is_partial).count(), FILES) {
+    if let Some(left) = hidden(coverage.files.iter().filter(has_gap).count(), FILES) {
         text.push_str(&format!(
             "\n… {left} more files in result[\"coverage\"][\"files\"]"
+        ));
+    }
+    append_unmeasured(text, &coverage.unmeasured);
+}
+
+/// The first lines of the gaps, or nothing when no gap has a line.
+fn places(gaps: &[&CoverageGap]) -> Option<String> {
+    let mut places: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.line != 0)
+        .map(|gap| match gap.end_line {
+            end if end > gap.line => format!("{}-{end}", gap.line),
+            _ => gap.line.to_string(),
+        })
+        .collect();
+    // One line can have many branches.
+    places.dedup();
+    let left = hidden(places.len(), PLACES);
+    places.truncate(PLACES);
+    let mut said = places.join(", ");
+    if let Some(left) = left {
+        said.push_str(&format!(" and {left} more"));
+    }
+    (!said.is_empty()).then_some(said)
+}
+
+/// The files that the counts leave out. Without them a high share can hide untested files.
+fn append_unmeasured(text: &mut String, files: &[String]) {
+    if files.is_empty() {
+        return;
+    }
+    let count = u32::try_from(files.len()).unwrap_or(u32::MAX);
+    let named: Vec<_> = files.iter().take(FILES).map(String::as_str).collect();
+    text.push_str(&format!(
+        "\nNot measured: {}. This run did not load them, or the project leaves them out: {}",
+        plural(count, "source file"),
+        named.join(", ")
+    ));
+    if let Some(left) = hidden(files.len(), FILES) {
+        text.push_str(&format!(
+            "\n… {left} more files in result[\"coverage\"][\"unmeasured\"]"
         ));
     }
 }

@@ -5,10 +5,11 @@ use crate::host::extensions::package::gateway_call::given;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
-use vis_schema::Problem;
+use vis_schema::{Problem, Registry};
 
 /// The identity and the definitions of a schema document.
 #[derive(Deserialize)]
@@ -60,6 +61,19 @@ static DOCUMENTS: LazyLock<BTreeMap<String, Document>> = LazyLock::new(|| {
     documents.collect()
 });
 
+/// Each service call checks its arguments and its answer, so the documents are read once.
+#[expect(
+    clippy::expect_used,
+    reason = "the build embeds these schemas and the tests read them"
+)]
+static REGISTRY: LazyLock<Registry<'static>> = LazyLock::new(|| {
+    let documents = DOCUMENTS.values();
+    let named: Vec<_> = documents
+        .map(|document| (document.head.id.as_str(), &document.schema))
+        .collect();
+    Registry::new(&named).expect("contract schemas with valid patterns")
+});
+
 static MESSAGES: LazyLock<Messages> = LazyLock::new(|| document::<Common>("common").messages);
 
 /// The parts of an embedded schema document that `T` reads.
@@ -87,59 +101,15 @@ pub(in crate::host) fn problems(
     }
     let document = DOCUMENTS.get(name).ok_or_else(unknown)?;
     let schema = if definition == "#" {
-        document.schema.clone()
+        Cow::Borrowed(&document.schema)
     } else if document.head.defs.contains_key(definition) {
-        json!({"$ref": format!("{}#/$defs/{definition}", document.head.id)})
+        Cow::Owned(json!({"$ref": format!("{}#/$defs/{definition}", document.head.id)}))
     } else {
         return Err(unknown());
     };
-    // The common schema and the documents that this one refers to.
-    let mut names = BTreeSet::from(["common".to_owned(), name.to_owned()]);
-    let mut todo = vec![document];
-    while let Some(doc) = todo.pop() {
-        let mut refs = Vec::new();
-        references(&doc.schema, &mut refs);
-        for target in refs {
-            let file = target.rsplit('/').next().unwrap_or_default();
-            if let Some(other) = file.strip_suffix(".json")
-                && let Some(found) = DOCUMENTS.get(other)
-                && names.insert(other.to_owned())
-            {
-                todo.push(found);
-            }
-        }
-    }
-    let registry: Vec<(&str, &Value)> = names
-        .iter()
-        .filter_map(|name| {
-            let doc = DOCUMENTS.get(name)?;
-            Some((doc.head.id.as_str(), &doc.schema))
-        })
-        .collect();
-    match vis_schema::validate_with_registry(&schema, value, &registry, true) {
+    match vis_schema::validate_with_registry(&schema, value, &REGISTRY, true) {
         Ok(()) => Ok(vec![]),
         Err(errors) => Ok(lines(&errors, value)),
-    }
-}
-
-/// The document part of each `$ref` that leaves its own document.
-fn references<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
-    match value {
-        Value::Object(map) => {
-            for (key, child) in map {
-                match (key.as_str(), child) {
-                    ("$ref", Value::String(target)) => {
-                        let document = target.split('#').next().unwrap_or_default();
-                        if !document.is_empty() {
-                            out.push(document);
-                        }
-                    }
-                    _ => references(child, out),
-                }
-            }
-        }
-        Value::Array(rows) => rows.iter().for_each(|row| references(row, out)),
-        _ => {}
     }
 }
 

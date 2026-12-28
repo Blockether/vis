@@ -7,8 +7,10 @@
 //! person gave is never replaced by a local title.
 
 use crate::driver::{CallRequest, Provider, ProviderFrame, Run};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::HashSet,
     future::{Future, poll_fn},
     pin::pin,
@@ -16,6 +18,7 @@ use std::{
     task::Poll,
 };
 use vis_codec::lock::Lock;
+use vis_contract::foreign;
 use vis_gateway_core::{Gateway, store::SettingOwner};
 use vis_llm_providers::canonical::{
     CanonicalRequest, Content, FinalResponse, Message, MessageKind, Role, Route,
@@ -445,9 +448,19 @@ fn small_model(name: &str) -> bool {
     )
 }
 
+/// What the title model and the prediction model answer.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Answer<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    title: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    suggestion: Option<Cow<'a, str>>,
+}
+
 fn suggestion(answer: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(strip_code_fence(answer.trim())).ok()?;
-    let text = value.get("suggestion")?.as_str()?.trim();
+    let answer: Answer<'_> = foreign::read(strip_code_fence(answer.trim())).ok()?;
+    let text = answer.suggestion.as_deref()?.trim();
     (!text.is_empty()
         && !text.starts_with(['/', '!', '@'])
         && text.chars().count() <= 240
@@ -560,8 +573,8 @@ fn json_title(answer: &str) -> Option<String> {
     let start = answer.find('{')?;
     let end = answer.rfind('}')?;
     let object = answer.get(start..=end)?;
-    if let Ok(value) = serde_json::from_str::<Value>(object) {
-        return value.get("title")?.as_str().map(str::to_owned);
+    if let Ok(answer) = foreign::read::<Answer<'_>>(object) {
+        return answer.title.map(Cow::into_owned);
     }
     loose_title(object.get(1..object.len().saturating_sub(1))?)
 }

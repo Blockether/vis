@@ -11421,6 +11421,11 @@
                 "minLength": 1,
                 "maxLength": 80
               },
+              "comment_group": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
               "comment": {
                 "type": "string",
                 "maxLength": 2000
@@ -11458,6 +11463,16 @@
                   "comment"
                 ],
                 "maxProperties": 4
+              },
+              {
+                "required": [
+                  "variant",
+                  "path",
+                  "label",
+                  "comment",
+                  "comment_group"
+                ],
+                "maxProperties": 5
               },
               {
                 "required": [

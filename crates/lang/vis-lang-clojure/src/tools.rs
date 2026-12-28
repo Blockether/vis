@@ -93,10 +93,24 @@ async fn run_tests(cx: &CallContext, args: &Args) -> Result<Value> {
     let notes = repl.into_iter().chain([std::mem::take(&mut answer.note)]);
     let notes: Vec<_> = notes.filter(|note| !note.is_empty()).collect();
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let mapped = map::test_result(answer, elapsed_ms, &root.to_string_lossy()).map_err(|said| {
-        let lines: Vec<_> = notes.iter().map(String::as_str).chain([&*said]).collect();
-        Error::fault("clojure-error", lines.join("\n"), None)
-    })?;
+    let mut mapped =
+        map::test_result(answer, elapsed_ms, &root.to_string_lossy()).map_err(|said| {
+            let lines: Vec<_> = notes.iter().map(String::as_str).chain([&*said]).collect();
+            Error::fault("clojure-error", lines.join("\n"), None)
+        })?;
+    if let Some(found) = &mut mapped.coverage {
+        found.is_partial = args.selects_tests();
+        let sources = vis_lang::coverage::Sources {
+            suffixes: &[".clj", ".cljc"],
+            manifest: Some("deps.edn"),
+            is_source: |path: &str| {
+                let is_test = |part| matches!(part, "test" | "tests" | "dev");
+                !path.split('/').any(is_test) && !path.ends_with("_test.clj")
+            },
+            has_code: |text: &str| text.contains("(def"),
+        };
+        sources.add_unmeasured(cx, &root, found).await;
+    }
     encode_noted(mapped, &prepared, notes)
 }
 

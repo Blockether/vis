@@ -1691,7 +1691,7 @@ async fn cancel_child_case(by_id: bool) {
                 inherited_turns: 0,
                 key: child.into(),
                 fingerprint: "fixture".into(),
-                checkpoint: Value::Null,
+                checkpoint: "null".into(),
                 created_at: 1,
                 after,
             })

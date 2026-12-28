@@ -57,6 +57,10 @@ mod login_env;
 #[cfg(any(not(debug_assertions), test))]
 mod panic_log;
 #[cfg(test)]
+#[global_allocator]
+static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
+
+#[cfg(test)]
 mod policy_cases;
 #[cfg(any(unix, windows))]
 mod policy_settings;

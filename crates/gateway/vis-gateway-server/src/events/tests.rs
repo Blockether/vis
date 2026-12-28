@@ -9,6 +9,7 @@ use std::{
 };
 use vis_contract::{
     activity::{Projection, Row, Signal},
+    event::{StepText, StepTextField},
     nullable::Nullable,
     turns::{QueuePauseReason, RequestKind, TurnCouncil, TurnStatus},
 };
@@ -1276,4 +1277,44 @@ async fn a_removal_waits_for_an_event_that_already_passed_the_check() {
         assert!(std::time::Instant::now() < end, "the removal never ended");
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
+}
+
+#[test]
+fn a_piece_of_text_asks_for_little_memory_in_a_host_with_many_sessions() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (native, facts, _home) = runtime.block_on(setup());
+    let sid = facts.session.id;
+    let piece = |number: u64| {
+        Payload::StepText(StepText {
+            turn_id: "t".into(),
+            step_id: "t:1".into(),
+            base_revision: number,
+            revision: number + 1,
+            field: StepTextField::Thinking,
+            offset: (number - 1) * 4,
+            text: "word".into(),
+            run: None,
+        })
+    };
+    for n in 0..500 {
+        drop(native.lock(&format!("other-{n}")));
+    }
+    runtime
+        .block_on(native.publish(&sid, piece(1), true))
+        .unwrap();
+    let (_, lock) = vis_testkit::heap::used(|| native.lock(&sid));
+    assert_eq!(lock.requests, 0, "a known session has its lock");
+    assert!(!native.session_busy(&sid), "a lock that nobody holds");
+    assert!(
+        native.locks.lock().by_session.len() < 200,
+        "old locks go away"
+    );
+
+    let next = piece(2);
+    let (sent, used) =
+        vis_testkit::heap::used(|| runtime.block_on(native.publish(&sid, next, true)));
+    sent.unwrap();
+    assert!(used.requests <= 12, "{used:?}");
 }

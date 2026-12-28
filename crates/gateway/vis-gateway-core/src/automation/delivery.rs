@@ -3,10 +3,10 @@ use super::{id, now, webhook};
 use crate::{
     ApiError, Gateway,
     devices::{Alert, AlertData, answer_banner},
+    http::unwritten,
     services::ApiFuture,
 };
 use serde::Serialize;
-use serde_json::json;
 use vis_contract::automations::{
     AutomationChanged, AutomationRecord, AutomationRunChanged, CallbackRecord, CallbackStatus,
     DueCallback, Run, RunEvent, RunStatus,
@@ -82,7 +82,7 @@ pub async fn terminal(g: &Gateway, row: &AutomationRecord, run: &Run) -> Result<
             id: id(g)?,
             run_id: run.id.clone(),
             event,
-            payload: json!(body).to_string(),
+            payload: serde_json::to_string(&body).map_err(unwritten)?,
             status: CallbackStatus::Pending,
             attempts: 0,
             next_attempt_at: at,

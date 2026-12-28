@@ -132,18 +132,50 @@ impl EventStore for NativeStore {
     }
 }
 
+/// The lock of each session. A lock that nobody holds waits for the next event of its session.
+/// A look at all locks for each event would cost more with each open session, so the free ones
+/// go away only when their number has doubled.
+#[derive(Default)]
+struct SessionLocks {
+    by_session: HashMap<String, Arc<Mutex<()>>>,
+    sweep_at: usize,
+}
+
+impl SessionLocks {
+    const KEPT: usize = 64;
+
+    fn get(&mut self, sid: &str) -> Arc<Mutex<()>> {
+        if let Some(lock) = self.by_session.get(sid) {
+            return lock.clone();
+        }
+        if self.by_session.len() >= self.sweep_at {
+            self.by_session
+                .retain(|_, lock| Arc::strong_count(lock) > 1);
+            self.sweep_at = self.by_session.len().saturating_mul(2).max(Self::KEPT);
+        }
+        let lock = Arc::<Mutex<()>>::default();
+        self.by_session.insert(sid.to_owned(), lock.clone());
+        lock
+    }
+
+    fn is_held(&self, sid: &str) -> bool {
+        let lock = self.by_session.get(sid);
+        lock.is_some_and(|lock| Arc::strong_count(lock) > 1)
+    }
+}
+
 pub(crate) struct NativeEvents {
     hub: Hub,
     store: Arc<dyn EventStore>,
     clock: Arc<dyn Clock>,
     push: Lock<Weak<vis_gateway_core::Gateway>>,
-    locks: Lock<HashMap<String, Weak<Mutex<()>>>>,
+    locks: Lock<SessionLocks>,
     fleet: Lock<Fleet>,
     /// Hold it from a change of the fleet until its events are out, so that they keep the order.
     fleet_order: Lock<()>,
     /// Whether a session belongs to a member. The owner row of a session never changes.
     /// An entry stays until the deletion: a release can happen in the middle of one.
-    members: Lock<HashMap<String, Option<String>>>,
+    members: Lock<HashMap<String, Option<Arc<str>>>>,
     queues: Lock<HashMap<String, QueueSnapshot>>,
     running_turns: Lock<HashMap<String, Turn>>,
     /// The step builder of each running turn, by session.
@@ -238,12 +270,7 @@ impl NativeEvents {
     }
 
     pub(crate) fn session_busy(&self, sid: &str) -> bool {
-        self.hub.current_turn(sid).is_some()
-            || self
-                .locks
-                .lock()
-                .get(sid)
-                .is_some_and(|lock| lock.strong_count() != 0)
+        self.hub.current_turn(sid).is_some() || self.locks.lock().is_held(sid)
     }
 
     /// Start the idle clock only after the session is unwatched and no turn is active.
@@ -307,14 +334,7 @@ impl NativeEvents {
     }
 
     pub(crate) fn lock(&self, sid: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.locks.lock();
-        locks.retain(|_, lock| lock.strong_count() != 0);
-        if let Some(lock) = locks.get(sid).and_then(Weak::upgrade) {
-            return lock;
-        }
-        let lock = Arc::new(Mutex::new(()));
-        locks.insert(sid.to_owned(), Arc::downgrade(&lock));
-        lock
+        self.locks.lock().get(sid)
     }
 
     /// Hold the session in the hub. The lock keeps a release out until the hub has it.
@@ -386,7 +406,7 @@ impl NativeEvents {
                 return Ok(None);
             }
             // The hub must retire the old turn even while the project is closed.
-            let has_access = |row: &Option<String>| crate::turns::has_access(row.as_deref());
+            let has_access = |row: &Option<Arc<str>>| crate::turns::has_access(row.as_deref());
             let is_open = crate::host::project_work::accepts(sid, epoch);
             let shown = if is_open && owner.as_ref().is_ok_and(has_access) {
                 Some(payload)
@@ -417,13 +437,14 @@ impl NativeEvents {
         Ok(())
     }
 
-    async fn member_row(&self, sid: &str) -> Result<Option<String>, ()> {
+    async fn member_row(&self, sid: &str) -> Result<Option<Arc<str>>, ()> {
         if let Some(is_member) = self.members.lock().get(sid) {
             return Ok(is_member.clone());
         }
         match self.store.session_record(sid.into()).await {
             Ok(Some(facts)) => {
-                let row = facts.session.owner_id.filter(|owner| owner != "local");
+                let owner = facts.session.owner_id.filter(|owner| owner != "local");
+                let row = owner.map(Arc::from);
                 self.members.lock().insert(sid.into(), row.clone());
                 Ok(row)
             }
@@ -752,10 +773,10 @@ impl Events for NativeEvents {
     fn created(&self, facts: &SessionFacts) {
         self.hub.create_session(&facts.session.id);
         let is_member = facts.is_member();
-        self.members.lock().insert(
-            facts.session.id.clone(),
-            facts.session.owner_id.clone().filter(|_| is_member),
-        );
+        let owner = facts.session.owner_id.as_deref().filter(|_| is_member);
+        self.members
+            .lock()
+            .insert(facts.session.id.clone(), owner.map(Arc::from));
         // The fleet stream belongs to the owner of the gateway.
         if is_member {
             return;

@@ -109,9 +109,7 @@ const METAS_OF_SESSIONS: Select<(String, TurnMeta)> = select!(
 fn turns_meta_on(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, Vec<TurnMeta>>> {
     let wanted = serde_json::to_string(ids)?;
     let mut found = BTreeMap::<String, Vec<TurnMeta>>::new();
-    for (id, turn) in METAS_OF_SESSIONS.all(db, [wanted])? {
-        found.entry(id).or_default().push(turn);
-    }
+    METAS_OF_SESSIONS.group(db, [wanted], &mut found)?;
     Ok(found)
 }
 

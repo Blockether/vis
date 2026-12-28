@@ -133,6 +133,16 @@ pub fn is_test_file(path: &str) -> bool {
             .any(|part| *part == "test" || *part == "tests")
 }
 
+/// Whether the text defines something. A package file often has only imports or nothing.
+#[must_use]
+pub fn has_code(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let mut starts = ["def ", "class ", "async def ", "if "].iter();
+        starts.any(|start| line.starts_with(start))
+    })
+}
+
 /// Each run of statements that never ran, as one gap.
 fn line_gaps(info: &MeasuredFile, lines: &[String]) -> Vec<CoverageGap> {
     let ran = info.executed_lines.iter().map(|line| (*line, true));

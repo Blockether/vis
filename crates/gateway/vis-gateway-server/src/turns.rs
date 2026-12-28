@@ -30,8 +30,8 @@ mod delegation;
 pub(crate) mod guard;
 #[cfg(test)]
 mod guard_bench;
-use delegation::{DelegationCheckpoint, StoredCheckpoint, delegation_history};
-pub(crate) use delegation::{Duty, council_request, project_agent_checkpoint};
+use delegation::{DelegationCheckpoint, delegation_history};
+pub(crate) use delegation::{Duty, council_request, is_history, project_agent_checkpoint};
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
 mod fold_audit;
@@ -100,16 +100,16 @@ async fn parent_context(
     if child.is_none() {
         return Ok(None);
     }
-    let value = match store.agent_checkpoint(sid.to_owned()).await {
-        Ok(Some(value)) => value,
+    let text = match store.agent_checkpoint(sid.to_owned()).await {
+        Ok(Some(text)) => text,
         Ok(None) => return Ok(None),
         Err(error) => {
             glog!(session = sid; "Cannot read the parent checkpoint: {error:?}");
             return Err(CHECKPOINT_ERROR);
         }
     };
-    match serde_json::from_value::<StoredCheckpoint>(value) {
-        Ok(history) => Ok(Some(history.project())),
+    match DelegationCheckpoint::read(&text) {
+        Ok(checkpoint) => Ok(Some(checkpoint)),
         Err(error) => {
             glog!(session = sid; "Cannot read the parent checkpoint: {error}");
             Err(CHECKPOINT_ERROR)
@@ -333,7 +333,7 @@ impl ActiveRun {
 struct ActiveRun {
     project_epoch: u64,
     /// The owner row of the session. A removal of the person stops the run by it.
-    owner: Option<String>,
+    owner: Option<Arc<str>>,
     automation: bool,
     turn_id: String,
     run_id: String,
@@ -819,7 +819,7 @@ impl NativeTurns {
                 sid.clone(),
                 ActiveRun {
                     project_epoch: facts.project_epoch,
-                    owner: facts.session.owner_id.clone(),
+                    owner: facts.session.owner_id.as_deref().map(Arc::from),
                     automation: turn.input.automation,
                     turn_id: turn.turn_id.clone(),
                     run_id: run_id.clone(),
@@ -3379,7 +3379,20 @@ impl driver::Policy for TurnPolicy {
             });
             let messages = request.request.messages.clone();
             value.parent.checkpoint = Some(ParentCheckpoint::defer(move || {
-                serde_json::to_value(DelegationCheckpoint::from_messages(&messages)).ok()
+                let checkpoint = DelegationCheckpoint::from_messages(&messages);
+                let text = serde_json::to_string(&checkpoint).ok();
+                #[cfg(test)]
+                assert_eq!(
+                    text.as_deref()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()),
+                    serde_json::to_value(&checkpoint).ok()
+                );
+                #[cfg(test)]
+                eprintln!(
+                    "SAMECHECKPOINT write {}",
+                    text.as_deref().map_or(0, str::len)
+                );
+                text
             }));
         }
     }
@@ -4010,9 +4023,9 @@ mod tests {
                 text_message(Role::User, "Council ping — not part of the tail"),
             ])
             .collect::<Vec<_>>();
-        let raw = serde_json::to_value(history).unwrap();
-        let compact = project_agent_checkpoint(raw).unwrap();
-        let text = compact.to_string();
+        let raw = serde_json::to_string(&history).unwrap();
+        let text = project_agent_checkpoint(&raw).unwrap();
+        let compact: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(compact["rules"].as_array().unwrap().len(), 2);
         assert!(!text.contains("Leader-private context."));
         assert!(text.contains("parent line 3"));

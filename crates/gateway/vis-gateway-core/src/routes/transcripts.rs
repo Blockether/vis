@@ -12,6 +12,7 @@ use std::{collections::VecDeque, fmt::Write as _};
 use vis_codec::wire::{canonical_json_len, canonical_json_str};
 use vis_contract::{
     content::Block,
+    foreign,
     nullable::Nullable,
     sessions::ForkPoints,
     steps::{SessionArtifact, Step, StepRevision},
@@ -598,18 +599,28 @@ fn fork_excerpt_preserves_cut_markdown() {
     assert_eq!(fork_excerpt(&[speech]).as_deref(), Some("Spoken"));
 }
 
+/// The last turn that the new session copies. Without it, the new session has all turns.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ForkBody {
+    through_turn_id: Option<Value>,
+}
+
 pub(super) fn fork<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let id = path_id(p, "sid");
         if !valid_uuid(&id) {
             return Err(not_found("session", &id));
         }
-        let body = req.body_json().await?;
-        let through = body
-            .get("through_turn_id")
-            .filter(|v| !v.is_null())
-            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
-            .filter(|v| !v.is_empty());
+        let ForkBody { through_turn_id } = foreign::view(req.body_json().await?);
+        let through = through_turn_id.map(|turn| {
+            if let Value::String(id) = turn {
+                id
+            } else {
+                turn.to_string()
+            }
+        });
+        let through = through.filter(|turn| !turn.is_empty());
         let id = id.to_ascii_lowercase();
         let fail = || ApiError::new(409, "fork-failed", "Could not fork this session");
         match g

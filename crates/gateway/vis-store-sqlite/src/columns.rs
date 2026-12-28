@@ -11,6 +11,7 @@ use rusqlite::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The cells of a row, from left to right.
 pub(crate) struct Cells<'r> {
@@ -146,6 +147,22 @@ impl<'r> Cells<'r> {
         value.map(Some).map_err(|error| self.refuse(error))
     }
 
+    /// The text of the cell that was read last, which can be a Zstandard frame.
+    pub(crate) fn unpack_text(&self, cell: ValueRef<'_>) -> rusqlite::Result<Option<String>> {
+        let text = match cell {
+            ValueRef::Null => return Ok(None),
+            ValueRef::Text(text) => text.to_vec(),
+            ValueRef::Blob(frame) => {
+                crate::packed_json::unpack(frame).map_err(|error| self.refuse(error))?
+            }
+            ValueRef::Integer(_) | ValueRef::Real(_) => {
+                return Err(self.refuse(FromSqlError::InvalidType));
+            }
+        };
+        let text = String::from_utf8(text);
+        text.map(Some).map_err(|error| self.refuse(error))
+    }
+
     /// The columns of a joined row, which are the last ones of the query. When the join found no
     /// row, all of them are empty.
     pub(crate) fn joined<T>(
@@ -210,6 +227,33 @@ impl<T> Select<T> {
 
     pub(crate) fn all(&self, db: &Connection, params: impl Params) -> Result<Vec<T>> {
         crate::rows(db, self.sql, params, |row| read_all(self.read, row))
+    }
+
+    /// Give each row to `keep`, without a list of all of them.
+    pub(crate) fn each(
+        &self,
+        db: &Connection,
+        params: impl Params,
+        mut keep: impl FnMut(T) -> Result<()>,
+    ) -> Result<()> {
+        crate::select_rows(db, self.sql, params, &mut |row| {
+            keep(read_all(self.read, row)?)
+        })
+    }
+}
+
+impl<T> Select<(String, T)> {
+    /// Add each row to the list of its key.
+    pub(crate) fn group(
+        &self,
+        db: &Connection,
+        params: impl Params,
+        found: &mut BTreeMap<String, Vec<T>>,
+    ) -> Result<()> {
+        self.each(db, params, |(key, row)| {
+            found.entry(key).or_default().push(row);
+            Ok(())
+        })
     }
 }
 

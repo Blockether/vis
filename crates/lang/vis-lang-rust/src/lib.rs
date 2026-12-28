@@ -24,6 +24,7 @@ mod ipc;
     reason = "The driver is a process of its own. A panic ends only that REPL."
 )]
 mod live;
+mod regions;
 mod repl;
 mod toolchain;
 mod tools;

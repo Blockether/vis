@@ -26,34 +26,76 @@ pub(crate) struct Entry<'a> {
     pub base: String,
 }
 
-pub(crate) struct Index<'a> {
-    pub root: Entry<'a>,
+/// What schemas can name in some documents. A name that they do not have is in the documents
+/// `below`, which many schemas share.
+#[derive(Default)]
+pub(crate) struct Documents<'a> {
+    below: Option<&'a Documents<'a>>,
     resources: BTreeMap<String, Entry<'a>>,
     dynamic: BTreeMap<String, BTreeMap<&'a str, Entry<'a>>>,
     patterns: BTreeMap<&'a str, Regex>,
-    pub annotate: bool,
+    annotate: bool,
+}
+
+/// The bundled meta-schemas. A walk over them takes longer than most checks, so it runs once.
+#[expect(
+    clippy::expect_used,
+    reason = "vis-gen checks the embedded meta-schema against its source"
+)]
+pub(crate) fn meta() -> &'static Documents<'static> {
+    static META: OnceLock<Documents<'static>> = OnceLock::new();
+    META.get_or_init(|| {
+        let mut meta = Documents::default();
+        for doc in bundled() {
+            meta.walk(doc, "", &mut String::new(), 0)
+                .expect("bundled meta-schema");
+        }
+        meta
+    })
+}
+
+/// One schema and the documents that it can name.
+pub(crate) struct Index<'a> {
+    pub root: Entry<'a>,
+    documents: Documents<'a>,
 }
 
 impl<'a> Index<'a> {
-    pub fn build(
-        root: &'a Value,
-        bundled: &'a [Value],
-        registry: &[(&str, &'a Value)],
-    ) -> Result<Self, Problem> {
-        let mut this = Self {
-            root: Entry {
-                schema: root,
-                base: base_of("", root),
-            },
-            resources: BTreeMap::new(),
-            dynamic: BTreeMap::new(),
-            patterns: BTreeMap::new(),
-            annotate: false,
+    pub fn build(root: &'a Value, below: &'a Documents<'a>) -> Result<Self, Problem> {
+        let mut documents = Documents::above(below);
+        documents.walk(root, "", &mut String::new(), 0)?;
+        let root = Entry {
+            schema: root,
+            base: base_of("", root),
         };
-        for doc in bundled {
-            this.walk(doc, "", &mut String::new(), 0)?;
+        for name in [String::new(), root.base.clone()] {
+            documents.resources.insert(name, root.clone());
         }
-        for &(uri, doc) in registry {
+        Ok(Self { root, documents })
+    }
+}
+
+impl<'a> std::ops::Deref for Index<'a> {
+    type Target = Documents<'a>;
+
+    fn deref(&self) -> &Documents<'a> {
+        &self.documents
+    }
+}
+
+impl<'a> Documents<'a> {
+    fn above(below: &'a Self) -> Self {
+        Self {
+            below: Some(below),
+            annotate: below.annotate,
+            ..Self::default()
+        }
+    }
+
+    /// The documents of a registry, each with the URI that names it.
+    pub(crate) fn registry(documents: &[(&str, &'a Value)]) -> Result<Self, Problem> {
+        let mut this = Self::above(meta());
+        for &(uri, doc) in documents {
             let entry = Entry {
                 schema: doc,
                 base: uri.to_owned(),
@@ -61,11 +103,21 @@ impl<'a> Index<'a> {
             this.resources.insert(uri.to_owned(), entry);
             this.walk(doc, uri, &mut String::new(), 0)?;
         }
-        this.walk(root, "", &mut String::new(), 0)?;
-        this.resources.insert(String::new(), this.root.clone());
-        this.resources
-            .insert(this.root.base.clone(), this.root.clone());
         Ok(this)
+    }
+
+    /// True when a schema reads what the keywords beside it covered.
+    pub(crate) const fn annotate(&self) -> bool {
+        self.annotate
+    }
+
+    /// These documents, then those below them.
+    fn layers(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |documents| documents.below)
+    }
+
+    fn resource(&self, name: &str) -> Option<&Entry<'a>> {
+        self.layers().find_map(|layer| layer.resources.get(name))
     }
 
     fn pattern(&mut self, text: &'a str, path: &str) -> Result<(), Problem> {
@@ -83,7 +135,8 @@ impl<'a> Index<'a> {
     }
 
     pub fn matches(&self, pattern: &str, text: &str) -> bool {
-        self.patterns.get(pattern).is_some_and(|p| p.is_match(text))
+        let known = self.layers().find_map(|layer| layer.patterns.get(pattern));
+        known.is_some_and(|p| p.is_match(text))
     }
 
     fn walk(
@@ -183,10 +236,10 @@ impl<'a> Index<'a> {
 
     pub fn lookup(&self, u: &str) -> Option<Entry<'a>> {
         let (base, fragment) = uri::fragment(u);
-        if let Some(entry) = self.resources.get(u) {
+        if let Some(entry) = self.resource(u) {
             return Some(entry.clone());
         }
-        let mut entry = self.resources.get(base)?.clone();
+        let mut entry = self.resource(base)?.clone();
         if fragment.is_empty() {
             return Some(entry);
         }
@@ -219,17 +272,18 @@ impl<'a> Index<'a> {
             })
         {
             for base in scope {
-                if let Some(anchor) = self.dynamic.get(base).and_then(|a| a.get(fragment)) {
-                    return Some(anchor.clone());
+                let anchor = |layer: &Self| layer.dynamic.get(base)?.get(fragment).cloned();
+                if let Some(anchor) = self.layers().find_map(anchor) {
+                    return Some(anchor);
                 }
             }
         }
         entry
     }
 
-    pub fn check_refs(&self) -> Result<(), Vec<Problem>> {
+    pub fn check_refs(&self, root: &Value) -> Result<(), Vec<Problem>> {
         let mut errors = Vec::new();
-        self.walk_refs(self.root.schema, "", &mut String::new(), 0, &mut errors);
+        self.walk_refs(root, "", &mut String::new(), 0, &mut errors);
         if errors.is_empty() {
             Ok(())
         } else {

@@ -393,13 +393,14 @@ pub trait AgentStore {
         &self,
         leader: &str,
     ) -> Result<BTreeMap<String, vis_contract::agents::TeamClock>>;
-    fn agent_checkpoint(&self, sid: &str) -> Result<Option<Value>>;
+    /// The JSON text of what a child knows of its parent.
+    fn agent_checkpoint(&self, sid: &str) -> Result<Option<String>>;
     /// Project one bounded batch of legacy agent checkpoints. Start `cursor` at zero.
     /// A busy writer defers the batch without advancing the cursor. Returns true while work remains.
     fn maintain_agent_checkpoints(
         &self,
         _cursor: &mut i64,
-        _project: fn(Value) -> Option<Value>,
+        _project: fn(&str) -> Option<String>,
     ) -> Result<bool> {
         Ok(false)
     }

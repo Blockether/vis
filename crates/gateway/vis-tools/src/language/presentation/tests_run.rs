@@ -285,6 +285,32 @@ fn coverage_content(coverage: &CoverageResult, content: &mut Vec<Content>) {
             )));
         }
     }
+    if coverage.is_partial {
+        content.push(text(
+            "Only the selected tests ran. Others can cover the gaps.".to_owned(),
+        ));
+    }
+    if !coverage.unmeasured.is_empty() {
+        let mut said = format!(
+            "Not measured: {}",
+            coverage
+                .unmeasured
+                .iter()
+                .take(MAX_ROWS)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if let Some(left) = coverage
+            .unmeasured
+            .len()
+            .checked_sub(MAX_ROWS)
+            .filter(|left| *left > 0)
+        {
+            said.push_str(&format!(" and {}", count(left, "more file")));
+        }
+        content.push(text(said));
+    }
     if !coverage.report.is_empty() {
         content.push(text(format!("Report: {}", coverage.report)));
     }

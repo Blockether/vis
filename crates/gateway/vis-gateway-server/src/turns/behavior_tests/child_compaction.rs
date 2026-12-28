@@ -70,7 +70,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
         ];
         history.extend((0..8).map(|_| parent_hint(9100, true)));
         history.push(parent_hint(9100, false));
-        let checkpoint = serde_json::to_value(DelegationCheckpoint::from(history)).unwrap();
+        let checkpoint = serde_json::to_string(&DelegationCheckpoint::from(history)).unwrap();
         let child = child_of(&h, &parent, checkpoint).await;
 
         script.measured.set(Some(675));
@@ -142,7 +142,7 @@ fn resumed_child_rescues_its_own_history_without_writing_parent_folds() {
         )
         .await;
         let parent = h.session(Some("Parent")).await;
-        let checkpoint = json!([text_message(Role::User, "PARENT_CHECKPOINT_ONLY")]);
+        let checkpoint = json!([text_message(Role::User, "PARENT_CHECKPOINT_ONLY")]).to_string();
         let child = child_of(&h, &parent, checkpoint).await;
         let db = home.db();
         let turn = db

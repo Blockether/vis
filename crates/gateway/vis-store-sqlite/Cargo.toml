@@ -32,3 +32,4 @@ required-features = ["authority"]
 
 [dev-dependencies]
 vis-store = { path = "../vis-store", features = ["conformance"] }
+vis-testkit = { path = "../../testkit" }

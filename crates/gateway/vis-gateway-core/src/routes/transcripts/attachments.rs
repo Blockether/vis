@@ -338,6 +338,7 @@ struct Pick {
     path: String,
     label: String,
     comment: String,
+    comment_group: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -357,6 +358,10 @@ fn valid_edit(edit: &Value) -> bool {
         return pick.variant < 64
             && (1..=320).contains(&pick.path.chars().count())
             && (1..=80).contains(&pick.label.chars().count())
+            && pick
+                .comment_group
+                .as_ref()
+                .is_none_or(|id| (1..=64).contains(&id.chars().count()))
             && pick.comment.chars().count() <= 2000;
     }
     object::<Setting>(edit).is_some_and(|setting| {
@@ -533,6 +538,14 @@ fn accepts_bounded_visualization_selections() {
     pick["html"] = json!("<button>");
     assert!(!valid_edit(&pick));
     for (edit, is_valid) in [
+        (
+            json!({"variant":1,"path":"a","label":"A","comment":"ok","comment_group":"1"}),
+            true,
+        ),
+        (
+            json!({"variant":1,"path":"a","label":"A","comment":"ok","comment_group":""}),
+            false,
+        ),
         (json!({"variant":63}), true),
         (json!({"variant":64}), false),
         (json!([1]), false),

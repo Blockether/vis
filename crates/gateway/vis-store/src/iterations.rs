@@ -54,8 +54,6 @@ pub struct NewIteration {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Iteration {
     pub id: String,
-    #[serde(rename = "type")]
-    pub kind: String,
     pub position: i64,
     pub status: TurnStatus,
     pub created_at: i64,
@@ -77,21 +75,9 @@ pub struct Iteration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_health: Option<StoredHealth>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_selected_provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_selected_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_actual_provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub llm_actual_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub llm_routing: Option<Routing>,
-    pub is_llm_fallback: bool,
-    pub is_returned_empty_code: bool,
     pub input_tokens: i64,
     pub input_regular_tokens: i64,
     pub input_cache_write_tokens: i64,

@@ -1131,16 +1131,6 @@ impl Store for NativeStore {
     fn agent_answer(&self, id: String, after: u64) -> StoreFuture<'_, Option<Vec<Block>>> {
         self.read(move |r| r.db.agent_answer(&id, after))
     }
-    fn agent_checkpoint(&self, id: String) -> StoreFuture<'_, Option<Value>> {
-        #[cfg(test)]
-        if self
-            .fail_checkpoint_read
-            .swap(false, std::sync::atomic::Ordering::Relaxed)
-        {
-            return self.call(|_| Err(db::Error::Closed));
-        }
-        self.call(move |w| w.db.agent_checkpoint(&id))
-    }
 
     fn council_deliver_reply(&self, sid: String, id: u64) -> StoreFuture<'_, ()> {
         let at = crate::server::wall_ms().cast_signed();

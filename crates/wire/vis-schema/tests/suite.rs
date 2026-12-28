@@ -4,7 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vis_schema::validate_with_registry;
+use vis_schema::{Registry, validate_with_registry};
 
 fn files(root: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
@@ -43,6 +43,7 @@ fn draft_2020_12() {
         })
         .collect();
     let registry: Vec<_> = documents.iter().map(|(uri, v)| (uri.as_str(), v)).collect();
+    let registry = Registry::new(&registry).unwrap();
     let mut allowed: BTreeMap<_, _> = include_str!("suite-allowlist.tsv")
         .lines()
         .filter(|s| !s.is_empty() && !s.starts_with('#'))

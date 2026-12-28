@@ -391,6 +391,7 @@ impl Tool for TestTool {
                     done: &done,
                     asked: &asked,
                     is_workspace,
+                    is_partial: !args.paths.0.is_empty() || !args.filter.keyword.is_empty(),
                 };
                 coverage.add_to(cx, &run, &mut result).await
             } else {

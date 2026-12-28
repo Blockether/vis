@@ -176,7 +176,7 @@ fn now_ms() -> i64 {
 }
 
 // Keep preparation and stepping out of each row decoder.
-type RowMap<'a> = dyn FnMut(&Row<'_>) -> rusqlite::Result<()> + 'a;
+type RowMap<'a, E = rusqlite::Error> = dyn FnMut(&Row<'_>) -> std::result::Result<(), E> + 'a;
 
 fn one<T>(
     db: &Connection,
@@ -217,7 +217,7 @@ fn select_rows(
     db: &Connection,
     sql: &str,
     params: impl Params,
-    map: &mut RowMap<'_>,
+    map: &mut RowMap<'_, Error>,
 ) -> Result<()> {
     let mut statement = db.prepare_cached(sql)?;
     let mut cursor = statement.query(params)?;

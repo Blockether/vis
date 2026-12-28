@@ -4,7 +4,6 @@ use crate::types::*;
 use crate::{Result, SqliteStore, new_id, now_ms, one, rows};
 use rusqlite::{Connection, params, types::ValueRef};
 use serde::Serialize;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use vis_contract::{
     agents::{
@@ -120,27 +119,27 @@ fn after(cells: &mut Cells<'_>) -> rusqlite::Result<Vec<AgentRef>> {
     Ok(tasks.into_iter().filter_map(AgentRef::new).collect())
 }
 
-fn encode_checkpoint(value: &Value) -> Result<Vec<u8>> {
-    vis_codec::compression::compress(&serde_json::to_vec(value)?)
+fn encode_checkpoint(text: &str) -> Result<Vec<u8>> {
+    vis_codec::compression::compress(text.as_bytes())
         .map_err(|error| StoreError::Codec(Box::new(error)).into())
 }
 
 /// An empty blob is no checkpoint.
-fn checkpoint(cells: &mut Cells<'_>) -> rusqlite::Result<Option<Value>> {
+fn checkpoint(cells: &mut Cells<'_>) -> rusqlite::Result<Option<String>> {
     let cell = cells.raw()?;
     if cell == ValueRef::Blob(&[]) {
         return Ok(None);
     }
-    cells.unpack(cell, |text| serde_json::from_slice(text))
+    cells.unpack_text(cell)
 }
 
-fn compact_checkpoint(db: &Connection, id: i64, project: fn(Value) -> Option<Value>) -> Result<()> {
+fn compact_checkpoint(db: &Connection, id: i64, project: fn(&str) -> Option<String>) -> Result<()> {
     let legacy = db.query_row(
         "SELECT checkpoint FROM session_agent WHERE rowid=?1",
         [id],
         |r| r.get::<_, String>(0),
     )?;
-    let Some(projected) = serde_json::from_str(&legacy).ok().and_then(project) else {
+    let Some(projected) = project(&legacy) else {
         // Leave unreadable legacy values untouched rather than destroying data.
         return Ok(());
     };
@@ -203,11 +202,12 @@ pub(crate) fn add_agents(db: &Connection, pages: &mut [SessionPageFacts]) -> Res
     by_id.sort_unstable_by(|a, b| a.session.id.cmp(&b.session.id));
     let ids: Vec<_> = by_id.iter().map(|page| &page.session.id).collect();
     let ids = serde_json::to_string(&ids)?;
-    for agent in AGENTS_OF.all(db, [&ids])? {
+    AGENTS_OF.each(db, [&ids], |agent| {
         if let Some(page) = page_of(&mut by_id, &agent.session_id) {
             page.agent = Some(agent);
         }
-    }
+        Ok(())
+    })?;
     let teams = rows(
         db,
         "SELECT leader_id,count(*),sum(status IN (?2,?3)) FROM session_agent
@@ -383,7 +383,7 @@ impl AgentStore for SqliteStore {
         self.read(|db| team_clocks(db, leader))
     }
 
-    fn agent_checkpoint(&self, sid: &str) -> vis_store::Result<Option<Value>> {
+    fn agent_checkpoint(&self, sid: &str) -> vis_store::Result<Option<String>> {
         self.read(|db| {
             Ok(one(
                 db,
@@ -398,7 +398,7 @@ impl AgentStore for SqliteStore {
     fn maintain_agent_checkpoints(
         &self,
         cursor: &mut i64,
-        project: fn(Value) -> Option<Value>,
+        project: fn(&str) -> Option<String>,
     ) -> vis_store::Result<bool> {
         // Scan a small page and decode at most one large checkpoint per idle tick.
         const ROWS: usize = 32;
@@ -732,17 +732,20 @@ mod tests {
         assert_eq!(retried.resumed_at, None);
         assert_eq!(
             db.agent_checkpoint(&child).unwrap(),
-            Some(checkpoint.clone())
+            Some(checkpoint.to_string())
         );
         assert!(db.agent_end_orphan(&child).unwrap().is_some());
         assert!(db.agent_resume(&child, 0, 100).unwrap().is_some());
-        assert_eq!(db.agent_checkpoint(&child).unwrap(), Some(checkpoint));
+        assert_eq!(
+            db.agent_checkpoint(&child).unwrap(),
+            Some(checkpoint.to_string())
+        );
     }
 
     #[test]
     fn legacy_checkpoint_batch_preserves_retries_and_pending_agents() {
         let (db, leader, child, _) = sessions();
-        let legacy = json!(["rules", "large parent history"]);
+        const LEGACY: &str = r#"["rules","large parent history"]"#;
         let mut ids = vec![child];
         for _ in 1..10 {
             let id = db
@@ -753,7 +756,7 @@ mod tests {
                 .unwrap();
             db.write(|sql| {
                 sql.execute("INSERT INTO session_agent(session_id,parent_id,leader_id,team_id,task,title,depth,inherited_turns,spawn_key,spawn_fingerprint,checkpoint,status,created_at)
-                VALUES(?1,?2,?2,'team','check','Check',1,0,?1,'f',?3,'completed',1)", params![id, leader, legacy.to_string()])?;
+                VALUES(?1,?2,?2,'team','check','Check',1,0,?1,'f',?3,'completed',1)", params![id, leader, LEGACY])?;
                 Ok(())
             }).unwrap();
             ids.push(id);
@@ -761,7 +764,7 @@ mod tests {
         db.write(|sql| {
             sql.execute(
                 "UPDATE session_agent SET checkpoint=?2 WHERE session_id=?1",
-                params![ids[0], legacy.to_string()],
+                params![ids[0], LEGACY],
             )?;
             sql.execute(
                 "UPDATE session_agent SET resumed_at=2 WHERE session_id=?1",
@@ -770,7 +773,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let project = |value: Value| Some(json!([value[0]]));
+        let project = |text: &str| (text == LEGACY).then(|| r#"["rules"]"#.to_owned());
         let mut cursor = 0;
         db.write(|_| {
             assert!(db.maintain_agent_checkpoints(&mut cursor, project)?);
@@ -781,10 +784,10 @@ mod tests {
         assert!(db.maintain_agent_checkpoints(&mut cursor, project).unwrap());
         assert_eq!(
             db.agent_checkpoint(&ids[0]).unwrap(),
-            Some(json!(["rules"]))
+            Some(r#"["rules"]"#.into())
         );
-        assert_eq!(db.agent_checkpoint(&ids[1]).unwrap(), Some(legacy.clone()));
-        assert_eq!(db.agent_checkpoint(&ids[9]).unwrap(), Some(legacy));
+        assert_eq!(db.agent_checkpoint(&ids[1]).unwrap(), Some(LEGACY.into()));
+        assert_eq!(db.agent_checkpoint(&ids[9]).unwrap(), Some(LEGACY.into()));
         // Restarting the scan skips already migrated payloads rather than projecting twice.
         cursor = 0;
         while db.maintain_agent_checkpoints(&mut cursor, project).unwrap() {}
@@ -794,7 +797,7 @@ mod tests {
         );
         assert_eq!(
             db.agent_checkpoint(&ids[9]).unwrap(),
-            Some(json!(["rules"]))
+            Some(r#"["rules"]"#.into())
         );
     }
 

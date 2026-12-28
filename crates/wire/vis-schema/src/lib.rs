@@ -23,7 +23,7 @@ mod refs;
 mod regex;
 mod uri;
 
-use refs::Index;
+use refs::{Documents, Index};
 pub use regex::FindRegex;
 use serde_json::Value;
 
@@ -39,24 +39,49 @@ pub struct Problem {
     pub params: Box<Value>,
 }
 
+/// Documents that schemas can name by their URIs. The URIs are lookup names, not addresses to
+/// fetch. Build it once and use it for each check.
+pub struct Registry<'a>(Documents<'a>);
+
+impl std::fmt::Debug for Registry<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Registry")
+    }
+}
+
+impl<'a> Registry<'a> {
+    /// # Errors
+    /// A document has a pattern that does not compile.
+    pub fn new(documents: &[(&str, &'a Value)]) -> Result<Self, Problem> {
+        Documents::registry(documents).map(Self)
+    }
+}
+
 /// Validate a JSON value against a schema. Call [`check_schema`] first to
 /// diagnose a schema independently of the answer and check all its `$ref`s.
 pub fn validate(schema: &Value, instance: &Value) -> Result<(), Vec<Problem>> {
-    validate_with_registry(schema, instance, &[], true)
+    validate_above(refs::meta(), schema, instance, true)
 }
 
 /// Validate with a local resource registry and a caller-selected format policy.
 /// The format-assertion vocabulary can still require formats in a resource.
-/// Registry URIs are lookup names, not addresses to fetch.
 #[doc(hidden)]
 pub fn validate_with_registry(
     schema: &Value,
     instance: &Value,
-    registry: &[(&str, &Value)],
+    registry: &Registry<'_>,
     assert_formats: bool,
 ) -> Result<(), Vec<Problem>> {
-    let bundled = refs::bundled();
-    let index = Index::build(schema, bundled, registry).map_err(|p| vec![p])?;
+    validate_above(&registry.0, schema, instance, assert_formats)
+}
+
+fn validate_above<'a>(
+    documents: &'a Documents<'a>,
+    schema: &'a Value,
+    instance: &Value,
+    assert_formats: bool,
+) -> Result<(), Vec<Problem>> {
+    let index = Index::build(schema, documents).map_err(|p| vec![p])?;
     eval::validate(&index, &index.root, instance, assert_formats)
 }
 
@@ -64,13 +89,14 @@ pub fn validate_with_registry(
 /// references. `false` is a valid schema. A host that needs a schema which
 /// can accept an answer must refuse a literal `false` separately.
 pub fn check_schema(schema: &Value) -> Result<(), Vec<Problem>> {
-    let bundled = refs::bundled();
     #[expect(
         clippy::expect_used,
         reason = "The build embeds the meta-schema files, and vis-gen checks them"
     )]
-    let meta = bundled.last().expect("bundled draft 2020-12 meta-schema");
-    let index = Index::build(meta, bundled, &[]).map_err(|p| vec![p])?;
+    let meta = refs::bundled()
+        .last()
+        .expect("bundled draft 2020-12 meta-schema");
+    let index = Index::build(meta, refs::meta()).map_err(|p| vec![p])?;
     let root = refs::Entry {
         schema: meta,
         base: refs::META.to_owned(),
@@ -84,7 +110,7 @@ pub fn check_schema(schema: &Value) -> Result<(), Vec<Problem>> {
             problems
         })
         .and_then(|()| {
-            let index = Index::build(schema, bundled, &[]).map_err(|p| vec![p])?;
-            index.check_refs()
+            let index = Index::build(schema, refs::meta()).map_err(|p| vec![p])?;
+            index.check_refs(schema)
         })
 }

@@ -5,9 +5,10 @@ include!("usage_gen.rs");
 
 use crate::{
     calls::CacheWarm,
+    foreign,
     open::{fitting_rows, or_default},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The request health as a saved step has it. The step also has the measured input, so the numbers
 /// against the budget are not here. A field that does not fit reads as absent.
@@ -93,6 +94,52 @@ pub struct StoredHealth {
     pub fold_events: Vec<FoldEvent>,
 }
 
+/// The same row when each field has its shape, as in nearly all rows.
+#[derive(Deserialize)]
+#[serde(remote = "StoredHealth")]
+struct Whole {
+    #[serde(default)]
+    breakdown: Vec<HealthPart>,
+    counted_projection: Option<CountedProjection>,
+    token_count_source: Option<TokenCountSource>,
+    token_count_model: Option<String>,
+    budget_tokens: Option<u64>,
+    reminder_tokens: Option<u64>,
+    model_input_limit: Option<u64>,
+    estimated_input_tokens: Option<u64>,
+    before_fold_input_tokens: Option<u64>,
+    prompt_cache: Option<PromptCacheReading>,
+    #[serde(default, deserialize_with = "whole_roots")]
+    roots: Option<Vec<HealthRoot>>,
+    #[serde(rename = "roots-digest")]
+    roots_digest: Option<String>,
+    #[serde(default, deserialize_with = "whole_summaries")]
+    emergency_summaries: Vec<SideCall>,
+    #[serde(default, rename = "cache-warms")]
+    cache_warms: Vec<CacheWarm>,
+    #[serde(default)]
+    fold_events: Vec<FoldEvent>,
+}
+
+impl StoredHealth {
+    /// Reads a saved row. Only a row with a field that does not fit goes through a tree. A row
+    /// that is not an object reads as empty.
+    ///
+    /// # Errors
+    /// The text is not JSON.
+    pub fn read(json: &str) -> serde_json::Result<Self> {
+        #[derive(Deserialize)]
+        struct Row(#[serde(with = "Whole")] StoredHealth);
+
+        if json.starts_with('{')
+            && let Ok(Row(whole)) = serde_json::from_str(json)
+        {
+            return Ok(whole);
+        }
+        foreign::read(json)
+    }
+}
+
 /// How much of `total` is `part`, in whole percent. `None` without a total.
 #[must_use]
 pub fn percent(part: u64, total: u64) -> Option<u64> {
@@ -105,33 +152,46 @@ pub fn percent(part: u64, total: u64) -> Option<u64> {
     Some(u64::try_from(percent).unwrap_or(u64::MAX))
 }
 
-fn known_rows<'de, D: serde::Deserializer<'de>>(
-    rows: D,
-) -> Result<Option<Vec<HealthRoot>>, D::Error> {
+fn known_rows<'de, D: Deserializer<'de>>(rows: D) -> Result<Option<Vec<HealthRoot>>, D::Error> {
     fitting_rows(rows).map(Some)
 }
 
+fn whole_roots<'de, D: Deserializer<'de>>(rows: D) -> Result<Option<Vec<HealthRoot>>, D::Error> {
+    Vec::deserialize(rows).map(Some)
+}
+
 /// Vis 1.10 and older wrote `created-at` and `cost-usd`.
-fn summaries<'de, D: serde::Deserializer<'de>>(row: D) -> Result<Vec<SideCall>, D::Error> {
-    #[derive(Deserialize)]
-    struct Saved {
-        #[serde(alias = "created-at")]
-        created_at: u64,
-        provider: String,
-        model: String,
-        tokens: SideCallTokens,
-        #[serde(alias = "cost-usd")]
-        cost_usd: Option<f64>,
+#[derive(Deserialize)]
+struct SavedSummary {
+    #[serde(alias = "created-at")]
+    created_at: u64,
+    provider: String,
+    model: String,
+    tokens: SideCallTokens,
+    #[serde(alias = "cost-usd")]
+    cost_usd: Option<f64>,
+}
+
+impl From<SavedSummary> for SideCall {
+    fn from(saved: SavedSummary) -> Self {
+        Self {
+            created_at: saved.created_at,
+            provider: saved.provider,
+            model: saved.model,
+            tokens: saved.tokens,
+            cost_usd: saved.cost_usd,
+        }
     }
-    let rows: Vec<Saved> = fitting_rows(row)?;
-    let calls = rows.into_iter().map(|saved| SideCall {
-        created_at: saved.created_at,
-        provider: saved.provider,
-        model: saved.model,
-        tokens: saved.tokens,
-        cost_usd: saved.cost_usd,
-    });
-    Ok(calls.collect())
+}
+
+fn summaries<'de, D: Deserializer<'de>>(rows: D) -> Result<Vec<SideCall>, D::Error> {
+    let rows: Vec<SavedSummary> = fitting_rows(rows)?;
+    Ok(rows.into_iter().map(SideCall::from).collect())
+}
+
+fn whole_summaries<'de, D: Deserializer<'de>>(rows: D) -> Result<Vec<SideCall>, D::Error> {
+    let rows = Vec::<SavedSummary>::deserialize(rows)?;
+    Ok(rows.into_iter().map(SideCall::from).collect())
 }
 
 impl CacheWarm {
@@ -160,6 +220,9 @@ impl CacheWarm {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[global_allocator]
+    static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
 
     #[test]
     fn a_percent_rounds_the_half_up() {
@@ -220,6 +283,49 @@ mod tests {
             serde_json::to_value(expected).unwrap(),
             json!({"model_input_limit":100,"breakdown":[{"label":"b","tokens":2}],"roots":[],"roots-digest":"d"})
         );
+    }
+
+    /// The gateway reads this text for each step. Through a tree this row takes 109 requests.
+    #[test]
+    fn a_saved_health_is_read_without_a_tree() {
+        let parts = r#"{"label":"tools","tokens":9000},"#.repeat(6);
+        let stored = format!(
+            r#"{{"breakdown":[{}],"token_count_source":"byte-estimate","budget_tokens":200000,
+            "model_input_limit":1000000,"prompt_cache":{{"provider_id":"p","model":"m",
+            "is_fresh":true,"latest_age_ms":5,"fresh_for_ms":300000,"window_size":10,
+            "sample_count":7}},"roots-digest":"abc"}}"#,
+            parts.trim_end_matches(',')
+        );
+        let (health, used) = vis_testkit::heap::used(|| StoredHealth::read(&stored));
+        let health = health.unwrap();
+        assert_eq!(health.breakdown.len(), 6);
+        assert!(health.prompt_cache.is_some());
+        assert!(used.requests <= 20, "{used:?}");
+        assert_eq!(health, serde_json::from_str(&stored).unwrap());
+    }
+
+    #[test]
+    fn a_saved_health_of_another_shape_reads_as_before() {
+        for (row, breakdown, roots) in [
+            (r#"[]"#, 0, None),
+            (r#"7"#, 0, None),
+            (
+                r#" {"breakdown":[{"label":"a"},{"label":"b","tokens":2}],"roots":null}"#,
+                1,
+                Some(0),
+            ),
+            (
+                r#"{"budget_tokens":"many","roots":[{"root":"/work"},{"path":"/work"}]}"#,
+                0,
+                Some(1),
+            ),
+        ] {
+            let health = StoredHealth::read(row).unwrap();
+            assert_eq!(health.breakdown.len(), breakdown, "{row}");
+            assert_eq!(health.roots.map(|roots| roots.len()), roots, "{row}");
+        }
+        assert!(StoredHealth::read(r#"{"budget_tokens":1"#).is_err());
+        assert!(StoredHealth::read(r#"{"budget_tokens":1} x"#).is_err());
     }
 
     #[test]

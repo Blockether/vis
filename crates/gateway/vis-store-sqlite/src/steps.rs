@@ -160,10 +160,12 @@ const OPEN_OF_STATE: Select<RecordRow> = select!(
 
 /// The stored steps of one turn state.
 pub(crate) fn state_steps(db: &Connection, state: &TurnStateId) -> Result<Vec<Linked>> {
-    let rows = OF_STATE.all(db, [state.as_str()])?.into_iter();
-    Ok(rows
-        .map(|mut row| (row.call.take(), row.take_record()))
-        .collect())
+    let mut found = Vec::new();
+    OF_STATE.each(db, [state.as_str()], |mut row| {
+        found.push((row.call.take(), row.take_record()));
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 /// Write a copy of `record` into `state`. An open step of the copy is cancelled.
@@ -207,7 +209,7 @@ pub(crate) fn turns_steps_on(
         ids.iter().map(|id| (id.clone(), Vec::new())).collect();
     for batch in ids.chunks(500) {
         let ids = serde_json::to_string(batch)?;
-        for row in SHOWN_OF_TURNS.all(db, params![ids, newest])? {
+        SHOWN_OF_TURNS.each(db, params![ids, newest], |row| {
             let revision = row.head.revision();
             let unreadable = || row.is_shown.then(|| bare(revision.clone()));
             let step = row.step.or_else(unreadable);
@@ -216,7 +218,8 @@ pub(crate) fn turns_steps_on(
                 revision,
                 step,
             });
-        }
+            Ok(())
+        })?;
     }
     Ok(found)
 }
@@ -245,11 +248,12 @@ pub(crate) fn unfinished_on(
 ) -> Result<BTreeMap<String, Vec<ReplayIteration>>> {
     let mut found = BTreeMap::<String, Vec<ReplayIteration>>::new();
     for batch in ids.chunks(500) {
-        for mut row in UNFINISHED.all(db, [serde_json::to_string(batch)?])? {
+        UNFINISHED.each(db, [serde_json::to_string(batch)?], |mut row| {
             let position = i64::try_from(row.head.position).unwrap_or(i64::MAX);
             let step = unfinished(position, row.take_record());
             found.entry(row.head.turn).or_default().push(step);
-        }
+            Ok(())
+        })?;
     }
     Ok(found)
 }

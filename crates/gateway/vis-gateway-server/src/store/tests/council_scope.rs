@@ -55,7 +55,7 @@ fn child(id: &str, parent: &str, status: AgentStatus) -> AgentCreate {
         inherited_turns: 0,
         key: id.into(),
         fingerprint: "fixture".into(),
-        checkpoint: Value::Null,
+        checkpoint: Value::Null.to_string(),
         created_at: 1,
         after: vec![],
     }

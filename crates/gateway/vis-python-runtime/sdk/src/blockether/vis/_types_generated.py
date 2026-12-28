@@ -5207,6 +5207,14 @@ class VisualizationStateEditsItem2(TypedDict):
 
 
 class VisualizationStateEditsItem3(TypedDict):
+    variant: int
+    path: str
+    label: str
+    comment_group: str
+    comment: str
+
+
+class VisualizationStateEditsItem4(TypedDict):
     group: int
     field: int
     value: bool | float | str
@@ -5218,6 +5226,7 @@ class VisualizationState(TypedDict):
             VisualizationStateEditsItem1
             | VisualizationStateEditsItem2
             | VisualizationStateEditsItem3
+            | VisualizationStateEditsItem4
         ]
     ]
 

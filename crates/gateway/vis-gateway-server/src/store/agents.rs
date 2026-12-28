@@ -2,6 +2,20 @@ use super::{NativeStore, db};
 use vis_contract::agents::{Agent, AgentCreate, AgentPatch, SpawnedAgent, TeamClock};
 use vis_gateway_core::store::StoreFuture;
 
+impl NativeStore {
+    /// The JSON text of what a child knows of its parent.
+    pub(crate) fn agent_checkpoint(&self, id: String) -> StoreFuture<'_, Option<String>> {
+        #[cfg(test)]
+        if self
+            .fail_checkpoint_read
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return self.call(|_| Err(db::Error::Closed));
+        }
+        self.call(move |w| w.db.agent_checkpoint(&id))
+    }
+}
+
 pub(super) fn get(store: &NativeStore, id: String) -> StoreFuture<'_, Option<Agent>> {
     store.read_now(move |r| Ok(r.db.agent_info(&id)?.map(Into::into)))
 }
@@ -44,8 +58,8 @@ pub(super) fn clocks(store: &NativeStore, leader: String) -> StoreFuture<'_, Vec
 pub(super) fn create(store: &NativeStore, mut input: AgentCreate) -> StoreFuture<'_, SpawnedAgent> {
     store.call(move |w| {
         // Alternate turn owners may still submit the full canonical message array.
-        if input.checkpoint.is_array() {
-            input.checkpoint = crate::turns::project_agent_checkpoint(input.checkpoint.take())
+        if crate::turns::is_history(&input.checkpoint) {
+            input.checkpoint = crate::turns::project_agent_checkpoint(&input.checkpoint)
                 .ok_or(db::Error::Invalid("Invalid parent checkpoint."))?;
         }
         // A child takes the folder and the owner of its parent.

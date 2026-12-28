@@ -55,16 +55,17 @@ pub struct ParentContext {
     pub checkpoint: Option<ParentCheckpoint>,
 }
 
-/// The host can keep the exact sent input without converting it to JSON on each call.
+/// Writes the JSON text of the parent context. The host can keep the exact sent input without
+/// writing it on each call.
 #[derive(Clone)]
-pub struct ParentCheckpoint(Arc<dyn Fn() -> Option<Value> + Send + Sync>);
+pub struct ParentCheckpoint(Arc<dyn Fn() -> Option<String> + Send + Sync>);
 
 impl ParentCheckpoint {
-    pub fn defer(project: impl Fn() -> Option<Value> + Send + Sync + 'static) -> Self {
+    pub fn defer(project: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
         Self(Arc::new(project))
     }
 
-    fn project(&self) -> Option<Value> {
+    fn project(&self) -> Option<String> {
         (self.0)()
     }
 }
@@ -1565,6 +1566,7 @@ pub fn role_guide(child: bool) -> &'static str {
         "## Council: lead
 - Delegate only on user request or for 2+ large independent tasks. Keep coupled and critical work.
 - Assign research, implement or verify. Provide facts, paths and success criteria. Children inherit rules and recent dialogue, not tool output. Let reviewers judge the work independently.
+- A task that verifies the result of another child always names that child in `after`, also when it has already ended. If that child did not complete, resume it first: otherwise the new task is blocked.
 - Work in parallel. Wait on a single child by its handle. For several, wait for the first child or council.changed. Keep the watch across child completions; cancel when done.
 - Stop one with council.cancel(task) by task or session ID.
 - Check files and tests. Rerun reported failures.
@@ -2572,11 +2574,11 @@ mod tests {
         let tracked = reads.clone();
         let checkpoint = ParentCheckpoint::defer(move || {
             tracked.fetch_add(1, Ordering::SeqCst);
-            Some(json!([{"role":"user","parts":[{"text":"Keep this input"}]}]))
+            Some("Keep this input".to_owned())
         });
         let snapshot = checkpoint.clone();
         assert_eq!(reads.load(Ordering::SeqCst), 0);
-        assert_eq!(snapshot.project().unwrap()[0]["role"], "user");
+        assert_eq!(snapshot.project().unwrap(), "Keep this input");
         assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
 

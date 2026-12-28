@@ -83,7 +83,8 @@ pub struct AgentCreate {
     pub inherited_turns: u64,
     pub key: String,
     pub fingerprint: String,
-    pub checkpoint: serde_json::Value,
+    /// The JSON text of what the child knows of its parent.
+    pub checkpoint: String,
     pub created_at: u64,
     pub after: Vec<crate::ids::AgentRef>,
 }

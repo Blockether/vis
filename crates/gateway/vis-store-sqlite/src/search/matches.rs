@@ -73,7 +73,9 @@ fn owners(
     let mut attempts = HashMap::new();
     if reply {
         select_rows(db, ATTEMPTS, [], &mut |r| {
-            if let Some(owner) = branches.get(r.get_ref(1)?.as_str()?) {
+            if let Some(owner) =
+                branches.get(r.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?)
+            {
                 attempts.insert(r.get(0)?, *owner);
             }
             Ok(())
@@ -85,7 +87,9 @@ fn owners(
         let rid: i64 = r.get(0)?;
         let at = rids.binary_search_by(|other| rid.cmp(other));
         if let Some(owner) = at.ok().and_then(|at| found.get_mut(at)) {
-            *owner = by_id.get(r.get_ref(1)?.as_str()?).copied();
+            *owner = by_id
+                .get(r.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?)
+                .copied();
         }
         Ok(())
     })?;

@@ -353,8 +353,8 @@ impl Change<'_> {
             }
         }
         step.revision = self.revision;
-        if let Some(run) = self.run {
-            step.run = Some(run.clone());
+        if self.run.is_some() && step.run.as_ref() != self.run {
+            step.run = self.run.cloned();
         }
         true
     }

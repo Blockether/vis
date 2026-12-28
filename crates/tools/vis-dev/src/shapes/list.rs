@@ -1151,6 +1151,11 @@ pub(super) const SHAPES: &[Shape] = &[
     gateway("sessions", "/$defs/attach_selector", "AttachSelector"),
     gateway("gateway", "/$defs/protocol_side", "ProtocolSide"),
     gateway("sessions", "/$defs/session_fork_turns", "ForkPoints"),
+    gateway(
+        "sessions",
+        "/$defs/review_request/properties/action",
+        "ReviewAction",
+    ),
     Shape {
         ids: &[("id", "SessionId")],
         ..gateway("history", "/$defs/history_session", "HistorySession")

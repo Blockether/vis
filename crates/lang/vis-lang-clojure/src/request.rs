@@ -53,6 +53,19 @@ pub struct Args {
 }
 
 impl Args {
+    /// Whether the call runs some of the tests only.
+    pub fn selects_tests(&self) -> bool {
+        let given = |words: &Option<Vec<String>>| words.as_ref().is_some_and(|it| !it.is_empty());
+        let lists = [
+            &self.paths,
+            &self.include,
+            &self.exclude,
+            &self.namespaces,
+            &self.vars,
+        ];
+        !self.keyword.is_empty() || lists.into_iter().any(given)
+    }
+
     /// The time that a test call may take.
     pub fn test_limit(&self) -> Duration {
         self.limit(900)

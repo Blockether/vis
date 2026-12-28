@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 use vis_codec::lock::Lock;
+use vis_contract::foreign::{given, view};
 
 #[derive(Debug, Default)]
 struct Snapshot {
@@ -431,18 +432,30 @@ pub fn select(
     }))
 }
 
+/// Both arguments of `fold_session` in one object. A null counts as given.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    #[serde(deserialize_with = "given")]
+    key: Option<Value>,
+    #[serde(deserialize_with = "given")]
+    gist: Option<Value>,
+}
+
+impl Named {
+    fn read(value: &Value) -> Option<Self> {
+        let named: Self = view(value);
+        (named.key.is_some() || named.gist.is_some()).then_some(named)
+    }
+}
+
 fn arguments(key: &Value, gist: Option<&Value>) -> (Value, Option<Value>) {
-    let is_kwargs = |m: &Value| m.get("key").is_some() || m.get("gist").is_some();
-    let (mut key, gist) = if let Some(kwargs) = gist.filter(|v| is_kwargs(v)) {
-        (
-            kwargs.get("key").unwrap_or(key).clone(),
-            kwargs.get("gist").cloned(),
-        )
-    } else if gist.is_none_or(Value::is_null) && is_kwargs(key) {
-        (
-            key.get("key").cloned().unwrap_or(Value::Null),
-            key.get("gist").cloned(),
-        )
+    let (mut key, gist) = if let Some(named) = gist.and_then(Named::read) {
+        (named.key.unwrap_or_else(|| key.clone()), named.gist)
+    } else if gist.is_none_or(Value::is_null)
+        && let Some(named) = Named::read(key)
+    {
+        (named.key.unwrap_or_default(), named.gist)
     } else {
         (key.clone(), gist.cloned())
     };

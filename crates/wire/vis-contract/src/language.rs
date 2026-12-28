@@ -275,6 +275,12 @@ shape! {
         pub branches_covered: u64,
         #[serde(default)]
         pub branches_total: u64,
+        /// Source files that the run did not measure. The counts leave them out.
+        #[serde(default)]
+        pub unmeasured: Vec<String>,
+        /// Whether the call selected some of the tests. Others can cover the gaps.
+        #[serde(default)]
+        pub is_partial: bool,
     }
 }
 
@@ -333,6 +339,8 @@ impl CoverageResult {
             branches_total: sum(|file| file.branches_total),
             files,
             report,
+            unmeasured: Vec::new(),
+            is_partial: false,
         }
     }
 

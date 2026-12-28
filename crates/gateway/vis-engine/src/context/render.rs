@@ -7,6 +7,11 @@ pub const SHELL_UPDATE_HEADER: &str = "Shell · ";
 // A command or a fact must not add another prompt line.
 pub fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    push_inline(&mut out, text);
+    out
+}
+
+fn push_inline(out: &mut String, text: &str) {
     for c in text.chars() {
         if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
             out.extend(c.escape_default());
@@ -14,7 +19,6 @@ pub fn inline(text: &str) -> String {
             out.push(c);
         }
     }
-    out
 }
 
 /// The first line of the prompt about the session: only what stays the same in each step.
@@ -44,11 +48,16 @@ pub fn session_snapshot(session: &Snapshot, intro: Option<&str>) -> Option<Strin
         (!agent.interactive).then_some("non-interactive"),
         access.filter(|access| access.is_jailed).map(|_| "jailed"),
     ];
-    let parts: Vec<_> = parts.into_iter().flatten().map(inline).collect();
-    (!parts.is_empty()).then(|| {
-        let intro = intro.unwrap_or("Context:");
-        format!("{intro} {}", parts.join(" · "))
-    })
+    let mut parts = parts.into_iter().flatten().peekable();
+    parts.peek()?;
+    let mut line = intro.unwrap_or("Context:").to_owned();
+    let mut mark = " ";
+    for part in parts {
+        line.push_str(mark);
+        push_inline(&mut line, part);
+        mark = " · ";
+    }
+    Some(line)
 }
 
 /// The name of a system or a language as people write it.

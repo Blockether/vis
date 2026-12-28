@@ -8,7 +8,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use vis_contract::foreign;
+use vis_contract::{foreign, sessions::ReviewAction};
 
 pub(super) const ROUTES: super::Area = &[(Method::Post, "/v1/sessions/:sid/review", review)];
 
@@ -26,36 +26,14 @@ fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
             .await?
             .ok_or_else(|| not_found("session", &sid))?;
         let input = req.body_json().await?;
-        let action = input
-            .get("action")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("Missing Review action."))?;
-        if !matches!(
-            action,
-            "read"
-                | "refresh"
-                | "undo_file"
-                | "undo_checkpoint"
-                | "restore"
-                | "commit"
-                | "commit_push"
-                | "push"
-                | "push_branch"
-                | "pull"
-                | "checks"
-                | "tests"
-                | "ai"
-                | "send"
-        ) {
-            return Err(invalid("Unknown Review action."));
-        }
+        let action = action(&input)?;
         let host = g
             .services()
             .review
             .as_ref()
             .ok_or_else(|| ApiError::new(503, "unavailable", "Review is unavailable."))?;
         let mut view = host.review(g, facts.clone(), input.clone()).await?;
-        if action == "send" {
+        if action == ReviewAction::Send {
             let request = comments(&input, &view)?;
             g.services()
                 .turns
@@ -75,6 +53,20 @@ fn review<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, 
         }
         answer(200, view)
     })
+}
+
+/// What a review request asks for.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asked<'a> {
+    #[serde(borrow, deserialize_with = "foreign::word")]
+    action: Option<Cow<'a, str>>,
+}
+
+fn action(input: &Value) -> Result<ReviewAction, ApiError> {
+    let Asked { action } = foreign::view(input);
+    let action = action.ok_or_else(|| invalid("Missing Review action."))?;
+    ReviewAction::from_wire(&action).ok_or_else(|| invalid("Unknown Review action."))
 }
 
 /// The comments of a person on the diff that they saw.
@@ -136,6 +128,33 @@ fn comments(input: &Value, view: &Value) -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_is_one_of_the_contract() {
+        for name in [
+            "read",
+            "undo_checkpoint",
+            "commit_push",
+            "push_branch",
+            "send",
+        ] {
+            assert!(action(&json!({"action": name})).is_ok(), "{name}");
+        }
+        assert!(
+            action(&json!({"action": "send"})).is_ok_and(|action| action == ReviewAction::Send)
+        );
+        for (input, message) in [
+            (json!({"action": "Send"}), "Unknown Review action."),
+            (json!({"action": ""}), "Unknown Review action."),
+            (json!({"action": {"send": null}}), "Missing Review action."),
+            (json!({"action": null}), "Missing Review action."),
+            (json!(["send"]), "Missing Review action."),
+        ] {
+            let error = action(&input).err().unwrap();
+            assert_eq!(error.message(), message, "{input}");
+        }
+    }
+
     #[test]
     fn send_requires_current_revision_and_nonempty_comments() {
         let view = json!({"revision":"now"});

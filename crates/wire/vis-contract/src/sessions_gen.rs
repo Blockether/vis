@@ -39,6 +39,23 @@ crate::vocab::vocabulary! {
         Session => "session",
         Global => "global",
     }
+    /// `gateway.json` `/$defs/review_request/properties/action`.
+    ReviewAction {
+        Read => "read",
+        Refresh => "refresh",
+        UndoFile => "undo_file",
+        UndoCheckpoint => "undo_checkpoint",
+        Restore => "restore",
+        Commit => "commit",
+        CommitPush => "commit_push",
+        Push => "push",
+        PushBranch => "push_branch",
+        Pull => "pull",
+        Checks => "checks",
+        Tests => "tests",
+        Ai => "ai",
+        Send => "send",
+    }
     /// The `session_order` setting that sorted this list.
     /// `gateway.json` `/$defs/session_list/properties/order`.
     SessionOrder {

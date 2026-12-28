@@ -234,7 +234,16 @@ async fn run_in(
     let data: coverage::Measured = serde_json::from_str(&text)
         .map_err(|_| errors::failed("coverage.py wrote a report that is not JSON"))?;
     let report = coverage::save(cx, text).await?;
-    result.coverage = Some(coverage::of(&data, options.root, &report));
+    let mut found = coverage::of(&data, options.root, &report);
+    found.is_partial = !options.paths.is_empty() || !options.keyword.is_empty();
+    let sources = vis_lang::coverage::Sources {
+        suffixes: &[".py"],
+        manifest: Some("pyproject.toml"),
+        is_source: |path: &str| !coverage::is_test_file(path) && !path.ends_with("setup.py"),
+        has_code: coverage::has_code,
+    };
+    sources.add_unmeasured(cx, options.root, &mut found).await;
+    result.coverage = Some(found);
     Ok(result)
 }
 

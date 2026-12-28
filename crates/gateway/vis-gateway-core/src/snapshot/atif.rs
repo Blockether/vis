@@ -1,6 +1,6 @@
 //! Read ATIF JSON as history, never as executable state or permissions.
 use super::too_large;
-use crate::{ApiError, views::Sent};
+use crate::{ApiError, http::unwritten, views::Sent};
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -481,7 +481,10 @@ fn iteration(step: Step, id: usize, created: i64) -> Result<Iteration, ApiError>
         llm_actual_model: step.model_name.into_value(),
         llm_thinking: text(&step.reasoning_content),
         llm_assistant_prose: text(&step.message),
-        tool_calls: (!calls.is_empty()).then(|| json!(calls).to_string()),
+        tool_calls: (!calls.is_empty())
+            .then(|| serde_json::to_string(&calls))
+            .transpose()
+            .map_err(unwritten)?,
         tool_call_count: calls.len(),
         tool_failure_count: failures,
         code: code.collect::<Vec<_>>().join("\n"),
@@ -538,7 +541,7 @@ fn turn(user: Option<&Step>, steps: Vec<Step>, now: i64, pos: usize) -> Result<T
             created_at,
             status: "done",
             prior_outcome: "complete",
-            content_json: json!(content).to_string(),
+            content_json: serde_json::to_string(&content).map_err(unwritten)?,
             iteration_count: iterations.len(),
             duration_ms: finished.saturating_sub(created_at),
             total_cost_usd: billed,

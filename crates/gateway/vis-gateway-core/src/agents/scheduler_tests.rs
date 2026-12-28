@@ -96,7 +96,7 @@ impl Turns for Scheduler {
             turn_id: "parent-turn".into(),
             activation_id: "active".into(),
             route: None,
-            checkpoint: Some(ParentCheckpoint::defer(|| Some(json!([])))),
+            checkpoint: Some(ParentCheckpoint::defer(|| Some("[]".into()))),
         })
     }
 
