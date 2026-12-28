@@ -949,13 +949,8 @@ impl ProviderRoutes for Routes {
             }
         })
     }
-    fn session_pin(
-        &self,
-        id: String,
-        pin: Option<ModelPin>,
-        account: Option<String>,
-    ) -> ApiFuture<'_, ()> {
-        self.hooks.session_pin(id, pin, account)
+    fn session_pin(&self, id: String, pin: Option<ModelPref>) -> ApiFuture<'_, ()> {
+        self.hooks.session_pin(id, pin)
     }
     fn session_default(&self, session: &SessionFacts) -> ApiFuture<'_, Option<ModelPin>> {
         self.hooks

@@ -20,6 +20,7 @@ use vis_contract::{
         CouncilEntry, CouncilPing, CouncilPublication, CouncilReplay, CouncilThread,
         NewCouncilEntry,
     },
+    sessions::ModelPref,
     steps::Step,
     turns::{AttachmentAudience, Turn, TurnCost, TurnRole, TurnTokens},
 };
@@ -482,17 +483,14 @@ impl NativeStore {
         self.read(move |r| r.db.recent_root_sessions(limit))
     }
 
-    pub(crate) fn set_model_pin(
-        &self,
-        id: String,
-        pin: Option<ModelPin>,
-        account: Option<String>,
-    ) -> StoreFuture<'_, ()> {
+    pub(crate) fn set_model_pin(&self, id: String, pin: Option<ModelPref>) -> StoreFuture<'_, ()> {
         self.call(move |w| {
             if w.db.session_get(&id)?.is_some() {
-                let provider = pin.as_ref().map(|p| p.provider.as_str());
-                let model = pin.as_ref().map(|p| p.model.as_str());
-                w.db.session_set_model_pref(&id, provider, model, account.as_deref())?;
+                let pin = pin.as_ref();
+                let provider = pin.map(|p| p.provider.as_str());
+                let model = pin.map(|p| p.model.as_str());
+                let account = pin.and_then(|p| p.account.as_deref());
+                w.db.session_set_model_pref(&id, provider, model, account)?;
             }
             Ok(())
         })
@@ -1654,13 +1652,8 @@ impl Store for NativeStore {
             })
         })
     }
-    fn session_pin_model(
-        &self,
-        id: String,
-        pin: ModelPin,
-        account: Option<String>,
-    ) -> StoreFuture<'_, ()> {
-        self.set_model_pin(id, Some(pin), account)
+    fn session_pin_model(&self, id: String, pin: ModelPref) -> StoreFuture<'_, ()> {
+        self.set_model_pin(id, Some(pin))
     }
     fn session_patch(
         &self,

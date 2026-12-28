@@ -67,13 +67,8 @@ impl ProviderRoutes for Host {
         })
     }
 
-    fn session_pin(
-        &self,
-        _: String,
-        pin: Option<ModelPin>,
-        account: Option<String>,
-    ) -> ApiFuture<'_, ()> {
-        self.pin.replace(pin.map(|pin| pin_value(&pin, account)));
+    fn session_pin(&self, _: String, pin: Option<ModelPref>) -> ApiFuture<'_, ()> {
+        self.pin.replace(pin);
         Box::pin(async { Ok(()) })
     }
     fn reveal_secret(&self, _: String) -> ApiFuture<'_, Option<String>> {
@@ -140,22 +135,9 @@ impl Store for Host {
         })
     }
 
-    fn session_pin_model(
-        &self,
-        _: String,
-        pin: ModelPin,
-        account: Option<String>,
-    ) -> StoreFuture<'_, ()> {
-        self.pin.replace(Some(pin_value(&pin, account)));
+    fn session_pin_model(&self, _: String, pin: ModelPref) -> StoreFuture<'_, ()> {
+        self.pin.replace(Some(pin));
         Box::pin(async { Ok(()) })
-    }
-}
-
-fn pin_value(pin: &ModelPin, account: Option<String>) -> ModelPref {
-    ModelPref {
-        provider: pin.provider.clone(),
-        model: pin.model.clone(),
-        account,
     }
 }
 

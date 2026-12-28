@@ -68,13 +68,14 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
                 }
                 None => None,
             };
-            host.session_pin(found.session.id.clone(), pin.clone(), account.clone())
-                .await?;
-            json!(pin.map(|pin| ModelPref {
+            let pin = pin.map(|pin| ModelPref {
                 provider: pin.provider,
                 model: pin.model,
                 account,
-            }))
+            });
+            host.session_pin(found.session.id.clone(), pin.clone())
+                .await?;
+            json!(pin)
         };
         Ok(Response::json(
             200,

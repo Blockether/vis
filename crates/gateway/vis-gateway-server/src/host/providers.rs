@@ -8,6 +8,7 @@ use vis_config::{Config, ConfigError, ConfigSources, Tier};
 use vis_contract::{
     config::{DefaultModels, NetworkTimeouts},
     foreign::{self, trimmed, word},
+    sessions::ModelPref,
 };
 use vis_engine::driver::Run;
 use vis_gateway_core::{
@@ -352,13 +353,8 @@ impl HostHooks for Hooks {
         })
     }
 
-    fn session_pin(
-        &self,
-        id: String,
-        pin: Option<ModelPin>,
-        account: Option<String>,
-    ) -> ApiFuture<'_, ()> {
-        Box::pin(async move { Ok(self.store.set_model_pin(id, pin, account).await?) })
+    fn session_pin(&self, id: String, pin: Option<ModelPref>) -> ApiFuture<'_, ()> {
+        Box::pin(async move { Ok(self.store.set_model_pin(id, pin).await?) })
     }
 
     fn session_default(

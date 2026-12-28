@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 use vis_contract::{
     config::{ConfiguredModel, ConfiguredProvider, DefaultModels},
     provider::{AuthStatus, LimitsReport, PricingSource},
+    sessions::ModelPref,
 };
 use vis_gateway_core::{
     ApiError,
@@ -93,12 +94,7 @@ pub trait HostHooks: Send + Sync {
     fn configured_fleet(&self) -> ApiFuture<'_, Option<ProviderConfig>> {
         Box::pin(async { Ok(None) })
     }
-    fn session_pin(
-        &self,
-        _id: String,
-        _pin: Option<ModelPin>,
-        _account: Option<String>,
-    ) -> ApiFuture<'_, ()> {
+    fn session_pin(&self, _id: String, _pin: Option<ModelPref>) -> ApiFuture<'_, ()> {
         Box::pin(async {
             Err(ApiError::new(
                 503,

@@ -418,13 +418,7 @@ pub(super) fn create<'a>(
         let mut facts = created.facts;
         let sid = &facts.session.id;
         if let Some(pref) = model {
-            let pin = ModelPin {
-                provider: pref.provider.clone(),
-                model: pref.model.clone(),
-            };
-            store
-                .session_pin_model(sid.clone(), pin, pref.account.clone())
-                .await?;
+            store.session_pin_model(sid.clone(), pref.clone()).await?;
             facts.session.model_pref = Some(pref);
         }
         if !include.0.is_empty() {

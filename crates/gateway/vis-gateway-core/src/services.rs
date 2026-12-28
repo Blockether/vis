@@ -959,13 +959,8 @@ pub trait ProviderRoutes: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// Pin the session to `pin`, and to `account` of its provider when the person chose one.
-    fn session_pin(
-        &self,
-        _id: String,
-        _pin: Option<ModelPin>,
-        _account: Option<String>,
-    ) -> ApiFuture<'_, ()> {
+    /// Pin the session to the model that the person chose. `None` goes back to Auto.
+    fn session_pin(&self, _id: String, _pin: Option<ModelPref>) -> ApiFuture<'_, ()> {
         unavailable_provider_route()
     }
 

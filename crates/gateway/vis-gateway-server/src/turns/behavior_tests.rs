@@ -19,6 +19,7 @@ use std::{
 use vis_contract::{
     agents::{Agent, AgentCreate, AgentRole, AgentStatus},
     calls::StoredCall,
+    sessions::ModelPref,
     voice::{SpeechDirection, SpeechJob},
 };
 use vis_engine::{
@@ -910,10 +911,7 @@ fn choosing_auto_starts_at_the_top_of_the_order() {
             "revision":before["revision"],"changes":[{"id":"model_routing","action":"value","value":order}]})).await;
         assert_eq!(code, 200, "{saved}");
         // PATCH /v1/sessions/:sid/model with no model writes this.
-        h.store
-            .set_model_pin(sid.clone(), None, None)
-            .await
-            .unwrap();
+        h.store.set_model_pin(sid.clone(), None).await.unwrap();
         script.reply("two");
         let turn = h.submit(&sid, json!({"request":"again"})).await;
         let tid = turn["turn_id"].as_str().unwrap();
@@ -1005,12 +1003,9 @@ fn a_pinned_child_runs_on_its_pin() {
         .unwrap();
         let child = child_of(&h, &parent, checkpoint).await;
         // PATCH /v1/sessions/:sid/model writes this.
-        let pin = ModelPin {
-            provider: "test".into(),
-            model: "second".into(),
-        };
+        let pin = ModelPref::new("test".into(), "second".into());
         h.store
-            .set_model_pin(child.clone(), Some(pin), None)
+            .set_model_pin(child.clone(), Some(pin))
             .await
             .unwrap();
         script.reply("one");
