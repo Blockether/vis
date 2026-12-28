@@ -90,18 +90,17 @@ impl LaunchPolicy {
             .launch_ops
             .iter()
             .map(|op| {
-                let (kind, target, value, hard) = match *op {
-                    LaunchOp::SetPgid => (1, 0, 0, 0),
-                    LaunchOp::Umask(mask) => (2, 0, i64::from(mask), 0),
+                Ok(match *op {
+                    LaunchOp::SetPgid => LaunchStep::set_pgid(),
+                    LaunchOp::Umask(mask) => LaunchStep::umask(mask),
                     LaunchOp::SetRlimit {
                         resource,
                         soft,
                         hard,
-                    } => (3, resource, limit(soft)?, limit(hard)?),
-                    LaunchOp::ResetSignal(signal) => (4, signal, 0, 0),
-                    LaunchOp::Nice(step) => (5, 0, i64::from(step), 0),
-                };
-                Ok(LaunchStep::new(kind, target, value, hard))
+                    } => LaunchStep::rlimit(resource, limit(soft)?, limit(hard)?),
+                    LaunchOp::ResetSignal(signal) => LaunchStep::reset_signal(signal),
+                    LaunchOp::Nice(step) => LaunchStep::nice(step),
+                })
             })
             .collect::<io::Result<_>>()?;
         self.fds = profile
@@ -925,11 +924,11 @@ mod tests {
         assert_eq!(
             launch.ops,
             [
-                LaunchStep::new(1, 0, 0, 0),
-                LaunchStep::new(2, 0, 0o077, 0),
-                LaunchStep::new(3, 4, 0, 10),
-                LaunchStep::new(4, 13, 0, 0),
-                LaunchStep::new(5, 0, 5, 0),
+                LaunchStep::set_pgid(),
+                LaunchStep::umask(0o077),
+                LaunchStep::rlimit(4, 0, 10),
+                LaunchStep::reset_signal(13),
+                LaunchStep::nice(5),
             ]
         );
         assert_eq!(

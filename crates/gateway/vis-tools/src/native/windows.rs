@@ -1369,17 +1369,17 @@ fn check_handle_values(values: &[i32]) -> Result<(), Error> {
 fn windows_launch_ops(ops: &[LaunchOp]) -> Result<Vec<LaunchStep>, Error> {
     ops.iter()
         .map(|op| {
-            let (kind, target, value, hard) = match *op {
-                LaunchOp::Setpgid {} => (1, 0, 0, 0),
-                LaunchOp::Umask { value: mask } => (2, 0, i64::from(mask), 0),
-                LaunchOp::Nice { value: step } => (5, 0, i64::from(step), 0),
-                LaunchOp::ResetSignal { signal } => (4, signal, 0, 0),
+            Ok(match *op {
+                LaunchOp::Setpgid {} => LaunchStep::set_pgid(),
+                LaunchOp::Umask { value: mask } => LaunchStep::umask(mask),
+                LaunchOp::Nice { value: step } => LaunchStep::nice(step),
+                LaunchOp::ResetSignal { signal } => LaunchStep::reset_signal(signal),
                 LaunchOp::Setrlimit {
                     resource,
                     soft,
                     hard,
                 } => {
-                    let target = match resource {
+                    let resource = match resource {
                         Rlimit::Cpu => 0,
                         Rlimit::Fsize => 1,
                         Rlimit::Core => 4,
@@ -1406,10 +1406,9 @@ fn windows_launch_ops(ops: &[LaunchOp]) -> Result<Vec<LaunchStep>, Error> {
                     if soft > hard {
                         return Err(Error::tool("setrlimit: the soft limit is above the hard limit."));
                     }
-                    (3, target, soft, hard)
+                    LaunchStep::rlimit(resource, soft, hard)
                 }
-            };
-            Ok(LaunchStep::new(kind, target, value, hard))
+            })
         })
         .collect()
 }
@@ -1542,11 +1541,11 @@ mod tests {
         assert_eq!(
             steps,
             [
-                LaunchStep::new(1, 0, 0, 0),
-                LaunchStep::new(2, 0, 0o22, 0),
-                LaunchStep::new(5, 0, 3, 0),
-                LaunchStep::new(4, 15, 0, 0),
-                LaunchStep::new(3, 7, 256, 256)
+                LaunchStep::set_pgid(),
+                LaunchStep::umask(0o22),
+                LaunchStep::nice(3),
+                LaunchStep::reset_signal(15),
+                LaunchStep::rlimit(7, 256, 256)
             ]
         );
         let unlimited = LaunchOp::Setrlimit {
