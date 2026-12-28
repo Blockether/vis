@@ -275,8 +275,15 @@
   height: calc(--spacing(9) + 1px);
   padding-left: var(--layout-gutter);
   border-top: 1px solid var(--picker-rule);
-  /* A gap before the slider. The slider keeps its place, so its mark stays under the models. */
-  box-shadow: inset calc(-1 * var(--layout-sm)) 0 var(--picker-tint);
+
+  /* The rule of the column, stronger here: the plain one is lost beside the light of the slider. */
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0 -1px 0 auto;
+    width: 1px;
+    background: color-mix(in oklab, var(--vis-color-fg) 45%, var(--color-panel));
+  }
   background: color-mix(in oklab, var(--color-accent-edge) 12%, var(--color-panel));
   color: var(--color-accent-ink);
 
