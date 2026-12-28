@@ -475,6 +475,8 @@ p + .markdown-list {
 }
 
 .markdown-list > li {
+  --item-column: var(--layout-marker);
+
   position: relative;
   padding-left: var(--layout-marker);
 }
@@ -531,6 +533,8 @@ p + .markdown-list {
 /* The list sizes its own marker column: "9." fits three characters, "10." four and
    "100." five, and every item in one list hangs off the same column. */
 ol.markdown-list > li {
+  --item-column: var(--marker-column, var(--layout-counter));
+
   padding-left: var(--marker-column, var(--layout-counter));
 }
 
@@ -539,9 +543,11 @@ ol.markdown-list > li::before {
 }
 
 /* A list inside an item continues that item: it keeps the item spacing, not the margins
-   of a block. */
+   of a block. A number is wider than a dot, so without the shift a list below "1." would
+   go further in than a list below a point. */
 .markdown-list > li > .markdown-list {
   margin-block: var(--layout-hairline) 0;
+  margin-left: calc(var(--layout-marker) - var(--item-column));
 }
 
 /* A table or code beside a list or inside an item continues the list, so the space around it
@@ -585,7 +591,8 @@ ol.markdown-list > li::before {
 .markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
   --list-gutter: 0px;
   --list-indent: var(--layout-marker);
-  margin-left: calc(var(--list-gutter) + var(--list-indent) + var(--last-sublist, 0px));
+  --list-shift: 0px;
+  margin-left: calc(var(--list-gutter) + var(--list-indent) + var(--list-shift) + var(--last-sublist, 0px));
 
   @variant mouse {
     --list-gutter: var(--layout-xs);
@@ -600,6 +607,18 @@ ol.markdown-list > li::before {
 ol.markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
 ol.markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
   --list-indent: var(--layout-counter);
+}
+
+/* A figure after a nested list moves with that list. */
+.markdown-list > li > .markdown-list + :is([aria-label="Table"], [data-mermaid-block]),
+.markdown-list > li > .markdown-list + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-shift: calc(var(--layout-marker) - var(--item-column));
+}
+
+/* A sublist starts one marker in, also below a number. */
+ol.markdown-list:has(> li:last-child > .markdown-list:last-child) + [data-mermaid-block],
+ol.markdown-list:has(> li:last-child > .markdown-list:last-child) + [data-mermaid-block] + p:has(> em:only-child) {
+  --list-indent: var(--layout-marker);
 }
 
 /* A trailing sublist puts the final point one marker further in. */

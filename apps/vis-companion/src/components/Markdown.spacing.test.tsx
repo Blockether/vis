@@ -37,3 +37,13 @@ it('keeps a table or code close to the points around it', () => {
     expect(getComputedStyle(figure.nextElementSibling!).marginTop).toBe(space);
   }
 });
+
+// User report: a list below "1." went further in than a list below a point.
+it('moves each nested list in by one marker, whatever the marker of its item is', () => {
+  const item = css.match(/\.markdown-list > li \{[^}]*\}/)?.[0];
+  const numbered = css.match(/ol\.markdown-list > li \{[^}]*\}/)?.[0];
+  const nested = css.match(/\.markdown-list > li > \.markdown-list \{[^}]*\}/)?.[0];
+  expect(item).toContain('--item-column: var(--layout-marker);');
+  expect(numbered).toContain('--item-column: var(--marker-column, var(--layout-counter));');
+  expect(nested).toContain('margin-left: calc(var(--layout-marker) - var(--item-column));');
+});
