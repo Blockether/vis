@@ -21,4 +21,7 @@ it('spaces its icons like the composer', () => {
   const footer = screen.getByRole('button', { name: 'Attach files' }).closest('footer');
   expect(footer).toHaveClass('icon-row', 'py-(--layout-sm)');
   expect(footer).not.toHaveClass('gap-(--layout-gap)');
+  // The close mark stands one gutter from the corner, as the icons below it do.
+  expect(screen.getByRole('button', { name: 'Cancel' }).parentElement)
+    .toHaveClass('right-(--layout-gutter)', 'top-(--layout-gutter)');
 });

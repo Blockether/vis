@@ -5573,7 +5573,7 @@ function InlineChip({
             aria-label={`Close ${label}`}
             size="sm"
             onClick={close}
-            className="absolute right-1 top-1 z-10"
+            className="absolute right-(--layout-gutter) top-(--layout-gutter) z-10"
           />
           {children}
         </PopoverContent>

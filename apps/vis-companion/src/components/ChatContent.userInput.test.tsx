@@ -248,7 +248,7 @@ describe('a queued message delivered into the turn', () => {
     // No header and no copy: the chip names the paste, and close is the one control.
     expect(panel.textContent).not.toContain('Pasted #1');
     expect(panel.querySelector('[data-slot="copy-button"]')).toBeNull();
-    expect(panel.querySelector('[data-slot="close-button"]')).not.toBeNull();
+    expect(panel.querySelector('[data-slot="close-button"]')).toHaveClass('right-(--layout-gutter)', 'top-(--layout-gutter)');
     const lines = Array.from(panel.querySelectorAll('[data-paste-body] > :not(:has([data-slot]))'), (line) => line.textContent);
     expect(chip.querySelector('code')?.textContent).toBe(paste);
     expect(lines).toEqual(['Problem: crash', 'Actual: blank window']);
