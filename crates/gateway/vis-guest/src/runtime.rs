@@ -232,6 +232,8 @@ pub struct Evaluation {
     pub settled: bool,
 }
 
+/// Why a runtime request or a host call failed. The worker protocol and the session
+/// protocol send this same object; `data` is `None` when there are no more details.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fault {
