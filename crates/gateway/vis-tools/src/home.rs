@@ -1,6 +1,5 @@
 //! Show the user home as `~` in text that the model or the user reads.
 
-use serde_json::Value;
 use std::{borrow::Cow, path::Path};
 
 /// Shorten a path label, not an arbitrary string or a path used for I/O.
@@ -41,24 +40,19 @@ pub fn tilde(text: &str, home: &Path) -> String {
     out
 }
 
-/// Show the home as `~` in an error. File text stays exact, so an edit can match it.
-pub fn tilde_result(result: &mut crate::HostResult, home: &Path) {
-    let text = match result {
-        crate::HostResult::Error { error, .. } => error,
-        crate::HostResult::Value { value } => {
-            let Some(Value::String(text)) = value.pointer_mut("/__vis_file_error__/message") else {
-                return;
-            };
-            text
+impl crate::Error {
+    /// Show the home as `~` in the message. File text stays exact, so an edit can match it.
+    pub(crate) fn with_tilde(mut self, home: Option<&Path>) -> Self {
+        if let Some(home) = home {
+            self.message = tilde(&self.message, home);
         }
-    };
-    *text = tilde(text, home);
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn the_home_reads_as_a_tilde_in_errors() {
@@ -72,21 +66,7 @@ mod tests {
             tilde("/Users/ann2/x, /Users/ann.bak, /Users/ann,", home),
             "/Users/ann2/x, /Users/ann.bak, ~,"
         );
-        let mut error = crate::HostResult::Error {
-            error: "/Users/ann/secret: denied".into(),
-            error_data: None,
-            cancelled: None,
-        };
-        tilde_result(&mut error, home);
-        assert!(
-            matches!(error, crate::HostResult::Error { ref error, .. } if error == "~/secret: denied")
-        );
-        let mut value = crate::HostResult::Value {
-            value: json!({"out":"/Users/ann/a"}),
-        };
-        tilde_result(&mut value, home);
-        assert!(
-            matches!(value, crate::HostResult::Value { ref value } if value["out"] == "/Users/ann/a")
-        );
+        let denied = crate::Error::tool("/Users/ann/secret: denied");
+        assert_eq!(denied.with_tilde(Some(home)).message, "~/secret: denied");
     }
 }

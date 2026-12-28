@@ -7,7 +7,8 @@
 use crate::host::callbacks::{McpKind, McpTool, secrets::MARKER};
 use serde_json::{Map, Value, json};
 use std::{cmp::Reverse, sync::Arc};
-use vis_codec::lock::Lock;
+use vis_codec::{lock::Lock, wire::json_len};
+use vis_contract::runtime::{SessionTool, ToolParameter};
 use vis_guest::{
     HostResult,
     native::{CallbackCancel, HostCalls, HostFailure, HostRequest},
@@ -107,10 +108,14 @@ pub(super) fn fit(servers: Vec<Server>, room: usize) -> Bound {
 /// The bytes of these tools in a configure frame.
 fn size(tools: &[McpTool]) -> usize {
     let bytes = |tool: &McpTool| {
-        let path: Vec<_> = tool.id.split('.').collect();
-        let doc = format!("{}\n\n{}", tool.summary, tool.detail);
-        let row = json!({"id":tool.id,"path":path,"params":tool.params,"doc":doc});
-        row.to_string().len().saturating_add(1)
+        let row = SessionTool {
+            id: tool.id.clone(),
+            path: tool.id.split('.').map(str::to_owned).collect(),
+            params: tool.params.clone(),
+            doc: Some(format!("{}\n\n{}", tool.summary, tool.detail)),
+        };
+        // One byte is the comma to the next row.
+        json_len(&row).saturating_add(1)
     };
     tools.iter().map(bytes).sum()
 }
@@ -142,8 +147,8 @@ fn open(server: &Server) -> Vec<McpTool> {
                 tool: String::new(),
                 kind,
                 params: vec![
-                    json!({"name":"name","kind":"positional_or_keyword","required":true}),
-                    json!({"name":"arguments","kind":"positional_or_keyword","required":false}),
+                    ToolParameter::new("name", true),
+                    ToolParameter::new("arguments", false),
                 ],
                 rest: None,
             })
@@ -179,12 +184,8 @@ fn call(tool: &McpTool) -> String {
     let needed: Vec<String> = tool
         .params
         .iter()
-        .filter(|param| {
-            param
-                .get("required")
-                .is_some_and(|required| *required == true)
-        })
-        .filter_map(|param| Some(format!("{}: ...", param.get("name")?)))
+        .filter(|param| param.required)
+        .map(|param| format!("\"{}\": ...", param.name))
         .collect();
     if needed.is_empty() {
         format!("{head})")

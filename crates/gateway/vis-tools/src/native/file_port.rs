@@ -12,6 +12,7 @@ use std::{
     path::Path,
     sync::Mutex,
 };
+use vis_contract::runtime::FileErrorKind;
 
 #[cfg(unix)]
 use std::{ffi::OsStr, path::Component};
@@ -41,25 +42,26 @@ impl<'a> NativeFiles<'a> {
 pub(super) fn path_error(error: Errno, shown: &str) -> Error {
     match error {
         Errno::NOENT => Error::file(
-            "FileNotFoundError",
+            FileErrorKind::FileNotFoundError,
             format!("[Errno 2] No such file or directory: '{shown}'"),
         ),
         Errno::ISDIR => Error::file(
-            "IsADirectoryError",
+            FileErrorKind::IsADirectoryError,
             format!("[Errno 21] Is a directory: '{shown}'"),
         ),
         Errno::NOTDIR => Error::file(
-            "NotADirectoryError",
+            FileErrorKind::NotADirectoryError,
             format!("[Errno 20] Not a directory: '{shown}'"),
         ),
         Errno::ACCESS | Errno::PERM => Error::file(
-            "PermissionError",
+            FileErrorKind::PermissionError,
             format!("[Errno 13] Permission denied: '{shown}'"),
         ),
-        Errno::INVAL | Errno::NAMETOOLONG => {
-            Error::file("ValueError", format!("Invalid path: '{shown}'"))
-        }
-        _ => Error::file("OSError", format!("{shown}: {error}")),
+        Errno::INVAL | Errno::NAMETOOLONG => Error::file(
+            FileErrorKind::ValueError,
+            format!("Invalid path: '{shown}'"),
+        ),
+        _ => Error::file(FileErrorKind::OSError, format!("{shown}: {error}")),
     }
 }
 
@@ -195,7 +197,7 @@ fn live(
 #[cfg(unix)]
 fn open(grant: &PathGrant, write: bool) -> Result<Opened, Error> {
     open_file(Path::new(&grant.path), write).map_err(|error| match error {
-        Errno::OPNOTSUPP => Error::file("ValueError", "Give a regular file path."),
+        Errno::OPNOTSUPP => Error::file(FileErrorKind::ValueError, "Give a regular file path."),
         Errno::STALE => Error::changed(&grant.display),
         _ => path_error(error, &grant.path),
     })
@@ -247,7 +249,7 @@ fn open(grant: &PathGrant, write: bool) -> Result<Opened, Error> {
 }
 
 fn io_error(error: std::io::Error, path: &str) -> Error {
-    Error::file("OSError", format!("{path}: {error}"))
+    Error::file(FileErrorKind::OSError, format!("{path}: {error}"))
 }
 
 impl Opened {
@@ -441,7 +443,7 @@ impl EditFile for Edit<'_> {
         };
         if !allowed(parent_name) || !allowed(temp_name) {
             return Err(Error::file(
-                "PermissionError",
+                FileErrorKind::PermissionError,
                 "edit: atomic replacement requires directory write access",
             ));
         }

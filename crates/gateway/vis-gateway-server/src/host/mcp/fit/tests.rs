@@ -3,6 +3,7 @@ use crate::host::{
     callbacks::Bindings,
     runtime::{bindings, catalog},
 };
+use vis_contract::runtime::ToolParameterKind;
 use vis_guest::{CallId, HostArguments, Namespace, runtime::ToolBinding};
 
 /// A server with `count` tools of six fields, each with `prose` bytes of help.
@@ -17,11 +18,14 @@ fn server(alias: &str, count: usize, prose: usize) -> Server {
             .enumerate()
             .map(|(at, name)| {
                 let kind = if at < 2 {
-                    "positional_or_keyword"
+                    ToolParameterKind::PositionalOrKeyword
                 } else {
-                    "keyword_only"
+                    ToolParameterKind::KeywordOnly
                 };
-                json!({"name":name,"kind":kind,"required":at < 2})
+                ToolParameter {
+                    kind,
+                    ..ToolParameter::new(*name, at < 2)
+                }
             })
             .collect(),
         summary: format!("Create issue {i}."),

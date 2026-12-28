@@ -321,7 +321,7 @@ fn a_literal_number_marker_reaches_the_host_as_a_map() {
         assert!(reply.finish(Ok(Value::Null)));
         assert!(eval.join().unwrap().reusable);
     });
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -336,16 +336,19 @@ fn a_configure_request_has_its_own_byte_limit() {
         peer.recv("shutdown");
     });
     let tools = |size: usize| {
-        let tool = json!({"id":"a","path":["a"],"params":[],"doc":"x".repeat(size)});
-        Some(json!([tool]))
+        let tool = SessionTool::new("a".into(), vec!["a".into()], Vec::new());
+        [SessionTool {
+            doc: Some("x".repeat(size)),
+            ..tool
+        }]
     };
     let error = session
-        .configure(2, json!({"cwd":"."}), tools(4096), deadline())
+        .configure(2, &json!({"cwd":"."}), Some(&tools(4096)), deadline())
         .unwrap_err();
     assert_eq!(error.to_string(), "session byte limit exceeded");
     // The limit is only for this request.
     let report = session.eval(&"x".repeat(8192), None, FOREGROUND).unwrap();
     assert!(report.reusable);
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }

@@ -769,13 +769,13 @@
     "page_next": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"door": {"$ref": "#/$defs/operation_name", "const": "page_next"}, "token": {"$ref": "#/$defs/page_token"}},
+      "properties": {"door": {"const": "page_next"}, "token": {"$ref": "#/$defs/page_token"}},
       "required": ["door", "token"]
     },
     "page_all": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"door": {"$ref": "#/$defs/operation_name", "const": "page_all"}, "token": {"$ref": "#/$defs/page_token"}},
+      "properties": {"door": {"const": "page_all"}, "token": {"$ref": "#/$defs/page_token"}},
       "required": ["door", "token"]
     },
     "page_all_request": {
@@ -819,8 +819,9 @@
             "next_offset": {
               "description": "Use one offset for a single list or one entry per path for a batch. A null entry means that path has no next page. Use next to decide whether to make another call.",
               "oneOf": [
-                {"type": ["integer", "null"]},
-                {"type": "array", "items": {"type": ["integer", "null"]}}
+                {"type": "null"},
+                {"type": "integer", "minimum": 0},
+                {"type": "array", "items": {"type": ["integer", "null"], "minimum": 0}}
               ]
             },
             "next": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/page_next"}]},

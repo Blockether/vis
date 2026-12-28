@@ -268,21 +268,20 @@ fn file_verb_fixture() {
             continue;
         }
         let expect = &case["expect"];
-        let error = match expect["error_type"].as_str() {
-            Some("FileNotFoundError") => Some(Error::file(
-                "FileNotFoundError",
-                expect["message"].as_str().unwrap(),
-            )),
-            Some("IsADirectoryError") => Some(Error::file(
-                "IsADirectoryError",
-                expect["message"].as_str().unwrap(),
-            )),
-            Some("PermissionError") => Some(Error::file(
-                "PermissionError",
-                expect["message"].as_str().unwrap(),
-            )),
-            _ => None,
-        };
+        // The file gives these errors. The verb makes the others itself.
+        let given = expect["error_type"]
+            .as_str()
+            .and_then(FileErrorKind::from_wire);
+        let error = given
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    FileErrorKind::FileNotFoundError
+                        | FileErrorKind::IsADirectoryError
+                        | FileErrorKind::PermissionError
+                )
+            })
+            .map(|kind| Error::file(kind, expect["message"].as_str().unwrap()));
         let file = file(&case["file"], error);
         let ids = Ids::default();
         let mut tools = Tools::new(&file, &TestPolicy, &ids);

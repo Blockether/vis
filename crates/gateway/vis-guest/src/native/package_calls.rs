@@ -2,10 +2,11 @@
 
 use crate::runtime::{
     Object,
-    services::{FILES, SESSION_GREP},
+    services::{FILES, RefusedAttachment, RefusedVersion, SESSION_GREP},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vis_contract::runtime::FileErrorEnvelope;
 
 pub use crate::runtime::services::{SESSION_ASK_FORM, file_bindings};
 
@@ -111,29 +112,25 @@ pub fn arguments(
     Some((Some(*name), args, kwargs))
 }
 
-/// The answer of an attachment read that the host refused.
-#[derive(Deserialize)]
-struct Refused {
-    version_error: Option<String>,
-    message: Option<String>,
-}
-
 pub fn result(name: Option<&str>, value: Value) -> Option<Value> {
     match name {
         Some("__vis_attach_page__") => {
             let decoded: Value = serde_json::from_str(value.as_str()?).ok()?;
-            match decoded.get("error") {
-                Some(error) => Some(json!({"__vis_file_error__":error})),
-                None => Some(decoded),
-            }
+            Some(match RefusedAttachment::deserialize(&decoded) {
+                Ok(RefusedAttachment { error }) => json!(FileErrorEnvelope {
+                    vis_file_error__: error,
+                }),
+                Err(_) => decoded,
+            })
         }
         Some(
             "__vis_get_attachment__" | "__vis_read_attachment__" | "__vis_reinspect_attachment__",
         ) if value.is_object() => {
-            let refused = Refused::deserialize(value).ok()?;
-            Some(json!({"__vis_file_error__":{
-                "kind": refused.version_error, "message": refused.message
-            }}))
+            let refused = RefusedVersion::deserialize(value).ok()?;
+            Some(json!(FileErrorEnvelope::new(
+                refused.version_error,
+                refused.message
+            )))
         }
         Some("__vis_get_attachment__") => serde_json::from_str(value.as_str()?).ok(),
         _ => Some(value),
@@ -163,7 +160,7 @@ mod tests {
             .into_iter()
             .find(|b| b.tool == "session.visualize")
             .unwrap();
-        assert_eq!(binding.contract["parameters"][0]["name"], "html");
+        assert_eq!(binding.parameters[0].name, "html");
         assert!(binding.summary.contains("data-variant"));
         let call =
             |input: Value| arguments("session.visualize", input.as_object().unwrap().clone());
@@ -196,8 +193,11 @@ mod tests {
             Some(json!({"id":"test"}))
         );
         assert_eq!(
-            result(door, json!(r#"{"error":{"kind":"TypeError"}}"#)),
-            Some(json!({"__vis_file_error__":{"kind":"TypeError"}}))
+            result(
+                door,
+                json!(r#"{"error":{"kind":"TypeError","message":"bad"}}"#)
+            ),
+            Some(json!({"__vis_file_error__":{"kind":"TypeError","message":"bad"}}))
         );
         let options =
             Object::from_iter([("target".into(), json!("a")), ("version".into(), json!(-1))]);
@@ -213,7 +213,7 @@ mod tests {
             .into_iter()
             .find(|b| b.tool == "session.grep")
             .expect("A session binds the file search");
-        assert_eq!(grep.contract["parameters"][0]["kind"], "var_keyword");
+        assert_eq!(grep.parameters[0].kind.wire(), "var_keyword");
         let spec = json!({"query":["fn main"],"paths":["src"],"is_literal":true});
         let (door, args, kwargs) =
             arguments("session.grep", spec.as_object().unwrap().clone()).unwrap();

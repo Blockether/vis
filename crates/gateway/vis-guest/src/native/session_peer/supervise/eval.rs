@@ -1,4 +1,4 @@
-use super::*;
+use super::{request::Source, *};
 
 impl Session {
     /// Register a cancellable eval before encoding or handing it to the writer.
@@ -73,23 +73,16 @@ impl Session {
             (state.revision, state.limits)
         };
         let bulk = source.len() > limits.source_inline_bytes;
-        let body = if bulk {
-            json!({"blob":bulk::seal(source.as_bytes())})
-        } else {
-            json!({"text":source})
+        let request = Request::Eval {
+            revision,
+            source: if bulk {
+                Source::Blob(bulk::seal(source.as_bytes()))
+            } else {
+                Source::Text(source)
+            },
+            name,
         };
-        let mut fields = Map::from_iter([
-            ("id".into(), id.into()),
-            ("op".into(), "eval".into()),
-            ("revision".into(), revision.into()),
-            ("source".into(), body),
-        ]);
-        if let Some(name) = name {
-            fields.insert("name".into(), name.into());
-        }
-        let frame = Value::Object(fields);
-        wire::validate("eval", &frame)?;
-        let bytes = wire::encode(&frame, limits)?;
+        let bytes = request.encode(id, limits)?;
         {
             let mut state = self.core.state();
             state.check_open()?;
@@ -98,7 +91,7 @@ impl Session {
                 return Ok(());
             }
             eval.source_offset = bulk.then_some(0);
-            state.register(id, "eval_reply", bytes);
+            state.register(id, request.reply(), bytes);
             state.used = true;
             self.core.changed.notify_all();
         }
@@ -243,10 +236,8 @@ fn cancel_eval(state: &mut State, reason: InterruptReason) -> Result<bool> {
     if sent {
         calls::abort_all(state)?;
         let irq = state.next()?;
-        let bytes = wire::encode(
-            &json!({"id":irq,"op":"interrupt","eval":id,"reason":reason.wire()}),
-            state.limits,
-        )?;
+        let request = Request::Interrupt { eval: id, reason };
+        let bytes = request.encode(irq, state.limits)?;
         state.urgent(Message {
             request: Some(irq),
             bytes,
@@ -254,7 +245,7 @@ fn cancel_eval(state: &mut State, reason: InterruptReason) -> Result<bool> {
         state.pending.insert(
             irq,
             Pending {
-                def: "cancel_reply",
+                def: request.reply(),
                 sent: false,
                 result: None,
             },

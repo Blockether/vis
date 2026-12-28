@@ -48,13 +48,13 @@ impl Processes for Fake<'_> {
     fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
         if r.command == "vis-no-jail-profile" {
             return Err(Error::file(
-                "FileNotFoundError",
+                FileErrorKind::FileNotFoundError,
                 "compile profile: missing parent",
             ));
         }
         if r.command == "vis-no-such-program" {
             return Err(Error::file(
-                "FileNotFoundError",
+                FileErrorKind::FileNotFoundError,
                 crate::shell::PROGRAM_NOT_FOUND,
             ));
         }
@@ -711,7 +711,7 @@ fn sdk_shell_missing_cwd_is_public() {
         }
         fn path(&self, _: &Caller, _: Access, _: &str) -> Result<PathGrant, Error> {
             Err(Error::file(
-                "FileNotFoundError",
+                FileErrorKind::FileNotFoundError,
                 "Cannot find /private/fixture",
             ))
         }

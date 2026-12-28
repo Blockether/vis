@@ -11,7 +11,11 @@ use vis_contract::{
     foreign,
     nullable::Nullable,
     refs::Ref,
-    shell::{LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream, ShellText},
+    runtime::FileErrorKind,
+    shell::{
+        Interpreter, LaunchOp, ShellRange, ShellResult, ShellStage, ShellStatus, ShellStream,
+        ShellText,
+    },
     task::TaskState,
 };
 
@@ -360,7 +364,7 @@ fn command_slug(command: &str) -> String {
 }
 
 /// A count of bytes or characters on the wire.
-fn wide(count: usize) -> u64 {
+pub(crate) fn wide(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
@@ -808,22 +812,24 @@ fn wait_first(
         .filter(|list| !list.is_empty())
         .ok_or_else(|| {
             typed(
-                "TypeError",
+                FileErrorKind::TypeError,
                 "wait takes a host handle or a nonempty list of host handles",
             )
         })?;
     let tasks = list
         .iter()
         .map(|handle| {
-            tools
-                .tasks
-                .admit(caller, handle)
-                .map_err(|_| typed("ValueError", "The Task does not belong to this session."))
+            tools.tasks.admit(caller, handle).map_err(|_| {
+                typed(
+                    FileErrorKind::ValueError,
+                    "The Task does not belong to this session.",
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     if timeout.is_null() {
         return Err(typed(
-            "TypeError",
+            FileErrorKind::TypeError,
             "wait needs a timeout for a shell handle: wait(sh, timeout=seconds)",
         ));
     }
@@ -832,7 +838,8 @@ fn wait_first(
     } else {
         "Give a time limit in seconds or nil."
     };
-    let millis = seconds(timeout, message).map_err(|e| Error::file("ValueError", e.message))?;
+    let millis =
+        seconds(timeout, message).map_err(|e| Error::file(FileErrorKind::ValueError, e.message))?;
     let (clock, processes) = wall_and_processes(tools)?;
     let states = settle_first(tools, &tasks, millis)?;
     let mut settled = Settled {
@@ -903,7 +910,17 @@ fn read_text(
     Ok(part)
 }
 
-fn read_bytes(snap: &ProcessSnapshot, range: &ByteRange) -> Result<Value, Error> {
+/// One part of the raw bytes of a stream.
+#[derive(Serialize)]
+struct StreamBytes {
+    base64: String,
+    /// The offset after this part.
+    next: usize,
+    /// The process ended, and this part has its last byte.
+    eof: bool,
+}
+
+fn read_bytes(snap: &ProcessSnapshot, range: &ByteRange) -> Result<StreamBytes, Error> {
     use base64::Engine as _;
     let stream = range.stream.of(snap);
     if range.offset > stream.len() {
@@ -914,8 +931,11 @@ fn read_bytes(snap: &ProcessSnapshot, range: &ByteRange) -> Result<Value, Error>
         .map_err(|error| log_error(&error))?;
     let next = range.offset.saturating_add(chunk.len());
     let eof = next == stream.len() && !matches!(snap.state, ProcessState::Running);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(chunk);
-    Ok(json!({"base64":encoded,"next":next,"eof":eof}))
+    Ok(StreamBytes {
+        base64: base64::engine::general_purpose::STANDARD.encode(chunk),
+        next,
+        eof,
+    })
 }
 
 fn cancel(tools: &crate::Tools<'_>, task: &Task) -> Result<bool, Error> {
@@ -989,8 +1009,40 @@ struct Shown {
 }
 
 /// The answer `session.shell` gives for a task, reused by `get`.
-fn described(task: &Task, result: &ShellResult) -> Value {
-    json!({"snapshot":result,"id":task.id,"name":title(task),"token":task.token})
+#[derive(Serialize)]
+struct Described<'a, S> {
+    snapshot: S,
+    id: &'a str,
+    name: String,
+    token: &'a str,
+}
+
+impl<'a, S> Described<'a, S> {
+    fn of(task: &'a Task, snapshot: S) -> Self {
+        Self {
+            snapshot,
+            id: &task.id,
+            name: title(task),
+            token: &task.token,
+        }
+    }
+}
+
+/// The handle that the `bash` verb gives for a task.
+#[derive(Serialize)]
+struct Launched<'a> {
+    id: &'a str,
+    kind: TaskKind,
+    name: String,
+    snapshot: ShellResult,
+    token: &'a str,
+    restore_key: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TaskKind {
+    Shell,
 }
 
 /// Show the home as `~` in a result that has no text beside it.
@@ -1016,18 +1068,57 @@ fn named(
         .ok_or_else(|| Error::tool(format!("No shell '{id}' in this session.")))
 }
 
-/// A finished task whose process the host no longer holds, usually after a restart.
-fn unavailable(task: &Task) -> Value {
-    let note = "This host no longer holds the process. Its log stays. Nothing can be read, sent, waited for or cancelled.";
-    json!({
-        "snapshot":{
-            "stage":"get","shell":powershell::INTERPRETER,"id":task.alias,"cwd":task.request.cwd.path,
-            "command":task.request.command,"status":"unavailable","pid":0,"exit":null,
-            "duration_ms":null,"uptime_ms":0,"started_at":task.started.started_at,"finished_at":null,
-            "already_running":false,"note":note
-        },
-        "id":task.id,"name":title(task),"token":task.token
-    })
+/// The snapshot of a finished task whose process the host no longer holds, usually after a
+/// restart. A `ShellResult` has facts that only a process gives.
+#[derive(Serialize)]
+struct LostShell<'a> {
+    stage: LostStage,
+    shell: Interpreter,
+    id: &'a str,
+    cwd: &'a str,
+    command: &'a str,
+    status: LostStatus,
+    pid: u32,
+    exit: Option<i64>,
+    duration_ms: Option<u64>,
+    uptime_ms: u64,
+    started_at: u64,
+    finished_at: Option<u64>,
+    already_running: bool,
+    note: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LostStage {
+    Get,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LostStatus {
+    Unavailable,
+}
+
+impl<'a> LostShell<'a> {
+    fn of(task: &'a Task) -> Self {
+        Self {
+            stage: LostStage::Get,
+            shell: powershell::INTERPRETER,
+            id: &task.alias,
+            cwd: &task.request.cwd.path,
+            command: &task.request.command,
+            status: LostStatus::Unavailable,
+            pid: 0,
+            exit: None,
+            duration_ms: None,
+            uptime_ms: 0,
+            started_at: task.started.started_at,
+            finished_at: None,
+            already_running: false,
+            note: "This host no longer holds the process. Its log stays. Nothing can be read, sent, waited for or cancelled.",
+        }
+    }
 }
 
 /// Task keys sort by session and numeric id. Page after filtering.
@@ -1141,10 +1232,13 @@ fn by_id_operation(
         Some("get") => {
             let task = named(tools, caller, options)?;
             let (clock, adapter) = wall_and_processes(tools)?;
-            Ok(adapter.snapshot(&task.started.process).map_or_else(
-                |_| unavailable(&task),
-                |snap| described(&task, &stage(&task, &snap, clock, ShellStage::Run)),
-            ))
+            Ok(match adapter.snapshot(&task.started.process) {
+                Ok(snap) => {
+                    let result = stage(&task, &snap, clock, ShellStage::Run);
+                    json!(Described::of(&task, result))
+                }
+                Err(_) => json!(Described::of(&task, LostShell::of(&task))),
+            })
         }
         Some("remove") => remove(tools, &named(tools, caller, options)?).map(Value::Bool),
         _ => Err(Error::tool("Name a shell operation: list, get or remove.")),
@@ -1167,7 +1261,10 @@ fn handle_operation(
         Some("read_bytes") => {
             let range = ByteRange::read(&options)?;
             let (_, adapter) = wall_and_processes(tools)?;
-            read_bytes(&adapter.snapshot(&task.started.process)?, &range)?
+            json!(read_bytes(
+                &adapter.snapshot(&task.started.process)?,
+                &range
+            )?)
         }
         Some("cancel") => json!(cancel(tools, task)?),
         Some("send") => {
@@ -1213,7 +1310,7 @@ fn session_service_call(
                 can_join: false,
             };
             let (task, result) = start(tools, caller, call)?;
-            described(&task, &result)
+            json!(Described::of(&task, result))
         }
         "session.shell_operation" => {
             let options = call.options.unwrap_or_default();
@@ -1317,8 +1414,14 @@ pub(crate) fn invoke(
             can_join: true,
         };
         let (task, result) = start(tools, caller, call)?;
-        let snapshot = shortened(tools, result);
-        json!({"id":task.id,"kind":"shell","name":title(&task),"snapshot":snapshot,"token":task.token,"restore_key":task.token})
+        json!(Launched {
+            id: &task.id,
+            kind: TaskKind::Shell,
+            name: title(&task),
+            snapshot: shortened(tools, result),
+            token: &task.token,
+            restore_key: &task.token,
+        })
     } else if name == "wait_first" {
         json!(wait_first(
             tools,
@@ -1344,7 +1447,7 @@ pub(crate) fn invoke(
 }
 
 fn sdk_error(error: Error) -> vis_gateway_core::ApiError {
-    let status = if error.kind == Some("PermissionError") {
+    let status = if error.kind == Some(FileErrorKind::PermissionError) {
         403
     } else {
         400

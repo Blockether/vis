@@ -8,7 +8,7 @@ use std::{
     collections::BTreeMap,
     fmt::{self, Write},
 };
-use vis_contract::foreign;
+use vis_contract::{foreign, runtime::PageReplyNextOffset};
 
 const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESULT_BYTES: usize = 50 * 1024;
@@ -779,9 +779,9 @@ pub(crate) fn grep(
     });
     Ok(Window::Page(Box::new(Page {
         text,
-        cursor: json!(next),
+        cursor: next.map(|at| PageReplyNextOffset::Number(crate::shell::wide(at))),
         next: following,
         all,
-        data: json!({}),
+        data: BTreeMap::new(),
     })))
 }

@@ -190,6 +190,20 @@ fn any_json_can_be_null() {
     }
 }
 
+/// A union that has each JSON type and lists of itself is any JSON. A smaller one is not.
+#[test]
+fn a_union_of_all_json_types_is_any_json() {
+    let source = |words: Value| {
+        probe(json!({"oneOf": [{"type": words},
+            {"type": "array", "items": {"$ref": "#/$defs/probe/properties/value"}},
+            {"type": "object", "additionalProperties": {"$ref": "#/$defs/probe/properties/value"}}]}))
+    };
+    let all = source(json!(["null", "boolean", "number", "string"])).unwrap();
+    assert!(all.contains("Nullable<crate::open::Any>,"), "{all}");
+    let some = source(json!("string")).unwrap();
+    assert!(some.contains("List(Vec<ProbeValue>)"), "{some}");
+}
+
 /// Two objects that `kind` tells apart. `count` is text in one and a number in the other.
 fn tagged() -> Value {
     let row = |words: Value, count: &str| {

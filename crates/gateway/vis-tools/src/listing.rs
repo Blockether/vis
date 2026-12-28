@@ -5,7 +5,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
 };
-use vis_contract::foreign;
+use vis_contract::{foreign, runtime::PageReplyNextOffset};
 
 #[derive(Clone, Debug, Default)]
 pub struct WalkOptions {
@@ -462,9 +462,14 @@ pub(crate) fn ls(
         .unzip();
     let mut text = texts.join("\n\n");
     let cursor = if batch {
-        json!(cursors)
+        let offsets = cursors
+            .iter()
+            .map(|at| at.map(crate::shell::wide))
+            .collect();
+        Some(PageReplyNextOffset::List(offsets))
     } else {
-        json!(cursors.first())
+        let first = cursors.first().copied().flatten();
+        first.map(|at| PageReplyNextOffset::Number(crate::shell::wide(at)))
     };
     let all = Replay::new("ls", vec![paths.clone()], opts.clone());
     let active: Vec<_> = specs
@@ -492,7 +497,7 @@ pub(crate) fn ls(
         opts.insert("offset".into(), json!(offsets));
         Some(Replay::new("ls", vec![json!(specs)], opts))
     } else {
-        opts.insert("offset".into(), cursor.clone());
+        opts.insert("offset".into(), json!(cursor));
         Some(Replay::new("ls", vec![paths], opts))
     };
     Ok(Window::Page(Box::new(Page {
@@ -500,7 +505,7 @@ pub(crate) fn ls(
         cursor,
         next,
         all,
-        data: json!({}),
+        data: BTreeMap::new(),
     })))
 }
 

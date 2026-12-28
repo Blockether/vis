@@ -1,11 +1,15 @@
 use super::*;
+use serde_json::{Value, json};
 use vis_contract::language::{
     BuildArtifact, CoverageGap, CoverageResult, FileCoverage, GapKind, TestFailure, TestResult,
 };
 use vis_testkit::assert_schema;
 
-fn assert_presentation(value: &Value) {
-    assert_schema("activity", "presentation", value);
+/// The JSON of a card that keeps the contract.
+fn shown(card: &Presentation) -> Value {
+    let value = json!(card);
+    assert_schema("activity", "presentation", &value);
+    value
 }
 
 #[test]
@@ -21,8 +25,7 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
         command: vec!["my formatter".into(), "a'b.py".into()],
         chosen_by: "project".into(),
     };
-    let value = format_presentation("Format", &fixture);
-    assert_presentation(&value);
+    let value = shown(&format_presentation("Format", &fixture));
     assert_eq!(
         value["summary"],
         "1 of 2 files needs formatting (+2 −1 lines)"
@@ -43,8 +46,7 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
         chosen_by: "types + lint".into(),
         ..LintResult::of("go", 3, rows.to_vec())
     };
-    let value = lint_presentation("Lint", &lint);
-    assert_presentation(&value);
+    let value = shown(&lint_presentation("Lint", &lint));
     assert!(value.to_string().contains("Checked by types + lint"));
     assert_eq!(value["verdict"], "failed");
     assert_eq!(value["summary"], "2 warnings in 2 of 3 files");
@@ -63,11 +65,13 @@ fn format_and_lint_report_the_command_without_repeating_the_result() {
         row("z/z.py", 1, Level::Warning),
         row("z/z.py", 9, Level::Error),
     ];
-    let value = lint_presentation("Lint", &LintResult::of("go", 2, rows));
+    let value = shown(&lint_presentation("Lint", &LintResult::of("go", 2, rows)));
     assert_eq!(value["sections"][0]["headline"], "z", "errors come first");
     assert_eq!(value["sections"][0]["content"][0]["rows"][0][0], "z.py:9");
-    let value = syntax_presentation("Check", &SyntaxResult::of("go", 3, Vec::new()));
-    assert_presentation(&value);
+    let value = shown(&syntax_presentation(
+        "Check",
+        &SyntaxResult::of("go", 3, Vec::new()),
+    ));
     assert_eq!(value["verdict"], "passed");
     assert_eq!(value["summary"], "no syntax errors in 3 files");
 }
@@ -82,13 +86,15 @@ fn the_card_uses_the_runner_verdict() {
         is_passed: true,
         ..TestResult::default()
     };
-    let card = test_presentation("Tests", &result);
-    assert_presentation(&card);
+    let card = shown(&test_presentation("Tests", &result));
     assert_eq!(card["summary"], "1 passed");
     assert_eq!(card["verdict"], "passed");
     assert!(card.get("aside").is_none());
     result.is_passed = false;
-    assert_eq!(test_presentation("Tests", &result)["verdict"], "failed");
+    assert_eq!(
+        shown(&test_presentation("Tests", &result))["verdict"],
+        "failed"
+    );
 }
 
 #[test]
@@ -129,8 +135,7 @@ fn tests_show_a_tally_nested_failure_compare_and_coverage_gaps() {
         coverage: Some(coverage),
         ..TestResult::default()
     };
-    let value = test_presentation("Tests", &result);
-    assert_presentation(&value);
+    let value = shown(&test_presentation("Tests", &result));
     assert_eq!(
         value["summary"],
         "1 failed, 1 passed, 1 skipped · 25.0% of 4 lines, 50.0% of 2 branches"
@@ -171,8 +176,7 @@ fn a_run_without_a_report_names_its_runner_in_the_head_line() {
         failures: vec![failure],
         ..TestResult::default()
     };
-    let value = test_presentation("js.run_tests", &result);
-    assert_presentation(&value);
+    let value = shown(&test_presentation("js.run_tests", &result));
     assert_eq!(value["headline"], "js.run_tests · vitest run");
     assert_eq!(value["verdict"], "failed");
     assert!(value.get("sections").is_none());
@@ -184,7 +188,7 @@ fn a_run_without_a_report_names_its_runner_in_the_head_line() {
 
 #[test]
 fn build_repl_and_session_keep_content_in_reader_order() {
-    let value = build_presentation(
+    let value = shown(&build_presentation(
         "Build",
         &BuildResult {
             language: "Go".into(),
@@ -198,8 +202,7 @@ fn build_repl_and_session_keep_content_in_reader_order() {
             is_built: true,
             ..BuildResult::default()
         },
-    );
-    assert_presentation(&value);
+    ));
     assert_eq!(
         value["content"][0]["rows"][0],
         json!(["app.whl", "wheel", "4.2 kB"])
@@ -215,14 +218,13 @@ fn build_repl_and_session_keep_content_in_reader_order() {
         code: "  x".into(),
         repairs: vec!["repaired".into()],
     };
-    let value = repl_presentation("Evaluate", &repl);
-    assert_presentation(&value);
+    let value = shown(&repl_presentation("Evaluate", &repl));
     assert_eq!(value["summary"], "returned 2 in 2 ms after 1 repair");
     assert_eq!(value["content"][1]["text"], "  x");
     assert_eq!(value["content"][2]["text"], "Repairs");
     assert_eq!(value["content"][4]["text"], "Output");
     assert_eq!(value["content"][6]["text"], "Value");
-    let value = session_presentation(
+    let value = shown(&session_presentation(
         "REPL",
         &ReplSession {
             language: repl.language,
@@ -233,8 +235,7 @@ fn build_repl_and_session_keep_content_in_reader_order() {
             state: "ready".into(),
             detail: "already running".into(),
         },
-    );
-    assert_presentation(&value);
+    ));
     assert_eq!(value["summary"], "sample · already running");
 }
 

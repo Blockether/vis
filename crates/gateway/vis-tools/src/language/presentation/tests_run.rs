@@ -1,9 +1,12 @@
-use serde_json::{Value, json};
-use vis_contract::language::{CoverageResult, FileCoverage, TestFailure, TestResult};
+use vis_contract::{
+    activity::{Content, ContentTally, Presentation, Section},
+    language::{CoverageResult, FileCoverage, TestFailure, TestResult},
+    view::{CompareRow, TallySegment, Tone},
+};
 
 use super::{
     MAX_FINDINGS, MAX_ROWS, MAX_SECTIONS, basename, checks, clip, code, count, flat, line,
-    location, put, section, table, tail, text,
+    location, section, table, tail, text,
 };
 
 fn test_counts(result: &TestResult) -> String {
@@ -25,26 +28,29 @@ fn test_counts(result: &TestResult) -> String {
     }
 }
 
-fn test_tally(result: &TestResult) -> Option<Value> {
+fn test_tally(result: &TestResult) -> Option<Content> {
     let counts = [
-        (result.passed, "passed", "ok"),
-        (result.failed, "failed", "error"),
-        (result.skipped, "skipped", "idle"),
+        (result.passed, "passed", Tone::Ok),
+        (result.failed, "failed", Tone::Error),
+        (result.skipped, "skipped", Tone::Idle),
     ];
     let segments: Vec<_> = counts
         .into_iter()
         .filter(|(n, _, _)| *n != 0)
-        .map(|(n, label, tone)| json!({"label": label, "count": n, "tone": tone}))
+        .map(|(n, label, tone)| TallySegment {
+            label: label.to_owned(),
+            count: n.into(),
+            tone,
+        })
         .collect();
     if segments.is_empty() {
         return None;
     }
-    let mut tally = json!({"type": "tally", "segments": segments});
     let sum: u128 = counts.into_iter().map(|(n, _, _)| u128::from(n)).sum();
-    if u128::from(result.total) >= sum {
-        put(&mut tally, "total", json!(result.total));
-    }
-    Some(tally)
+    Some(Content::Tally(ContentTally {
+        segments,
+        total: (u128::from(result.total) >= sum).then(|| result.total.into()),
+    }))
 }
 
 fn leading_space(line: &str) -> &str {
@@ -132,7 +138,7 @@ fn capitalized(label: &str) -> String {
         .collect()
 }
 
-fn failure_details(message: &str, language: Option<&str>) -> (String, Vec<Value>, bool) {
+fn failure_details(message: &str, language: Option<&str>) -> (String, Vec<Content>, bool) {
     let (before, values) = values(message);
     let (first, rest) = before.split_once('\n').unwrap_or((&before, ""));
     let (reason, detail) = if let Some((label, value)) = values
@@ -150,28 +156,29 @@ fn failure_details(message: &str, language: Option<&str>) -> (String, Vec<Value>
     }
     let compared = !values.is_empty();
     if compared {
-        let rows: Vec<_> = values
+        let rows = values
             .into_iter()
             .take(16)
             .map(|(label, value)| {
                 let tone = match label.as_str() {
-                    "expected" | "only in first argument" => "ok",
-                    "actual" | "received" | "only in second argument" => "error",
-                    _ => "idle",
+                    "expected" | "only in first argument" => Tone::Ok,
+                    "actual" | "received" | "only in second argument" => Tone::Error,
+                    _ => Tone::Idle,
                 };
-                let mut row = json!({"label": label, "text": clip(&value), "tone": tone});
-                if let Some(language) = language {
-                    put(&mut row, "language", json!(language));
+                CompareRow {
+                    label,
+                    text: clip(&value),
+                    tone: Some(tone),
+                    language: language.map(str::to_owned),
                 }
-                row
             })
             .collect();
-        content.push(json!({"type": "compare", "rows": rows}));
+        content.push(Content::Compare { rows });
     }
     (reason, content, compared)
 }
 
-fn failure_section(failure: &TestFailure, language: Option<&str>) -> Value {
+fn failure_section(failure: &TestFailure, language: Option<&str>) -> Section {
     let dedented = dedent(&failure.message);
     let message = dedented.trim();
     let (reason, mut content, compared) = failure_details(message, language);
@@ -216,19 +223,15 @@ fn failure_section(failure: &TestFailure, language: Option<&str>) -> Value {
     if headline.is_empty() {
         headline = "Unnamed test".into();
     }
-    let mut section = section(
-        &headline,
-        if summary.is_empty() {
-            "no message"
-        } else {
-            &summary
-        },
-        content,
-    );
-    if !trail.is_empty() {
-        put(&mut section, "trail", json!(trail));
+    let summary = if summary.is_empty() {
+        "no message"
+    } else {
+        &summary
+    };
+    Section {
+        trail: Some(trail).filter(|trail| !trail.is_empty()),
+        ..section(&headline, summary, content)
     }
-    section
 }
 
 fn coverage_summary(coverage: &CoverageResult) -> String {
@@ -255,7 +258,7 @@ fn coverage_summary(coverage: &CoverageResult) -> String {
     said
 }
 
-fn coverage_content(coverage: &CoverageResult, content: &mut Vec<Value>) {
+fn coverage_content(coverage: &CoverageResult, content: &mut Vec<Content>) {
     let branches = coverage.files.iter().any(|row| row.branches_total > 0);
     if !coverage.files.is_empty() {
         let unit = capitalized(&coverage.unit.to_lowercase());
@@ -287,7 +290,7 @@ fn coverage_content(coverage: &CoverageResult, content: &mut Vec<Value>) {
     }
 }
 
-fn gap_section(file: &FileCoverage) -> Value {
+fn gap_section(file: &FileCoverage) -> Section {
     let rows = file.gaps.iter().take(MAX_FINDINGS).map(|gap| {
         let at = if gap.end_line > gap.line {
             format!("{}-{}", gap.line, gap.end_line)
@@ -323,7 +326,7 @@ fn run_failure(result: &TestResult) -> Option<&TestFailure> {
     }
 }
 
-pub fn test_presentation(label: &str, result: &TestResult) -> Value {
+pub fn test_presentation(label: &str, result: &TestResult) -> Presentation {
     // The run itself failed: its name joins the head line and its reason is the body.
     if let Some(failure) = run_failure(result) {
         let name = line(&failure.test, 128);

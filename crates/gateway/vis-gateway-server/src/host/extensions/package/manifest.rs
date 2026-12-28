@@ -213,11 +213,28 @@ pub(in crate::host) struct Tool {
     pub doc: String,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
-    pub contract: Option<serde_json::Map<String, Value>>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub contract: Option<Callable>,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub activity: Option<Activity>,
+}
+
+/// The signature that a runtime read from the source of a loose tool.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(in crate::host) struct Callable {
+    pub parameters: Vec<CallableParameter>,
+}
+
+/// The prompt shows the fields in this order.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub(in crate::host) struct CallableParameter {
+    pub name: String,
+    pub required: bool,
+    pub kind: vis_contract::runtime::ToolParameterKind,
+    pub has_default: bool,
+    pub default_is_none: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

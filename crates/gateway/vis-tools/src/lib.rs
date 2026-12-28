@@ -29,7 +29,7 @@ mod shell_log;
 
 #[cfg(feature = "native")]
 pub mod native;
-pub use home::{tilde, tilde_result};
+pub use home::tilde;
 pub use library::{Guide, Library, skill_meta, valid_skill_name};
 
 pub use attachments::{ATTACHMENT_LIMIT, AttachmentData, AttachmentDraft, Attachments, MediaInfo};
@@ -45,10 +45,13 @@ pub use vis_gateway_core::ports::{Clock, Random};
 pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};
 
 use page::{Door, Page, PageCall, Pages, Replay, Window, page_count};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use vis_codec::signal::Signal;
-use vis_contract::{activity::Row, shell::ShellResult};
+use vis_contract::{
+    activity::Row,
+    runtime::{FileErrorEnvelope, FileErrorKind, PrintEnvelope, ToolParameter},
+    shell::ShellResult,
+};
 
 /// The peer verifies the namespace and call before dispatch. Never use payload
 /// `session` as the caller. The application session can own several namespaces.
@@ -61,12 +64,12 @@ pub struct Caller {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {
-    pub kind: Option<&'static str>,
+    pub kind: Option<FileErrorKind>,
     pub message: String,
 }
 
 impl Error {
-    pub fn file(kind: &'static str, message: impl Into<String>) -> Self {
+    pub fn file(kind: FileErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind: Some(kind),
             message: message.into(),
@@ -82,7 +85,7 @@ impl Error {
 
     pub fn changed(display: &str) -> Self {
         Self::file(
-            "RuntimeError",
+            FileErrorKind::RuntimeError,
             format!("{display}: file changed during the call; no edit was written."),
         )
     }
@@ -90,7 +93,7 @@ impl Error {
     fn into_host(self) -> HostResult {
         match self.kind {
             Some(kind) => HostResult::Value {
-                value: json!({"__vis_file_error__":{"kind":kind,"message":self.message}}),
+                value: json!(FileErrorEnvelope::new(kind, self.message)),
             },
             None => HostResult::Error {
                 error: self.message,
@@ -320,18 +323,13 @@ impl<'a> Tools<'a> {
     /// Unknown names are left for the rest of the callback registry.
     pub fn call(&mut self, caller: &Caller, tool: &str, args: HostArguments) -> Option<HostResult> {
         let handler = match tool {
-            "show" | "edit" | "grep" | "ls" | "doc" | "apropos" | "__vis_file_call__"
-            | "__vis_ls_page__" | "__vis_page_call__" => Some(tool),
+            "show" | "edit" | "grep" | "ls" | "doc" | "apropos" | "__vis_page_call__" => Some(tool),
             _ if attachments::owns(tool) || shell::owns(tool) => Some(tool),
             _ => None,
         }?;
         let request = Replay::new(handler, args.args, args.kwargs.unwrap_or_default());
         let result = if handler == "__vis_page_call__" {
             self.page_call(caller, request.arg(0))
-        } else if handler == "__vis_file_call__" {
-            self.file_bridge(caller, request.arg(0))
-        } else if handler == "__vis_ls_page__" {
-            self.ls_bridge(caller, &request)
         } else {
             self.invoke(caller, &request)
                 .and_then(|window| self.seal(caller, window))
@@ -345,7 +343,7 @@ impl<'a> Tools<'a> {
                     cancelled: Some(true),
                 }
             }
-            Err(error) => error.into_host(),
+            Err(error) => error.with_tilde(self.display_home).into_host(),
         })
     }
 
@@ -354,18 +352,13 @@ impl<'a> Tools<'a> {
         shell::SESSION_SERVICES
             .iter()
             .map(|(name, fields, summary)| {
-                let parameters = fields
-                    .iter()
-                    .map(|name| json!({"name":name,"required":!matches!(*name, "handle" | "steerable")}))
-                    .collect();
+                let parameter = |name: &&str| {
+                    ToolParameter::new(*name, !matches!(*name, "handle" | "steerable"))
+                };
                 vis_guest::runtime::ToolBinding {
                     tool: (*name).into(),
-                    contract: vis_guest::runtime::Object::from_iter([(
-                        "parameters".into(),
-                        Value::Array(parameters),
-                    )]),
+                    parameters: fields.iter().map(parameter).collect(),
                     summary: (*summary).into(),
-                    public_contract: None,
                 }
             })
             .collect()
@@ -401,67 +394,6 @@ impl<'a> Tools<'a> {
         call: vis_gateway_core::services::WorkCall,
     ) -> Result<vis_gateway_core::services::WorkAnswer, vis_gateway_core::ApiError> {
         shell::work::call(self, session, call)
-    }
-
-    fn file_bridge(&mut self, caller: &Caller, value: &Value) -> Result<Value, Error> {
-        self.policy.tool(caller, "__vis_file_call__")?;
-        let FileCall { tool, args, kwargs } =
-            FileCall::deserialize(value).map_err(|_| Error::tool("Unknown file operation."))?;
-        let name = match tool {
-            FileVerb::Show => "show",
-            FileVerb::Edit => "edit",
-        };
-        let args = Replay::new(name, args.unwrap_or_default(), kwargs.unwrap_or_default());
-        match self.invoke(caller, &args)? {
-            Window::Edited(preview) => Ok(json!({"value":preview})),
-            window @ (Window::Value(_) | Window::Page(_)) => self.seal(caller, window),
-        }
-    }
-
-    fn ls_bridge(&mut self, caller: &Caller, request: &Replay) -> Result<Value, Error> {
-        self.policy.tool(caller, "__vis_ls_page__")?;
-        let positional = request
-            .arg(1)
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let mut options = request.arg(2).as_object().cloned().unwrap_or_default();
-        if positional.len() > 2 {
-            return Err(Error::file(
-                "TypeError",
-                "ls takes at most three positional arguments.",
-            ));
-        }
-        for (key, value) in ["depth", "is_hidden"].into_iter().zip(positional) {
-            if options.contains_key(key) {
-                return Err(Error::file(
-                    "TypeError",
-                    format!("ls got multiple values for {key}."),
-                ));
-            }
-            options.insert(key.into(), value.clone());
-        }
-        let window = self.invoke(
-            caller,
-            &Replay::new("ls", vec![request.arg(0).clone()], options),
-        );
-        match window {
-            Ok(window) => self.seal(caller, window),
-            Err(error)
-                if error.message.starts_with("ls:")
-                    && [
-                        "non-negative integer",
-                        "must be a boolean",
-                        "must be an int",
-                        "limit and offset require",
-                    ]
-                    .iter()
-                    .any(|text| error.message.contains(text)) =>
-            {
-                Ok(json!({"error":{"message":error.message}}))
-            }
-            Err(error) => Err(error),
-        }
     }
 
     fn guides(&self) -> Vec<Guide> {
@@ -539,7 +471,7 @@ impl<'a> Tools<'a> {
     fn seal(&mut self, caller: &Caller, window: Window) -> Result<Value, Error> {
         match window {
             Window::Value(value) => Ok(value),
-            Window::Edited(preview) => Ok(json!({"__vis_print__":null,"value":preview})),
+            Window::Edited(preview) => Ok(json!(PrintEnvelope::silent(preview))),
             Window::Page(page) => self.pages.seal(self.random, caller, *page),
         }
     }
@@ -574,7 +506,7 @@ impl<'a> Tools<'a> {
                     Some(n) => integer(n)
                         .ok_or_else(|| {
                             Error::file(
-                                "ValueError",
+                                FileErrorKind::ValueError,
                                 "The page count must be a non-negative integer.",
                             )
                         })?
@@ -597,21 +529,6 @@ impl<'a> Tools<'a> {
             }
         }
     }
-}
-
-/// A file call of a runtime that keeps the page objects itself.
-#[derive(Deserialize)]
-struct FileCall {
-    tool: FileVerb,
-    args: Option<Vec<Value>>,
-    kwargs: Option<Map<String, Value>>,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum FileVerb {
-    Show,
-    Edit,
 }
 
 #[cfg(test)]

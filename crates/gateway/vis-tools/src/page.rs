@@ -1,9 +1,14 @@
 use crate::{Caller, Error, Random, integer};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, PoisonError},
+};
+
+use vis_contract::runtime::{
+    FileErrorKind, PageAll, PageAllDoor, PageEnvelope, PageNext, PageNextDoor, PageReply,
+    PageReplyNextOffset,
 };
 
 #[derive(Clone, Debug)]
@@ -42,10 +47,10 @@ pub(crate) enum Window {
 
 pub(crate) struct Page {
     pub text: String,
-    pub cursor: Value,
+    pub cursor: Option<PageReplyNextOffset>,
     pub next: Option<Replay>,
     pub all: Replay,
-    pub data: Value,
+    pub data: BTreeMap<String, Value>,
 }
 
 struct Saved {
@@ -62,7 +67,7 @@ pub(crate) struct Replays {
 }
 
 /// What a runtime asks of a page token.
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize)]
 pub(crate) enum Door {
     #[serde(rename = "page_next")]
     Next,
@@ -110,11 +115,21 @@ impl Pages {
         let token = random
             .uuid()
             .ok_or_else(|| Error::tool("The host could not make a page token."))?;
-        let next = page
-            .next
-            .is_some()
-            .then(|| json!({"door":Door::Next, "token":token}));
-        let all = json!({"door":Door::All, "token":token});
+        let reply = PageEnvelope {
+            vis_page__: PageReply {
+                text: page.text,
+                next_offset: page.cursor,
+                next: page.next.is_some().then(|| PageNext {
+                    door: PageNextDoor::PageNext,
+                    token: token.clone(),
+                }),
+                all: PageAll {
+                    door: PageAllDoor::PageAll,
+                    token: token.clone(),
+                },
+                data: page.data,
+            },
+        };
         let mut saved = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if saved.iter().any(|entry| entry.token == token) {
             return Err(Error::tool("The host could not make a page token."));
@@ -132,9 +147,7 @@ impl Pages {
             },
         });
         drop(saved);
-        Ok(
-            json!({"__vis_page__":{"text":page.text,"next_offset":page.cursor,"next":next,"all":all,"data":page.data}}),
-        )
+        Ok(json!(reply))
     }
 
     pub(crate) fn admit(&self, caller: &Caller, call: &PageCall) -> Result<Replays, Error> {
@@ -158,13 +171,18 @@ pub(crate) fn page_count(value: Option<&Value>) -> Result<Option<usize>, Error> 
         Some(value) => integer(value)
             .filter(|s| *s != "0")
             .map(|s| Some(s.parse().unwrap_or(usize::MAX)))
-            .ok_or_else(|| Error::file("ValueError", "The page count must be positive.")),
+            .ok_or_else(|| {
+                Error::file(
+                    FileErrorKind::ValueError,
+                    "The page count must be positive.",
+                )
+            }),
     }
 }
 
 pub(crate) fn expired() -> Error {
     Error::file(
-        "ValueError",
+        FileErrorKind::ValueError,
         "The page is not available in this session. Start the tool again.",
     )
 }

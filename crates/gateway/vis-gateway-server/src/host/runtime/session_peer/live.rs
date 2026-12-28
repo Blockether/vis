@@ -364,8 +364,11 @@ impl Peer {
         let tools =
             (!self.session.reuses_tools() || !previous.ptr_eq(&current)).then(|| catalog.tools());
         let session = self.session.clone();
-        blocking(move || session.configure(revision, context, tools, deadline(CONTROL_LIMIT)))
-            .await?;
+        blocking(move || {
+            let deadline = deadline(CONTROL_LIMIT);
+            session.configure(revision, &context, tools.as_deref(), deadline)
+        })
+        .await?;
         self.configured.set(current);
         self.revision.store(revision, Ordering::SeqCst);
         Ok(())

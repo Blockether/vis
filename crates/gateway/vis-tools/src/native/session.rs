@@ -1,7 +1,7 @@
 use crate::native::{FileAuthority, Scope};
 use crate::{
-    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, FileVerb, Listing, MediaInfo,
-    Random, TaskNumber, Tools,
+    Activity, AttachmentDraft, Attachments, Caller, Clock, Error, Listing, MediaInfo, Random,
+    TaskNumber, Tools,
     native::{Launcher, NativeFiles, NativeProcesses, NativeSearch, ProcessLog},
 };
 use serde::Deserialize;
@@ -306,7 +306,7 @@ impl HostCalls for Host {
         if let Some(other) = self.other.as_ref().filter(|other| other.claims(&request)) {
             return other.call(request, cancel);
         }
-        if read_only(&request) {
+        if read_only(&request.tool) {
             return self
                 .files
                 .call(&self.scope, &lease, &caller, request, &cancel);
@@ -415,25 +415,10 @@ impl Attachments for AttachmentOutput<'_> {
     }
 }
 
-/// The verb of a file call. The arguments stay unread: an edit can be long.
-#[derive(Deserialize)]
-struct CalledVerb {
-    tool: FileVerb,
-}
-
 /// Only callers of these verbs may use a per-call dispatcher. Page replay can
 /// also run shell operations, so it stays on the stateful dispatcher.
-fn read_only(request: &HostRequest) -> bool {
-    match request.tool.as_str() {
-        "show" | "grep" | "ls" | "doc" | "apropos" | "__vis_ls_page__" => true,
-        "__vis_file_call__" => request
-            .arguments
-            .args
-            .first()
-            .and_then(|call| CalledVerb::deserialize(call).ok())
-            .is_some_and(|call| matches!(call.tool, FileVerb::Show)),
-        _ => false,
-    }
+fn read_only(tool: &str) -> bool {
+    matches!(tool, "show" | "grep" | "ls" | "doc" | "apropos")
 }
 
 struct FileTools {
@@ -457,7 +442,6 @@ impl FileTools {
         self.with_tools(scope, &reports, |mut tools| {
             run_call(
                 &mut tools,
-                scope,
                 lease,
                 caller,
                 &request.tool,
@@ -612,15 +596,7 @@ fn serve_state(
             continue;
         }
         reports.0.replace(Some(Arc::clone(&lease)));
-        let result = run_call(
-            &mut dispatcher,
-            scope,
-            &lease,
-            &caller,
-            &name,
-            *args,
-            &cancel,
-        );
+        let result = run_call(&mut dispatcher, &lease, &caller, &name, *args, &cancel);
         reports.0.replace(None);
         if !lease.revoked() && !cancel.is_cancelled() {
             let _ = reply.send(result);
@@ -672,7 +648,6 @@ fn serve_sdk(
 
 fn run_call(
     tools: &mut Tools<'_>,
-    scope: &Scope,
     lease: &Arc<Lease>,
     caller: &Caller,
     name: &str,
@@ -683,12 +658,7 @@ fn run_call(
         return None;
     }
     let ends = [lease.revoked.clone(), cancel.signal()];
-    tools
-        .call_with_cancel(caller, name, args, ends)
-        .map(|mut result| {
-            crate::tilde_result(&mut result, &scope.home);
-            result
-        })
+    tools.call_with_cancel(caller, name, args, ends)
 }
 
 struct Dispatcher {

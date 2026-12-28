@@ -23,6 +23,7 @@ use vis_contract::{
     council::{CouncilTask, CouncilWatchTask},
     foreign,
     ids::{AgentRef, SessionId},
+    runtime::ToolParameter,
 };
 use vis_gateway_core::{
     ApiError, Gateway, agents, council, extensions::client::Binding, refs::Ref, store::SettingOwner,
@@ -41,7 +42,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.run",
         &["tasks"],
-        "Start children from {\"title\": ..., \"task\": ..., \"role\": \"research|implement|verify\"}. The title is required: one short line that names the work for people. Returns one handle per child. To wait for earlier children, call again in the same turn with {\"title\": \"Summarize the checks\", \"task\": \"Summarize\", \"after\": [kids[0], kids[1]]} in tasks. The child starts when all listed tasks complete. Omit after for independent tasks. Pass handles to council.publish as ping.",
+        "Start children from {\"title\": ..., \"task\": ..., \"role\": \"research|implement|verify\"}. The title is required: one short line that names the work for people. Returns one handle per child. To wait for earlier children, call again in the same turn with {\"title\": \"Summarize the checks\", \"task\": \"Summarize\", \"after\": [kids[0], kids[1]]} in tasks. The child starts when all listed tasks complete. A task that verifies the result of a child always names that child in after, also when it has already ended. Omit after for independent tasks. Pass handles to council.publish as ping.",
     ),
     (
         "council.cancel",
@@ -131,23 +132,18 @@ fn secret_call(name: &str) -> bool {
 
 /// The bindings of the secret calls. They are not Council calls, so every session has them.
 fn secret_bindings() -> Vec<ToolBinding> {
-    let parameter = |name: &str, required: bool| json!({"name":name,"required":required});
-    let binding = |tool: &str, parameters: Vec<Value>| ToolBinding {
+    let binding = |tool: &str, parameters: Vec<ToolParameter>| ToolBinding {
         tool: tool.into(),
-        contract: vis_guest::runtime::Object::from_iter([(
-            "parameters".into(),
-            Value::Array(parameters),
-        )]),
+        parameters,
         summary: SECRET_CALLS
             .iter()
             .find(|(call, _, _)| *call == tool)
             .map_or("", |(_, _, summary)| *summary)
             .into(),
-        public_contract: None,
     };
     vec![
         binding(LIST_SECRETS, vec![]),
-        binding(GET_SECRET, vec![parameter("name", true)]),
+        binding(GET_SECRET, vec![ToolParameter::new("name", true)]),
     ]
 }
 
@@ -246,8 +242,8 @@ pub(in crate::host) struct McpTool {
     /// The exact MCP tool or prompt name.
     pub tool: String,
     pub kind: McpKind,
-    /// `{"name","kind","required"}` rows from the input schema.
-    pub params: Vec<Value>,
+    /// The arguments of the input schema.
+    pub params: Vec<ToolParameter>,
     /// The first doc line.
     pub summary: String,
     /// The rest of the doc.
@@ -260,12 +256,8 @@ impl McpTool {
     fn declaration(&self) -> ToolBinding {
         ToolBinding {
             tool: self.id.clone(),
-            contract: vis_guest::runtime::Object::from_iter([(
-                "parameters".into(),
-                Value::Array(self.params.clone()),
-            )]),
+            parameters: self.params.clone(),
             summary: format!("{}\n\n{}", self.summary, self.detail),
-            public_contract: None,
         }
     }
 
@@ -320,10 +312,16 @@ struct Declared {
 struct Symbol {
     #[serde(deserialize_with = "foreign::filled")]
     name: Option<String>,
-    #[serde(deserialize_with = "foreign::fields")]
-    contract: Option<Map<String, Value>>,
+    #[serde(deserialize_with = "foreign::object")]
+    contract: Signature,
     #[serde(deserialize_with = "foreign::filled")]
     doc: Option<String>,
+}
+
+/// The arguments in the contract of a client tool. The registry checked them.
+#[derive(Default, Deserialize)]
+struct Signature {
+    parameters: Vec<ToolParameter>,
 }
 
 impl Bindings {
@@ -337,9 +335,8 @@ impl Bindings {
                 };
                 tools.push(ToolBinding {
                     tool,
-                    contract: symbol.contract.unwrap_or_default(),
+                    parameters: symbol.contract.parameters,
                     summary: symbol.doc.unwrap_or_default(),
-                    public_contract: None,
                 });
             }
         }
@@ -398,17 +395,12 @@ impl Bindings {
                     .map(|field| (*field, name != GOAL))
                     .chain(council_options(name).iter().map(|field| (*field, false)))
                     .chain(gist)
-                    .map(|(field, required)| json!({"name":field,"required":required}))
+                    .map(|(field, required)| ToolParameter::new(field, required))
                     .collect();
-                let contract = vis_guest::runtime::Object::from_iter([(
-                    "parameters".into(),
-                    Value::Array(parameters),
-                )]);
                 ToolBinding {
                     tool: name.into(),
-                    contract,
+                    parameters,
                     summary: summary.into(),
-                    public_contract: None,
                 }
             })
             .chain(secret_bindings())
@@ -1013,7 +1005,7 @@ mod tests {
             server: "fixture".into(),
             tool: "update".into(),
             kind: McpKind::Tool,
-            params: vec![json!({"name":"owner","required":true})],
+            params: vec![ToolParameter::new("owner", true)],
             summary: String::new(),
             detail: String::new(),
             rest: Some("extra".into()),

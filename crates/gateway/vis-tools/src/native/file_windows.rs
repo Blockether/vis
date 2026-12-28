@@ -25,25 +25,30 @@ pub(super) type Identity = (u64, u64);
 pub(super) fn path_error(error: io::Error, shown: &str) -> Error {
     match kind(&error) {
         ErrorKind::NotFound => Error::file(
-            "FileNotFoundError",
+            FileErrorKind::FileNotFoundError,
             format!("[Errno 2] No such file or directory: '{shown}'"),
         ),
         ErrorKind::IsADirectory => Error::file(
-            "IsADirectoryError",
+            FileErrorKind::IsADirectoryError,
             format!("[Errno 21] Is a directory: '{shown}'"),
         ),
         ErrorKind::NotADirectory => Error::file(
-            "NotADirectoryError",
+            FileErrorKind::NotADirectoryError,
             format!("[Errno 20] Not a directory: '{shown}'"),
         ),
         ErrorKind::PermissionDenied => Error::file(
-            "PermissionError",
+            FileErrorKind::PermissionError,
             format!("[Errno 13] Permission denied: '{shown}'"),
         ),
-        ErrorKind::Unsupported => Error::file("ValueError", "Give a regular file path."),
-        ErrorKind::InvalidInput => Error::file("ValueError", format!("Invalid path: '{shown}'")),
+        ErrorKind::Unsupported => {
+            Error::file(FileErrorKind::ValueError, "Give a regular file path.")
+        }
+        ErrorKind::InvalidInput => Error::file(
+            FileErrorKind::ValueError,
+            format!("Invalid path: '{shown}'"),
+        ),
         ErrorKind::StaleNetworkFileHandle => Error::changed(shown),
-        _ => Error::file("OSError", format!("{shown}: {error}")),
+        _ => Error::file(FileErrorKind::OSError, format!("{shown}: {error}")),
     }
 }
 

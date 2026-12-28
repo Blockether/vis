@@ -1,8 +1,9 @@
 //! Declarations of the services of a session runtime.
 
-use super::{Object, ToolBinding};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use super::ToolBinding;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use vis_contract::runtime::{FileError, FileErrorKind, ToolParameter, ToolParameterKind};
 
 pub const SESSION_ASK_FORM: &str = "session.ask_form";
 pub type FileService = (
@@ -68,20 +69,12 @@ pub const FILES: &[FileService] = &[
 ];
 
 pub fn binding(tool: &str, required: &[&str], optional: &[&str], summary: &str) -> ToolBinding {
-    let fields = required
-        .iter()
-        .map(|name| json!({"name":name,"required":true}))
-        .chain(
-            optional
-                .iter()
-                .map(|name| json!({"name":name,"required":false})),
-        )
-        .collect();
+    let required = required.iter().map(|name| ToolParameter::new(*name, true));
+    let optional = optional.iter().map(|name| ToolParameter::new(*name, false));
     ToolBinding {
         tool: tool.into(),
-        contract: Object::from_iter([("parameters".into(), Value::Array(fields))]),
+        parameters: required.chain(optional).collect(),
         summary: summary.into(),
-        public_contract: None,
     }
 }
 
@@ -119,12 +112,11 @@ max_pages: join that many pages as one text.";
 pub fn grep_binding() -> ToolBinding {
     ToolBinding {
         tool: SESSION_GREP.into(),
-        contract: Object::from_iter([(
-            "parameters".into(),
-            json!([{"name":"spec","kind":"var_keyword","required":false}]),
-        )]),
+        parameters: vec![ToolParameter {
+            kind: ToolParameterKind::VarKeyword,
+            ..ToolParameter::new("spec", false)
+        }],
         summary: GREP_DOC.into(),
-        public_contract: None,
     }
 }
 
@@ -189,6 +181,19 @@ pub fn activity_presentation(value: &Value) -> bool {
         })
     }) && ActivityText::deserialize(value)
         .is_ok_and(|card| text(card.headline) && text(card.summary) && card.content.is_array())
+}
+
+/// The answer of the attachment door when it refuses a file.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct RefusedAttachment {
+    pub error: FileError,
+}
+
+/// The answer of an attachment read for a version that is no number.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct RefusedVersion {
+    pub version_error: FileErrorKind,
+    pub message: String,
 }
 
 pub const ACTIVITY_PUBLISH: &str = "activity-publish";

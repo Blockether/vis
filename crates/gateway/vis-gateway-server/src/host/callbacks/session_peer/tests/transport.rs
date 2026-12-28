@@ -7,6 +7,7 @@ use std::{
     process::{Child, Command, ExitStatus},
     time::Instant,
 };
+use vis_contract::runtime::SessionTool;
 use vis_guest::native::{
     ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, WorkerProcess,
     session_peer::{
@@ -132,7 +133,7 @@ fn peer_process() {
     peer.send(json!({"id":shutdown["id"],"value":{}}));
 }
 
-fn connect(bridge: Bridge, tools: Value) -> Session {
+fn connect(bridge: Bridge, tools: &[SessionTool]) -> Session {
     let toy = toy::Toy::new();
     let session = Session::launch(
         Launch {
@@ -160,7 +161,7 @@ fn connect(bridge: Bridge, tools: Value) -> Session {
     session
         .configure(
             1,
-            vis_testkit::load_fixture("session-context"),
+            &vis_testkit::load_fixture("session-context"),
             Some(tools),
             Instant::now() + IO_LIMIT,
         )
@@ -193,7 +194,7 @@ async fn supervisor_routes_replies_and_cancels_a_parked_input() {
         );
         let tools = catalog.tools();
         let session = Arc::new(
-            tokio::task::spawn_blocking(move || connect(bridge, tools))
+            tokio::task::spawn_blocking(move || connect(bridge, &tools))
                 .await
                 .unwrap(),
         );

@@ -2,9 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
-use vis_contract::language::{
-    BuildResult, Diagnostic, FormatResult, Level, LintResult, ReplResult, ReplSession, SyntaxResult,
+use vis_contract::{
+    activity::{Content, ContentCode, ContentTable, Presentation, Section, Verdict},
+    language::{
+        BuildResult, Diagnostic, FormatResult, Level, LintResult, ReplResult, ReplSession,
+        SyntaxResult,
+    },
 };
 
 mod tests_run;
@@ -14,37 +17,30 @@ const MAX_ROWS: usize = 20;
 const MAX_SECTIONS: usize = 50;
 const MAX_FINDINGS: usize = 100;
 
-fn presentation(label: &str, summary: &str, content: Vec<Value>) -> Value {
-    json!({"headline": title(label), "summary": line(summary, 200), "content": Value::Array(content)})
+fn presentation(label: &str, summary: &str, content: Vec<Content>) -> Presentation {
+    Presentation::new(title(label), line(summary, 200), content)
 }
 
 fn checks(
     label: &str,
     summary: &str,
-    content: Vec<Value>,
-    sections: Vec<Value>,
+    content: Vec<Content>,
+    sections: Vec<Section>,
     passed: bool,
-) -> Value {
-    let mut result = presentation(label, summary, content);
-    if !sections.is_empty() {
-        put(&mut result, "sections", Value::Array(sections));
-    }
-    put(
-        &mut result,
-        "verdict",
-        json!(if passed { "passed" } else { "failed" }),
-    );
-    result
-}
-
-fn put(value: &mut Value, key: &str, field: Value) {
-    if let Some(object) = value.as_object_mut() {
-        object.insert(key.into(), field);
+) -> Presentation {
+    Presentation {
+        sections: Some(sections).filter(|sections| !sections.is_empty()),
+        verdict: Some(if passed {
+            Verdict::Passed
+        } else {
+            Verdict::Failed
+        }),
+        ..presentation(label, summary, content)
     }
 }
 
-fn section(label: &str, summary: &str, content: Vec<Value>) -> Value {
-    presentation(label, summary, content)
+fn section(label: &str, summary: &str, content: Vec<Content>) -> Section {
+    Section::new(title(label), line(summary, 200), content)
 }
 
 fn flat(text: &str) -> String {
@@ -110,31 +106,30 @@ fn clip(text: &str) -> String {
     )
 }
 
-fn text(value: impl AsRef<str>) -> Value {
-    json!({"type": "text", "text": value.as_ref()})
+fn text(text: impl Into<String>) -> Content {
+    Content::Text { text: text.into() }
 }
 
-fn code(value: &str, language: Option<&str>) -> Value {
-    let mut block = json!({"type": "code", "text": clip(value)});
-    if let Some(language) = language.filter(|lang| !lang.trim().is_empty()) {
-        put(
-            &mut block,
-            "language",
-            json!(language.chars().take(256).collect::<String>()),
-        );
-    }
-    block
+fn code(value: &str, language: Option<&str>) -> Content {
+    let language = language.filter(|language| !language.trim().is_empty());
+    Content::Code(ContentCode {
+        language: language.map(|language| language.chars().take(256).collect()),
+        ..ContentCode::new(clip(value))
+    })
 }
 
-fn block(content: &mut Vec<Value>, heading: &str, value: &str, language: Option<&str>) {
+fn block(content: &mut Vec<Content>, heading: &str, value: &str, language: Option<&str>) {
     if !value.trim().is_empty() {
-        content.push(json!({"type": "heading", "text": heading}));
+        content.push(Content::Heading {
+            text: heading.to_owned(),
+        });
         content.push(code(value, language));
     }
 }
 
-fn table(columns: &[&str], rows: impl IntoIterator<Item = Vec<String>>) -> Value {
-    json!({"type": "table", "columns": columns, "rows": rows.into_iter().collect::<Vec<_>>()})
+fn table(columns: &[&str], rows: impl IntoIterator<Item = Vec<String>>) -> Content {
+    let columns = columns.iter().copied().map(str::to_owned).collect();
+    Content::Table(ContentTable::new(columns, rows.into_iter().collect()))
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -159,7 +154,7 @@ fn quote(arg: &str) -> String {
     }
 }
 
-fn command(argv: &[String]) -> Vec<Value> {
+fn command(argv: &[String]) -> Vec<Content> {
     let mut content = Vec::new();
     if !argv.is_empty() {
         let joined = argv
@@ -172,7 +167,7 @@ fn command(argv: &[String]) -> Vec<Value> {
     content
 }
 
-pub fn format_presentation(label: &str, result: &FormatResult) -> Value {
+pub fn format_presentation(label: &str, result: &FormatResult) -> Presentation {
     let mut content = command(&result.command);
     if !content.is_empty() && !result.chosen_by.is_empty() {
         content.push(text(format!("Chosen by {}", result.chosen_by)));
@@ -258,7 +253,7 @@ fn tally(rows: &[&Diagnostic]) -> String {
         .join(", ")
 }
 
-fn findings(rows: &[&Diagnostic], grouped: bool) -> Vec<Value> {
+fn findings(rows: &[&Diagnostic], grouped: bool) -> Vec<Content> {
     let table = table(
         &["Location", "Level", "Rule", "Message"],
         rows.iter().take(MAX_FINDINGS).map(|row| {
@@ -285,7 +280,7 @@ fn findings(rows: &[&Diagnostic], grouped: bool) -> Vec<Value> {
     content
 }
 
-fn directory_section(directory: &str, rows: &[&Diagnostic]) -> Value {
+fn directory_section(directory: &str, rows: &[&Diagnostic]) -> Section {
     let paths: BTreeSet<_> = rows.iter().map(|row| row.path.as_str()).collect();
     let where_ = if paths.len() == 1 {
         basename(paths.first().copied().unwrap_or_default()).into()
@@ -299,7 +294,7 @@ fn directory_section(directory: &str, rows: &[&Diagnostic]) -> Value {
     )
 }
 
-fn found(label: &str, rows: &[Diagnostic], checked: u32, mut after: Vec<Value>) -> Value {
+fn found(label: &str, rows: &[Diagnostic], checked: u32, mut after: Vec<Content>) -> Presentation {
     let flagged = rows
         .iter()
         .map(|row| &row.path)
@@ -343,7 +338,7 @@ fn found(label: &str, rows: &[Diagnostic], checked: u32, mut after: Vec<Value>) 
     checks(label, &summary, content, sections, false)
 }
 
-fn clean(label: &str, summary: &str, checked: u32, content: Vec<Value>) -> Value {
+fn clean(label: &str, summary: &str, checked: u32, content: Vec<Content>) -> Presentation {
     let summary = if checked == 0 {
         summary.into()
     } else {
@@ -352,7 +347,7 @@ fn clean(label: &str, summary: &str, checked: u32, content: Vec<Value>) -> Value
     checks(label, &summary, content, Vec::new(), true)
 }
 
-pub fn lint_presentation(label: &str, result: &LintResult) -> Value {
+pub fn lint_presentation(label: &str, result: &LintResult) -> Presentation {
     let mut content = command(&result.command);
     if !result.chosen_by.is_empty() {
         content.push(text(format!("Checked by {}", result.chosen_by)));
@@ -364,7 +359,7 @@ pub fn lint_presentation(label: &str, result: &LintResult) -> Value {
     }
 }
 
-pub fn syntax_presentation(label: &str, result: &SyntaxResult) -> Value {
+pub fn syntax_presentation(label: &str, result: &SyntaxResult) -> Presentation {
     if result.is_clean {
         clean(label, "no syntax errors", result.files, Vec::new())
     } else {
@@ -387,7 +382,7 @@ pub(crate) fn size(bytes: u64) -> String {
     }
 }
 
-pub fn build_presentation(label: &str, result: &BuildResult) -> Value {
+pub fn build_presentation(label: &str, result: &BuildResult) -> Presentation {
     let seconds = seconds(result.duration_ms);
     let status = if !result.is_built {
         "build failed".into()
@@ -464,7 +459,7 @@ fn repl_summary(result: &ReplResult) -> String {
     format!("{action} in {took}")
 }
 
-pub fn repl_presentation(label: &str, result: &ReplResult) -> Value {
+pub fn repl_presentation(label: &str, result: &ReplResult) -> Presentation {
     let mut content = Vec::new();
     block(&mut content, "Code", &result.code, Some(&result.language));
     block(&mut content, "Repairs", &result.repairs.join("\n"), None);
@@ -474,7 +469,7 @@ pub fn repl_presentation(label: &str, result: &ReplResult) -> Value {
     presentation(label, &repl_summary(result), content)
 }
 
-pub fn session_presentation(label: &str, session: &ReplSession) -> Value {
+pub fn session_presentation(label: &str, session: &ReplSession) -> Presentation {
     let state = if session.is_running {
         "running"
     } else {

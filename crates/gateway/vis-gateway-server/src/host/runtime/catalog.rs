@@ -2,38 +2,24 @@
 
 use super::bindings;
 use crate::host::callbacks::Bindings;
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use vis_codec::wire::json_len;
+use vis_contract::runtime::{SessionTool, ToolParameterKind};
 use vis_gateway_core::ApiError;
 use vis_guest::native::session_peer::wire::Limits;
 use vis_guest::runtime::{Object, ToolBinding};
 
-#[derive(Debug)]
-struct Param {
-    name: String,
-    kind: &'static str,
-    required: bool,
-}
-
-#[derive(Debug)]
-struct Tool {
-    id: String,
-    path: Vec<String>,
-    params: Vec<Param>,
-    doc: String,
-}
-
 /// The same immutable snapshot supplies the peer's stubs and validates invokes.
 #[derive(Debug)]
-pub(in crate::host) struct Catalog(BTreeMap<String, Tool>);
+pub(in crate::host) struct Catalog(BTreeMap<String, SessionTool>);
 
 /// Bytes of a configure frame that stay free for the session context.
 const CONTEXT_ROOM: usize = 64 << 10;
 
 /// The bytes that the other declarations leave for MCP tools in one configure frame.
 pub(in crate::host) fn mcp_room(others: Vec<ToolBinding>) -> usize {
-    let used = Catalog::new(others).map_or(0, |catalog| catalog.tools().to_string().len());
+    let used = Catalog::new(others).map_or(0, |catalog| json_len(&catalog.tools()));
     Limits::default()
         .configure_bytes
         .saturating_sub(CONTEXT_ROOM)
@@ -126,7 +112,7 @@ impl Catalog {
         let mut tools = BTreeMap::new();
         let mut paths = BTreeSet::new();
         for row in rows {
-            let tool = Tool::new(row)?;
+            let tool = tool(row)?;
             let normalized: Vec<_> = tool
                 .path
                 .iter()
@@ -150,14 +136,14 @@ impl Catalog {
         Ok(Self(tools))
     }
 
-    pub(in crate::host) fn tools(&self) -> Value {
-        Value::Array(self.0.values().map(Tool::wire).collect())
+    pub(in crate::host) fn tools(&self) -> Vec<SessionTool> {
+        self.0.values().cloned().collect()
     }
 
     pub(in crate::host) fn documented(&self) -> impl Iterator<Item = (&str, &str)> {
         self.0
             .values()
-            .map(|tool| (tool.id.as_str(), tool.doc.as_str()))
+            .map(|tool| (tool.id.as_str(), tool.doc.as_deref().unwrap_or_default()))
     }
 
     pub(in crate::host) fn admit(&self, id: &str, args: &Object) -> Result<&str, ApiError> {
@@ -168,7 +154,8 @@ impl Catalog {
                 "The tool is not configured in this session.",
             )
         })?;
-        let open = tool.params.iter().any(|param| param.kind == "var_keyword");
+        let is_open = |kind| kind == ToolParameterKind::VarKeyword;
+        let open = tool.params.iter().any(|param| is_open(param.kind));
         let mut faults: Vec<String> = tool
             .params
             .iter()
@@ -177,7 +164,9 @@ impl Catalog {
             .collect();
         for (key, value) in args {
             match tool.params.iter().find(|param| param.name == *key) {
-                Some(param) if param.kind == "var_positional" && !value.is_array() => {
+                Some(param)
+                    if param.kind == ToolParameterKind::VarPositional && !value.is_array() =>
+                {
                     faults.push(format!("\"{}\" takes a list", shown(key)));
                 }
                 None if !open => faults.push(format!("unknown \"{}\"", shown(key))),
@@ -210,70 +199,25 @@ fn shown(text: &str) -> String {
     text.chars().take(64).collect()
 }
 
-impl Tool {
-    fn wire(&self) -> Value {
-        let params: Vec<_> = self
-            .params
-            .iter()
-            .map(|p| json!({"name":p.name,"kind":p.kind,"required":p.required}))
-            .collect();
-        json!({"id":self.id,"path":self.path,"params":params,"doc":self.doc})
+/// The declaration that the peer gets.
+fn tool(row: ToolBinding) -> Result<SessionTool, ApiError> {
+    let path: Vec<_> = row.tool.split(['.', '/']).map(str::to_owned).collect();
+    if row.tool.len() > 128 || !path.iter().all(|part| valid_name(part)) {
+        return Err(invalid_catalog());
     }
-
-    fn new(row: ToolBinding) -> Result<Self, ApiError> {
-        let path: Vec<_> = row.tool.split(['.', '/']).map(str::to_owned).collect();
-        if row.tool.len() > 128 || !path.iter().all(|part| valid_name(part)) {
-            return Err(invalid_catalog());
-        }
-        let mut seen = BTreeSet::new();
-        let params = row
-            .contract
-            .get("parameters")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|field| Param::new(field, &mut seen))
-            .collect::<Result<_, _>>()?;
-        let mut doc = row.summary;
-        doc.truncate(doc.floor_char_boundary(65_536));
-        Ok(Self {
-            id: row.tool,
-            path,
-            params,
-            doc,
-        })
+    let mut seen = BTreeSet::new();
+    let mut names = row.parameters.iter().map(|param| param.name.as_str());
+    if !names.all(|name| valid_name(name) && seen.insert(name)) {
+        return Err(invalid_catalog());
     }
-}
-
-impl Param {
-    fn new<'a>(field: &'a Value, seen: &mut BTreeSet<&'a str>) -> Result<Self, ApiError> {
-        let name = field
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| valid_name(name) && seen.insert(name))
-            .ok_or_else(invalid_catalog)?;
-        let kind = match field.get("kind") {
-            None => "positional_or_keyword",
-            Some(kind) => [
-                "positional_only",
-                "positional_or_keyword",
-                "var_positional",
-                "keyword_only",
-                "var_keyword",
-            ]
-            .into_iter()
-            .find(|value| kind == *value)
-            .ok_or_else(invalid_catalog)?,
-        };
-        Ok(Self {
-            name: name.into(),
-            kind,
-            required: field
-                .get("required")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        })
-    }
+    let mut doc = row.summary;
+    doc.truncate(doc.floor_char_boundary(65_536));
+    Ok(SessionTool {
+        id: row.tool,
+        path,
+        params: row.parameters,
+        doc: Some(doc),
+    })
 }
 
 fn valid_name(name: &str) -> bool {

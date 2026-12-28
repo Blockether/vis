@@ -1,10 +1,11 @@
 use crate::{Access, Caller, Error, Files, Policy, Replay, Window, page_count};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{borrow::Cow, fmt::Write};
 use vis_contract::{
     activity::{DiffLine, DiffLineKind, Evidence},
     foreign,
+    runtime::{FileErrorKind, PageReplyNextOffset},
 };
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
@@ -42,13 +43,13 @@ pub fn spelling(path: &str) -> String {
 fn decode<'a>(display: &str, bytes: &'a [u8]) -> Result<&'a str, Error> {
     if bytes.len() > MAX_TEXT_BYTES {
         return Err(Error::file(
-            "ValueError",
+            FileErrorKind::ValueError,
             format!("{display}: file is larger than {MAX_TEXT_BYTES} bytes."),
         ));
     }
     std::str::from_utf8(bytes).map_err(|e| {
         Error::file(
-            "ValueError",
+            FileErrorKind::ValueError,
             format!("{display}: not UTF-8 at byte {}", e.valid_up_to()),
         )
     })
@@ -58,23 +59,39 @@ pub(crate) use vis_guest::runtime::file_text::lines;
 
 fn path_arg(path: &Value) -> Result<&str, Error> {
     path.as_str()
-        .ok_or_else(|| Error::file("TypeError", "Give a file path string."))
+        .ok_or_else(|| Error::file(FileErrorKind::TypeError, "Give a file path string."))
 }
 
 /// The options of `show`. A null is not the same as no option.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct ShowOptions<'a> {
-    #[serde(deserialize_with = "foreign::given")]
+    #[serde(
+        deserialize_with = "foreign::given",
+        skip_serializing_if = "Option::is_none"
+    )]
     start: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
+    #[serde(
+        deserialize_with = "foreign::given",
+        skip_serializing_if = "Option::is_none"
+    )]
     end: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
+    #[serde(
+        deserialize_with = "foreign::given",
+        skip_serializing_if = "Option::is_none"
+    )]
     limit: Option<Value>,
-    #[serde(deserialize_with = "foreign::given")]
+    #[serde(
+        deserialize_with = "foreign::given",
+        skip_serializing_if = "Option::is_none"
+    )]
     max_pages: Option<Value>,
     /// The name of the file in the text.
-    #[serde(borrow, deserialize_with = "foreign::word")]
+    #[serde(
+        borrow,
+        deserialize_with = "foreign::word",
+        skip_serializing_if = "Option::is_none"
+    )]
     display: Option<Cow<'a, str>>,
 }
 
@@ -101,7 +118,7 @@ pub(crate) fn show(
     let limit_raw = options.limit.unwrap_or(json!(250));
     let invalid = |field: &str| {
         Error::file(
-            "ValueError",
+            FileErrorKind::ValueError,
             format!("show: {field} must be a positive integer"),
         )
     };
@@ -126,7 +143,7 @@ pub(crate) fn show(
         .is_some_and(|end| (end.len(), end) < (start.len(), &start))
     {
         return Err(Error::file(
-            "ValueError",
+            FileErrorKind::ValueError,
             "show: end must not be less than start",
         ));
     }
@@ -169,7 +186,11 @@ pub(crate) fn show(
     let text = format!("{display}  {region} of {total}{body}");
     let cursor = (end.is_none() && stop < total).then_some(stop + 1);
     let footer = cursor.map(|next| format!("… more lines remain; next starts at {next}."));
-    let kept = json!({"limit":limit_raw,"display":options.display});
+    let kept = json!(ShowOptions {
+        limit: Some(limit_raw),
+        display: options.display,
+        ..ShowOptions::default()
+    });
     let request = |start, end| {
         Replay::new(
             "show",
@@ -189,10 +210,13 @@ pub(crate) fn show(
     }
     Ok(Window::Page(Box::new(crate::Page {
         text,
-        cursor: json!(cursor),
+        cursor: cursor.map(|at| PageReplyNextOffset::Number(crate::shell::wide(at))),
         next: cursor.map(|next| request(json!(next), Value::Null)),
         all: request(start_raw, end_raw),
-        data: footer.map_or_else(|| json!({}), |footer| json!({"footer":footer})),
+        data: footer
+            .map(|footer| ("footer".to_owned(), json!(footer)))
+            .into_iter()
+            .collect(),
     })))
 }
 
@@ -219,7 +243,7 @@ pub(crate) fn edit(
             .filter(|pairs| !pairs.is_empty())
             .ok_or_else(|| {
                 Error::file(
-                    "TypeError",
+                    FileErrorKind::TypeError,
                     "edit: supply old and new text or a list of (old, new) pairs",
                 )
             })?
@@ -232,7 +256,10 @@ pub(crate) fn edit(
         Value::Null => false,
         Value::Bool(v) => *v,
         Value::String(_) | Value::Array(_) | Value::Object(_) | Value::Number(_) => {
-            return Err(Error::file("TypeError", "edit: verbose must be boolean"));
+            return Err(Error::file(
+                FileErrorKind::TypeError,
+                "edit: verbose must be boolean",
+            ));
         }
     };
     let requested = path_arg(args.arg(0))?;

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use vis_codec::future::BoxFuture;
+use vis_contract::runtime::ToolParameter;
 
 pub mod file_text;
 pub mod package;
@@ -199,14 +200,12 @@ pub struct Call {
     pub context: Object,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+/// A tool that a session can call.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToolBinding {
     pub tool: String,
-    pub contract: Object,
+    pub parameters: Vec<ToolParameter>,
     pub summary: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_contract: Option<Object>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

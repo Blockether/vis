@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 use vis_codec::future::BoxFuture;
+use vis_contract::runtime::{ToolParameter, ToolParameterKind};
 use vis_gateway_core::{
     mcp::{self, Registry},
     store::SettingOwner,
@@ -263,9 +264,12 @@ fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
         if !parameter(field, words) {
             open = true;
         } else if need {
-            first.push(json!({"name":field,"kind":"positional_or_keyword","required":true}));
+            first.push(ToolParameter::new(field, true));
         } else {
-            later.push(json!({"name":field,"kind":"keyword_only","required":false}));
+            later.push(ToolParameter {
+                kind: ToolParameterKind::KeywordOnly,
+                ..ToolParameter::new(field, false)
+            });
         }
     }
     let rest = if open {
@@ -284,7 +288,10 @@ fn binding(alias: &str, row: &Listed, kind: McpKind, words: &Names) -> McpTool {
     let mut params = first;
     params.extend(later);
     if let Some(rest) = &rest {
-        params.push(json!({"name":rest,"kind":"var_keyword","required":false}));
+        params.push(ToolParameter {
+            kind: ToolParameterKind::VarKeyword,
+            ..ToolParameter::new(rest, false)
+        });
     }
     let description = row.description.as_ref().or(row.title.as_ref());
     let description = description.map_or("", |text| text.trim());
@@ -556,12 +563,12 @@ mod tests {
         );
         assert_eq!(tool.summary, "Fetch messages.");
         assert_eq!(
-            tool.params,
-            [
-                json!({"name":"chat","kind":"positional_or_keyword","required":true}),
-                json!({"name":"limit","kind":"keyword_only","required":false}),
-                json!({"name":"extra","kind":"var_keyword","required":false}),
-            ]
+            json!(tool.params),
+            json!([
+                {"name":"chat","kind":"positional_or_keyword","required":true},
+                {"name":"limit","kind":"keyword_only","required":false},
+                {"name":"extra","kind":"var_keyword","required":false},
+            ])
         );
         assert_eq!(tool.rest.as_deref(), Some("extra"));
         assert_eq!(tool.kind, McpKind::Tool);
@@ -582,11 +589,11 @@ mod tests {
         let row = &prompts(&[row])[0];
         let prompt = binding("linear", row, McpKind::Prompt, &Names::new());
         assert_eq!(
-            prompt.params,
-            [
-                json!({"name":"code","kind":"positional_or_keyword","required":true}),
-                json!({"name":"style","kind":"keyword_only","required":false}),
-            ]
+            json!(prompt.params),
+            json!([
+                {"name":"code","kind":"positional_or_keyword","required":true},
+                {"name":"style","kind":"keyword_only","required":false},
+            ])
         );
         assert!(
             prompt

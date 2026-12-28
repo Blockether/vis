@@ -4023,6 +4023,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vis-codec",
+ "vis-contract",
  "vis-policy",
  "vis-testkit",
  "windows-sys 0.61.2",

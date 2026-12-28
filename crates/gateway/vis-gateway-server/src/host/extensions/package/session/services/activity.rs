@@ -170,7 +170,8 @@ impl Row {
             | Presenter::Repl
             | Presenter::List => return None,
         };
-        read_card(card).filter(|(_, bytes)| *bytes <= MAX_PRESENTATION)
+        let bytes = vis_codec::wire::json_len(&card);
+        (bytes <= MAX_PRESENTATION).then_some((card, bytes))
     }
 }
 

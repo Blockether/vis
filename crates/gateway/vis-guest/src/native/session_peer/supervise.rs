@@ -7,10 +7,10 @@ use super::{
 };
 use crate::{
     native::{ControlPipes, LaunchPurpose, LaunchStdio, Launcher, StopScope, process::Process},
-    runtime::Fault,
+    runtime::{Fault, Role},
 };
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt,
@@ -26,14 +26,17 @@ use std::{
     time::{Duration, Instant},
 };
 use vis_codec::etag::Sha256;
+use vis_contract::runtime::SessionTool;
 
 mod calls;
 mod eval;
 mod peer;
+mod request;
 #[cfg(test)]
 mod tests;
 mod transfer;
 pub use calls::{Call, CallHandler, CallReply, PreparedReply, ReplyEncoder};
+use request::{Request, Sink};
 
 /// A configure frame may retain the last acknowledged tool declarations.
 pub const REUSE_TOOLS: &str = "reuse-tools";
@@ -121,20 +124,12 @@ pub struct Offer {
     pub limits: Limits,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum InterruptReason {
     User,
     Deadline,
     Stop,
-}
-impl InterruptReason {
-    fn wire(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Deadline => "deadline",
-            Self::Stop => "stop",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -411,37 +406,25 @@ impl Core {
         }
     }
 
-    fn enqueue(&self, op: &str, def: &'static str, fields: Value) -> Result<u64> {
-        self.enqueue_with(op, def, fields, |_, _| {})
+    fn enqueue(&self, request: &Request<'_>) -> Result<u64> {
+        self.enqueue_with(request, |_, _| {})
     }
 
     fn enqueue_with(
         &self,
-        op: &str,
-        def: &'static str,
-        mut fields: Value,
+        request: &Request<'_>,
         admit: impl FnOnce(&mut State, u64),
     ) -> Result<u64> {
         let mut state = self.state();
         state.check_open()?;
         let id = state.next()?;
-        let map = fields
-            .as_object_mut()
-            .ok_or_else(|| wire::invalid("session request must be an object"))?;
-        map.insert("op".into(), op.into());
-        map.insert("id".into(), id.into());
         let limits = state.limits;
         drop(state);
-        let bytes = if op == "configure" {
-            wire::encode_configure(&fields, limits)?
-        } else {
-            wire::encode(&fields, limits)?
-        };
-        wire::validate(op, &fields)?;
+        let bytes = request.encode(id, limits)?;
         let mut state = self.state();
         state.check_open()?;
         admit(&mut state, id);
-        state.register(id, def, bytes);
+        state.register(id, request.reply(), bytes);
         self.changed.notify_all();
         Ok(id)
     }
@@ -574,7 +557,12 @@ impl Session {
     }
 
     fn hello(&mut self, offer: &Offer, deadline: Instant) -> Result<()> {
-        let id = self.core.enqueue("hello", "hello_reply", json!({"protocol_version":2,"role":"session","limits":offer.limits,"features":offer.features}))?;
+        let id = self.core.enqueue(&Request::Hello {
+            protocol_version: request::PROTOCOL,
+            role: Role::Session,
+            limits: offer.limits,
+            features: &offer.features,
+        })?;
         let reply = self.core.wait_reply(id, deadline)?;
         self.reuse_tools = Selected::deserialize(&reply)
             .is_ok_and(|reply| reply.features.iter().any(|f| f == REUSE_TOOLS));
@@ -606,8 +594,8 @@ impl Session {
     pub fn configure(
         &self,
         revision: u64,
-        context: Value,
-        tools: Option<Value>,
+        context: &Value,
+        tools: Option<&[SessionTool]>,
         deadline: Instant,
     ) -> Result<()> {
         let _op = self.operation()?;
@@ -615,18 +603,14 @@ impl Session {
         if revision <= previous {
             return Err(wire::invalid("invalid configure revision").into());
         }
-        let mut fields = Map::from_iter([
-            ("revision".into(), revision.into()),
-            ("context".into(), context),
-        ]);
-        if let Some(tools) = tools {
-            fields.insert("tools".into(), tools);
-        } else if previous == 0 || !self.reuse_tools {
+        if tools.is_none() && (previous == 0 || !self.reuse_tools) {
             return Err(wire::invalid("missing tool declarations").into());
         }
-        let id = self
-            .core
-            .enqueue("configure", "ack", Value::Object(fields))?;
+        let id = self.core.enqueue(&Request::Configure {
+            revision,
+            context,
+            tools,
+        })?;
         self.core.wait_reply(id, deadline)?;
         let mut state = self.core.state();
         state.revision = revision;
@@ -642,9 +626,9 @@ impl Session {
         let _op = self.operation()?;
         self.check_bulk(max_bytes)?;
         let id = self.core.enqueue_with(
-            "capture",
-            "capture_reply",
-            json!({"sink":{"max_bytes":max_bytes}}),
+            &Request::Capture {
+                sink: Sink { max_bytes },
+            },
             |state, id| {
                 state.capture = Some(CaptureStream {
                     id,
@@ -720,9 +704,10 @@ impl Session {
             )
             .into());
         }
-        let id = self
-            .core
-            .enqueue("restore", "ack", json!({"source":seal,"codec":codec}))?;
+        let id = self.core.enqueue(&Request::Restore {
+            source: seal,
+            codec: &codec,
+        })?;
         self.core.state().used = true;
         let result = self
             .core
@@ -762,7 +747,7 @@ impl Session {
     pub fn shutdown(&self, deadline: Instant) -> Result<()> {
         let _op = self.operation()?;
         self.core.state().shutting_down = true;
-        let id = self.core.enqueue("shutdown", "ack", json!({}))?;
+        let id = self.core.enqueue(&Request::Shutdown {})?;
         let result = self
             .core
             .wait_reply(id, deadline)
@@ -795,8 +780,12 @@ fn validate_offer(offer: &Offer) -> Result<()> {
     if !offer.limits.within(Limits::default()) {
         return Err(wire::invalid("invalid session offer limits").into());
     }
-    wire::validate("codec", &json!(offer.codec))?;
-    wire::validate("features", &json!(offer.features))?;
+    let checked = |definition, part: serde_json::Result<Value>| {
+        part.map_err(io::Error::from)
+            .and_then(|part| wire::validate(definition, &part))
+    };
+    checked("codec", serde_json::to_value(&offer.codec))?;
+    checked("features", serde_json::to_value(&offer.features))?;
     if !offer
         .required_features
         .iter()

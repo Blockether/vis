@@ -7282,12 +7282,12 @@ export interface RuntimeToolRequest {
 export type RuntimePageToken = string;
 
 export interface RuntimePageNext {
-  door: 'page_next' & RuntimeOperationName;
+  door: 'page_next';
   token: RuntimePageToken;
 }
 
 export interface RuntimePageAll {
-  door: 'page_all' & RuntimeOperationName;
+  door: 'page_all';
   token: RuntimePageToken;
 }
 

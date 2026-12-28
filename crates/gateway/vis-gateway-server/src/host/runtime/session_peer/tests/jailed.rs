@@ -8,7 +8,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vis_contract::config::Sandbox;
+use vis_contract::{
+    config::Sandbox,
+    runtime::{SessionTool, ToolParameter},
+};
 use vis_guest::native::session_peer::{
     supervise::{
         Call, CallHandler, CallReply, EvalKey, InterruptReason, Launch, Offer, Session,
@@ -169,11 +172,12 @@ fn launch_at(
     }
     peer.configure(
         1,
-        context,
-        Some(json!([{
-            "id":"test.echo", "path":["test_echo"],
-            "params":[{"name":"name","required":true,"kind":"positional_or_keyword"}]
-        }])),
+        &context,
+        Some(&[SessionTool::new(
+            "test.echo".into(),
+            vec!["test_echo".into()],
+            vec![ToolParameter::new("name", true)],
+        )]),
         Instant::now() + Duration::from_secs(8),
     )
     .unwrap();
@@ -260,8 +264,8 @@ fn real_session_context_replaces_roots_and_grants_together() {
         .as_object_mut()
         .unwrap()
         .remove("lib");
-    let tools = (!peer.reuses_tools()).then(|| json!([]));
-    peer.configure(2, next, tools, deadline()).unwrap();
+    let tools: Option<&[SessionTool]> = (!peer.reuses_tools()).then_some(&[]);
+    peer.configure(2, &next, tools, deadline()).unwrap();
     check("example absent absent");
     peer.shutdown(deadline()).unwrap();
 }

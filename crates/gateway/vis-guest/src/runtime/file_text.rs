@@ -1,15 +1,16 @@
 //! Text operations shared by the file services.
 
 use serde_json::Value;
+use vis_contract::runtime::FileErrorKind;
 
 #[derive(Debug)]
 pub struct FileFault {
-    pub kind: &'static str,
+    pub kind: FileErrorKind,
     pub message: String,
 }
 
 impl FileFault {
-    fn new(kind: &'static str, message: impl Into<String>) -> Self {
+    fn new(kind: FileErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -67,7 +68,7 @@ pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 fn invalid_span() -> FileFault {
-    FileFault::new("ValueError", "edit: invalid text range")
+    FileFault::new(FileErrorKind::ValueError, "edit: invalid text range")
 }
 
 struct Span<'a> {
@@ -94,13 +95,13 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
         });
         let (old, new) = pair.ok_or_else(|| {
             FileFault::new(
-                "TypeError",
+                FileErrorKind::TypeError,
                 format!("edit: change #{index} must be an (old, new) pair of strings"),
             )
         })?;
         let Some(first) = old.chars().next() else {
             return Err(FileFault::new(
-                "ValueError",
+                FileErrorKind::ValueError,
                 format!("edit: old #{index} is empty (no match checked)"),
             ));
         };
@@ -126,7 +127,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
         }
         if count != 1 {
             return Err(FileFault::new(
-                "ValueError",
+                FileErrorKind::ValueError,
                 format!("edit: old #{index}: expected one match, found {count}"),
             ));
         }
@@ -143,7 +144,7 @@ pub fn edit_text(before: &str, changes: &[Value]) -> Result<EditedText, FileFaul
             && second.start < first.end
         {
             return Err(FileFault::new(
-                "ValueError",
+                FileErrorKind::ValueError,
                 format!(
                     "edit: old #{} overlaps old #{}; one match each",
                     second.index, first.index

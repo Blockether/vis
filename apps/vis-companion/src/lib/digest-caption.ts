@@ -16,6 +16,13 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
+/** The text through its first full stop. A list number, `v1.2` and `e.g. a` end no sentence. */
+function firstSentence(text: string): string {
+  const number = /^\d+[.)]\s+/.exec(text)?.[0] ?? '';
+  const end = /^.*?[.!?…]+["')\]”]*(?=\s+[^\p{Ll}\s]|\s*$)/u.exec(text.slice(number.length));
+  return end ? number + end[0] : text;
+}
+
 function blockSource(block: HeldBlock | undefined): string {
   return block?.code ?? block?.display_code ?? '';
 }
@@ -90,7 +97,7 @@ export function digestCaption(
 ): string {
   if (thinking && !blocks.length && !rows.length && !attachments.length) {
     const first = thinking.trimStart().split(/\r?\n/, 1)[0].trim();
-    const label = summaryHeading(first) || first || 'Thinking';
+    const label = summaryHeading(first) || firstSentence(first) || 'Thinking';
     const comma = label.length > 64 ? label.search(/,(?!\d)/) : -1;
     return comma > 0 ? label.slice(0, comma).trimEnd() : label;
   }

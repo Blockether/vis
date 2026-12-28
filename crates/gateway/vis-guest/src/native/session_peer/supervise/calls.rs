@@ -1,4 +1,4 @@
-use super::*;
+use super::{request::Answer, *};
 
 #[derive(Debug)]
 pub struct Call {
@@ -207,9 +207,7 @@ fn encode_call_result(id: u64, result: Reply, limits: Limits) -> io::Result<Call
     };
     let bytes = wire::encode_payload(&value, limits.tool_result_bytes, limits.depth)?;
     if bytes.len() > bulk::CHUNK_BYTES || bytes.len() + 512 > limits.frame_bytes {
-        let frame = json!({"id":id,"value_blob":bulk::seal(&bytes)});
-        wire::validate("invoke_blob_reply", &frame)?;
-        let header = wire::encode(&frame, limits)?;
+        let header = Answer::ValueBlob(bulk::seal(&bytes)).encode(id, limits)?;
         let charge = header.capacity() + bytes.capacity();
         return Ok(CallResult::Bulk(ReplyBlob {
             header,
@@ -232,21 +230,20 @@ fn encode_call_result(id: u64, result: Reply, limits: Limits) -> io::Result<Call
 }
 
 fn encoded_reply(id: u64, result: Reply, limits: Limits) -> io::Result<Vec<u8>> {
-    let frame = match result {
+    match result {
         Ok(value) if wire::fits(&value, limits.tool_result_bytes, limits.depth) => {
-            json!({"id":id,"value":value})
+            Answer::Value(&value).encode(id, limits)
         }
-        Ok(_) => return Err(wire::invalid("tool result limit")),
-        Err(error) => {
-            let error = serde_json::to_value(error)?;
+        Ok(_) => Err(wire::invalid("tool result limit")),
+        Err(fault) => {
+            let error = serde_json::to_value(&fault)?;
             if !wire::fits(&error, limits.metadata_bytes, limits.depth) {
                 return Err(wire::invalid("tool error limit"));
             }
             wire::validate("error", &error)?;
-            json!({"id":id,"error":error})
+            Answer::Error(&fault).encode(id, limits)
         }
-    };
-    wire::encode(&frame, limits)
+    }
 }
 
 fn end_wait(state: &mut State, id: u64) -> bool {
@@ -552,6 +549,7 @@ pub(super) fn invoke_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn inline_matches_wire_and_obeys_payload_and_envelope_limits() {

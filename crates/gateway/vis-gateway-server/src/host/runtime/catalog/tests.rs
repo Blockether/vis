@@ -1,5 +1,6 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
+use vis_contract::runtime::ToolParameter;
 use vis_guest::runtime::services::binding;
 
 #[test]
@@ -112,12 +113,10 @@ fn language_calls_bind_once_and_validate_only_the_selected_runner() {
     ];
     let catalog = Catalog::new(rows).unwrap();
     let tools = catalog.tools();
-    let list = tools.as_array().unwrap();
-    assert_eq!(list.len(), 5);
-    let eval = list.iter().find(|row| row["id"] == "py.repl_eval").unwrap();
-    assert_eq!(eval["path"], json!(["py", "repl_eval"]));
-    assert_eq!(eval["params"][0]["name"], "code");
-    assert_eq!(eval["params"][0]["required"], true);
+    assert_eq!(tools.len(), 5);
+    let eval = tools.iter().find(|row| row.id == "py.repl_eval").unwrap();
+    assert_eq!(eval.path, ["py", "repl_eval"]);
+    assert_eq!(eval.params, [ToolParameter::new("code", true)]);
     let route = |id, args: Value| catalog.admit(id, args.as_object().unwrap());
     assert_eq!(
         route("rs.run_tests", json!({"package":"sample"})).unwrap(),

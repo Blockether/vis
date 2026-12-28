@@ -29,6 +29,14 @@ const fn event(file: &'static str, pointer: &'static str, name: &'static str) ->
     }
 }
 
+/// A shape of the frames between the gateway and a session runtime.
+const fn runtime_session(pointer: &'static str, name: &'static str) -> Shape {
+    Shape {
+        module: "runtime",
+        ..shape("runtime-session", pointer, name)
+    }
+}
+
 pub(super) const SHAPES: &[Shape] = &[
     event("gateway", "/$defs/session_event_type", "Kind"),
     event("gateway", "/$defs/step_updated_payload", "StepUpdated"),
@@ -1113,6 +1121,27 @@ pub(super) const SHAPES: &[Shape] = &[
     ),
     gateway("runtime", "/$defs/runtime_list", "RuntimeList"),
     shape("runtime", "/$defs/runtime_descriptor", "RuntimeDescriptor"),
+    shape("runtime", "/$defs/bytes_envelope", "BytesEnvelope"),
+    shape("runtime", "/$defs/display_envelope", "DisplayEnvelope"),
+    shape("runtime", "/$defs/file_error", "FileError"),
+    shape(
+        "runtime",
+        "/$defs/file_error/properties/kind",
+        "FileErrorKind",
+    ),
+    shape("runtime", "/$defs/file_error_envelope", "FileErrorEnvelope"),
+    shape("runtime", "/$defs/page_all", "PageAll"),
+    shape("runtime", "/$defs/page_envelope", "PageEnvelope"),
+    shape(
+        "runtime",
+        "/$defs/page_envelope/properties/__vis_page__",
+        "PageReply",
+    ),
+    shape("runtime", "/$defs/page_next", "PageNext"),
+    shape("runtime", "/$defs/print_envelope", "PrintEnvelope"),
+    runtime_session("/$defs/param", "ToolParameter"),
+    runtime_session("/$defs/param/properties/kind", "ToolParameterKind"),
+    runtime_session("/$defs/configure/properties/tools/items", "SessionTool"),
     gateway(
         "gateway",
         "/$defs/gateway_status/properties/status",

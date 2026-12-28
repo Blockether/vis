@@ -1,5 +1,6 @@
 use super::super::clock::FOREGROUND;
 use super::*;
+use serde_json::json;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, pipe};
 use std::sync::mpsc;
 
@@ -105,8 +106,8 @@ fn make_session(
     session
         .configure(
             1,
-            vis_testkit::load_fixture("session-context"),
-            Some(json!([])),
+            &vis_testkit::load_fixture("session-context"),
+            Some(&[]),
             deadline(),
         )
         .unwrap();
@@ -141,14 +142,10 @@ fn configure_omits_tools_only_after_negotiation_and_ack() {
         assert_eq!(session.reuses_tools(), reuse);
         let context = json!({"cwd":"."});
         if !reuse {
-            assert!(
-                session
-                    .configure(2, context.clone(), None, deadline())
-                    .is_err()
-            );
+            assert!(session.configure(2, &context, None, deadline()).is_err());
         }
         session
-            .configure(2, context, (!reuse).then(|| json!([])), deadline())
+            .configure(2, &context, (!reuse).then_some(&[][..]), deadline())
             .unwrap();
         session.shutdown(deadline()).unwrap();
         fake.join().unwrap();
@@ -183,7 +180,7 @@ fn dispatcher_moves_decoded_arguments_to_handler() {
         assert!(eval.join().unwrap().reusable);
         assert_eq!(original, delivered);
     });
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -209,7 +206,7 @@ fn a_frame_whose_wait_ended_does_not_stop_the_writer() {
     }
     session.core.changed.notify_all();
     assert!(session.eval("", None, FOREGROUND).unwrap().reusable);
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -247,7 +244,7 @@ fn reader_admits_independent_invokes_and_fences_retained_output() {
         assert_eq!(report.output[0].text, "abc");
     });
     // Let the fake exit while retaining the main thread's report assertions.
-    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    let _ = session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -276,7 +273,7 @@ fn prepared_reply_belongs_to_one_call() {
         assert!(first.finish(Ok("allowed".into())));
         assert!(eval.join().unwrap().reusable);
     });
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -351,7 +348,7 @@ fn cancel_during_wait_fences_old_reply_and_requires_interrupt_settlement() {
         assert!(!reply.send(prepared));
     });
     assert!(session.eval("", None, FOREGROUND).unwrap().result.is_ok());
-    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    let _ = session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -369,7 +366,7 @@ fn cancel_before_writer_commit_removes_eval_ticket() {
     session.submit_eval(id, "", None).unwrap();
     let report = session.await_eval(id, deadline());
     assert!(report.reusable && report.result.is_err());
-    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    let _ = session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -400,7 +397,7 @@ fn dispatcher_delivers_one_hundred_invokes_in_order() {
         }
         assert!(eval.join().unwrap().reusable);
     });
-    let _ = session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    let _ = session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -508,7 +505,7 @@ fn large_eval_streams_exact_source_then_accepts_inline_eval() {
     });
     assert!(session.eval(&source, None, FOREGROUND).unwrap().reusable);
     assert!(session.eval("ok", None, FOREGROUND).unwrap().reusable);
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 
@@ -543,7 +540,7 @@ fn fold_spans_belong_to_one_invoke_and_match_eval_bytes() {
         }
         assert!(eval.join().unwrap().reusable);
     });
-    session.core.enqueue("shutdown", "ack", json!({})).unwrap();
+    session.core.enqueue(&Request::Shutdown {}).unwrap();
     fake.join().unwrap();
 }
 

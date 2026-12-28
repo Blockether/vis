@@ -1,6 +1,7 @@
 use crate::{Caller, Error};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
+use vis_contract::runtime::FileErrorKind;
 
 /// The host resolves configured environment values and secrets. Never put
 /// source results in Activity, errors or the turn transcript.
@@ -19,9 +20,9 @@ pub trait Environment: Send {
 pub(crate) fn launch_error(error: &std::io::Error) -> Error {
     use std::io::ErrorKind;
     if error.kind() == ErrorKind::NotFound {
-        Error::file("FileNotFoundError", error.to_string())
+        Error::file(FileErrorKind::FileNotFoundError, error.to_string())
     } else if error.kind() == ErrorKind::PermissionDenied {
-        Error::file("PermissionError", error.to_string())
+        Error::file(FileErrorKind::PermissionError, error.to_string())
     } else {
         Error::tool(error.to_string())
     }
@@ -56,9 +57,12 @@ fn program(
         }
     }
     Err(if denied {
-        Error::file("PermissionError", "Program is not executable.")
+        Error::file(FileErrorKind::PermissionError, "Program is not executable.")
     } else {
-        Error::file("FileNotFoundError", crate::shell::PROGRAM_NOT_FOUND)
+        Error::file(
+            FileErrorKind::FileNotFoundError,
+            crate::shell::PROGRAM_NOT_FOUND,
+        )
     })
 }
 
@@ -106,10 +110,12 @@ pub(crate) fn check_cwd(resolved: &str, expected: &str) -> Result<(), Error> {
     }
     match Path::new(resolved).metadata() {
         Ok(info) if info.is_dir() => Ok(()),
-        Ok(_) => Err(Error::file("NotADirectoryError", changed)),
+        Ok(_) => Err(Error::file(FileErrorKind::NotADirectoryError, changed)),
         Err(error) => Err(match error.kind() {
-            std::io::ErrorKind::NotFound => Error::file("FileNotFoundError", changed),
-            std::io::ErrorKind::NotADirectory => Error::file("NotADirectoryError", changed),
+            std::io::ErrorKind::NotFound => Error::file(FileErrorKind::FileNotFoundError, changed),
+            std::io::ErrorKind::NotADirectory => {
+                Error::file(FileErrorKind::NotADirectoryError, changed)
+            }
             _ => Error::tool(changed),
         }),
     }

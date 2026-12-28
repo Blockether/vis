@@ -8,7 +8,10 @@ use super::{
 use crate::{Caller, Error, Tools};
 use serde::Serialize;
 use serde_json::{Value, json};
-use vis_contract::shell::{ShellResult, ShellStage, ShellStart};
+use vis_contract::{
+    runtime::FileErrorKind,
+    shell::{ShellResult, ShellStage, ShellStart},
+};
 use vis_gateway_core::{ApiError, services::ShellCall};
 
 /// A result whose id is the Task id.
@@ -18,6 +21,12 @@ struct SdkShell {
     result: ShellResult,
     name: String,
     session_id: String,
+}
+
+/// The Shell processes of one caller.
+#[derive(Serialize)]
+struct SdkShells {
+    shell: Vec<SdkShell>,
 }
 
 fn is_owned(caller: &Caller, task: &Task) -> bool {
@@ -72,17 +81,19 @@ fn start_error(error: Error, command: &str, has_cwd: bool) -> ApiError {
     let public = |code, message: &str| ApiError::new(400, code, message).public(message);
     match error.kind {
         // A missing program is not a missing directory.
-        Some("FileNotFoundError") if error.message == PROGRAM_NOT_FOUND => public(
+        Some(FileErrorKind::FileNotFoundError) if error.message == PROGRAM_NOT_FOUND => public(
             "shell-program-not-found",
             &format!("Shell program was not found: {command}"),
         ),
         // Without a cwd the launch itself failed: keep its own message.
-        Some("FileNotFoundError") if !has_cwd => public(
+        Some(FileErrorKind::FileNotFoundError) if !has_cwd => public(
             "invalid-request",
             &format!("The Shell process could not start: {}", error.message),
         ),
-        Some("FileNotFoundError") => public("shell-cwd-not-found", "Shell cwd does not exist."),
-        Some("NotADirectoryError") => {
+        Some(FileErrorKind::FileNotFoundError) => {
+            public("shell-cwd-not-found", "Shell cwd does not exist.")
+        }
+        Some(FileErrorKind::NotADirectoryError) => {
             public("shell-cwd-not-directory", "Shell cwd is not a directory.")
         }
         _ => sdk_error(error),
@@ -137,11 +148,11 @@ pub(crate) fn call(
             let owned = rows.values().filter(|task| is_owned(caller, task));
             let tasks: Vec<_> = owned.cloned().collect();
             drop(rows);
-            let rows = tasks
+            let shell = tasks
                 .iter()
                 .map(|task| snapshot(tools, caller, task, 0))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(json!({"shell":rows}))
+            Ok(json!(SdkShells { shell }))
         }
         ShellCall::Read { id, wait_ms } => {
             let task = find(tools, caller, &id, true)?;

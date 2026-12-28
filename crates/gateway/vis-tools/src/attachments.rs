@@ -1,8 +1,14 @@
 use crate::{Access, Caller, Error, PathGrant, Replay, Window, python_text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use vis_contract::{foreign, steps::IterationAttachmentStorage, turns::AttachmentAudience};
+use vis_contract::{
+    foreign,
+    runtime::{BytesEnvelope, FileError, FileErrorKind, PrintEnvelope},
+    steps::IterationAttachmentStorage,
+    turns::AttachmentAudience,
+};
+use vis_guest::runtime::services::{RefusedAttachment, RefusedVersion};
 
 pub const ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const KEYS: [&str; 6] = [
@@ -111,14 +117,14 @@ fn resolve(raw: Map<String, Value>, given: bool) -> Result<Keywords, Error> {
     let mut keywords: Keywords = foreign::view(known);
     if given && keywords.source.is_some() {
         return Err(Error::file(
-            "TypeError",
+            FileErrorKind::TypeError,
             "attach: source named twice - pass one.",
         ));
     }
     for (spelled, value) in others {
         let (key, slot) = keywords.meant(&spelled).ok_or_else(|| {
             Error::file(
-                "TypeError",
+                FileErrorKind::TypeError,
                 format!(
                     "attach: no keyword '{spelled}'. Keywords: {}.",
                     KEYS.join(", ")
@@ -127,7 +133,7 @@ fn resolve(raw: Map<String, Value>, given: bool) -> Result<Keywords, Error> {
         })?;
         if key == "source" && given || slot.is_some() {
             return Err(Error::file(
-                "TypeError",
+                FileErrorKind::TypeError,
                 format!("attach: {key} named twice, as '{spelled}' and as '{key}' - pass one."),
             ));
         }
@@ -141,7 +147,7 @@ fn word(key: &str, value: Option<Value>) -> Result<Option<String>, Error> {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
         Some(_) => Err(Error::file(
-            "TypeError",
+            FileErrorKind::TypeError,
             format!("attach: {key} must be a string."),
         )),
     }
@@ -151,7 +157,7 @@ fn audience(value: &Value) -> Result<AttachmentAudience, Error> {
     let word = value.as_str().unwrap_or_default().trim().to_lowercase();
     AttachmentAudience::from_wire(&word).ok_or_else(|| {
         Error::file(
-            "ValueError",
+            FileErrorKind::ValueError,
             format!("attach: audience must be 'both', 'user' or 'model', got {value}"),
         )
     })
@@ -213,7 +219,10 @@ impl Source {
 }
 
 fn no_payload() -> Error {
-    Error::file("TypeError", "attach: give a file path or bytes.")
+    Error::file(
+        FileErrorKind::TypeError,
+        "attach: give a file path or bytes.",
+    )
 }
 
 fn text(value: Option<&String>) -> Option<&str> {
@@ -224,11 +233,12 @@ fn text(value: Option<&String>) -> Option<&str> {
 
 fn attach_file_error(path: &str, error: Error) -> Error {
     match error.kind {
-        Some("FileNotFoundError") => {
-            Error::file("FileNotFoundError", format!("attach: no such file: {path}"))
-        }
-        Some("IsADirectoryError") => Error::file(
-            "IsADirectoryError",
+        Some(FileErrorKind::FileNotFoundError) => Error::file(
+            FileErrorKind::FileNotFoundError,
+            format!("attach: no such file: {path}"),
+        ),
+        Some(FileErrorKind::IsADirectoryError) => Error::file(
+            FileErrorKind::IsADirectoryError,
             format!("attach: {path} is a directory - attach one file"),
         ),
         _ => error,
@@ -238,7 +248,7 @@ fn attach_file_error(path: &str, error: Error) -> Error {
 fn parse_base64(data: &str) -> Result<Vec<u8>, Error> {
     STANDARD
         .decode(data)
-        .map_err(|_| Error::file("ValueError", "attach: invalid base64."))
+        .map_err(|_| Error::file(FileErrorKind::ValueError, "attach: invalid base64."))
 }
 
 fn table_media(media: &str) -> bool {
@@ -279,7 +289,10 @@ fn payload(tools: &crate::Tools<'_>, caller: &Caller, source: Source) -> Result<
         });
     };
     if path.trim().is_empty() {
-        return Err(Error::file("ValueError", "attach: missing path."));
+        return Err(Error::file(
+            FileErrorKind::ValueError,
+            "attach: missing path.",
+        ));
     }
     let grant = tools
         .policy
@@ -368,12 +381,15 @@ fn capture(
             data,
         },
     )?;
-    Ok(json!({"__vis_print__":print.filter(|_| !is_private),"value":row}))
+    Ok(json!(PrintEnvelope {
+        vis_print__: print.filter(|_| !is_private),
+        value: Some(row),
+    }))
 }
 
 fn source_required() -> Error {
     Error::file(
-        "TypeError",
+        FileErrorKind::TypeError,
         "attach: source is required - a confined path, bytes, an image or a figure object (path=/file= reach it too).",
     )
 }
@@ -396,7 +412,7 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
     let mut flat = request
         .as_object()
         .cloned()
-        .ok_or_else(|| Error::file("TypeError", "attach: options must be a map."))?;
+        .ok_or_else(|| Error::file(FileErrorKind::TypeError, "attach: options must be a map."))?;
     // What stays are the keywords. `resolve` walks them, and the first wrong one names the error.
     let app = flat.remove("app").filter(|v| !v.is_null());
     let hooks = flat.remove("hooks");
@@ -411,27 +427,31 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
             source.insert("filename".into(), filename);
         }
         if !nested.is_null() {
-            flat.extend(
-                nested
-                    .as_object()
-                    .cloned()
-                    .ok_or_else(|| Error::file("TypeError", "attach: options must be a map."))?,
-            );
+            flat.extend(nested.as_object().cloned().ok_or_else(|| {
+                Error::file(FileErrorKind::TypeError, "attach: options must be a map.")
+            })?);
         }
     }
     let hint = flat.remove("media_type_hint").unwrap_or_default();
-    let hint: Option<String> = serde_json::from_value(hint)
-        .map_err(|_| Error::file("TypeError", "attach: media_type_hint must be a string."))?;
+    let hint: Option<String> = serde_json::from_value(hint).map_err(|_| {
+        Error::file(
+            FileErrorKind::TypeError,
+            "attach: media_type_hint must be a string.",
+        )
+    })?;
     let options = Options::read(
         flat,
         app.is_some() || source.keys().any(|k| k != "filename"),
     )?;
     if let Some(hook) = hooks.as_ref().and_then(|v| v[0].as_str()) {
         if !matches!(hook, "on_event" | "on_reload") {
-            return Err(Error::file("TypeError", "attach: unknown callback."));
+            return Err(Error::file(
+                FileErrorKind::TypeError,
+                "attach: unknown callback.",
+            ));
         }
         return Err(Error::file(
-            "TypeError",
+            FileErrorKind::TypeError,
             format!(
                 "attach: {hook}{}",
                 if app.is_some() {
@@ -445,22 +465,26 @@ fn attach_page(tools: &crate::Tools<'_>, caller: &Caller, request: &Value) -> Re
     if let Some(app) = app {
         if hint.is_some() || options.is_for_file() {
             return Err(Error::file(
-                "TypeError",
+                FileErrorKind::TypeError,
                 "attach: an app takes no filename, kind, media_type, label or audience.",
             ));
         }
-        let request = AppRequest::deserialize(&app)
-            .map_err(|_| Error::file("TypeError", "attach: give an app or its attachment row."))?;
+        let request = AppRequest::deserialize(&app).map_err(|_| {
+            Error::file(
+                FileErrorKind::TypeError,
+                "attach: give an app or its attachment row.",
+            )
+        })?;
         if matches!(request.op, AppOp::State) && text(request.view_id.as_ref()).is_none() {
             return Err(Error::file(
-                "ValueError",
+                FileErrorKind::ValueError,
                 "this app attachment row has no view_id",
             ));
         }
         let store = tools
             .attachments
             .ok_or_else(|| Error::tool("Apps are not available on this host."))?;
-        return Ok(json!({"__vis_print__":null,"value":store.app(caller, &app)?}));
+        return Ok(json!(PrintEnvelope::silent(store.app(caller, &app)?)));
     }
     let has_source = source.keys().any(|k| k != "filename");
     let source = options
@@ -499,9 +523,9 @@ fn version(caller: &str, value: &Value, bridge: bool) -> Result<Option<i64>, Err
     v.map(Some).ok_or_else(|| {
         Error::file(
             if value.is_number() || value.is_string() {
-                "ValueError"
+                FileErrorKind::ValueError
             } else {
-                "TypeError"
+                FileErrorKind::TypeError
             },
             format!(
                 "{caller}: version must be an integer, got {}",
@@ -651,9 +675,13 @@ pub(crate) fn invoke(
     if name == "__vis_attach_page__" {
         return match attach_page(tools, owner, request.arg(0)) {
             Ok(value) => wrap(json!(value.to_string())),
-            Err(error) if error.kind.is_some() => wrap(json!(
-                json!({"error":{"kind":error.kind,"message":error.message}}).to_string()
-            )),
+            Err(Error {
+                kind: Some(kind),
+                message,
+            }) => {
+                let error = FileError { kind, message };
+                wrap(json!(json!(RefusedAttachment { error }).to_string()))
+            }
             Err(error) => Err(error),
         };
     }
@@ -700,10 +728,16 @@ pub(crate) fn invoke(
     let target = target(request.arg(0));
     let version = match version(verb, request.arg(1), bridge) {
         Ok(v) => v,
-        Err(e) if bridge && request.arg(2) == &json!(true) => {
-            return wrap(json!({"version_error":e.kind,"message":e.message}));
+        Err(Error {
+            kind: Some(version_error),
+            message,
+        }) if bridge && request.arg(2) == &json!(true) => {
+            return wrap(json!(RefusedVersion {
+                version_error,
+                message,
+            }));
         }
-        Err(e) => return Err(e),
+        Err(error) => return Err(error),
     };
     let Stored { row, facts } = locate(store, owner, verb, &target, version)?;
     if verb == "get_attachment" {
@@ -732,7 +766,7 @@ pub(crate) fn invoke(
         return if bridge {
             wrap(json!(data))
         } else {
-            wrap(json!({"__vis_bytes__":data}))
+            wrap(json!(BytesEnvelope { vis_bytes__: data }))
         };
     }
     if !store.reinspect(owner, &row)? {
@@ -749,10 +783,24 @@ pub(crate) fn invoke(
         ..
     } = facts;
     wrap(if bridge {
-        json!([id, filename, media_type, size])
+        json!((id, filename, media_type, size))
     } else {
-        json!({"id":id,"filename":filename,"media_type":media_type,"size":size})
+        json!(ShownImage {
+            id,
+            filename,
+            media_type,
+            size,
+        })
     })
+}
+
+/// The picture that `show_attachment` puts before the model.
+#[derive(Serialize)]
+struct ShownImage {
+    id: Option<String>,
+    filename: Option<String>,
+    media_type: Option<String>,
+    size: Option<u64>,
 }
 
 pub(crate) fn default_file_snapshot(

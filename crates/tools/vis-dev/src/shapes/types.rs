@@ -372,13 +372,33 @@ impl<'a> Types<'a> {
     ) -> Result<Read> {
         only(at, schema, &[union, "type"])?;
         let (rows, has_null) = rows(at, schema, union)?;
-        let mut read = if let [row] = rows.as_slice() {
+        let mut read = if self.is_json(at, &rows)? {
+            Read::of(Kind::Any)
+        } else if let [row] = rows.as_slice() {
             self.value(row, seen)?
         } else {
             Read::of(self.named(at)?)
         };
         read.is_nullable |= has_null;
         Ok(read)
+    }
+
+    /// Whether the union at `at` takes each JSON type, and lists of itself.
+    fn is_json(&self, at: &At, rows: &[At]) -> Result<bool> {
+        let mut kinds = BTreeSet::new();
+        let mut holds_itself = false;
+        for row in rows {
+            let place = self.documents.resolved(row)?;
+            let schema = self.documents.object(&place)?;
+            kinds.extend(model::types(&place, schema)?);
+            let items = schema.get("items").and_then(Value::as_object);
+            holds_itself |= items.is_some_and(|items| {
+                items.contains_key("$ref")
+                    && target(&place, items).is_ok_and(|target| target == *at)
+            });
+        }
+        let json = ["boolean", "number", "string", "array", "object"];
+        Ok(holds_itself && json.iter().all(|kind| kinds.contains(kind)))
     }
 
     /// The name of the type at `at`, which is read once.
@@ -944,7 +964,7 @@ pub(super) fn words(documents: &Documents, at: &At) -> Result<Option<Vec<Word>>>
         };
     };
     let is_word = |word: &Word| {
-        word.wire.starts_with(|c: char| c.is_ascii_lowercase())
+        word.wire.starts_with(|c: char| c.is_ascii_alphabetic())
             && word
                 .wire
                 .bytes()

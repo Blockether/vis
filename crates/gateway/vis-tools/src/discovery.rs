@@ -5,10 +5,10 @@
 //! It sends these facts with each call. The host ranks and formats them.
 
 use crate::{Error, Guide, matcher};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap};
-use vis_contract::foreign;
+use vis_contract::{foreign, runtime::DisplayEnvelope};
 
 const BODY: usize = 160;
 
@@ -207,6 +207,14 @@ fn visible(entry: &Entry) -> bool {
     entry.kind != "local" && !entry.name.starts_with('_')
 }
 
+/// One tool, guide or skill that `apropos` finds.
+#[derive(Serialize)]
+struct Hit<'a> {
+    name: &'a str,
+    kind: &'a str,
+    body: String,
+}
+
 pub(crate) fn apropos(facts: &Value, pattern: &str, guides: Vec<Guide>) -> Result<Value, Error> {
     let regex = matcher::build(pattern, true)
         .or_else(|| matcher::build(&regex_escape(pattern), true))
@@ -221,15 +229,19 @@ pub(crate) fn apropos(facts: &Value, pattern: &str, guides: Vec<Guide>) -> Resul
         .collect();
     // Name matches first; the corpus order stays inside each group.
     hits.sort_by_key(|(named, _)| !named);
-    let rows: Vec<Value> = hits
+    let hits: Vec<Hit<'_>> = hits
         .iter()
-        .map(|(_, entry)| json!({"name":entry.name,"kind":entry.kind,"body":entry.summary()}))
+        .map(|(_, entry)| Hit {
+            name: &entry.name,
+            kind: &entry.kind,
+            body: entry.summary(),
+        })
         .collect();
     let lines: Vec<String> = hits
         .iter()
-        .map(|(_, entry)| match entry.summary() {
-            text if text.is_empty() => format!("{} {}", entry.kind, entry.name),
-            text => format!("{} {} — {text}", entry.kind, entry.name),
+        .map(|Hit { name, kind, body }| match body.as_str() {
+            "" => format!("{kind} {name}"),
+            text => format!("{kind} {name} — {text}"),
         })
         .collect();
     let display = if lines.is_empty() {
@@ -237,7 +249,10 @@ pub(crate) fn apropos(facts: &Value, pattern: &str, guides: Vec<Guide>) -> Resul
     } else {
         lines.join("\n")
     };
-    Ok(json!({"value":rows,"row_displays":lines,"__vis_display__":display}))
+    Ok(json!(DisplayEnvelope {
+        vis_display__: display,
+        value: Some(json!(hits)),
+    }))
 }
 
 fn regex_escape(text: &str) -> String {
@@ -338,10 +353,9 @@ mod tests {
                 {"name":"ls","kind":"tool","body":"List files and folders in the session root."}
             ])
         );
-        assert_eq!(reply["row_displays"][0], "tool mystery");
-        assert_eq!(
-            reply["row_displays"][1],
-            "tool grep — Search text in the session root."
+        let display = reply["__vis_display__"].as_str().unwrap();
+        assert!(
+            display.starts_with("tool mystery\ntool grep — Search text in the session root.\n")
         );
         assert_eq!(
             apropos(&facts(), "helper", vec![]).unwrap()["__vis_display__"],

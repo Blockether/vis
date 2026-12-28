@@ -3,6 +3,7 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+use vis_contract::runtime::FileErrorKind;
 use vis_guest::Namespace;
 use vis_guest::jail::files::{self, FileDoor};
 use vis_policy::Access as FileAccess;
@@ -82,7 +83,7 @@ impl Policy for FileAuthority<'_> {
         let path = resolved
             .target
             .to_str()
-            .ok_or_else(|| Error::file("ValueError", "The path is not UTF-8."))?;
+            .ok_or_else(|| Error::file(FileErrorKind::ValueError, "The path is not UTF-8."))?;
         Ok(PathGrant {
             path: path.into(),
             display,
@@ -92,25 +93,28 @@ impl Policy for FileAuthority<'_> {
 
 fn map_error(display: &str, error: files::Error) -> Error {
     match error {
-        files::Error::Permission { .. } => Error::file("PermissionError", error.to_string()),
+        files::Error::Permission { .. } => {
+            Error::file(FileErrorKind::PermissionError, error.to_string())
+        }
         files::Error::Changed(_) => Error::changed(display),
         files::Error::Io(e) => match e.kind() {
             io::ErrorKind::NotFound => Error::file(
-                "FileNotFoundError",
+                FileErrorKind::FileNotFoundError,
                 format!("[Errno 2] No such file or directory: '{display}'"),
             ),
             io::ErrorKind::PermissionDenied => Error::file(
-                "PermissionError",
+                FileErrorKind::PermissionError,
                 format!("[Errno 13] Permission denied: '{display}'"),
             ),
             io::ErrorKind::NotADirectory => Error::file(
-                "NotADirectoryError",
+                FileErrorKind::NotADirectoryError,
                 format!("[Errno 20] Not a directory: '{display}'"),
             ),
-            io::ErrorKind::InvalidInput => {
-                Error::file("ValueError", format!("Invalid path: '{display}'"))
-            }
-            _ => Error::file("OSError", format!("{display}: {e}")),
+            io::ErrorKind::InvalidInput => Error::file(
+                FileErrorKind::ValueError,
+                format!("Invalid path: '{display}'"),
+            ),
+            _ => Error::file(FileErrorKind::OSError, format!("{display}: {e}")),
         },
     }
 }

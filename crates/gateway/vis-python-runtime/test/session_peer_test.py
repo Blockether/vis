@@ -1811,7 +1811,6 @@ print(a,b,c,d,sep=chr(10))""",
                 "opened",
                 {
                     "value": ["show"],
-                    "row_displays": ["show"],
                     "__vis_display__": "show",
                 },
             ],

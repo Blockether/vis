@@ -29,7 +29,7 @@ mod state_directory;
 mod views;
 pub(in crate::host) use automation::{AutomationCall, run_automation};
 
-use super::manifest::{Audience, Manifest, Parameter, Phase, Tool, Whole};
+use super::manifest::{Audience, Callable, Manifest, Parameter, Phase, Tool, Whole};
 use super::*;
 use crate::host::extensions::loose_review;
 use crate::server::Canonical;
@@ -38,7 +38,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
-use vis_contract::{activity::Projection, extensions::ExtensionLayer, open::or_default};
+use vis_contract::{
+    activity::Projection,
+    extensions::ExtensionLayer,
+    open::or_default,
+    runtime::{ToolParameter, ToolParameterKind},
+};
 #[cfg(unix)]
 use vis_guest::native::LaunchPurpose;
 use vis_guest::native::PackageRuntime;
@@ -338,38 +343,45 @@ fn declared_binding(loose: bool, group: Option<&str>, tool: &Tool) -> Option<Str
     )
 }
 
-/// The call contract that the runtime binds for one tool. A namespaced tool such as
-/// `py.format` gets its `path`, so that a runtime with namespaces binds `py.format`
-/// and not a flat name.
-fn binding_contract(name: &str, row: &Whole<Tool>, declared: bool) -> Object {
-    if !declared {
-        let path = name.split_once('.').filter(|(namespace, member)| {
-            !namespace.is_empty() && !member.is_empty() && !member.contains(['.', '/'])
-        });
-        let parameters = row.json.get("parameters").cloned().unwrap_or_default();
-        let mut contract = Object::from_iter([("parameters".into(), parameters)]);
-        contract
-            .extend(path.map(|(namespace, member)| ("path".into(), json!([namespace, member]))));
-        return contract;
+impl Export {
+    /// The name that a session binds, for the tool with the name `public`.
+    fn bound_name<'a>(&'a self, public: &'a str) -> &'a str {
+        self.binding.as_deref().unwrap_or(public)
     }
-    let keys = ["name", "required", "kind", "has_default", "default_is_none"];
-    let parameters = row.contract.as_ref().and_then(|row| row.get("parameters"));
-    let parameters = parameters
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|parameter| {
-            Value::Object(
-                keys.iter()
-                    .filter_map(|key| Some(((*key).into(), parameter.get(*key)?.clone())))
-                    .collect(),
-            )
-        })
-        .collect();
-    Object::from_iter([
-        ("declared_signature".into(), Value::Bool(true)),
-        ("parameters".into(), Value::Array(parameters)),
-    ])
+
+    /// The signature that a loose tool declares.
+    fn signature(&self) -> Option<&Callable> {
+        self.binding.as_ref()?;
+        self.declaration.contract.as_ref()
+    }
+
+    fn parameters(&self) -> Vec<ToolParameter> {
+        if let Some(signature) = self.signature() {
+            let parameters = signature.parameters.iter();
+            return parameters
+                .map(|parameter| ToolParameter {
+                    kind: parameter.kind,
+                    ..ToolParameter::new(&parameter.name, parameter.required)
+                })
+                .collect();
+        }
+        let parameters = self.declaration.parameters.iter();
+        parameters
+            .map(|parameter| ToolParameter::new(&parameter.name, parameter.required))
+            .collect()
+    }
+
+    /// The arguments as the prompt shows them.
+    fn shown_parameters(&self) -> String {
+        let shown = self.signature().map_or_else(
+            || {
+                let parameters = self.declaration.json.get("parameters");
+                serde_json::to_string(&parameters)
+            },
+            |signature| serde_json::to_string(&signature.parameters),
+        );
+        shown.unwrap_or_default()
+    }
 }
 
 fn check_bind(decl: &Manifest, bound: &Bound) -> io::Result<()> {
@@ -852,17 +864,6 @@ pub(in crate::host) async fn package_skills(
         }
     }
     out
-}
-
-/// Callable metadata for the session. A declared contract keeps its return type;
-/// the runtime supplies the public name and signature.
-fn public_contract(tool: &Whole<Tool>) -> Option<Object> {
-    let Some(mut declared) = tool.contract.clone() else {
-        return tool.json.as_object().cloned();
-    };
-    declared.remove("name");
-    declared.remove("signature");
-    Some(declared)
 }
 
 /// Boolean settings of the runtime from the merged configuration of this scope.
@@ -2107,16 +2108,14 @@ impl Extensions {
 
     pub(in crate::host) fn declarations(&self) -> impl Iterator<Item = ToolBinding> + '_ {
         self.tools.iter().map(|(name, export)| {
-            let row = &export.declaration;
-            let mut contract = binding_contract(name, row, export.binding.is_some());
+            let mut parameters = export.parameters();
             if self.project_language(name).is_some() {
-                project_parameters(&mut contract);
+                by_name(&mut parameters);
             }
             ToolBinding {
-                tool: export.binding.clone().unwrap_or_else(|| name.clone()),
-                contract,
-                summary: row.doc.clone(),
-                public_contract: public_contract(row),
+                tool: export.bound_name(name).to_owned(),
+                parameters,
+                summary: export.declaration.doc.clone(),
             }
         })
     }
@@ -2147,30 +2146,28 @@ impl Extensions {
         runtime: Option<&vis_engine::prompt::ProjectGuide>,
     ) {
         use std::fmt::Write as _;
-        for tool in self.declarations().filter(|tool| {
-            self.export(&tool.tool)
-                .is_none_or(|export| !export.declaration.hidden)
-        }) {
-            if self.project_language(&tool.tool).is_some() {
+        for (public, export) in self.tools.iter() {
+            let name = export.bound_name(public);
+            if export.declaration.hidden || self.project_language(name).is_some() {
                 continue;
             }
             let _ = write!(
                 text,
                 "\n\nCall {} in a session block",
-                extension_name(&tool.tool, runtime)
+                extension_name(name, runtime)
             );
-            if runtime.is_none() && tool.tool.contains(['.', '/']) {
+            if runtime.is_none() && name.contains(['.', '/']) {
                 let _ = write!(
                     text,
                     " ({} in a runtime without namespaces)",
-                    tool.tool.replace(['.', '/'], "_")
+                    name.replace(['.', '/'], "_")
                 );
             }
             let _ = write!(
                 text,
                 ". {}\nParameters: {}",
-                tool.summary,
-                tool.contract.get("parameters").unwrap_or(&Value::Null)
+                export.declaration.doc,
+                export.shown_parameters()
             );
         }
     }
@@ -2440,11 +2437,9 @@ fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
 }
 
 // Schema order can put a required argument after a default, as in py.repl_refresh.
-fn project_parameters(contract: &mut Object) {
-    if let Some(params) = contract.get_mut("parameters").and_then(Value::as_array_mut) {
-        for param in params.iter_mut().filter_map(Value::as_object_mut) {
-            param.insert("kind".into(), "keyword_only".into());
-        }
+fn by_name(parameters: &mut [ToolParameter]) {
+    for parameter in parameters {
+        parameter.kind = ToolParameterKind::KeywordOnly;
     }
 }
 
@@ -2590,6 +2585,15 @@ mod tests {
         serde_json::from_value(json).unwrap()
     }
 
+    fn export(declaration: Whole<Tool>, binding: Option<String>) -> Export {
+        Export {
+            worker: 0,
+            target: String::new(),
+            declaration,
+            binding,
+        }
+    }
+
     use std::sync::atomic::Ordering;
 
     #[cfg(unix)]
@@ -2619,12 +2623,13 @@ mod tests {
     #[test]
     fn project_parameters_allow_required_fields_after_defaults() {
         let row = json!({"id":"repl_refresh","parameters":[{"name":"cwd","required":false},{"name":"modules","required":true}]});
-        let row = Whole::deserialize(row).unwrap();
-        let mut contract = binding_contract("py.repl_refresh", &row, false);
-        project_parameters(&mut contract);
-        assert_eq!(contract["parameters"][0]["kind"], "keyword_only");
-        assert_eq!(contract["parameters"][1]["kind"], "keyword_only");
-        assert_eq!(contract["parameters"][1]["required"], true);
+        let mut parameters = export(tool(row), None).parameters();
+        by_name(&mut parameters);
+        assert_eq!(
+            json!(parameters),
+            json!([{"name":"cwd","kind":"keyword_only","required":false},
+                {"name":"modules","kind":"keyword_only","required":true}])
+        );
     }
 
     #[test]
@@ -2998,38 +3003,26 @@ mod tests {
         let plain: Whole<Tool> =
             serde_json::from_value(json!({"id":"pages","parameters":[]})).unwrap();
         assert_eq!(declared_binding(true, Some("search"), &plain), None);
+        let declared = export(tool.clone(), binding);
+        assert_eq!(declared.bound_name("search.pages"), "search/pages");
         assert_eq!(
-            Value::Object(binding_contract("search/pages", &tool, true)),
-            json!({"declared_signature":true,"parameters":[{"name":"limit","required":false,
-                "kind":"positional_only","has_default":true,"default_is_none":false}]})
-        );
-        assert_eq!(
-            Value::Object(binding_contract("pages", &tool, false)),
-            json!({"parameters":[{"name":"limit","required":false}]})
+            json!(declared.parameters()),
+            json!([{"name":"limit","kind":"positional_only","required":false}])
         );
         assert_eq!(
-            Value::Object(binding_contract("py.format", &tool, false)),
-            json!({"parameters":[{"name":"limit","required":false}],
-                "path":["py","format"]})
+            declared.shown_parameters(),
+            r#"[{"name":"limit","required":false,"kind":"positional_only","has_default":true,"default_is_none":false}]"#
         );
-    }
-
-    #[test]
-    fn a_declared_callable_contract_keeps_its_return_type() {
-        let returns = json!({"kind":"record","name":"Pages","sequence_field":"items",
-            "fields":[{"name":"items","required":true,"has_default":false,"default_is_none":false,
-                "type":{"kind":"generic","name":"list","arguments":[{"kind":"scalar","name":"str"}]}}]});
-        let contract = json!({"version":1,"name":"pages","tag":"observation",
-            "description":"Read pages.","signature":"()","parameters":[],"returns":returns});
-        let tool = tool(
-            json!({"id":"pages","doc":"Read pages.","parameters":[],"result":true,
-            "contract":contract}),
+        let plain = export(tool, None);
+        assert_eq!(plain.bound_name("pages"), "pages");
+        assert_eq!(
+            json!(plain.parameters()),
+            json!([{"name":"limit","kind":"positional_or_keyword","required":false}])
         );
-        let public = Value::Object(public_contract(&tool).unwrap());
-        assert_eq!(public["returns"], returns);
-        assert_eq!(public.get("name"), None);
-        assert_eq!(public.get("signature"), None);
-        assert_eq!(public["tag"], "observation");
+        assert_eq!(
+            plain.shown_parameters(),
+            r#"[{"name":"limit","required":false}]"#
+        );
     }
 
     #[tokio::test]
