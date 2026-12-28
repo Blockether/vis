@@ -77,28 +77,28 @@ impl Uploads {
         } else {
             BUDGET
         };
-        let mut count = 1;
+        let mut count = 1_usize;
         let mut bytes = upload.bytes.len();
         let mut total = bytes;
         for row in rows.iter() {
-            total += row.bytes.len();
+            total = total.saturating_add(row.bytes.len());
             if own(row) {
-                count += 1;
-                bytes += row.bytes.len();
+                count = count.saturating_add(1);
+                bytes = bytes.saturating_add(row.bytes.len());
             }
         }
         // Plan eviction before making any change. Never evict another person's data.
-        let mut evict = 0;
+        let mut evict = 0_usize;
         for row in rows.iter().filter(|row| own(row)) {
             if count <= COUNT && bytes <= limit {
                 break;
             }
-            count -= 1;
-            bytes -= row.bytes.len();
-            total -= row.bytes.len();
-            evict += 1;
+            count = count.saturating_sub(1);
+            bytes = bytes.saturating_sub(row.bytes.len());
+            total = total.saturating_sub(row.bytes.len());
+            evict = evict.saturating_add(1);
         }
-        if total > BUDGET || rows.len() - evict >= COUNT * 8 || bytes > limit {
+        if total > BUDGET || rows.len().saturating_sub(evict) >= COUNT * 8 || bytes > limit {
             return Err(ApiError::new(
                 429,
                 "upload-capacity",
@@ -107,7 +107,7 @@ impl Uploads {
         }
         rows.retain(|row| {
             if evict > 0 && own(row) {
-                evict -= 1;
+                evict = evict.saturating_sub(1);
                 false
             } else {
                 true
@@ -176,6 +176,28 @@ pub(super) fn stage<'a>(
     })
 }
 
+/// Whether a member may give a file this name: a short name without a folder.
+fn is_plain_name(name: &str) -> bool {
+    !matches!(name.trim(), "" | "." | "..")
+        && name.len() <= 255
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+}
+
+/// Whether the text is one media type without parameters.
+fn is_media_type(media: &str) -> bool {
+    let is_token = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+    };
+    media.len() <= 255
+        && media
+            .split_once('/')
+            .is_some_and(|(kind, subtype)| is_token(kind) && is_token(subtype))
+}
+
 impl Uploads {
     pub(crate) fn for_members() -> Self {
         Self(Default::default(), true)
@@ -206,19 +228,7 @@ impl Gateway {
             return Err(invalid("filename and media_type are required"));
         };
         let limit = if req.member().is_some() {
-            if matches!(filename.trim(), "" | "." | "..")
-                || filename.len() > 255
-                || filename.contains(['/', '\\', ':'])
-                || filename.chars().any(char::is_control)
-                || media.len() > 255
-                || !media.split_once('/').is_some_and(|(kind, subtype)| {
-                    [kind, subtype].iter().all(|s| {
-                        !s.is_empty()
-                            && s.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
-                    })
-                })
-            {
+            if !is_plain_name(&filename) || !is_media_type(&media) {
                 return Err(invalid("Supply a file name and media type"));
             }
             MAX_FILE_BYTES
@@ -283,6 +293,40 @@ mod tests {
         req.use_gzip();
         let bytes = crate::testing::ready(req.upload_prefix(MAX_FILE_BYTES as usize + 1)).unwrap();
         assert_eq!(bytes.len(), plain.len());
+    }
+
+    #[test]
+    fn a_member_file_has_a_plain_name_and_a_media_type() {
+        for name in ["a.txt", "Zażółć gęślą.pdf", " x ", &"n".repeat(255)] {
+            assert!(is_plain_name(name), "{name}");
+        }
+        for name in [
+            "",
+            " ",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "c:x",
+            "a\nb",
+            &"n".repeat(256),
+        ] {
+            assert!(!is_plain_name(name), "{name}");
+        }
+        for media in ["text/plain", "image/svg+xml", "application/vnd.ms-excel"] {
+            assert!(is_media_type(media), "{media}");
+        }
+        for media in [
+            "",
+            "text",
+            "text/",
+            "/plain",
+            "a/b/c",
+            "text/plain; charset=utf-8",
+        ] {
+            assert!(!is_media_type(media), "{media}");
+        }
+        assert!(!is_media_type(&format!("text/{}", "x".repeat(251))));
     }
 
     #[test]

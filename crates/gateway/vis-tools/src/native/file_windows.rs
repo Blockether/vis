@@ -11,6 +11,7 @@ use std::{
     },
     path::{Component, Path, PathBuf, Prefix},
 };
+use vis_contract::runtime::FileErrorKind;
 use windows_sys::Win32::Foundation::{
     ERROR_DIRECTORY, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, ERROR_SHARING_VIOLATION,
 };
