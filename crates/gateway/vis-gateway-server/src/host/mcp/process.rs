@@ -213,7 +213,9 @@ mod tests {
         };
         let refused = spawn(&state, Some(root), None, &spec).err().unwrap();
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
-        assert!(spawn(&state, Some(state.clone()), None, &spec).is_ok());
+        // A checkout without the packaged jail cannot start it, but nothing forbids it.
+        let allowed = spawn(&state, Some(state.clone()), None, &spec);
+        assert!(!allowed.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied));
     }
 
     /// Production code, not a model. A jailed MCP server shares no `/tmp` file with
