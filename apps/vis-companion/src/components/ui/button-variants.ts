@@ -48,7 +48,7 @@ export const buttonVariants = cva('', {
       overlay: '',
       meta: 'text-dialog-hint',
       'meta-picker':
-        'text-dialog-hint-key underline decoration-dialog-edge decoration-1 underline-offset-4 enabled:hover:decoration-accent',
+        'text-dialog-hint-key underline decoration-edge decoration-1 underline-offset-4 enabled:hover:decoration-accent',
       link: proseLink,
       'link-token': [proseLink, 'truncate underline decoration-dotted underline-offset-2'],
       // Band and tally links take the ink of their row. Reach keeps the row at its own height.

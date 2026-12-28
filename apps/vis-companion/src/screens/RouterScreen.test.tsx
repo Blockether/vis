@@ -149,6 +149,17 @@ describe('a provider that cannot run a turn now', () => {
     expect(onManageProvider).toHaveBeenCalledWith('anthropic');
   });
 
+  // Reported: the model in use had no mark. The gateway names the account even when it is the only one.
+  it('marks the model in use when its provider has one account', async () => {
+    cleanup();
+    const client = new GatewayClient({ id: 'one', url: `https://gw-${++gateways}.example`, token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([spent({ limits: undefined, accounts: [account('work', true, false)] })]);
+    render(<ProviderRouterDialog client={client} sid="s1" pin={{ provider: 'anthropic', model: 'claude-opus-5', account: 'work' }}
+      onClose={noop} anchor={document.body} />);
+    const list = within(await screen.findByRole('list', { name: 'Anthropic models' }));
+    expect(list.getByRole('button', { pressed: true })).toHaveTextContent('Claude Opus 5');
+  });
+
   it('is gray when every account is spent, and back after the reset', async () => {
     const all = [account('work', true, true), account('home', false, true)];
     expect((await openAnchored([spent({ accounts: all }), free])).logos()[1]).toHaveClass('grayscale');

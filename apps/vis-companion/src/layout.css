@@ -199,17 +199,10 @@
   padding-inline: var(--layout-field-inset);
 }
 
-/* The colours of the model picker. The frame is one solid line: around the picker, below the
-   search and above the foot. The colours are those of the logo:
-   ink, paper and one flat yellow block. A mix of the yellow into paper or ink turns brown. */
-@utility picker-panel {
-  --picker-frame: var(--vis-color-dialog-border);
-  --picker-rule: color-mix(in oklab, var(--vis-color-fg) 17%, var(--color-panel));
-  --picker-tint: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
-}
-
-/* The providers of the model picker: a faintly tinted column with a rule before the models.
-   The rule belongs to the column, so no provider covers it, the open one included. */
+/* The model picker. Every line in it is `--color-dialog-edge`, the frame of each floating layer,
+   and every line is a real border: a fill, a hover or a bar lies beside it and never covers it.
+   The colours are those of the logo: ink, paper and one flat yellow. A mix of the yellow into
+   paper or ink turns brown. */
 @utility picker-body {
   display: flex;
   flex: 1;
@@ -221,25 +214,37 @@
   flex-direction: column;
   flex-shrink: 0;
   width: --spacing(11);
-  border-right: 1px solid var(--picker-rule);
-  background: var(--picker-tint);
+  border-right: 1px solid var(--color-dialog-edge);
+  background: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
 
   @variant sm {
     width: --spacing(46);
   }
 }
 
-/* The left edge of the picker. The popover leaves it out, so the bar of the open provider can
-   cover it: a border of the popover showed as a light hair beside the bar. */
-@utility picker-edge {
-  box-shadow: inset 1px 0 var(--picker-frame);
+/* The providers. The last line of a full list lies under the line of the foot. */
+@utility picker-providers {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: -1px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The line is on the cell, so a gray provider does not fade it. */
+@utility picker-cell {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--color-dialog-edge);
 }
 
 /* The search is a bright field. While it has the keyboard, a yellow band lies on its foot. */
 @utility picker-search {
   position: relative;
   background: var(--color-input);
-  border-bottom: 1px solid var(--picker-frame);
+  border-bottom: 1px solid var(--color-dialog-edge);
 
   &:focus-within::after {
     content: '';
@@ -258,44 +263,27 @@
   }
 }
 
+/* What is chosen, a provider or a model: a yellow bar at the left of its row. */
+@utility picker-chosen {
+  &[aria-pressed='true'] {
+    background: var(--color-panel);
+    box-shadow: inset 4px 0 var(--color-primary);
+  }
+}
+
 @utility picker-provider {
-  position: relative;
   display: flex;
-  flex-shrink: 0;
+  flex: 1;
   align-items: center;
   gap: var(--layout-md);
+  min-width: 0;
   min-height: --spacing(12);
   /* The logos stand under the mark of the search and over the mark of the slider. */
   padding-inline: var(--layout-gutter);
   text-align: left;
 
-  /* A short line between two providers. It keeps clear of the rules around the column. */
-  &:not(:last-child)::before {
-    content: '';
-    position: absolute;
-    inset: auto var(--layout-gutter) 0;
-    height: 1px;
-    background: color-mix(in oklab, var(--vis-color-fg) 10%, var(--color-panel));
-  }
-
-  /* The lines of the open provider run from its bar to the rule of the column. */
-  &:has(+ [aria-pressed='true'])::before {
-    inset-inline: 0;
-    background: var(--picker-rule);
-  }
-
   &:hover {
     background: var(--color-hover);
-  }
-
-  &[aria-pressed='true'] {
-    background: var(--color-panel);
-    box-shadow: inset 4px 0 var(--color-primary);
-
-    &::before {
-      inset-inline: 4px 0;
-      background: var(--picker-rule);
-    }
   }
 }
 
@@ -310,16 +298,7 @@
   gap: var(--layout-md);
   height: calc(--spacing(9) + 1px);
   padding-left: var(--layout-gutter);
-  border-top: 1px solid var(--picker-frame);
-
-  /* The rule of the column, stronger here: the plain one is lost beside the light of the slider. */
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0 -1px 0 auto;
-    width: 1px;
-    background: var(--picker-frame);
-  }
+  border-top: 1px solid var(--color-dialog-edge);
   background: var(--vis-color-button-bg);
   color: var(--vis-color-button-fg);
 

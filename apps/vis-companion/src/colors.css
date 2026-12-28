@@ -127,8 +127,9 @@
   --color-diff-filler: color-mix(in srgb, var(--vis-color-fg) 9%, var(--color-diff-paper));
   --color-dialog-title: var(--vis-color-dialog-title-bg);
   --color-dialog-title-foreground: var(--vis-color-dialog-title-fg);
-  /* Floating layers take the same light rule as cards (user decision: no strong frames). */
-  --color-dialog-edge: var(--vis-color-line);
+  /* The one frame of every floating layer: menu, popover, dialog, tooltip and the model picker,
+     with the lines inside the picker (user decision). Lines within a page stay `edge`. */
+  --color-dialog-edge: var(--vis-color-dialog-border);
   --color-dialog-foreground: var(--vis-color-dialog-fg);
   --color-dialog-hint: var(--vis-color-dialog-hint);
   --color-dialog-hint-key: var(--vis-color-dialog-hint-key);

@@ -156,7 +156,7 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
   const { modelPref, commitModelPref, routerOpen, routerAnchor, closeRouter } = model.modelPreferences;
   const { promptAuditSid, setPromptAuditSid } = model.artifacts;
   const { editingPaste } = model.draftAttachments;
-  const { settingsTarget, settingsOpen, setSettingsOpen, reasoningBusy, chooseReasoning } = model.responseSettings;
+  const { settingsTarget, settingsOpen, setSettingsOpen, reasoningBusy, chooseReasoning, defaultPref } = model.responseSettings;
   const { reasoningPick, reasoningLevel } = model.modelOptions;
   const { closePasteEditor, savePasteEdit } = model.composerPayload;
   const { pickerKnobs } = model.pickerKnobs;
@@ -206,7 +206,8 @@ function SessionTopBar({ model }: { model: SessionViewModel }) {
           client={client}
           sid={sid}
           onClose={closeRouter}
-          pin={modelPref}
+          // The model the footer names: the pick of the session, or the default it runs on.
+          pin={modelPref?.model ? modelPref : defaultPref}
           onPicked={commitModelPref}
           onManageProvider={client.isMember ? undefined : onManageProviders}
           anchor={routerAnchor}

@@ -2,7 +2,7 @@ import { useAbortableLoad } from '../lib/use-abortable-load';
 import { hasHardwarePointer } from '../lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
-import type { ProviderAccount, RouterProvider, SessionModelPair } from '../lib/wire.generated';
+import type { ProviderAccount, RouterProvider, ModelPref } from '../lib/wire.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
@@ -40,15 +40,15 @@ interface Props {
   sid?: string;
   onClose: () => void;
   /** The model the person picked. */
-  onPicked?: (pref: SessionModelPair) => void;
+  onPicked?: (pref: ModelPref | null) => void;
   /** Open the provider settings: of one that cannot run a turn now, or of all, to add one. */
   onManageProvider?: (providerId?: string) => void;
   /**
    * Choose mode, for a models setting: a pick goes here instead of the session pin.
    * Resolves true when the choice is saved.
    */
-  onChoose?: (pref: NonNullable<SessionModelPair>) => Promise<boolean>;
-  pin?: SessionModelPair;
+  onChoose?: (pref: ModelPref) => Promise<boolean>;
+  pin?: ModelPref | null;
   /** The model button. With it the picker opens as a panel standing on that button. */
   anchor?: HTMLElement | null;
   /** The levels of the current model, first in the panel's foot. */
@@ -169,8 +169,10 @@ function usePicker({ client, sid, onClose, onPicked, onChoose, onManageProvider,
   // A spent quota comes back at its reset: look once a minute.
   const now = useClock(true, 60_000);
 
+  // A provider with one account has no row for it, so a pin of that account marks the model.
   const isPinned = (provider: RouterProvider, model: string, account?: string) =>
-    pref?.provider === provider.id && pref?.model === model && (pref?.account ?? undefined) === account;
+    pref?.provider === provider.id && pref.model === model
+    && pinnableAccounts(provider).find((row) => row.account === pref.account)?.account === account;
 
   // A model order in settings outlives today's quota, so only a session pick is blocked.
   const isBlocked = (provider: RouterProvider) => !onChoose && !isProviderAvailable(provider, now);
@@ -229,8 +231,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
     const detail = pickerDetail(provider, blocked).text;
     const label = blocked ? `${provider.label}: ${detail}. Open settings` : provider.label;
     return (
-      <ButtonBase
-        key={provider.id}
+      <div key={provider.id} className="picker-cell"><ButtonBase
         type="button"
         aria-label={label}
         title={label}
@@ -241,14 +242,14 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
           setQuery('');
           setExpanded(provider.id);
         }}
-        className={cn('app-focus-ring picker-provider', blocked && BLOCKED)}
+        className={cn('app-focus-ring picker-provider picker-chosen', blocked && BLOCKED)}
       >
         <ProviderMark provider={provider} />
         <span className="grid min-w-0 max-sm:hidden">
           <span className="truncate emphasis-label">{provider.label}</span>
           <span className="truncate type-caption text-muted">{blocked ? detail : modelCount(provider)}</span>
         </span>
-      </ButtonBase>
+      </ButtonBase></div>
     );
   };
   return (
@@ -260,11 +261,11 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         at={at}
         // A fixed height: a switch of provider moves no row. A phone has taller rows, so
         // it needs more.
-        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] picker-panel border-(--picker-frame) border-l-0 type-detail text-fg"
+        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
         {/* Above both columns: it searches every provider. */}
         <SearchInput
-          className="picker-search picker-edge shrink-0 pointer-coarse:h-(--vis-touch-target)"
+          className="picker-search shrink-0 pointer-coarse:h-(--vis-touch-target)"
           clearLabel="Clear model search"
           onClear={() => setQuery('')}
           // A touch screen would raise its keyboard over the list; a tap on
@@ -279,14 +280,14 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         />
         <div className="picker-body">
           <nav aria-label="Providers" className="picker-column">
-            <div className="picker-edge flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{rows.map(columnItem)}</div>
+            <div className="picker-providers">{rows.map(columnItem)}</div>
             {onManageProvider && (
               <ButtonBase
                 type="button"
                 aria-label="Add provider"
                 title="Add provider"
                 onClick={() => manage()}
-                className="app-focus-ring picker-add picker-edge"
+                className="app-focus-ring picker-add"
               >
                 <PlusIcon className="size-(--vis-icon-row)" />
                 <span className="truncate emphasis-strong max-sm:hidden">Add provider</span>
@@ -538,7 +539,7 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
       {sliders.map(({ id, label, choices, value, choose }) => {
         const { icon: Icon, hints } = KNOBS[id];
         return (
-          <div key={id} role="group" aria-label={label} className="border-t border-(--picker-frame)">
+          <div key={id} role="group" aria-label={label} className="border-t border-dialog-edge">
             <LevelSlider
               label={label}
               icon={<Icon className="size-(--vis-icon-row) shrink-0" />}
@@ -559,7 +560,7 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
   'client' | 'sid' | 'pin' | 'onChoose' | 'onPicked' | 'onClose'>) {
   // The session's project decides the providers that only projects register (#410).
   const fleet = useProviderFleet(client, sid);
-  const [pinned, setPref] = useState<SessionModelPair>(null);
+  const [pinned, setPref] = useState<ModelPref | null>(null);
   const pref = onChoose ? null : pin === undefined ? pinned : pin;
   const [picking, setPicking] = useState<string | null>(null);
   const loadPref = useCallback(
@@ -591,7 +592,7 @@ function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pi
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  async function choose(next: NonNullable<SessionModelPair>, key: string) {
+  async function choose(next: ModelPref, key: string) {
     setPicking(key);
     await (async () => {
       if (await onChoose!(next)) onClose();
@@ -659,7 +660,7 @@ function PanelRow({
       aria-pressed={isActive}
       onClick={onPick}
       className={cn(
-        'app-focus-ring flex min-h-10 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-9',
+        'app-focus-ring flex min-h-10 w-full items-center gap-(--layout-md) px-(--layout-gutter) text-left hover:bg-hover picker-chosen disabled:opacity-60 mouse:min-h-9',
         isBlocked && BLOCKED,
       )}
     >
@@ -667,10 +668,7 @@ function PanelRow({
       <span className="min-w-0 truncate" title={isBlocked ? `${pin}: open settings` : pin}>
         <Marked text={modelName(model)} needle={query} />
       </span>
-      {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
-      <span className={cn('grid size-4 shrink-0 place-items-center', isActive && 'bg-primary text-primary-foreground')} aria-hidden>
-        {isActive && <CheckIcon className="size-(--vis-icon-mark)" />}
-      </span>
+      {isActive && <CheckIcon className="size-(--vis-icon-row) shrink-0" />}
       <span className="flex-1" />
       {aside && <span className="shrink-0 type-caption text-muted">{aside}</span>}
       <InputMarks inputs={inputs} className="text-muted" />

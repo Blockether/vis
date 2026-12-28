@@ -1029,7 +1029,10 @@ describe('composer response controls', () => {
     const own = { provider: 'openai-codex', model: 'gpt-6-luna' };
     const fleet = [
       routerProvider('anthropic-coding-plan', { default_model: 'claude-opus-5-5', models: ['claude-opus-5-5'] }),
-      routerProvider('openai-codex', { is_default: false, models: ['gpt-6-astra', 'gpt-6-luna'] }),
+      routerProvider('openai-codex', {
+        is_default: false, models: ['gpt-6-astra', 'gpt-6-luna'],
+        status: { is_authenticated: true, auth_state: 'verified' },
+      }),
     ];
     mockGateway({
       router: { providers: fleet },
@@ -1053,6 +1056,10 @@ describe('composer response controls', () => {
     expect(gateway.cachedDefaultModel('s1')).toEqual(own);
     // Another session keeps its own default.
     expect(gateway.cachedDefaultModel('s2')).not.toEqual(own);
+    // Reported: the picker did not mark the model in use when the session runs on the default.
+    const picker = within(await openPicker(userEvent.setup()));
+    const models = within(await picker.findByRole('list', { name: /models$/ }));
+    expect(models.getByRole('button', { pressed: true })).toHaveTextContent('GPT-6 Luna');
   });
   it('enables verbosity when an uncached fleet arrives for the default model', async () => {
     const user = userEvent.setup();
