@@ -254,7 +254,8 @@ fn zonos() {
             println!("cargo:rustc-link-lib=c++");
             println!("cargo:rustc-link-lib=framework=Accelerate");
         }
-        Ok("windows") => {}
+        // ggml reads the name of the CPU from the registry.
+        Ok("windows") => println!("cargo:rustc-link-lib=advapi32"),
         _ => println!("cargo:rustc-link-lib=stdc++"),
     }
 }
