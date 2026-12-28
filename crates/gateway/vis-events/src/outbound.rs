@@ -121,13 +121,9 @@ impl Outbound {
         let sid = frame.sid().cloned();
         match frame.payload() {
             Payload::ViewOpen(opened) => {
-                if let ViewOpened::Live { view_id, view } = &**opened
-                    && view.is_app()
-                {
-                    self.seen_apps.insert((sid, view_id.clone()));
-                    if summary && is_long(view) {
-                        frame.summarize();
-                    }
+                let has_long_app = self.open_app(sid, opened);
+                if summary && has_long_app {
+                    frame.summarize();
                 }
             }
             Payload::ViewClose(closed) => {
@@ -167,6 +163,18 @@ impl Outbound {
             }
         }
         frame
+    }
+
+    /// Remember an app that opens. True when its view is long.
+    fn open_app(&mut self, sid: Sid, opened: &ViewOpened) -> bool {
+        let ViewOpened::Live { view_id, view } = opened else {
+            return false;
+        };
+        if !view.is_app() {
+            return false;
+        }
+        self.seen_apps.insert((sid, view_id.clone()));
+        is_long(view)
     }
 }
 
