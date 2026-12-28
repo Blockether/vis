@@ -1,5 +1,6 @@
 //! One private, host-owned admission ledger per session. Never replay a send on open.
 //! No runtime wiring, worker, event or transcript access.
+pub(crate) mod delivery;
 pub(crate) mod executor;
 pub(crate) mod invitations;
 use super::{Approved, IdentityId, Invalid, Sessions, Target, session};
@@ -99,7 +100,6 @@ pub(crate) struct Publication {
 
 pub(crate) struct Current {
     pub epoch: NonZeroU64,
-    pub publish: Option<Publication>,
 }
 type Policy<'a> = dyn Fn(Scope<'_>) -> Option<Current> + 'a;
 impl Origin {
@@ -116,7 +116,7 @@ struct Access<'a, R> {
     owner: Target,
     id: String,
     personal: Option<session::PersonalPin<'a>>,
-    policy: &'a Policy<'a>,
+    host: &'a delivery::Host<'a>,
 }
 
 /// Held by the executor, never reconstructed from an operation ID.
@@ -168,7 +168,7 @@ impl<'a, R: Approved> Desk<'a, R> {
         owner: &Client<'_, R>,
         id: &str,
         personal: Option<session::PersonalPin<'a>>,
-        policy: &'a Policy<'a>,
+        host: &'a delivery::Host<'a>,
         ledger: Ledger,
         executor: NonZeroU64,
     ) -> Result<Self, Invalid> {
@@ -181,7 +181,7 @@ impl<'a, R: Approved> Desk<'a, R> {
                 owner: owner.target,
                 id: id.into(),
                 personal,
-                policy,
+                host,
             },
             ledger,
             project_epoch: project_work::generation(id),
@@ -204,11 +204,14 @@ impl<'a, R: Approved> Desk<'a, R> {
         expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
         commit: impl FnOnce(&Access<'a, R>, &mut State, IdentityId) -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
-        self.pinned(client, expired, |access, state, person, _| {
-            commit(access, state, person)
-        })
+        self.pinned(
+            client,
+            expired,
+            |access, state, person, _| commit(access, state, person),
+            |result, _, _| Ok(result),
+        )
     }
-    fn pinned<'i, T>(
+    fn pinned<'i, T, U>(
         &mut self,
         client: &Client<'_, R>,
         expired: impl FnOnce() -> Option<&'i vis_store_sqlite::steering::Invitation>,
@@ -218,7 +221,8 @@ impl<'a, R: Approved> Desk<'a, R> {
             IdentityId,
             &dyn Fn() -> bool,
         ) -> Result<T, Invalid>,
-    ) -> Result<T, Invalid> {
+        finish: impl FnOnce(T, &Access<'a, R>, &dyn Fn() -> bool) -> Result<U, Invalid>,
+    ) -> Result<U, Invalid> {
         let access = &self.access;
         let sessions = access.sessions;
         let target = client.target;
@@ -251,7 +255,8 @@ impl<'a, R: Approved> Desk<'a, R> {
                     if !project_work::accepts(&access.id, self.project_epoch) {
                         return Err(Invalid);
                     }
-                    self.ledger
+                    let committed = self
+                        .ledger
                         .update_guarded(
                             || proof.current(),
                             expired,
@@ -260,7 +265,8 @@ impl<'a, R: Approved> Desk<'a, R> {
                                 commit(access, state, target.human, &|| proof.current()).ok()
                             },
                         )
-                        .map_err(|_| Invalid)
+                        .map_err(|_| Invalid)?;
+                    finish(committed, access, &|| proof.current())
                 })
             })?
     }
@@ -530,30 +536,53 @@ impl<'a, R: Approved> Desk<'a, R> {
         request: Send<'_>,
         reply: &'r str,
     ) -> Result<(Origin, &'r str), Invalid> {
-        self.release_checked(client, request, reply, || Ok(()))
+        self.release_checked(
+            client,
+            request,
+            reply,
+            || Ok(()),
+            || delivery::Delivery::Accepted,
+        )?;
+        Ok((request.origin.clone(), reply))
     }
-    fn release_checked<'r, T>(
+    fn release_checked<T>(
         &mut self,
         client: &Client<'_, R>,
         request: Send<'_>,
-        reply: &'r str,
+        reply: &str,
         pin: impl FnOnce() -> Result<T, Invalid>,
-    ) -> Result<(Origin, &'r str), Invalid> {
-        self.live(client, |desk, state, person| {
-            let (saved, current) = desk.receipt(state, person, request, Phase::Started)?;
-            if matches!(request.origin, Origin::Space(_))
-                && current.publish
-                    != Some(desk.publication(request, *saved, current.epoch, reply)?)
-            {
-                return Err(Invalid);
-            }
-            let guard = pin()?;
-            state
-                .settle(request.operation, Phase::Released)
-                .ok_or(Invalid)?;
-            Ok(guard)
-        })?;
-        Ok((request.origin.clone(), reply))
+        deliver: impl FnOnce() -> delivery::Delivery,
+    ) -> Result<delivery::Delivery, Invalid> {
+        self.pinned(
+            client,
+            || None,
+            |desk, state, person, _| {
+                let (saved, current) = desk.receipt(state, person, request, Phase::Started)?;
+                let consent = match request.origin {
+                    Origin::Space(_) => Some(desk.host.consent.pin(desk.publication(
+                        request,
+                        *saved,
+                        current.epoch,
+                        reply,
+                    )?)?),
+                    Origin::Direct => None,
+                };
+                let guard = pin()?;
+                state
+                    .settle(request.operation, Phase::Released)
+                    .ok_or(Invalid)?;
+                Ok((guard, consent, current))
+            },
+            |(_guard, _consent, expected), access, current| {
+                // Commit before crossing the boundary. An expired proof or a lost
+                // acknowledgement cannot make this operation replayable.
+                let policy = access.current(client.target.human, request.origin);
+                if !policy.is_ok_and(|now| now.epoch == expected.epoch) || !current() {
+                    return Ok(delivery::Delivery::Unconfirmed);
+                }
+                Ok(deliver())
+            },
+        )
     }
 }
 impl<R> Access<'_, R> {
@@ -596,7 +625,7 @@ impl<R> Access<'_, R> {
         })
     }
     fn current(&self, person: IdentityId, origin: &Origin) -> Result<Current, Invalid> {
-        (self.policy)(Scope {
+        (self.host.policy)(Scope {
             owner: self.owner.human,
             sender: person,
             session: &self.id,
