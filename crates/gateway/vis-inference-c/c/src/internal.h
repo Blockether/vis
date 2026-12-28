@@ -176,6 +176,46 @@ int tstt_gemm_silu_quant(tstt_ctx *c, const mat_t *W, const float *bias, const f
 /* Split [0, n) into pieces of at least `grain` (a multiple of `align`) and run fn over them in parallel. */
 void tstt_parallel_for(tstt_pool *p, int n, int align, int grain, void (*fn)(void *arg, int i0, int i1), void *arg);
 
+/* Where a reading stands in the letter tree of a word list (words.c). All zero at the start of a text. */
+typedef struct {
+    int node;   /* the letters since the start of a word lead to this node, 0: none yet, -1: no listed word */
+    int inside; /* the last character was a letter or a digit */
+    int tail;   /* letters after a listed word, plus 1. 0: no such word */
+    float word; /* bonus of that word: a long tail takes it back */
+    float part; /* bonus of an unfinished word */
+} tstt_match;
+typedef struct tstt_letter tstt_letter;
+/* A token that starts a listed word after a text without a word in progress, and what it earns */
+typedef struct { int id; float gain; } tstt_first;
+enum { TSTT_START = 1, TSTT_START_SPACED = 2 };
+/* Words that a reading prefers, compiled for the vocabulary of one model. It never changes, so threads share it. */
+typedef struct {
+    float bonus; /* for each letter */
+    float sure;            /* mean log confidence that the plain reading needs before the list may change it */
+    int beam;    /* readings that the search follows at the same time */
+    int n_first, n_spaced;
+    tstt_first *first;     /* the first n_spaced begin with a space */
+    unsigned char *starts; /* the same for each token, as TSTT_START flags */
+    tstt_letter *tree;     /* 0 is the root */
+} tstt_words;
+#define TSTT_WORDS_MAX 65536
+#define TSTT_BEAM_MAX 8
+/* `list` holds one word or phrase on each line, up to TSTT_WORDS_MAX bytes. Each letter that follows a listed word adds
+ * `bonus` (0 to 8, a natural logarithm) to the score of a reading; a reading that leaves the word loses it again. At 3,
+ * listed words appear where nobody said them. NULL: bad arguments or out of memory. */
+tstt_words *tstt_words_new(const char *list, float bonus, int beam, const char *const *vocab, int V);
+void tstt_words_free(tstt_words *w);
+/* The words of software developers, for English and undetected languages or for the others */
+tstt_words *tstt_software_words(int english, const char *const *vocab, int V);
+/* Follows the text of one token and returns the change of the score. */
+float tstt_words_step(const tstt_words *w, tstt_match *at, const char *piece);
+/* Another list for the next readings, for the tests. It has to outlive them. */
+struct tstt_model;
+struct tstt_state;
+tstt_words *tstt_model_words(const struct tstt_model *m, const char *list, float bonus, int beam);
+int tstt_set_words(struct tstt_model *m, const tstt_words *w);
+int tstt_state_set_words(struct tstt_state *st, const tstt_words *english, const tstt_words *others);
+
 /* front-end */
 #define TSTT_MEL_SCRATCH_FLOATS 1281 /* 512 (frame) + 257 (power) + 256 (re) + 256 (im) */
 int tstt_mel_frames(int L); /* number of mel frames for L samples (0 if L < 2) */

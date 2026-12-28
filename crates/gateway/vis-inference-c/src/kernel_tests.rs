@@ -799,8 +799,9 @@ impl Tensors {
     }
 }
 
-/// A GigaAM model with the fixed front end, one or two small layers in each stack, and random weights.
-fn tiny_giga() -> Vec<u8> {
+/// A GigaAM model with the fixed front end, one or two small layers in each stack, and random weights. All its pieces
+/// are about as likely, or it is `sure` that it hears the first one.
+fn tiny_giga(sure: bool) -> Vec<u8> {
     const DIMS: [usize; 3] = [1024, 320, 256];
     const LAYERS: [usize; 3] = [1, 2, 1];
     const HEADS: [usize; 3] = [4, 5, 4];
@@ -893,16 +894,25 @@ fn tiny_giga() -> Vec<u8> {
         t.matrix(&format!("{head}.out.w"), pieces + 1, joint, &mut r);
         let mut bias = r.floats(pieces + 1, 0.1);
         bias[pieces] = 0.6; // blank
+        if sure {
+            bias[0] = 3.;
+            bias[1..pieces].fill(-6.);
+            bias[12] = 0.;
+            bias[15] = 0.;
+        }
         t.floats(&format!("{head}.out.b"), &[pieces + 1], &bias);
         let letter = |i: usize| char::from(b'a' + (i % 26) as u8);
         let vocab: String = (0..pieces)
-            .map(|i| {
-                format!(
+            .map(|i| match i {
+                // `words.c` has one of them for English only and the other one for the rest.
+                12 => "\u{2581}cash\0".to_owned(),
+                15 => "\u{2581}checkout\0".to_owned(),
+                _ => format!(
                     "{}{}{}\0",
                     if i % 3 == 0 { "\u{2581}" } else { "" },
                     letter(i),
                     letter(i / 26)
-                )
+                ),
             })
             .collect();
         t.add(
@@ -957,7 +967,7 @@ fn hear(model: &Model, audio: &[f32], threads: usize, language: Option<&str>) ->
     }
     stream.finish().unwrap();
     Heard {
-        full: model.transcribe_auto(audio).unwrap().0,
+        full: model.transcribe_auto(audio, false).unwrap().0,
         live: (
             stream.text().to_owned(),
             stream.tokens().iter().map(|t| format!("{t:?}")).collect(),
@@ -969,7 +979,7 @@ fn hear(model: &Model, audio: &[f32], threads: usize, language: Option<&str>) ->
 fn open_tiny<const N: usize>(name: &str, flags: [c_int; N]) -> [Model; N] {
     let file = format!("vis-tiny-giga-{name}-{}.tstt", std::process::id());
     let path = std::env::temp_dir().join(file);
-    std::fs::write(&path, tiny_giga()).unwrap();
+    std::fs::write(&path, tiny_giga(name == "sure")).unwrap();
     let models = flags.map(|flags| open(&path, flags));
     // Windows keeps a file that is mapped.
     drop(std::fs::remove_file(&path));
@@ -997,7 +1007,7 @@ fn a_recording_longer_than_the_position_table_is_split() {
     let split = model.transcribe(&audio, Some(20.)).unwrap();
     assert!(!split.is_empty());
     assert_eq!(model.transcribe(&audio, None).unwrap(), split);
-    assert!(model.transcribe_auto(&audio).is_err());
+    assert!(model.transcribe_auto(&audio, false).is_err());
 }
 
 #[test]
@@ -1042,7 +1052,7 @@ fn packed_weights_read_the_same_with_any_thread_count() {
     let file = format!("vis-tiny-giga-rows-{}.tstt", std::process::id());
     let path = std::env::temp_dir().join(file);
     let side = path.with_extension("panels");
-    std::fs::write(&path, tiny_giga()).unwrap();
+    std::fs::write(&path, tiny_giga(false)).unwrap();
     let plain = Model::open(&path).unwrap();
     if plain.wants_panels() {
         assert!(plain.write_panels(&side));
@@ -1117,4 +1127,375 @@ fn the_thread_pool_runs_each_task_of_each_job_once() {
         // SAFETY: no job runs.
         unsafe { tstt_pool_free(pool) };
     }
+}
+
+/// `tstt_match` in `c/src/internal.h`.
+#[repr(C)]
+#[derive(Default)]
+struct Match {
+    node: c_int,
+    inside: c_int,
+    tail: c_int,
+    word: f32,
+    part: f32,
+}
+
+#[repr(C)]
+struct RawState {
+    _private: [u8; 0],
+}
+
+/// `tstt_words` in `c/src/internal.h`.
+#[repr(C)]
+struct RawWords {
+    _private: [u8; 0],
+}
+
+/// A list of its own for one test, in place of the software words.
+struct Words(NonNull<RawWords>);
+
+impl Words {
+    fn new(model: Option<&Model>, words: &[&str], bonus: f32, beam: c_int) -> Option<Self> {
+        let list = CString::new(words.join("\n")).unwrap();
+        // SAFETY: the engine copies the NUL-terminated list. The model outlives this test.
+        NonNull::new(unsafe {
+            match model {
+                Some(model) => tstt_model_words(model.0.raw.as_ptr(), list.as_ptr(), bonus, beam),
+                None => tstt_words_new(list.as_ptr(), bonus, beam, std::ptr::null(), 0),
+            }
+        })
+        .map(Self)
+    }
+}
+
+impl Drop for Words {
+    fn drop(&mut self) {
+        // SAFETY: the engine made it, and no reading uses it any more.
+        unsafe { tstt_words_free(self.0.as_ptr()) }
+    }
+}
+
+unsafe extern "C" {
+    fn tstt_words_new(
+        list: *const c_char,
+        bonus: f32,
+        beam: c_int,
+        vocab: *const *const c_char,
+        tokens: c_int,
+    ) -> *mut RawWords;
+    fn tstt_words_free(words: *mut RawWords);
+    fn tstt_software_words(
+        english: c_int,
+        vocab: *const *const c_char,
+        tokens: c_int,
+    ) -> *mut RawWords;
+    fn tstt_model_words(
+        model: *const RawModel,
+        list: *const c_char,
+        bonus: f32,
+        beam: c_int,
+    ) -> *mut RawWords;
+    fn tstt_set_words(model: *mut RawModel, words: *const RawWords) -> c_int;
+    fn tstt_words_step(words: *const RawWords, at: *mut Match, piece: *const c_char) -> f32;
+    fn tstt_state_new(model: *const RawModel) -> *mut RawState;
+    fn tstt_state_free(state: *mut RawState);
+    fn tstt_state_set_words(
+        state: *mut RawState,
+        english: *const RawWords,
+        others: *const RawWords,
+    ) -> c_int;
+    fn tstt_transcribe_state(
+        model: *const RawModel,
+        state: *mut RawState,
+        audio: *const f32,
+        n: c_int,
+        out: *mut c_char,
+        cap: usize,
+    ) -> c_int;
+}
+
+/// What a list adds to a text of these tokens. A word that the text does not finish adds nothing.
+fn earned(words: &Words, tokens: &[&str]) -> f32 {
+    let mut at = Match::default();
+    let mut sum = 0.;
+    for token in tokens {
+        let piece = CString::new(token.replace('_', "\u{2581}")).unwrap();
+        // SAFETY: the list, the place and the NUL-terminated piece are alive during the call.
+        sum += unsafe { tstt_words_step(words.0.as_ptr(), &raw mut at, piece.as_ptr()) };
+    }
+    sum - at.part
+}
+
+#[test]
+fn each_letter_of_a_listed_word_earns_the_bonus() {
+    let list = [
+        "commit",
+        "pull request",
+        "Release",
+        "release notes",
+        "Vis",
+        "deploy",
+        "deployment",
+    ];
+    let words = Words::new(None, &list, 1., 4).unwrap();
+    for (tokens, bonus) in [
+        (&["_com", "mit"][..], 6.),
+        (&["_", "Com", "MIT", "."], 6.),
+        (&["_co", "_mit"], 0.),
+        (&["_com"], 0.),
+        // The word has to start where the list has its first letter.
+        (&["_re", "com", "mit"], 0.),
+        (&["_pre", "-", "com", "mit"], 6.),
+        // An ending of three letters stays, whatever its bytes are. A longer one makes another word.
+        (&["_com", "mit", "ami", "_i"], 6.),
+        (&["_com", "mit", "\u{17c}\u{f3}\u{142}"], 6.),
+        (&["_com", "mit", "ment"], 0.),
+        (&["_Vis", "ta", "_com", "mit"], 9.),
+        // A phrase, and what is left of it when it breaks off.
+        (&["_pull", "_re", "quest"], 12.),
+        (&["_pull", "_com", "mit"], 6.),
+        (&["_release", "_no"], 7.),
+        (&["_release", "_now", "_com", "mit"], 13.),
+        (&["_release", "_no", "tes"], 13.),
+        // A longer listed word keeps the bonus of the shorter one, and so does the start of the longer one.
+        (&["_deploy", "ment"], 10.),
+        (&["_deploy", "men"], 6.),
+        (&["_deploy", "mental"], 10.),
+    ] {
+        assert_eq!(earned(&words, tokens), bonus, "{tokens:?}");
+    }
+}
+
+#[test]
+fn a_word_list_has_limits() {
+    let long = "a".repeat(65_536);
+    assert!(Words::new(None, &[&long], 1., 4).is_some());
+    assert!(Words::new(None, &[], 1., 4).is_some());
+    for (words, bonus, beam) in [
+        (&[&long, "b"][..], 1., 4),
+        (&["a"], -1., 4),
+        (&["a"], f32::NAN, 4),
+        (&["a"], 9., 4),
+        (&["a"], 1., 0),
+        (&["a"], 1., 9),
+    ] {
+        assert!(Words::new(None, words, bonus, beam).is_none());
+    }
+}
+
+/// The lists are string literals in `words.c`, so the compiler does not see a missing line break or a word twice.
+#[test]
+fn the_software_lists_hold_each_word_once() {
+    let source = include_str!("../c/src/words.c");
+    let list = |name: &str| -> Vec<&str> {
+        let (_, rest) = source.split_once(&format!("#define {name} ")).unwrap();
+        // The last line of a macro has no backslash.
+        let last = rest.lines().position(|line| !line.ends_with('\\')).unwrap();
+        let quoted = rest
+            .lines()
+            .take(last + 1)
+            .filter_map(|line| line.split('"').nth(1));
+        quoted
+            .flat_map(|line| line.split_terminator("\\n"))
+            .collect()
+    };
+    let shared = [list("SOFTWARE"), list("ORDINARY")].concat();
+    let others = [list("NOT_IN_ENGLISH"), list("ORDINARY_OTHERS")].concat();
+    for (english, own, bonus) in [(1, list("ORDINARY_ENGLISH"), 1.), (0, others, 1.5)] {
+        // SAFETY: a list without a vocabulary reads no other memory.
+        let words = unsafe { tstt_software_words(english, std::ptr::null(), 0) };
+        let words = Words(NonNull::new(words).unwrap());
+        let mut seen = std::collections::HashSet::new();
+        for word in shared.iter().copied().chain(own) {
+            let letters = |c: char| c.is_alphanumeric() || c == ' ' || c == '-';
+            assert!(word.chars().all(letters), "{word}");
+            assert!(seen.insert(word.to_lowercase()), "{word}");
+            let length = f32::from(u8::try_from(word.chars().count()).unwrap());
+            let token = format!("_{}", word.replace(' ', "_"));
+            assert_eq!(earned(&words, &[&token]), length * bonus, "{word}");
+        }
+        assert!(seen.len() > 150, "{}", seen.len());
+    }
+}
+
+fn prefer(model: &Model, audio: &[f32], words: &Words) -> Reading {
+    let read = model.with(|raw| {
+        // SAFETY: a valid model under its lock, and the list outlives the reading.
+        assert_eq!(unsafe { tstt_set_words(raw, words.0.as_ptr()) }, 0);
+        let read = Model::read_auto(raw, audio);
+        // SAFETY: as above.
+        unsafe { tstt_set_words(raw, std::ptr::null()) };
+        read
+    });
+    read.unwrap().0
+}
+
+#[test]
+fn a_word_list_changes_only_the_reading_that_asks_for_it() {
+    let audio = voice(3 * SECOND);
+    let [model] = open_tiny("words", [0]);
+    model.set_threads(2).unwrap();
+    let plain = model.transcribe_auto(&audio, false).unwrap().0;
+    assert!(plain.tokens.len() > 8, "{plain:?}");
+
+    // Nobody can say this word: the vocabulary has no digits.
+    let strange = Words::new(Some(&model), &["42"], 1.5, 6).unwrap();
+    assert_eq!(prefer(&model, &audio, &strange), plain);
+
+    // Random weights say nothing, so only a strong bonus moves them.
+    let words = Words::new(Some(&model), &["gahaia"], 4., 4).unwrap();
+    let heard = prefer(&model, &audio, &words);
+    assert!(!plain.text.contains("gahaia"), "{plain:?}");
+    assert!(heard.text.contains("gahaia"), "{heard:?}");
+    tests::check_emissions(&heard.text, &heard.tokens, audio.len());
+    let confidences: Vec<f32> = plain.tokens.iter().map(|token| token.confidence).collect();
+    assert_eq!(heard.plain, confidences);
+
+    assert_eq!(model.transcribe_auto(&audio, false).unwrap().0, plain);
+    assert_eq!(model.transcribe(&audio, None).unwrap(), plain.text);
+}
+
+/// A strong bonus must not make the engine stay silent where it heard speech: "Zrób commiti." for "Zrób commit i push
+/// na main."
+#[test]
+fn a_preferred_word_never_costs_the_rest_of_the_speech() {
+    /// The same token can move by three rows of 40 ms between two readings.
+    const SHIFT: i64 = 120;
+    let times = |reading: &Reading| -> Vec<i64> {
+        let times = reading.tokens.iter().map(|token| token.time_ms);
+        times.map(|time| i64::try_from(time).unwrap()).collect()
+    };
+    let audio = voice(6 * SECOND);
+    let [model] = open_tiny("covers", [0]);
+    model.set_threads(4).unwrap();
+    let lists =
+        ["gahaia", "baca", "ga"].map(|word| Words::new(Some(&model), &[word], 8., 8).unwrap());
+    let mut changed = 0;
+    for part in audio.windows(2 * SECOND).step_by(SECOND / 4) {
+        let plain = model.transcribe_auto(part, false).unwrap().0;
+        for words in &lists {
+            let heard = prefer(&model, part, words);
+            changed += usize::from(heard.text != plain.text);
+            let twice = |reading: &Reading| {
+                let mut pairs = reading.tokens.array_windows();
+                pairs.any(|[a, b]| (a.id, a.time_ms) == (b.id, b.time_ms))
+            };
+            assert!(twice(&plain) || !twice(&heard), "{plain:?} {heard:?}");
+            let kept = times(&heard);
+            let starts = std::iter::once(-SHIFT - 1).chain(kept.iter().copied());
+            let ends = kept.iter().copied().chain([i64::MAX]);
+            for (start, end) in starts.zip(ends) {
+                let gap = start + SHIFT + 1..end - SHIFT;
+                let lost = times(&plain)
+                    .iter()
+                    .filter(|time| gap.contains(time))
+                    .count();
+                assert!(lost <= 3, "{lost} tokens lost: {plain:?} {heard:?}");
+            }
+        }
+    }
+    assert!(changed > 0);
+}
+
+/// Developers say "checkout" in every language, but English says "check out" too.
+#[test]
+fn the_software_words_follow_the_language_and_one_call() {
+    let audio = voice(6 * SECOND);
+    // Noise makes a reading as weak as this one. A listed word would only be a guess there.
+    let [weak] = open_tiny("weak", [0]);
+    for language in ["pl", "en"] {
+        weak.set_language(Some(language)).unwrap();
+        let [plain, heard] = [false, true].map(|on| weak.transcribe_auto(&audio, on).unwrap().0);
+        assert_eq!(heard, plain);
+    }
+    let [model] = open_tiny("sure", [0]);
+    model.set_threads(4).unwrap();
+    let read = |software| model.transcribe_auto(&audio, software).unwrap().0;
+    for (language, word, other) in [
+        (Some("pl"), "checkout", "cash"),
+        (Some("en"), "cash", "checkout"),
+        (None, "cash", "checkout"),
+    ] {
+        model.set_language(language).unwrap();
+        let count = |reading: &Reading, word| reading.text.matches(word).count();
+        let (plain, heard) = (read(false), read(true));
+        assert!(
+            count(&heard, word) > count(&plain, word),
+            "{plain:?} {heard:?}"
+        );
+        assert!(
+            count(&heard, other) <= count(&plain, other),
+            "{plain:?} {heard:?}"
+        );
+        // The next reading did not ask for them, and a verbatim one never gets them.
+        assert_eq!(model.transcribe(&audio, None).unwrap(), plain.text);
+        model.set_mode("verbatim").unwrap();
+        assert_eq!(read(true), read(false));
+        model.set_mode("clean").unwrap();
+    }
+}
+
+/// The search runs here, but it finds nothing better.
+#[test]
+fn a_search_without_a_find_changes_nothing() {
+    let audio = voice(2 * SECOND);
+    let [model] = open_tiny("one", [0]);
+    model.set_threads(2).unwrap();
+    model.set_language(Some("pl")).unwrap();
+    let one = Words::new(Some(&model), &["gahaia"], 1e-3, 1).unwrap();
+    for part in audio.windows(SECOND).step_by(SECOND / 10) {
+        let plain = model.transcribe_auto(part, false).unwrap().0;
+        let heard = prefer(&model, part, &one);
+        assert_eq!((heard.text, heard.tokens), (plain.text, plain.tokens));
+    }
+}
+
+#[test]
+fn threads_share_one_word_list_and_one_model() {
+    let audio = voice(2 * SECOND);
+    let [model] = open_tiny("shared", [0]);
+    let words = Words::new(Some(&model), &["gahaia", "baca"], 4., 6).unwrap();
+    let text = prefer(&model, &audio, &words).text;
+    assert!(text.contains("gahaia"), "{text}");
+    for threads in 1..=4 {
+        model.set_threads(threads).unwrap();
+        assert_eq!(prefer(&model, &audio, &words).text, text);
+    }
+    let (raw, list) = (model.0.raw.as_ptr() as usize, words.0.as_ptr() as usize);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                let mut out = vec![0u8; 4096];
+                // SAFETY: the model and the list outlive the scope, and this thread owns its state.
+                let n = unsafe {
+                    let state = tstt_state_new(raw as *const RawModel);
+                    let list = list as *const RawWords;
+                    assert_eq!(tstt_state_set_words(state, list, list), 0);
+                    let n = tstt_transcribe_state(
+                        raw as *const RawModel,
+                        state,
+                        audio.as_ptr(),
+                        audio.len() as c_int,
+                        out.as_mut_ptr().cast(),
+                        out.len(),
+                    );
+                    tstt_state_free(state);
+                    n
+                };
+                assert_eq!(std::str::from_utf8(&out[..n as usize]).unwrap(), text);
+            });
+        }
+    });
+}
+
+/// The beam has one block of memory for the whole window. The sanitizers watch its ends.
+#[test]
+fn the_widest_beam_reads_a_long_window() {
+    let audio = voice(20 * SECOND);
+    let [model] = open_tiny("wide", [0]);
+    model.set_threads(4).unwrap();
+    let words = Words::new(Some(&model), &["gahaia", "ba", "ca", "da"], 8., 8).unwrap();
+    let heard = prefer(&model, &audio, &words);
+    assert!(heard.tokens.len() > 250, "{}", heard.tokens.len());
+    tests::check_emissions(&heard.text, &heard.tokens, audio.len());
 }

@@ -147,6 +147,8 @@ struct tstt_state {
     int giga_raw;  /* 1 = raw head (verbatim), 0 = formatted e2e head */
     float *giga_cond;   /* language conditioning of every layer for slot giga_cond_lang, built at first use */
     int giga_cond_lang;
+    /* Words that the final reading prefers, or NULL: [0] for English and undetected languages, [1] for the others */
+    const tstt_words *giga_words[2];
 #endif
 };
 
@@ -488,6 +490,7 @@ static int pokka_load(tstt_model *m, const uint32_t *hp);
 #ifdef TSTT_GIGAAM
 struct giga_model;
 static int giga_load(tstt_model *m, int flags);
+static void giga_free(tstt_model *m);
 #endif
 #ifdef TSTT_GIGAAM
 static int giga_find_lang(const struct giga_model *g, const char *lang);
@@ -929,6 +932,9 @@ void tstt_free(tstt_model *m) {
         munmap((void *)m->base, m->size);
         close(m->fd);
     }
+#endif
+#ifdef TSTT_GIGAAM
+    giga_free(m);
 #endif
     for (int i = 0; i < m->n_owned; i++) free(m->owned[i]);
     free(m->owned);
@@ -2027,6 +2033,7 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
 #ifdef TSTT_GIGAAM
             states[i]->giga_lang = def->giga_lang;
             states[i]->giga_raw = def->giga_raw;
+            memcpy(states[i]->giga_words, def->giga_words, sizeof def->giga_words);
 #endif
         }
         if (!err) {

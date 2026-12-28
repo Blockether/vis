@@ -525,6 +525,7 @@ fn a_long_recording_does_not_come_before_a_final() {
             mode: crate::TranscriptMode::Clean,
             confidence_method: crate::ConfidenceMethod::default(),
             lexicon: &Lexicon::default(),
+            software: false,
             speech: &|_| crate::regions::Regions::default(),
         };
         let pcm = vec![0.; samples];
@@ -643,6 +644,7 @@ fn a_phrase_and_its_final_do_not_wait_for_a_file() {
             mode: crate::TranscriptMode::Clean,
             confidence_method: crate::ConfidenceMethod::default(),
             lexicon: &crate::lexicon::Lexicon::default(),
+            software: false,
             speech: &|_| crate::regions::Regions::default(),
         };
         let windows: Vec<_> = (0..pcm.len())

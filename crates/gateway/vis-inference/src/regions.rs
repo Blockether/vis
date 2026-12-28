@@ -195,6 +195,7 @@ mod tests {
                         mode: crate::TranscriptMode::Clean,
                         confidence_method: crate::ConfidenceMethod::default(),
                         lexicon: &crate::lexicon::Lexicon::default(),
+                        software: false,
                         speech: &|part| Regions::detect(&vad, part).unwrap(),
                     },
                     None,

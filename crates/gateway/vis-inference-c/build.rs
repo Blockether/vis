@@ -3,7 +3,7 @@
 use std::env;
 use std::path::PathBuf;
 
-const SOURCES: [&str; 17] = [
+const SOURCES: [&str; 18] = [
     "d1.c",
     "d1_api.c",
     "d3.c",
@@ -21,6 +21,7 @@ const SOURCES: [&str; 17] = [
     "vad.c",
     "pokka_audio.c",
     "resample.c",
+    "words.c",
 ];
 
 fn base() -> cc::Build {

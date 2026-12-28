@@ -77,6 +77,7 @@ unsafe extern "C" {
         primary: RawOutput,
         latin: RawOutput,
     ) -> c_int;
+    fn tstt_prefer_software(model: *mut RawModel, on: c_int) -> c_int;
     fn tstt_transcribe_chunked(
         model: *mut RawModel,
         audio: *const f32,
@@ -272,6 +273,9 @@ pub struct TokenEmission {
 pub struct Reading {
     pub text: String,
     pub tokens: Vec<TokenEmission>,
+    /// The token confidences of the reading that the software words replaced, else empty. The model did not choose these
+    /// words, so `tokens` has low confidences there. These tell how well the sound fits the language.
+    pub plain: Vec<f32>,
 }
 
 #[repr(C)]
@@ -280,6 +284,7 @@ struct RawOutput {
     cap: usize,
     context: *mut c_void,
     emit: unsafe extern "C" fn(*mut c_void, c_int, usize, usize, u64, f32),
+    plain: unsafe extern "C" fn(*mut c_void, f32),
 }
 
 impl Reading {
@@ -289,8 +294,15 @@ impl Reading {
             cap,
             context: std::ptr::from_mut(self).cast(),
             emit: record_token,
+            plain: record_plain,
         }
     }
+}
+
+unsafe extern "C" fn record_plain(context: *mut c_void, confidence: f32) {
+    // SAFETY: context points to the Reading that made this output, for the length of the call.
+    let reading = unsafe { &mut *context.cast::<Reading>() };
+    reading.plain.push(confidence);
 }
 
 unsafe extern "C" fn record_token(
@@ -484,37 +496,56 @@ impl Model {
 
     /// Decodes one window. When the text has Cyrillic letters, the second reading of the same encoder rows prefers
     /// Latin letters. An absent or truncated alternative is empty.
-    pub fn transcribe_auto(&self, samples: &[f32]) -> Result<(Reading, Reading), Error> {
-        let n = check(samples)?;
+    ///
+    /// With `software`, the first reading prefers the words of software developers over others that sound the same:
+    /// "zrób commit" and not "zrób co mit". The list is in `words.c`.
+    pub fn transcribe_auto(
+        &self,
+        samples: &[f32],
+        software: bool,
+    ) -> Result<(Reading, Reading), Error> {
         self.with(|m| {
-            let mut primary = Reading::default();
-            let mut latin = Reading::default();
-            let mut alt = [0u8; 4096];
-            primary.text = text(|out, cap| {
-                // A larger text buffer repeats the entire decode.
-                primary.tokens.clear();
-                latin.tokens.clear();
-                // SAFETY: both readings and their disjoint buffers live for this synchronous call.
-                unsafe {
-                    tstt_transcribe_auto(
-                        m,
-                        samples.as_ptr(),
-                        n,
-                        primary.output(out, cap),
-                        latin.output(alt.as_mut_ptr().cast(), alt.len()),
-                    )
-                }
-            })?;
-            latin.text = CStr::from_bytes_until_nul(&alt)
-                .ok()
-                .and_then(|s| s.to_str().ok())
-                .unwrap_or_default()
-                .to_owned();
-            if latin.text.is_empty() {
-                latin.tokens.clear();
+            // SAFETY: valid model pointer under the lock.
+            if software && unsafe { tstt_prefer_software(m, 1) } < 0 {
+                return Err(Error::Option("software words"));
             }
-            Ok((primary, latin))
+            let readings = Self::read_auto(m, samples);
+            // SAFETY: as above. The next reading may not want them.
+            unsafe { tstt_prefer_software(m, 0) };
+            readings
         })
+    }
+
+    fn read_auto(m: *mut RawModel, samples: &[f32]) -> Result<(Reading, Reading), Error> {
+        let n = check(samples)?;
+        let mut primary = Reading::default();
+        let mut latin = Reading::default();
+        let mut alt = [0u8; 4096];
+        primary.text = text(|out, cap| {
+            // A larger text buffer repeats the entire decode.
+            primary.tokens.clear();
+            primary.plain.clear();
+            latin.tokens.clear();
+            // SAFETY: both readings and their disjoint buffers live for this synchronous call.
+            unsafe {
+                tstt_transcribe_auto(
+                    m,
+                    samples.as_ptr(),
+                    n,
+                    primary.output(out, cap),
+                    latin.output(alt.as_mut_ptr().cast(), alt.len()),
+                )
+            }
+        })?;
+        latin.text = CStr::from_bytes_until_nul(&alt)
+            .ok()
+            .and_then(|s| s.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        if latin.text.is_empty() {
+            latin.tokens.clear();
+        }
+        Ok((primary, latin))
     }
 
     /// Transcribes a whole recording. Long audio is split at pauses into windows of `max_chunk_s` seconds.

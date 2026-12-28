@@ -112,8 +112,11 @@ impl Worker {
         let reading = self.asr.transcribe_with(
             crate::asr::Recording::pcm(&pcm),
             preserve_audio,
-            crate::TranscriptMode::Clean,
-            &self.lexicon,
+            crate::transcriber::Writing {
+                mode: crate::TranscriptMode::Clean,
+                lexicon: &self.lexicon,
+                software: session.is_some(),
+            },
             expected.as_ref().map(crate::asr::Language::Expected),
             &mut progress,
         )?;

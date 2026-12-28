@@ -59,6 +59,15 @@ pub struct TranscriptionStatus {
     pub vad: bool,
 }
 
+/// How a recording becomes text.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Writing<'a> {
+    pub(crate) mode: TranscriptMode,
+    pub(crate) lexicon: &'a Lexicon,
+    /// The text prefers software words over others that sound the same.
+    pub(crate) software: bool,
+}
+
 /// Reuse one recognizer and speech detector across recordings.
 pub struct Transcriber {
     pub(crate) assets: Arc<Assets>,
@@ -171,8 +180,11 @@ impl Transcriber {
         self.transcribe_with(
             recording,
             false,
-            mode,
-            &Lexicon::default(),
+            Writing {
+                mode,
+                lexicon: &Lexicon::default(),
+                software: false,
+            },
             language.map(asr::Language::Selected),
             &mut progress,
         )
@@ -182,8 +194,7 @@ impl Transcriber {
         &self,
         mut pcm: asr::Recording<'_>,
         preserve_audio: bool,
-        mode: TranscriptMode,
-        lexicon: &Lexicon,
+        writing: Writing<'_>,
         language: Option<asr::Language<'_>>,
         progress: &mut impl FnMut(u32),
     ) -> Result<AsrResult, String> {
@@ -200,9 +211,10 @@ impl Transcriber {
             pcm,
             &windows,
             asr::Final {
-                mode,
+                mode: writing.mode,
                 confidence_method: self.confidence_method,
-                lexicon,
+                lexicon: writing.lexicon,
+                software: writing.software,
                 speech: &|part| Regions::detect(&detector.0.model, part).unwrap_or_default(),
             },
             language,
@@ -228,8 +240,11 @@ impl Transcriber {
             self.transcribe_with(
                 asr::Recording::pcm(pcm),
                 true,
-                TranscriptMode::Clean,
-                lexicon,
+                Writing {
+                    mode: TranscriptMode::Clean,
+                    lexicon,
+                    software: true,
+                },
                 language,
                 &mut |_| {},
             )

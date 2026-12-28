@@ -118,7 +118,7 @@ fn real() -> Option<(Model, Vec<f32>)> {
     Some((Model::open(&model).unwrap(), pcm))
 }
 
-fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usize) {
+pub(super) fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usize) {
     let mut end = 0;
     let mut time = 0;
     for token in tokens {
@@ -145,7 +145,7 @@ fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usize) {
 fn real_token_emissions_follow_each_reading_and_the_stream_clock() {
     let Some((model, pcm)) = real() else { return };
     model.set_threads(4).unwrap();
-    let (main, latin) = model.transcribe_auto(&pcm).unwrap();
+    let (main, latin) = model.transcribe_auto(&pcm, false).unwrap();
     assert_eq!(main.text, model.transcribe(&pcm, None).unwrap());
     assert!(!main.tokens.is_empty());
     check_emissions(&main.text, &main.tokens, pcm.len());
@@ -164,7 +164,7 @@ fn real_token_emissions_follow_each_reading_and_the_stream_clock() {
         assert_eq!(stream.tokens(), whole.tokens());
         assert!(stream.tokens().iter().any(|token| token.time_ms >= 640));
     }
-    let (quiet, alternate) = model.transcribe_auto(&[0.; 16_000]).unwrap();
+    let (quiet, alternate) = model.transcribe_auto(&[0.; 16_000], false).unwrap();
     assert_eq!(quiet, Reading::default());
     assert_eq!(alternate, Reading::default());
 }

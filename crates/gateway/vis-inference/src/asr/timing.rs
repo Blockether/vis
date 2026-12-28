@@ -177,6 +177,13 @@ fn a_reading_that_lost_words_after_the_lead_is_not_enough() {
     assert!(!super::covers("to jest", "to jest cały tekst"));
     assert!(!super::covers("", "tekst"));
     assert!(!super::covers("tekst", ""));
+    // The final text writes these sounds as fewer words.
+    assert!(super::covers("Teraz zrób commit.", "Teraz zrób co mi t"));
+    assert!(super::covers(
+        "Mam 25 lat i dom",
+        "Mam dwadzieścia pięć lat i dom"
+    ));
+    assert!(!super::covers("Zrób commit.", "Zrób commit i push na main"));
 }
 
 #[test]

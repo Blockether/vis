@@ -23,13 +23,25 @@ pub(crate) struct Score {
 
 impl Score {
     pub(super) fn of(tokens: &[TokenEmission]) -> Self {
+        Self::sum(tokens.iter().map(|token| token.confidence))
+    }
+
+    fn sum(confidences: impl Iterator<Item = f32>) -> Self {
         let mut score = Self::default();
-        for token in tokens {
+        for confidence in confidences {
             // A score of zero must not make the whole sum infinite.
-            score.sum += token.confidence.max(1e-6).ln();
+            score.sum += confidence.max(1e-6).ln();
             score.tokens += 1.;
         }
         score
+    }
+
+    /// A preferred word fits the sound less well than the word that it replaced. That says nothing about the language.
+    pub(super) fn of_reading(reading: &Reading) -> Self {
+        if reading.plain.is_empty() {
+            return Self::of(&reading.tokens);
+        }
+        Self::sum(reading.plain.iter().copied())
     }
 
     /// Nothing read is the least sure reading.
@@ -59,7 +71,7 @@ fn is_cyrillic(c: char) -> bool {
 /// for "Nie ma". So are a few words that do not clearly belong to a language with Cyrillic letters.
 pub(super) fn is_wrong_script(reading: &Reading) -> bool {
     reading.text.contains(is_cyrillic)
-        && (Score::of(&reading.tokens).is_weak()
+        && (Score::of_reading(reading).is_weak()
             || (reading.text.split_whitespace().count() < 4
                 && !confident(&reading.text).is_some_and(|code| has_other_script(&code))))
 }
@@ -262,9 +274,21 @@ mod tests {
     }
 
     #[test]
+    fn a_preferred_word_says_nothing_about_the_language() {
+        let reading = Reading {
+            text: "Zrób commit.".into(),
+            tokens: tokens(4, 0.01),
+            plain: vec![0.9; 4],
+        };
+        assert!(Score::of(&reading.tokens).is_weak());
+        assert!(!Score::of_reading(&reading).is_weak());
+    }
+
+    #[test]
     fn cyrillic_counts_as_a_mistake_only_in_a_short_or_weak_reading() {
         let is_wrong = |text: &str, confidence: f32| {
             is_wrong_script(&Reading {
+                plain: Vec::new(),
                 text: text.into(),
                 tokens: tokens(8, confidence),
             })

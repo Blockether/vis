@@ -77,6 +77,8 @@ pub(crate) struct Final<'a> {
     pub(crate) mode: TranscriptMode,
     pub(crate) confidence_method: ConfidenceMethod,
     pub(crate) lexicon: &'a crate::lexicon::Lexicon,
+    /// The text prefers software words over others that sound the same.
+    pub(crate) software: bool,
     pub(crate) speech: &'a dyn Fn(&[f32]) -> crate::regions::Regions,
 }
 
@@ -163,7 +165,7 @@ impl Model {
         let read = |code: Option<&str>, part: &[f32]| {
             let _turn = self.1.take(work);
             self.0.set_language(code)?;
-            recognize(&self.0, part, context.confidence_method, latin)
+            recognize(&self.0, part, context, latin)
         };
         decode(
             pcm,
@@ -243,10 +245,10 @@ fn same_sound(word: &str, mut latin: &str) -> bool {
 fn recognize(
     model: &vis_inference_c::Model,
     pcm: &[f32],
-    method: ConfidenceMethod,
+    context: Final<'_>,
     latin: Option<&Expected>,
 ) -> DecodeResult {
-    let (primary, alternative) = model.transcribe_auto(pcm)?;
+    let (primary, alternative) = model.transcribe_auto(pcm, context.software)?;
     let wrong_script = |reading: &Reading| latin.is_some() && choice::is_wrong_script(reading);
     let reading = if polish_reading(&primary.text, &alternative.text)
         || (wrong_script(&primary) && !alternative.text.is_empty())
@@ -255,7 +257,13 @@ fn recognize(
     } else {
         primary
     };
-    let mut result = timing::from_tokens(&reading.text, &reading.tokens, pcm.len(), method)?;
+    let mut result = timing::from_tokens(
+        &reading.text,
+        &reading.tokens,
+        pcm.len(),
+        context.confidence_method,
+    )?;
+    result.score = Score::of_reading(&reading);
     if wrong_script(&reading) {
         // Any other reading is better.
         result.score = Score::default();
@@ -297,10 +305,13 @@ pub(crate) fn without_lead(mut reading: AsrResult, lead: &[f32], pcm: &[f32]) ->
     reading
 }
 
-/// The model can drop speech after a pause. `text` must have most of the words that the speaker saw.
+/// The model can drop speech after a pause. `text` must have most of the words that the speaker saw, or most of their
+/// letters: "commit" stands for "co mi t", and "25" for two words.
 pub(crate) fn covers(text: &str, live: &str) -> bool {
+    let most = |found: usize, seen: usize| found.saturating_mul(5) >= seen.saturating_mul(4);
+    let letters = |text: &str| words(text).map(|word| word.chars().count()).sum();
     let seen = words(live).count();
-    seen > 0 && words(text).count().saturating_mul(5) >= seen.saturating_mul(4)
+    seen > 0 && (most(words(text).count(), seen) || most(letters(text), letters(live)))
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -370,8 +381,9 @@ pub(crate) fn recover_short_final(
         .then_some(alternative);
     }
     // A truncated final needs independent support from the preview.
-    let truncated =
-        seen >= count.saturating_add(2) && seen.saturating_mul(2) >= count.saturating_mul(3);
+    let truncated = seen >= count.saturating_add(2)
+        && seen.saturating_mul(2) >= count.saturating_mul(3)
+        && !covers(text, preview);
     if let Some(prefix) = before_short_tail(pcm) {
         // Never substitute a prefix for the full reading. The only allowed
         // change here is a single adjacent repetition of an existing word.
@@ -810,6 +822,7 @@ mod tests {
             mode: TranscriptMode::Clean,
             confidence_method: ConfidenceMethod::default(),
             lexicon: &LEXICON,
+            software: false,
             speech: &|pcm| {
                 crate::regions::Regions::from_scores(
                     &[if pcm.iter().any(|&v| v != 0.) { 1. } else { 0. }; 5],
@@ -1206,6 +1219,8 @@ mod tests {
         .unwrap();
         assert!((result.words[0].start_seconds - 0.4).abs() < 1e-9);
         assert!(super::recover_short_final(preview, &result.text, &pcm, |_| panic!()).is_none());
+        let joined = super::recover_short_final("Zrób co mi t", "Zrób commit.", &pcm, |_| panic!());
+        assert!(joined.is_none());
         assert!(
             super::recover_short_final("Dobro zrobić, co nie,", "Dobra sobi.", &pcm, |_| Some(
                 reading("Dobra sobić, co nie, tak że da się z tym")

@@ -42,6 +42,7 @@ typedef struct giga_model {
     giga_stack_t s[3];
     giga_layer_t l[GIGA_MAX_LAYERS];
     giga_head_t head[2]; /* 0 raw, 1 e2e */
+    tstt_words *words[2]; /* software words for the e2e head, as in tstt_state.giga_words */
 } giga_model_t;
 
 static inline float giga_sig(float x) { return 1.f / (1.f + expf(-x)); }
@@ -51,6 +52,10 @@ static int giga_find_lang(const giga_model_t *g, const char *lang) {
     for (int i = 0; i < g->nlang; i++)
         if (strcmp(g->langs[i], lang) == 0) return i + 1;
     return -1;
+}
+
+static void giga_free(tstt_model *m) {
+    for (int i = 0; m->giga && i < 2; i++) tstt_words_free(m->giga->words[i]);
 }
 
 static const char **giga_vocab(tstt_model *m, const char *name, int V) {
@@ -183,6 +188,8 @@ static int giga_load(tstt_model *m, int flags) {
         hp->vocab = giga_vocab(m, a, hp->V);
     }
     if (m->err) return -1;
+    for (int i = 0; i < 2; i++)
+        if (!(g->words[i] = tstt_software_words(!i, g->head[1].vocab, g->head[1].V))) return -1;
     g->cond += (size_t)g->lf_hidden;
     g->f = tstt_pick_giga_loops(flags);
     g->dft = (float *)own(m, sizeof(float) * 320 * 384);
@@ -511,9 +518,9 @@ static size_t giga_put(const char *pc, char *out, size_t cap, size_t n, int any)
     return n;
 }
 
-static void giga_lstm(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, int tok, float *h, float *c, float *gates) {
+/* gates: [4H] of h * whh for the state before the token */
+static void giga_lstm_cell(const giga_model_t *g, const giga_head_t *hp, int tok, const float *gates, float *h, float *c) {
     const int H = g->H;
-    gemm(st, &hp->whh, NULL, h, 1, gates);
     const float *gx = hp->gx + (size_t)tok * 4 * H;
     for (int i = 0; i < H; i++) {
         const float ig = giga_sig(gates[i] + gx[i]), fg = giga_sig(gates[H + i] + gx[H + i]);
@@ -521,6 +528,10 @@ static void giga_lstm(const giga_model_t *g, tstt_state *st, const giga_head_t *
         c[i] = fg * c[i] + ig * gg;
         h[i] = og * tanhf(c[i]);
     }
+}
+static void giga_lstm(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, int tok, float *h, float *c, float *gates) {
+    gemm(st, &hp->whh, NULL, h, 1, gates);
+    giga_lstm_cell(g, hp, tok, gates, h, c);
 }
 
 
@@ -593,9 +604,113 @@ static float giga_confidence(const float *lo, int V, int token, float peak) {
     return (float)(expf(lo[token] - peak) / sum);
 }
 
-/* Greedy RNN-T over T encoder rows (projected), from and into the carried state dec; text appends at out + n */
+/* ------------------------------------------------------------------ preferred words
+ * The greedy pass keeps what it computes. Where a listed word (words.c) could be, a small beam search reads the same rows
+ * again, and each letter of such a word earns a bonus. Speech without such a place costs almost nothing more. */
+#define GIGA_SLOTS 40  /* predictor states of branches that stay in memory: 3 * TSTT_BEAM_MAX to 64 */
+#define GIGA_RARE -14.f /* no bonus helps a token below this log probability */
+#define GIGA_SURE -.01f /* a blank above this one lets no token start */
+#define GIGA_HOPE 6.f  /* a listed word is worth a search if its first token with the bonus is this close to certain */
+#define GIGA_WIDTH 6.  /* a path this far behind the best one ends */
+#define GIGA_SHIFT 3   /* rows between the places where two readings put the same token */
+#define GIGA_LOST 3    /* tokens of the greedy reading that a better one may leave without a match */
+
+/* A token of a reading, with the one before it: readings share their beginnings. */
+typedef struct { int before, id, frame; float confidence; } giga_token_t;
+/* What one row says after some tokens: one product of the greedy pass, with the tokens that a bonus can still help */
+typedef struct {
+    int after, next;   /* the tokens before it, and the view of the same row after fewer tokens or -1 */
+    int from, to, top; /* its tokens in giga_greedy_t, and the likeliest one */
+    float blank, peak, total; /* logits of the blank and of `top`, and the logarithm of the sum */
+    float first[2];    /* the best first token of a listed word with its bonus: with a space before it, or any */
+} giga_view_t;
+typedef struct {
+    const tstt_words *words;
+    const float *dec;
+    size_t width;           /* floats of a state */
+    int H, J, count, views, likely, err;
+    int states_room, views_room, likely_room;
+    giga_token_t *token;
+    float *state;           /* predictor states [h H][c H][pred J] before each token and at the end */
+    int *row;               /* the last view of each row, or -1 */
+    giga_view_t *view;
+    int *id;                /* the tokens of the views, and their logits */
+    float *logit;
+} giga_greedy_t;
+
+/* Room for n more items of an array */
+static int giga_grow(void **items, size_t size, int *room, int used, int n) {
+    if (used + n <= *room) return 0;
+    const int more = 2 * (used + n);
+    void *p = realloc(*items, size * (size_t)more);
+    if (!p) return -1;
+    *items = p;
+    *room = more;
+    return 0;
+}
+static void giga_state(giga_greedy_t *k) {
+    if (k->err || giga_grow((void **)&k->state, sizeof(float) * k->width, &k->states_room, k->count, 1)) { k->err = 1; return; }
+    float *state = k->state + k->width * (size_t)k->count;
+    memcpy(state, k->dec, sizeof(float) * 2 * (size_t)k->H);
+    memcpy(state + 2 * k->H, k->dec + 6 * (size_t)k->H, sizeof(float) * (size_t)k->J);
+}
+/* tstt_output.emit of the greedy pass */
+static void giga_note(void *context, int id, size_t start, size_t end, uint64_t time_ms, float confidence) {
+    (void)start; (void)end;
+    giga_greedy_t *k = (giga_greedy_t *)context;
+    giga_state(k);
+    k->token[k->count] = (giga_token_t){k->count - 1, id, (int)(time_ms / 40), confidence};
+    k->count++;
+}
+/* Tokens above `least`, in order. Few of the thousands pass, so blocks of them go at once. */
+static int giga_above(const float *lo, int V, float least, int *id) {
+    int n = 0;
+    for (int i = 0; i < V; i += 16) {
+        const int end = i + 16 < V ? i + 16 : V;
+        int any = 0;
+        for (int j = i; j < end; j++) any |= lo[j] > least;
+        for (int j = i; any && j < end; j++)
+            if (lo[j] > least) id[n++] = j;
+    }
+    return n;
+}
+static void giga_view(giga_greedy_t *k, int t, const float *lo, int V, int top) {
+    int room = k->likely_room;
+    if (k->err || giga_grow((void **)&k->view, sizeof *k->view, &k->views_room, k->views, 1) ||
+        giga_grow((void **)&k->id, sizeof *k->id, &room, k->likely, V) ||
+        giga_grow((void **)&k->logit, sizeof *k->logit, &k->likely_room, k->likely, V)) { k->err = 1; return; }
+    const float peak = lo[V] > lo[top] ? lo[V] : lo[top];
+    giga_view_t *v = &k->view[k->views];
+    *v = (giga_view_t){.after = k->count, .next = k->row[t], .from = k->likely, .top = top, .blank = lo[V], .peak = lo[top]};
+    k->likely += giga_above(lo, V, peak + GIGA_RARE, k->id + k->likely);
+    v->to = k->likely;
+    float sum = tstt_fexp(lo[V] - peak);
+    for (int i = v->from; i < v->to; i++) {
+        k->logit[i] = lo[k->id[i]];
+        sum += tstt_fexp(k->logit[i] - peak);
+    }
+    v->total = peak + logf(sum);
+    float best = -INFINITY;
+    for (int i = 0; i < k->words->n_first; i++) {
+        const tstt_first *f = &k->words->first[i];
+        if (i == k->words->n_spaced) v->first[0] = best;
+        if (f->id != top && lo[f->id] + f->gain > best) best = lo[f->id] + f->gain;
+    }
+    if (k->words->n_first == k->words->n_spaced) v->first[0] = best;
+    v->first[1] = best;
+    k->row[t] = k->views++;
+}
+static const giga_view_t *giga_seen(const giga_greedy_t *k, int t, int after) {
+    int v = k->row[t];
+    while (v >= 0 && k->view[v].after != after) v = k->view[v].next;
+    return v < 0 ? NULL : &k->view[v];
+}
+
+/* Greedy RNN-T over T encoder rows (projected), from and into the carried state dec; text appends at out + n. It leaves
+ * what it computed in `keep`. */
 static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const float *ep, int T, float *dec,
-                          tstt_output output, size_t n, int any, enum giga_pass pass, uint64_t frame_base, int *blank_run, int *active) {
+                          tstt_output output, size_t n, int any, enum giga_pass pass, uint64_t frame_base, int *blank_run, int *active,
+                          giga_greedy_t *keep) {
     const int H = g->H, J = g->J, V = hp->V;
     float *hh = dec, *cc = hh + H, *gates = cc + H, *pp = gates + 4 * H, *z = pp + J, *lo = z + J;
     int reps = 0, pending = -1, token = 0;
@@ -606,6 +721,7 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
         for (int i = 0; i < J; i++) { const float v = e[i] + pp[i]; z[i] = v > 0.f ? v : 0.f; }
         linear(st, &hp->out, z, 1, lo);
         int best = g->f->argmax(lo, V);
+        if (keep) giga_view(keep, t, lo, V, best);
         /* A blank carries the predictor unchanged. After two seconds of
          * blank-only frames, gradually reduce its advantage over the best
          * token. Never force a token, change the opening, or rewind state.
@@ -668,6 +784,359 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
         if (++reps >= g->maxsym) { t++; reps = 0; }
     }
     return n;
+}
+
+/* A reading that branched off: log probability of its tokens and blanks plus the bonus, last token (-1: none), its
+ * predictor state, the bonus alone. States from GIGA_SLOTS on belong to the greedy pass. */
+typedef struct { double score; int last, state; float bonus; tstt_match at; } giga_path_t;
+typedef struct { double score; int from, id; float bonus; tstt_match at; } giga_choice_t;
+/* A text of a branch: the number of the text before it, one token, its own number, and when it was used. The greedy text
+ * of n tokens has number n. */
+typedef struct { int before, id, self, used; } giga_slot_t;
+
+/* No bonus pays for lost speech. After a listed word the model can stay silent to the end: "zrób commit" for "zrób
+ * commit i push na main". So a reading may not have a gap where the greedy one, from its token `first` to `count`, has
+ * more than a few tokens. */
+static int giga_covers(const giga_token_t *greedy, int first, int count, const giga_token_t *token, int at) {
+    if (count <= first) return 1;
+    for (int to = greedy[count - 1].frame + GIGA_SHIFT + 1;; at = token[at].before) {
+        const int from = at < 0 ? -GIGA_SHIFT - 1 : token[at].frame;
+        int lost = 0;
+        for (; count > first && greedy[count - 1].frame > from + GIGA_SHIFT; count--)
+            lost += greedy[count - 1].frame < to - GIGA_SHIFT;
+        if (lost > GIGA_LOST) return 0;
+        if (at < 0) return 1;
+        to = from;
+    }
+}
+
+static int giga_same_text(const giga_token_t *token, int a, int b) {
+    while (a != b) {
+        if (a < 0 || b < 0 || token[a].id != token[b].id) return 0;
+        a = token[a].before;
+        b = token[b].before;
+    }
+    return 1;
+}
+
+/* log(sum(exp(lo))) */
+static double giga_total(const float *lo, int n, float peak) {
+    float sum[8] = {0};
+    double all = 0;
+    int i = 0;
+    for (; i + 8 <= n; i += 8)
+        for (int j = 0; j < 8; j++) sum[j] += tstt_fexp(lo[i + j] - peak);
+    for (; i < n; i++) all += tstt_fexp(lo[i] - peak);
+    for (int j = 0; j < 8; j++) all += sum[j];
+    return log(all) + peak;
+}
+
+typedef struct {
+    const giga_model_t *g;
+    const giga_head_t *hp;
+    const tstt_words *words;
+    const giga_greedy_t *greedy;
+    float *state;                     /* a row for each slot, as in the greedy pass */
+    float *z, *lo, *h, *gates, *pred; /* inputs and outputs of the products, a row for each path */
+    int *id;                          /* likely tokens of a path */
+    giga_token_t *token;
+    giga_slot_t slot[GIGA_SLOTS];
+    int count, texts;
+} giga_beam_t;
+
+static const float *giga_state_of(const giga_beam_t *b, int state) {
+    const giga_greedy_t *k = b->greedy;
+    return state < GIGA_SLOTS ? b->state + (size_t)state * k->width : k->state + (size_t)(state - GIGA_SLOTS) * k->width;
+}
+static int giga_text_of(const giga_beam_t *b, int state) { return state < GIGA_SLOTS ? b->slot[state].self : state - GIGA_SLOTS; }
+
+/* Can a listed word start or go on in this view of the greedy pass? */
+static int giga_hope(const giga_beam_t *b, const giga_view_t *v, const tstt_match *at) {
+    const giga_greedy_t *k = b->greedy;
+    float least = v->total - GIGA_HOPE;
+    if (at->node <= 0) return v->first[!at->node] > least;
+    if (v->peak > v->blank) { /* the greedy token can lose the bonus of the word so far */
+        tstt_match m = *at;
+        const float gain = tstt_words_step(b->words, &m, b->hp->vocab[v->top]);
+        if (gain < 0.f) least += gain;
+    }
+    for (int i = v->from; i < v->to; i++) {
+        if (k->id[i] == v->top) continue;
+        tstt_match m = *at;
+        const float gain = tstt_words_step(b->words, &m, b->hp->vocab[k->id[i]]);
+        if (gain > 0.f && m.node > 0 && k->logit[i] + gain > least) return 1;
+    }
+    return 0;
+}
+
+/* Reads rows from *row on after `from` tokens of the greedy pass, with all branches, until each of them hears the same
+ * token as that pass, or none is left. Returns the last token of the best path that covers the greedy reading, or -1.
+ * *after: the greedy tokens up to there. */
+static int giga_beam(giga_beam_t *b, tstt_state *st, const float *ep, int T, int *row, int from, tstt_match at, int *after, float *bonus) {
+    const giga_model_t *g = b->g;
+    const giga_head_t *hp = b->hp;
+    const giga_greedy_t *k = b->greedy;
+    const tstt_words *w = b->words;
+    const int H = g->H, J = g->J, V = hp->V, B = w->beam;
+    giga_path_t done[2 * TSTT_BEAM_MAX] = {{.last = -1, .state = GIGA_SLOTS + from, .at = at}}, open[TSTT_BEAM_MAX], next[TSTT_BEAM_MAX];
+    int nd = 1, heard = from, t = *row, taken = 0;
+    /* The tokens of the first row that came before count for its limit too. */
+    while (taken < from && k->token[from - 1 - taken].frame == t) taken++;
+    b->count = 0;
+    for (; t < T; t++) {
+        const float *e = ep + (size_t)t * J;
+        int no = nd;
+        memcpy(open, done, sizeof *open * (size_t)no);
+        nd = 0;
+        for (int step = t == *row ? taken : 0; no; step++) {
+            /* The greedy pass has read this row after its own text. The others need a product. */
+            const giga_view_t *seen[TSTT_BEAM_MAX];
+            int place[TSTT_BEAM_MAX], nz = 0;
+            for (int p = 0; p < no; p++) {
+                seen[p] = open[p].state < GIGA_SLOTS ? NULL : giga_seen(k, t, open[p].state - GIGA_SLOTS);
+                if (seen[p]) continue;
+                const float *pred = giga_state_of(b, open[p].state) + 2 * H;
+                float *z = b->z + (size_t)nz * J;
+                for (int i = 0; i < J; i++) { const float v = e[i] + pred[i]; z[i] = v > 0.f ? v : 0.f; }
+                place[p] = nz++;
+            }
+            if (nz) linear(st, &hp->out, b->z, nz, b->lo);
+            if (st->err) return -1;
+            double total[TSTT_BEAM_MAX];
+            int top1[TSTT_BEAM_MAX];
+            float blank[TSTT_BEAM_MAX];
+            for (int p = 0; p < no; p++) { /* a blank ends the row for a path */
+                if (seen[p]) {
+                    top1[p] = seen[p]->top;
+                    blank[p] = seen[p]->blank;
+                    total[p] = seen[p]->total;
+                } else {
+                    const float *lo = b->lo + (size_t)place[p] * (V + 1);
+                    const float best = lo[top1[p] = g->f->argmax(lo, V)];
+                    blank[p] = lo[V];
+                    total[p] = giga_total(lo, V + 1, lo[V] > best ? lo[V] : best);
+                }
+                if (!isfinite(total[p])) { st->err = 1; return -1; }
+                giga_path_t path = open[p];
+                path.score += blank[p] - total[p];
+                int d = 0;
+                while (d < nd && done[d].state != path.state && !giga_same_text(b->token, done[d].last, path.last)) d++;
+                if (d == nd) { done[nd++] = path; continue; }
+                const double hi = done[d].score > path.score ? done[d].score : path.score;
+                const double low = done[d].score > path.score ? path.score : done[d].score;
+                if (path.score > done[d].score) done[d] = path;
+                done[d].score = hi + log1p(exp(low - hi));
+            }
+            for (int i = 1; i < nd; i++) /* best first */
+                for (int j = i; j && done[j].score > done[j - 1].score; j--) { const giga_path_t x = done[j]; done[j] = done[j - 1]; done[j - 1] = x; }
+            if (nd > B) nd = B;
+            while (nd && done[nd - 1].score < done[0].score - GIGA_WIDTH) nd--;
+            const double least = nd == B ? done[B - 1].score : nd ? done[0].score - GIGA_WIDTH : -INFINITY;
+            giga_choice_t top[TSTT_BEAM_MAX];
+            int nt = 0;
+            for (int p = 0; p < no && step < g->maxsym; p++) {
+                if (blank[p] - total[p] > GIGA_SURE) continue;
+                const float *lo = seen[p] ? k->logit + seen[p]->from : b->lo + (size_t)place[p] * (V + 1);
+                const int *id = seen[p] ? k->id + seen[p]->from : b->id;
+                const int n = seen[p] ? seen[p]->to - seen[p]->from : giga_above(lo, V, (float)total[p] + GIGA_RARE, b->id);
+                const int start = open[p].at.node < 0 ? TSTT_START_SPACED : TSTT_START;
+                for (int i = 0; i < n; i++) {
+                    /* Only a listed word is worth another path. */
+                    if (id[i] != top1[p] && open[p].at.node <= 0 && !(w->starts[id[i]] & start)) continue;
+                    const double loss = (seen[p] ? lo[i] : lo[id[i]]) - total[p];
+                    if (loss < GIGA_RARE) continue;
+                    giga_choice_t c = {open[p].score + loss, p, id[i], open[p].bonus, open[p].at};
+                    const float gain = tstt_words_step(w, &c.at, hp->vocab[id[i]]);
+                    if (id[i] != top1[p] && !(gain > 0.f && c.at.node > 0)) continue;
+                    c.score += gain;
+                    c.bonus += gain;
+                    if (c.score < least || (nt == B && c.score <= top[B - 1].score)) continue;
+                    int j = nt < B ? nt++ : B - 1;
+                    for (; j && top[j - 1].score < c.score; j--) top[j] = top[j - 1];
+                    top[j] = c;
+                }
+            }
+            /* The paths that finished the row and the new ones share the beam. An equal score goes to the token. */
+            while (nd + nt > B) {
+                if (nd && (!nt || done[nd - 1].score <= top[nt - 1].score)) nd--;
+                else nt--;
+            }
+            /* The new paths need their states. Many texts come back in the next rows, so the states stay for a while. */
+            uint64_t used = 0;
+            for (int d = 0; d < nd; d++) if (done[d].state < GIGA_SLOTS) used |= (uint64_t)1 << done[d].state;
+            for (int p = 0; p < no; p++) if (open[p].state < GIGA_SLOTS) used |= (uint64_t)1 << open[p].state;
+            int fresh[TSTT_BEAM_MAX], nf = 0;
+            for (int i = 0; i < nt; i++) {
+                const giga_path_t *old = &open[top[i].from];
+                const int text = giga_text_of(b, old->state);
+                int to = -1;
+                if (old->state >= GIGA_SLOTS && text < k->count && k->token[text].id == top[i].id) to = old->state + 1;
+                else {
+                    int oldest = -1;
+                    for (int s = 0; s < GIGA_SLOTS && to < 0; s++) {
+                        if (b->slot[s].before == text && b->slot[s].id == top[i].id) to = s;
+                        else if (!(used >> s & 1) && (oldest < 0 || b->slot[s].used < b->slot[oldest].used)) oldest = s;
+                    }
+                    if (to < 0) {
+                        to = oldest;
+                        const float *state = giga_state_of(b, old->state);
+                        b->slot[to] = (giga_slot_t){text, top[i].id, ++b->texts, 0};
+                        memcpy(b->state + (size_t)to * k->width, state, sizeof(float) * 2 * H);
+                        memcpy(b->h + (size_t)nf * H, state, sizeof(float) * H);
+                        fresh[nf++] = to;
+                    }
+                    b->slot[to].used = b->texts;
+                    used |= (uint64_t)1 << to;
+                }
+                b->token[b->count] = (giga_token_t){old->last, top[i].id, t, 0.f};
+                next[i] = (giga_path_t){top[i].score, b->count++, to, top[i].bonus, top[i].at};
+            }
+            if (nf) gemm(st, &hp->whh, NULL, b->h, nf, b->gates);
+            for (int i = 0; i < nf; i++) {
+                float *h = b->state + (size_t)fresh[i] * k->width;
+                giga_lstm_cell(g, hp, b->slot[fresh[i]].id, b->gates + (size_t)i * 4 * H, h, h + H);
+                memcpy(b->h + (size_t)i * H, h, sizeof(float) * H);
+            }
+            if (nf) linear(st, &hp->pred, b->h, nf, b->pred);
+            for (int i = 0; i < nf; i++)
+                memcpy(b->state + (size_t)fresh[i] * k->width + 2 * H, b->pred + (size_t)i * J, sizeof(float) * J);
+            no = nt;
+            memcpy(open, next, sizeof *open * (size_t)no);
+        }
+        if (!nd) { st->err = 1; return -1; }
+        while (heard < k->count && k->token[heard].frame <= t) heard++;
+        int d = 0;
+        while (d < nd && done[d].state == GIGA_SLOTS + heard) d++;
+        if (d == nd) break; /* no branch is left */
+        if (heard == from) continue;
+        const giga_token_t *last = &k->token[heard - 1];
+        for (d = 0; d < nd && done[d].last >= 0; d++) {
+            const giga_token_t *own = &b->token[done[d].last];
+            if (own->id != last->id || abs(own->frame - last->frame) > 1) break;
+            /* The rest of a listed word can still be missing, or a long ending can take its bonus back. */
+            if (done[d].at.part > 0.f || done[d].at.tail) break;
+        }
+        if (d == nd) break;
+    }
+    int last = -1;
+    double best = -INFINITY;
+    for (int d = 0; d < nd; d++) {
+        const double score = done[d].score - done[d].at.part; /* an unfinished word earns nothing */
+        if (score <= best || !giga_covers(k->token, from, heard, b->token, done[d].last)) continue;
+        best = score;
+        last = done[d].last;
+        *bonus = done[d].bonus - done[d].at.part;
+    }
+    *row = t < T ? t : T - 1;
+    *after = heard;
+    return last;
+}
+
+/* The confidence of n tokens that follow the state in dec, as the greedy decoder gives it. The beam does not keep them:
+ * most paths die. */
+static void giga_score(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const float *ep, float *dec, giga_token_t *token, int n) {
+    const int H = g->H, J = g->J, V = hp->V;
+    float *pred = dec + 6 * H, *z = pred + J, *lo = z + J;
+    for (int k = 0; k < n && !st->err; k++) {
+        const float *e = ep + (size_t)token[k].frame * J;
+        for (int i = 0; i < J; i++) { const float v = e[i] + pred[i]; z[i] = v > 0.f ? v : 0.f; }
+        linear(st, &hp->out, z, 1, lo);
+        const float best = lo[g->f->argmax(lo, V)];
+        token[k].confidence = giga_confidence(lo, V, token[k].id, lo[V] > best ? lo[V] : best);
+        if (!isfinite(token[k].confidence)) st->err = 1;
+        giga_lstm(g, st, hp, token[k].id, dec, dec + H, dec + 2 * H);
+        linear(st, &hp->pred, dec, 1, pred);
+    }
+}
+
+/* The final reading with a word list: the greedy reading, except where a branch finds more of the listed words */
+static size_t giga_decode_words(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const tstt_words *w, const float *ep, int T,
+                                float *dec, tstt_output output) {
+    const size_t H = (size_t)g->H, J = (size_t)g->J, B = (size_t)w->beam, V = (size_t)hp->V, tokens = (size_t)T * g->maxsym, width = 2 * H + J;
+    const size_t floats = GIGA_SLOTS * width + B * (V + 1 + 2 * J + 5 * H);
+    giga_token_t *text = (giga_token_t *)malloc(sizeof *text * tokens * (B + 2) + sizeof(float) * floats + sizeof(int) * (V + (size_t)T));
+    if (!text) { st->err = 1; return 0; }
+    giga_greedy_t k = {.words = w, .dec = dec, .width = width, .H = g->H, .J = g->J, .token = text + tokens};
+    giga_beam_t b = {.g = g, .hp = hp, .words = w, .greedy = &k, .token = text + 2 * tokens};
+    b.state = (float *)(b.token + tokens * B);
+    b.z = b.state + GIGA_SLOTS * width;
+    b.lo = b.z + B * J;
+    b.h = b.lo + B * (V + 1);
+    b.gates = b.h + B * H;
+    b.pred = b.gates + B * 4 * H;
+    b.id = (int *)(b.state + floats);
+    k.row = b.id + V;
+    for (int t = 0; t < T; t++) k.row[t] = -1;
+    giga_decode(g, st, hp, ep, T, dec, (tstt_output){.context = &k, .emit = giga_note}, 0, 0, GIGA_FINAL, 0, NULL, NULL, &k);
+    giga_state(&k);
+    st->err |= k.err;
+    b.texts = k.count;
+    for (int s = 0; s < GIGA_SLOTS; s++) b.slot[s] = (giga_slot_t){-1, -1, -1, 0};
+    int count = 0, at = 0, better = 0;
+    tstt_match match = {0};
+    float sure = 0.f;
+    for (int i = 0; i < k.count; i++) sure += logf(k.token[i].confidence);
+    const int search = sure >= w->sure * (float)k.count;
+    /* Silence stays silence, whatever the list says. */
+    for (int t = 0; k.count && t < T && !st->err; t++) {
+        for (;;) {
+            const giga_view_t *v = search ? giga_seen(&k, t, at) : NULL;
+            if (v && giga_hope(&b, v, &match)) {
+                float bonus = 0.f, plain = 0.f;
+                int after = at, n = 0;
+                const int last = giga_beam(&b, st, ep, T, &t, at, match, &after, &bonus);
+                tstt_match old = match;
+                for (int i = at; i < after; i++) plain += tstt_words_step(w, &old, hp->vocab[k.token[i].id]);
+                if (last >= 0 && bonus > plain - old.part) {
+                    for (int i = last; i >= 0; i = b.token[i].before) n++;
+                    for (int i = last, to = count + n; i >= 0; i = b.token[i].before) text[--to] = b.token[i];
+                    if (output.emit) {
+                        const float *state = k.state + width * (size_t)at;
+                        memcpy(dec, state, sizeof(float) * 2 * H);
+                        memcpy(dec + 6 * H, state + 2 * H, sizeof(float) * J);
+                        giga_score(g, st, hp, ep, dec, text + count, n);
+                    }
+                    better = 1;
+                } else
+                    for (int i = at; i < after; i++) text[count + n++] = k.token[i];
+                for (int i = 0; i < n; i++) tstt_words_step(w, &match, hp->vocab[text[count + i].id]);
+                count += n;
+                at = after;
+                break;
+            }
+            if (at == k.count || k.token[at].frame > t) break;
+            tstt_words_step(w, &match, hp->vocab[k.token[at].id]);
+            text[count++] = k.token[at++];
+        }
+    }
+    for (int i = 0; better && output.plain && i < k.count; i++) output.plain(output.context, k.token[i].confidence);
+    size_t n = 0;
+    if (output.cap) output.text[0] = 0;
+    for (int i = 0; i < count && !st->err; i++) {
+        const size_t start = n;
+        n = giga_put(hp->vocab[text[i].id], output.text, output.cap, n, 0);
+        if (output.emit) output.emit(output.context, text[i].id, start, n, (uint64_t)text[i].frame * 40, text[i].confidence);
+    }
+    free(k.state);
+    free(k.view);
+    free(k.id);
+    free(k.logit);
+    free(text);
+    return n;
+}
+
+int tstt_state_set_words(tstt_state *st, const tstt_words *english, const tstt_words *others) {
+    if (!st || !st->m->giga) return -1;
+    st->giga_words[0] = english;
+    st->giga_words[1] = others;
+    return 0;
+}
+int tstt_set_words(tstt_model *m, const tstt_words *w) { return m ? tstt_state_set_words(m->def, w, w) : -1; }
+tstt_words *tstt_model_words(const tstt_model *m, const char *list, float bonus, int beam) {
+    return m && m->giga ? tstt_words_new(list, bonus, beam, m->giga->head[1].vocab, m->giga->head[1].V) : NULL;
+}
+int tstt_prefer_software(tstt_model *m, int on) {
+    return m && m->giga ? tstt_state_set_words(m->def, on ? m->giga->words[0] : NULL, on ? m->giga->words[1] : NULL) : -1;
 }
 
 static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
@@ -753,15 +1222,18 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     dump(m, "enc", x, (size_t)T3 * 1024);
     if (st->err) return -1;
 
-    /* RNN-T greedy */
+    /* RNN-T: greedy, then a look at the places where a preferred word could be */
     const giga_head_t *hp = &g->head[st->giga_raw ? 0 : 1];
     linear(st, &hp->enc, x, T3, B[GB_EP]);
     giga_dec_start(g, st, hp, misc);
-    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, primary, 0, 0, GIGA_FINAL, 0, NULL, NULL);
+    const int english = !st->giga_lang || !strcmp(g->langs[st->giga_lang - 1], "en");
+    const tstt_words *words = st->giga_raw ? NULL : st->giga_words[!english];
+    const size_t n = words ? giga_decode_words(g, st, hp, words, B[GB_EP], T3, misc, primary)
+                           : giga_decode(g, st, hp, B[GB_EP], T3, misc, primary, 0, 0, GIGA_FINAL, 0, NULL, NULL, NULL);
     /* Only the predictor needs to restart. Keep the primary text and projected encoder rows. */
     if (latin.text && !st->giga_raw && !st->err && n && n < primary.cap && giga_cyrillic(primary.text)) {
         giga_dec_start(g, st, hp, misc);
-        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, 0, 0, GIGA_LATIN, 0, NULL, NULL);
+        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, 0, 0, GIGA_LATIN, 0, NULL, NULL, NULL);
         if (len + 1 >= latin.cap) latin.text[0] = 0;
     }
     if (st->err) return -1;
@@ -1034,14 +1506,14 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, const float *pcm,
      * second predictor fill gaps after 960 ms without a primary emission.
      * Once selected, keep it until the primary starts another word. */
     const size_t start = *pos;
-    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, output, start, s->any, pass, s->frames, NULL, &s->alternate);
+    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, output, start, s->any, pass, s->frames, NULL, &s->alternate, NULL);
     if (*pos != start) s->primary_quiet = 0;
     else if (s->primary_quiet <= 24) s->primary_quiet += len3;
     giga_activity(s, pcm, count);
     /* Below -50 dBFS for a second, only the original path may speak. */
     const int use = s->quiet_rows < 100 && (s->alternate || s->primary_quiet > 24);
     const size_t next = giga_decode(g, st, hp, s->ep, len3, s->shadow, use ? output : (tstt_output){0},
-                                    start, s->any, pass, s->frames, &s->blank_run, use ? &s->alternate : NULL);
+                                    start, s->any, pass, s->frames, &s->blank_run, use ? &s->alternate : NULL, NULL);
     if (use) *pos = next;
     s->frames += (uint64_t)len3;
     return st->err ? -1 : 0;
