@@ -26,14 +26,13 @@ pub(crate) fn sentences(text: &str) -> Vec<&str> {
 
 impl crate::speech::Worker {
     pub(crate) fn live_tts(&self) -> Result<(), String> {
-        self.with_pokka(|_| Ok(()))
+        self.warm_pokka()
     }
 
-    /// Speaks live text sentence by sentence at `target` Hz.
+    /// Speaks live text sentence by sentence at `pokka::RATE`.
     pub(crate) fn tts_stream(
         &self,
         text: &str,
-        target: u32,
         cancelled: &dyn Fn() -> bool,
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
@@ -44,13 +43,17 @@ impl crate::speech::Worker {
             seed: None,
             language: None,
         };
-        self.pokka_speak(&work, cancelled, &mut |sentence, samples| {
-            let pcm = crate::asr::resample_borrowed(samples, pokka::RATE, target);
-            if !sink(&pcm) {
+        let mut spoken = Vec::new();
+        self.pokka_speak(&work, true, cancelled, &mut |sentence, pcm, is_end| {
+            if !sink(pcm) {
                 return false;
             }
-            if !cancelled() {
-                self.listen_back(sentence, &pcm, target);
+            spoken.extend_from_slice(pcm);
+            if is_end {
+                if !cancelled() {
+                    self.listen_back(sentence, &spoken, pokka::RATE);
+                }
+                spoken.clear();
             }
             true
         })

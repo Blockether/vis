@@ -6,8 +6,7 @@ use crate::{
     speech::{Worker, wav_with},
 };
 use pokka_core::{
-    PokkaFrontend, SilenceStopMonitor, apply_edge_fade, default_chunk_max_steps,
-    safetensors::SafeTensors, short_chunk_silence_samples, trim_chunk_silence,
+    PokkaFrontend, default_chunk_max_steps, safetensors::SafeTensors, short_chunk_silence_samples,
 };
 use std::{
     collections::HashMap,
@@ -18,7 +17,7 @@ use vis_contract::voice::SpeechVoice;
 use vis_gateway_core::ports::{Audio, SpeechWork};
 use vis_inference_c::{
     Model,
-    speaker::{SPEECH_RATE, Speaker, VOICE_WIDTH},
+    speaker::{Line, SPEECH_RATE, Speaker, VOICE_WIDTH},
 };
 
 pub(crate) const ENGINE: &str = "pokka-local";
@@ -31,8 +30,6 @@ const TEMPO: f64 = 1.1;
 const MAX_TOKENS: usize = 280;
 /// 120 ms between sentences.
 const PAUSE: usize = 2_880;
-/// 5 ms.
-const FADE: usize = 120;
 const SEED: u32 = 470;
 const TAKES: u32 = 3;
 const DEFAULT_LANGUAGE: &str = "en";
@@ -79,27 +76,70 @@ impl Pokka {
         }
     }
 
-    /// Speak one sentence. `cancelled` ends it early.
-    fn say(
-        &mut self,
-        voice: &str,
-        language: &str,
-        text: &str,
-        seed: u32,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Vec<f32>, String> {
+    /// Load the voice, the dictionary and the weights before a person waits for them.
+    fn warm(&mut self, voice: &str, language: &str) -> Result<(), String> {
+        self.use_voice(voice)?;
+        let tokens = self.frontend.encode(language, sample_text(language), None);
+        let latents = self.voices.get(voice).ok_or("The speech worker failed")?;
+        self.speaker
+            .say(&tokens, latents, u64::from(SEED), 1, |_| true)
+            .map_err(|_| "Pokka cannot speak this text".into())
+    }
+
+    fn use_voice(&mut self, voice: &str) -> Result<(), String> {
         if !self.voices.contains_key(voice) {
             let latents = self.load_voice(voice)?;
             self.voices.insert(voice.to_owned(), latents);
         }
+        Ok(())
+    }
+
+    /// Speak one sentence. `sink` returns false to stop.
+    ///
+    /// Some takes stop after a word or go on with invented sounds. Another seed repairs them.
+    /// With `is_live` the sound starts as soon as the take cannot be too short any more.
+    fn say(
+        &mut self,
+        part: &Part<'_>,
+        is_live: bool,
+        cancelled: &dyn Fn() -> bool,
+        sink: &mut dyn FnMut(&[f32]) -> bool,
+    ) -> Result<(), String> {
+        self.use_voice(part.voice)?;
+        let Part { language, text, .. } = *part;
         let tokens = self.frontend.encode(language, text, None);
         let expected = expected_samples(language, &self.frontend.normalize(language, text, None));
-        // Some takes stop after a word or go on with invented sounds. Another seed repairs them.
+        let latents = self
+            .voices
+            .get(part.voice)
+            .ok_or("The speech worker failed")?;
         let mut best: Option<(usize, Vec<f32>)> = None;
         for take in 0..TAKES {
-            let pcm = self.take(&tokens, voice, text, seed.wrapping_add(take), cancelled)?;
-            if cancelled() {
-                return Ok(Vec::new());
+            let line = Line {
+                tokens: &tokens,
+                latents,
+                seed: u64::from(part.seed.wrapping_add(take)),
+                max_steps: default_chunk_max_steps(tokens.len()),
+                speed: TEMPO,
+                // A short sentence can miss its end and go on with invented words.
+                silence: short_chunk_silence_samples(text, tokens.len()),
+            };
+            let mut pcm = Vec::new();
+            let mut sent = 0;
+            self.speaker
+                .say_line(&line, |piece| {
+                    pcm.extend_from_slice(piece);
+                    if is_live && pcm.len() >= *expected.start() {
+                        let ready = pcm.get(sent..).unwrap_or_default();
+                        sent = pcm.len();
+                        // Sound past the longest speech is invented.
+                        return sink(ready) && sent <= *expected.end() && !cancelled();
+                    }
+                    !cancelled()
+                })
+                .map_err(|_| "Pokka cannot speak this text")?;
+            if cancelled() || sent > 0 {
+                return Ok(());
             }
             let miss = expected.start().saturating_sub(pcm.len())
                 + pcm.len().saturating_sub(*expected.end());
@@ -110,36 +150,20 @@ impl Pokka {
                 break;
             }
         }
-        let mut pcm = crate::tempo::faster(best.map(|(_, pcm)| pcm).unwrap_or_default(), TEMPO);
-        apply_edge_fade(&mut pcm, FADE);
-        Ok(pcm)
+        if let Some((_, pcm)) = best {
+            sink(&pcm);
+        }
+        Ok(())
     }
+}
 
-    fn take(
-        &mut self,
-        tokens: &[u32],
-        voice: &str,
-        text: &str,
-        seed: u32,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Vec<f32>, String> {
-        let latents = self.voices.get(voice).ok_or("The speech worker failed")?;
-        let steps = default_chunk_max_steps(tokens.len());
-        // A short sentence can miss its end and go on with invented words.
-        let mut end = short_chunk_silence_samples(text, tokens.len()).map(SilenceStopMonitor::new);
-        let mut pcm = Vec::new();
-        self.speaker
-            .say(tokens, latents, u64::from(seed), steps, |part| {
-                if let Some(keep) = end.as_mut().and_then(|end| end.check(part)) {
-                    pcm.extend_from_slice(&part[..keep]);
-                    return false;
-                }
-                pcm.extend_from_slice(part);
-                !cancelled()
-            })
-            .map_err(|_| "Pokka cannot speak this text")?;
-        Ok(crate::tempo::shorter_pauses(&trim_chunk_silence(&pcm)))
-    }
+/// One sentence and how to say it.
+#[derive(Clone, Copy)]
+struct Part<'a> {
+    voice: &'a str,
+    language: &'a str,
+    text: &'a str,
+    seed: u32,
 }
 
 /// The length that speech of `text` can have. The limits are wide: they find failed takes only.
@@ -155,7 +179,8 @@ fn expected_samples(language: &str, text: &str) -> std::ops::RangeInclusive<usiz
     } else {
         9
     };
-    letters * rate / 25..=letters * rate / slowest + rate
+    let spoken = |samples: usize| (samples as f64 / TEMPO) as usize;
+    spoken(letters * rate / 25)..=spoken(letters * rate / slowest + rate)
 }
 
 /// Text in one language.
@@ -303,12 +328,15 @@ impl Worker {
             .collect()
     }
 
-    /// Speak `text`, one sentence after the other. `sink` returns false to stop.
+    /// Speak `text`, one sentence after the other. `sink` gets the sentence, its next sound and
+    /// whether the sentence ends there. It returns false to stop. With `is_live` the first
+    /// sentence arrives in pieces.
     pub(crate) fn pokka_speak(
         &self,
         work: &SpeechWork,
+        is_live: bool,
         cancelled: &dyn Fn() -> bool,
-        sink: &mut dyn FnMut(&str, &[f32]) -> bool,
+        sink: &mut dyn FnMut(&str, &[f32], bool) -> bool,
     ) -> Result<(), String> {
         let wanted = match work.voice.as_deref() {
             Some(id) => Some(
@@ -321,6 +349,7 @@ impl Worker {
         };
         let base = self.main_language(&work.text, work.language.as_deref());
         let seed = work.seed.unwrap_or(SEED);
+        let mut is_first = true;
         for run in runs(&work.text, &base, &|code| self.speaks(code)) {
             let voice = self.voice_for(&run.language, wanted)?;
             let spelling = self.lexicon.spelling(&run.text);
@@ -333,13 +362,33 @@ impl Worker {
                 if cancelled() {
                     return Ok(());
                 }
-                let mut pcm = self
-                    .with_pokka(|pokka| pokka.say(voice, &run.language, &part, seed, cancelled))?;
-                if cancelled() {
-                    return Ok(());
+                let line = Part {
+                    voice,
+                    language: &run.language,
+                    text: &part,
+                    seed,
+                };
+                let mut wanted = true;
+                if is_live && is_first {
+                    self.with_pokka(|pokka| {
+                        pokka.say(&line, true, cancelled, &mut |pcm| {
+                            wanted = sink(&part, pcm, false);
+                            wanted
+                        })
+                    })?;
+                } else {
+                    // Another reader can use the model while this sentence plays.
+                    let mut spoken = Vec::new();
+                    self.with_pokka(|pokka| {
+                        pokka.say(&line, false, cancelled, &mut |pcm| {
+                            spoken.extend_from_slice(pcm);
+                            true
+                        })
+                    })?;
+                    wanted = cancelled() || sink(&part, &spoken, false);
                 }
-                pcm.resize(pcm.len() + PAUSE, 0.0);
-                if !sink(&part, &pcm) {
+                is_first = false;
+                if cancelled() || !wanted || !sink(&part, &[0.0; PAUSE], true) {
                     return Ok(());
                 }
             }
@@ -347,9 +396,16 @@ impl Worker {
         Ok(())
     }
 
+    /// Open the model and get the language of the last speech ready.
+    pub(crate) fn warm_pokka(&self) -> Result<(), String> {
+        let language = self.main_language("", None);
+        let voice = self.voice_for(&language, None)?;
+        self.with_pokka(|pokka| pokka.warm(voice, &language))
+    }
+
     pub(crate) fn pokka_synthesize(&self, work: &SpeechWork) -> Result<(u32, Audio), String> {
         let mut samples = Vec::new();
-        self.pokka_speak(work, &|| false, &mut |_, pcm| {
+        self.pokka_speak(work, false, &|| false, &mut |_, pcm, _| {
             samples.extend_from_slice(pcm);
             true
         })?;
@@ -397,9 +453,18 @@ impl Worker {
         if !self.pokka_ready() {
             return Ok(None);
         }
-        let mut samples = self.with_pokka(|pokka| {
-            let text = sample_text(&voice.language);
-            pokka.say(id, &voice.language, text, SEED, &|| false)
+        let line = Part {
+            voice: id,
+            language: &voice.language,
+            text: sample_text(&voice.language),
+            seed: SEED,
+        };
+        let mut samples = Vec::new();
+        self.with_pokka(|pokka| {
+            pokka.say(&line, false, &|| false, &mut |pcm| {
+                samples.extend_from_slice(pcm);
+                true
+            })
         })?;
         let peak = samples.iter().fold(0.0_f32, |peak, n| peak.max(n.abs()));
         if peak >= 1.0e-6 {
@@ -494,6 +559,52 @@ mod tests {
         }
         assert!(!seconds("cs", 6.0));
         assert!(expected_samples("en", "Yes.").contains(&12_000));
+    }
+
+    /// The time that a person waits for the first sound and for the whole text.
+    #[test]
+    fn offline_pokka_reports_its_speed() {
+        if std::env::var("VIS_INFERENCE_TEST_LIVE_POKKA").as_deref() != Ok("1") {
+            return;
+        }
+        let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
+        let texts = [
+            "Testy przeszły, a zmiana jest już na głównej gałęzi. Znalazłem jeszcze jeden błąd \
+             w ustawieniach głosu. Czy mam go teraz naprawić?",
+            "All tests pass and the change is on the main branch. I found one more error in the \
+             voice settings. Do you want me to fix it now?",
+        ];
+        for text in texts {
+            let port = crate::NativeInference::open(&home);
+            let mut warm = Vec::new();
+            for round in 0..8 {
+                let started = std::time::Instant::now();
+                let (mut first, mut samples) = (None, 0);
+                port.work
+                    .tts_stream(text, &|| false, &mut |pcm| {
+                        first.get_or_insert_with(|| started.elapsed().as_millis());
+                        samples += pcm.len();
+                        true
+                    })
+                    .unwrap();
+                let row = (first.unwrap(), started.elapsed().as_millis());
+                if round == 0 {
+                    println!("cold: first {} ms, all {} ms", row.0, row.1);
+                } else {
+                    warm.push(row);
+                }
+                assert!(samples > RATE as usize, "{samples}");
+            }
+            let median = |mut times: Vec<u128>| {
+                times.sort_unstable();
+                times[times.len() / 2]
+            };
+            println!(
+                "warm: first {} ms, all {} ms",
+                median(warm.iter().map(|row| row.0).collect()),
+                median(warm.iter().map(|row| row.1).collect())
+            );
+        }
     }
 
     /// Speak every language with the installed model and keep the waves for a listener.

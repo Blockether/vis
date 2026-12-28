@@ -47,7 +47,6 @@ pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
 mod speech;
 pub use speech::Transcribed;
-mod tempo;
 mod transcriber;
 mod transcript;
 pub mod transcription;
@@ -112,7 +111,7 @@ type Complete = tokio::sync::oneshot::Sender<()>;
 
 /// Stream local speech in live frames. Runs on a blocking thread.
 fn speak_local(worker: &speech::Worker, text: &str, tx: &Sender, complete: Complete) {
-    let done = worker.tts_stream(text, LIVE_RATE, &|| tx.is_closed(), &mut |samples| {
+    let done = worker.tts_stream(text, &|| tx.is_closed(), &mut |samples| {
         live_frames(samples).all(|pcm| tx.blocking_send(Ok(LiveUpdate::Pcm { pcm })).is_ok())
     });
     complete.send(()).ok();
@@ -1049,7 +1048,7 @@ mod tests {
             .expect("prepare local voice");
         let mut audio = Vec::new();
         port.work
-            .tts_stream("Hello there.", 24_000, &|| false, &mut |pcm| {
+            .tts_stream("Hello there.", &|| false, &mut |pcm| {
                 audio.extend_from_slice(pcm);
                 true
             })
