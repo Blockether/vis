@@ -236,21 +236,32 @@ impl Media {
     async fn command(&mut self, command: Control, events: &mut Events) -> Result<()> {
         self.lease.touch();
         match command {
-            Control::Interrupt(epoch, reason) => {
-                if epoch == self.output.epoch() {
-                    self.abort_output(reason, events).await;
+            Control::Interrupt {
+                output_epoch,
+                reason,
+            } => {
+                if output_epoch == self.output.epoch() {
+                    self.abort_output(reason.wire(), events).await;
                 }
                 return Ok(());
             }
-            Control::Receipt(epoch, id, played) => {
-                if let Some(played) = self.output.receipt(&self.lease.id, epoch, id, played)? {
+            Control::Receipt {
+                output_epoch,
+                segment_id,
+                played,
+            } => {
+                let voice = &self.lease.id;
+                let receipt = self
+                    .output
+                    .receipt(voice, output_epoch, segment_id, played)?;
+                if let Some(played) = receipt {
                     self.publish(Payload::VoicePlayback(played)).await;
                     self.speech(self.output.drained());
                 } else {
                     return Ok(());
                 }
             }
-            Control::MuteInput(muted) => {
+            Control::MuteInput { muted } => {
                 if (self.lease.state.lock().capture == Capture::Muted) == muted {
                     return Ok(());
                 }
@@ -269,14 +280,14 @@ impl Media {
                     state.utterance = Utterance::Idle;
                 }
             }
-            Control::MuteOutput(muted) => {
+            Control::MuteOutput { muted } => {
                 if muted {
                     self.abort_output("output_muted", events).await;
                 }
                 self.output.muted = muted;
                 self.speech(if muted { Speech::Muted } else { Speech::Idle });
             }
-            Control::Cancel(id) => {
+            Control::Cancel { turn_id: id } => {
                 if self
                     .turns
                     .get(&id)
@@ -317,8 +328,8 @@ impl Media {
                     return Ok(());
                 }
             }
-            Control::Heartbeat => (),
-            Control::EndSession => {
+            Control::Heartbeat {} => (),
+            Control::EndSession {} => {
                 self.lease.close("user_ended");
                 return Ok(());
             }

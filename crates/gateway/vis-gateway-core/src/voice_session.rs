@@ -75,21 +75,10 @@ pub enum ControlError {
     Control,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Control {
-    Interrupt(u32, &'static str),
-    Receipt(u32, u32, u32),
-    MuteInput(bool),
-    MuteOutput(bool),
-    Cancel(String),
-    Heartbeat,
-    EndSession,
-}
-
-/// The JSON of a control message. Another key, or a value of another type, refuses it.
-#[derive(Deserialize)]
+/// A control message of a client. Another key, or a value of another type, refuses it.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", deny_unknown_fields)]
-enum ControlMessage {
+pub enum Control {
     #[serde(rename = "output.interrupt")]
     Interrupt { output_epoch: u32, reason: Stop },
     #[serde(rename = "playback.receipt")]
@@ -111,11 +100,20 @@ enum ControlMessage {
 }
 
 /// Why a client stops the output.
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Stop {
+pub enum Stop {
     StopSpeech,
     DeviceChange,
+}
+
+impl Stop {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::StopSpeech => "stop_speech",
+            Self::DeviceChange => "device_change",
+        }
+    }
 }
 
 pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
@@ -135,34 +133,13 @@ pub fn parse_control(bytes: &[u8]) -> Result<Control, ControlError> {
             return Err(ControlError::Media);
         }
     }
-    let message = ControlMessage::deserialize(value).map_err(|_| ControlError::Control)?;
-    Ok(match message {
-        ControlMessage::Interrupt {
-            output_epoch,
-            reason,
-        } => {
-            let reason = match reason {
-                Stop::StopSpeech => "stop_speech",
-                Stop::DeviceChange => "device_change",
-            };
-            Control::Interrupt(output_epoch, reason)
+    let control = Control::deserialize(value).map_err(|_| ControlError::Control)?;
+    match &control {
+        Control::Cancel { turn_id } if !crate::routes::common::valid_uuid(turn_id) => {
+            Err(ControlError::Control)
         }
-        ControlMessage::Receipt {
-            output_epoch,
-            segment_id,
-            played,
-        } => Control::Receipt(output_epoch, segment_id, played),
-        ControlMessage::MuteInput { muted } => Control::MuteInput(muted),
-        ControlMessage::MuteOutput { muted } => Control::MuteOutput(muted),
-        ControlMessage::Cancel { turn_id } => {
-            if !crate::routes::common::valid_uuid(&turn_id) {
-                return Err(ControlError::Control);
-            }
-            Control::Cancel(turn_id)
-        }
-        ControlMessage::Heartbeat {} => Control::Heartbeat,
-        ControlMessage::EndSession {} => Control::EndSession,
-    })
+        _ => Ok(control),
+    }
 }
 
 #[cfg(test)]
@@ -177,7 +154,10 @@ mod tests {
                 br#"{"type":"output.interrupt","output_epoch":3,"reason":"stop_speech"}"#
             )
             .ok(),
-            Some(Control::Interrupt(3, "stop_speech"))
+            Some(Control::Interrupt {
+                output_epoch: 3,
+                reason: Stop::StopSpeech,
+            })
         );
         // The gateway finds speech itself: a client cannot open an utterance or claim a barge-in.
         for input in [
