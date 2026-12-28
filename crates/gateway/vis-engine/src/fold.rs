@@ -324,7 +324,8 @@ pub struct Universe {
     pub prior_turns: BTreeSet<u64>,
 }
 
-pub(crate) const OMITTED_GIST: &str = "[gist omitted]";
+/// Old requests showed this in place of a gist, so a model can still copy it.
+const OMITTED_GIST: &str = "[gist omitted]";
 
 /// Resolve against a snapshot. Commit the intent under the active run before replying.
 /// Every selector is frozen here so work that settles later cannot disappear.
@@ -414,7 +415,7 @@ pub fn select(
     if gist.as_deref() == Some(OMITTED_GIST) {
         return Err(error(
             "vis/fold-session-gist",
-            "Supply a summary instead of the replay marker.".into(),
+            "Write the summary itself, or omit the gist to drop these steps without one.".into(),
         ));
     }
     Ok(Some(Fold {
@@ -675,12 +676,13 @@ impl<'a> Visibility<'a> {
         self.index.receipts.contains_key(&scope)
     }
 
-    pub(crate) fn shown_gist(&self, scope: Scope, shown: &[bool]) -> Option<&'a str> {
+    /// The fold that this step issued, while its gist is in the request.
+    pub(crate) fn shown_fold(&self, scope: Scope, shown: &[bool]) -> Option<&'a Intent> {
         let index = (*self.index.receipts.get(&scope)?)?;
         if !shown.get(index).copied()? {
             return None;
         }
-        self.ledger.get(index)?.gist.as_deref()
+        self.ledger.get(index).filter(|owner| owner.gist.is_some())
     }
 
     pub fn hidden(&self, turn: u64, scope: Option<Scope>) -> bool {

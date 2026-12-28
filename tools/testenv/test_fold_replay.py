@@ -122,7 +122,7 @@ class FoldReplayTest(unittest.TestCase):
             output = next(m["content"] for m in messages if m["role"] == "tool")
             self.assertTrue(output.endswith(f"\n{len(gist)}"))
 
-    def test_only_the_committed_literal_changes_in_mixed_blocks(self):
+    def test_only_the_committed_call_leaves_mixed_blocks(self):
         store = staged_packages()
         self.assertIsNotNone(store, "Run tools/test-env stage first")
         runtimes = set()
@@ -153,6 +153,7 @@ class FoldReplayTest(unittest.TestCase):
                 '(println "previous")',
                 f'(println "{repeat}")\n{duplicate}\n{duplicate}',
             ]
+            cut = {1: '(println "sibling output")\n(println (+ 19 23))'}
         else:
             self.assertEqual(tool, "py3")
             example = package["session"].get("presentation", {}).get("fold_call", "")
@@ -180,6 +181,11 @@ class FoldReplayTest(unittest.TestCase):
                 f'print("before error"); await {fold}("t1/i13", """keep this"""); '
                 'raise RuntimeError("after fold")',
             ]
+            cut = {
+                1: 'print("sibling output")\nprint(19 + 23)',
+                5: 'print("before; fold"); print("after fold")',
+                7: "print(17); print(29)",
+            }
         requests = []
         with gateway(scripted=False, chat=script(requests, blocks, tool=tool)) as client:
             if package["language"] == "clojure":
@@ -206,13 +212,13 @@ class FoldReplayTest(unittest.TestCase):
         for block in blocks:
             self.assertIn(block, history)
         expected = blocks[1::2]  # A failed block stays whole, with its error as the result.
-        for step, value in literals.items():
-            expected[step // 2] = blocks[step].replace(value, "[gist omitted]")
+        for step in literals:
+            expected[step // 2] = cut[step]
         # Leave the unrelated print and the no-op repeat byte-for-byte intact.
         repeated = 5 if tool == "py3" else 3
-        expected[repeated] = expected[repeated].replace(
-            duplicate, duplicate.replace(repeat, "[gist omitted]"), 1
-        )
+        # The first call folded. The second one changed nothing, so it stays.
+        separator = "; " if tool == "py3" else "\n"
+        expected[repeated] = blocks[2 * repeated + 1].removesuffix(separator + duplicate)
         outputs = {}
         self.assertEqual(len(requests), len(blocks) + 3)
         # Inspect the request after each fold, the next turn and the restart.
@@ -235,8 +241,8 @@ class FoldReplayTest(unittest.TestCase):
                     output = result["content"]
                     self.assertEqual(output, outputs.setdefault(n, output))
                     step = 2 * n + 1
-                    # A bare call does not print its receipt.
-                    if tool != "py3" or step not in (7, 13):
+                    # A failed block keeps its call, and this one does not print a receipt.
+                    if tool != "py3" or step != 13:
                         self.assertIn(f"folded t1/i{step}", output)
                     if n == repeated:
                         self.assertIn("No change: already folded", output)
@@ -246,7 +252,8 @@ class FoldReplayTest(unittest.TestCase):
                 if tool == "py3" and index >= 6:
                     self.assertRegex(outputs[2], r"\nbefore; fold\nfolded t1/i5[^\n]*\nafter fold$")
                 if tool == "py3" and index >= 8:
-                    self.assertEqual(outputs[3].splitlines()[1:], ["17", "29"])
+                    told = "folded t1/i7, summary is in working memory"
+                    self.assertEqual(outputs[3].splitlines()[1:], ["17", "29", told])
                 if tool == "py3" and index >= len(blocks):
                     self.assertRegex(
                         outputs[6], r"\nbefore error\n(.*\n)*RuntimeError: after fold"
@@ -266,7 +273,7 @@ class FoldReplayTest(unittest.TestCase):
             client.close()
             client.start()
             client.prompt("Check the change.", session=sid)
-        self.assertIn("replay marker", requests[3][-1]["content"])
+        self.assertIn("Write the summary itself", requests[3][-1]["content"])
         self.assertEqual(len(requests), 6)
         for messages in requests[4:]:
             self.assertIn(
@@ -349,7 +356,6 @@ class FoldReplayTest(unittest.TestCase):
             receipt = requests[4][-1]
             self.assertEqual(receipt["role"], "user")
             self.assertIn("folded t1/i3", receipt["content"])
-            self.assertIn("before receipt)", receipt["content"])
             self.assertNotIn("Lexer passed", receipt["content"])
         for index, phase in enumerate(phases, start=len(BLOCKS)):
             with self.subTest(phase=phase):
@@ -370,8 +376,7 @@ class FoldReplayTest(unittest.TestCase):
                         if step != 8:  # Keep the source of a failed block.
                             self.assertEqual(text.count(gist), 1, gist)
                 for step in (3, 10, 11):
-                    self.assertEqual(text.count(f"folded t1/i{step} ·"), 1)
-                self.assertEqual(text.count("before receipt)"), 3)
+                    self.assertEqual(len(re.findall(rf"folded t1/i{step}\b", text)), 1)
                 self.assertEqual(text.count(PROGRESS), 1)
                 self.assertIn("Invalid range", text)
                 self.assertIn("not a completed step", text)
@@ -383,10 +388,11 @@ class FoldReplayTest(unittest.TestCase):
                 calls = [c for m in messages for c in m.get("tool_calls", [])]
                 results = [m for m in messages if m["role"] == "tool"]
                 code = [json.loads(c["function"]["arguments"])["code"] for c in calls]
-                mixed = BLOCKS[5].replace("Build passed", "[gist omitted]")
+                mixed = "print(6 * 7)"
                 self.assertEqual(code, [mixed, BLOCKS[6], BLOCKS[8]])
                 self.assertEqual([r["tool_call_id"] for r in results], [c["id"] for c in calls])
-                self.assertIn("42", results[0]["content"])
+                told = "42\nfolded t1/i5, summary is in working memory"
+                self.assertIn(told, results[0]["content"])
 
 
 if __name__ == "__main__":

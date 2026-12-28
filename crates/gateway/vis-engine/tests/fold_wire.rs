@@ -37,7 +37,7 @@ fn encode(route: &Route, messages: &[Message]) -> Vec<u8> {
 }
 
 #[test]
-fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
+fn a_mixed_fold_leaves_the_replayed_call_and_its_result_says_so() {
     let intent = Intent {
         issued_turn: 1,
         issued_iteration: Some(2),
@@ -46,26 +46,31 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
         turns: Default::default(),
         gist: Some("Łódź checked".into()),
     };
-    for (tool, code) in [
+    for (tool, code, kept) in [
         (
             "py3",
             "work()\nawait fold_session('t1/i1', 'Łódź checked')\nmore()",
+            "work()\nmore()",
         ),
         (
             "py3",
             "await session.fold_session('t1/i1', 'Łódź checked')\nmore()",
+            "more()",
         ),
         (
             "py3",
             "work(); await fold_session('t1/i1', '''Łódź checked'''); more()",
+            "work(); more()",
         ),
         (
             "py3",
             r#"work(); print(await session.fold_session("t1/i1", """Łódź checked""")); more()"#,
+            "work(); more()",
         ),
         (
             "eval",
             "(work)\n(println (fold-session \"t1/i1\" \"Łódź checked\"))\n(more)",
+            "(work)\n(more)",
         ),
     ] {
         let source_key = if tool == "eval" { "source" } else { "code" };
@@ -92,10 +97,7 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
         let Content::ToolCall(sent) = &messages[1].parts[0].content else {
             panic!("missing call")
         };
-        assert_eq!(
-            sent.input,
-            json!({(source_key):code.replace("Łódź checked", "[gist omitted]")})
-        );
+        assert_eq!(sent.input, json!({(source_key): kept}));
         assert_eq!(steps[1].stored_calls(), before);
         let block = vis_engine::step_view::form_block("b".into(), 0, &steps[1].forms[0]);
         assert_eq!(block.code.value().unwrap(), &code);
@@ -121,12 +123,15 @@ fn mixed_fold_changes_only_the_gist_in_the_replayed_call() {
             let wire = String::from_utf8(encode(&route, &signed)).unwrap();
             for value in [
                 "Łódź checked",
-                "[gist omitted]",
+                "folded t1/i1, summary is in working memory",
                 "real result",
                 "more",
                 "route reasoning",
             ] {
                 assert_eq!(wire.matches(value).count(), 1, "{provider}: {value}");
+            }
+            for gone in ["fold_session", "fold-session", "gist omitted"] {
+                assert!(!wire.contains(gone), "{provider}: {gone}");
             }
         }
     }

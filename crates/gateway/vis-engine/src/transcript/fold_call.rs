@@ -1,5 +1,5 @@
-//! Only elide whole, committed calls. Leave expressions and mixed blocks intact.
-use super::Form;
+//! Recognize whole, committed calls. Leave expressions intact.
+use super::{Form, fold_cut::cut};
 
 impl Form {
     pub(super) fn fold_only(&self) -> bool {
@@ -9,7 +9,12 @@ impl Form {
             && !result.fatal
             && !result.is_timeout
             && result.attachments.is_empty()
-            && calls(&self.code, result.fold_count)
+            && (calls(&self.code, result.fold_count)
+                || result.fold_count == 1
+                    && !result.is_repaired
+                    && result.fold_span.as_ref().is_some_and(|span| {
+                        cut(&self.code, span).is_some_and(|kept| kept.trim().is_empty())
+                    }))
     }
 
     pub(super) fn receipt(&self) -> String {
@@ -68,14 +73,15 @@ fn trivia(mut s: &str) -> &str {
     }
 }
 
-fn call(s: &str) -> Option<&str> {
+pub(super) fn call(s: &str) -> Option<&str> {
     let printed = s
         .strip_prefix("print")
         .and_then(|s| s.trim_start().strip_prefix('('));
     let s = trivia(printed.unwrap_or(s)).strip_prefix("await")?;
+    let s = s.strip_prefix(char::is_whitespace)?.trim_start();
     let s = s
-        .strip_prefix(char::is_whitespace)?
-        .trim_start()
+        .strip_prefix("session.")
+        .unwrap_or(s)
         .strip_prefix("fold_session")?;
     let mut s = s.trim_start().strip_prefix('(')?;
     loop {

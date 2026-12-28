@@ -2,6 +2,7 @@
 
 mod fault_line;
 mod fold_call;
+mod fold_cut;
 mod mixed_fold;
 pub use mixed_fold::project_mixed_folds;
 
@@ -989,10 +990,19 @@ mod tests {
         };
         let one = std::slice::from_ref(&intent);
         // Old rows and calls through a helper have no evidence.
-        assert!(!replay(&step, one).contains("[gist omitted]"));
+        let told = "folded t3/i1, summary is in working memory";
+        let whole = |sent: &str| sent.contains("fold_session") && !sent.contains(told);
+        assert!(whole(&replay(&step, one)));
         let start = code.find("first finding").unwrap();
         step.forms[0].result.fold_span = Some(start..start + "first finding".len());
-        assert!(replay(&step, one).contains("[gist omitted]"));
+        let cut = replay(&step, one);
+        assert!(cut.contains("work()") && !cut.contains("fold_session"));
+        assert_eq!(cut.matches("first finding").count(), 1);
+        assert_eq!(cut.matches(told).count(), 1);
+        // A printed receipt already says it.
+        let mut printed = step.clone();
+        printed.forms[0].result.stdout = Some("folded t3/i1 · estimated".into());
+        assert!(!replay(&printed, one).contains(told));
         let replaced = replay(&step, &[intent.clone(), later.clone()]);
         assert!(replaced.contains(code.lines().last().unwrap()));
         assert!(replaced.contains("new result"));
@@ -1009,17 +1019,17 @@ mod tests {
             }],
             vec![intent.clone(), intent.clone()],
         ] {
-            assert!(!replay(&step, &ledger).contains("[gist omitted]"));
+            assert!(whole(&replay(&step, &ledger)));
         }
         for count in [0, 2] {
             step.forms[0].result.fold_count = count;
-            assert!(!replay(&step, one).contains("[gist omitted]"));
+            assert!(whole(&replay(&step, one)));
         }
         step.forms[0].result.fold_count = 1;
         step.forms[0].result.error = Some("failed later".into());
         let failed = replay(&step, one);
         assert!(failed.contains("failed later"));
-        assert!(!failed.contains("[gist omitted]"));
+        assert!(whole(&failed));
     }
 
     #[test]
