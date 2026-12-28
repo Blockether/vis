@@ -483,9 +483,7 @@ impl Desk {
                     }
                     Action::Withdraw(_, id) => {
                         self.chat.invalidate();
-                        self.spaces
-                            .chat_withdraw(space, &author, id)
-                            .map_err(closed)?;
+                        self.withdraw_file(space, &author, id).map_err(closed)?;
                         json!({"withdrawn":true})
                     }
                     Action::Review(source) => {

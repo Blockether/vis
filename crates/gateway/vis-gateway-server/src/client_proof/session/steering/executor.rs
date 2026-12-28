@@ -146,7 +146,17 @@ impl<R: Admissions> Desk<'_, R> {
             || None,
             |desk, state, person, current| {
                 desk.receipt(state, person, request, Phase::Started)?;
-                handoff(|| vault.pin(request.session), current, deadline, work)
+                handoff(
+                    || {
+                        Ok((
+                            vault.pin(request.session)?,
+                            request.chat(desk, Some(client))?,
+                        ))
+                    },
+                    current,
+                    deadline,
+                    work,
+                )
             },
             |result, _, _| Ok(result),
         )

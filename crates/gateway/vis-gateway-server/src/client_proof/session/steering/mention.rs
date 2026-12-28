@@ -11,6 +11,7 @@ use std::{
     sync::{RwLock, RwLockReadGuard},
 };
 
+use crate::store::project_admin::note_share::desk::chat_steering as chat;
 type Stamp = [u8; 32];
 pub(crate) struct Member {
     pub human: IdentityId,
@@ -59,16 +60,24 @@ impl Lease {
 
 // Only the live host can keep an explicit mention queued. Never retain the
 // question or file here. A fresh lease cannot resurrect an old operation.
-type Gates = std::collections::BTreeMap<(Stamp, Stamp), std::sync::Weak<RwLock<bool>>>;
+#[derive(Clone)]
+struct Tracked {
+    gate: std::sync::Weak<RwLock<bool>>,
+    chat: Option<std::sync::Weak<chat::Access>>,
+}
+type Gates = std::collections::BTreeMap<(Stamp, Stamp), Tracked>;
 #[derive(Default)]
 pub(super) struct Pending(std::sync::Mutex<Gates>);
 impl Pending {
     pub(super) fn track(&self, mention: &Mention) -> Result<(), Invalid> {
         let mut pending = self.0.lock().map_err(|_| Invalid)?;
-        pending.retain(|_, gate| gate.strong_count() != 0);
+        pending.retain(|_, gate| gate.gate.strong_count() != 0);
         pending.insert(
             (mention.scope, mention.digest),
-            std::sync::Arc::downgrade(&mention.lease.gate),
+            Tracked {
+                gate: std::sync::Arc::downgrade(&mention.lease.gate),
+                chat: mention.chat.as_ref().map(std::sync::Arc::downgrade),
+            },
         );
         Ok(())
     }
@@ -87,7 +96,7 @@ impl Pending {
             .lock()
             .map_err(|_| Invalid)?
             .retain(|(key, digest), gate| {
-                gate.strong_count() != 0 && (*key != scope || remaining.contains(digest))
+                gate.gate.strong_count() != 0 && (*key != scope || remaining.contains(digest))
             });
         Ok(())
     }
@@ -96,7 +105,7 @@ impl Pending {
         self.0.lock().unwrap().len()
     }
     pub(super) fn prune(&self, scope: Stamp, state: &mut super::State) -> Result<(), Invalid> {
-        let pending = self.0.lock().map_err(|_| Invalid)?;
+        let pending = self.0.lock().map_err(|_| Invalid)?.clone();
         let spaces: BTreeSet<_> = state
             .grants
             .iter()
@@ -111,7 +120,12 @@ impl Pending {
             // Never wait behind a writer while already holding another read pin.
             let live = pending
                 .get(&(scope, receipt.digest))
-                .and_then(std::sync::Weak::upgrade)
+                .filter(|t| {
+                    t.chat
+                        .as_ref()
+                        .is_none_or(|a| a.upgrade().is_some_and(|c| c.alive()))
+                })
+                .and_then(|t| t.gate.upgrade())
                 .is_some_and(|gate| match gate.try_read() {
                     Ok(active) => *active,
                     Err(std::sync::TryLockError::WouldBlock) => true,
@@ -140,6 +154,7 @@ pub(crate) struct Window<'a> {
 }
 
 pub(crate) struct Mention {
+    chat: Option<std::sync::Arc<chat::Access>>,
     lease: Lease,
     scope: [u8; 32],
     sender: IdentityId,
@@ -162,8 +177,75 @@ fn audience(stamps: &[Stamp]) -> Result<BTreeSet<Stamp>, Invalid> {
 }
 
 impl<R: Admissions> Desk<'_, R> {
-    /// A structured action only. Never infer an address from text or a file.
+    /// Only a live selection by the authenticated author, never supplied bytes.
+    pub(crate) fn address_chat(
+        &mut self,
+        client: &Client<'_, R>,
+        selection: chat::Selection,
+        session: &str,
+        operation: Stamp,
+        question: &str,
+    ) -> Result<Mention, Invalid> {
+        let (access, file) = selection.into_parts();
+        let audience = access.audience();
+        let people = access.people();
+        let index = people
+            .iter()
+            .position(|id| *id == client.target.human)
+            .ok_or(Invalid)?;
+        let origin = Origin::Space(access.space().clone());
+        let epoch = self.live(client, |live, _, person| {
+            let _guard = live.pin_chat(&access, Some(client.credential))?;
+            Ok(live.current(person, &origin)?.epoch)
+        })?;
+        let window = Window {
+            lease: Lease::new()?,
+            gateway: client.target.gateway,
+            space: access.space(),
+            epoch,
+            sender: Member {
+                human: people[index],
+                stamp: audience[index],
+            },
+            owner: Member {
+                human: people[1 - index],
+                stamp: audience[1 - index],
+            },
+            audience,
+        };
+        let selected = file.as_ref().map(|(message, file)| Selected {
+            space: access.space(),
+            message: *message,
+            original: audience,
+            media_type: &file.media_type,
+            bytes: &file.bytes,
+        });
+        let mut mention = self
+            .prepare(
+                client,
+                window,
+                Address::Session {
+                    session,
+                    operation,
+                    question,
+                    selected,
+                },
+            )?
+            .ok_or(Invalid)?;
+        mention.chat = Some(std::sync::Arc::new(access));
+        Ok(mention)
+    }
+    #[cfg(test)]
     pub(crate) fn address(
+        &mut self,
+        client: &Client<'_, R>,
+        window: Window<'_>,
+        address: Address<'_>,
+    ) -> Result<Option<Mention>, Invalid> {
+        self.prepare(client, window, address)
+    }
+    /// A structured action only. Never infer an address from text or a file.
+    fn prepare(
         &mut self,
         client: &Client<'_, R>,
         window: Window<'_>,
@@ -233,6 +315,7 @@ impl<R: Admissions> Desk<'_, R> {
             None
         };
         Ok(Some(Mention {
+            chat: None,
             lease: window.lease,
             scope: self.ledger.scope(),
             sender: client.target.human,
@@ -258,7 +341,17 @@ impl Mention {
         }
     }
 }
-impl Send<'_> {
+impl<'s> Send<'s> {
+    pub(super) fn chat<R: Admissions>(
+        &self,
+        live: &super::Live<'_, '_, R>,
+        sender: Option<&Client<'_, R>>,
+    ) -> Result<Option<vis_codec::lock::Guard<'s, bool>>, Invalid> {
+        self.mention
+            .and_then(|m| m.chat.as_deref())
+            .map(|c| live.pin_chat(c, sender.map(|s| s.credential)))
+            .transpose()
+    }
     pub(super) fn pin(&self) -> Result<Option<RwLockReadGuard<'_, bool>>, Invalid> {
         let Some(m) = self.mention else {
             return if matches!(self.origin, Origin::Direct) {
