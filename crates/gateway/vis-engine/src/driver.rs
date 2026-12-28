@@ -1,6 +1,7 @@
 //! Local async driver. The host supplies the provider, tools, clock and stores.
 
 use crate::{
+    cache::fingerprint,
     fold::FoldSnapshot,
     media::Media,
     prompt::mark_cache,
@@ -14,7 +15,7 @@ use crate::{
     },
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -26,7 +27,6 @@ use std::{
     },
     task::{Context, Poll, Waker},
 };
-use vis_codec::etag::sha256_hex;
 use vis_codec::lock::Lock;
 use vis_contract::{
     activity::Projection,
@@ -856,6 +856,16 @@ impl<P: Policy> Driver<'_, P> {
         }
     }
 
+    /// The request up to the steps of this turn, with room for them and for `input` messages.
+    fn before_steps(&self, input: usize) -> CanonicalRequest {
+        let base = &self.plan.base;
+        let replayed: usize = self.replays.iter().map(Vec::len).sum();
+        let size = [base.messages.len(), replayed, input];
+        let mut messages = Vec::with_capacity(size.into_iter().sum());
+        messages.extend_from_slice(&base.messages);
+        base.with_messages(messages)
+    }
+
     fn request(&mut self, iteration: u64, input: &[Message]) -> CallRequest {
         let added = self
             .plan
@@ -864,7 +874,7 @@ impl<P: Policy> Driver<'_, P> {
             .unwrap_or_default();
         self.replays
             .extend(replay_current(added, self.plan.selected_route.as_ref()));
-        let mut request = self.plan.base.as_ref().clone();
+        let mut request = self.before_steps(input.len());
         request.stream = true;
         if request.cache_key.is_none() {
             request.cache_key =
@@ -1760,27 +1770,26 @@ enum Asked {
     Cancelled,
 }
 
+/// Whether the request asks the same again. The cache marks do not count.
 fn same_request(prior: &CallRequest, current: &CallRequest) -> bool {
-    // Tool results normally add messages. Compare the full keys only if they cannot prove progress.
-    prior.request.messages.len() == current.request.messages.len()
-        && request_key(prior) == request_key(current)
+    let (old, new) = (&prior.request.messages, &current.request.messages);
+    // Tool results normally add messages. Compare the rest only if they cannot prove progress.
+    old.len() == new.len()
+        && settings(prior) == settings(current)
+        && old
+            .iter()
+            .zip(new)
+            .all(|(a, b)| fingerprint(a) == fingerprint(b))
 }
 
-fn request_key(call: &CallRequest) -> String {
-    let mut request = call.request.as_ref().clone();
-    for part in request.messages.iter_mut().flat_map(|m| &mut m.parts) {
-        part.cache = None;
-    }
-    #[expect(
-        clippy::expect_used,
-        reason = "the request has only string map keys, so it always serializes"
-    )]
-    let bytes = serde_json::to_vec(&json!([
-        request,
-        call.route,
-        call.extra_body,
-        call.turn_features
-    ]))
-    .expect("canonical request is JSON");
-    sha256_hex(&bytes)
+/// All that a request says beside its messages.
+fn settings(call: &CallRequest) -> impl PartialEq {
+    let request = &*call.request;
+    (
+        (&request.model, &request.tools, &request.tool_choice),
+        (&request.reasoning_effort, request.max_tokens),
+        (&request.cache_account, &request.cache_key),
+        (request.stream, request.background),
+        (&call.route, &call.extra_body, &call.turn_features),
+    )
 }

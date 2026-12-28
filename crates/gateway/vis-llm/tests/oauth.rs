@@ -372,7 +372,8 @@ async fn project_auth_uses_the_starting_registration_even_without_context() {
                         models: vec![vis_llm_providers::catalog::Model {
                             name: "fixture".into(),
                             ..Default::default()
-                        }],
+                        }]
+                        .into(),
                         ..Default::default()
                     },
                     auth: Some(vis_llm_providers::presets::AuthKind::OAuth),

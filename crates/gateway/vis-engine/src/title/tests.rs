@@ -85,7 +85,8 @@ fn a_title_that_arrives_after_the_project_changes_is_not_saved() {
             models: vec![vis_llm_providers::catalog::Model {
                 name: "gpt-6-luna".into(),
                 ..Default::default()
-            }],
+            }]
+            .into(),
             reachable: true,
             available: true,
             managed: false,
@@ -235,7 +236,7 @@ fn settings_and_routes_follow_the_titling_block() {
         id: id.into(),
         label: String::new(),
         base_url: None,
-        models: vec![model("big", 0.0), model("gpt-6-luna", 1.0)],
+        models: vec![model("big", 0.0), model("gpt-6-luna", 1.0)].into(),
         reachable: true,
         available: true,
         managed: false,
@@ -313,7 +314,7 @@ fn the_title_model_is_the_cheapest_then_the_fastest() {
             id: "zai-coding-plan".into(),
             label: String::new(),
             base_url: None,
-            models,
+            models: models.into(),
             reachable: true,
             available: true,
             managed: false,

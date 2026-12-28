@@ -444,7 +444,7 @@ pub struct CanonicalRequest {
     pub evicted_image: Option<Arc<EvictedImage>>,
     pub model: String,
     pub messages: Vec<Message>,
-    pub tools: Vec<ToolDefinition>,
+    pub tools: Arc<[ToolDefinition]>,
     pub tool_choice: ToolChoice,
     pub reasoning_effort: Option<String>,
     pub max_tokens: Option<u64>,
@@ -465,6 +465,26 @@ pub struct CanonicalRequest {
 }
 
 impl CanonicalRequest {
+    /// The same request with other messages.
+    #[must_use]
+    pub fn with_messages(&self, messages: Vec<Message>) -> Self {
+        Self {
+            messages,
+            evicted_image: self.evicted_image.clone(),
+            model: self.model.clone(),
+            tools: Arc::clone(&self.tools),
+            tool_choice: self.tool_choice.clone(),
+            reasoning_effort: self.reasoning_effort.clone(),
+            max_tokens: self.max_tokens,
+            short_answer: self.short_answer,
+            cache_account: self.cache_account.clone(),
+            cache_key: self.cache_key.clone(),
+            stream: self.stream,
+            background: self.background,
+            aside: self.aside,
+        }
+    }
+
     /// The number of messages that a later request can have too.
     pub fn lasting(&self) -> usize {
         self.messages.len().saturating_sub(self.aside)

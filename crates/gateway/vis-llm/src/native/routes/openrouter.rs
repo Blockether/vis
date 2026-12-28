@@ -373,8 +373,9 @@ mod tests {
             .fleet()
             .remove(0)
             .models
-            .into_iter()
+            .iter()
             .find(|row| row.name == "vendor/custom")
+            .cloned()
             .unwrap();
         assert_eq!(model.context, Some(4096));
         assert_eq!(model.output_limit, Some(4096));

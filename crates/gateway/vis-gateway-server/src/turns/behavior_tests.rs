@@ -391,7 +391,8 @@ impl Factories for Scripted {
                 models: vec![vis_llm_providers::catalog::Model {
                     name: "gpt-6-luna".into(),
                     ..Default::default()
-                }],
+                }]
+                .into(),
                 reachable: true,
                 available: true,
                 managed: false,

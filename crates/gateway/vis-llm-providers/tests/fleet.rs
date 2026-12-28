@@ -1,4 +1,5 @@
 use serde_json::json;
+use std::sync::Arc;
 use vis_contract::{
     config::DefaultModels,
     provider::{
@@ -152,7 +153,7 @@ fn provider(id: &str, models: &[&str]) -> Provider {
     Provider {
         id: id.into(),
         label: id.into(),
-        models: models.iter().map(|name| Model::from_name(*name)).collect(),
+        models: Arc::new(models.iter().map(|name| Model::from_name(*name)).collect()),
         reachable: true,
         available: true,
         ..Provider::default()
@@ -207,8 +208,8 @@ fn qualified_model_and_literal_slash_keep_the_correct_route() {
 #[test]
 fn custom_models_need_no_capability_declaration_to_offer_tools() {
     let mut custom = provider("private-api", &["unknown", "never", "yes"]);
-    custom.models[1].tool_call = Some(false);
-    custom.models[2].tool_call = Some(true);
+    Arc::make_mut(&mut custom.models)[1].tool_call = Some(false);
+    Arc::make_mut(&mut custom.models)[2].tool_call = Some(true);
     let registered = provider("openai", &["unknown"]);
     let ordered = candidates(
         &[custom, registered],
@@ -706,7 +707,7 @@ fn model_details_name_what_a_model_reads() {
     );
     // A provider without a preset says them too.
     let mut custom = provider("local", &["m"]);
-    custom.models[0].vision = Some(true);
+    Arc::make_mut(&mut custom.models)[0].vision = Some(true);
     assert_eq!(
         row(&custom)["model_details"][0]["modalities"]["input"],
         json!(["image"])
@@ -731,10 +732,10 @@ fn codex_lists_only_its_three_chat_models() {
     assert_eq!(live.len(), 8);
 
     let mut fleet = provider("openai-codex", &[]);
-    fleet.models = live;
+    fleet.models = live.into();
     // The live list may come in any order; the picker shows the strongest first.
     let mut shuffled = fleet.clone();
-    shuffled.models.swap(0, 1);
+    Arc::make_mut(&mut shuffled.models).swap(0, 1);
     assert_eq!(row(&shuffled)["models"], json!(CODEX_MODELS));
     let row = row(&fleet);
     assert_schema(

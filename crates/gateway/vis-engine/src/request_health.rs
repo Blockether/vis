@@ -1,13 +1,13 @@
 //! Keep estimates separate from provider-reported input and output.
 
 use crate::{
-    cache::{Namespace, Reuse, Sample, Samples, outlived_short_marks},
+    cache::{Namespace, Reuse, Sample, Samples, measured, outlived_short_marks},
     context::Budget,
     driver::CallRequest,
     image_tokens,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::VecDeque;
 use vis_contract::{
     turns::TurnUtilization,
@@ -124,16 +124,15 @@ pub fn observe_cache(
     now: u64,
 ) -> (i64, &'static str) {
     let request = &call.request;
-    let namespace = json!([
-        request.cache_account,
-        request.cache_key,
-        request.tools,
-        request.tool_choice
-    ])
-    .to_string();
+    let identity = measured(&(
+        &request.cache_account,
+        &request.cache_key,
+        &request.tools,
+        &request.tool_choice,
+    ));
     let context = Namespace {
-        id: vis_codec::etag::sha256_hex(namespace.as_bytes()),
-        fixed_prefix_weight: namespace.encode_utf16().count() as u64,
+        id: vis_codec::etag::hex(&identity.hash),
+        fixed_prefix_weight: identity.weight,
     };
     let breakpoints = request
         .messages
@@ -620,6 +619,7 @@ pub fn utilization(health: &StoredHealth, input: u64, total: u64) -> Option<Turn
 mod tests {
     use super::*;
     use crate::{prompt::Section, transcript::text_message};
+    use serde_json::json;
 
     #[test]
     fn calibration_learns_each_route_from_its_input_usage() {

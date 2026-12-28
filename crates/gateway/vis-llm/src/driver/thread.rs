@@ -465,7 +465,7 @@ mod tests {
             request: CanonicalRequest {
                 model: "test".into(),
                 messages: all,
-                tools: vec![tool("run")],
+                tools: vec![tool("run")].into(),
                 cache_key: Some("key".into()),
                 ..CanonicalRequest::default()
             },
@@ -794,7 +794,7 @@ mod tests {
             input().answered(&pool, &accepted(), 0);
             let mut next = next();
             if changed == "tools" {
-                next.request.tools = vec![tool("new-tool")];
+                next.request.tools = vec![tool("new-tool")].into();
                 let reply = Part::from(Content::Text {
                     text: "reply".into(),
                 });

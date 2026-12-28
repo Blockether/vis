@@ -3,7 +3,10 @@ use crate::catalog::{Model, offered, offered_models};
 use crate::presets::{ApiStyle, preset};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
+};
 use vis_contract::{
     config::DefaultModels,
     foreign::{count, view},
@@ -21,7 +24,8 @@ pub struct Provider {
     pub id: String,
     pub label: String,
     pub base_url: Option<String>,
-    pub models: Vec<Model>,
+    /// Each request reads the fleet, so the copies share the models.
+    pub models: Arc<Vec<Model>>,
     pub reachable: bool,
     pub available: bool,
     pub managed: bool,

@@ -448,7 +448,8 @@ fn a_suggestion_is_the_last_request_with_the_answer_and_a_question() {
                 description: Some("Run code.".into()),
                 schema: json!({"type":"object","properties":{"code":{"type":"string"}},
                     "required":["code"],"additionalProperties":false}),
-            }];
+            }]
+            .into();
             let reply = session.post(call.clone());
             assert_eq!(suggest(&session, &call, &reply).as_deref(), Some("Go on"));
 

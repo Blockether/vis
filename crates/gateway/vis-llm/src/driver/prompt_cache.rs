@@ -1,6 +1,5 @@
 //! Continue the requests that the provider still has in its cache.
 
-use serde_json::json;
 use std::borrow::Cow;
 use vis_engine::{
     cache::{Checkpoint, Namespace, Target},
@@ -66,9 +65,7 @@ pub(super) fn prepare<'a>(
     let prior = prefix.prior.as_deref();
     if let Some((prior, Ok(resumed))) = prior.map(|p| (p, p.resume(target, &request.messages))) {
         starts.extend(prior.ends.iter().filter(|end| **end <= resumed.kept));
-        let mut next = request.into_owned();
-        next.messages = resumed.messages;
-        request = Cow::Owned(next);
+        request = Cow::Owned(request.with_messages(resumed.messages));
     }
     if let Some(last) = &prefix.last {
         starts = last.saved_starts(target, &request.messages);
@@ -190,7 +187,13 @@ pub(super) fn namespace(
     facts: &ProviderFacts,
     style: ApiStyle,
 ) -> Namespace {
-    let fixed = json!([request.tools, request.tool_choice, facts.anthropic_identity]).to_string();
+    let fixed = serde_json::to_string(&(
+        &request.tools,
+        &request.tool_choice,
+        &facts.anthropic_identity,
+    ));
+    // A request has only string map keys, so it always has a text.
+    let fixed = fixed.unwrap_or_default();
     let headers: Vec<_> = facts
         .headers
         .iter()
@@ -206,30 +209,31 @@ pub(super) fn namespace(
                     ))
         })
         .collect();
-    let material = json!([
-        facts.provider,
-        request.model,
+    // The material holds credentials and headers. Only its digest leaves this function.
+    let material = (
+        &facts.provider,
+        &request.model,
         style as u8,
-        facts.base_url,
-        facts.responses_path,
-        request.cache_account,
-        request.cache_key,
+        &facts.base_url,
+        &facts.responses_path,
+        &request.cache_account,
+        &request.cache_key,
         headers,
-        fixed,
-        facts.extra_body,
+        &fixed,
+        &facts.extra_body,
         facts.disable_explicit_cache,
         facts.stateless_items,
         facts.strip_additional_properties,
-    ])
-    .to_string();
-    // Do not write credential or header material to the store.
+    );
     Namespace::from_material(&material, &fixed)
 }
 
 impl Prepared<'_> {
     /// The messages that the provider has when it starts to answer.
     pub(super) fn sent(&self) -> Checkpoint {
-        let mut messages = self.request.messages.clone();
+        // The answer can follow.
+        let mut messages = Vec::with_capacity(self.request.messages.len().saturating_add(1));
+        messages.extend_from_slice(&self.request.messages);
         for message in messages.iter_mut().filter(|m| is_marked(m)) {
             for (_, mark) in message.parts.cache_marks() {
                 *mark = None;

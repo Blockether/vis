@@ -40,7 +40,8 @@ fn talk(model: &str, steps: usize) -> CanonicalRequest {
             name: "py3".into(),
             description: None,
             schema: json!({"type":"object","properties":{"code":{"type":"string"}}}),
-        }],
+        }]
+        .into(),
         cache_key: Some("key".into()),
         stream: true,
         ..CanonicalRequest::default()

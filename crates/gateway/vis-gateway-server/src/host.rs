@@ -325,10 +325,10 @@ fn pricing(fleet: Vec<vis_llm_providers::router::Provider>, route: &Route) -> Pr
     for provider in fleet {
         for model in provider
             .models
-            .into_iter()
+            .iter()
             .filter(|model| model.name == route.model)
         {
-            let Some(pricing) = model.pricing else {
+            let Some(pricing) = model.pricing.clone() else {
                 continue;
             };
             if provider.id == route.provider {
@@ -544,7 +544,7 @@ impl Factories for NativeExecution {
                 tools,
                 request: CanonicalRequest {
                     stream: true,
-                    tools: definitions,
+                    tools: definitions.into(),
                     ..Default::default()
                 },
                 route,
@@ -630,7 +630,8 @@ mod tests {
                 name: route.model.clone(),
                 pricing,
                 ..Default::default()
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let rate = Pricing::new(2.0, 3.0);

@@ -113,7 +113,8 @@ impl Factories for Fixture {
                         name: "py3".into(),
                         description: None,
                         schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
-                    }],
+                    }]
+                    .into(),
                     ..Default::default()
                 },
             })

@@ -207,7 +207,7 @@ impl Definition {
                 .base_url
                 .clone()
                 .or_else(|| (!preset.base_url.is_empty()).then(|| preset.base_url.into())),
-            models: catalog.hydrate(preset, models, live),
+            models: catalog.hydrate(preset, models, live).into(),
             reachable: true,
             available: true,
             reasoning_level: self.reasoning_level.clone(),

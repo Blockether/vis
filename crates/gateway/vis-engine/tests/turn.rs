@@ -248,7 +248,8 @@ fn plan_for(body: Value) -> TurnPlan {
                 name: "do".into(),
                 description: None,
                 schema: json!({"type":"object"}),
-            }],
+            }]
+            .into(),
             ..CanonicalRequest::default()
         }
         .into(),

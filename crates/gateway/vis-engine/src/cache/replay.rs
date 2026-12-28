@@ -1,23 +1,25 @@
 //! Compare the messages that were sent with the history that the store has now.
 
 use serde_json::Value;
-use vis_llm_providers::canonical::{Content, Message, MessageKind, Part, Role, ToolCall};
+use std::borrow::Cow;
+use vis_codec::etag::sha256_hex;
+use vis_llm_providers::canonical::{Content, Message, MessageKind, Role, ToolCall};
 
 /// The calls of the last reply, as (sent, history). The store gives them other ids. Each
 /// one needs its result, in the same order.
 #[derive(Default)]
-struct Calls {
-    ids: Vec<(String, String)>,
+struct Calls<'a> {
+    ids: Vec<(&'a str, &'a str)>,
     answered: usize,
 }
 
-impl Calls {
+impl<'a> Calls<'a> {
     fn is_settled(&self) -> bool {
         self.answered == self.ids.len()
     }
 
-    fn call(&mut self, sent: &ToolCall, now: &ToolCall) -> bool {
-        self.ids.push((sent.id.clone(), now.id.clone()));
+    fn call(&mut self, sent: &'a ToolCall, now: &'a ToolCall) -> bool {
+        self.ids.push((&sent.id, &now.id));
         sent.name == now.name && same_json(&sent.input, &now.input)
     }
 
@@ -25,14 +27,14 @@ impl Calls {
         let is_same = self
             .ids
             .get(self.answered)
-            .is_some_and(|(a, b)| a == sent && b == now);
+            .is_some_and(|(a, b)| *a == sent && *b == now);
         self.answered = self.answered.saturating_add(1);
         is_same
     }
 
     /// The sent message, when `now` says the same. Its media come from `now`, because a
     /// saved message has only their digests.
-    fn restore(&mut self, sent: &Message, now: &Message) -> Option<Message> {
+    fn restore(&mut self, sent: &'a Message, now: &'a Message) -> Option<Cow<'a, Message>> {
         let is_changed = |new: bool, equal: bool| new && !equal;
         if sent.role != now.role
             || is_changed(now.origin.is_some(), now.origin == sent.origin)
@@ -41,8 +43,9 @@ impl Calls {
             return None;
         }
         if sent.role == Role::Assistant {
-            *self = Self::default();
-            return self.same_reply(sent, now).then(|| sent.clone());
+            self.ids.clear();
+            self.answered = 0;
+            return self.same_reply(sent, now).then_some(Cow::Borrowed(sent));
         }
         if sent.parts.len() != now.parts.len() {
             return None;
@@ -67,58 +70,47 @@ impl Calls {
             if !is_same {
                 return None;
             }
-            has_media |= digest(&b.content).is_some();
+            has_media |= media(&b.content).is_some();
         }
-        let mut message = sent.clone();
+        let mut message = Cow::Borrowed(sent);
         if has_media {
-            message.parts = now.parts.clone();
+            message.to_mut().parts = now.parts.clone();
         }
         Some(message)
     }
 
     /// The history keeps no thinking, and it joins the text of a reply.
-    fn same_reply(&mut self, sent: &Message, now: &Message) -> bool {
-        let calls = |m: &Message| -> Vec<ToolCall> {
-            m.parts
-                .iter()
-                .filter_map(|p| {
-                    let Content::ToolCall(call) = &p.content else {
-                        return None;
-                    };
-                    Some(call.clone())
-                })
-                .collect()
+    fn same_reply(&mut self, sent: &'a Message, now: &'a Message) -> bool {
+        let (mut old, mut new) = (calls(sent), calls(now));
+        let thoughts = |message: &'a Message| {
+            let parts = message.parts.iter();
+            parts.filter(|part| matches!(part.content, Content::Thinking { .. }))
         };
-        let thinking = |m: &Message| {
-            let is_thinking = |p: &&Part| matches!(p.content, Content::Thinking { .. });
-            m.parts
-                .iter()
-                .filter(is_thinking)
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        let (old, new) = (calls(sent), calls(now));
-        let thoughts = thinking(now);
-        old.len() == new.len()
-            && old.iter().zip(&new).all(|(a, b)| self.call(a, b))
+        old.clone().count() == new.clone().count()
+            && old.by_ref().zip(new.by_ref()).all(|(a, b)| self.call(a, b))
             && prose(sent) == prose(now)
-            && (thoughts.is_empty() || thoughts == thinking(sent))
+            && (thoughts(now).next().is_none() || thoughts(now).eq(thoughts(sent)))
     }
 }
 
-fn prose(message: &Message) -> String {
-    let mut text = String::new();
-    for part in &message.parts {
-        if let Content::Text { text: next } = &part.content
-            && !crate::queue::blank(next)
-        {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(next.trim());
+fn calls(message: &Message) -> impl Iterator<Item = &ToolCall> + Clone {
+    message.parts.iter().filter_map(|part| part.content.call())
+}
+
+fn prose(message: &Message) -> Cow<'_, str> {
+    let texts = message.parts.iter().filter_map(|part| {
+        let Content::Text { text } = &part.content else {
+            return None;
+        };
+        (!crate::queue::blank(text)).then(|| text.trim())
+    });
+    texts.fold(Cow::default(), |text, next| {
+        if text.is_empty() {
+            Cow::Borrowed(next)
+        } else {
+            Cow::Owned(text.into_owned() + "\n\n" + next)
         }
-    }
-    text
+    })
 }
 
 /// Vis adds these to a running turn. The history does not have them.
@@ -137,7 +129,10 @@ fn is_hint(message: &Message) -> bool {
 
 /// The sent messages that `history` still says, and the count of its messages that they
 /// stand for. A call and its results stay together.
-pub(super) fn keep(sent: &[Message], history: &[Message]) -> (Vec<Message>, usize) {
+pub(super) fn keep<'a>(
+    sent: &'a [Message],
+    history: &'a [Message],
+) -> (Vec<Cow<'a, Message>>, usize) {
     let mut out = Vec::with_capacity(sent.len());
     let mut calls = Calls::default();
     let mut used = 0_usize;
@@ -154,7 +149,7 @@ pub(super) fn keep(sent: &[Message], history: &[Message]) -> (Vec<Message>, usiz
                 end = (out.len(), used);
             }
         } else if is_hint(message) {
-            out.push(message.clone());
+            out.push(Cow::Borrowed(message));
         } else {
             is_whole = false;
             break;
@@ -177,22 +172,79 @@ pub(super) fn same_content(sent: &Content, now: &Content) -> bool {
         (Content::ToolCall(a), Content::ToolCall(b)) => {
             a.id == b.id && a.name == b.name && same_json(&a.input, &b.input)
         }
-        (a, b) => a == b || digest(b).is_some_and(|b| *a == b),
+        (a, b) => a == b || is_saved(a, b),
     }
 }
 
-/// The part with the digest of its media in place of the media.
-pub(super) fn digest(content: &Content) -> Option<Content> {
-    let name = |data: &str| format!("sha256:{}", vis_codec::etag::sha256_hex(data.as_bytes()));
-    let mut content = content.clone();
-    match &mut content {
+/// `saved` is `now` with the digest of its media in their place.
+fn is_saved(saved: &Content, now: &Content) -> bool {
+    let names = |saved: &str, data: &str| {
+        let digest = saved.strip_prefix("sha256:");
+        digest.is_some_and(|digest| digest == sha256_hex(data.as_bytes()))
+    };
+    match (saved, now) {
+        (Content::Image { url: a, detail: c }, Content::Image { url: b, detail: d }) => {
+            c == d && names(a, b)
+        }
+        (
+            Content::Audio {
+                media_type: c,
+                data: a,
+            },
+            Content::Audio {
+                media_type: d,
+                data: b,
+            },
+        )
+        | (
+            Content::Video {
+                media_type: c,
+                data: a,
+            },
+            Content::Video {
+                media_type: d,
+                data: b,
+            },
+        ) => c == d && names(a, b),
+        (
+            Content::Document {
+                name: e,
+                media_type: c,
+                data: a,
+            },
+            Content::Document {
+                name: f,
+                media_type: d,
+                data: b,
+            },
+        ) => e == f && c == d && names(a, b),
+        _ => false,
+    }
+}
+
+/// The media of a part.
+pub(super) fn media(content: &Content) -> Option<&str> {
+    match content {
         Content::Image { url: data, .. }
         | Content::Audio { data, .. }
         | Content::Video { data, .. }
-        | Content::Document { data, .. } => *data = name(data),
-        _ => return None,
+        | Content::Document { data, .. } => Some(data),
+        Content::Text { .. }
+        | Content::Thinking { .. }
+        | Content::ToolCall(_)
+        | Content::ToolResult { .. } => None,
     }
-    Some(content)
+}
+
+/// Put the digest of the media in their place.
+pub(super) fn digest(content: &mut Content) {
+    if let Content::Image { url: data, .. }
+    | Content::Audio { data, .. }
+    | Content::Video { data, .. }
+    | Content::Document { data, .. } = content
+    {
+        *data = format!("sha256:{}", sha256_hex(data.as_bytes()));
+    }
 }
 
 fn same_json(a: &Value, b: &Value) -> bool {

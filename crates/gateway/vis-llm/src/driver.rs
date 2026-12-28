@@ -1353,7 +1353,7 @@ impl ModelDriver {
                 && !p.models.iter().any(|m| m.name == route.model)
                 && let Some(def) = config.providers.iter().find(|d| d.id == p.id)
             {
-                p.models.insert(
+                Arc::make_mut(&mut p.models).insert(
                     0,
                     self.0.catalog.lookup(def.preset_or_custom(), &route.model),
                 );
@@ -1624,7 +1624,7 @@ impl ModelDriver {
                 let Some(def) = config.providers.iter().find(|def| def.id == provider.id) else {
                     continue;
                 };
-                for model in &provider.models {
+                for model in provider.models.iter() {
                     let style = def.style_for(model);
                     if parts.iter().any(|(role, kind, content)| {
                         !(model.input_modalities.contains(*kind)
@@ -2789,7 +2789,7 @@ mod duplicate_tests {
             account: None,
         };
         let mut provider = def.row(&driver.0.catalog, &[]);
-        provider.models = def.models.clone();
+        provider.models = def.models.clone().into();
         let route = Route {
             provider: def.id.clone(),
             model: "second".into(),

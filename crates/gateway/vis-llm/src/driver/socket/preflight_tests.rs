@@ -141,7 +141,7 @@ fn sends_count_for_prepared_oauth_request_and_uses_it() {
         true,
         None,
     );
-    input.request_mut().tools.push(ToolDefinition::py3());
+    input.request_mut().tools = vec![ToolDefinition::py3()].into();
     let reply = scripted_reply(&driver, input);
     assert_eq!(
         reply.continuation.exact_input_count,

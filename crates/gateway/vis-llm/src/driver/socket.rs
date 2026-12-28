@@ -263,7 +263,8 @@ impl ModelDriver {
         socket.saved = self.now();
         socket.turn_state = reply.continuation.turn_state.clone().or(socket.turn_state);
         socket.cursor = form.cursor(reply);
-        socket.history = request.messages.clone();
+        socket.history = Vec::with_capacity(request.messages.len().saturating_add(1));
+        socket.history.extend_from_slice(&request.messages);
         socket.history.push(Message {
             role: Role::Assistant,
             parts: reply.parts.clone().into(),

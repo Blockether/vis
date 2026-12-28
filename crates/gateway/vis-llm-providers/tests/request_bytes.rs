@@ -21,7 +21,8 @@ fn request(model: &str) -> CanonicalRequest {
             name: "py3".into(),
             description: Some("Run it.".into()),
             schema: json!({"type":"object","properties":{"code":{"type":"string"}}}),
-        }],
+        }]
+        .into(),
         max_tokens: Some(100),
         cache_key: Some("key".into()),
         stream: true,

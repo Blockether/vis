@@ -209,7 +209,7 @@ fn plan(prompt: &str) -> TurnPlan {
                 name: "py3".into(),
                 description: None,
                 schema: json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}),
-            }],
+            }].into(),
             ..CanonicalRequest::default()
         }.into(),
         selected_route: None,

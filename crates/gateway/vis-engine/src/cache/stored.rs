@@ -1,43 +1,42 @@
 //! Save the messages of a checkpoint. A media part is saved as its digest: the bytes are in
 //! the store already, and the history of the next request brings them.
 
-use super::replay::digest;
+use super::replay::{digest, media};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
 use vis_llm_providers::canonical::{Message, ReplayMarks};
 
 #[derive(Serialize, Deserialize)]
-struct Saved {
-    message: Message,
+struct Saved<'a> {
+    message: Cow<'a, Message>,
     #[serde(default)]
     marks: ReplayMarks,
 }
 
+impl<'a> From<&'a Message> for Saved<'a> {
+    fn from(message: &'a Message) -> Self {
+        let marks = message.parts.replay_marks();
+        let mut message = Cow::Borrowed(message);
+        if message.parts.iter().any(|p| media(&p.content).is_some()) {
+            let parts = message.to_mut().parts.iter_mut();
+            parts.for_each(|part| digest(&mut part.content));
+        }
+        Self { message, marks }
+    }
+}
+
 pub(super) fn serialize<S: Serializer>(messages: &[Message], out: S) -> Result<S::Ok, S::Error> {
-    out.collect_seq(messages.iter().map(|message| {
-        let mut message = message.clone();
-        if message.parts.iter().any(|p| digest(&p.content).is_some()) {
-            for part in &mut message.parts {
-                if let Some(content) = digest(&part.content) {
-                    part.content = content;
-                }
-            }
-        }
-        Saved {
-            marks: message.parts.replay_marks(),
-            message,
-        }
-    }))
+    out.collect_seq(messages.iter().map(Saved::from))
 }
 
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(row: D) -> Result<Vec<Message>, D::Error> {
-    let rows = Vec::<Saved>::deserialize(row)?;
-    Ok(rows
-        .into_iter()
-        .map(|Saved { mut message, marks }| {
-            message.parts.restore_marks(marks);
-            message
-        })
-        .collect())
+    let rows = Vec::<Saved<'_>>::deserialize(row)?;
+    let messages = rows.into_iter().map(|Saved { message, marks }| {
+        let mut message = message.into_owned();
+        message.parts.restore_marks(marks);
+        message
+    });
+    Ok(messages.collect())
 }
 
 #[cfg(test)]

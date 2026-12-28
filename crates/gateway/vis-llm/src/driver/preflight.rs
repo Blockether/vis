@@ -74,8 +74,7 @@ impl Learned {
         } else {
             None
         };
-        let tools =
-            vis_codec::etag::sha256(&serde_json::to_vec(&request.tools).unwrap_or_default());
+        let tools = vis_codec::etag::json_sha256(&request.tools);
         if let Some(old) = self
             .measurements
             .lock()
@@ -171,7 +170,7 @@ impl ModelDriver {
             .fleet()
             .into_iter()
             .find(|p| p.id == provider)
-            .and_then(|p| p.models.into_iter().find(|m| m.name == model))
+            .and_then(|p| p.models.iter().find(|m| m.name == model).cloned())
             .unwrap_or_else(|| self.0.catalog.lookup(def.preset_or_custom(), model));
         (def.style_for(&found) == ApiStyle::Messages).then_some(())?;
         let headers = self.timeouts(def).headers;

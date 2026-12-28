@@ -346,8 +346,9 @@ fn fleet_rows_follow_configuration_and_live_models() {
     let accounts = Arc::new(Accounts::default());
     let driver = driver_for(&accounts, "p");
     let read = || {
-        let models = driver.fleet().remove(0).models.into_iter();
-        models.map(|model| model.name).collect::<Vec<_>>()
+        let models = driver.fleet().remove(0).models;
+        let names = models.iter().map(|model| model.name.clone());
+        names.collect::<Vec<_>>()
     };
     let names = || {
         let first = read();
@@ -454,7 +455,7 @@ fn chosen(provider: &str, model: &str) -> CallRequest {
         turn_features: serde_json::from_value(serde_json::json!({"is_model_chosen": true})).ok(),
         ..call()
     };
-    call.request_mut().tools = vec![ToolDefinition::py3()];
+    call.request_mut().tools = vec![ToolDefinition::py3()].into();
     call
 }
 

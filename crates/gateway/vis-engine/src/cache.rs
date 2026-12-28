@@ -1,13 +1,15 @@
 //! Cache continuity uses a route, an opaque provider namespace, and exact prefix facts.
 
 use crate::queue::blank;
+mod identity;
 pub mod replay;
 mod rules;
 mod stored;
 
+pub(crate) use identity::measured;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-use vis_codec::etag::sha256_hex;
+use std::{borrow::Cow, sync::Arc};
+use vis_codec::etag::{hex, json_sha256, sha256_hex};
 pub use vis_llm_providers::canonical::Fingerprint;
 use vis_llm_providers::canonical::{Message, MessageKind, Role, Route, Usage};
 
@@ -21,10 +23,12 @@ pub struct Namespace {
 }
 
 impl Namespace {
-    pub fn from_material(material: &str, fixed: &str) -> Self {
+    /// `material` names all that keys the cache of the provider, and `fixed` is the text that
+    /// each request starts with. The store gets only the digest of the material.
+    pub fn from_material(material: &(impl Serialize + ?Sized), fixed: &str) -> Self {
         Self {
-            id: format!("pcctx-rust-v1-{}", sha256_hex(material.as_bytes())),
-            fixed_prefix_weight: fixed.encode_utf16().count() as u64,
+            id: format!("pcctx-rust-v1-{}", hex(&json_sha256(material))),
+            fixed_prefix_weight: identity::units(fixed.as_bytes()),
         }
     }
 }
@@ -119,17 +123,20 @@ impl Checkpoint {
         if rules.is_empty() || sent_rules.is_empty() {
             return Err(Miss::Rules);
         }
-        let (mut old, used) = replay::keep(sent, history);
+        let (old, used) = replay::keep(sent, history);
         let news = rules::news(sent_rules, rules, &old).map_err(|_| Miss::Rules)?;
-        let mut messages = if same_messages(sent_rules, rules) {
-            rules.to_vec()
+        let rest = history.get(used..).unwrap_or_default();
+        let size = [sent_rules.len().max(rules.len()), old.len(), 1, rest.len()];
+        let mut messages = Vec::with_capacity(size.into_iter().sum());
+        if same_messages(sent_rules, rules) {
+            messages.extend_from_slice(rules);
         } else {
-            rules::marked(sent_rules, rules)
-        };
-        messages.append(&mut old);
+            messages.append(&mut rules::marked(sent_rules, rules));
+        }
+        messages.extend(old.into_iter().map(Cow::into_owned));
         let kept = messages.len();
         messages.extend(news);
-        messages.extend(history.iter().skip(used).cloned());
+        messages.extend_from_slice(rest);
         Ok(Resumed { messages, kept })
     }
 
@@ -251,37 +258,7 @@ fn fresh(then: u64, now: u64, ttl: u64) -> bool {
 }
 
 pub fn fingerprint(message: &Message) -> Fingerprint {
-    message.fingerprint(make_fingerprint)
-}
-
-fn make_fingerprint(message: &Message) -> Fingerprint {
-    fn order(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(map) => {
-                map.sort_keys();
-                map.values_mut().for_each(order);
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(order),
-            _ => {}
-        }
-    }
-    let mut m = message.clone();
-    if m.parts.iter().any(|p| p.cache.is_some()) {
-        for (_, mark) in m.parts.cache_marks() {
-            *mark = None;
-        }
-    }
-    #[expect(
-        clippy::expect_used,
-        reason = "a Message has only string map keys, so it always serializes"
-    )]
-    let mut value = serde_json::to_value(m).expect("message is JSON");
-    order(&mut value);
-    let rendered = value.to_string();
-    Fingerprint {
-        hash: vis_codec::etag::sha256(rendered.as_bytes()),
-        weight: rendered.encode_utf16().count() as u64,
-    }
+    message.fingerprint(identity::of)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -82,13 +82,17 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// The SHA-256 of the JSON text of `value`, without the text itself. A value that JSON cannot
 /// hold gives the digest of its first part.
 pub fn json_sha256(value: &(impl Serialize + ?Sized)) -> [u8; 32] {
-    // The writer gets many texts of one byte, and each call of the hash has a fixed cost.
-    let mut out = std::io::BufWriter::with_capacity(4096, Digest(Sha256::new()));
-    drop(serde_json::to_writer(&mut out, value));
-    // The digest itself takes all bytes.
-    drop(out.flush());
-    let Digest(hash) = out.into_parts().0;
+    let Digest(hash) = json_into(value, Digest(Sha256::new()));
     hash.finalize()
+}
+
+/// Give the JSON text of `value` to `out` in large pieces. `out` must take all bytes.
+pub fn json_into<W: Write>(value: &(impl Serialize + ?Sized), out: W) -> W {
+    // The encoder writes many texts of one byte, and each call of a hash has a fixed cost.
+    let mut out = std::io::BufWriter::with_capacity(4096, out);
+    drop(serde_json::to_writer(&mut out, value));
+    drop(out.flush());
+    out.into_parts().0
 }
 
 struct Digest(Sha256);

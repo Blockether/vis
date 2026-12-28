@@ -542,7 +542,8 @@ impl Factories for Real {
                         description: Some("Run code.".into()),
                         schema: json!({"type":"object","properties":{"code":{"type":"string"}},
                             "required":["code"],"additionalProperties":false}),
-                    }],
+                    }]
+                    .into(),
                     ..Default::default()
                 },
                 route: Some(route),

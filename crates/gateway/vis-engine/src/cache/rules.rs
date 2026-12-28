@@ -3,6 +3,7 @@
 
 use super::{same, same_messages};
 use crate::{request_health::estimate_message, transcript::text_message};
+use std::borrow::Cow;
 use vis_llm_providers::canonical::{Content, Message, MessageKind, Role};
 
 const CHANGED: &str = "The instructions at the start of this conversation changed. Follow the new ones: a line with `-` is gone, a line with `+` is new, all other lines stay. This list replaces each earlier list of changes.";
@@ -17,7 +18,7 @@ pub(super) struct TooLong;
 pub(super) fn news(
     sent: &[Message],
     rules: &[Message],
-    kept: &[Message],
+    kept: &[Cow<'_, Message>],
 ) -> Result<Option<Message>, TooLong> {
     let is_same = same_messages(sent, rules);
     let mut told = kept
@@ -46,7 +47,7 @@ pub(super) fn news(
     if last.is_some_and(|last| same(last, &news)) {
         return Ok(None);
     }
-    let size: u64 = kept.iter().map(estimate_message).sum();
+    let size: u64 = kept.iter().map(|message| estimate_message(message)).sum();
     if estimate_message(&news) >= size {
         return Err(TooLong);
     }

@@ -14,7 +14,7 @@ fn multimodal_request_and_signed_tool_replay() {
     let mut request = CanonicalRequest {
         model: "gemini-3".into(),
         stream: true,
-        tools: vec![ToolDefinition::py3()],
+        tools: vec![ToolDefinition::py3()].into(),
         messages: vec![Message::new(
             Role::User,
             vec![

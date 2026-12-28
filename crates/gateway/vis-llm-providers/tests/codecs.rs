@@ -97,7 +97,7 @@ fn chat_preserves_content_and_emits_verbatim_fragments() {
         model: "model".into(),
         messages: vec![Message::new(Role::User, vec![text("  code\n\n")])],
         stream: true,
-        tools: vec![ToolDefinition::py3()],
+        tools: vec![ToolDefinition::py3()].into(),
         ..CanonicalRequest::default()
     };
     let facts = ProviderFacts::default();
@@ -872,7 +872,8 @@ fn schema_strip_keeps_property_names_that_read_like_keywords() {
             name: "gateway".into(),
             description: None,
             schema,
-        }],
+        }]
+        .into(),
         ..CanonicalRequest::default()
     };
     let facts = ProviderFacts {
@@ -915,7 +916,7 @@ fn oversized_tool_arguments_are_reported_not_dropped() {
     let limit = vis_llm_providers::sse::MAX_EVENT_BYTES;
     let request = CanonicalRequest {
         model: "model".into(),
-        tools: vec![ToolDefinition::py3()],
+        tools: vec![ToolDefinition::py3()].into(),
         ..CanonicalRequest::default()
     };
     let mut stream = chat::Stream::new(&request, &ProviderFacts::default());
