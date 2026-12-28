@@ -926,7 +926,8 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, const float *pcm,
     const giga_model_t *g = s->m->giga;
     tstt_state *st = s->st;
     tstt_pool *pool = st->ctx.pool;
-    const int size = s->size, T2 = size / 2, T3 = size / 4;
+    /* A last, short chunk needs no padding beyond whole rows of the slowest stack (8 mel frames). */
+    const int size = count < s->size ? (count + 7) / 8 * 8 : s->size, T2 = size / 2, T3 = size / 4;
     const int len1 = count, len2 = (len1 + 1) / 2, len3 = (len2 + 1) / 2;
     st->err = 0;
     const float *cond = giga_condition(g, st);
@@ -1037,7 +1038,7 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, const float *pcm,
     return st->err ? -1 : 0;
 }
 
-int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_output output) {
+static int giga_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_output output) {
     char *out = output.text;
     size_t cap = output.cap;
     if (out && cap) out[0] = 0;
@@ -1081,6 +1082,13 @@ int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_
     if (r) return -1;
     if (pos) s->any = 1;
     return (int)(pos < cap ? pos : (cap ? cap - 1 : 0));
+}
+
+int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_output output) {
+    void *mark = tstt_caller_begin();
+    const int len = giga_stream_decode(s, pcm, n, final, output);
+    tstt_caller_end(mark);
+    return len;
 }
 #endif /* TSTT_GIGAAM */
 

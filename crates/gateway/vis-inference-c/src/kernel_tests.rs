@@ -1032,6 +1032,20 @@ fn a_small_giga_model_reads_the_same_on_every_path() {
     );
 }
 
+/// The last chunk of a stream holds only the frames that are there, whatever their number.
+#[test]
+fn a_stream_of_any_length_reads_the_same_on_every_path() {
+    const NO_PANELS: c_int = 2048;
+    let audio = voice(3 * SECOND);
+    let [fast, rows] = open_tiny("ends", [0, NO_PANELS]);
+    for frames in (1..=64).step_by(3) {
+        let part = &audio[..(128 + frames) * 160 + 160];
+        let heard = hear(&fast, part, 2, Some("pl"));
+        assert_eq!(heard, hear(&fast, part, 1, Some("pl")), "{frames}");
+        assert_eq!(heard, hear(&rows, part, 3, Some("pl")), "{frames}");
+    }
+}
+
 /// One job of the thread pool: how often each task ran, and whether a thread number was too high.
 struct Job {
     threads: usize,

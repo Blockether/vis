@@ -135,6 +135,9 @@ tstt_pool *tstt_pool_new(int n);
 void tstt_pool_free(tstt_pool *p);
 int tstt_pool_size(const tstt_pool *p);
 void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *arg, int task, int thread), void *arg);
+/* Give the calling thread the priority of the workers during one reading. End it on the same thread. */
+void *tstt_caller_begin(void);
+void tstt_caller_end(void *mark);
 
 /* Execution context: kernel table, optional pool, activation quantization scratch. A context is used by one thread
  * at a time; parallel tasks get their own context with pool = NULL (no nested parallelism). */

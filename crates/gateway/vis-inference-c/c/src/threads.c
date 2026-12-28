@@ -29,6 +29,8 @@ void tstt_pool_run(tstt_pool *p, int ntasks, void (*fn)(void *, int, int), void 
     (void)p;
     for (int t = 0; t < ntasks; t++) fn(arg, t, 0);
 }
+void *tstt_caller_begin(void) { return NULL; }
+void tstt_caller_end(void *mark) { (void)mark; }
 #else
 #if defined(_WIN32)
 #include "winthreads.h"
@@ -109,6 +111,24 @@ static void prefer_fast_cores(void) {
     THREAD_POWER_THROTTLING_STATE s = {THREAD_POWER_THROTTLING_CURRENT_VERSION,
                                        THREAD_POWER_THROTTLING_EXECUTION_SPEED, 0};
     SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &s, sizeof s);
+#endif
+}
+
+/* The caller takes tasks too, and the workers wait for it. Without this a busy system leaves it behind them. The mark
+ * ends with the reading, because the thread belongs to the program. */
+void *tstt_caller_begin(void) {
+#if defined(__APPLE__)
+    return pthread_override_qos_class_start_np(pthread_self(), QOS_CLASS_USER_INTERACTIVE, 0);
+#else
+    return NULL;
+#endif
+}
+
+void tstt_caller_end(void *mark) {
+#if defined(__APPLE__)
+    if (mark) pthread_override_qos_class_end_np((pthread_override_t)mark);
+#else
+    (void)mark;
 #endif
 }
 

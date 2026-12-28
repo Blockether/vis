@@ -1489,7 +1489,7 @@ size_t tstt_state_arena_bytes(const tstt_model *m, int n_samples, int threads) {
     return calc_layout(m, n_samples, threads < 1 ? 1 : threads, 0, 0, &lo) == 1 ? lo.total : 0;
 }
 
-static int transcribe_impl(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
+static int transcribe_audio(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
 #ifndef TSTT_GIGAAM
     (void)latin;
 #endif
@@ -1655,6 +1655,13 @@ static int transcribe_impl(const tstt_model *m, tstt_state *st, const float *aud
         return -1;
     }
     return (int)n;
+}
+
+static int transcribe_impl(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
+    void *mark = tstt_caller_begin();
+    const int len = transcribe_audio(m, st, audio, n_samples, primary, latin);
+    tstt_caller_end(mark);
+    return len;
 }
 
 int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap) {
