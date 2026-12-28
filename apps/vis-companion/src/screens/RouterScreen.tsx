@@ -260,7 +260,7 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         at={at}
         // A fixed height: a switch of provider moves no row. A phone has taller rows, so
         // it needs more.
-        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] border-l-0 type-detail text-fg"
+        className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] picker-panel border-(--picker-frame) border-l-0 type-detail text-fg"
       >
         {/* Above both columns: it searches every provider. */}
         <SearchInput
@@ -538,7 +538,7 @@ function ModelControls({ reasoning, knobs = [] }: Pick<Props, 'reasoning' | 'kno
       {sliders.map(({ id, label, choices, value, choose }) => {
         const { icon: Icon, hints } = KNOBS[id];
         return (
-          <div key={id} role="group" aria-label={label} className="border-t border-(--picker-rule)">
+          <div key={id} role="group" aria-label={label} className="border-t border-(--picker-frame)">
             <LevelSlider
               label={label}
               icon={<Icon className="size-(--vis-icon-row) shrink-0" />}
@@ -668,7 +668,7 @@ function PanelRow({
         <Marked text={modelName(model)} needle={query} />
       </span>
       {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
-      <span className="flex w-4 shrink-0 text-accent-ink" aria-hidden>
+      <span className="flex w-4 shrink-0 text-(--picker-accent)" aria-hidden>
         {isActive && <CheckIcon className="size-(--vis-icon-row)" />}
       </span>
       <span className="flex-1" />

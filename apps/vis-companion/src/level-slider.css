@@ -4,7 +4,6 @@
 @utility level-slider {
   /* Light in every theme: the white token turns dark in a light one. */
   --level-gloss: oklch(from var(--vis-color-link-fg) 0.98 0.01 h / 0.4);
-  --level-light: linear-gradient(90deg in oklch, var(--vis-color-link-fg), var(--vis-color-err));
 
   container-type: inline-size;
   position: relative;
@@ -21,13 +20,13 @@
     height: --spacing(8);
   }
 
-  /* The empty track keeps a breath of the colour that waits there. */
+  /* The empty track is a cool shade. Gold this thin reads as brown. */
   &::before {
     content: '';
     position: absolute;
     inset: 0;
-    background: var(--level-light);
-    opacity: 0.1;
+    background: var(--vis-color-link-fg);
+    opacity: 0.08;
   }
 
   &[data-dragging] {
@@ -39,7 +38,7 @@
   }
 }
 
-/* The colour belongs to the place in the row: cool at the light end, hot at the deep one.
+/* The colour belongs to the place in the row: cool at the light end, gold at the deep one.
    Three layers make the full light, so one that trails shows as a depth inside it. */
 @utility level-slider-fill {
   position: absolute;

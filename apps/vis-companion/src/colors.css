@@ -57,6 +57,9 @@
      keeps its hue and gains that edge — 3.6:1 at worst across the shipped themes and
      15.1:1 at best. */
   --color-accent-edge: color-mix(in oklab, var(--vis-color-primary) 55%, var(--vis-color-fg));
+  /* The light of a level: cool, through a fresh green, to the gold of the brand. The green stop
+     keeps the way in the gamut, or the light shows a band. */
+  --level-light: linear-gradient(90deg in oklab, var(--vis-color-link-fg), oklch(from var(--vis-color-link-fg) 0.74 0.13 165) 50%, var(--vis-color-primary));
   --color-ok: var(--vis-color-ok);
   /* Green INK and a green FILL are not the same green — the same split the amber
      tokens above make. --vis-color-ok is an ink: a mid green on paper (#16a34a) and a

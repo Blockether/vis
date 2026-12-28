@@ -199,12 +199,18 @@
   padding-inline: var(--layout-field-inset);
 }
 
+/* The colours of the model picker. The frame is one solid line: around the picker, below the
+   search and above the foot. The accent is the cool end of the slider: amber on paper is brown. */
+@utility picker-panel {
+  --picker-accent: var(--color-link);
+  --picker-frame: var(--vis-color-dialog-border);
+  --picker-rule: color-mix(in oklab, var(--vis-color-fg) 17%, var(--color-panel));
+  --picker-tint: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
+}
+
 /* The providers of the model picker: a faintly tinted column with a rule before the models.
    The rule belongs to the column, so no provider covers it, the open one included. */
 @utility picker-body {
-  --picker-rule: color-mix(in oklab, var(--vis-color-fg) 17%, var(--color-panel));
-  --picker-tint: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
-
   display: flex;
   flex: 1;
   min-height: 0;
@@ -226,21 +232,32 @@
 /* The left edge of the picker. The popover leaves it out, so the bar of the open provider can
    cover it: a border of the popover showed as a light hair beside the bar. */
 @utility picker-edge {
-  box-shadow: inset 1px 0 var(--color-edge);
+  box-shadow: inset 1px 0 var(--picker-frame);
 }
 
-/* The search wears the tone of the foot, so the two frame the lists. */
+/* The search is a bright field with a cool light at its mark. While it has the keyboard, the
+   light of the slider runs along its foot. */
 @utility picker-search {
-  background: color-mix(in oklab, var(--color-accent-edge) 12%, var(--color-panel));
-  border-bottom: 1px solid color-mix(in oklab, var(--color-accent-edge) 45%, var(--color-panel));
+  position: relative;
+  background:
+    linear-gradient(90deg, color-mix(in oklab, var(--picker-accent) 16%, transparent), transparent 60%),
+    var(--color-input);
+  border-bottom: 1px solid var(--picker-frame);
 
-  &:focus-within {
-    background: color-mix(in oklab, var(--color-accent-edge) 18%, var(--color-panel));
-    border-bottom-color: var(--color-accent-edge);
+  &:focus-within::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
+    background: var(--level-light);
   }
 
   & .rail-icon {
-    color: var(--color-accent-ink);
+    color: var(--picker-accent);
+  }
+
+  & input {
+    caret-color: var(--picker-accent);
   }
 }
 
@@ -276,7 +293,7 @@
 
   &[aria-pressed='true'] {
     background: var(--color-panel);
-    box-shadow: inset 4px 0 var(--color-accent-edge);
+    box-shadow: inset 4px 0 var(--picker-accent);
 
     &::before {
       inset-inline: 4px 0;
@@ -295,7 +312,7 @@
   gap: var(--layout-md);
   height: calc(--spacing(9) + 1px);
   padding-left: var(--layout-gutter);
-  border-top: 1px solid var(--picker-rule);
+  border-top: 1px solid var(--picker-frame);
 
   /* The rule of the column, stronger here: the plain one is lost beside the light of the slider. */
   &::after {
@@ -303,17 +320,17 @@
     position: absolute;
     inset: 0 -1px 0 auto;
     width: 1px;
-    background: color-mix(in oklab, var(--vis-color-fg) 45%, var(--color-panel));
+    background: var(--picker-frame);
   }
-  background: color-mix(in oklab, var(--color-accent-edge) 12%, var(--color-panel));
-  color: var(--color-accent-ink);
+  background: color-mix(in oklab, var(--picker-accent) 10%, var(--color-panel));
+  color: var(--picker-accent);
 
   @variant mouse {
     height: calc(--spacing(8) + 1px);
   }
 
   &:hover {
-    background: color-mix(in oklab, var(--color-accent-edge) 24%, var(--color-panel));
+    background: color-mix(in oklab, var(--picker-accent) 20%, var(--color-panel));
   }
 }
 
@@ -333,6 +350,10 @@
     width: calc(100% + var(--layout-icon-gap));
   }
 }
+
+/* A chevron leaves 6 of 24 units of its icon empty on each side, other glyphs about 2.
+   It gives back the difference, so the gaps of a bar look equal. */
+@utility chevron-flush { margin-inline: calc(var(--vis-icon-action) * -4 / 24); }
 
 /* Separators split the crop toolbar gap. The hit areas follow the icons. */
 @utility crop-tools {
