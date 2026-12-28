@@ -95,10 +95,3 @@ impl From<serde_json::Error> for Error {
         Self::Codec(Box::new(error))
     }
 }
-
-impl From<vis_codec::wire::Error> for Error {
-    #[cold]
-    fn from(error: vis_codec::wire::Error) -> Self {
-        Self::Codec(Box::new(error))
-    }
-}

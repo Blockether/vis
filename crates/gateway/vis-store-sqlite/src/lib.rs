@@ -80,7 +80,6 @@ pub enum Error {
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
     Json(serde_json::Error),
-    Wire(vis_codec::wire::Error),
     Schema(SchemaError),
     Invalid(&'static str),
     /// Another write won.
@@ -104,7 +103,6 @@ impl fmt::Display for Error {
             Self::Sqlite(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
             Self::Json(error) => error.fmt(f),
-            Self::Wire(error) => error.fmt(f),
             Self::Schema(error) => f.write_str(error.message()),
             Self::Invalid(message) => f.write_str(message),
             Self::Conflict(conflict) => vis_store::Error::Conflict(*conflict).fmt(f),
@@ -135,7 +133,6 @@ impl From<Error> for vis_store::Error {
             Error::Closed => Self::Closed,
             Error::Io(error) => Self::Io(error),
             Error::Json(error) => Self::Codec(Box::new(error)),
-            Error::Wire(error) => Self::Codec(Box::new(error)),
             Error::Sqlite(error)
                 if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) =>
             {
@@ -158,7 +155,6 @@ macro_rules! from_error {
 from_error!(Sqlite, rusqlite::Error);
 from_error!(Io, std::io::Error);
 from_error!(Json, serde_json::Error);
-from_error!(Wire, vis_codec::wire::Error);
 
 pub type Result<T> = std::result::Result<T, Error>;
 

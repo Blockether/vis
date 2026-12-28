@@ -37,20 +37,13 @@ pub fn wire_json(data: &[u8]) {
         "canonical JSON does not parse"
     );
     let _ = vis_contract::content::Block::read_all(value.clone());
-    let engine = wire::EngineValue::from(value);
-    for json in [
-        wire::json_str(&engine),
-        wire::ordered_engine_json_str(&engine),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        assert!(
-            json.len() <= MAX_DECODED_BYTES,
-            "wire JSON passed the size budget"
-        );
-    }
-    let _ = etag::weak_etag(&engine);
+    let ordered = wire::ordered_json_str(&value);
+    assert_eq!(
+        ordered.len(),
+        canonical.len(),
+        "the order of the keys changed the size"
+    );
+    let _ = etag::weak_etag_bytes(ordered.as_bytes());
 }
 
 /// The deepest nesting of arrays and objects in JSON text. Brackets in strings do not count.

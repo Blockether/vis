@@ -1,6 +1,5 @@
 //! HTTP validators and storage digests.
 
-use crate::wire::{EngineValue, Error, json_str};
 use ring::digest::{Context, SHA256};
 use serde::Serialize;
 use std::io::Write;
@@ -139,12 +138,6 @@ pub fn strong_etag(body: &[u8]) -> String {
 /// A weak validator for bytes already written in the required JSON dialect.
 pub fn weak_etag_bytes(body: &[u8]) -> String {
     format!("W/{}", strong_etag(body))
-}
-
-/// A weak validator over normalized content, not the response body. Omit
-/// transient samples such as `server_time_ms` before calling this function.
-pub fn weak_etag(parts: &EngineValue) -> Result<String, Error> {
-    Ok(weak_etag_bytes(json_str(parts)?.as_bytes()))
 }
 
 pub fn weak_file_etag(length: u64, mtime: i64) -> String {
