@@ -10,10 +10,15 @@
     )
 )]
 
+use std::path::{Path, PathBuf};
 use vis_lang::fs::PathExt as _;
 mod check;
+mod deps;
 mod format;
 mod json;
+mod look;
+mod node;
+mod pnp;
 mod repl;
 mod runner;
 mod runtime;
@@ -66,6 +71,26 @@ impl Args {
     }
 }
 
+/// The folder of the project that a check or a test run is for.
+fn project(base: &Path, args: &Args, is_check: bool) -> PathBuf {
+    let first = args.paths.first().map_or("", String::as_str);
+    let cwd = args.cwd.as_str();
+    let start = base.join(if cwd.is_empty() { first } else { cwd });
+    let start = start.real().unwrap_or(start);
+    if !is_check {
+        return vis_lang::project_root(&start, &["package.json", ".git"]);
+    }
+    let here = if start.file_exists() {
+        start.parent().unwrap_or(&start)
+    } else {
+        &start
+    };
+    check::scope(here)
+        .find(|path| check::recognized(path))
+        .unwrap_or(here)
+        .to_owned()
+}
+
 struct Method(&'static str);
 impl Tool for Method {
     fn id(&self) -> &'static str {
@@ -81,39 +106,33 @@ impl Tool for Method {
                 .await?
                 .ok_or_else(|| fault("Missing session root"))?;
             if self.0 == "format" {
-                return encoded(format::run(cx, &base, &given).await?);
+                let (result, prepared) = format::run(cx, &base, &given).await?;
+                return noted(result, &prepared);
             }
             let args = Args::deserialize(&given).unwrap_or_default();
             let cwd = args.cwd.as_str();
             if matches!(self.0, "check" | "run_tests") {
-                let first = args.paths.first().map_or("", String::as_str);
-                let start = base.join(if cwd.is_empty() { first } else { cwd });
-                let start = start.real().unwrap_or(start);
-                let here = if start.file_exists() {
-                    start.parent().unwrap_or(&start)
-                } else {
-                    &start
-                };
-                let root = if self.0 == "check" {
-                    check::scope(here)
-                        .find(|path| check::recognized(path))
-                        .unwrap_or(here)
-                        .to_owned()
-                } else {
-                    vis_lang::project_root(&start, &["package.json", ".git"])
-                };
+                let root = project(&base, &args, self.0 == "check");
                 if self.0 == "check" {
-                    return encoded(check::run(cx, &root, &args).await?);
+                    args.timeout(1.0)?;
+                    let prepared = deps::attempt(cx, &root, "node").await?;
+                    return noted(check::run(cx, &root, &args).await?, &prepared);
                 }
                 let selected = runtime::select(&root, &args.runtime)?;
-                return encoded(runner::tests(cx, &root, &given, selected).await?);
+                let (result, prepared) = runner::tests(cx, &root, &given, selected).await?;
+                return noted(result, &prepared);
             }
             let root = base.join(cwd).real()?;
             let op = repl::Op::of(self.0).ok_or(Error::BadArguments)?;
+            let told = if matches!(op, repl::Op::Eval | repl::Op::Start) {
+                deps::attempt(cx, &root, runtime::select(&root, &args.runtime)?).await?
+            } else {
+                deps::Told::default()
+            };
             if op == repl::Op::Eval && args.code.is_some() {
                 repl::warm(cx, &root).await;
             }
-            repl::call(cx, op, &root, &args).await
+            repl::call(cx, op, &root, &args, &told).await
         })
     }
     /// The method row of this tool in `declaration.json`.
@@ -137,6 +156,14 @@ impl Tool for Method {
             .map(Value::Object)
             .ok_or_else(|| fault(format!("declaration.json does not declare {}", self.0)))
     }
+}
+/// The result, with a line above it when the dependencies were not ready.
+fn noted(result: impl vis_lang::Present, told: &deps::Told) -> Result<Value> {
+    let mut shown = vis_lang::present(result);
+    if let Some(note) = told.note() {
+        shown.text = format!("{note}\n{}", shown.text);
+    }
+    encode_result(shown)
 }
 fn encoded(result: impl vis_lang::Present) -> Result<Value> {
     encode_result(vis_lang::present(result))

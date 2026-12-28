@@ -47,6 +47,36 @@ pub(crate) fn present<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Err
     Ok(true)
 }
 
+/// The folders of the packages of a workspace: a list, or an object with a list.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Workspaces {
+    Globs(Vec<String>),
+    Object { packages: Vec<String> },
+}
+
+impl Default for Workspaces {
+    fn default() -> Self {
+        Self::Globs(Vec::new())
+    }
+}
+
+impl Workspaces {
+    pub(crate) fn globs(&self) -> &[String] {
+        match self {
+            Self::Globs(globs) | Self::Object { packages: globs } => globs,
+        }
+    }
+}
+
+/// The `node` that `volta` or `engines` names.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct NodeRelease {
+    #[serde(deserialize_with = "or_default")]
+    pub node: String,
+}
+
 /// `package.json`.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -61,6 +91,14 @@ pub(crate) struct Manifest {
     pub dev_dependencies: BTreeMap<String, String>,
     #[serde(deserialize_with = "texts")]
     pub peer_dependencies: BTreeMap<String, String>,
+    #[serde(deserialize_with = "texts")]
+    pub optional_dependencies: BTreeMap<String, String>,
+    #[serde(deserialize_with = "or_default")]
+    pub workspaces: Workspaces,
+    #[serde(deserialize_with = "or_default")]
+    pub volta: NodeRelease,
+    #[serde(deserialize_with = "or_default")]
+    pub engines: NodeRelease,
     #[serde(rename = "eslintConfig", deserialize_with = "present")]
     pub has_eslint_config: bool,
     #[serde(rename = "prettier", deserialize_with = "present")]
@@ -74,6 +112,19 @@ impl Manifest {
 
     pub(crate) fn declares(&self, tool: &str) -> bool {
         self.installs(tool) || self.peer_dependencies.contains_key(tool)
+    }
+
+    /// The packages that an install brings, each with its version.
+    pub(crate) fn needs(&self) -> BTreeMap<&str, &str> {
+        [
+            &self.dependencies,
+            &self.dev_dependencies,
+            &self.optional_dependencies,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(name, version)| (name.as_str(), version.as_str()))
+        .collect()
     }
 
     /// The package manager puts it in `node_modules`.

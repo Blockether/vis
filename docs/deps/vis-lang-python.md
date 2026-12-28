@@ -4,6 +4,7 @@
 |---|---|---|
 | serde | Tool arguments and result shapes | Already in the gateway |
 | serde_json | JSON results and the declaration | Already in the gateway |
+| toml | Project manifests | Already in the workspace |
 | vis-extension | Worker protocol, tool declarations, jailed shells and the call context | Already in the gateway |
 | vis-lang | Shared result shapes, jailed runs and project file walks | Already in the gateway |
 

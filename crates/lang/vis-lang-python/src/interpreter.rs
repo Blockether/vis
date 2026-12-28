@@ -1,10 +1,11 @@
-//! Which Python runs the project: its own virtualenv, Poetry, uv, or the system one.
+//! Which Python runs the project: its own virtualenv, the one of Poetry, or the system one.
 //!
 //! The project's own interpreter wins, so tests import the project's packages and
 //! not the worker's. A bare directory still works through the newest Python 3.12
 //! or newer that the session `PATH` has, as a real path that a jail can run.
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -14,102 +15,32 @@ use vis_lang::fs::PathExt as _;
 
 use vis_extension::CallContext;
 
-use crate::{errors, shell};
+use crate::{
+    environment, errors,
+    manifest::Manifest,
+    version::{Version, Wanted},
+};
 
 /// How long one probe of an interpreter may take.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The oldest Python the tools support.
 pub const OLDEST_MINOR: u32 = 12;
+thread_local! {
+    // A worker has one thread and one PATH, so one search for each request is enough.
+    static SYSTEM: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The answer of one search for a system Python.
+struct Known {
+    wanted: Wanted,
+    /// The project, when a shim decides.
+    place: PathBuf,
+    chosen: Chosen,
+}
+
 /// Directories to search when `PATH` misses them: launchd leaves out Homebrew,
 /// and a jailed worker may get no `PATH` at all.
 const EXTRA_DIRECTORIES: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
-
-/// What the project directory offers, before a probe runs.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Facts {
-    /// Absolute interpreter of a project virtualenv, never resolved.
-    pub venv: Option<PathBuf>,
-    /// Whether the project holds a `poetry.lock`.
-    pub poetry_lock: bool,
-    /// Poetry on `PATH`.
-    pub poetry: Option<String>,
-    /// A `uv.lock`, or a real `[tool.uv]` table.
-    pub is_uv: bool,
-    /// uv on `PATH`.
-    pub uv: Option<String>,
-}
-
-/// The interpreter a project selects, in the order the tools try them.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Choice {
-    /// The project's own virtualenv.
-    Venv,
-    /// `poetry run python`, which installs on demand.
-    PoetryRun,
-    /// The interpreter `poetry env info --executable` names.
-    PoetryEnv,
-    /// `uv run python`, which installs on demand.
-    UvRun,
-    /// A supported system Python.
-    System,
-}
-
-/// The choice for `facts`. Poetry and uv install on demand, so a project that
-/// cannot sync goes through a probe of Poetry's environment instead.
-#[must_use]
-pub fn choose(facts: &Facts, can_sync: bool) -> Choice {
-    if facts.venv.is_some() {
-        return Choice::Venv;
-    }
-    if facts.poetry_lock && facts.poetry.is_some() {
-        return if can_sync {
-            Choice::PoetryRun
-        } else {
-            Choice::PoetryEnv
-        };
-    }
-    if can_sync && facts.is_uv && facts.uv.is_some() {
-        return Choice::UvRun;
-    }
-    Choice::System
-}
-
-/// The interpreter of a project-local virtualenv, at an absolute path.
-///
-/// Never resolved: `.venv/bin/python3` is a link chain that ends at the base
-/// installation, and following it leaves the virtualenv.
-#[must_use]
-pub fn venv_python(root: &Path) -> Option<PathBuf> {
-    let names = [
-        "bin/python",
-        "bin/python3",
-        "Scripts/python.exe",
-        "Scripts/python3.exe",
-    ];
-    for venv in [".venv", "venv"] {
-        for name in names {
-            let candidate = root.join(venv).join(name);
-            if candidate.file_exists() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-/// A `uv.lock`, or a real `[tool.uv]` table in `pyproject.toml`.
-///
-/// The table is read from its header line, so `[tool.uvicorn]` and a commented
-/// out `[tool.uv]` are not a uv project.
-#[must_use]
-pub fn is_uv_marked(root: &Path, pyproject: &str) -> bool {
-    if root.join("uv.lock").file_exists() {
-        return true;
-    }
-    pyproject.lines().map(str::trim).any(|line| {
-        !line.starts_with('#') && (line.starts_with("[tool.uv]") || line.starts_with("[tool.uv."))
-    })
-}
 
 /// Every executable Python 3 candidate on `path`, newest version first.
 ///
@@ -222,162 +153,214 @@ fn minor_of_path(name: &str) -> Option<u32> {
     version.parse().ok()
 }
 
-/// The argv prefix that launches the project's interpreter.
+/// The interpreter of a call, and how its text names it.
+#[derive(Clone, Debug)]
+pub struct Chosen {
+    /// The absolute path of the program.
+    pub python: PathBuf,
+    /// `Python 3.14 from .venv`.
+    pub label: String,
+}
+
+impl Chosen {
+    /// The Python of the environment in `folder`. `place` names that folder.
+    pub(crate) fn of_environment(python: PathBuf, folder: &Path, place: &str) -> Self {
+        let version = Version::of_environment(folder);
+        let version = version.map_or_else(String::new, |version| format!(" {}", version.short()));
+        Self {
+            python,
+            label: format!("Python{version} from {place}"),
+        }
+    }
+
+    /// Say why the project gets this Python.
+    #[must_use]
+    pub(crate) fn because(mut self, why: &str) -> Self {
+        self.label = format!("{}: {why}", self.label);
+        self
+    }
+
+    /// The argv prefix that launches it.
+    #[must_use]
+    pub fn argv(&self) -> Vec<String> {
+        vec![self.python.to_string_lossy().into_owned()]
+    }
+}
+
+/// The argv prefix that launches the project's interpreter, without an install.
 ///
 /// # Errors
 /// No supported interpreter exists, or the host refused a probe.
 pub async fn command(cx: &CallContext, root: &Path) -> Result<Vec<String>, vis_extension::Error> {
-    command_with(cx, root, false).await
+    Ok(choose(cx, root).await?.argv())
 }
 
-/// The argv prefix, choosing a launcher only when `can_sync` allows an installer.
+/// The interpreter of the project at `root`, without an install.
 ///
 /// # Errors
 /// No supported interpreter exists, or the host refused a probe.
-pub async fn command_with(
-    cx: &CallContext,
-    root: &Path,
-    can_sync: bool,
-) -> Result<Vec<String>, vis_extension::Error> {
-    let facts = facts(cx, root).await?;
-    let words = |path: &str, rest: &[&str]| {
-        std::iter::once(path.to_owned())
-            .chain(rest.iter().map(|word| (*word).to_owned()))
-            .collect::<Vec<_>>()
-    };
-    match choose(&facts, can_sync) {
-        Choice::Venv => Ok(vec![
-            facts
-                .venv
-                .ok_or_else(no_python)?
-                .to_string_lossy()
-                .into_owned(),
-        ]),
-        Choice::PoetryRun => Ok(words(
-            facts.poetry.as_deref().ok_or_else(no_python)?,
-            &["run", "python"],
-        )),
-        Choice::PoetryEnv => match poetry_executable(cx, root, facts.poetry.as_deref()).await? {
-            Some(executable) => Ok(vec![executable]),
-            None => system_python(cx, root).await,
-        },
-        Choice::UvRun => Ok(words(
-            facts.uv.as_deref().ok_or_else(no_python)?,
-            &["run", "python"],
-        )),
-        Choice::System => system_python(cx, root).await,
+pub async fn choose(cx: &CallContext, root: &Path) -> Result<Chosen, vis_extension::Error> {
+    if let Some(own) = environment::own_python(root) {
+        return Ok(own);
+    }
+    if root.join("poetry.lock").file_exists()
+        && let Some(python) = environment::poetry_python(cx, root).await?
+    {
+        return Ok(python);
+    }
+    let wanted = Wanted::at(root, &Manifest::read(root));
+    match system_python(cx, root, &wanted).await {
+        Err(_) if !wanted.is_free() => {
+            let why = format!("no installed Python fits {}", wanted.text());
+            let any = system_python(cx, root, &Wanted::default()).await?;
+            Ok(any.because(&why))
+        }
+        found => found,
     }
 }
 
-pub(crate) async fn facts(cx: &CallContext, root: &Path) -> Result<Facts, vis_extension::Error> {
-    if let Some(venv) = venv_python(root) {
-        return Ok(Facts {
-            venv: Some(venv),
-            ..Facts::default()
+/// One Python to try.
+struct Candidate {
+    path: PathBuf,
+    /// The active environment. Its link must stay a link: the target is another environment.
+    active: Option<PathBuf>,
+}
+
+/// The folder of pyenv, mise or asdf whose programs start the version for the current folder.
+fn is_shim(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|folder| folder.ends_with("shims"))
+}
+
+/// The active environment, the Pythons on `path`, and those of the version managers.
+fn candidates(path: &OsStr, wanted: &Wanted) -> Vec<Candidate> {
+    let installed = wanted
+        .installed()
+        .into_iter()
+        .map(|path| Candidate { path, active: None });
+    if wanted.is_named() {
+        return installed.collect();
+    }
+    let active = ["VIRTUAL_ENV", "CONDA_PREFIX"]
+        .into_iter()
+        .filter_map(vis_lang::fs::var_os)
+        .map(PathBuf::from)
+        .filter_map(|folder| {
+            Some(Candidate {
+                path: environment::python_in(&folder)?,
+                active: Some(folder),
+            })
         });
-    }
-    let poetry_lock = root.join("poetry.lock").file_exists();
-    let poetry = if poetry_lock {
-        shell::which(cx, "poetry").await?
-    } else {
-        None
-    };
-    let pyproject = vis_lang::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
-    let is_uv = is_uv_marked(root, &pyproject);
-    let uv = if is_uv && poetry.is_none() {
-        shell::which(cx, "uv").await?
-    } else {
-        None
-    };
-    Ok(Facts {
-        venv: None,
-        poetry_lock,
-        poetry,
-        is_uv,
-        uv,
-    })
+    let system = system_candidates(path)
+        .into_iter()
+        .map(|path| Candidate { path, active: None });
+    active.chain(system).chain(installed).collect()
 }
 
-async fn poetry_executable(
-    cx: &CallContext,
-    root: &Path,
-    poetry: Option<&str>,
-) -> Result<Option<String>, vis_extension::Error> {
-    let Some(poetry) = poetry else {
-        return Ok(None);
+/// The version of a candidate, and the program to start.
+async fn probe(cx: &CallContext, root: &Path, tried: &Candidate) -> Option<(Version, PathBuf)> {
+    const PROBE: &str =
+        "import sys; print('.'.join(map(str, sys.version_info[:3]))); print(sys.executable)";
+    let is_shim = is_shim(&tried.path);
+    // Windows has no interpreter links to resolve, and a verbatim path or a denied
+    // final-path query in the jail would only get in the way.
+    let python = match vis_lang::fs::canonicalize(&tried.path) {
+        Ok(real) if !cfg!(windows) && !is_shim && tried.active.is_none() => real,
+        _ => tried.path.clone(),
     };
-    let done = vis_lang::run(cx, [poetry, "env", "info", "--executable"])
+    let done = vis_lang::run(cx, [&*python.to_string_lossy(), "-I", "-S", "-c", PROBE])
         .cwd(root)
         .timeout(PROBE_TIMEOUT)
-        .await?;
-    let executable = done.out.trim();
-    Ok(done
-        .is_ok()
-        .then_some(executable)
-        .filter(|path| Path::new(path).is_absolute() && Path::new(path).file_exists())
-        .map(str::to_owned))
+        .await
+        .ok()
+        .filter(vis_lang::ToolRun::is_ok)?;
+    let mut lines = done.out.lines();
+    let version = Version::read(lines.next()?)?;
+    let real = lines.next().map(PathBuf::from).filter(|_| is_shim);
+    Some((version, real.unwrap_or(python)))
 }
 
-/// A system Python 3.12 or newer, as a real path that a jail can run.
+/// The Python that a project without a virtualenv gets: the active virtualenv or Conda
+/// environment when the host shows one, else a system Python, as a real path that a jail
+/// can run. It is 3.12 or newer, unless only an older one fits the project.
 ///
 /// # Errors
-/// No candidate answers, or the host refused a probe.
-pub async fn system_python(
+/// No candidate answers and fits, or the host refused a probe.
+pub(crate) async fn system_python(
     cx: &CallContext,
     root: &Path,
-) -> Result<Vec<String>, vis_extension::Error> {
+    wanted: &Wanted,
+) -> Result<Chosen, vis_extension::Error> {
     let path = vis_lang::fs::var_os("PATH").unwrap_or_default();
-    let probe = format!("import sys; sys.exit(sys.version_info < (3, {OLDEST_MINOR}))");
-    for candidate in system_candidates(&path) {
-        // Windows has no interpreter links to resolve, and a verbatim path
-        // or a denied final-path query in the jail would only get in the way.
-        #[cfg(windows)]
-        let real = candidate;
-        #[cfg(not(windows))]
-        let real = vis_lang::fs::canonicalize(&candidate).unwrap_or(candidate);
-        let call = vis_lang::run(
-            cx,
-            [
-                real.to_string_lossy().into_owned(),
-                "-I".into(),
-                "-S".into(),
-                "-c".into(),
-                probe.clone(),
-            ],
-        )
-        .cwd(root)
-        .timeout(PROBE_TIMEOUT);
-        if call.await.is_ok_and(|done| done.is_ok()) {
-            return Ok(vec![real.to_string_lossy().into_owned()]);
+    // A shim gives each folder its own version.
+    let has_shims = std::env::split_paths(&path).any(|folder| folder.ends_with("shims"));
+    let place = if has_shims { root } else { Path::new("") };
+    let known = SYSTEM.with_borrow(|known| {
+        let mut known = known.iter();
+        known
+            .find(|known| known.wanted == *wanted && known.place == place)
+            .map(|known| known.chosen.clone())
+    });
+    if let Some(known) = known.filter(|known| known.python.file_exists()) {
+        return Ok(known);
+    }
+    let mut found = None;
+    for tried in candidates(&path, wanted) {
+        let Some((version, python)) = probe(cx, root, &tried).await else {
+            continue;
+        };
+        let is_supported = version.is_supported(OLDEST_MINOR);
+        if !wanted.fits(&version) || (wanted.is_free() || found.is_some()) && !is_supported {
+            continue;
+        }
+        let shown = if is_shim(&tried.path) {
+            &python
+        } else {
+            &tried.path
+        };
+        let version = version.short();
+        let label = tried.active.as_ref().map_or_else(
+            || format!("system Python {version} ({})", shown.display()),
+            |folder| {
+                format!(
+                    "Python {version} from the active environment {}",
+                    folder.display()
+                )
+            },
+        );
+        found = Some(Chosen { python, label });
+        if is_supported {
+            break;
         }
     }
-    Err(no_python())
+    let chosen = found.ok_or_else(|| no_python(wanted))?;
+    SYSTEM.with_borrow_mut(|known| {
+        known.retain(|known| known.wanted != *wanted || known.place != place);
+        known.push(Known {
+            wanted: wanted.clone(),
+            place: place.to_owned(),
+            chosen: chosen.clone(),
+        });
+    });
+    Ok(chosen)
 }
 
-fn no_python() -> vis_extension::Error {
-    errors::missing(format!(
-        "Python 3.{} or newer is required. Install python3 or create a project .venv.",
-        OLDEST_MINOR
-    ))
+fn no_python(wanted: &Wanted) -> vis_extension::Error {
+    errors::missing(if wanted.is_free() {
+        format!(
+            "Python 3.{OLDEST_MINOR} or newer is required. Install python3 or create a project .venv."
+        )
+    } else {
+        format!(
+            "The project needs Python {}, and no installed Python fits. Vis looked in PATH, pyenv, mise and asdf. Install that version or create a project .venv.",
+            wanted.text()
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "each flag is one independent project fact"
-    )]
-    fn facts(venv: bool, poetry_lock: bool, poetry: bool, is_uv: bool, uv: bool) -> Facts {
-        Facts {
-            venv: venv.then(|| PathBuf::from("/p/.venv/bin/python")),
-            poetry_lock,
-            poetry: poetry.then(|| "/usr/bin/poetry".to_owned()),
-            is_uv,
-            uv: uv.then(|| "/usr/bin/uv".to_owned()),
-        }
-    }
 
     // User report: on Windows py.run_tests said "Python 3.12 or newer is
     // required" with Python 3.13 installed in Program Files.
@@ -393,60 +376,29 @@ mod tests {
     }
 
     #[test]
-    fn the_project_interpreter_wins_over_every_launcher() {
-        assert_eq!(
-            choose(&facts(true, true, true, true, true), true),
-            Choice::Venv
-        );
-        assert_eq!(
-            choose(&facts(false, true, true, true, true), true),
-            Choice::PoetryRun
-        );
-        assert_eq!(
-            choose(&facts(false, true, true, true, true), false),
-            Choice::PoetryEnv
-        );
-        assert_eq!(
-            choose(&facts(false, false, false, true, true), true),
-            Choice::UvRun
-        );
-        assert_eq!(
-            choose(&facts(false, false, false, true, true), false),
-            Choice::System
-        );
-        assert_eq!(
-            choose(&facts(false, false, false, false, false), true),
-            Choice::System
-        );
-        assert_eq!(
-            choose(&facts(false, true, false, false, false), true),
-            Choice::System
-        );
-    }
-
-    #[test]
     fn a_virtualenv_is_read_before_it_is_resolved() {
         let dir = std::env::temp_dir().join(format!("vis-lang-python-venv-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(dir.join(".venv/bin")).unwrap();
         std::fs::write(dir.join(".venv/bin/python"), "").unwrap();
-        assert_eq!(venv_python(&dir), Some(dir.join(".venv/bin/python")));
+        assert_eq!(
+            environment::venv_python(&dir),
+            Some(dir.join(".venv/bin/python"))
+        );
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(venv_python(&dir), None);
+        assert_eq!(environment::venv_python(&dir), None);
     }
 
     #[test]
-    fn only_a_real_uv_table_names_a_uv_project() {
-        let dir = std::env::temp_dir().join(format!("vis-lang-python-uv-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(!is_uv_marked(&dir, "[tool.uvicorn]\nname = 'x'\n"));
-        assert!(!is_uv_marked(&dir, "# [tool.uv]\n"));
-        assert!(is_uv_marked(&dir, "[tool.uv]\n"));
-        assert!(is_uv_marked(&dir, "[project]\n\n[tool.uv.sources]\n"));
-        std::fs::write(dir.join("uv.lock"), "").unwrap();
-        assert!(is_uv_marked(&dir, ""));
-        std::fs::remove_dir_all(&dir).ok();
+    fn a_text_names_the_system_python_by_the_path_of_the_person() {
+        let system = Chosen {
+            python: "/real/python3.14".into(),
+            label: "system Python 3.14 (/opt/homebrew/bin/python3)".into(),
+        };
+        assert_eq!(
+            system.because("it has all the requirements").label,
+            "system Python 3.14 (/opt/homebrew/bin/python3): it has all the requirements"
+        );
     }
 
     #[test]

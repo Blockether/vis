@@ -125,7 +125,7 @@ fn coverage(measured: Measured, root: &str) -> Result<CoverageResult, String> {
 }
 
 /// Keep the cause at the start and the runner summary at the end.
-fn brief_log(output: String, limit: usize) -> String {
+pub(crate) fn brief_log(output: String, limit: usize) -> String {
     const GAP: &str = "\n…\n";
     if output.chars().nth(limit).is_none() {
         return output;

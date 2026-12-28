@@ -2,6 +2,7 @@
 use crate::{
     cargo_json::{self, Event, Message, Reason, Severity, Span},
     errors::failed,
+    toolchain,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -119,7 +120,7 @@ async fn format_text(
     edition: &str,
     text: &str,
 ) -> Result<Formatted, Error> {
-    let done = run(cx, rustfmt(edition)).cwd(cwd).stdin(text).await?;
+    let done = toolchain::checked(run(cx, rustfmt(edition)).cwd(cwd).stdin(text).await?)?;
     if !done.is_ok() || (done.out.is_empty() && !text.trim().is_empty()) {
         return Err(failed(format!("rustfmt failed: {}", done.err.trim())));
     }
@@ -250,7 +251,7 @@ async fn unformatted(
         run(cx, check).cwd(cwd).into_future(),
     )
     .await;
-    let (names, shown) = (names?, shown?);
+    let (names, shown) = (toolchain::checked(names?)?, shown?);
     // Exit code 1 means both a difference and a file that does not parse.
     let is_broken = names.err.lines().any(|line| line.starts_with("error"));
     if !names.is_ok() && (is_broken || names.out.trim().is_empty()) {
@@ -314,6 +315,92 @@ async fn file_differences(
         .replace("Diff in <stdin>", &format!("Diff in {}", edit.name)))
 }
 
+/// Do the work of the tool. Also returns the differences that a preview shows.
+async fn format(cx: &CallContext, args: &FormatArgs) -> Result<(FormatResult, String), Error> {
+    let target = args.target()?;
+    let cwd = directory(cx, &args.cwd).await?;
+    let edition = if args.edition.is_empty() {
+        "2024"
+    } else {
+        &args.edition
+    };
+    let mut result = FormatResult {
+        language: "rust".into(),
+        ..Default::default()
+    };
+    let mut differences = String::new();
+    match target {
+        FormatTarget::Source(text) => {
+            let done = format_text(cx, &cwd, edition, text).await?;
+            count_lines(&mut result, text, &done.text);
+            (result.source, result.command) = (done.text, done.command);
+        }
+        FormatTarget::Project => {
+            let cwd = vis_lang::fs::canonicalize(&cwd)?;
+            (result.changed, differences, result.command) = unformatted(cx, &cwd).await?;
+            (result.lines_added, result.lines_removed) = changed_lines(&differences);
+        }
+        FormatTarget::Files(names) => {
+            differences = format_files(cx, &cwd, edition, names, args.dry, &mut result).await?;
+        }
+    }
+    Ok((result, differences))
+}
+
+/// Format the named files. Nothing is written before all of them have their new text.
+async fn format_files(
+    cx: &CallContext,
+    cwd: &Path,
+    edition: &str,
+    names: &[String],
+    dry: bool,
+    result: &mut FormatResult,
+) -> Result<String, Error> {
+    let mut differences = String::new();
+    let cwd = vis_lang::fs::canonicalize(cwd)?;
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    for name in names {
+        let path = file_target(&cwd, name)?;
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let written = last_write(&path);
+        let before = vis_lang::fs::read_to_string(&path)?;
+        files.push(Target {
+            name,
+            path,
+            written,
+            before,
+        });
+    }
+    let done = format_targets(cx, edition, &files).await;
+    let mut edits = Vec::new();
+    for (file, done) in files.into_iter().zip(done) {
+        let Target {
+            name, path, before, ..
+        } = file;
+        let Formatted { command, text } = done?;
+        result.command = command;
+        edits.push(FileEdit {
+            name: name.clone(),
+            path,
+            before,
+            after: text,
+        });
+    }
+    if dry {
+        let changes = edits.iter().filter(|edit| edit.is_change());
+        let shown = changes.take(PREVIEW_FILES);
+        let shown = shown.map(|edit| file_differences(cx, edition, edit));
+        for one in join_all(shown).await {
+            differences.push_str(&one?);
+        }
+    }
+    apply_edits(&edits, dry, result)?;
+    Ok(differences)
+}
+
 pub struct FormatTool;
 impl Tool for FormatTool {
     fn id(&self) -> &'static str {
@@ -333,76 +420,12 @@ impl Tool for FormatTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: FormatArgs = vis_extension::decode_args(given)?;
-            let target = args.target()?;
-            let cwd = directory(cx, &args.cwd).await?;
-            let edition = if args.edition.is_empty() {
-                "2024"
-            } else {
-                &args.edition
-            };
-            let mut result = FormatResult {
-                language: "rust".into(),
-                ..Default::default()
-            };
-            let mut differences = String::new();
-            match target {
-                FormatTarget::Source(text) => {
-                    let done = format_text(cx, &cwd, edition, text).await?;
-                    count_lines(&mut result, text, &done.text);
-                    (result.source, result.command) = (done.text, done.command);
-                }
-                FormatTarget::Project => {
-                    let cwd = vis_lang::fs::canonicalize(&cwd)?;
-                    (result.changed, differences, result.command) = unformatted(cx, &cwd).await?;
-                    (result.lines_added, result.lines_removed) = changed_lines(&differences);
-                }
-                FormatTarget::Files(names) => {
-                    let cwd = vis_lang::fs::canonicalize(&cwd)?;
-                    let mut seen = BTreeSet::new();
-                    let mut files = Vec::new();
-                    for name in names {
-                        let path = file_target(&cwd, name)?;
-                        if !seen.insert(path.clone()) {
-                            continue;
-                        }
-                        let written = last_write(&path);
-                        let before = vis_lang::fs::read_to_string(&path)?;
-                        files.push(Target {
-                            name,
-                            path,
-                            written,
-                            before,
-                        });
-                    }
-                    let done = format_targets(cx, edition, &files).await;
-                    let mut edits = Vec::new();
-                    for (file, done) in files.into_iter().zip(done) {
-                        let Target {
-                            name, path, before, ..
-                        } = file;
-                        let Formatted { command, text } = done?;
-                        result.command = command;
-                        edits.push(FileEdit {
-                            name: name.clone(),
-                            path,
-                            before,
-                            after: text,
-                        });
-                    }
-                    if args.dry {
-                        let changes = edits.iter().filter(|edit| edit.is_change());
-                        let shown = changes.take(PREVIEW_FILES);
-                        let shown = shown.map(|edit| file_differences(cx, edition, edit));
-                        for one in join_all(shown).await {
-                            differences.push_str(&one?);
-                        }
-                    }
-                    apply_edits(&edits, args.dry, &mut result)?;
-                }
-            }
+            let attempt = async || format(cx, &args).await;
+            let ((result, differences), prepared) =
+                toolchain::ready(cx, &args.cwd, attempt).await?;
             let mut shown = vis_lang::present(result);
             show_differences(&mut shown.text, &differences);
-            vis_extension::encode_result(shown)
+            vis_extension::encode_result(shown.noted(&prepared))
         })
     }
 }
@@ -414,14 +437,16 @@ fn explained(msg: &Message, primary: &Span) -> String {
         let text = text?.trim();
         (!text.is_empty()).then_some(text)
     }
+    let site = primary.own_site();
     let mut message = said(msg.message.as_ref()).unwrap_or_default().to_owned();
     if let Some(label) = said(primary.label.as_ref()).filter(|label| !message.contains(label)) {
         message.push_str(&format!(": {label}"));
     }
     let labels = msg.spans.iter().filter_map(|span| {
         let label = said(span.label.as_ref()).filter(|_| !span.is_primary)?;
+        let span = span.own_site();
         let line = span.line_start?;
-        let place = if span.file_name == primary.file_name {
+        let place = if span.file_name == site.file_name {
             format!("line {line}")
         } else {
             format!("{}:{line}", said(span.file_name.as_ref())?)
@@ -442,15 +467,27 @@ fn explained(msg: &Message, primary: &Span) -> String {
         Some(format!("\n  {level}: {text}{code}"))
     });
     message.extend(labels.take(3));
+    // The place is in a macro of the project. The code that uses it can be the cause.
+    if let Some(used) = site.sites().filter(|used| !used.is_foreign()).last()
+        && (&used.file_name, used.line_start) != (&site.file_name, site.line_start)
+        && let (Some(file), Some(line)) = (&used.file_name, used.line_start)
+    {
+        message.push_str(&format!("\n  {file}:{line}: the macro is used here"));
+    }
     message.extend(advice.take(3));
     message
 }
 
+/// A finding and the ID of its package.
+pub(crate) struct Found {
+    pub package: String,
+    pub row: Diagnostic,
+}
+
 /// Read each error, and the warnings of the packages `own` or of all packages. Cargo also
 /// reports the warnings of the workspace crates that `own` depends on.
-pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintResult, Error> {
+pub(crate) fn findings(output: &str, own: Option<&[String]>) -> Result<Vec<Found>, Error> {
     let mut findings = Vec::new();
-    let mut files = BTreeSet::new();
     for line in output.lines() {
         let event: Event =
             cargo_json::line(line).map_err(|_| failed("Invalid Cargo diagnostic"))?;
@@ -470,26 +507,37 @@ pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintRe
         let nowhere = Span::default();
         let span = msg.spans.iter().find(|span| span.is_primary);
         let span = span.unwrap_or(&nowhere);
-        let path = span.file_name.clone().unwrap_or_default();
-        if !path.is_empty() {
-            files.insert(path.clone());
-        }
-        findings.push(Diagnostic {
-            path,
-            line: span.line_start.unwrap_or_default(),
-            column: span.column_start.unwrap_or_default(),
-            level,
-            message: explained(msg, span),
-            rule: msg.code.code.clone().unwrap_or_default(),
+        let site = span.own_site();
+        findings.push(Found {
+            row: Diagnostic {
+                path: site.file_name.clone().unwrap_or_default(),
+                line: site.line_start.unwrap_or_default(),
+                column: site.column_start.unwrap_or_default(),
+                level,
+                message: explained(msg, span),
+                rule: msg.code.code.clone().unwrap_or_default(),
+            },
+            package: event.package_id.unwrap_or_default(),
         });
     }
     findings.sort_by(|a, b| {
         let site = |row: &Diagnostic| (row.path.clone(), row.line, row.column);
+        let (a, b) = (&a.row, &b.row);
         (site(a), &a.rule, &a.message).cmp(&(site(b), &b.rule, &b.message))
     });
     // Cargo reports a library once more for its unit tests.
-    findings.dedup();
-    Ok(LintResult::of("rust", files.len() as u32, findings))
+    findings.dedup_by(|a, b| a.row == b.row);
+    Ok(findings)
+}
+
+/// The [`findings`] as the result of a check.
+pub(crate) fn diagnostics(output: &str, own: Option<&[String]>) -> Result<LintResult, Error> {
+    let findings = findings(output, own)?.into_iter().map(|found| found.row);
+    let findings: Vec<_> = findings.collect();
+    let paths = findings.iter().map(|row| row.path.as_str());
+    let files: BTreeSet<_> = paths.filter(|path| !path.is_empty()).collect();
+    let count = files.len() as u32;
+    Ok(LintResult::of("rust", count, findings))
 }
 
 #[cfg(test)]
@@ -651,6 +699,84 @@ mod tests {
         assert_eq!(
             result.diagnostics[0].message,
             "mismatched types: expected `String`, found `u64`\n  line 21: expected because of return type\n  help: try a conversion: `.to_string()`"
+        );
+    }
+
+    /// A span as rustc prints it: each macro points at the place that used it.
+    fn expanded(label: &str, places: &[(&str, u32, u32)]) -> Value {
+        let mut outer = Value::Null;
+        for (file, line, column) in places.iter().rev() {
+            let expansion = if outer.is_null() {
+                Value::Null
+            } else {
+                json!({"span": outer, "macro_decl_name": "json!"})
+            };
+            outer = json!({"file_name": file, "line_start": line, "column_start": column,
+                "is_primary": true, "label": null, "expansion": expansion});
+        }
+        outer["label"] = json!(label);
+        outer
+    }
+
+    fn compiler_error(message: &str, code: &str, span: &Value) -> String {
+        json!({"reason":"compiler-message","package_id":"path+file:///w/crates/a#0.1.0","message":{
+            "level":"error","message":message,"code":{"code":code},"spans":[span],"children":[]}})
+        .to_string()
+    }
+
+    #[test]
+    fn an_error_in_a_macro_of_another_crate_is_at_the_code_that_used_it() {
+        const SERDE: &str = "/h/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157/src/macros.rs";
+        for (inside, places) in [
+            (
+                SERDE,
+                &[(SERDE, 279, 26), (SERDE, 57, 9), ("src/lib.rs", 5, 5)][..],
+            ),
+            (
+                "core",
+                &[
+                    ("/rustc/4fe83d837/library/core/src/macros/mod.rs", 47, 22),
+                    ("src/lib.rs", 5, 5),
+                ],
+            ),
+            (
+                "rust-src",
+                &[
+                    (
+                        r"C:\r\toolchains\1.101.0\lib\rustlib\src\rust\library\core\src\macros\mod.rs",
+                        47,
+                        22,
+                    ),
+                    ("src/lib.rs", 5, 5),
+                ],
+            ),
+        ] {
+            let span = expanded("unsatisfied trait bound", places);
+            let line = compiler_error("`Plain: Serialize` is not satisfied", "E0277", &span);
+            let found = &diagnostics(&line, None).unwrap().diagnostics[0];
+            assert_eq!(
+                (found.path.as_str(), found.line, found.column),
+                ("src/lib.rs", 5, 5),
+                "{inside}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_in_a_macro_of_the_workspace_names_the_macro_and_its_use() {
+        let span = expanded(
+            "expected `String`, found `u8`",
+            &[("src/ours.rs", 2, 53), ("src/lib.rs", 3, 14)],
+        );
+        let line = compiler_error("mismatched types", "E0308", &span);
+        let found = &diagnostics(&line, None).unwrap().diagnostics[0];
+        assert_eq!((found.path.as_str(), found.line), ("src/ours.rs", 2));
+        assert!(
+            found
+                .message
+                .ends_with("\n  src/lib.rs:3: the macro is used here"),
+            "{}",
+            found.message
         );
     }
 }

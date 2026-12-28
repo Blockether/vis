@@ -15,6 +15,8 @@
 pub mod answer;
 pub mod bridge;
 pub mod declaration;
+pub mod dependencies;
+pub mod edn;
 pub mod jvm;
 pub mod map;
 pub mod request;

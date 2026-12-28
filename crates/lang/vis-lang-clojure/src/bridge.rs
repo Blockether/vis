@@ -25,7 +25,7 @@ use vis_extension::{CallContext, Error, Result, services::ShellHandle};
 
 use crate::{
     answer::{Repl, ReplStatus, read},
-    jvm,
+    dependencies, jvm, map,
     request::{ReplOp, Verb},
     wire,
 };
@@ -229,6 +229,7 @@ pub async fn forget() {
     MAIN.with(Arc::clone).lock_owned().await.clear();
     CHECK.with(Arc::clone).lock_owned().await.clear();
     REPLS.with_borrow_mut(BTreeMap::clear);
+    dependencies::forget();
 }
 
 /// Start one JVM for `root` in the session jail and ping it.
@@ -290,6 +291,11 @@ async fn request(
         let running = task.is_running();
         let exit = task.returncode();
         let output = task.stdout().await;
+        let said = if running {
+            String::new()
+        } else {
+            task.stderr().await.unwrap_or_default()
+        };
         process.handle = Some(task.detach());
         read?;
         if let Some(answer) = wire::find_answer(&output?, &id) {
@@ -298,14 +304,7 @@ async fn request(
         if !running {
             return Err(Error::fault(
                 "clojure-process-ended",
-                format!(
-                    "The Clojure process ended before it answered {} ({}).",
-                    verb.as_str(),
-                    match exit {
-                        Some(code) => format!("exit {code}"),
-                        None => "no exit code".to_owned(),
-                    }
-                ),
+                ended(verb, exit, &said),
                 None,
             ));
         }
@@ -320,6 +319,19 @@ async fn request(
                 None,
             ));
         }
+    }
+}
+
+/// Why there is no answer. The log names the cause, such as a missing `java`.
+fn ended(verb: Verb, exit: Option<i32>, log: &str) -> String {
+    let exit = exit.map_or_else(|| "no exit code".to_owned(), |code| format!("exit {code}"));
+    let verb = verb.as_str();
+    let said = format!("The Clojure process ended before it answered {verb} ({exit}).");
+    let log = map::brief_log(log.trim().to_owned(), 1000);
+    if log.is_empty() {
+        said
+    } else {
+        format!("{said}\n{log}")
     }
 }
 
@@ -376,7 +388,19 @@ async fn session(cx: &CallContext) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lane, Repl, ReplOp, ReplStatus, Verb, in_flight};
+    use super::{Lane, Repl, ReplOp, ReplStatus, Verb, ended, in_flight};
+
+    #[test]
+    fn a_jvm_that_cannot_start_says_why() {
+        let log = "vis-lang-clojure: could not find the Java executable\n";
+        let said = ended(Verb::Ping, Some(127), log);
+        assert_eq!(
+            said,
+            "The Clojure process ended before it answered ping (exit 127).\n\
+             vis-lang-clojure: could not find the Java executable"
+        );
+        assert!(ended(Verb::Ping, None, "").ends_with("(no exit code)."));
+    }
 
     #[test]
     fn a_lint_and_a_test_run_use_different_jvms() {

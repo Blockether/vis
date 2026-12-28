@@ -14,7 +14,7 @@ use vis_lang::fs::PathExt as _;
 use vis_extension::{CallContext, Error};
 use vis_lang::TestResult;
 
-use crate::{bytecode::Bytecode, coverage, errors, interpreter, junit, shell};
+use crate::{bytecode::Bytecode, coverage, errors, junit, shell};
 
 /// How much of the run's own output a result keeps.
 pub const OUTPUT_TAIL: usize = 4000;
@@ -28,6 +28,8 @@ pub const RUN_TIMEOUT: Duration = Duration::from_secs(900);
 /// What one call asks the run for.
 #[derive(Debug)]
 pub struct Options<'a> {
+    /// The argv prefix that starts the interpreter of the project.
+    pub python: &'a [String],
     /// Test files or directories; empty means pytest's own discovery.
     pub paths: &'a [String],
     /// Project directory the run starts in.
@@ -89,7 +91,6 @@ fn workspace(base: &Path) -> Result<PathBuf, Error> {
 /// One pytest run, as the start of a test run.
 async fn attempt(
     cx: &CallContext,
-    python: &[String],
     options: &Options<'_>,
     workspace: &Path,
     bytecode: &Path,
@@ -99,7 +100,7 @@ async fn attempt(
     let mut call = vis_lang::run(
         cx,
         argv(
-            python,
+            options.python,
             options.paths,
             options.keyword,
             options.max_failures,
@@ -132,9 +133,11 @@ async fn attempt(
         return Ok(Some(result));
     }
     if measured && output.contains("No module named coverage") {
+        crate::provision::forget(options.python, "coverage");
         return Ok(None);
     }
     if output.contains("No module named pytest") {
+        crate::provision::forget(options.python, "pytest");
         return Err(errors::missing(format!(
             "pytest is not installed. {INSTALL_HINT}"
         )));
@@ -173,15 +176,15 @@ pub async fn run(
     options: &Options<'_>,
     measured: bool,
 ) -> Result<TestResult, Error> {
-    let python = interpreter::command(cx, options.root).await?;
-    crate::provision::ensure(cx, options.root, &python, "pytest", "pytest").await?;
+    let python = options.python;
+    crate::provision::ensure(cx, options.root, python, "pytest", "pytest").await?;
     if measured {
         // A failed coverage install still runs the tests and says why.
-        let _ = crate::provision::ensure(cx, options.root, &python, "coverage", "coverage").await;
+        let _ = crate::provision::ensure(cx, options.root, python, "coverage", "coverage").await;
     }
     let workspace = workspace(&cx.temp_dir().await?)?;
     let bytecode = Bytecode::take(&shell::session_scratch(cx).await?, &workspace);
-    let result = run_in(cx, &python, options, &workspace, bytecode.path(), measured).await;
+    let result = run_in(cx, options, &workspace, bytecode.path(), measured).await;
     // A run that Vis stopped can still write into the folder.
     if result.is_ok() {
         bytecode.keep();
@@ -192,15 +195,13 @@ pub async fn run(
 
 async fn run_in(
     cx: &CallContext,
-    python: &[String],
     options: &Options<'_>,
     workspace: &Path,
     bytecode: &Path,
     measured: bool,
 ) -> Result<TestResult, Error> {
-    let Some(mut result) = attempt(cx, python, options, workspace, bytecode, measured).await?
-    else {
-        let mut plain = attempt(cx, python, options, workspace, bytecode, false)
+    let Some(mut result) = attempt(cx, options, workspace, bytecode, measured).await? else {
+        let mut plain = attempt(cx, options, workspace, bytecode, false)
             .await?
             .ok_or_else(|| errors::failed("pytest wrote no report"))?;
         let why = format!("coverage.py is not installed. {COVERAGE_HINT}");
@@ -211,7 +212,7 @@ async fn run_in(
         return Ok(result);
     }
     let target = workspace.join(coverage::REPORT);
-    let written = vis_lang::run(cx, coverage_argv(python, &target))
+    let written = vis_lang::run(cx, coverage_argv(options.python, &target))
         .cwd(options.root)
         .timeout(RUN_TIMEOUT)
         .env(

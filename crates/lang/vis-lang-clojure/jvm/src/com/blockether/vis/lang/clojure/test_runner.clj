@@ -150,6 +150,12 @@
                  "skipped" (count all)
                  "failures" []}))
 
+            ;; `requiring-resolve` needs Clojure 1.10, and the project can have an older one.
+            load-var
+            (fn [sym]
+              (require (symbol (namespace sym)))
+              (resolve sym))
+
             all-ct
             (mapcat (fn [n]
                       (filter (fn [v]
@@ -268,10 +274,10 @@
                         (- (count all-lt) (count selected))
 
                         lt-suite
-                        (requiring-resolve (quote lazytest.suite/suite))
+                        (load-var (quote lazytest.suite/suite))
 
                         run-suite
-                        (requiring-resolve (quote lazytest.runner/filter-and-run))
+                        (load-var (quote lazytest.runner/filter-and-run))
 
                         var->suite
                         (fn [v]
@@ -302,7 +308,7 @@
                                        {:output []})))
 
                         rseq
-                        (requiring-resolve (quote lazytest.results/result-seq))
+                        (load-var (quote lazytest.results/result-seq))
 
                         trees
                         (mapv (fn [v]
@@ -318,10 +324,10 @@
                                 results)
 
                         suite-result?
-                        (requiring-resolve (quote lazytest.suite/suite-result?))
+                        (load-var (quote lazytest.suite/suite-result?))
 
                         ex-failed?
-                        (try (requiring-resolve (quote lazytest.expectation-failed/ex-failed?))
+                        (try (load-var (quote lazytest.expectation-failed/ex-failed?))
                              (catch Exception _ nil))
 
                         ;; Each test-case result with the docs of the suites above
@@ -1085,6 +1091,8 @@
                      :aliases (extra-aliases arg)
                      :coverage (when-let [c (get arg "coverage")]
                                  {:prefixes (if (map? c) (->str-vec (get c "prefixes")) [])})
+                     ;; The live REPL has an old classpath, so do not reuse it.
+                     :clean? (true? (get arg "clean"))
                      ;; Variables a `before` op hook added to this call; nil unsets one.
                      :env (not-empty (get arg "env"))
                      ;; The caller's budget for the run; the default budget without one.
@@ -1754,7 +1762,8 @@
     (cond
       (seq unknown) {:error (str "unknown deps.edn aliases: " (pr-str (vec unknown)))}
       (nil? picked)
-      {:error
+      {:no-runner? (empty? candidates)
+       :error
        (if (seq candidates)
          (str "multiple executable test runners "
               (pr-str (vec candidates))
@@ -1801,18 +1810,27 @@
                             (next cmds)
                             (assoc :cmds cmds)))))))
 
+(def ^:private lein-test {:tool :lein :cmd ["lein" "test"] :selectors? false})
+
 (defn- cli-command-for
   "Choose the project's executable test command and translate supported focus.
    aliases add classpath or select a runner; a declared :test is retained, not
-   invented. Unsupported focus is refused before any process starts."
+   invented. Unsupported focus is refused before any process starts. A deps.edn
+   without a test runner leaves the tests to a project.clj beside it."
   [root sel aliases]
   (let [present? (fn [n]
                    (.isFile (io/file root n)))]
-    (cond (present? "deps.edn") (try (deps-command root sel aliases)
-                                     (catch Exception e
-                                       {:error (str "cannot read test runner configuration: "
-                                                    (ex-message e))}))
-          (present? "project.clj") {:tool :lein :cmd ["lein" "test"] :selectors? false}
+    (cond (present? "deps.edn") (let [plan (try (deps-command root sel aliases)
+                                                (catch Exception e
+                                                  {:error
+                                                   (str "cannot read test runner configuration: "
+                                                        (ex-message e))}))]
+                                  (if (and (:no-runner? plan)
+                                           (empty? aliases)
+                                           (present? "project.clj"))
+                                    lein-test
+                                    plan))
+          (present? "project.clj") lein-test
           (present? "bb.edn") {:tool :bb :cmd ["bb" "test"] :selectors? false}
           :else nil)))
 
@@ -2564,8 +2582,9 @@
          ;; reuses a REPL. A call reuses only a REPL started with the same variables,
          ;; also when it has none: any other REPL runs another env, so the clean JVM
          ;; runs. A REPL attached from outside has no fingerprint and counts as none.
+         ;; `clean` says that the dependencies changed after the REPL started.
          port
-         (when-not (or cljs? (:coverage norm))
+         (when-not (or cljs? (:coverage norm) (:clean? norm))
            (let [repl (repl-manager/live-repl-for-dir session-id eff-root)]
              (when (= (host/env-fingerprint (host/call-env-values (:env norm)))
                       (or (:env-fingerprint repl) {}))

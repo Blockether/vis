@@ -18,8 +18,8 @@ pub mod environment;
 pub mod errors;
 pub mod interpreter;
 pub mod junit;
+mod manifest;
 mod mypy_cache;
-pub mod policy;
 pub mod project;
 pub mod provision;
 pub mod pytest;
@@ -30,6 +30,7 @@ pub mod scanner;
 pub mod shell;
 pub mod tools;
 mod typecheck;
+mod version;
 
 use serde_json::{Value, json};
 use vis_extension::Extension;
@@ -49,8 +50,8 @@ fn metadata() -> Value {
         "category": "tools",
         "alias": "py",
         "settings": [{
-            "id": "sync_dependencies", "label": "Sync Python project dependencies",
-            "type": "boolean", "default": false, "scopes": ["global"]
+            "id": environment::SETTING, "label": "Install Python project dependencies",
+            "type": "boolean", "default": true, "scopes": ["global"]
         }],
         "permissions": {
             "files": [{

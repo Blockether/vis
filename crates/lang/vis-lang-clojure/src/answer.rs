@@ -105,6 +105,9 @@ pub struct Tested {
     pub output: String,
     #[serde(deserialize_with = "or_default")]
     pub error: String,
+    /// What the library did in another way than asked, such as an alias that did not apply.
+    #[serde(deserialize_with = "or_default")]
+    pub note: String,
     #[serde(deserialize_with = "rows")]
     pub failures: Vec<Failure>,
     /// `None` when the call asked for none.

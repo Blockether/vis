@@ -434,7 +434,8 @@ fn grant_tool_caches(
         return;
     };
     for cache in tool_caches::candidates(&home, tool_caches::Os::HOST, env) {
-        grant_cache(policy, &home, state, &cache);
+        let is_wanted = !cache.path.is_dir() && tool_caches::is_wanted(&cache, env);
+        grant_cache(policy, &home, state, &cache, is_wanted);
     }
 }
 
@@ -455,7 +456,7 @@ fn grant_user_cache(
         {
             cache_not_made(&cache.path, &error);
         }
-        grant_cache(policy, &home, state, &cache);
+        grant_cache(policy, &home, state, &cache, false);
     }
 }
 
@@ -467,10 +468,17 @@ fn cache_not_made(path: &Path, error: &io::Error) {
     );
 }
 
-/// Grant one cache folder that exists and that no root or deny rule covers.
-fn grant_cache(policy: &mut Policy, home: &Path, state: &Path, cache: &tool_caches::Cache) {
+/// Grant one cache folder that exists and that no root or deny rule covers. A missing folder
+/// is made first when `is_wanted`.
+fn grant_cache(
+    policy: &mut Policy,
+    home: &Path,
+    state: &Path,
+    cache: &tool_caches::Cache,
+    is_wanted: bool,
+) {
     // Most tools are not installed. Do not look for the parents of a folder that is not there.
-    if !cache.path.is_dir() {
+    if !is_wanted && !cache.path.is_dir() {
         return;
     }
     let Ok(path) = real_or_missing(&cache.path) else {
@@ -486,11 +494,13 @@ fn grant_cache(policy: &mut Policy, home: &Path, state: &Path, cache: &tool_cach
         .iter()
         .chain(&policy.deny_write)
         .any(|rule| rule.covers(&path));
-    if declared
-        || denied
-        || !path.is_dir()
-        || !vis_policy::extension_grant_permitted(&path, home, state)
-    {
+    if declared || denied || !vis_policy::extension_grant_permitted(&path, home, state) {
+        return;
+    }
+    if is_wanted && let Err(error) = fs::create_dir_all(&path) {
+        cache_not_made(&path, &error);
+    }
+    if !path.is_dir() {
         return;
     }
     policy.no_search.push(path.clone());
@@ -631,6 +641,35 @@ mod tests {
             !declared.read_write.contains(&home.join(".npm")),
             "the declared access wins"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_of_a_program_on_path_is_made_for_its_first_install() {
+        let dir = temp_home("first-install");
+        let (home, state, bin) = (dir.join("home"), dir.join("state"), dir.join("bin"));
+        for folder in [&home, &state, &bin] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        for program in ["poetry", "lein"] {
+            fs::write(bin.join(program), "").unwrap();
+        }
+        let env = |name: &str| match name {
+            "PATH" => Some(bin.clone().into_os_string()),
+            "POETRY_CACHE_DIR" => Some(home.join("poetry").into_os_string()),
+            _ => None,
+        };
+        let mut p = Policy {
+            deny_write: vec![resolve_rule("~/poetry", &dir, &home).unwrap()],
+            ..Policy::default()
+        };
+        grant_tool_caches(&mut p, &home, &state, &env);
+        let made = home.join(".lein/self-installs");
+        assert!(made.is_dir() && p.read_write.contains(&made));
+        assert!(p.read_only.contains(&home.join(".lein")));
+        assert!(!home.join("poetry").exists(), "a deny rule makes nothing");
+        assert!(!home.join(".npm").exists(), "npm is not on PATH");
         fs::remove_dir_all(dir).unwrap();
     }
 

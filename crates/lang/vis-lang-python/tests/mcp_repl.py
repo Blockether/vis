@@ -114,7 +114,7 @@ source = 'import os\nvalue: int = "wrong"\n'
 check_file.write_text(source)
 r = await py.check(paths=str(check_file))
 assert any(d['rule'] == 'F401' for d in r['diagnostics']), r
-assert 'type check skipped' in r['chosen_by'] and 'type check skipped' in r['text'], r
+assert 'types NOT checked' in r['chosen_by'] and r['text'].startswith('Types NOT checked'), r
 if __import__('os').name != 'nt':
     checker = Path('.venv/bin/mypy')
     checker.write_text('#!/bin/sh\nprintf \'%s\\n\' \'{"file":"check file.py","line":2,"column":13,"severity":"error","message":"wrong type","code":"assignment"}\'\nexit 1\n')
@@ -241,12 +241,8 @@ except Exception as exc:
     assert 'not running' in str(exc), exc
 else:
     raise AssertionError('eval replaced a stopped interpreter')
-try:
-    await py.repl_start(upgrade=True)
-except Exception as exc:
-    assert 'sync' in str(exc), exc
-else:
-    raise AssertionError('upgrade accepted without opt-in')
+assert (await py.repl_start(upgrade=True))['is_running']
+assert not (await py.repl_stop())['is_running']
 print('interrupted, kept state, stopped')""")
 
 

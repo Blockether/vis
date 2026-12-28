@@ -466,9 +466,13 @@ async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part
     };
     let mut argv = vec![eslint, "--format".into(), "json".into()];
     let args = script_args(&lint_line(root), "eslint").filter(|args| !args.is_empty());
+    let is_whole = args.is_none();
     argv.extend(args.unwrap_or_else(|| vec![".".into()]));
     let output = invoke(cx, root, argv, timeout).await?;
     let (files, mut diagnostics) = eslint_findings(root, &output);
+    if is_whole {
+        diagnostics = without_ignored(cx, root, diagnostics).await;
+    }
     diagnostics.extend(saw_files("ESLint", files, &diagnostics));
     Ok(Part {
         files,
@@ -477,6 +481,32 @@ async fn eslint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part
         ran: vec!["ESLint".into()],
         ..Part::default()
     })
+}
+
+/// Drop the findings in files that Git ignores, such as build output. ESLint and Biome read
+/// these files when nobody names others, and Oxlint does not. Only findings start Git.
+async fn without_ignored(
+    cx: &CallContext,
+    root: &Path,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let paths: HashSet<&str> = diagnostics.iter().map(|row| row.path.as_str()).collect();
+    let paths: Vec<_> = paths.into_iter().filter(|path| !path.is_empty()).collect();
+    if paths.is_empty() {
+        return diagnostics;
+    }
+    let listed = vis_lang::run(cx, ["git", "check-ignore", "-z", "--stdin"])
+        .cwd(root)
+        .stdin(paths.join("\0"))
+        .await;
+    // Without Git or a repository, no file is ignored.
+    if let Ok(listed) = listed
+        && listed.is_ok()
+    {
+        let ignored: HashSet<&str> = listed.out.split('\0').collect();
+        diagnostics.retain(|row| row.path.is_empty() || !ignored.contains(row.path.as_str()));
+    }
+    diagnostics
 }
 
 async fn oxlint(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part> {
@@ -622,7 +652,8 @@ async fn biome(cx: &CallContext, root: &Path, timeout: Duration) -> Result<Part>
     };
     let argv = vec![biome, "lint".into(), "--reporter=json".into(), ".".into()];
     let output = invoke(cx, root, argv, timeout).await?;
-    let (files, mut diagnostics) = biome_findings(root, &output);
+    let (files, diagnostics) = biome_findings(root, &output);
+    let mut diagnostics = without_ignored(cx, root, diagnostics).await;
     diagnostics.extend(saw_files("Biome", files, &diagnostics));
     Ok(Part {
         files,
@@ -744,6 +775,7 @@ async fn script(
     let whole = [manager, "run", "--silent", name]
         .map(str::to_owned)
         .to_vec();
+    let mut bins = Vec::new();
     let argv = match plan(line) {
         Script::Covered => {
             return Ok(Part {
@@ -759,7 +791,13 @@ async fn script(
                 ..Part::default()
             });
         }
-        // Like `npm run`, it finds the programs of the project.
+        // Like `npm run`, it finds the programs of the project, but npm does not start.
+        Script::Rest(steps) if cfg!(unix) && manager == "npm" => {
+            bins = scope(root)
+                .map(|dir| dir.join("node_modules/.bin"))
+                .collect();
+            vec!["sh".into(), "-c".into(), steps]
+        }
         Script::Rest(steps) if manager == "npm" => {
             vec![
                 "npm".into(),
@@ -771,7 +809,7 @@ async fn script(
         }
         Script::Rest(_) | Script::Run => whole,
     };
-    let output = invoke(cx, root, argv, timeout).await?;
+    let output = invoke_with(cx, root, argv, timeout, &bins).await?;
     Ok(Part {
         diagnostics: script_findings(root, &shown, &output),
         commands: vec![output.command],
@@ -868,9 +906,21 @@ async fn invoke(
     argv: Vec<String>,
     timeout: Duration,
 ) -> Result<ToolRun> {
-    let launch = runtime::launch(cx, root, "node").await?;
+    invoke_with(cx, root, argv, timeout, &[]).await
+}
+
+/// [`invoke`] with the folders `bins` first on `PATH`.
+async fn invoke_with(
+    cx: &CallContext,
+    root: &Path,
+    argv: Vec<String>,
+    timeout: Duration,
+    bins: &[PathBuf],
+) -> Result<ToolRun> {
+    let mut launch = runtime::launch(cx, root, "node").await?;
+    launch.put_first(bins);
     let mut run = vis_lang::run(cx, argv).cwd(root).timeout(timeout);
-    if let Some((name, value)) = launch.env() {
+    for (name, value) in launch.env() {
         run = run.env(name, value);
     }
     Ok(run.await?)

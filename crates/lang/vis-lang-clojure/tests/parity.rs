@@ -402,3 +402,20 @@ fn refresh_refuses_missing_or_malformed_namespace_names() {
         assert!(request::ask("repl_refresh", &read(args), &Plan::default()).is_err());
     }
 }
+
+#[test]
+fn an_install_is_on_unless_the_person_turns_it_off() {
+    let declared = vis_lang_clojure::declaration();
+    let setting = &declared["settings"][0];
+    assert_eq!(setting["id"], vis_lang_clojure::dependencies::SETTING);
+    assert_eq!(setting["type"], "boolean");
+    assert_eq!(setting["default"], true);
+    assert_eq!(setting["scopes"], json!(["global"]));
+}
+
+#[test]
+fn tests_after_a_dependency_change_ask_for_a_clean_jvm() {
+    let ask = request::ask("run_tests", &Args::default(), &Plan::default()).unwrap();
+    assert!(ask.arg.get("clean").is_none());
+    assert_eq!(ask.in_clean_jvm().arg["clean"], true);
+}

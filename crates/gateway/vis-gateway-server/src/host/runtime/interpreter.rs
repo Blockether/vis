@@ -13,6 +13,7 @@ use std::{
 };
 use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter, exit};
 use vis_guest::runtime::package::Interpreter;
+pub(super) use vis_python_runtime::virtualenv;
 #[cfg(windows)]
 pub(super) use vis_python_runtime::windows::prepare_shell;
 use vis_python_runtime::{PROBE, decode};
@@ -437,11 +438,11 @@ struct Candidate {
     launcher: bool,
 }
 
+/// The first folder wins, as in a terminal. The names order the programs of one folder.
 fn names_in(names: &[&str], dirs: &[PathBuf]) -> Vec<Candidate> {
-    names
-        .iter()
-        .flat_map(|name| {
-            dirs.iter().map(move |dir| Candidate {
+    dirs.iter()
+        .flat_map(|dir| {
+            names.iter().map(move |name| Candidate {
                 path: dir.join(name),
                 launcher: *name == "py.exe",
             })
@@ -478,7 +479,7 @@ fn search(kind: Kind<'_>) -> Vec<Candidate> {
         dirs.extend(framework);
         dirs.push(PathBuf::from("/usr/bin"));
         names_in(
-            &["python3.14", "python3.13", "python3.12", "python3"],
+            &["python3", "python3.14", "python3.13", "python3.12"],
             &dirs,
         )
     }
@@ -799,31 +800,31 @@ mod tests {
     }
 
     #[test]
-    fn probes_by_name_then_by_directory_and_skips_an_old_python() {
-        let dirs = [PathBuf::from("path"), PathBuf::from("fallback")];
-        let names = ["python3.14", "python3.12", "python3"];
-        let candidates = names_in(&names, &dirs);
-        let mut visited = Vec::new();
-        let chosen = select(Kind::Python, SYSTEM, [3, 12, 0], candidates, |candidate| {
-            visited.push(candidate.path.clone());
-            Ok(match visited.len() {
-                2 => Some(info([3, 9, 6], true)),
-                4 => Some(info([3, 12, 1], false)),
-                _ => None,
+    fn the_first_python_on_path_wins_and_an_old_one_is_skipped() {
+        let dirs = [PathBuf::from("path"), PathBuf::from("later")];
+        let names = ["python3", "python3.14"];
+        let choose = |found: &[(&str, &str, [u32; 3])]| {
+            let candidates = names_in(&names, &dirs);
+            let mut chosen = None;
+            select(Kind::Python, SYSTEM, [3, 12, 0], candidates, |candidate| {
+                let version = found
+                    .iter()
+                    .find(|(dir, name, _)| candidate.path == Path::new(dir).join(name));
+                chosen = Some(candidate.path.clone());
+                Ok(version.map(|(_, _, version)| info(*version, true)))
             })
-        })
-        .unwrap();
+            .unwrap();
+            chosen.unwrap()
+        };
+        let newer = ("later", "python3.14", [3, 14, 0]);
         assert_eq!(
-            visited,
-            [
-                dirs[0].join(names[0]),
-                dirs[1].join(names[0]),
-                dirs[0].join(names[1]),
-                dirs[1].join(names[1])
-            ]
+            choose(&[("path", "python3", [3, 12, 1]), newer]),
+            dirs[0].join("python3")
         );
-        assert_eq!(chosen.version(), [3, 12, 1]);
-        assert!(matches!(chosen, SystemInterpreter::Python(info) if !info.gil));
+        assert_eq!(
+            choose(&[("path", "python3", [3, 9, 6]), newer]),
+            dirs[1].join("python3.14")
+        );
     }
 
     #[test]

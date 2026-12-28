@@ -86,23 +86,32 @@ except for [runtime grants](#runtime-grants), [tool caches](#tool-caches), and V
 
 ### Tool caches
 
-Vis grants existing caches automatically. It reads overrides from the gateway environment. Caches
-are writable except rustup and skipped in default searches.
+Vis grants these caches automatically, so that a session can install dependencies. It makes a
+missing folder when the program is on `PATH`. It reads overrides from the gateway environment.
+Caches are writable and skipped in default searches.
 
 | Tool | Directory | Override |
 | --- | --- | --- |
 | npm | `~/.npm`, or `%LOCALAPPDATA%\npm-cache` on Windows | `npm_config_cache` |
 | pnpm | `~/Library/pnpm/store`, `~/.local/share/pnpm/store`, or `%LOCALAPPDATA%\pnpm\store` | `npm_config_store_dir`, `PNPM_STORE_DIR` |
-| Yarn | Platform cache and `~/.yarn/berry/cache` | `YARN_CACHE_FOLDER` |
+| Yarn | Platform cache and `~/.yarn/berry`, or `%LOCALAPPDATA%\Yarn\Berry` on Windows | `YARN_CACHE_FOLDER`, `YARN_GLOBAL_FOLDER` |
 | Bun | `~/.bun/install/cache` | `BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL` |
 | Deno | `~/.deno` and platform cache | `DENO_DIR` |
 | uv | `~/.cache/uv`, or `%LOCALAPPDATA%\uv\cache` on Windows | `UV_CACHE_DIR` |
 | pip | Platform pip cache | `PIP_CACHE_DIR` |
+| Poetry | Platform `pypoetry` cache, with the virtualenvs in it | `POETRY_CACHE_DIR` |
+| Pipenv | Platform `pipenv` cache | `PIPENV_CACHE_DIR` |
 | Cargo | `~/.cargo/registry` and `~/.cargo/git` | `CARGO_HOME` |
-| rustup | `~/.rustup` (read-only) | `RUSTUP_HOME` |
 | Go | `~/go/pkg/mod` | `GOMODCACHE`, `GOPATH` |
-| Maven | `~/.m2/repository` | |
+| Maven | `~/.m2/repository` and `~/.m2/wrapper` | |
+| Clojure Git libraries | `~/.gitlibs` | `GITLIBS` |
+| Leiningen | `~/.lein/self-installs` | `LEIN_HOME` |
+| nvm | `versions`, `alias` and `.cache` in `~/.nvm` | `NVM_DIR` |
 | Gradle | `~/.gradle/caches` | `GRADLE_USER_HOME` |
+
+A session can read and run the versions that these managers installed, but not change them:
+rustup, nvm, pyenv, asdf, mise, fnm, Volta, SDKMAN and the rest of `~/.lein`. Their variables,
+such as `RUSTUP_HOME` or `PYENV_ROOT`, name other folders.
 
 | Platform | Cache base |
 | --- | --- |
@@ -161,7 +170,7 @@ in managed children.
 
 | Jail | Child environment |
 | --- | --- |
-| On | `HOME`, a `PATH` of `~/.cargo/bin`, the gateway `PATH`, Homebrew and `/usr/bin:/bin`, gateway variables without secret, proxy, loader or `VIS_*` names (such as `JAVA_HOME`, `LANG`, `TZ`), project values (`.env`, `.env.local`, top-level `environment:`), and session proxy and CA variables |
+| On | `HOME`, a `PATH` of the project `.venv`, `~/.cargo/bin`, the gateway `PATH`, Homebrew and `/usr/bin:/bin`, gateway variables without secret, proxy, loader or `VIS_*` names (such as `JAVA_HOME`, `LANG`, `TZ`), project values (`.env`, `.env.local`, top-level `environment:`), and session proxy and CA variables |
 | Off | Gateway environment with project overrides |
 
 The gateway environment includes your [login shell environment](gateway-service.md#login-shell-environment).

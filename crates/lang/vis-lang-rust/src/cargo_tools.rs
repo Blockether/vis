@@ -1,8 +1,9 @@
 //! Run Cargo in the project without starting the REPL.
 use crate::{
     cargo_json::{self, Event, Metadata, Reason, TargetKind},
-    checks::{diagnostics, directory},
+    checks::{Found, diagnostics, directory, findings},
     errors::failed,
+    toolchain,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -163,7 +164,7 @@ impl CargoArgs {
         {
             return Err(error);
         }
-        Ok(done)
+        toolchain::checked(done)
     }
 
     async fn run(&self, cx: &CallContext, argv: Vec<String>) -> Result<ToolRun, Error> {
@@ -314,8 +315,11 @@ impl Tool for CheckTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
-            let (done, own) = vis_lang::join(args.lint(cx), args.own_packages(cx)).await;
-            let (done, own) = (done?, own?);
+            let attempt = async || {
+                let (done, own) = vis_lang::join(args.lint(cx), args.own_packages(cx)).await;
+                Ok((done?, own?))
+            };
+            let ((done, own), prepared) = toolchain::ready(cx, &args.cwd, attempt).await?;
             let parsed = CargoOutput::parse(&done.out);
             let mut result = diagnostics(&parsed.messages, own.as_deref())?;
             if !done.is_ok() && result.errors == 0 {
@@ -332,7 +336,7 @@ impl Tool for CheckTool {
                 "cargo clippy (types and lint, without tests)"
             }
             .into();
-            crate::encoded(result)
+            vis_extension::encode_result(vis_lang::present(result).noted(&prepared))
         })
     }
 }
@@ -356,7 +360,15 @@ impl Tool for TestTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
-            run_tests(cx, args).await
+            let attempt = async || run_tests(cx, &args).await;
+            let ((done, asked), prepared) = toolchain::ready(cx, &args.cargo.cwd, attempt).await?;
+            let result = test_result(&done);
+            let headline = headline(&args, &asked, &done, &result);
+            let mut shown = vis_lang::present(result);
+            if let Some(headline) = headline {
+                replace_headline(&mut shown.text, &headline);
+            }
+            vis_extension::encode_result(shown.noted(&prepared))
         })
     }
 }
@@ -382,7 +394,8 @@ fn scope_args(argv: &mut Vec<String>, flags: impl IntoIterator<Item = String>) {
     argv.splice(pos..pos, flags);
 }
 
-async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
+/// Run the tests. Also returns the names of the packages that the command selects.
+async fn run_tests(cx: &CallContext, args: &TestArgs) -> Result<(ToolRun, Vec<String>), Error> {
     let mut argv = args.argv()?;
     let cwd = directory(cx, &args.cargo.cwd).await?;
     if !args.paths.0.is_empty() {
@@ -400,10 +413,75 @@ async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
         scope_args(&mut argv, args.targets(&meta, &cwd)?);
     }
     let limit = crate::tools::limit(args.cargo.timeout)?;
-    let done = args
-        .cargo
-        .checked_target(run(cx, argv).cwd(cwd).timeout(limit).await?)?;
-    crate::encoded(test_result(&done))
+    let asked = asked_packages(&argv);
+    let done = run(cx, argv).cwd(cwd).timeout(limit).await?;
+    Ok((args.cargo.checked_target(done)?, asked))
+}
+
+fn asked_packages(argv: &[String]) -> Vec<String> {
+    let flags = argv.iter().take_while(|word| *word != "--");
+    let specs = flags.filter_map(|word| word.strip_prefix("--package="));
+    specs
+        .map(|spec| cargo_json::package_name(spec).to_owned())
+        .collect()
+}
+
+/// Why no test ran, when the shared text cannot say it.
+fn headline(
+    args: &TestArgs,
+    asked: &[String],
+    done: &ToolRun,
+    result: &TestResult,
+) -> Option<String> {
+    if result.total > 0 {
+        return None;
+    }
+    if !done.is_ok() {
+        return does_not_compile(
+            asked,
+            &compile_errors(&CargoOutput::parse(&done.out).messages),
+        );
+    }
+    if args.keyword.is_empty() || result.skipped > 0 {
+        return None;
+    }
+    let keyword = &args.keyword;
+    Some(if args.exact {
+        format!("No tests ran: no test has the full name {keyword:?}.")
+    } else {
+        format!("No tests ran: no test matches the keyword {keyword:?}.")
+    })
+}
+
+/// Name the packages with the errors: they can be others than the tested ones.
+fn does_not_compile(asked: &[String], errors: &[Found]) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for error in errors {
+        *counts
+            .entry(cargo_json::package_name(&error.package))
+            .or_default() += 1;
+    }
+    let is_asked = |name: &str| asked.is_empty() || asked.iter().any(|asked| asked == name);
+    let packages: Vec<_> = counts
+        .iter()
+        .filter(|(name, _)| !name.is_empty())
+        .map(|(name, count)| {
+            let noun = if *count == 1 { "error" } else { "errors" };
+            let relation = if is_asked(name) {
+                String::new()
+            } else {
+                format!(" (a dependency of {})", asked.join(" or "))
+            };
+            format!("{count} {noun} in {name}{relation}")
+        })
+        .collect();
+    (!packages.is_empty()).then(|| format!("Does not compile: {}", packages.join(", ")))
+}
+
+/// Put `headline` in place of the first sentence. The time after it stays.
+fn replace_headline(text: &mut String, headline: &str) {
+    let end = text.find(" · ").or_else(|| text.find('\n'));
+    text.replace_range(..end.unwrap_or(text.len()), headline);
 }
 
 pub struct BuildTool;
@@ -425,8 +503,10 @@ impl Tool for BuildTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
-            let done = args.run(cx, args.argv("build")).await?;
-            crate::encoded(build_result(&args, &done)?)
+            let attempt = async || args.run(cx, args.argv("build")).await;
+            let (done, prepared) = toolchain::ready(cx, &args.cwd, attempt).await?;
+            let result = build_result(&args, &done)?;
+            vis_extension::encode_result(vis_lang::present(result).noted(&prepared))
         })
     }
 }
@@ -571,12 +651,17 @@ fn test_result(done: &ToolRun) -> TestResult {
     result
 }
 
+fn compile_errors(messages: &str) -> Vec<Found> {
+    let mut found = findings(messages, None).unwrap_or_default();
+    found.retain(|found| found.row.level == vis_lang::Level::Error);
+    found
+}
+
 /// The errors of tests that do not compile.
 fn unbuilt(messages: &str) -> Vec<TestFailure> {
-    let rows = diagnostics(messages, None).map_or_else(|_| Vec::new(), |lint| lint.diagnostics);
-    rows.into_iter()
-        .filter(|row| row.level == vis_lang::Level::Error)
-        .map(|row| TestFailure {
+    compile_errors(messages)
+        .into_iter()
+        .map(|Found { row, .. }| TestFailure {
             test: row.rule,
             path: row.path,
             line: row.line,
@@ -926,6 +1011,77 @@ mod tests {
         assert!(result.output.contains("error: type mismatch"));
         assert!(!result.output.contains("compiler-message"));
         assert_eq!(result.failures[0].message, "type mismatch");
+    }
+
+    fn shown(given: Value, exit_code: i32, out: &str) -> String {
+        let args: TestArgs = vis_extension::decode_args(given).unwrap();
+        let done = ToolRun {
+            exit_code,
+            out: out.into(),
+            ..Default::default()
+        };
+        let asked = asked_packages(&args.argv().unwrap());
+        let result = test_result(&done);
+        let headline = headline(&args, &asked, &done, &result);
+        let mut text = vis_lang::present(result).text;
+        if let Some(headline) = headline {
+            replace_headline(&mut text, &headline);
+        }
+        text
+    }
+
+    #[test]
+    fn a_compile_error_names_the_package_that_has_it() {
+        let error = |package: &str, line: u32| {
+            json!({"reason":"compiler-message","package_id":format!("path+file:///w/crates/{package}#0.1.0"),
+                "message":{"level":"error","message":"mismatched types","code":{"code":"E0308"},"spans":[
+                {"is_primary":true,"file_name":format!("crates/{package}/src/lib.rs"),"line_start":line,"column_start":5}]}})
+            .to_string()
+        };
+        // Cargo reports a library once more for its unit tests.
+        let core = [error("core", 4), error("core", 9), error("core", 9)].join("\n");
+        let first = |given: Value, out: &str| {
+            let text = shown(given, 101, out);
+            text.lines().next().unwrap().to_owned()
+        };
+        assert_eq!(
+            first(json!({"package": "top"}), &core),
+            "Does not compile: 2 errors in core (a dependency of top) · <1ms"
+        );
+        assert_eq!(
+            first(json!({"package": "core@0.1.0"}), &core),
+            "Does not compile: 2 errors in core · <1ms"
+        );
+        assert_eq!(
+            first(json!({}), &core),
+            "Does not compile: 2 errors in core · <1ms"
+        );
+        assert_eq!(
+            first(
+                json!({"package": ["top", "low"]}),
+                &[core, error("low", 1)].join("\n")
+            ),
+            "Does not compile: 2 errors in core (a dependency of top or low), 1 error in low · <1ms"
+        );
+    }
+
+    #[test]
+    fn a_keyword_that_matches_nothing_says_so() {
+        let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n";
+        let text = shown(json!({"keyword": "ledgr"}), 0, none);
+        assert!(
+            text.starts_with("No tests ran: no test matches the keyword \"ledgr\"."),
+            "{text}"
+        );
+        let text = shown(json!({"keyword": "ledger", "exact": true}), 0, none);
+        assert!(
+            text.contains("no test has the full name \"ledger\""),
+            "{text}"
+        );
+        assert!(shown(json!({}), 0, none).starts_with("No tests ran. · "));
+        // The keyword matched a test that is ignored.
+        let ignored = none.replace("0 ignored", "1 ignored");
+        assert!(shown(json!({"keyword": "slow"}), 0, &ignored).starts_with("No tests ran. · "));
     }
 
     #[test]

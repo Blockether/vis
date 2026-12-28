@@ -3386,13 +3386,16 @@ impl vis_tools::native::Environment for UserEnv {
 
 /// The jailed Bash `PATH`: the user Rust tools first, then the gateway `PATH`
 /// (the login shell `PATH`, see `login_env`) and the package managers, then the
-/// system folders. The jail still decides what can run.
+/// system folders. The virtualenv of the project is before them all, as if a person
+/// activated it. The jail still decides what can run. A shell without a jail does not get
+/// the virtualenv: a repository could bring its own `git` there.
 #[cfg(not(windows))]
-fn jailed_path(home: &Path) -> String {
+fn jailed_path(home: &Path, cwd: &Path) -> String {
     let system = ["/usr/bin", "/bin"].map(PathBuf::from);
     let mut dirs: Vec<PathBuf> = Vec::new();
-    for dir in [home.join(".cargo/bin")]
+    for dir in interpreter::virtualenv::programs(cwd)
         .into_iter()
+        .chain([home.join(".cargo/bin")])
         .chain(crate::shell_profile::paths_for(Some(home)))
         .filter(|dir| dir.is_absolute() && dir.is_dir() && !system.contains(dir))
         .chain(system.clone())
@@ -3463,7 +3466,7 @@ impl vis_tools::native::Environment for ShellEnv {
     fn base(
         &self,
         _: &vis_tools::Caller,
-        _: &Path,
+        cwd: &Path,
     ) -> Result<BTreeMap<String, String>, vis_tools::Error> {
         #[cfg(windows)]
         {
@@ -3475,8 +3478,9 @@ impl vis_tools::native::Environment for ShellEnv {
                 r"{programs}\PowerShell\7;{system}\System32;{system};{system}\System32\WindowsPowerShell\v1.0"
             );
             let mut dirs = Vec::new();
-            for dir in crate::shell_profile::paths_for(Some(&self.home))
+            for dir in interpreter::virtualenv::programs(cwd)
                 .into_iter()
+                .chain(crate::shell_profile::paths_for(Some(&self.home)))
                 .chain(env::split_paths(&path))
             {
                 if dir.is_absolute() && !dirs.contains(&dir) {
@@ -3514,7 +3518,7 @@ impl vis_tools::native::Environment for ShellEnv {
                 crate::shell_profile::config_defaults(&mut env, &self.home);
             }
             env.insert("HOME".into(), self.home.to_string_lossy().into_owned());
-            env.insert("PATH".into(), jailed_path(&self.home));
+            env.insert("PATH".into(), jailed_path(&self.home, cwd));
             env.extend(self.proxy.iter().cloned());
             if let Ok(developer) = env::var("DEVELOPER_DIR") {
                 env.insert("DEVELOPER_DIR".into(), developer);
@@ -3537,6 +3541,31 @@ impl vis_tools::native::Environment for ShellEnv {
 #[cfg(test)]
 mod file_gate_tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_jailed_command_takes_the_programs_of_the_project_virtualenv() {
+        use vis_tools::native::Environment as _;
+        let base = std::env::temp_dir().join(format!("vis-shell-venv-{}", std::process::id()));
+        let project = base.join("project");
+        let program = interpreter::virtualenv::interpreter(&project);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(program, "").unwrap();
+        let caller = vis_tools::Caller {
+            session: "session".into(),
+            namespace: vis_tools::Namespace("sdk".into()),
+            call: None,
+        };
+        let is_first = |cwd: &Path| {
+            let env = ShellEnv::new(base.clone(), false)
+                .base(&caller, cwd)
+                .unwrap();
+            env["PATH"].starts_with(&*project.to_string_lossy())
+        };
+        let found = [is_first(&project), is_first(&base)];
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(found, [true, false]);
+    }
 
     #[test]
     #[cfg(not(windows))]
@@ -3596,8 +3625,8 @@ mod file_gate_tests {
         let home = std::env::temp_dir().join(format!("vis-jail-path-{}", std::process::id()));
         fs::create_dir_all(home.join(".cargo/bin")).unwrap();
         fs::create_dir_all(home.join(".local/bin")).unwrap();
-        let path = jailed_path(&home);
-        let bare = jailed_path(&home.join("none"));
+        let path = jailed_path(&home, &home);
+        let bare = jailed_path(&home.join("none"), &home);
         let _ = fs::remove_dir_all(&home);
         assert!(path.starts_with(&format!("{}:", home.join(".cargo/bin").display())));
         assert!(

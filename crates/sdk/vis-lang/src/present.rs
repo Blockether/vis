@@ -30,6 +30,17 @@ pub fn present<T: Present>(result: T) -> Presented<T> {
     Presented { result, text }
 }
 
+impl<T> Presented<T> {
+    /// Say above the result what happened to the environment of the project.
+    #[must_use]
+    pub fn noted(mut self, prepared: &crate::Prepared) -> Self {
+        if let Some(note) = prepared.note() {
+            self.text = format!("{note}\n{}", self.text);
+        }
+        self
+    }
+}
+
 impl Present for FormatResult {
     fn text(&self) -> String {
         const SHOWN: usize = 10;

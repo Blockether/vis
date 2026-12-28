@@ -136,6 +136,14 @@
 ;; declare nREPL themselves.
 (def nrepl-version "1.7.0")
 
+(def launch-deps
+  "The `-Sdeps` text of each managed deps.edn REPL: nREPL and its `nrepl.cmdline` main.
+   The Clojure CLI hashes this text into the name of its classpath cache, so it holds
+   no port and no JVM option. `dependencies.rs` resolves the same text."
+  (str "{:aliases {:vis/nrepl-launch {:extra-deps {nrepl/nrepl {:mvn/version \""
+       nrepl-version
+       "\"}} :main-opts [\"-m\" \"nrepl.cmdline\"]}}}"))
+
 ;; How long `start!` waits for OUR port to answer. The deadline only matters
 ;; while the launcher is STILL ALIVE — a dead launcher short-circuits to a
 ;; :failed result in ≤ ~250ms via `wait-until-up` — so it can be generous
@@ -300,32 +308,21 @@
   (let [present? (fn [n]
                    (.isFile (io/file dir n)))]
     (cond (present? "deps.edn")
-          ;; Inject nREPL + the `nrepl.cmdline` main via a synthetic alias we append
-          ;; LAST. tools.deps resolves `:main-opts` last-alias-wins (while
-          ;; `:extra-deps`/`:extra-paths` accumulate), so a user alias that carries
+          ;; [[launch-deps]] comes LAST. tools.deps resolves `:main-opts` last-alias-wins
+          ;; (while `:extra-deps`/`:extra-paths` accumulate), so a user alias that carries
           ;; its OWN `:main-opts` still contributes its deps + source paths to the
-          ;; classpath, but our `-m nrepl.cmdline --port N` is what actually runs. We
-          ;; want the user aliases' deps/paths, never their main.
+          ;; classpath, but our `-m nrepl.cmdline` is what actually runs. We want the user
+          ;; aliases' deps/paths, never their main.
           ;; Blockether/vis#440: on JDK 20+ nREPL stops a timed-out eval thread only
           ;; with its JVMTI agent, which it loads only when attach-self is allowed.
-          (let [jvm (into ["-Djdk.attach.allowAttachSelf"]
-                          (inherited-jvm-opts (io/file dir) aliases))]
-            {:tool :clj
-             :cmd ["clojure" "-Sdeps"
-                   (str "{:aliases {:vis/nrepl-launch "
-                        "{:extra-deps {nrepl/nrepl {:mvn/version \""
-                        nrepl-version
-                        "\"}} "
-                        ;; A NESTED project whose own deps.edn declares no :jvm-opts
-                        ;; for the launch aliases inherits the workspace's — so its
-                        ;; nREPL never boots a bare JVM missing --enable-native-access
-                        ;; / --enable-preview / --sun-misc-unsafe-memory-access.
-                        ":jvm-opts "
-                        (pr-str jvm)
-                        " "
-                        ":main-opts [\"-m\" \"nrepl.cmdline\" \"--port\" \""
-                        port
-                        "\"]}}}") (str "-M" (alias-suffix aliases) ":vis/nrepl-launch")]})
+          ;; A NESTED project whose own deps.edn declares no :jvm-opts for the launch
+          ;; aliases inherits the workspace's, so its nREPL never boots a bare JVM.
+          {:tool :clj
+           :cmd (-> ["clojure" "-J-Djdk.attach.allowAttachSelf"]
+                    (into (map #(str "-J" %)) (inherited-jvm-opts (io/file dir) aliases))
+                    (into ["-Sdeps" launch-deps
+                           (str "-M" (alias-suffix aliases) ":vis/nrepl-launch") "--port"
+                           (str port)]))}
           (present? "project.clj") {:tool :lein
                                     :cmd (if (seq aliases)
                                            ["lein" "with-profile"

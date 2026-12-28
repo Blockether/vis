@@ -3,6 +3,7 @@ use crate::{
     cargo_json::{Dependency, Metadata, Package, TargetKind},
     checks::directory,
     errors::failed,
+    toolchain,
 };
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use serde::{Deserialize, Serialize};
@@ -94,7 +95,7 @@ pub(crate) fn test_paths_inside(meta: &Metadata, root: &Path) -> bool {
 }
 
 pub(crate) async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Metadata, Error> {
-    let result = run(cx, METADATA).cwd(cwd).await?;
+    let result = toolchain::checked(run(cx, METADATA).cwd(cwd).await?)?;
     if !result.is_ok() {
         return Err(failed(result.err));
     }
@@ -152,8 +153,12 @@ impl Tool for WorkspaceTool {
         Box::pin(async move {
             let args: WorkspaceArgs = vis_extension::decode_args(given)?;
             let cwd = directory(cx, &args.cwd).await?;
-            let meta = metadata(cx, &cwd).await?;
-            let rustc = run(cx, ["rustc", "--version"]).cwd(&cwd).await?;
+            let attempt = async || {
+                let meta = metadata(cx, &cwd).await?;
+                let rustc = run(cx, ["rustc", "--version"]).cwd(&cwd).await?;
+                Ok((meta, toolchain::checked(rustc)?))
+            };
+            let ((meta, rustc), prepared) = toolchain::ready(cx, &args.cwd, attempt).await?;
             if !rustc.is_ok() {
                 return Err(failed(rustc.err));
             }
@@ -180,12 +185,13 @@ impl Tool for WorkspaceTool {
                         .collect(),
                 })
                 .collect();
-            crate::encoded(Workspace {
+            let workspace = Workspace {
                 root: meta.workspace_root,
                 target_directory: meta.target_directory,
                 compiler: rustc.out.trim().into(),
                 packages,
-            })
+            };
+            vis_extension::encode_result(vis_lang::present(workspace).noted(&prepared))
         })
     }
 }

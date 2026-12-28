@@ -46,5 +46,16 @@
         "reason": "Read the person's Clojure CLI configuration."
       }
     ]
-  }
+  },
+  "settings": [
+    {
+      "default": true,
+      "id": "sync_clojure_dependencies",
+      "label": "Install Clojure project dependencies",
+      "scopes": [
+        "global"
+      ],
+      "type": "boolean"
+    }
+  ]
 }

@@ -86,7 +86,9 @@ if [ -n "$bundle" ] && [ -r "$bundle" ]; then
   key=$(cksum < "$bundle" | tr ' ' '-')
   store=$home/trust-$key.p12
   if [ ! -f "$store" ]; then
-    "$java" "$home/VisTrust.java" "$bundle" "$store" >/dev/null 2>&1 || true
+    # An install and a JVM can start at the same time: publish the whole file at once.
+    "$java" "$home/VisTrust.java" "$bundle" "$store.$$" >/dev/null 2>&1 &&
+      mv -f "$store.$$" "$store" || rm -f "$store.$$"
   fi
   if [ -f "$store" ]; then
     options="$options -Djavax.net.ssl.trustStore=$store"
@@ -128,7 +130,8 @@ umask 077
   echo '    </proxy>'
   echo '  </proxies>'
   echo '</settings>'
-} > "$home/.m2/settings.xml"
+} > "$home/.m2/settings.xml.$$"
+mv -f "$home/.m2/settings.xml.$$" "$home/.m2/settings.xml"
 
 JAVA_TOOL_OPTIONS="$options${JAVA_TOOL_OPTIONS:+ $JAVA_TOOL_OPTIONS}"
 export JAVA_TOOL_OPTIONS

@@ -12,14 +12,20 @@ use vis_lang::fs::PathExt as _;
 
 use serde::Deserialize;
 use serde_json::Value;
-use vis_extension::{CallContext, Result};
+use vis_extension::{CallContext, Error, Result};
 use vis_lang::{
     TestFailure, TestResult,
     json::{or_default, rows},
     run as run_tool,
 };
 
-use crate::{Args, fault, json::Manifest, runtime};
+use crate::{
+    Args,
+    deps::{self, Told},
+    fault,
+    json::Manifest,
+    runtime,
+};
 
 /// How much of the runner's own output the result keeps.
 const OUTPUT_TAIL: usize = 20_000;
@@ -51,15 +57,34 @@ pub async fn tests(
     root: &Path,
     args: &Value,
     runtime: &str,
-) -> Result<TestResult> {
+) -> Result<(TestResult, Told)> {
     let options = Options::parse(args)?;
     let name = plan(root, &options, runtime)?;
+    let prepared = deps::prepare(cx, root, runtime).await?;
+    let result = run(cx, root, &options, name, runtime).await;
+    match (result, prepared.note()) {
+        (Err(Error::Handler(mut refused)), Some(note)) => {
+            // The runner can be missing because nothing was installed.
+            refused.message = format!("{note}\n{}", refused.message);
+            Err(Error::Handler(refused))
+        }
+        (result, _) => Ok((result?, prepared)),
+    }
+}
+
+async fn run(
+    cx: &CallContext,
+    root: &Path,
+    options: &Options,
+    name: &'static str,
+    runtime: &str,
+) -> Result<TestResult> {
     let scratch = Scratch::new(cx, "tests").await?;
     let junit = matches!(name, "node" | "bun");
     let report = scratch
         .path()
         .join(if junit { "report.xml" } else { "report.json" });
-    let mut argv = argv(root, name, &options, &report)?;
+    let mut argv = argv(root, name, options, &report)?;
     // Jest and Vitest run Node themselves, so the selected one goes first on PATH.
     let ((), launch) = vis_lang::join(
         crate::repl::warm(cx, root),
@@ -73,7 +98,7 @@ pub async fn tests(
         program.clone_from(&launch.binary);
     }
     let mut call = run_tool(cx, argv).cwd(root).timeout(options.timeout);
-    if let Some((key, value)) = launch.env() {
+    for (key, value) in launch.env() {
         call = call.env(key, value);
     }
     let started = Instant::now();
@@ -262,16 +287,48 @@ fn bun_argv(options: &Options, report: &Path) -> Vec<String> {
     argv
 }
 
+/// The major number of the Jest beside `program`. One that cannot be read counts as new.
+fn jest_major(program: &Path) -> u32 {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Installed {
+        version: String,
+    }
+    let modules = program.parent().and_then(Path::parent);
+    let installed: Installed = modules
+        .map(|modules| crate::json::file(modules.join("jest/package.json")))
+        .unwrap_or_default();
+    let major = installed.version.split('.').next().unwrap_or_default();
+    major.parse().unwrap_or(u32::MAX)
+}
+
 fn jest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String>> {
+    let program = binary(root, "jest")?;
+    let major = jest_major(Path::new(&program));
+    let output = if major < 18 {
+        "--jsonOutputFile"
+    } else {
+        "--outputFile"
+    };
     let mut argv = vec![
-        binary(root, "jest")?,
-        "--ci".to_owned(),
+        program,
         "--json".to_owned(),
-        format!("--outputFile={}", report.display()),
-        "--testLocationInResults".to_owned(),
+        format!("{output}={}", report.display()),
     ];
+    // Jest runs no test when it does not know an option.
+    if major >= 20 {
+        argv.push("--ci".to_owned());
+    }
+    if major >= 22 {
+        argv.push("--testLocationInResults".to_owned());
+    }
     if options.max_failures != 0 {
-        argv.push(format!("--bail={}", options.max_failures));
+        argv.push(if major < 24 {
+            // It takes no number, and stops after the first file that fails.
+            "--bail".to_owned()
+        } else {
+            format!("--bail={}", options.max_failures)
+        });
     }
     if !options.keyword.is_empty() {
         argv.extend(["-t".to_owned(), options.keyword.clone()]);
@@ -1431,6 +1488,51 @@ TypeError: boom
             }
         }
         assert!(options(json!({"affected":true})).is_err());
+    }
+
+    #[test]
+    fn an_old_jest_gets_only_the_options_that_it_knows() {
+        let project = Project::new("{}");
+        let modules = project.path().join("node_modules");
+        std::fs::create_dir_all(modules.join(".bin")).unwrap();
+        std::fs::create_dir_all(modules.join("jest")).unwrap();
+        std::fs::write(modules.join(".bin/jest"), "").unwrap();
+        let limited = Options {
+            max_failures: 2,
+            ..Options::default()
+        };
+        let location = "--testLocationInResults";
+        for (manifest, expected) in [
+            (
+                r#"{"version":"17.0.3"}"#,
+                vec!["--json", "--jsonOutputFile=r", "--bail"],
+            ),
+            (
+                r#"{"version":"19.0.2"}"#,
+                vec!["--json", "--outputFile=r", "--bail"],
+            ),
+            (
+                r#"{"version":"20.0.0"}"#,
+                vec!["--json", "--outputFile=r", "--ci", "--bail"],
+            ),
+            (
+                r#"{"version":"22.0.0"}"#,
+                vec!["--json", "--outputFile=r", "--ci", location, "--bail"],
+            ),
+            (
+                r#"{"version":"24.0.0-alpha.1"}"#,
+                vec!["--json", "--outputFile=r", "--ci", location, "--bail=2"],
+            ),
+            // A release that cannot be read counts as a new one.
+            (
+                "{}",
+                vec!["--json", "--outputFile=r", "--ci", location, "--bail=2"],
+            ),
+        ] {
+            std::fs::write(modules.join("jest/package.json"), manifest).unwrap();
+            let args = argv(project.path(), "jest", &limited, Path::new("r")).unwrap();
+            assert_eq!(args[1..], expected, "{manifest}");
+        }
     }
 
     #[test]

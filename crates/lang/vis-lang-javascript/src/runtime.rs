@@ -4,6 +4,7 @@
 use crate::{
     fault,
     json::{self, Manifest},
+    node, pnp,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,8 +24,6 @@ const SKIPPED: [&str; 2] = ["NODE_OPTIONS", "BUN_OPTIONS"];
 /// Files that declare Bun, and files that declare another package manager.
 const BUN_LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 const OTHER_LOCKS: [&str; 3] = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
-/// Files that pin a Node version, in the order they win.
-const PINS: [&str; 2] = [".nvmrc", ".node-version"];
 
 /// The separator of the `PATH` entries of this platform.
 const PATH_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
@@ -37,17 +36,12 @@ pub fn select(root: &Path, requested: &str) -> Result<&'static str> {
         "" | "auto" => (),
         _ => return Err(fault("runtime must be auto, node or bun")),
     }
-    Ok(selected(root, &nvm_home(), &path_var()))
+    Ok(selected(root, &path_var(), || node::is_likely(root)))
 }
 
 /// The runtime that the project declares. A project that declares none runs on
 /// Node, or on Bun where only Bun is installed.
-fn selected(root: &Path, home: &Path, path: &str) -> &'static str {
-    let has_node = || {
-        pin_file(root).is_some()
-            || which("node", path).is_some()
-            || nvm_binary(home, "default").is_some()
-    };
+fn selected(root: &Path, path: &str, has_node: impl FnOnce() -> bool) -> &'static str {
     if detected(root) == "bun" || (which("bun", path).is_some() && !has_node()) {
         "bun"
     } else {
@@ -82,13 +76,23 @@ pub struct Launch {
     pub binary: String,
     /// `PATH` with the runtime's directory first; empty when it adds none.
     pub path: String,
+    /// `NODE_OPTIONS` for a project of Yarn Plug'n'Play; empty for others.
+    pub options: String,
 }
 
 impl Launch {
-    /// The variable that a run adds: the selected Node first on `PATH`.
-    #[must_use]
-    pub fn env(&self) -> Option<(&'static str, &str)> {
-        (!self.path.is_empty()).then_some(("PATH", self.path.as_str()))
+    /// Put `dirs` before the other folders of `PATH`, in their order.
+    pub(crate) fn put_first(&mut self, dirs: &[PathBuf]) {
+        for dir in dirs.iter().rev() {
+            self.path = prepend_path(&self.path, &dir.to_string_lossy());
+        }
+    }
+
+    /// The variables that a run adds: the selected Node first on `PATH`, and its options.
+    pub(crate) fn env(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [("PATH", &*self.path), ("NODE_OPTIONS", &*self.options)]
+            .into_iter()
+            .filter(|(_, value)| !value.is_empty())
     }
 }
 
@@ -109,16 +113,21 @@ pub async fn launch(cx: &CallContext, root: &Path, selected: &str) -> Result<Lau
             return Ok(Launch {
                 binary: "bun".into(),
                 path: String::new(),
+                options: String::new(),
             });
         };
         verify(cx, root, &check("Bun", "PATH", &bun, false)).await?;
         return Ok(Launch {
             binary: bun.to_string_lossy().into_owned(),
             path: String::new(),
+            options: String::new(),
         });
     }
-    let (binary, source) = pinned(root, &nvm_home(), &current)?;
-    verify(cx, root, &check("Node", &source, &binary, true)).await?;
+    let (node, _) = node::choose(cx, root).await?;
+    let binary = node.binary;
+    if node.release.is_none() {
+        verify(cx, root, &check("Node", &node.source, &binary, true)).await?;
+    }
     let path = binary
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -129,6 +138,7 @@ pub async fn launch(cx: &CallContext, root: &Path, selected: &str) -> Result<Lau
     Ok(Launch {
         binary: binary.to_string_lossy().into_owned(),
         path,
+        options: pnp::node_options(root),
     })
 }
 
@@ -136,108 +146,20 @@ pub async fn launch(cx: &CallContext, root: &Path, selected: &str) -> Result<Lau
 ///
 /// A REPL reads the version from its driver handshake; a test run uses
 /// [`launch`], which asks the runtime for it.
-pub fn program(root: &Path, selected: &str) -> Result<String> {
+pub async fn program(cx: &CallContext, root: &Path, selected: &str) -> Result<String> {
     if selected != "node" {
         return Ok(selected.into());
     }
-    let (binary, _) = pinned(root, &nvm_home(), &path_var())?;
-    Ok(binary.to_string_lossy().into_owned())
+    let (node, _) = node::choose(cx, root).await?;
+    Ok(node.binary.to_string_lossy().into_owned())
 }
 
-/// The Node that `root` selects, and where it was named.
-///
-/// A `.nvmrc` wins over a `.node-version`, a pin wins over `PATH`, and `PATH`
-/// wins over nvm's `default` alias. With no Node that this worker can see, the
-/// name `node` is left to the shell's `PATH`.
-fn pinned(root: &Path, home: &Path, path: &str) -> Result<(PathBuf, String)> {
-    match pin_file(root) {
-        Some(pin) => {
-            let spec = read_spec(&pin).map_err(|error| {
-                missing(format!(
-                    "Cannot read the Node version in {}: {error}",
-                    pin.display()
-                ))
-            })?;
-            let binary = nvm_binary(home, &spec).ok_or_else(|| {
-                let asked = if spec.is_empty() {
-                    "(empty)".to_owned()
-                } else {
-                    format!("{spec:?}")
-                };
-                missing(format!(
-                    "{} asks for Node {asked}, but it is not installed in {}.\
-                     Check the version and run nvm install in the project.",
-                    pin.display(),
-                    home.display()
-                ))
-            })?;
-            Ok((binary, pin_name(&pin)))
-        }
-        None => match which("node", path) {
-            Some(binary) => Ok((absolute(&binary), "PATH".into())),
-            None => Ok(match nvm_binary(home, "default") {
-                Some(binary) => (binary, "nvm default".into()),
-                None => (PathBuf::from("node"), "PATH".into()),
-            }),
-        },
-    }
-}
-
-/// The nearest version file of `root` or a parent, up to the repository root.
-fn pin_file(root: &Path) -> Option<PathBuf> {
-    let mut fallback = None;
-    for dir in root.ancestors() {
-        let nvmrc = dir.join(PINS[0]);
-        if nvmrc.file_exists() {
-            return Some(nvmrc);
-        }
-        let node_version = dir.join(PINS[1]);
-        if fallback.is_none() && node_version.file_exists() {
-            fallback = Some(node_version);
-        }
-        if dir.join(".git").entry_exists() {
-            break;
-        }
-    }
-    fallback
-}
-
-/// The file name of a pin, as a result names it.
-fn pin_name(pin: &Path) -> String {
-    pin.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| PINS[0].to_owned())
-}
-
-/// The version or alias that a version file names, without its comments.
-fn read_spec(path: &Path) -> std::io::Result<String> {
-    let raw = vis_lang::fs::read_to_string(path)?;
-    Ok(raw
-        .lines()
-        .filter_map(|line| {
-            let line = line.split('#').next().unwrap_or_default().trim();
-            (!line.is_empty()).then(|| line.to_owned())
-        })
-        .collect::<Vec<_>>()
-        .join(" "))
-}
-
-/// The directory that holds nvm's versions and aliases.
-fn nvm_home() -> PathBuf {
-    ["NVM_DIR", "NVM_HOME"]
-        .into_iter()
-        .find_map(|name| vis_lang::fs::var_os(name).map(PathBuf::from))
-        .or_else(|| home().map(|home| home.join(".nvm")))
-        .unwrap_or_else(|| PathBuf::from(".nvm"))
-}
-
-/// The home directory of the user that runs the worker.
-fn home() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    vis_lang::fs::var_os(name)
-        .or_else(|| vis_lang::fs::var_os("HOME"))
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+/// `PATH` with `first` before it.
+pub(crate) fn path_after(first: Option<&Path>) -> String {
+    let current = path_var();
+    first.map_or(current.clone(), |dir| {
+        prepend_path(&current, &dir.to_string_lossy())
+    })
 }
 
 /// The `PATH` that the worker runs with.
@@ -245,87 +167,8 @@ fn path_var() -> String {
     vis_lang::fs::var("PATH").unwrap_or_default()
 }
 
-/// The newest installed Node that `spec` names, or `None`.
-///
-/// `spec` is a full or partial version, `node`, `stable` or an nvm alias.
-fn nvm_binary(home: &Path, spec: &str) -> Option<PathBuf> {
-    let wanted = nvm_prefix(home, spec)?;
-    let mut found: Option<(Vec<u32>, PathBuf)> = None;
-    // nvm keeps its versions under `versions/node`; nvm-windows keeps them at home.
-    for root in [home.join("versions").join("node"), home.to_path_buf()] {
-        let Ok(entries) = vis_lang::fs::read_dir(&root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Some(version) = release_parts(&entry.file_name().to_string_lossy()) else {
-                continue;
-            };
-            if !version.starts_with(&wanted) {
-                continue;
-            }
-            let Some(binary) = node_binary(&entry.path()) else {
-                continue;
-            };
-            if found.as_ref().is_none_or(|(best, _)| version > *best) {
-                found = Some((version, binary));
-            }
-        }
-    }
-    found.map(|(_, binary)| binary)
-}
-
-/// The version numbers that `spec` asks for, after following nvm aliases.
-fn nvm_prefix(home: &Path, spec: &str) -> Option<Vec<u32>> {
-    let mut spec = spec.trim().to_owned();
-    let mut seen: Vec<String> = Vec::new();
-    loop {
-        if matches!(spec.as_str(), "node" | "stable") {
-            return Some(Vec::new());
-        }
-        if let Some(parts) = prefix_parts(&spec) {
-            return Some(parts);
-        }
-        if !alias(&spec) || seen.contains(&spec) {
-            return None;
-        }
-        seen.push(spec.clone());
-        spec = read_spec(&home.join("alias").join(&spec)).ok()?;
-    }
-}
-
-/// Whether `name` is an nvm alias: `lts/iron`, `lts/*` or a plain name.
-fn alias(name: &str) -> bool {
-    fn simple(text: &str) -> bool {
-        let mut chars = text.chars();
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        (first.is_ascii_alphanumeric() || first == '_' || first == '-')
-            && chars.all(|ch| ch.is_ascii_alphanumeric() || "._-".contains(ch))
-    }
-    simple(name)
-        || name
-            .strip_prefix("lts/")
-            .is_some_and(|rest| rest == "*" || simple(rest))
-}
-
-/// The `node` binary inside one installed version directory.
-fn node_binary(dir: &Path) -> Option<PathBuf> {
-    let names: [&str; 2] = if cfg!(windows) {
-        ["node.exe", "node.cmd"]
-    } else {
-        ["node", "node.exe"]
-    };
-    ["bin", ""].into_iter().find_map(|sub| {
-        names
-            .iter()
-            .map(|name| dir.join(sub).join(name))
-            .find(|path| executable(path))
-    })
-}
-
 /// Whether `path` is a program that this platform can start.
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -339,7 +182,12 @@ fn executable(path: &Path) -> bool {
 }
 
 /// The program `name` that `path` names, as a shell would find it.
-fn which(name: &str, path: &str) -> Option<PathBuf> {
+pub(crate) fn which(name: &str, path: &str) -> Option<PathBuf> {
+    all_on_path(name, path).next()
+}
+
+/// Each program `name` in the folders of `path`, in order.
+pub(crate) fn all_on_path(name: &str, path: &str) -> impl Iterator<Item = PathBuf> {
     let names: Vec<String> = if cfg!(windows) {
         vec![
             format!("{name}.exe"),
@@ -352,17 +200,12 @@ fn which(name: &str, path: &str) -> Option<PathBuf> {
     };
     path.split(PATH_SEPARATOR)
         .filter(|dir| !dir.is_empty())
-        .find_map(|dir| {
+        .filter_map(move |dir| {
             names
                 .iter()
                 .map(|name| Path::new(dir).join(name))
                 .find(|candidate| executable(candidate))
         })
-}
-
-/// `path` with its relative parts settled, without asking the file system.
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// `current` with `dir` first, on the separator of this platform.
@@ -382,17 +225,6 @@ fn release_parts(version: &str) -> Option<Vec<u32>> {
         .collect::<std::result::Result<Vec<_>, _>>()
         .ok()?;
     (parts.len() == 3).then_some(parts)
-}
-
-/// The numbers of a pin, such as `24.11`, `v24` or `24`, or `None`.
-fn prefix_parts(spec: &str) -> Option<Vec<u32>> {
-    let spec = spec.trim().strip_prefix('v').unwrap_or(spec.trim());
-    let parts: Vec<u32> = spec
-        .split('.')
-        .map(str::parse::<u32>)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .ok()?;
-    (1..=3).contains(&parts.len()).then_some(parts)
 }
 
 /// One version check: what to run and what it is.
@@ -460,8 +292,28 @@ fn remember(check: &Check<'_>, version: &str) {
     seen.insert(key, (stamp, version.to_owned()));
 }
 
+/// The `--version` answer of a runtime at `binary`. It is asked once.
+pub(crate) async fn ask(
+    cx: &CallContext,
+    root: &Path,
+    label: &str,
+    source: &str,
+    binary: &Path,
+    asked_for_v: bool,
+) -> Result<String> {
+    let check = check(label, source, binary, asked_for_v);
+    verify(cx, root, &check).await?;
+    Ok(remembered(&check).unwrap_or_default())
+}
+
 /// The `--version` answer of `check`, refused when the runtime is missing or wrong. A success is remembered, so a shell starts once per binary.
 async fn verify(cx: &CallContext, root: &Path, check: &Check<'_>) -> Result<()> {
+    // The checkers of one call start together. One of them asks, and the others read its answer.
+    static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if remembered(check).is_some() {
+        return Ok(());
+    }
+    let _asking = ASKING.lock().await;
     if remembered(check).is_some() {
         return Ok(());
     }
@@ -746,13 +598,6 @@ mod tests {
         if cfg!(windows) { "node.exe" } else { "node" }
     }
 
-    /// One Node that nvm has installed: its version directory and binary.
-    fn installed(home: &Path, version: &str) -> PathBuf {
-        let dir = home.join("versions").join("node").join(version);
-        tool(&dir.join("bin"), node_name());
-        dir
-    }
-
     /// The message of a fault.
     fn reason(error: Error) -> String {
         match error {
@@ -961,165 +806,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_names_an_installed_release() {
-        let tree = Tree::new("pin-exact");
-        let home = tree.sub("home");
-        installed(&home, "v22.18.0");
-        let wanted = installed(&home, "v24.11.0");
-        tree.file(".nvmrc", "v24.11.0\n");
-        let (binary, source) = pinned(tree.path(), &home, "").expect("a Node");
-        assert_eq!(binary, wanted.join("bin").join(node_name()));
-        assert_eq!(source, ".nvmrc");
-    }
-
-    #[test]
-    fn a_partial_pin_takes_the_newest_match() {
-        for spec in ["24", "24.11", "v24.11"] {
-            let tree = Tree::new("pin-partial");
-            let home = tree.sub("home");
-            installed(&home, "v24.9.0");
-            let newest = installed(&home, "v24.11.0");
-            installed(&home, "v24.10.1");
-            installed(&home, "v26.1.0");
-            tree.file(".nvmrc", &format!("{spec} # the project's line\n"));
-            let (binary, _) = pinned(tree.path(), &home, "").expect("a Node");
-            assert_eq!(binary, newest.join("bin").join(node_name()), "{spec}");
-        }
-    }
-
-    #[test]
-    fn an_nvm_alias_is_followed() {
-        let tree = Tree::new("pin-alias");
-        let home = tree.sub("home");
-        let wanted = installed(&home, "v24.11.0");
-        installed(&home, "v26.1.0");
-        tree.file("home/alias/lts-iron", "24.11.0\n");
-        tree.file("home/alias/lts/iron", "lts-iron\n");
-        tree.file(".nvmrc", "lts/iron\n");
-        let (binary, source) = pinned(tree.path(), &home, "").expect("a Node");
-        assert_eq!(binary, wanted.join("bin").join(node_name()));
-        assert_eq!(source, ".nvmrc");
-    }
-
-    #[test]
-    fn a_default_alias_and_stable_name_every_installed_release() {
-        let tree = Tree::new("pin-default");
-        let home = tree.sub("home");
-        let newest = installed(&home, "v26.1.0");
-        installed(&home, "v22.18.0");
-        for spec in ["node", "stable"] {
-            tree.file(".nvmrc", spec);
-            let (binary, _) = pinned(tree.path(), &home, "").expect("a Node");
-            assert_eq!(binary, newest.join("bin").join(node_name()), "{spec}");
-        }
-    }
-
-    #[test]
-    fn a_pin_that_is_not_installed_names_the_file_and_the_home() {
-        let tree = Tree::new("pin-missing");
-        let home = tree.sub("home");
-        installed(&home, "v22.18.0");
-        let pin = tree.file(".nvmrc", "v24.11.0");
-        let refused = reason(pinned(tree.path(), &home, "").expect_err("a refusal"));
-        assert!(refused.contains(&pin.display().to_string()), "{refused}");
-        assert!(refused.contains("\"v24.11.0\""), "{refused}");
-        assert!(refused.contains(&home.display().to_string()), "{refused}");
-        assert!(refused.contains("nvm install"), "{refused}");
-    }
-
-    #[test]
-    fn a_node_version_file_is_the_fallback() {
-        let tree = Tree::new("pin-node-version");
-        let home = tree.sub("home");
-        let near = installed(&home, "v24.11.0");
-        installed(&home, "v26.1.0");
-        tree.file("app/.node-version", "24.11.0\n");
-        let app = tree.path().join("app");
-        let (binary, source) = pinned(&app, &home, "").expect("a Node");
-        assert_eq!(binary, near.join("bin").join(node_name()));
-        assert_eq!(source, ".node-version");
-    }
-
-    #[test]
-    fn an_nvmrc_wins_over_a_nearer_node_version() {
-        let tree = Tree::new("pin-nvmrc");
-        let home = tree.sub("home");
-        let pinned_version = installed(&home, "v22.18.0");
-        installed(&home, "v26.1.0");
-        tree.file(".nvmrc", "22.18.0\n");
-        tree.file("app/.node-version", "26.1.0\n");
-        let app = tree.path().join("app");
-        let (binary, source) = pinned(&app, &home, ".nvmrc").expect("a Node");
-        assert_eq!(binary, pinned_version.join("bin").join(node_name()));
-        assert_eq!(source, ".nvmrc");
-    }
-
-    #[test]
-    fn a_pin_above_the_repository_root_is_ignored() {
-        let tree = Tree::new("pin-above-repo");
-        let home = tree.sub("home");
-        installed(&home, "v24.11.0");
-        tree.file(".nvmrc", "v24.11.0\n");
-        std::fs::create_dir_all(tree.path().join("repo/.git")).expect("a repository");
-        let app = tree.sub("repo/app");
-        let bin = tree.sub("bin");
-        let on_path = tool(&bin, node_name());
-        let (binary, source) = pinned(&app, &home, &bin.to_string_lossy()).expect("a Node");
-        assert_eq!(binary, on_path);
-        assert_eq!(source, "PATH");
-    }
-
-    #[test]
-    fn path_names_the_node_when_nothing_is_pinned() {
-        let tree = Tree::new("pin-path");
-        let home = tree.sub("home");
-        installed(&home, "v22.18.0");
-        let bin = tree.sub("bin");
-        let on_path = tool(&bin, node_name());
-        let empty = tree.path().join("empty");
-        let path = format!("{}{PATH_SEPARATOR}{}", empty.display(), bin.display());
-        let (binary, source) = pinned(tree.path(), &home, &path).expect("a Node");
-        assert_eq!(binary, on_path);
-        assert_eq!(source, "PATH");
-    }
-
-    #[test]
-    fn the_nvm_default_alias_is_the_last_resort() {
-        let tree = Tree::new("pin-last-resort");
-        let home = tree.sub("home");
-        let wanted = installed(&home, "v24.11.0");
-        tree.file("home/alias/default", "24.11.0\n");
-        let (binary, source) = pinned(tree.path(), &home, "").expect("a Node");
-        assert_eq!(binary, wanted.join("bin").join(node_name()));
-        assert_eq!(source, "nvm default");
-    }
-
-    #[test]
     fn a_machine_with_only_bun_runs_an_undeclared_project_on_bun() {
         let tree = Tree::new("only-bun");
         let root = tree.sub("project");
-        let home = tree.sub("home");
         let bin = tree.sub("bin");
         let path = bin.to_string_lossy().into_owned();
-        assert_eq!(
-            selected(&root, &home, &path),
-            "node",
-            "nothing is installed"
-        );
+        assert_eq!(selected(&root, &path, || false), "node", "nothing is there");
         tool(&bin, if cfg!(windows) { "bun.exe" } else { "bun" });
-        assert_eq!(selected(&root, &home, &path), "bun");
-        tool(&bin, node_name());
-        assert_eq!(selected(&root, &home, &path), "node", "Node wins");
-    }
-
-    #[test]
-    fn a_node_that_only_the_shell_knows_is_named_literally() {
-        // The worker's PATH may differ from the jail's, so the name is left to the shell.
-        let tree = Tree::new("pin-nothing");
-        let home = tree.sub("home");
-        let (binary, source) = pinned(tree.path(), &home, "").expect("a Node");
-        assert_eq!(binary, PathBuf::from("node"));
-        assert_eq!(source, "PATH");
+        assert_eq!(selected(&root, &path, || false), "bun");
+        assert_eq!(selected(&root, &path, || true), "node", "Node wins");
     }
 
     /// The check of one Node, for a `--version` answer.
@@ -1154,19 +849,20 @@ mod tests {
         let launch = Launch {
             binary: "/nvm/v24.11.0/bin/node".into(),
             path: prepend_path("a", "/nvm/v24.11.0/bin"),
+            options: String::new(),
         };
         assert_eq!(
-            launch.env(),
-            Some((
+            launch.env().collect::<Vec<_>>(),
+            [(
                 "PATH",
                 format!("/nvm/v24.11.0/bin{PATH_SEPARATOR}a").as_str()
-            ))
+            )]
         );
         let bun = Launch {
             path: String::new(),
             ..launch
         };
-        assert_eq!(bun.env(), None);
+        assert_eq!(bun.env().next(), None);
     }
 
     #[test]
@@ -1181,17 +877,5 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1100));
         tool(&tree.sub("bin"), node_name());
         assert_eq!(remembered(&check), None);
-    }
-
-    #[test]
-    fn an_alias_is_a_name_or_an_lts_line() {
-        for name in [
-            "lts/iron", "lts/*", "node", "stable", "24.11.0", "_mine", "my-alias",
-        ] {
-            assert!(alias(name), "{name} is an alias");
-        }
-        for name in ["", "/abs", "lts/", "lts//x", "has space", "*", "a/b"] {
-            assert!(!alias(name), "{name} is no alias");
-        }
     }
 }

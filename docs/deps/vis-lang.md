@@ -9,3 +9,4 @@
 | `vis-contract` | Share grouped findings | Already linked through vis-extension |
 | roxmltree | Parse JUnit for pytest, Node and Bun | Optional. Replaces two XML parsers with one. |
 | miniz_oxide | Inflate embedded language sources | Optional. Already linked in the gateway. |
+| tokio | One waiter for the lock of an install | Already in every worker |

@@ -1,6 +1,6 @@
 //! Run the configured formatter on stdin before touching any target file.
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     path::{Component, Path, PathBuf},
 };
 use vis_lang::fs::PathExt as _;
@@ -11,7 +11,13 @@ use tokio::sync::Semaphore;
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::{FileEdit, FormatResult, OneOrMany, ToolRun, apply_edits, count_lines, join_all};
 
-use crate::{check, fault, json::Manifest, runtime};
+use crate::{
+    check,
+    deps::{self, Told},
+    fault,
+    json::Manifest,
+    runtime,
+};
 
 /// Formatters that one call runs at the same time.
 const FORMAT_JOBS: usize = 8;
@@ -239,8 +245,13 @@ fn existing_parent(file: &Path) -> &Path {
         .unwrap_or(file)
 }
 
-pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<FormatResult> {
+pub(crate) async fn run(
+    cx: &CallContext,
+    base: &Path,
+    args: &Value,
+) -> Result<(FormatResult, Told)> {
     let Plan { cwd, dry, input } = Plan::new(base, args)?;
+    let prepared = prepare(cx, &input).await?;
     let mut result = FormatResult {
         language: "javascript".into(),
         chosen_by: "project".into(),
@@ -255,10 +266,6 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
         }
         Input::Files(paths) => {
             let is_single = paths.len() == 1;
-            if let Some(first) = paths.first().filter(|_| !is_single) {
-                // This remembers the version of Node, so the runs do not each ask for it.
-                launcher(cx, first).await.ok();
-            }
             let done = side_by_side(paths, async |path| {
                 let before = vis_lang::fs::read_to_string(&path)?;
                 let formatted = invoke(cx, &path, &before).await?;
@@ -277,7 +284,21 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
             apply_edits(&edits, dry, &mut result)?;
         }
     }
-    Ok(result)
+    Ok((result, prepared))
+}
+
+/// Install the formatter of each project that the call names.
+async fn prepare(cx: &CallContext, input: &Input<'_>) -> Result<Told> {
+    let files = match input {
+        Input::Source { filename, .. } => std::slice::from_ref(filename),
+        Input::Files(paths) => paths,
+    };
+    let folders: BTreeSet<_> = files.iter().map(|file| existing_parent(file)).collect();
+    let mut told = Told::default();
+    for folder in folders {
+        told = told.and(deps::attempt(cx, folder, "node").await?);
+    }
+    Ok(told)
 }
 
 /// Do `job` for each path, [`FORMAT_JOBS`] at a time, and give the results in order.
@@ -319,7 +340,7 @@ async fn invoke(cx: &CallContext, file: &Path, input: &str) -> Result<ToolRun> {
     let mut run = vis_lang::run(cx, tool.argv(&bin, file))
         .cwd(root)
         .stdin(input);
-    if let Some((name, value)) = launch.env() {
+    for (name, value) in launch.env() {
         run = run.env(name, value);
     }
     let output = run.await?;

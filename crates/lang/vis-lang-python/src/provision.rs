@@ -6,6 +6,8 @@
 //! Python. uv installs when it is on `PATH`, else pip.
 
 use std::{
+    cell::RefCell,
+    collections::BTreeSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -172,6 +174,35 @@ pub fn offline(output: &str) -> bool {
     .any(|marker| output.contains(marker))
 }
 
+thread_local! {
+    // An import that worked once in this worker. A run that contradicts it calls `forget`.
+    static PROVEN: RefCell<BTreeSet<(Vec<String>, String)>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Ask the interpreter again the next time.
+pub fn forget(python: &[String], module: &str) {
+    let key = (python.to_vec(), module.to_owned());
+    PROVEN.with_borrow_mut(|proven| proven.remove(&key));
+}
+
+/// Whether the virtualenv of `python` has the files of `module`. It starts no program.
+#[must_use]
+pub fn is_installed(python: &[String], module: &str) -> bool {
+    let [python] = python else { return false };
+    let folder = Path::new(python).parent().and_then(Path::parent);
+    let Some(folder) = folder.filter(|folder| folder.join("pyvenv.cfg").file_exists()) else {
+        return false;
+    };
+    let versions = vis_lang::fs::read_dir(folder.join("lib"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("site-packages"));
+    versions
+        .chain([folder.join("Lib/site-packages")])
+        .any(|site| site.join(module).join("__init__.py").file_exists())
+}
+
 /// Whether `module` imports under `python`.
 ///
 /// # Errors
@@ -204,7 +235,12 @@ pub async fn ensure(
     module: &str,
     package: &str,
 ) -> Result<(), Error> {
+    let key = (python.to_vec(), module.to_owned());
+    if is_installed(python, module) || PROVEN.with_borrow(|proven| proven.contains(&key)) {
+        return Ok(());
+    }
     if has(cx, root, python, module).await? {
+        PROVEN.with_borrow_mut(|proven| proven.insert(key));
         return Ok(());
     }
     let argv = python

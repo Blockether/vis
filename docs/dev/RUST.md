@@ -35,10 +35,15 @@ Use these tools, not `cargo test` or `npm test` in the shell. Use named argument
 | Companion | `js.check`, `js.run_tests` | `cwd="apps/vis-companion"` |
 | Python runtime | `py.check`, `py.run_tests` | `cwd="crates/gateway/vis-python-runtime"` |
 
+- The tools prepare what they need and say so: `py.run_tests` makes the `.venv` of the project. `rs.*` installs a
+  missing toolchain or component. The linked toolchain `vis-dev` is only made by `.github/scripts/dev-cargo`.
 - Run `rs.format(paths=...)` on changed `.rs` files. For a test target, pass a root from
   `rs.workspace()` (`test_paths`) as `paths`.
 - `js.check` runs `npm run typecheck` and `npm run lint` of the Companion too, and `rs.check` is Clippy on all targets.
   Outside a Vis session run them yourself: CI does.
+- Before a push run `cargo run -q --bin vis-lint-packages <crate>...` for the touched crates (1-2 s when
+  they are built). `rs.check` does not show the counted lints (`docs/LINT.md`), and CI fails when a count goes up.
+  A Mac run compares the macOS counts only: it misses findings in code for Linux, such as `cfg(target_os = "linux")`.
 - Push only after the checks pass.
 - Changed `vis-gen` inputs (including `contract/schema/` or `contract/engine/`): run
   `cargo run --bin vis-gen` in `bash`. Commit outputs with inputs.

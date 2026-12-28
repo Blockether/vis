@@ -9,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vis_lang::fs::PathExt as _;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -226,17 +225,13 @@ pub fn check_stdin_argv(ruff: &str, name: &str) -> Vec<String> {
 /// # Errors
 /// ruff is missing and could not be installed, or the host refused a probe.
 pub async fn path(cx: &CallContext, root: &Path) -> Result<String, Error> {
-    let names = [
-        ".venv/bin/ruff",
-        "venv/bin/ruff",
-        ".venv/Scripts/ruff.exe",
-        "venv/Scripts/ruff.exe",
-    ];
-    for name in names {
-        let candidate = root.join(name);
-        if candidate.file_exists() {
-            return Ok(candidate.to_string_lossy().into_owned());
-        }
+    let python = crate::environment::venv_python(root);
+    if let Some(found) = python
+        .as_deref()
+        .and_then(Path::parent)
+        .and_then(|folder| crate::provision::script_in(&[folder.to_owned()], "ruff"))
+    {
+        return Ok(found);
     }
     if let Some(found) = shell::which(cx, "ruff").await? {
         return Ok(found);

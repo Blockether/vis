@@ -17,5 +17,8 @@ vis-lang = { path = "../../sdk/vis-lang", features = ["assets", "junit"] }
 [build-dependencies]
 miniz_oxide = "=0.8.9"
 
+[dev-dependencies]
+vis-extension-test = { path = "../../sdk/vis-extension-test" }
+
 [lints]
 workspace = true

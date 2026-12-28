@@ -4,6 +4,14 @@ Rust tools under `rs`. Each REPL uses a separate compiler driver. Cargo and rust
 
 The tools run in the gateway, on a thread of their session. Cargo and the REPL driver run as shells in the session jail. No extension install is needed.
 
+## Toolchain
+
+Cargo downloads crates itself, so the tools have no install step for them. When rustup
+refuses a run because a toolchain or a component is missing, the tool installs it once,
+runs again and says so. A good run starts no extra process. The setting `install_rust_toolchains`
+turns this off. rustup cannot add to a linked toolchain, and a jailed session cannot write
+to the folder of rustup. The error then names what is missing, and the command if there is one.
+
 ## Test scope
 
 For `rs.check`, `rs.build` and `rs.run_tests`, set `platform` to a Rust target

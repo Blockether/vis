@@ -15,12 +15,24 @@ pub const MARKERS: [&str; 6] = [
     ".git",
 ];
 
+/// Files that declare dependencies.
+const DEPENDENCY_FILES: [&str; 8] = [
+    "pyproject.toml",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+    "setup.cfg",
+    "setup.py",
+    "Pipfile",
+    "Pipfile.lock",
+];
+
 /// The nearest recognized Python project, never a generic Git checkout.
 pub(crate) fn recognized(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|dir| {
-            crate::environment::DEPENDENCY_FILES
+            DEPENDENCY_FILES
                 .iter()
                 .any(|marker| dir.join(marker).file_exists())
         })
@@ -74,6 +86,62 @@ pub fn root(cwd: &str, paths: &[String], workspace: &Path) -> PathBuf {
         return project_root(&start, &[]);
     }
     root
+}
+
+/// The project of a call, and its paths as that project sees them.
+#[derive(Debug)]
+pub struct Located {
+    /// The folder of the project.
+    pub root: PathBuf,
+    /// The paths, relative to `root` when they are in it.
+    pub paths: Vec<String>,
+}
+
+/// Find the project of `paths`. A path can be relative to `cwd`, to the project, or to the
+/// workspace: agents copy paths from the root of the repository. A pytest name can follow it.
+#[must_use]
+pub fn locate(cwd: &str, paths: &[String], workspace: &Path) -> Located {
+    let workspace = vis_lang::real_path(workspace).unwrap_or_else(|_| workspace.to_owned());
+    let base = absolute(cwd.trim(), &workspace);
+    let base = vis_lang::real_path(&base).unwrap_or(base);
+    let find = |name: &str, root: &Path| -> Option<(PathBuf, String)> {
+        let (file, test) = name.split_at(name.find("::").unwrap_or(name.len()));
+        [base.as_path(), root, &workspace]
+            .iter()
+            .map(|folder| absolute(file, folder))
+            .find(|path| path.entry_exists())
+            .map(|path| (path, test.to_owned()))
+    };
+    let first = |root: &Path| paths.first().and_then(|name| find(name, root));
+    let mut root = if cwd.trim().is_empty() {
+        let start = first(&base).map(|(path, _)| path.to_string_lossy().into_owned());
+        root("", start.as_slice(), &workspace)
+    } else {
+        root(cwd, &[], &workspace)
+    };
+    if recognized(&root).as_ref() != Some(&root)
+        && let Some((path, _)) = first(&root)
+        && let Some(inner) = recognized(&project_root(&path, &[]))
+        && inner.starts_with(&root)
+    {
+        // The cwd is not a project, and the path is in one below it.
+        root = inner;
+    }
+    let paths = paths
+        .iter()
+        .map(|name| {
+            let Some((path, test)) = find(name, &root) else {
+                return name.clone();
+            };
+            let path = match path.strip_prefix(&root) {
+                Ok(rest) if rest.as_os_str().is_empty() => Path::new("."),
+                Ok(rest) => rest,
+                Err(_) => &path,
+            };
+            format!("{}{test}", path.display())
+        })
+        .collect();
+    Located { root, paths }
 }
 
 /// `paths` as the caller means them: a relative name belongs to `root`.

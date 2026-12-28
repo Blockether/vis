@@ -21,11 +21,9 @@
 (defn- with-file [^String dir name content] (spit (io/file dir name) content) dir)
 
 (defn- launch-jvm-opts
-  "The :jvm-opts of the synthetic launch alias in a clojure launcher command."
+  "The JVM options that a clojure launcher command gives with `-J`."
   [cmd]
-  (-> (nth cmd 2)
-      edn/read-string
-      (get-in [:aliases :vis/nrepl-launch :jvm-opts])))
+  (into [] (comp (filter #(str/starts-with? % "-J")) (map #(subs % 2))) cmd))
 
 (defn- await-until
   "Poll `pred` (a nullary fn) until truthy or `timeout-ms` passes. Returns the
@@ -57,12 +55,24 @@
       (let [cmd (:cmd (rm/launcher-for (with-file (tmp-dir) "deps.edn" "{}") nil 61234))]
         (expect (= "clojure" (first cmd)))
         ;; nrepl.cmdline rides the synthetic `:vis/nrepl-launch` alias's :main-opts
-        ;; inside the -Sdeps EDN, with --port <ours> so we never read a file back.
+        ;; inside the -Sdeps EDN. The port is an argument, so we never read a file back.
         (expect (some #(str/includes? (str %) "nrepl.cmdline") cmd))
-        (expect (some #(str/includes? (str %) "--port") cmd))
-        (expect (some #(str/includes? (str %) "61234") cmd))
+        (expect (= ["--port" "61234"] (take-last 2 cmd)))
         ;; -M carries only the synthetic launch alias when no user aliases
         (expect (some #(= "-M:vis/nrepl-launch" %) cmd))))
+  ;; The Clojure CLI hashes the -Sdeps text into the name of its classpath cache. A
+  ;; port in that text started one more JVM for each REPL, and left a cache file.
+  (it "two starts share one cached classpath"
+      (let [dir
+            (with-file (tmp-dir) "deps.edn" "{}")
+
+            deps
+            (fn [port]
+              (let [cmd (:cmd (rm/launcher-for dir [:dev :test] port))]
+                (nth cmd (inc (long (.indexOf ^java.util.List cmd "-Sdeps"))))))]
+
+        (expect (= rm/launch-deps (deps 1) (deps 2)))
+        (expect (some? (get-in (edn/read-string (deps 1)) [:aliases :vis/nrepl-launch])))))
   ;; Blockether/vis#440: a timed-out eval kept running. On JDK 20+ nREPL stops
   ;; the thread only with its JVMTI agent, which needs attach-self.
   (it "the clojure launcher lets nREPL stop a timed-out eval thread"
@@ -114,7 +124,7 @@
                  (rm/inherited-jvm-opts (io/file child) [:dev :test])))
       ;; the parent declares its OWN -> nothing inherited (already applied by -M)
       (expect (nil? (rm/inherited-jvm-opts (io/file parent) [:dev :test])))
-      ;; launcher-for for the nested dir bakes the inherited opts into the alias
+      ;; launcher-for for the nested dir gives the inherited opts to the JVM
       (let [cmd
             (:cmd (rm/launcher-for child [:dev :test] 12345))
 

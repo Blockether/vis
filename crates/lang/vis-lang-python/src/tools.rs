@@ -11,21 +11,21 @@ use serde::Deserialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{
-    Declaration, FormatResult, LintResult, OneOrMany, Presenter, ReplResult, ReplSession, Signal,
-    TestResult, tool_row,
+    Declaration, FormatResult, LintResult, OneOrMany, Prepared, Presenter, ReplResult, ReplSession,
+    Signal, TestResult, tool_row,
 };
 
-use crate::{errors, project, pytest, repl, ruff};
+use crate::{environment, errors, project, pytest, repl, ruff, typecheck};
 
 /// Method descriptions included in the manifest.
 const FORMAT_DOC: &str = "Does ruff format on the files in paths. dry=True alone is ruff format --check of the project.\n\nRuff comes from the project or PATH. Pass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.";
-const CHECK_DOC: &str = "Does ruff check and the pyright, mypy or ty of the project in one call.\n\nBoth run at the same time. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
-const TEST_DOC: &str = "Does pytest with the Python of the project.\n\nWithout one it uses the system Python 3.12 or newer. Counts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.";
+const CHECK_DOC: &str = "Does ruff check and the pyright, mypy or ty of the project in one call.\n\nBoth run at the same time. The type checker comes from the environment of the project, which is prepared first. Without one only Ruff runs, and the text starts with \"Types NOT checked\".\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
+const TEST_DOC: &str = "Does pytest with the Python of the project.\n\nWhen the dependency files changed, it installs them first and says so. Paths can be relative to cwd, to the project or to the workspace. Without a project Python it uses the system Python 3.12 or newer. Counts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.";
 const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter without restarting it. Pass one or more loaded module names in dependency order. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.";
-const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
+const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWhen the dependency files changed, the tool of the project installs them first: uv, Poetry, Pipenv or pip. The setting sync_dependencies turns that off. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
 const STATUS_DOC: &str = "Whether this directory has a live interpreter, and what launched it.";
 const STOP_DOC: &str = "Stop this directory's interpreter and discard its globals. Confirm before using this to restart a live REPL. Safe when none is running.";
-const EVAL_DOC: &str = "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL without installing dependencies. Elsewhere or after a stop, call py.repl_start() first.";
+const EVAL_DOC: &str = "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL as py.repl_start() does. Elsewhere or after a stop, call py.repl_start() first.";
 
 /// How long an eval waits for its answer by default.
 pub const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -161,6 +161,12 @@ impl Tool for FormatTool {
     }
 }
 
+/// Name the Python that ran at the end of the summary line.
+fn name_python(text: &mut String, label: &str) {
+    let at = text.find('\n').unwrap_or(text.len());
+    text.insert_str(at, &format!(" · {label}"));
+}
+
 #[derive(Debug, Default, Deserialize, ExtensionArgs)]
 #[serde(deny_unknown_fields)]
 struct CheckArgs {
@@ -193,26 +199,40 @@ impl Tool for CheckTool {
             let args: CheckArgs = vis_extension::decode_args(given)?;
             let workspace = workspace(cx).await?;
             let paths = args.paths.0;
-            let root = project::root(&args.cwd, &paths, &workspace);
-            let result: LintResult = if let Some(source) = args.source {
-                let mut lint = ruff::check_source(cx, &source, &root, "").await?;
-                lint.chosen_by = crate::typecheck::SOURCE_SKIPPED.into();
-                lint
+            let project::Located { root, paths } = project::locate(&args.cwd, &paths, &workspace);
+            if let Some(source) = args.source {
+                let lint = ruff::check_source(cx, &source, &root, "").await?;
+                return vis_extension::encode_result(typecheck::of_source(lint));
+            }
+            let paths = if paths.is_empty() {
+                vec![".".to_owned()]
             } else {
-                let paths = if paths.is_empty() {
-                    vec![".".to_owned()]
-                } else {
-                    paths
-                };
-                let files = python_files(&root, &paths)?;
-                let (lint, types) = vis_lang::join(
-                    ruff::check_files(cx, &files, &root),
-                    crate::typecheck::run(cx, &root, &files),
-                )
-                .await;
-                crate::typecheck::combine(lint?, types?)
+                paths
             };
-            vis_extension::encode_result(vis_lang::present(result))
+            let files = python_files(&root, &paths)?;
+            // Ruff needs no environment, so a failed install must not hide its findings.
+            let ready = match environment::prepare(cx, &root).await {
+                Ok(ready) => ready,
+                Err(Error::Handler(fault)) => environment::Ready {
+                    prepared: Prepared::Stale(fault.message),
+                    python: environment::own_python(&root),
+                },
+                Err(error) => return Err(error),
+            };
+            let python = ready.python.as_ref().map(|chosen| &*chosen.python);
+            let (lint, types) = vis_lang::join(
+                ruff::check_files(cx, &files, &root),
+                typecheck::run(cx, &root, python, &files),
+            )
+            .await;
+            let types = types?;
+            // Ruff alone runs no Python.
+            let ran = ready.python.as_ref().filter(|_| types.is_ok());
+            let mut shown = typecheck::combine(lint?, types);
+            if let Some(python) = ran {
+                name_python(&mut shown.text, &python.label);
+            }
+            vis_extension::encode_result(shown.noted(&ready.prepared))
         })
     }
 
@@ -307,13 +327,18 @@ impl Tool for RunTestsTool {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
             let workspace = workspace(cx).await?;
-            let root = project::root(&args.cwd, &args.paths.0, &workspace);
+            let project::Located { root, paths } =
+                project::locate(&args.cwd, &args.paths.0, &workspace);
+            let timeout = seconds(Some(args.timeout))?;
+            let ready = environment::prepare(cx, &root).await?;
+            let python = ready.interpreter(cx, &root).await?;
             let options = pytest::Options {
-                paths: &args.paths.0,
+                python: &python.argv(),
+                paths: &paths,
                 root: &root,
                 keyword: &args.keyword,
                 max_failures: args.max_failures,
-                timeout: seconds(Some(args.timeout))?,
+                timeout,
             };
             let result = pytest::run(cx, &options, args.coverage).await?;
             let hint = result.coverage.as_ref().map(|coverage| {
@@ -327,11 +352,12 @@ impl Tool for RunTestsTool {
                 }
             });
             let mut shown = vis_lang::present(result);
+            name_python(&mut shown.text, &python.label);
             if let Some(hint) = hint {
                 shown.text.push('\n');
                 shown.text.push_str(&hint);
             }
-            vis_extension::encode_result(shown)
+            vis_extension::encode_result(shown.noted(&ready.prepared))
         })
     }
 
@@ -378,8 +404,12 @@ impl Tool for ReplStartTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: ReplStartArgs = vis_extension::decode_args(given)?;
-            let result: ReplSession = repl::start(cx, &args.cwd, args.upgrade).await?;
-            vis_extension::encode_result(vis_lang::present(result))
+            let started = repl::start(cx, &args.cwd, args.upgrade).await?;
+            let mut shown = vis_lang::present(started.result);
+            if let Some(python) = &started.python {
+                name_python(&mut shown.text, python);
+            }
+            vis_extension::encode_result(shown.noted(&started.prepared))
         })
     }
 
@@ -533,8 +563,13 @@ impl Tool for ReplEvalTool {
         Box::pin(async move {
             let args: EvalArgs = vis_extension::decode_args(given)?;
             let timeout = seconds(args.timeout)?;
-            let result: ReplResult = repl::eval(cx, &args.cwd, &args.code, timeout).await?;
-            vis_extension::encode_result(vis_lang::present(result))
+            let done = repl::eval(cx, &args.cwd, &args.code, timeout).await?;
+            let mut shown = vis_lang::present(done.result);
+            if let Some(python) = &done.python {
+                // The last line is the summary: the output of the code is above it.
+                shown.text.push_str(&format!(" · {python}"));
+            }
+            vis_extension::encode_result(shown.noted(&done.prepared))
         })
     }
 

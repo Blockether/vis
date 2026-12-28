@@ -22,9 +22,9 @@ use vis_extension::{
     CallContext, Error,
     services::{ShellHandle, ShellTask},
 };
-use vis_lang::{ReplResult, ReplSession, abbreviate_home, tail_lines};
+use vis_lang::{Prepared, ReplResult, ReplSession, abbreviate_home, tail_lines};
 
-use crate::{errors, interpreter};
+use crate::{environment, errors, interpreter::Chosen};
 use vis_lang::json::or_default;
 
 /// The eval server the child runs.
@@ -40,8 +40,6 @@ pub const BUSY: &str = "The REPL is busy: code from an earlier eval still runs i
 pub const DEFAULT_IDLE_S: u64 = 900;
 /// Longest a start waits for the first ping.
 const STARTUP_LIMIT: Duration = Duration::from_secs(120);
-/// How long a launcher may stay quiet: it installs the project first.
-const LAUNCHER_QUIET: Duration = Duration::from_secs(60);
 /// How long the interpreter may stay quiet before the start fails.
 const QUIET_LIMIT: Duration = Duration::from_secs(5);
 /// How long an idle driver may take to answer one step.
@@ -52,8 +50,6 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 const STATUS_LIMIT: Duration = Duration::from_secs(1);
 /// How many of the child's last log lines a failed start hands back.
 const STDERR_TAIL_LINES: usize = 40;
-/// Launchers that install the project's packages before the interpreter starts.
-const LAUNCHERS: [&str; 2] = ["uv", "poetry"];
 
 /// One interpreter and the dialogue with it.
 struct Session {
@@ -61,15 +57,14 @@ struct Session {
     handle: Option<ShellHandle>,
     cwd: PathBuf,
     cmd: Vec<String>,
+    /// How a text names the interpreter.
+    python: String,
     /// Every answer id carries a prefix of this session, so an answer that an
     /// earlier worker's call left behind is never taken for ours.
     prefix: String,
     ids: u64,
-    /// What the dependency installation did before this REPL started.
-    sync: Option<crate::environment::Sync>,
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
-    quiet: Duration,
 }
 
 thread_local! {
@@ -346,11 +341,6 @@ fn gone() -> Error {
 
 fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) -> ReplSession {
     let is_running = state != "stopped";
-    let mut detail = detail.to_owned();
-    if let Some(sync) = session.and_then(|session| session.sync.as_ref()) {
-        detail.push_str(" · ");
-        detail.push_str(&crate::environment::describe(sync, is_running));
-    }
     ReplSession {
         language: "python".into(),
         id: id_of(dir),
@@ -358,7 +348,7 @@ fn session_of(dir: &Path, session: Option<&Session>, state: &str, detail: &str) 
         command: session.map_or_else(Vec::new, |session| session.cmd.clone()),
         is_running,
         state: state.into(),
-        detail,
+        detail: detail.into(),
     }
 }
 
@@ -370,67 +360,82 @@ fn live_upgrade() -> Error {
     )
 }
 
-/// Start a persistent interpreter for `dir`, or keep the live one.
+/// What a REPL call gives beside its result.
+#[derive(Debug)]
+pub struct Answered<T> {
+    /// The answer of the REPL.
+    pub result: T,
+    /// What happened to the environment of the project.
+    pub prepared: Prepared,
+    /// The name of the interpreter, when the call has to tell it.
+    pub python: Option<String>,
+}
+
+/// Start a persistent interpreter for `dir`, or keep the live one. The environment of the
+/// project is ready before that.
 ///
 /// # Errors
 /// The interpreter is missing, or it failed to come up.
-pub async fn start(cx: &CallContext, cwd: &str, upgrade: bool) -> Result<ReplSession, Error> {
+pub async fn start(
+    cx: &CallContext,
+    cwd: &str,
+    upgrade: bool,
+) -> Result<Answered<ReplSession>, Error> {
     let dir = directory(cx, cwd).await?;
     let mut lease = match Lease::take(&dir, "warming") {
         Ok(lease) => lease,
         Err(_) if upgrade => return Err(live_upgrade()),
-        Err(state) => return Ok(session_of(&dir, None, state, state)),
+        Err(state) => {
+            return Ok(Answered {
+                result: session_of(&dir, None, state, state),
+                prepared: Prepared::Ready,
+                python: None,
+            });
+        }
     };
+    let mut live = None;
     if let Some(session) = lease.session.as_mut() {
         let current = probe(cx, session).await?;
-        if current.is_running {
-            if upgrade {
-                return Err(live_upgrade());
-            }
-            if !session.answer.file_exists() {
-                await_startup(cx, session).await?;
-                return Ok(session_of(&dir, Some(session), "ready", "running"));
-            }
-            return Ok(current);
+        if !current.is_running {
+            lease.session = None;
+        } else if upgrade {
+            return Err(live_upgrade());
+        } else {
+            live = Some(current);
         }
-        lease.session = None;
     }
-    let can_sync = crate::policy::can_sync(cx).await?;
-    if upgrade && !can_sync {
-        return Err(Error::fault(
-            "dependency-sync-off",
-            "upgrade needs dependency sync. It is off for this session, so no installer runs. Turn dependency sync on, then call py.repl_start(upgrade=True).",
-            None,
-        ));
-    }
-    let sync = crate::environment::sync(cx, &dir, can_sync, upgrade).await?;
-    let session = lease
-        .session
-        .insert(launch(cx, &dir, can_sync, Some(sync)).await?);
-    STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
+    let ready = if upgrade {
+        environment::upgrade(cx, &dir).await?
+    } else {
+        environment::prepare(cx, &dir).await?
+    };
+    let session = match (lease.session.as_mut(), live) {
+        (Some(session), Some(current)) if session.answer.file_exists() => {
+            return Ok(Answered {
+                result: current,
+                prepared: ready.prepared,
+                python: Some(session.python.clone()),
+            });
+        }
+        (Some(session), _) => session,
+        (None, _) => {
+            let python = ready.interpreter(cx, &dir).await?;
+            let session = lease.session.insert(launch(cx, &dir, python).await?);
+            STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
+            session
+        }
+    };
     await_startup(cx, session).await?;
-    Ok(session_of(&dir, Some(session), "ready", "running"))
+    Ok(Answered {
+        result: session_of(&dir, Some(session), "ready", "running"),
+        prepared: ready.prepared,
+        python: Some(session.python.clone()),
+    })
 }
 
-async fn launch(
-    cx: &CallContext,
-    dir: &Path,
-    can_sync: bool,
-    sync: Option<crate::environment::Sync>,
-) -> Result<Session, Error> {
+async fn launch(cx: &CallContext, dir: &Path, python: Chosen) -> Result<Session, Error> {
+    let cmd = python.argv();
     let place = rendezvous(cx, dir).await?;
-    let cmd = interpreter::command_with(cx, dir, can_sync).await?;
-    let quiet = if LAUNCHERS.contains(
-        &Path::new(cmd.first().map_or("", String::as_str))
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .as_ref(),
-    ) {
-        LAUNCHER_QUIET
-    } else {
-        QUIET_LIMIT
-    };
     let mut words = cmd.clone();
     words.extend(["-c".to_owned(), LOADER.to_owned()]);
     let limit = idle_limit();
@@ -457,11 +462,10 @@ async fn launch(
         handle: Some(started.detach()),
         cwd: dir.to_owned(),
         cmd: displayed(&cmd),
+        python: python.label,
         prefix: format!("{:x}", std::process::id()),
         ids: 0,
-        sync,
         stuck: false,
-        quiet,
     })
 }
 
@@ -482,10 +486,9 @@ fn idle_limit() -> u64 {
 
 /// Wait for the child's answer to its startup ping.
 async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Error> {
-    let quiet = session.quiet;
     let deadline = Instant::now() + STARTUP_LIMIT;
     loop {
-        if session.ping(cx, quiet).await? {
+        if session.ping(cx, QUIET_LIMIT).await? {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -575,7 +578,7 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     Ok(answer)
 }
 
-/// Evaluate `code` in the project REPL. Start it on first use without installing packages.
+/// Evaluate `code` in the project REPL. The first use starts it in a ready environment.
 ///
 /// # Errors
 /// No interpreter runs in that directory, the eval passed `timeout`, or the
@@ -585,14 +588,19 @@ pub async fn eval(
     cwd: &str,
     code: &str,
     timeout: Duration,
-) -> Result<ReplResult, Error> {
+) -> Result<Answered<ReplResult>, Error> {
     let dir = directory(cx, cwd).await?;
     let mut lease = Lease::take(&dir, "busy").map_err(|_| errors::failed(BUSY))?;
+    let (mut prepared, mut python) = (Prepared::Ready, None);
     if lease.session.is_none()
         && !STARTED.with(|seen| seen.borrow().contains(&lease.id))
         && crate::project::recognized(&dir).as_ref() == Some(&dir)
     {
-        lease.session = Some(launch(cx, &dir, false, None).await?);
+        let ready = environment::prepare(cx, &dir).await?;
+        let chosen = ready.interpreter(cx, &dir).await?;
+        prepared = ready.prepared;
+        python = Some(chosen.label.clone());
+        lease.session = Some(launch(cx, &dir, chosen).await?);
         STARTED.with(|seen| seen.borrow_mut().insert(lease.id.clone()));
     }
     let request = Request {
@@ -600,7 +608,12 @@ pub async fn eval(
         code: Some(code),
         ..Request::default()
     };
-    run_request(cx, lease, code, request, timeout).await
+    let result = run_request(cx, lease, code, request, timeout).await?;
+    Ok(Answered {
+        result,
+        prepared,
+        python,
+    })
 }
 
 /// Reload loaded Python source modules without replacing the interpreter.

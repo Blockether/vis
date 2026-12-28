@@ -24,6 +24,7 @@ mod ipc;
 )]
 mod live;
 mod repl;
+mod toolchain;
 mod tools;
 pub mod wire;
 mod workspace;
@@ -61,6 +62,10 @@ pub fn declaration() -> serde_json::Value {
         "version": env!("CARGO_PKG_VERSION"),
         "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
         "category": "tools", "alias": "rs",
+        "settings": [{
+            "id": toolchain::SETTING, "label": "Install missing Rust toolchains and components",
+            "type": "boolean", "default": true, "scopes": ["global"]
+        }],
         "permissions": {"env":["VIS_LANG_IDLE_S"],"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
         "skills": [], "hooks": [],
     });

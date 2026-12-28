@@ -2108,6 +2108,25 @@
       (let [root (temp-project! {"deps.edn" (pr-str {:aliases {:test {:main-opts
                                                                       ["-m" "lazytest.main"]}}})})]
         (expect (some #{"-M:test"} (:cmd (cli-command-for (.getPath root) {} []))))))
+  (it "runs `lein test` when only project.clj can run the tests"
+      (let [command (fn [deps aliases]
+                      (cli-command-for (.getPath (temp-project! {"deps.edn" (pr-str deps)
+                                                                 "project.clj" "(defproject a \"1\")"}))
+                                       {}
+                                       aliases))
+            runner {:main-opts ["-m" "kaocha.runner"]}]
+
+        (expect (= ["lein" "test"] (:cmd (command {:aliases {:test {:extra-paths ["test"]}}} []))))
+        (expect (= :clj (:tool (command {:aliases {:test runner}} []))))
+        ;; The person can choose here, so the tool does not.
+        (expect (:error (command {:aliases {:a runner :b runner}} [])))
+        (expect (:error (command {:aliases {:bench {}}} ["bench"])))))
+  (it "evaluates code that an old Clojure can read"
+      ;; medley pins 1.9, and `requiring-resolve` came with 1.10.
+      (expect (not-any? #{'requiring-resolve}
+                        (tree-seq coll?
+                                  seq
+                                  @#'com.blockether.vis.lang.clojure.test-runner/run-form))))
   (it "refuses deps.edn aliases for a lein / bb project instead of running without them"
       (with-redefs [com.blockether.vis.lang.clojure.test-runner/cli-command-for
                     (fn [_root _sel _aliases]
@@ -2644,7 +2663,7 @@
               {"HEADLESS" "true"}
 
               run
-              (fn [call-env fingerprint]
+              (fn [call-env fingerprint & [clean]]
                 (let [seen (atom nil)]
                   (with-redefs [repl-manager/live-repl-for-dir (fn [_session-id _root]
                                                                  {:port 7888
@@ -2660,6 +2679,9 @@
 
                     (tr/clj-test-fn {:workspace/root root :session-id "sid-461"}
                                     (cond-> {"paths" ["test"]}
+                                      clean
+                                      (assoc "clean" true)
+
                                       call-env
                                       (assoc "env" call-env)))
                     @seen)))]
@@ -2671,7 +2693,9 @@
           ;; A call without variables must not run in a REPL that a hook started.
           (expect (= [:cli nil] (run nil (host/env-fingerprint (host/call-env-values env)))))
           (expect (= :repl (run nil (host/env-fingerprint (host/call-env-values nil)))))
-          (expect (= :repl (run nil nil)))))))
+          (expect (= :repl (run nil nil)))
+          ;; deps.edn changed after the REPL started: its classpath is old.
+          (expect (= [:cli nil] (run nil nil true)))))))
   (it "hands the command to the spawn boundary and still captures output"
       (let [seen (atom nil)]
         (with-redefs [host/spawn! (fn [argv dir _opts]

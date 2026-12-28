@@ -708,17 +708,53 @@ Import roots grant no access and install no packages. [Editable installs](extens
 
 ## Python extension environment
 
-Python language tools use the project's own `.venv`, Poetry, or uv interpreter. Without a project
-interpreter they use system `python3` (3.12 or later).
+The language tools use the virtualenv of the project. It wins over the system Python also when that
+has the same packages. Without a virtualenv they use system `python3` (3.12 or later). The result
+names the Python that ran, for example `Python 3.14 from .venv` or
+`system Python 3.14 (/opt/homebrew/bin/python3)`.
+
+`.python-version` and `requires-python` limit the choice. Vis looks for a Python that fits in
+`PATH`, pyenv, mise and asdf. It keeps a virtualenv whose Python does not fit `requires-python`,
+installs nothing into it, and says so.
 
 `runtime_settings.python.environment: shared` was removed. Remove it from your config and
 install dependencies in the project `.venv` instead. For example, run `uv sync` in a uv project.
 Run `python` from your environment or use `uv run`.
 
-To let `await py.repl_start()` install project dependencies with uv
-or Poetry, turn on **Sync Python project dependencies** (`sync_dependencies`) in global
-settings. It defaults to off. With sync off or a live REPL,
-`await py.repl_start(upgrade=True)` fails.
+### Project dependencies
+
+The language tools install the dependencies of your project before a check, a test run or a REPL
+start. They install only when the environment is missing or a dependency file changed, and the
+result says what they did:
+
+```text
+Dependencies installed with npm in 1.4 s: package.json changed.
+```
+
+| Language | What the tools install with |
+| --- | --- |
+| Python | The tool of the project: uv, Poetry, Pipenv or pip |
+| JavaScript | npm, pnpm, Yarn or Bun |
+| Rust | rustup, for a missing toolchain or component such as Clippy. Cargo downloads crates itself |
+| Clojure | The build tool of the project |
+
+An install can run scripts of the project and its packages, such as a build backend or an
+npm `postinstall`. Turn installs off for a project that you do not trust.
+
+Each language has its own global setting, and all are on by default: `sync_dependencies` for
+Python, `sync_javascript_dependencies`, `sync_clojure_dependencies` and `install_rust_toolchains`.
+To turn one off, open **Tools** > **Extensions** and select the language.
+With it off, Vis tells you when the environment is out of date, and you install yourself.
+
+If an install fails, Vis uses the old environment and says that it is not updated. Without an old
+environment the call fails with the output of the installer. Only Python goes on then, with the
+system Python and a note. If the system Python already has all the packages, as in many
+containers, Vis makes no virtualenv.
+
+A live REPL keeps its packages. `await py.repl_start(upgrade=True)` installs newer allowed
+versions. It fails with the setting off or with a live REPL.
+
+### Dependency sync for extensions
 
 Python extensions can read `runtime_settings.python.dependency_sync` with
 [`python.dependency_sync()`](extension-api.md#python-environment). The default is `auto`.

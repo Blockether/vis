@@ -14,11 +14,13 @@ use std::{
 
 use serde_json::{Value, json};
 use vis_extension::{CallContext, Error, Result};
-use vis_lang::{Present, project_root};
+use vis_lang::{Prepared, Present, project_root};
 
 use crate::{
     answer::{Checked, Evaluated, Formatted, Linted, Repl, ReplStatus, Tested, read},
-    bridge, map,
+    bridge,
+    dependencies::{self, Purpose, ReplFiles},
+    map,
     request::{self, Args, Ask, Plan, Verb},
 };
 
@@ -73,14 +75,29 @@ async fn check(cx: &CallContext, args: &Args) -> Result<Value> {
 
 /// Run the project's own tests, with coverage when asked for.
 async fn run_tests(cx: &CallContext, args: &Args) -> Result<Value> {
-    let (root, ask) = rooted_ask(cx, "run_tests", args).await?;
+    let (root, mut ask) = rooted_ask(cx, "run_tests", args).await?;
+    let aliases = request::list(&args.aliases);
+    let prepared = dependencies::prepare(cx, &root, Purpose::Tests, &aliases).await?;
+    let mut repl = old_repl(cx, &root).await;
+    if let Some(said) = &mut repl {
+        if dependencies::has_test_command(&root, &aliases) {
+            ask = ask.in_clean_jvm();
+            said.push_str(" These tests did not run in it.");
+        } else {
+            said.push_str(" These tests ran in it, because the project has no test command.");
+        }
+    }
     let started = Instant::now();
     let timeout = Duration::from_secs_f64(args.test_seconds());
-    let answer: Tested = read(send(cx, &root, ask, timeout).await?);
+    let mut answer: Tested = read(send(cx, &root, ask, timeout).await?);
+    let notes = repl.into_iter().chain([std::mem::take(&mut answer.note)]);
+    let notes: Vec<_> = notes.filter(|note| !note.is_empty()).collect();
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let mapped = map::test_result(answer, elapsed_ms, &root.to_string_lossy())
-        .map_err(|said| Error::fault("clojure-error", said, None))?;
-    encode(mapped)
+    let mapped = map::test_result(answer, elapsed_ms, &root.to_string_lossy()).map_err(|said| {
+        let lines: Vec<_> = notes.iter().map(String::as_str).chain([&*said]).collect();
+        Error::fault("clojure-error", lines.join("\n"), None)
+    })?;
+    encode_noted(mapped, &prepared, notes)
 }
 
 /// Refresh the existing nREPL, never booting or replacing its server.
@@ -100,6 +117,9 @@ async fn repl_refresh(cx: &CallContext, args: &Args) -> Result<Value> {
 /// Start a project nREPL, or keep the live one.
 async fn repl_start(cx: &CallContext, args: &Args) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, "repl_start", args).await?;
+    let aliases = request::list(&args.aliases);
+    let prepared = dependencies::prepare(cx, &root, Purpose::Repl, &aliases).await?;
+    let files = ReplFiles::read(&root);
     let answer: Repl = read(send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?);
     if matches!(answer.result.as_str(), "failed" | "no-launcher") {
         return Err(Error::fault(
@@ -108,7 +128,26 @@ async fn repl_start(cx: &CallContext, args: &Args) -> Result<Value> {
             None,
         ));
     }
-    encode(map::session(answer, &root.to_string_lossy()))
+    let repl = if answer.result == "already-running" {
+        old_repl(cx, &root).await
+    } else {
+        files.keep(&root);
+        None
+    };
+    let session = map::session(answer, &root.to_string_lossy());
+    encode_noted(session, &prepared, repl)
+}
+
+/// Say that the live REPL has an old classpath. Without a REPL it costs nothing.
+async fn old_repl(cx: &CallContext, root: &Path) -> Option<String> {
+    let said = dependencies::old_classpath(root)?;
+    let repl = bridge::repl_status(cx, root).await.ok()?;
+    if repl.status == ReplStatus::Down {
+        dependencies::forget_repl(root);
+        return None;
+    }
+    // An attached REPL has no process of its own here.
+    (repl.pid > 0).then_some(said)
 }
 
 /// Ask the project's kept JVM about its REPL, or attach it to another.
@@ -119,7 +158,12 @@ async fn repl_op(cx: &CallContext, id: &str, args: &Args) -> Result<Value> {
     } else {
         read(send(cx, &root, ask, bridge::DEFAULT_TIMEOUT).await?)
     };
-    encode(map::session(answer, &root.to_string_lossy()))
+    if id == "repl_stop" {
+        dependencies::forget_repl(&root);
+    }
+    let repl = old_repl(cx, &root).await;
+    let session = map::session(answer, &root.to_string_lossy());
+    encode_noted(session, &Prepared::Ready, repl)
 }
 
 /// The request of a project-wide tool, and the project it belongs to.
@@ -211,13 +255,20 @@ async fn repl_eval(cx: &CallContext, args: &Args) -> Result<Value> {
     let ask = request::ask("repl_eval", args, &plan)?;
     let limit = Duration::from_secs_f64(eval_seconds(args) + 30.0);
     let result = send(cx, &root, ask, bridge::DEFAULT_TIMEOUT.max(limit)).await?;
-    encode(map::repl_result(
+    let result = map::repl_result(
         read::<Evaluated>(result),
         &root.to_string_lossy(),
         &code,
         args.eval_ms(),
         checked.repairs,
-    ))
+    );
+    // An old classpath matters when the code fails, as with a missing namespace.
+    let repl = if result.error.is_empty() {
+        None
+    } else {
+        old_repl(cx, &root).await
+    };
+    encode_noted(result, &Prepared::Ready, repl)
 }
 
 /// Seconds an evaluation may take, including the reader and the JVM.
@@ -336,6 +387,19 @@ fn home() -> PathBuf {
 
 fn encode(result: impl Present) -> Result<Value> {
     vis_extension::encode_result(vis_lang::present(result))
+}
+
+/// The same, with what happened to the dependencies and then each note above the text.
+fn encode_noted(
+    result: impl Present,
+    prepared: &Prepared,
+    notes: impl IntoIterator<Item = String>,
+) -> Result<Value> {
+    let mut result = vis_lang::present(result);
+    let mut lines: Vec<_> = notes.into_iter().collect();
+    lines.push(result.text);
+    result.text = lines.join("\n");
+    vis_extension::encode_result(result.noted(prepared))
 }
 
 #[cfg(test)]

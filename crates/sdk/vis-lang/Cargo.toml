@@ -20,6 +20,7 @@ vis-contract = { path = "../../wire/vis-contract" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 vis-extension = { path = "../vis-extension", default-features = false }
+tokio = { version = "=1.54.1", features = ["sync"] }
 schemars = { version = "=1.2.3", optional = true }
 
 [dev-dependencies]

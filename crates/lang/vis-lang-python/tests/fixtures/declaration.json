@@ -324,7 +324,7 @@
             "label": "Check Python code",
             "presenter": "lint"
           },
-          "doc": "Does ruff check and the pyright, mypy or ty of the project in one call.\n\nBoth run at the same time. Without an installed type checker only Ruff runs, and chosen_by says so.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
+          "doc": "Does ruff check and the pyright, mypy or ty of the project in one call.\n\nBoth run at the same time. The type checker comes from the environment of the project, which is prepared first. Without one only Ruff runs, and the text starts with \"Types NOT checked\".\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
           "id": "check",
           "parameters": [
             {
@@ -576,7 +576,7 @@
             "label": "Evaluate in Python REPL",
             "presenter": "repl"
           },
-          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL without installing dependencies. Elsewhere or after a stop, call py.repl_start() first.",
+          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. The first eval in a recognized Python project starts the REPL as py.repl_start() does. Elsewhere or after a stop, call py.repl_start() first.",
           "id": "repl_eval",
           "parameters": [
             {
@@ -766,7 +766,7 @@
             "label": "Start Python REPL",
             "presenter": "generic"
           },
-          "doc": "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.",
+          "doc": "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWhen the dependency files changed, the tool of the project installs them first: uv, Poetry, Pipenv or pip. The setting sync_dependencies turns that off. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.",
           "id": "repl_start",
           "parameters": [
             {
@@ -964,7 +964,7 @@
             "label": "Run Python tests",
             "presenter": "tests"
           },
-          "doc": "Does pytest with the Python of the project.\n\nWithout one it uses the system Python 3.12 or newer. Counts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.",
+          "doc": "Does pytest with the Python of the project.\n\nWhen the dependency files changed, it installs them first and says so. Paths can be relative to cwd, to the project or to the workspace. Without a project Python it uses the system Python 3.12 or newer. Counts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass.",
           "id": "run_tests",
           "parameters": [
             {
@@ -1152,9 +1152,9 @@
   "prompt": "Project tools.",
   "settings": [
     {
-      "default": false,
+      "default": true,
       "id": "sync_dependencies",
-      "label": "Sync Python project dependencies",
+      "label": "Install Python project dependencies",
       "scopes": [
         "global"
       ],

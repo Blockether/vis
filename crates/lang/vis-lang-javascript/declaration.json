@@ -4,9 +4,29 @@
   "description": "JavaScript and TypeScript formatting, checks, tests and a managed REPL for Node.js and Bun.",
   "category": "tools",
   "alias": "js",
+  "settings": [
+    {
+      "id": "sync_javascript_dependencies",
+      "label": "Install JavaScript project dependencies",
+      "type": "boolean",
+      "default": true,
+      "scopes": [
+        "global"
+      ]
+    }
+  ],
   "permissions": {
     "env": [
-      "NVM_DIR"
+      "NVM_DIR",
+      "NVM_HOME",
+      "FNM_DIR",
+      "VOLTA_HOME",
+      "MISE_DATA_DIR",
+      "ASDF_DATA_DIR",
+      "HOMEBREW_PREFIX",
+      "XDG_DATA_HOME",
+      "APPDATA",
+      "LOCALAPPDATA"
     ],
     "files": [
       {
@@ -26,7 +46,7 @@
             "label": "Check JavaScript project",
             "presenter": "lint"
           },
-          "doc": "Does npm run typecheck, npm run lint, npx tsc --noEmit, npx oxlint, npx eslint and npx biome lint in one call.\n\nThe checkers run at the same time and change no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. Oxlint and ESLint run with the arguments of the lint script that names them. Without a lint script, a project that has both uses Oxlint. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "doc": "Does npm run typecheck, npm run lint, npx tsc --noEmit, npx oxlint, npx eslint and npx biome lint in one call.\n\nThe checkers run at the same time and change no files. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. Oxlint and ESLint run with the arguments of the lint script that names them. Without a lint script, a project that has both uses Oxlint. The result names each tool that ran in chosen_by. No tools running, or a required tool missing, never counts as clean. When package.json, the lock file or another dependency file changed, the package manager of the project (npm, pnpm, Yarn or Bun) installs first, and the result says so. The setting sync_javascript_dependencies turns this off.",
           "id": "check",
           "parameters": [
             {
@@ -61,7 +81,7 @@
             "label": "Format JavaScript or TypeScript",
             "presenter": "format"
           },
-          "doc": "Does prettier, biome format or oxfmt on the files in paths. dry=True only checks them.\n\nThe formatter comes from the project. File mode writes changed files by default; dry=true previews without writing. Pass source instead of paths to format in memory, even when source is empty. filename hints at the source language and config; it is never a write target. No dependencies are installed.",
+          "doc": "Does prettier, biome format or oxfmt on the files in paths. dry=True only checks them.\n\nThe formatter comes from the project. File mode writes changed files by default; dry=true previews without writing. Pass source instead of paths to format in memory, even when source is empty. filename hints at the source language and config; it is never a write target. When package.json, the lock file or another dependency file changed, the package manager of the project (npm, pnpm, Yarn or Bun) installs first, and the result says so. The setting sync_javascript_dependencies turns this off.",
           "id": "format",
           "parameters": [
             {
@@ -110,7 +130,7 @@
             "label": "Run JavaScript tests",
             "presenter": "tests"
           },
-          "doc": "Runs the tests of npm test: vitest, jest, bun test or node --test.\n\nVitest or Jest runs when package.json declares it, else bun test on Bun or node:test on Node.\n\nA declared runner wins over runtime. Jest and Vitest come from the\nproject's node_modules/.bin. Counts and failures come from the report\nthe runner writes: JSON for Jest and Vitest, JUnit for bun test and\nnode:test. A directory given to node:test runs its *.test.* and *.spec.*\nfiles. node:test refuses a nonzero max_failures. Jest and Vitest refuse\nruntime=\"bun\". Raises ToolMissing when the runner or runtime is not installed and\nToolTimeout when the run outlives timeout.",
+          "doc": "Runs the tests of npm test: vitest, jest, bun test or node --test.\n\nVitest or Jest runs when package.json declares it, else bun test on Bun or node:test on Node.\n\nA declared runner wins over runtime. Jest and Vitest come from the\nproject's node_modules/.bin. Counts and failures come from the report\nthe runner writes: JSON for Jest and Vitest, JUnit for bun test and\nnode:test. A directory given to node:test runs its *.test.* and *.spec.*\nfiles. node:test refuses a nonzero max_failures. Jest and Vitest refuse\nruntime=\"bun\". When package.json, the lock file or another dependency file changed, the package manager of the project (npm, pnpm, Yarn or Bun) installs first, and the result says so. The setting sync_javascript_dependencies turns this off.\nRaises ToolMissing when the runtime is not installed and\nToolTimeout when the run outlives timeout.",
           "id": "run_tests",
           "parameters": [
             {
@@ -169,7 +189,7 @@
             "label": "Start JavaScript REPL",
             "presenter": "generic"
           },
-          "doc": "Start a persistent REPL for this directory, or keep the live one.\n\n\"auto\" runs Bun when the project uses it (bun.lock, bun.lockb or\n\"packageManager\": \"bun@...\"), else Node. It needs Node 22.18 or newer\nfrom nvm or PATH, or Bun 1.4.5 or newer on PATH. A .nvmrc or .node-version\nfile selects an installed Node from nvm. require and import() resolve\nfrom the directory.\nA live REPL is never replaced, because its state is the work: \"auto\"\nkeeps it, and a live REPL on another named runtime is refused. A REPL\nwhose files are gone cannot be reached, so a start replaces it. It gets\nthe variables that a `before` hook for this operation adds with\n`hooks.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS\nfrom the file are skipped. A live REPL with other variables is refused.\n\nWith nest, the REPL loads the built app (build it first) up to its\nNestFactory call and makes an application context from that root\nmodule. It does not listen, and without init no lifecycle hook runs.\nNest's REPL functions are bound (get, $, resolve, select, debug,\nmethods, help), every provider, controller and module class by name, and\nsvc(name), services(regex), load(path in dist), app and checkpoint().\nsvc refuses a request-scoped or transient provider: use await resolve(X).\nA `.vis/js-repl.cjs` in cwd or a parent can export before(ctx) and\nbindings(ctx). An interrupted eval fails at its next fetch, HTTP, pg or\nioredis call. Raises ToolMissing when the runtime is not installed or\nis too old, and RuntimeError when it fails its startup handshake.",
+          "doc": "Start a persistent REPL for this directory, or keep the live one.\n\n\"auto\" runs Bun when the project uses it (bun.lock, bun.lockb or\n\"packageManager\": \"bun@...\"), else Node. It needs Node 22.18 or newer, or Bun 1.4.5\nor newer on PATH. The nearest pin (.nvmrc, .node-version, volta in package.json,\n.tool-versions, mise.toml) selects a Node from PATH, nvm, fnm, Volta, mise, asdf or\nHomebrew, and nvm installs one that is absent. require and import() resolve\nfrom the directory.\nA live REPL is never replaced, because its state is the work: \"auto\"\nkeeps it, and a live REPL on another named runtime is refused. A REPL\nwhose files are gone cannot be reached, so a start replaces it. It gets\nthe variables that a `before` hook for this operation adds with\n`hooks.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS\nfrom the file are skipped. A live REPL with other variables is refused.\n\nWhen package.json, the lock file or another dependency file changed, the package manager of the project (npm, pnpm, Yarn or Bun) installs first, and the result says so. The setting sync_javascript_dependencies turns this off.\n\nWith nest, the REPL loads the built app (build it first) up to its\nNestFactory call and makes an application context from that root\nmodule. It does not listen, and without init no lifecycle hook runs.\nNest's REPL functions are bound (get, $, resolve, select, debug,\nmethods, help), every provider, controller and module class by name, and\nsvc(name), services(regex), load(path in dist), app and checkpoint().\nsvc refuses a request-scoped or transient provider: use await resolve(X).\nA `.vis/js-repl.cjs` in cwd or a parent can export before(ctx) and\nbindings(ctx). An interrupted eval fails at its next fetch, HTTP, pg or\nioredis call. Raises ToolMissing when the runtime is not installed or\nis too old, and RuntimeError when it fails its startup handshake.",
           "id": "repl_start",
           "parameters": [
             {

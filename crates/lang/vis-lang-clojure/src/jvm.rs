@@ -7,6 +7,7 @@
 //! jail through the SDK shell service, which supervises it and owns its log.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
@@ -81,7 +82,25 @@ const READER: &str = "repl_reader.clj";
 const PREAMBLE: &str = "jvm-preamble.sh";
 const LAUNCHER: &str = "java-launcher";
 const TRUST: &str = "VisTrust.java";
+/// The script that runs an install with the variables and the proxy of a kept JVM.
+const INSTALLER: &str = "install.sh";
+/// Its fixed part: `$1` is the folder of the stamp, and the rest is the command.
+/// Exit 126 keeps the message: 127 would name `/bin/sh` as the missing program.
+const INSTALL: &str = r#"environment=$1
+shift
+if ! command -v "$1" >/dev/null 2>&1; then
+  echo "$1 is not installed or not on PATH." >&2
+  exit 126
+fi
+/bin/sh "$(dirname -- "$0")/jvm-preamble.sh" "$@" || exit
+[ -d "$environment" ] || mkdir -p "$environment"
+"#;
 static CACHE_WRITE: AtomicU64 = AtomicU64::new(0);
+
+// Each session has its own thread and its own scratch.
+thread_local! {
+    static WRITTEN: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
 
 /// One JVM to start: the command, its words, its project and its variables.
 #[derive(Debug)]
@@ -194,6 +213,43 @@ fn java_launch(
     })
 }
 
+/// The words before an install command. A ready project pays one `stat` for them.
+pub async fn installer(cx: &CallContext, environment: &Path) -> Result<Vec<String>> {
+    if cfg!(windows) {
+        // Windows has no `/bin/sh`, so nothing makes the folder after the command.
+        vis_lang::fs::create_dir_all(environment).map_err(|error| io_fault(&error))?;
+        return Ok(Vec::new());
+    }
+    let kept = WRITTEN.with_borrow(Clone::clone);
+    let script = if let Some(script) = kept.filter(|script| vis_lang::fs::is_file(script)) {
+        script
+    } else {
+        let script = write_installer(&boot(cx).await?)?;
+        WRITTEN.set(Some(script.clone()));
+        script
+    };
+    Ok(vec![
+        "/bin/sh".into(),
+        script.to_string_lossy().into_owned(),
+        environment.to_string_lossy().into_owned(),
+    ])
+}
+
+fn write_installer(boot: &Path) -> Result<PathBuf> {
+    write_assets(boot)?;
+    let mut text = String::from("#!/bin/sh\n");
+    for (name, value) in environment(boot) {
+        text.push_str(&match value {
+            Some(value) => format!("export {name}='{}'\n", value.replace('\'', r"'\''")),
+            None => format!("unset {name}\n"),
+        });
+    }
+    text.push_str(INSTALL);
+    let script = boot.join("jail").join(INSTALLER);
+    vis_lang::fs::write(&script, text).map_err(|error| io_fault(&error))?;
+    Ok(script)
+}
+
 /// The SDK command that starts this JVM in the jail of the calling session.
 pub fn shell<'a>(cx: &'a CallContext, launch: &Launch) -> Shell<'a> {
     #[cfg(unix)]
@@ -263,20 +319,33 @@ fn java_flags(boot: &Path) -> Vec<String> {
     args
 }
 
+/// A variable that holds more than blanks.
+fn configured(name: &str) -> Option<String> {
+    vis_lang::fs::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
+/// The folder of the person's own `deps.edn`.
+pub fn clojure_config() -> PathBuf {
+    configured("CLJ_CONFIG")
+        .map(PathBuf::from)
+        .or_else(|| configured("XDG_CONFIG_HOME").map(|dir| Path::new(&dir).join("clojure")))
+        .unwrap_or_else(|| home().join(".clojure"))
+}
+
+/// The folder of the person's own `profiles.clj`.
+pub fn lein_home() -> PathBuf {
+    configured("LEIN_HOME").map_or_else(|| home().join(".lein"), PathBuf::from)
+}
+
 /// The variables the JVM and the Clojure CLI need inside the jail.
 fn environment(boot: &Path) -> BTreeMap<String, Option<String>> {
     let home = home();
-    let configured = |name: &str| {
-        vis_lang::fs::var(name)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    };
     let at = |path: &str| home.join(path).to_string_lossy().into_owned();
     let repository = configured("MAVEN_LOCAL_REPO").unwrap_or_else(|| at(".m2/repository"));
     let gitlibs = configured("GITLIBS").unwrap_or_else(|| at(".gitlibs"));
-    let clojure = configured("CLJ_CONFIG")
-        .or_else(|| configured("XDG_CONFIG_HOME").map(|dir| format!("{dir}/clojure")))
-        .unwrap_or_else(|| at(".clojure"));
+    let clojure = clojure_config().to_string_lossy().into_owned();
     let tmp = boot.join("tmp").to_string_lossy().into_owned();
     BTreeMap::from([
         ("CLJ_CONFIG".to_owned(), Some(clojure)),
@@ -462,7 +531,7 @@ fn asset(name: &str) -> Result<String> {
 }
 
 /// The person's home directory.
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     vis_lang::fs::var_os("HOME")
         .or_else(|| vis_lang::fs::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -489,5 +558,42 @@ mod tests {
         fs::write(&jar, "").expect("cached jar");
         assert_eq!(read_classpath(&cache).as_deref(), jar.to_str());
         fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    /// Run the install script with only `PATH`. It gives the exit code and stderr.
+    #[cfg(unix)]
+    fn install(boot: &Path, environment: &Path, words: &[&str]) -> (Option<i32>, String) {
+        let done = std::process::Command::new("/bin/sh")
+            .arg(write_installer(boot).expect("script"))
+            .arg(environment)
+            .args(words)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("JAVA_CMD", "/bin/sh")
+            .output()
+            .expect("sh runs");
+        let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+        (done.status.code(), said)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_names_a_missing_program_and_marks_only_a_good_run() {
+        let boot = std::env::temp_dir().join(format!("vis clj's-{}", std::process::id()));
+        let made = boot.join("state").join("made");
+        let missing = install(&boot, &made, &["no-such-lein", "deps"]);
+        let said = "no-such-lein is not installed or not on PATH.";
+        assert_eq!(missing, (Some(126), said.to_owned()));
+        let script = "echo broken >&2; exit 7";
+        let failed = install(&boot, &made, &["sh", "-c", script]);
+        assert_eq!(failed, (Some(7), "broken".to_owned()));
+        assert!(!made.exists());
+        // The command gets the variables that a kept JVM gets.
+        let script = r#"test "$TMPDIR" = "$1" && test -n "$VIS_LANG_CLOJURE_MAVEN_REPO""#;
+        let tmp = boot.join("tmp");
+        let words = ["sh", "-c", script, "sh", tmp.to_str().expect("text")];
+        assert_eq!(install(&boot, &made, &words), (Some(0), String::new()));
+        assert!(made.is_dir());
+        fs::remove_dir_all(&boot).expect("clean up");
     }
 }

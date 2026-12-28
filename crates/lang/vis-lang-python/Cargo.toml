@@ -12,9 +12,14 @@ vis-extension = { path = "../../sdk/vis-extension" }
 vis-lang = { path = "../../sdk/vis-lang", features = ["assets", "junit", "manifest"] }
 serde.workspace = true
 serde_json.workspace = true
+toml = "1"
 
 [build-dependencies]
 miniz_oxide = "=0.8.9"
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["rt", "macros"] }
+vis-extension-test = { path = "../../sdk/vis-extension-test" }
 
 [lints]
 workspace = true

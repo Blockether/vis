@@ -69,16 +69,11 @@ impl Locations {
         out += said.unwrap_or("Rust compilation failed");
         out.push('\n');
         for span in &msg.spans {
-            let mut site = span;
-            while let Some(parent) = &site.expansion {
-                site = &parent.span;
-                if site.file_name.as_deref() == Some(file) {
-                    break;
-                }
-            }
-            if site.file_name.as_deref() != Some(file) {
+            // The use of a macro says more than its body, so the place itself comes last.
+            let mut sites = span.sites().skip(1).chain([span]);
+            let Some(site) = sites.find(|site| site.file_name.as_deref() == Some(file)) else {
                 continue;
-            }
+            };
             if let Some(at) = site.byte_start.and_then(|b| self.excerpt(user, b)) {
                 out += &at;
                 if let Some(reason) = &span.label {

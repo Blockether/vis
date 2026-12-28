@@ -1,10 +1,12 @@
 //! Locate tools and read their reports.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 use vis_extension::{CallContext, Error};
+use vis_lang::fs::PathExt as _;
 
 /// Session scratch for the extension and its own child processes.
 pub(crate) async fn session_scratch(cx: &CallContext) -> Result<PathBuf, Error> {
@@ -20,17 +22,30 @@ pub fn first_line(text: &str) -> Option<&str> {
     text.lines().map(str::trim).find(|line| !line.is_empty())
 }
 
+thread_local! {
+    // The PATH of a session does not change, and a worker has one thread.
+    static FOUND: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
 /// The path of `program` on the session `PATH`, or `None`.
 ///
 /// # Errors
 /// The host refused the check.
 pub async fn which(cx: &CallContext, program: &str) -> Result<Option<String>, Error> {
+    let known = FOUND.with_borrow(|found| found.get(program).cloned());
+    if let Some(path) = known.filter(|path| Path::new(path).file_exists()) {
+        return Ok(Some(path));
+    }
     #[cfg(windows)]
     let probe = cx.powershell("(Get-Command -CommandType Application -Name $env:VIS_PROGRAM -ErrorAction Ignore | Select-Object -First 1).Source").env("VIS_PROGRAM", program);
     #[cfg(not(windows))]
     let probe = cx.bash("command -v").arg(program);
     let done = probe.wait(None).await?;
-    Ok(first_line(&done.stdout().await?).map(str::to_owned))
+    let path = first_line(&done.stdout().await?).map(str::to_owned);
+    if let Some(path) = &path {
+        FOUND.with_borrow_mut(|found| found.insert(program.to_owned(), path.clone()));
+    }
+    Ok(path)
 }
 
 /// Read a granted source file or a report in worker scratch.

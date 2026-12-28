@@ -1,17 +1,19 @@
-//! Run one installed type checker after Ruff, without creating an environment.
+//! Run the type checker of the project next to Ruff.
 
 use std::path::{Path, PathBuf};
 use vis_lang::fs::PathExt as _;
 
 use serde::{Deserialize, Deserializer};
 use vis_extension::{CallContext, Error};
-use vis_lang::{Diagnostic, Level, LintResult};
+use vis_lang::{Diagnostic, Level, LintResult, Present as _, Presented, present};
 
 use crate::{errors, mypy_cache::MypyCache, ruff, shell};
 use vis_lang::json::or_default;
 
-pub(crate) const SOURCE_SKIPPED: &str = "ruff; type check skipped: source has no project file";
-const MISSING: &str = "ruff; type check skipped: no usable project pyright, mypy, or ty";
+const SOURCE: &str = "source is a text without a project. Pass paths to check types.";
+const NO_CHECKER: &str =
+    "the project has no pyright, mypy or ty. Add one to its development dependencies.";
+const NO_NODE: &str = "pyright is installed, but it needs Node.js on PATH.";
 
 /// Four threads check 258 files in 3.3 s instead of 5.1 s, with the same findings.
 /// For a few files their start costs more than they save.
@@ -128,12 +130,12 @@ impl Checker {
         }
     }
 
-    fn project_program(self, root: &Path) -> Option<String> {
+    fn project_program(self, root: &Path, python: Option<&Path>) -> Option<String> {
         let name = self.name();
         let mut paths = Vec::new();
-        for env in [".venv", "venv"] {
-            paths.push(root.join(format!("{env}/bin/{name}")));
-            paths.push(root.join(format!("{env}/Scripts/{name}.exe")));
+        if let Some(scripts) = python.and_then(Path::parent) {
+            paths.push(scripts.join(name));
+            paths.push(scripts.join(format!("{name}.exe")));
         }
         if self == Self::Pyright {
             paths.push(root.join("node_modules/.bin/pyright"));
@@ -149,9 +151,11 @@ impl Checker {
         self,
         executable: String,
         files: &[PathBuf],
-        root: &Path,
+        python: Option<&Path>,
         cache: Option<&Path>,
     ) -> Vec<String> {
+        // mypy reads the packages of its own Python.
+        let is_foreign = Path::new(&executable).parent() != python.and_then(Path::parent);
         let mut argv = vec![executable];
         let flags: &[&str] = match (self, cache) {
             (Self::Pyright, _) => &["--outputjson"],
@@ -167,17 +171,15 @@ impl Checker {
         if self == Self::Pyright && files.len() >= THREADS_FROM {
             argv.extend(THREADS.map(str::to_owned));
         }
-        if self != Self::Mypy
-            && let Some(python) = crate::interpreter::venv_python(root)
+        if let Some(python) = python
+            && (self != Self::Mypy || is_foreign)
         {
-            argv.push(
-                if self == Self::Pyright {
-                    "--pythonpath"
-                } else {
-                    "--python"
-                }
-                .into(),
-            );
+            let flag = match self {
+                Self::Pyright => "--pythonpath",
+                Self::Mypy => "--python-executable",
+                Self::Ty => "--python",
+            };
+            argv.push(flag.into());
             argv.push(python.to_string_lossy().into_owned());
         }
         argv.extend(files.iter().map(|file| file.to_string_lossy().into_owned()));
@@ -238,13 +240,19 @@ impl Checker {
     }
 }
 
-async fn select(cx: &CallContext, root: &Path) -> Result<Option<(Checker, String)>, Error> {
+/// The checker to run, or why there is none.
+async fn select(
+    cx: &CallContext,
+    root: &Path,
+    python: Option<&Path>,
+) -> Result<Result<(Checker, String), &'static str>, Error> {
+    let mut why = NO_CHECKER;
     let pyproject = vis_lang::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
     let setup_cfg = vis_lang::fs::read_to_string(root.join("setup.cfg")).unwrap_or_default();
     let mut order = Checker::ALL;
     order.sort_by_key(|checker| !checker.configured(root, &pyproject, &setup_cfg));
     for checker in order {
-        let program = match checker.project_program(root) {
+        let program = match checker.project_program(root, python) {
             Some(path) => Some(path),
             None if checker.configured(root, &pyproject, &setup_cfg) => {
                 crate::provision::find(cx, root, checker.name()).await?
@@ -254,28 +262,33 @@ async fn select(cx: &CallContext, root: &Path) -> Result<Option<(Checker, String
         let Some(program) = program else { continue };
         // The Python Pyright wrapper can install Node on demand.
         if checker == Checker::Pyright && shell::which(cx, "node").await?.is_none() {
+            why = NO_NODE;
             continue;
         }
-        return Ok(Some((checker, program)));
+        return Ok(Ok((checker, program)));
     }
-    Ok(None)
+    Ok(Err(why))
 }
 
-/// What the type checker of the project found.
+/// What the type checker of the project found, or why none ran.
+pub(crate) type Outcome = Result<Types, &'static str>;
+
 pub(crate) struct Types {
     checker: Checker,
     command: Vec<String>,
     found: Vec<Diagnostic>,
 }
 
-/// Check the types of `files`. `None` when the project has no type checker.
+/// Check the types of `files` with a checker from the environment of `python`.
 pub(crate) async fn run(
     cx: &CallContext,
     root: &Path,
+    python: Option<&Path>,
     files: &[PathBuf],
-) -> Result<Option<Types>, Error> {
-    let Some((checker, program)) = select(cx, root).await? else {
-        return Ok(None);
+) -> Result<Outcome, Error> {
+    let (checker, program) = match select(cx, root, python).await? {
+        Ok(selected) => selected,
+        Err(why) => return Ok(Err(why)),
     };
     let cache = if checker == Checker::Mypy {
         take_cache(cx, root).await
@@ -285,7 +298,7 @@ pub(crate) async fn run(
     let argv = checker.argv(
         program.clone(),
         files,
-        root,
+        python,
         cache.as_ref().map(MypyCache::path),
     );
     let mut run = start(cx, root, argv.clone()).await?;
@@ -301,7 +314,7 @@ pub(crate) async fn run(
         } else if crashed(&run) {
             // A broken cache, or an interpreter without SQLite, must not fail the check.
             cache.forget();
-            run = start(cx, root, checker.argv(program, files, root, None)).await?;
+            run = start(cx, root, checker.argv(program, files, python, None)).await?;
             found = checker.parse(&run.out, root);
         }
     }
@@ -312,7 +325,7 @@ pub(crate) async fn run(
             run.failure_details(root)
         )));
     };
-    Ok(Some(Types {
+    Ok(Ok(Types {
         checker,
         command: run.command,
         found,
@@ -355,12 +368,32 @@ async fn start(
         .await?)
 }
 
+/// The findings of Ruff for a text in memory.
+pub(crate) fn of_source(lint: LintResult) -> Presented<LintResult> {
+    combine(lint, Err(SOURCE))
+}
+
 /// One result for the findings of Ruff and the type checker.
-pub(crate) fn combine(mut lint: LintResult, types: Option<Types>) -> LintResult {
-    let Some(types) = types else {
-        lint.chosen_by = MISSING.into();
-        return lint;
+pub(crate) fn combine(lint: LintResult, types: Outcome) -> Presented<LintResult> {
+    let why = match types {
+        Ok(types) => return present(joined(lint, types)),
+        Err(why) => why,
     };
+    // Say it first: "0 errors" alone reads as a full pass.
+    let ruff = LintResult {
+        chosen_by: "ruff".into(),
+        ..lint
+    };
+    let text = format!("Types NOT checked: {why}\n{}", ruff.text());
+    let mut shown = present(LintResult {
+        chosen_by: format!("ruff only; types NOT checked: {why}"),
+        ..ruff
+    });
+    shown.text = text;
+    shown
+}
+
+fn joined(mut lint: LintResult, types: Types) -> LintResult {
     // Ruff and the type checker both report an undefined name.
     lint.diagnostics.retain(|row| {
         row.rule != "F821"
@@ -391,7 +424,7 @@ mod tests {
     fn pyright_gets_threads_only_for_many_files() {
         let files = vec![PathBuf::from("a.py"); THREADS_FROM];
         let threads = |checker: Checker, files: &[PathBuf]| {
-            let argv = checker.argv("checker".into(), files, Path::new("/none"), None);
+            let argv = checker.argv("checker".into(), files, None, None);
             argv.windows(2).any(|pair| pair == THREADS)
         };
         assert!(threads(Checker::Pyright, &files));
@@ -403,7 +436,7 @@ mod tests {
     fn mypy_reads_the_cache_of_earlier_checks() {
         let argv = |cache| {
             let files = [PathBuf::from("a.py")];
-            Checker::Mypy.argv("mypy".into(), &files, Path::new("/none"), cache)
+            Checker::Mypy.argv("mypy".into(), &files, None, cache)
         };
         let cached = argv(Some(Path::new("/scratch/mypy-1")));
         assert!(!cached.iter().any(|arg| arg == "--no-incremental"));
@@ -466,7 +499,7 @@ mod tests {
             command: Vec::new(),
             found: vec![row(3, "reportUndefinedVariable")],
         };
-        let rules: Vec<_> = combine(lint, Some(types))
+        let rules: Vec<_> = joined(lint, types)
             .diagnostics
             .into_iter()
             .map(|row| (row.line, row.rule))

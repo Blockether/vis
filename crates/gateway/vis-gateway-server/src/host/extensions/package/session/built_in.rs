@@ -333,6 +333,20 @@ mod tests {
         assert!(!reserved("vis-lang-other"));
     }
 
+    /// The gateway refuses each package that shares a setting ID with another one.
+    #[test]
+    fn the_built_ins_share_no_setting() {
+        let mut owners = std::collections::BTreeMap::new();
+        for (name, declaration, _) in PACKAGES {
+            for setting in declaration()["settings"].as_array().into_iter().flatten() {
+                let id = setting["id"].as_str().unwrap().to_owned();
+                if let Some(other) = owners.insert(id.clone(), name) {
+                    panic!("{name} and {other} both declare the setting {id}");
+                }
+            }
+        }
+    }
+
     fn place(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("vis-built-in-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

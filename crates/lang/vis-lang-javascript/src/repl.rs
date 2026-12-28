@@ -1,6 +1,8 @@
 //! One live shell per project in the session worker. Never hold a call across tools.
 use crate::{
-    Args, check, encoded, fault, json,
+    Args, check,
+    deps::Told,
+    encoded, fault, json, noted, pnp,
     runtime::{self, Profile},
 };
 use serde::{Deserialize, Serialize};
@@ -186,7 +188,13 @@ impl Op {
     }
 }
 
-pub(crate) async fn call(cx: &CallContext, op: Op, root: &Path, args: &Args) -> Result<Value> {
+pub(crate) async fn call(
+    cx: &CallContext,
+    op: Op,
+    root: &Path,
+    args: &Args,
+    told: &Told,
+) -> Result<Value> {
     let project = slot(root);
     let id = root.to_string_lossy().into_owned();
     let mut active = match project.live.try_lock() {
@@ -251,15 +259,10 @@ pub(crate) async fn call(cx: &CallContext, op: Op, root: &Path, args: &Args) -> 
         }
         Op::Eval => {
             finish_start(cx, &project, &mut active).await?;
-            return eval(
-                cx,
-                active
-                    .as_mut()
-                    .ok_or_else(|| fault("Start the REPL first"))?,
-                args,
-                id,
-            )
-            .await;
+            let live = active
+                .as_mut()
+                .ok_or_else(|| fault("Start the REPL first"))?;
+            return noted(eval(cx, live, args, id).await?, told);
         }
         Op::Status => {
             if let Some(live) = active.as_ref()
@@ -300,7 +303,7 @@ pub(crate) async fn call(cx: &CallContext, op: Op, root: &Path, args: &Args) -> 
         }
         Some(_) => "ready",
     };
-    session(id, state, command, detail)
+    noted(shown(id, state, command, detail), told)
 }
 
 fn running(ready: &Ready) -> String {
@@ -317,7 +320,11 @@ fn running(ready: &Ready) -> String {
 }
 
 fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Result<Value> {
-    encoded(ReplSession {
+    encoded(shown(id, state, command, detail))
+}
+
+fn shown(id: String, state: &str, command: Vec<String>, detail: String) -> ReplSession {
+    ReplSession {
         language: "javascript".into(),
         directory: id.clone(),
         id,
@@ -325,7 +332,7 @@ fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Res
         state: state.into(),
         command,
         detail,
-    })
+    }
 }
 
 async fn answer(cx: &CallContext, path: &Path, limit: Duration) -> Result<Option<Answer>> {
@@ -372,11 +379,13 @@ async fn launch(
             .unwrap_or_default()
             .as_nanos()
     ));
-    let program = runtime::program(root, selected)?;
+    let program = runtime::program(cx, root, selected).await?;
     vis_lang::fs::create_dir(&dir)?;
     let mut command = vec![program];
     if selected == "bun" {
         command.push("--no-env-file".into())
+    } else {
+        command.extend(pnp::node_args(root));
     }
     command.push(dir.join("driver.mjs").to_string_lossy().into_owned());
     let mut live = Live {
@@ -525,7 +534,7 @@ impl Drop for Pending<'_> {
     }
 }
 
-async fn eval(cx: &CallContext, live: &mut Live, args: &Args, id: String) -> Result<Value> {
+async fn eval(cx: &CallContext, live: &mut Live, args: &Args, id: String) -> Result<ReplResult> {
     let timeout = args.timeout(30.0)?;
     let code = args.code.as_deref().ok_or(Error::BadArguments)?;
     let start = Instant::now();
@@ -576,7 +585,7 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Args, id: String) -> Res
     } else {
         res.exc
     };
-    encoded(ReplResult {
+    Ok(ReplResult {
         language: "javascript".into(),
         id,
         value: res.value,

@@ -130,6 +130,48 @@ pub(crate) struct Expansion {
     pub span: Span,
 }
 
+impl Span {
+    /// This place, then the place that used its macro, and so on to the outermost one.
+    pub(crate) fn sites(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |span| {
+            span.expansion.as_ref().map(|expansion| &expansion.span)
+        })
+    }
+
+    /// The first of these places in code of the project, such as the line of a `json!`.
+    /// Without one it is the outermost place.
+    pub(crate) fn own_site(&self) -> &Self {
+        let mut sites = self.sites();
+        let own = sites.find(|site| !site.is_foreign());
+        own.or_else(|| self.sites().last()).unwrap_or(self)
+    }
+
+    /// Whether the file belongs to a downloaded crate or to the standard library.
+    pub(crate) fn is_foreign(&self) -> bool {
+        self.file_name.as_ref().is_none_or(|file| {
+            let file = file.replace('\\', "/");
+            file.starts_with("/rustc/")
+                || file.starts_with('<')
+                || ["/registry/src/", "/git/checkouts/", "/lib/rustlib/src/"]
+                    .iter()
+                    .any(|part| file.contains(part))
+        })
+    }
+}
+
+/// The name in a package ID: `path+file:///w/crates/a#0.1.0` or `registry+https://x#a@1.0.0`.
+pub(crate) fn package_name(id: &str) -> &str {
+    let (path, fragment) = id.split_once('#').unwrap_or((id, ""));
+    match fragment.split_once('@') {
+        Some((name, _)) => name,
+        None if fragment.is_empty() || fragment.starts_with(|c: char| c.is_ascii_digit()) => {
+            let path = path.rsplit('/').next().unwrap_or(path);
+            path.split(['@', ' ']).next().unwrap_or(path)
+        }
+        None => fragment,
+    }
+}
+
 /// `cargo metadata --format-version=1`. A value of another type is not this format.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -242,6 +284,22 @@ mod tests {
         assert!(!span.is_primary && span.line_start.is_none());
         let expansion = span.expansion.as_ref().unwrap();
         assert_eq!(expansion.span.file_name.as_deref(), Some("b.rs"));
+    }
+
+    #[test]
+    fn package_names_from_each_form_of_an_id() {
+        for (id, name) in [
+            ("path+file:///w/crates/a#0.1.0", "a"),
+            ("path+file:///w/crates/dir#a@0.1.0", "a"),
+            (
+                "registry+https://github.com/rust-lang/crates.io-index#a@1.0.0",
+                "a",
+            ),
+            ("a", "a"),
+            ("a@1.0.0", "a"),
+        ] {
+            assert_eq!(package_name(id), name, "{id}");
+        }
     }
 
     #[test]

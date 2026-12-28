@@ -283,7 +283,7 @@ Install Python 3.12 or later on the gateway machine for Python sessions on macOS
 Linux and Windows. For other runtimes, check the package manual for supported
 platforms and interpreter versions. The service account must be able to run the interpreter.
 
-If the default interpreter is unavailable, Vis can use the bundled MicroPython runtime for
+Vis takes the first supported interpreter on `PATH`, as a terminal does. If there is none, Vis can use the bundled MicroPython runtime for
 new sessions without extensions. This experimental runtime supports only a subset of the
 language. Use it only for trusted blocks. An explicit runtime or interpreter path prevents
 fallback. Existing sessions never switch runtimes.

@@ -148,6 +148,15 @@ impl Ask {
     fn repl(op: ReplOp, arg: Value) -> Self {
         Self::new(Verb::Repl(op), arg)
     }
+
+    /// Run the tests without the live REPL, whose classpath is old.
+    #[must_use]
+    pub fn in_clean_jvm(mut self) -> Self {
+        if let Some(arg) = self.arg.as_object_mut() {
+            arg.insert("clean".into(), true.into());
+        }
+        self
+    }
 }
 
 /// Seconds a test call keeps back from its own limit to answer.

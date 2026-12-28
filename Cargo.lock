@@ -4099,6 +4099,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-extension",
+ "vis-extension-test",
  "vis-lang",
 ]
 
@@ -4111,6 +4112,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "vis-extension",
+ "vis-extension-test",
  "vis-lang",
 ]
 
@@ -4121,7 +4123,10 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "serde",
  "serde_json",
+ "tokio",
+ "toml",
  "vis-extension",
+ "vis-extension-test",
  "vis-lang",
 ]
 
