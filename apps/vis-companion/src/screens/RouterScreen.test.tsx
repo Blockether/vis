@@ -170,6 +170,14 @@ describe('a provider that cannot run a turn now', () => {
     expect(logos().map((logo) => logo.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
   });
 
+  // Reported: the search covers every provider, but stood over the models of one.
+  it('puts the search above the providers and the models', async () => {
+    const { rail } = await openAnchored([spent(), free]);
+    const search = screen.getByRole('searchbox', { name: 'Search models' });
+    expect(search.compareDocumentPosition(rail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rail.parentElement).not.toContainElement(search);
+  });
+
   // User request: a plus after the providers, as the way to set up one more.
   it('ends the providers with a plus that opens the provider settings', async () => {
     const { rail, onManageProvider, onClose } = await openAnchored([spent(), free]);

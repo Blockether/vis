@@ -258,6 +258,21 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
         // foot and has taller rows, so it needs more.
         className="h-[min(25rem,70vh)] max-sm:h-[min(27rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
+        {/* Above both columns: it searches every provider. */}
+        <SearchInput
+          className="shrink-0 border-b border-edge focus-within:border-accent-edge pointer-coarse:h-(--vis-touch-target)"
+          clearLabel="Clear model search"
+          onClear={() => setQuery('')}
+          // A touch screen would raise its keyboard over the list; a tap on
+          // the field still opens it.
+          autoFocus={hasHardwarePointer()}
+          enterKeyHint="go"
+          aria-label="Search models"
+          placeholder="Search all models"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onSearchKey}
+        />
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Providers" className="picker-column">
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{rows.map(columnItem)}</div>
@@ -269,27 +284,13 @@ function AnchoredPicker({ picker, options }: { picker: PickerView; options: Prop
                 onClick={() => manage()}
                 className="app-focus-ring picker-add"
               >
-                <PlusIcon className="size-(--vis-icon-action)" />
+                <PlusIcon className="size-(--vis-icon-row)" />
                 <span className="truncate max-sm:hidden">Add provider</span>
               </ButtonBase>
             )}
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <SearchInput
-              className="border-b border-edge focus-within:border-accent-edge pointer-coarse:h-(--vis-touch-target)"
-              clearLabel="Clear model search"
-              onClear={() => setQuery('')}
-              // A touch screen would raise its keyboard over the list; a tap on
-              // the field still opens it.
-              autoFocus={hasHardwarePointer()}
-              enterKeyHint="go"
-              aria-label="Search models"
-              placeholder="Search all models"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={onSearchKey}
-            />
             {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
               {providers === null ? (

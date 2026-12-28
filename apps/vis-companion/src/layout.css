@@ -207,7 +207,7 @@
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: --spacing(14);
+  width: --spacing(11);
   border-right: 1px solid var(--picker-rule);
   background: color-mix(in oklab, var(--vis-color-fg) 6%, var(--color-panel));
 
@@ -220,16 +220,12 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: center;
   gap: var(--layout-md);
   min-height: --spacing(12);
+  /* The logos stand under the mark of the search and over the mark of the slider. */
+  padding-inline: var(--layout-gutter);
   text-align: left;
   border-bottom: 1px solid color-mix(in oklab, var(--vis-color-fg) 14%, var(--color-panel));
-
-  @variant sm {
-    justify-content: flex-start;
-    padding-inline: var(--layout-gutter);
-  }
 
   &:hover {
     background: var(--color-hover);
@@ -247,9 +243,9 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: center;
   gap: var(--layout-md);
   height: --spacing(9);
+  padding-inline: var(--layout-gutter);
   margin-top: -1px;
   border-top: 1px solid var(--picker-rule);
   background: color-mix(in oklab, var(--vis-color-fg) 6%, var(--color-panel));
@@ -257,11 +253,6 @@
 
   @variant mouse {
     height: --spacing(8);
-  }
-
-  @variant sm {
-    justify-content: flex-start;
-    padding-inline: var(--layout-gutter);
   }
 
   &:hover {
