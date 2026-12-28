@@ -324,8 +324,13 @@ where
         .as_mut()
         .map(|portal| portal.call(operation, bearer, &body));
     // The portal is released here. Later work never holds it.
+    let mut permit = None;
     let value = match result {
         Some(Ok(Reply::Ready(value))) => Ok(value),
+        Some(Ok(Reply::File(work))) => work.await.map(|(value, approval)| {
+            permit = Some(approval);
+            value
+        }),
         // A closed connection must not stop a change halfway.
         Some(Ok(Reply::Later(work))) => {
             let (done, finished) = tokio::sync::oneshot::channel();
@@ -339,13 +344,23 @@ where
     let Ok(value) = value else {
         return denied();
     };
+    let bytes = value.to_string().into_bytes();
+    let body = match permit {
+        None => Body::Bytes(bytes),
+        Some(approval) => {
+            let mut pending = Some(bytes);
+            Body::from_poll(move |_| {
+                std::task::Poll::Ready(pending.take().and_then(|bytes| approval.deliver(bytes)))
+            })
+        }
+    };
     let work_ms = started.elapsed().as_millis();
     HttpResponse::builder()
         .header("cache-control", "no-store")
         .header("content-type", "application/json")
         .header("x-vis-gateway-work-ms", work_ms.to_string())
         .header("x-vis-gateway-time-ms", super::wall_ms())
-        .body(WireBody(Body::Bytes(value.to_string().into_bytes())))
+        .body(WireBody(body))
         .unwrap_or_else(|_| denied())
 }
 
@@ -362,6 +377,18 @@ pub(crate) async fn alone() -> tokio::sync::MutexGuard<'static, ()> {
     let turn = TURN.lock().await;
     close();
     turn
+}
+
+#[cfg(test)]
+pub(crate) async fn prepared_body(
+    request: HttpRequest<http_body_util::Full<hyper::body::Bytes>>,
+) -> impl std::future::Future<Output = Vec<u8>> {
+    let answer = answer(request).await;
+    assert_eq!(answer.status(), 200);
+    async move {
+        let Ok(body) = answer.into_body().collect().await;
+        body.to_bytes().to_vec()
+    }
 }
 
 /// Send one request through the real entry: status, headers and body.

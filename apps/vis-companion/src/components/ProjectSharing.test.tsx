@@ -5,11 +5,28 @@ import { ProjectSharing } from './ProjectSharing';
 
 afterEach(cleanup);
 
+it('grants files separately until restart and stops them without closing history', async () => {
+  const host = { ...access(), shared: true, files: false, setFiles: vi.fn().mockResolvedValue(undefined) };
+  render(<ProjectSharing access={host} />);
+  click('Share files…');
+  expect(host.setFiles).not.toHaveBeenCalled();
+  expect(screen.getByText(/Bob can read and download/).textContent).toContain('until the gateway restarts');
+  click('Share files with Bob');
+  await screen.findByText('Stop sharing files');
+  expect(host.setFiles).toHaveBeenCalledWith(true);
+  click('Stop sharing files');
+  await screen.findByText('Share files…');
+  expect(host.setFiles).toHaveBeenLastCalledWith(false);
+  expect(host.withdraw).not.toHaveBeenCalled();
+});
+
 function access() {
   return {
     project: 'Analytics',
     person: 'Bob',
     shared: false,
+    files: false,
+    setFiles: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     share: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     withdraw: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   };
@@ -97,10 +114,11 @@ it('closes the sharing review and reopens it without sharing', async () => {
   expect(host.share).not.toHaveBeenCalled();
 });
 
-it('starts from an existing share and offers only its removal', async () => {
+it('can stop a session share without granting file access', async () => {
   const host = { ...access(), shared: true };
   render(<ProjectSharing access={host} />);
   expect(screen.getByText('Analytics · Read-only')).toBeVisible();
+  expect(screen.getByText('Sessions and history only')).toBeVisible();
   action('Stop sharing with Bob');
   click('Confirm stop sharing');
   await screen.findByText('Stopped sharing with Bob');

@@ -35,6 +35,7 @@ async function load({ call, attach }: Pick<Props, 'call' | 'attach'>): Promise<M
         access: {
           project: project.name, person: name,
           shared: shares.some(share => share.human === human && share.project === project.id),
+          files: shares.some(share => share.human === human && share.project === project.id && share.files),
           ...projectShare(call, human, project.id),
         },
       })),

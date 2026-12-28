@@ -51,7 +51,28 @@ pub(crate) enum FileReply {
     Bytes(Vec<u8>),
 }
 
-type Shares = Arc<Lock<HashMap<(IdentityId, String), Pin>>>;
+#[derive(Clone)]
+struct Share {
+    pin: Pin,
+    files: Option<Arc<()>>,
+}
+
+type Shares = Arc<Lock<HashMap<(IdentityId, String), Share>>>;
+
+/// A fresh approval cannot release bytes prepared under a previous one.
+pub(crate) struct FilePermit {
+    shares: Shares,
+    key: (IdentityId, String),
+    approval: Arc<()>,
+}
+
+impl FilePermit {
+    pub(crate) fn deliver<T>(&self, value: T) -> Option<T> {
+        let shares = self.shares.lock();
+        let active = shares.get(&self.key)?.files.as_ref()?;
+        Arc::ptr_eq(active, &self.approval).then_some(value)
+    }
+}
 
 /// A withdrawal closes the entry first, also when the store then keeps the right. So a
 /// read that copied its pin before must ask again before its result leaves.
@@ -252,7 +273,9 @@ impl Projects {
 
     fn opened(&self, human: HumanId, project: String, pin: Pin) {
         let key = (human.id(), project);
-        self.shares.lock().insert(key.clone(), pin);
+        self.shares
+            .lock()
+            .insert(key.clone(), Share { pin, files: None });
         self.stuck.lock().remove(&key);
     }
 
@@ -364,6 +387,46 @@ impl Projects {
         Ok(())
     }
 
+    /// File access is specific to one live share. Never save it with session access.
+    pub(crate) async fn set_files(
+        &self,
+        human: HumanId,
+        project: String,
+        authority: &Authority<Roster>,
+        allow: bool,
+    ) -> Result<(), Invalid> {
+        let _admin = self.admin.lock().await;
+        let key = (human.id(), project);
+        if allow {
+            if !self.shares.lock().contains_key(&key) {
+                return Err(Invalid);
+            }
+            let id = key.1.clone();
+            let folders = self.folders.clone();
+            self.store
+                .call(move |requests| {
+                    let root = requests.shareable(&id)?;
+                    check(&folders, &id, root.as_deref())
+                })
+                .await
+                .map_err(|_| Invalid)?;
+            if !is_member(authority, human)? {
+                return Err(Invalid);
+            }
+        }
+        let mut shares = self.shares.lock();
+        let share = shares.get_mut(&key).ok_or(Invalid)?;
+        share.files = allow.then(|| Arc::new(()));
+        Ok(())
+    }
+
+    pub(crate) fn has_files(&self, id: IdentityId, project: &str) -> bool {
+        self.shares
+            .lock()
+            .get(&(id, project.to_owned()))
+            .is_some_and(|share| share.files.is_some())
+    }
+
     /// Every active project, for the owner only.
     pub(crate) async fn all(&self) -> Result<Vec<(String, String)>, Invalid> {
         self.store
@@ -394,7 +457,7 @@ impl Projects {
             .lock()
             .iter()
             .filter(|((id, _), _)| *id == human)
-            .map(|((_, project), pin)| (project.clone(), pin.clone()))
+            .map(|((_, project), pin)| (project.clone(), pin.pin.clone()))
             .collect();
         let shares = self.shares.clone();
         self.store
@@ -428,7 +491,12 @@ impl Projects {
     ) -> Result<T, Invalid> {
         self.ready(&caller.authority).await?;
         let key = (caller.target.human, project);
-        let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
+        let pin = self
+            .shares
+            .lock()
+            .get(&key)
+            .map(|share| share.pin.clone())
+            .ok_or(Invalid)?;
         let shares = self.shares.clone();
         self.store
             .call(move |mut requests| {
@@ -451,10 +519,15 @@ impl Projects {
         caller: Caller,
         project: String,
         query: FileQuery,
-    ) -> Result<FileReply, Invalid> {
+    ) -> Result<(FileReply, FilePermit), Invalid> {
         self.ready(&caller.authority).await?;
         let key = (caller.target.human, project);
-        let pin = self.shares.lock().get(&key).cloned().ok_or(Invalid)?;
+        let (pin, approval) = self
+            .shares
+            .lock()
+            .get(&key)
+            .and_then(|share| Some((share.pin.clone(), share.files.clone()?)))
+            .ok_or(Invalid)?;
         let turn = self.readers.lock().entry(key.0).or_default().clone();
         let turn = turn.lock_owned().await;
         let shares = self.shares.clone();
@@ -463,7 +536,13 @@ impl Projects {
             .call(move |mut requests| {
                 // Also when the request has ended, the next read waits for this one.
                 let _turn = turn;
-                let project = &key.1;
+                let permit = FilePermit {
+                    shares,
+                    key,
+                    approval,
+                };
+                permit.deliver(()).ok_or(vis_store::Error::Closed)?;
+                let project = &permit.key.1;
                 // An archived project is closed, as it is for sessions.
                 let root = requests.shareable(project)?;
                 check(&folders, project, root.as_deref())?;
@@ -472,8 +551,8 @@ impl Projects {
                 let root = requests.shareable(project)?;
                 check(&folders, project, root.as_deref())?;
                 caller.check(&mut requests, project, &pin)?;
-                is_open(&shares, &key)?;
-                Ok(reply)
+                permit.deliver(()).ok_or(vis_store::Error::Closed)?;
+                Ok((reply, permit))
             })
             .await
             .map_err(|_| Invalid)

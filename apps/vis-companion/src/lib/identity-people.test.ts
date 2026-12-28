@@ -60,13 +60,23 @@ it.each([null, -1, 0, 60_001])('refuses an invitation with a missing or invalid 
   }
 });
 
+it('changes file access independently and checks the reply', async () => {
+  const call = answers({ files: true }, { files: false }, {});
+  const access = projectShare(call, bob, 'p');
+  await access.setFiles(true);
+  expect(call).toHaveBeenLastCalledWith('projects/allow-files', { human: bob, project: 'p' });
+  await access.setFiles(false);
+  expect(call).toHaveBeenLastCalledWith('projects/deny-files', { human: bob, project: 'p' });
+  await expect(access.setFiles(false)).rejects.toThrow('Invalid reply');
+});
+
 it('shares a project and reads it as a member', async () => {
   const call = answers(
     { projects: [{ id: 'p', name: 'Growth' }], shares: [{ human: bob, project: 'p' }] },
     { projects: [{ id: 'p', name: 'Growth' }] }, { shared: true }, { withdrawn: true }, {},
     { sessions: [{ id: 's', title: null }] }, { messages: [{ turn_id: 't', question: 'Q', answer: null }] },
   );
-  expect((await projects(call)).shares).toEqual([{ human: bob, project: 'p' }]);
+  expect((await projects(call)).shares).toEqual([{ human: bob, project: 'p', files: false }]);
   expect((await projects(call)).shares).toEqual([]);
   const access = projectShare(call, bob, 'p');
   await access.share();

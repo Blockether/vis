@@ -1520,6 +1520,25 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     post("projects/share", &auth, to(&bob, &shared))
         .await
         .unwrap();
+    for (route, body) in &files {
+        assert!(
+            post(route, &bob_auth, body.clone()).await.is_none(),
+            "{route} before file approval"
+        );
+    }
+    assert!(
+        post("projects/allow-files", &bob_auth, to(&bob, &shared))
+            .await
+            .is_none()
+    );
+    assert!(
+        post("projects/allow-files", &auth, to(&bob, &private))
+            .await
+            .is_none()
+    );
+    post("projects/allow-files", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
     let mut replies = Vec::new();
     for (route, body) in &files {
         assert!(post(route, &[], body.clone()).await.is_none());
@@ -1658,10 +1677,50 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     let bob_auth = [("authorization", member.as_str())];
     for (route, body) in &files {
         let open = post(route, &bob_auth, body.clone()).await;
-        assert!(open.is_some(), "{route} after a restart");
+        assert!(open.is_none(), "{route} after a restart");
     }
     let after = post("projects", &auth, json!({})).await.unwrap();
-    assert_eq!(after["shares"], before["shares"]);
+    assert_eq!(before["shares"][0]["files"], true);
+    assert_eq!(after["shares"], json!([to(&bob, &shared)]));
+    assert_eq!(
+        post("projects/history", &bob_auth, read(&chat)).await,
+        Some(history.clone())
+    );
+    assert_eq!(
+        post("projects/sessions", &bob_auth, page.clone()).await,
+        Some(sessions.clone())
+    );
+    post("projects/allow-files", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    for (route, body) in &files {
+        assert!(
+            post(route, &bob_auth, body.clone()).await.is_some(),
+            "{route} after renewed approval"
+        );
+    }
+
+    // The result is ready but the HTTP transport has not taken it yet.
+    let download = hyper::Request::post("/v1/identity/projects/files/download")
+        .header("host", "vis.test")
+        .header("content-type", "application/json")
+        .header("authorization", member.as_str())
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(
+            files[3].1.to_string(),
+        )))
+        .unwrap();
+    let delayed = crate::server::identity::prepared_body(download).await;
+    post("projects/deny-files", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    assert_eq!(
+        post("projects/sessions", &bob_auth, page.clone()).await,
+        Some(sessions.clone())
+    );
+    post("projects/allow-files", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    assert!(delayed.await.is_empty());
 
     // The record cannot be deleted: the owner sees an error, and access still ends.
     let records = || {
@@ -1820,6 +1879,57 @@ async fn a_member_reads_only_a_shared_project_until_it_is_withdrawn() {
     assert_eq!(all["shares"].as_array().unwrap().len(), 1);
     archive(&store, &shared, false).await;
     assert_ne!(post("projects", &bob_auth, json!({})).await.unwrap(), none);
+
+    // A restart does not approve another directory at the same path.
+    post("projects/allow-files", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    let original = disk.join("original");
+    std::fs::rename(&folder, &original).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("report.md"), "not shared").unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    for (route, body) in &files {
+        assert!(
+            post(route, &bob_auth, body.clone()).await.is_none(),
+            "{route} on replacement"
+        );
+    }
+    crate::server::identity::close();
+    drop(store);
+    worker.join().unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::rename(&original, &folder).unwrap();
+    let (store, worker) = cold_start(&host, gateway).await;
+    let owner = login(&phone).await.unwrap();
+    let auth = [("authorization", owner.as_str())];
+
+    let member = login(&laptop).await.unwrap();
+    let bob_auth = [("authorization", member.as_str())];
+    assert_eq!(
+        post("projects/sessions", &bob_auth, page.clone()).await,
+        Some(sessions.clone())
+    );
+    for (route, body) in &files {
+        assert!(
+            post(route, &bob_auth, body.clone()).await.is_none(),
+            "{route} without approval"
+        );
+    }
+    post("projects/allow-files", &auth, to(&bob, &shared))
+        .await
+        .unwrap();
+    for (route, body) in &files {
+        assert!(
+            post(route, &bob_auth, body.clone()).await.is_some(),
+            "{route} after approval"
+        );
+    }
 
     // The disk of the folder is away at the start: the sessions stay shared without files.
     post("projects/share", &auth, to(&bob, &shared))
@@ -2521,6 +2631,9 @@ async fn a_project_is_shared_only_with_a_real_folder_outside_of_vis() {
         true, true, true, false, false, false, false, false, false, false, false,
     ];
     assert_eq!(shared, expected);
+    for id in &ids[..3] {
+        post("projects/allow-files", &auth, to(id)).await.unwrap();
+    }
 
     let member = login(&laptop).await.unwrap();
     let bob_auth = [("authorization", member.as_str())];
@@ -2582,6 +2695,25 @@ async fn a_project_is_shared_only_with_a_real_folder_outside_of_vis() {
     let place = order.borrow().iter().position(|who| *who == "other");
     assert!(place.unwrap() <= 1, "{order:?}");
 
+    // Withdrawing files alone stops even a queued download, not the session share.
+    let (free, held) = hold().await;
+    let (reply, ()) = tokio::join!(
+        post("projects/files/download", &bob_auth, note(&ids[0])),
+        async {
+            pause().await;
+            post("projects/deny-files", &auth, to(&ids[0]))
+                .await
+                .unwrap();
+            free.send(()).unwrap();
+        }
+    );
+    held.await.unwrap();
+    assert!(reply.is_none());
+    assert_eq!(reads(&ids[..2]).await, [false, true]);
+    post("projects/allow-files", &auth, to(&ids[0]))
+        .await
+        .unwrap();
+
     // A share that ends while the read waits gives no file.
     let (free, held) = hold().await;
     let (reply, ended, ()) = tokio::join!(
@@ -2599,6 +2731,10 @@ async fn a_project_is_shared_only_with_a_real_folder_outside_of_vis() {
     held.await.unwrap();
     assert!(reply.is_none() && ended.is_some());
     post("projects/share", &auth, to(&ids[0])).await.unwrap();
+    assert_eq!(reads(&ids[..1]).await, [false]);
+    post("projects/allow-files", &auth, to(&ids[0]))
+        .await
+        .unwrap();
     assert_eq!(reads(&ids[..1]).await, [true]);
 
     // Another folder in the row, or a new folder with the old name, is not approved.
@@ -2627,6 +2763,9 @@ async fn a_project_is_shared_only_with_a_real_folder_outside_of_vis() {
         again.push(post("projects/share", &auth, to(id)).await.is_some());
     }
     assert_eq!(again, [true, false, false]);
+    post("projects/allow-files", &auth, to(&ids[0]))
+        .await
+        .unwrap();
     assert_eq!(reads(&ids[..1]).await, [true]);
 
     // The same for a person who is removed while the read waits.

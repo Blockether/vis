@@ -9,11 +9,13 @@ type Access = {
   person: string;
   /** The gateway already reports this share. */
   shared: boolean;
+  files: boolean;
+  setFiles: (allow: boolean) => Promise<void>;
   share: () => Promise<void>;
   withdraw: () => Promise<void>;
 };
 
-type Step = 'closed' | 'review' | 'shared' | 'confirm';
+type Step = 'closed' | 'review' | 'shared' | 'files' | 'confirm';
 
 export function ProjectSharing({ access }: { access: Access }) {
   const [scope, setScope] = useState({ access, key: 0 });
@@ -27,6 +29,7 @@ export function ProjectSharing({ access }: { access: Access }) {
 function SharingControls({ access }: { access: Access }) {
   const { project, person } = access;
   const [step, setStep] = useState<Step>(access.shared ? 'shared' : 'closed');
+  const [files, setFiles] = useState(access.files);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const flight = useRef(false);
@@ -44,10 +47,17 @@ function SharingControls({ access }: { access: Access }) {
     try {
       if (step === 'review') {
         await access.share();
+        setFiles(false);
         move('shared', `Shared read-only with ${person}`);
       } else if (step === 'confirm') {
         await access.withdraw();
+        setFiles(false);
         move('review', `Stopped sharing with ${person}`);
+      } else if (step === 'files' || (step === 'shared' && files)) {
+        const allow = step === 'files';
+        await access.setFiles(allow);
+        setFiles(allow);
+        move('shared', allow ? 'File access granted until restart' : 'File access stopped');
       }
     } catch {
       setMessage('Sharing unavailable');
@@ -63,7 +73,7 @@ function SharingControls({ access }: { access: Access }) {
         <DropdownMenu
           label={`Actions for ${project}`}
           variant="band" align="end" icon={<DotsIcon className="size-(--vis-icon-action)" />}
-          disabled={busy || step === 'confirm' || step === 'review'}
+          disabled={busy || (step !== 'closed' && step !== 'shared')}
           items={[{ id: 'sharing', label: step === 'shared' ? `Stop sharing with ${person}` : 'Manage sharing', icon: <ShareIcon /> }]}
           onSelect={() => {
             if (step === 'shared') move('confirm');
@@ -78,10 +88,25 @@ function SharingControls({ access }: { access: Access }) {
           <Button variant="outline" disabled={busy} onClick={() => move('closed')}>Cancel</Button>
         </>
       )}
-      {step === 'shared' && <p>{project} · Read-only</p>}
+      {step === 'shared' && (
+        <>
+          <p>{project} · Read-only</p>
+          <p>{files ? 'Files shared until the gateway restarts' : 'Sessions and history only'}</p>
+          {files
+            ? <Button variant="outline" disabled={busy} onClick={() => void submit()}>Stop sharing files</Button>
+            : <Button variant="outline" disabled={busy} onClick={() => move('files')}>Share files…</Button>}
+        </>
+      )}
+      {step === 'files' && (
+        <>
+          <p>{person} can read and download files in {project} until the gateway restarts. Downloaded copies stay with {person}.</p>
+          <Button disabled={busy} onClick={() => void submit()}>Share files with {person}</Button>
+          <Button variant="outline" disabled={busy} onClick={() => move('shared')}>Cancel</Button>
+        </>
+      )}
       {step === 'confirm' && (
         <>
-          <p>Remove {person}’s read access to {project}?</p>
+          <p>Remove {person}’s access to sessions and files in {project}?</p>
           <Button disabled={busy} onClick={() => void submit()}>Confirm stop sharing</Button>
           <Button disabled={busy} onClick={() => move('shared')}>Cancel</Button>
         </>

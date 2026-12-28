@@ -10,7 +10,7 @@ use super::{
         Installation, Site,
         council::{Council, Places},
         people::Person,
-        projects::{Caller, FileQuery, FileReply, Projects},
+        projects::{Caller, FilePermit, FileQuery, FileReply, Projects},
         seats::{EndWork, Seats, Taking},
     },
 };
@@ -68,6 +68,7 @@ pub(crate) type Later = vis_codec::future::BoxFuture<'static, Result<Value, Inva
 pub(crate) enum Reply {
     Ready(Value),
     Later(Later),
+    File(vis_codec::future::BoxFuture<'static, Result<(Value, FilePermit), Invalid>>),
 }
 
 /// Who a checked login belongs to.
@@ -302,7 +303,7 @@ impl<I: Installation + Send> Portal for Site<I> {
             return self.council_call(action, bearer, body).map(Reply::Later);
         }
         match (operation.strip_prefix("projects"), bearer) {
-            (Some(action), Some(bearer)) => self.project(action, &bearer, body).map(Reply::Later),
+            (Some(action), Some(bearer)) => self.project(action, &bearer, body),
             (None, Some(bearer)) if operation == "people/remove" => {
                 self.remove_person(&bearer, body).map(Reply::Later)
             }
@@ -405,7 +406,7 @@ impl<I: Installation> Site<I> {
         }))
     }
 
-    fn project(&mut self, action: &str, bearer: &Bearer, body: &[u8]) -> Result<Later, Invalid> {
+    fn project(&mut self, action: &str, bearer: &Bearer, body: &[u8]) -> Result<Reply, Invalid> {
         let projects = self.projects.clone().ok_or(Invalid)?;
         let (state, target, credential) = self.resume(&bearer.client, &bearer.ticket)?;
         let caller = Caller {
@@ -425,7 +426,7 @@ impl<I: Installation> Site<I> {
         match action {
             "" => {
                 empty(body)?;
-                Ok(Box::pin(async move {
+                Ok(Reply::Later(Box::pin(async move {
                     if people.is_none() {
                         return Ok(json!({"projects": rows(projects.shared(caller).await?)}));
                     }
@@ -436,10 +437,17 @@ impl<I: Installation> Site<I> {
                     let shares: Vec<_> = projects
                         .shares()
                         .into_iter()
-                        .map(|(id, project)| json!({"human": hex(id.as_bytes()), "project": project}))
+                        .map(|(id, project)| {
+                            let human = hex(id.as_bytes());
+                            if projects.has_files(id, &project) {
+                                json!({"human": human, "project": project, "files": true})
+                            } else {
+                                json!({"human": human, "project": project})
+                            }
+                        })
                         .collect();
                     Ok(json!({"projects": list, "shares": shares}))
-                }))
+                })))
             }
             "/share" => {
                 let Share { human, project } = read(body)?;
@@ -450,17 +458,29 @@ impl<I: Installation> Site<I> {
                     .iter()
                     .find(|p| p.id == person.id() && p.id != target.human)
                     .ok_or(Invalid)?;
-                Ok(Box::pin(async move {
+                Ok(Reply::Later(Box::pin(async move {
                     projects.share(person, project, &caller.authority).await?;
                     Ok(json!({"shared": true}))
-                }))
+                })))
+            }
+            "/allow-files" | "/deny-files" => {
+                let Share { human, project } = read(body)?;
+                people.ok_or(Invalid)?;
+                let person = self.human(&human)?;
+                let allow = action == "/allow-files";
+                Ok(Reply::Later(Box::pin(async move {
+                    projects
+                        .set_files(person, project, &caller.authority, allow)
+                        .await?;
+                    Ok(json!({"files": allow}))
+                })))
             }
             "/withdraw" => {
                 let Share { human, project } = read(body)?;
                 people.ok_or(Invalid)?;
                 let id: [u8; 32] = unhex(&human).ok_or(Invalid)?;
                 let person = self.human(&human);
-                Ok(Box::pin(async move {
+                Ok(Reply::Later(Box::pin(async move {
                     match person {
                         Ok(person) => {
                             projects
@@ -471,11 +491,11 @@ impl<I: Installation> Site<I> {
                         Err(_) => projects.withdraw_unreadable(id, project).await?,
                     }
                     Ok(json!({"withdrawn": true}))
-                }))
+                })))
             }
             "/sessions" => {
                 let OpenProject { project } = read(body)?;
-                Ok(Box::pin(async move {
+                Ok(Reply::Later(Box::pin(async move {
                     let list = projects
                         .read(caller, project, |requests, id| {
                             requests.project_sessions(id)
@@ -486,18 +506,18 @@ impl<I: Installation> Site<I> {
                         .map(|(id, title)| json!({"id": id, "title": title}))
                         .collect();
                     Ok(json!({"sessions": list}))
-                }))
+                })))
             }
             "/history" => {
                 let OpenShared { project, session } = read(body)?;
-                Ok(Box::pin(async move {
+                Ok(Reply::Later(Box::pin(async move {
                     let list = projects
                         .read(caller, project, move |requests, id| {
                             requests.project_history(id, &session)
                         })
                         .await?;
                     Ok(json!({"messages": list}))
-                }))
+                })))
             }
             "/files/search" | "/files/suggest" | "/files/preview" | "/files/download" => {
                 let (project, query) = if matches!(action, "/files/search" | "/files/suggest") {
@@ -517,15 +537,17 @@ impl<I: Installation> Site<I> {
                     };
                     (project, query)
                 };
-                Ok(Box::pin(async move {
-                    Ok(match projects.files(caller, project, query).await? {
+                Ok(Reply::File(Box::pin(async move {
+                    let (reply, permit) = projects.files(caller, project, query).await?;
+                    let value = match reply {
                         FileReply::Names(paths, more) => json!({"paths": paths, "more": more}),
                         FileReply::Text(text) => json!({"text": text}),
                         FileReply::Bytes(bytes) => {
                             json!({"base64": vis_codec::base64::base64_encode(&bytes)})
                         }
-                    })
-                }))
+                    };
+                    Ok((value, permit))
+                })))
             }
             _ => Err(Invalid),
         }

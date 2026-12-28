@@ -100,7 +100,7 @@ export async function projects(call: Call) {
   return {
     projects: list(reply.projects).map(({ id, name }) => ({ id: text(id), name: text(name) })),
     shares: reply.shares === undefined ? []
-      : list(reply.shares).map(({ human, project }) => ({ human: key(human), project: text(project) })),
+      : list(reply.shares).map(({ human, project, files }) => ({ human: key(human), project: text(project), files: files === true })),
   };
 }
 
@@ -110,6 +110,10 @@ export function projectShare(call: Call, human: string, project: string) {
   }
   return {
     share: () => send('projects/share', 'shared'),
+    async setFiles(allow: boolean) {
+      const route = allow ? 'projects/allow-files' : 'projects/deny-files';
+      if (record(await call(route, { human, project })).files !== allow) throw new Error('Invalid reply');
+    },
     withdraw: () => send('projects/withdraw', 'withdrawn'),
   };
 }
