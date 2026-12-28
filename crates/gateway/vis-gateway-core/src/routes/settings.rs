@@ -333,28 +333,29 @@ pub(super) async fn creation_settings(
         let id = spec.id.as_str();
         let row = match id {
             "simplified_thinking_modes" => if inputs.sources.global {
-                ToggleRow::resolve(spec.clone(), &layers, usize::MAX)
+                ToggleRow::resolve(Cow::Borrowed(spec), &layers, usize::MAX)
             } else {
                 let global = target(g, SettingScope::Global, None).await?;
                 let global_inputs = SettingInputs::read(g, &global).await?;
                 ToggleRow::resolve(
-                    spec.clone(),
+                    Cow::Borrowed(spec),
                     &global_inputs.layers(&global, &Value::Null),
                     usize::MAX,
                 )
             }
             .wire(SettingScope::Global),
             "model_routing" | "provider_fallback" => {
-                let resolved = ToggleRow::resolve(spec.clone(), &layers, usize::MAX);
+                let resolved = ToggleRow::resolve(Cow::Borrowed(spec), &layers, usize::MAX);
+                let value = resolved.into_value();
                 if id == "model_routing" {
-                    result.routing = resolved.current().value.clone();
+                    result.routing = value;
                 } else {
-                    result.fallback = resolved.current().value != false;
+                    result.fallback = value != false;
                 }
                 continue;
             }
             "reasoning_level" | "reasoning_effort" | "codex_fast_mode" => ToggleRow::resolve(
-                inputs.with_default(&scope, spec.clone()),
+                inputs.with_default(&scope, Cow::Borrowed(spec)),
                 &layers,
                 layers.len().saturating_sub(1),
             )
@@ -387,8 +388,9 @@ pub(crate) async fn session_spec_values(
     Ok(specs
         .into_iter()
         .map(|spec| {
-            let row = ToggleRow::resolve(inputs.with_default(&target, spec), &layers, own);
-            (row.spec.id.clone(), row.current().value.clone())
+            let id = spec.id.clone();
+            let spec = inputs.with_default(&target, Cow::Owned(spec));
+            (id, ToggleRow::resolve(spec, &layers, own).into_value())
         })
         .collect())
 }
@@ -408,8 +410,8 @@ pub(crate) async fn global_values(
     Ok(specs
         .iter()
         .map(|spec| {
-            let row = ToggleRow::resolve(spec.clone(), &layers, usize::MAX);
-            (spec.id.clone(), row.current().value.clone())
+            let row = ToggleRow::resolve(Cow::Owned(spec.clone()), &layers, usize::MAX);
+            (spec.id.clone(), row.into_value())
         })
         .collect())
 }
@@ -418,11 +420,11 @@ pub(crate) async fn global_values(
 fn catalog_specs(
     apps: Vec<vis_config::SettingSpec>,
     host: Vec<vis_config::SettingSpec>,
-) -> Vec<vis_config::SettingSpec> {
-    let mut specs = settings::builtins().to_vec();
+) -> Vec<Cow<'static, vis_config::SettingSpec>> {
+    let mut specs: Vec<_> = settings::builtins().iter().map(Cow::Borrowed).collect();
     for spec in apps.into_iter().chain(host) {
         if specs.iter().all(|known| known.id != spec.id) {
-            specs.push(spec);
+            specs.push(Cow::Owned(spec));
         }
     }
     specs
@@ -439,7 +441,7 @@ impl SettingInputs {
         let service = &g.services().configuration;
         let mut paths = service.paths.clone();
         if target.scope != SettingScope::Global {
-            paths.root = target.root.clone();
+            paths.root.clone_from(&target.root);
         }
         let store = &g.services().store;
         let session = if target.scope == SettingScope::Session {
@@ -470,14 +472,11 @@ impl SettingInputs {
         })
     }
 
-    fn builtin(&self, target: &Target, spec: &vis_config::SettingSpec) -> Value {
+    fn builtin(&self, target: &Target, spec: &'static vis_config::SettingSpec) -> Value {
         let project = self.config.project_raw();
         let layers = self.layers(target, &project);
-        let spec = self.with_default(target, spec.clone());
-        ToggleRow::resolve(spec, &layers, usize::MAX)
-            .current()
-            .value
-            .clone()
+        let spec = self.with_default(target, Cow::Borrowed(spec));
+        ToggleRow::resolve(spec, &layers, usize::MAX).into_value()
     }
 
     fn refresh_secrets(&self, g: &Gateway, target: &Target) {
@@ -501,8 +500,8 @@ impl SettingInputs {
     fn with_default(
         &self,
         target: &Target,
-        mut spec: vis_config::SettingSpec,
-    ) -> vis_config::SettingSpec {
+        mut spec: Cow<'static, vis_config::SettingSpec>,
+    ) -> Cow<'static, vis_config::SettingSpec> {
         let request_level = match spec.id.as_str() {
             "reasoning_level" => true,
             "reasoning_effort" => false,
@@ -517,7 +516,7 @@ impl SettingInputs {
                 .as_ref()
                 .is_some_and(|choices| choices.contains(choice))
         {
-            spec.default = json!(choice);
+            spec.to_mut().default = choice.as_str().into();
         }
         spec
     }
@@ -1254,7 +1253,7 @@ fn prepare<'a>(
                     {
                         return Err(failure(400, problem, Some(id)));
                     }
-                    let chosen = row.spec.coerce(value);
+                    let chosen = row.spec.coerce(value).map(Cow::into_owned);
                     if let Some(v) = &chosen {
                         host.check_value(id, v).await?;
                     }

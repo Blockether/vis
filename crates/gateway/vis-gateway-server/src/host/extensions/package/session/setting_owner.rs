@@ -194,7 +194,7 @@ impl Catalog {
                     let args = fields_of(ReadArguments { root });
                     if let Ok(value) = request(&worker, &bound, spec, "read", args).await
                         && !value.is_null()
-                        && let Some(value) = spec.coerce(&value)
+                        && let Some(value) = spec.coerce(&value).map(std::borrow::Cow::into_owned)
                     {
                         result.external.insert(spec.id.clone(), value);
                     }

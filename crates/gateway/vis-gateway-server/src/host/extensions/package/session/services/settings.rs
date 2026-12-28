@@ -7,6 +7,7 @@ use crate::host::extensions::package::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     path::{Path, PathBuf},
     sync::Weak,
 };
@@ -143,7 +144,7 @@ impl Settings {
         if spec.is_external {
             return Ok(wanted
                 .default
-                .and_then(|value| spec.coerce(&value))
+                .and_then(|value| spec.coerce(&value).map(Cow::into_owned))
                 .unwrap_or_else(|| spec.default.clone()));
         }
         let Some(reads) = &self.reads else {
@@ -204,10 +205,7 @@ async fn resolve(
             stored: Some(stored),
         });
     }
-    ToggleRow::resolve(spec, &layers, usize::MAX)
-        .current()
-        .value
-        .clone()
+    ToggleRow::resolve(Cow::Owned(spec), &layers, usize::MAX).into_value()
 }
 
 #[cfg(test)]

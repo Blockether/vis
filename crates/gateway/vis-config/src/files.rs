@@ -1,7 +1,13 @@
 use crate::{Problem, ProviderConfig, schema::removed_runtime_setting, validate};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
-use std::{borrow::Cow, collections::BTreeMap, fmt, path::Path, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use vis_codec::{future::BoxFuture, lock::Lock};
 use vis_contract::foreign;
 
@@ -14,6 +20,8 @@ pub(crate) const ROUTER_KEYS: [&str; 4] = [
 pub(crate) const GLOBAL_FILES: [&str; 4] = ["config.yml", "config.yaml", "vis.yml", "vis.yaml"];
 pub(crate) const PROJECT_FILES: [&str; 2] = ["vis.yml", "vis.yaml"];
 pub(crate) const OVERLAY_FILES: [&str; 2] = ["config.yml", "config.yaml"];
+pub(crate) const STATE_FILE: [&str; 1] = ["state.yml"];
+const MCP_FILE: [&str; 1] = [".mcp.json"];
 
 pub type ConfigFuture<'a, T> = BoxFuture<'a, Result<T, ConfigError>>;
 
@@ -93,8 +101,43 @@ impl Default for ConfigSources {
     }
 }
 
-pub(crate) fn join(dir: &str, leaf: &str) -> String {
-    Path::new(dir).join(leaf).to_string_lossy().into_owned()
+/// A folder with configuration files: `base`, or the folder `below` in it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Folder<'a> {
+    base: &'a str,
+    below: Option<&'static str>,
+}
+
+impl<'a> Folder<'a> {
+    pub(crate) fn new(base: &'a str) -> Self {
+        Self { base, below: None }
+    }
+
+    /// The folder of the overlay in the project folder `root`.
+    pub(crate) fn overlay(root: &'a str) -> Self {
+        Self {
+            base: root,
+            below: Some(".vis"),
+        }
+    }
+
+    /// The path of the folder, with room for the name of a file.
+    fn path(self) -> PathBuf {
+        let mut path = PathBuf::with_capacity(self.base.len().saturating_add(24));
+        path.extend([Some(self.base), self.below].into_iter().flatten());
+        path
+    }
+
+    pub(crate) fn join(self, name: &str) -> String {
+        self.path().join(name).to_string_lossy().into_owned()
+    }
+
+    /// Whether `path` is the file `name` in this folder.
+    fn holds(self, path: &str, name: &str) -> bool {
+        Path::new(path)
+            .strip_prefix(self.base)
+            .is_ok_and(|rest| rest.iter().eq(self.below.into_iter().chain([name])))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,18 +146,41 @@ pub struct ConfigPaths {
     pub root: Option<String>,
 }
 impl ConfigPaths {
-    pub fn all(&self) -> Vec<String> {
-        let mut paths: Vec<_> = GLOBAL_FILES.map(|f| join(&self.home, f)).into();
-        paths.push(join(&self.home, "state.yml"));
-        if let Some(root) = &self.root {
-            paths.extend(PROJECT_FILES.map(|f| join(root, f)));
-            paths.push(join(root, ".mcp.json"));
-            paths.extend(OVERLAY_FILES.map(|f| join(&join(root, ".vis"), f)));
-        }
-        paths
+    /// Each folder and the names that can hold configuration in it.
+    fn folders(&self) -> impl Iterator<Item = (Folder<'_>, &'static [&'static str])> {
+        let home = Folder::new(&self.home);
+        let project = self.root.as_deref().map(|root| {
+            [
+                (Folder::new(root), PROJECT_FILES.as_slice()),
+                (Folder::new(root), &MCP_FILE),
+                (Folder::overlay(root), &OVERLAY_FILES),
+            ]
+        });
+        [(home, GLOBAL_FILES.as_slice()), (home, &STATE_FILE)]
+            .into_iter()
+            .chain(project.into_iter().flatten())
     }
-    pub fn overlay_dir(&self) -> Option<String> {
-        self.root.as_deref().map(|root| join(root, ".vis"))
+
+    /// Calls `visit` with the path of each file that can hold configuration. The paths share
+    /// one buffer, because each read of the settings asks for the stamp of all files.
+    pub fn each(&self, mut visit: impl FnMut(&Path)) {
+        for (folder, names) in self.folders() {
+            let mut path = folder.path();
+            for name in names {
+                path.push(name);
+                visit(&path);
+                path.pop();
+            }
+        }
+    }
+
+    fn state_file(&self) -> String {
+        Folder::new(&self.home).join(STATE_FILE[0])
+    }
+
+    pub fn overlay_dir(&self) -> Option<PathBuf> {
+        let root = self.root.as_deref()?;
+        Some(Folder::overlay(root).path())
     }
 }
 
@@ -123,9 +189,18 @@ impl ConfigPaths {
 pub struct FileSet {
     pub text: BTreeMap<String, String>,
     pub overlay_alias: bool,
-    /// A host can decode YAML outside the gateway. Keys are file paths.
-    pub decoded: BTreeMap<String, Value>,
 }
+
+impl FileSet {
+    /// The path and the text of the file `name` in `folder`.
+    pub(crate) fn file(&self, folder: Folder<'_>, name: &str) -> Option<(&str, &str)> {
+        self.text
+            .iter()
+            .find(|(path, _)| folder.holds(path, name))
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+    }
+}
+
 impl fmt::Debug for FileSet {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("FileSet")
@@ -152,8 +227,13 @@ impl fmt::Debug for FileEdit {
 
 /// Hosts read a snapshot and compare it under a lock before writing.
 pub trait ConfigFiles: Send + Sync {
-    fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet>;
-    fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()>;
+    fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, Arc<FileSet>>;
+    fn write(
+        &self,
+        paths: ConfigPaths,
+        expected: Arc<FileSet>,
+        edit: FileEdit,
+    ) -> ConfigFuture<'_, ()>;
     /// Decode configuration text as YAML.
     fn parse(&self, text: &str) -> Option<Value> {
         crate::yaml::read(text)
@@ -174,16 +254,30 @@ pub struct MemoryConfigFiles {
     pub environment: Lock<BTreeMap<String, String>>,
 }
 impl ConfigFiles for MemoryConfigFiles {
-    fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet> {
+    fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, Arc<FileSet>> {
         Box::pin(async move {
-            let mut r = self.values.lock().clone();
-            let all = paths.all();
-            r.text.retain(|p, _| all.contains(p));
-            r.overlay_alias |= paths.overlay_dir().is_some_and(|p| p == paths.home);
-            Ok(r)
+            let files = self.values.lock();
+            let is_read = |path: &str| {
+                paths
+                    .folders()
+                    .any(|(folder, names)| names.iter().any(|name| folder.holds(path, name)))
+            };
+            let text = files.text.iter().filter(|(path, _)| is_read(path));
+            Ok(Arc::new(FileSet {
+                text: text.map(|(p, text)| (p.clone(), text.clone())).collect(),
+                overlay_alias: files.overlay_alias
+                    || paths
+                        .overlay_dir()
+                        .is_some_and(|dir| dir == Path::new(&paths.home)),
+            }))
         })
     }
-    fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()> {
+    fn write(
+        &self,
+        paths: ConfigPaths,
+        expected: Arc<FileSet>,
+        edit: FileEdit,
+    ) -> ConfigFuture<'_, ()> {
         Box::pin(async move {
             if self.read(paths).await? != expected {
                 return Err(ConfigError::Conflict);
@@ -206,7 +300,7 @@ impl ConfigFiles for MemoryConfigFiles {
 #[derive(Clone)]
 pub struct Config {
     pub(crate) paths: ConfigPaths,
-    pub(crate) files: FileSet,
+    pub(crate) files: Arc<FileSet>,
     pub(crate) host: Arc<dyn ConfigFiles>,
     pub(crate) sources: ConfigSources,
     layers: [Value; 4],
@@ -223,41 +317,30 @@ impl fmt::Debug for Config {
 fn object() -> Value {
     Value::Object(Map::new())
 }
-pub(crate) fn read_map(host: &dyn ConfigFiles, files: &FileSet, path: &str) -> Option<Value> {
-    let mut value = read_as_written(host, files, path)?;
+/// The map of one file, with the legacy keys at their new places.
+pub(crate) fn read_map(host: &dyn ConfigFiles, text: &str) -> Option<Value> {
+    let mut value = host.parse(text)?;
     crate::legacy::migrate(&mut value);
     Some(value)
-}
-/// The map of one file before the legacy keys move.
-pub(crate) fn read_as_written(
-    host: &dyn ConfigFiles,
-    files: &FileSet,
-    path: &str,
-) -> Option<Value> {
-    let text = files.text.get(path)?;
-    files
-        .decoded
-        .get(path)
-        .cloned()
-        .or_else(|| host.parse(text))
 }
 fn first_map(
     host: &dyn ConfigFiles,
     files: &FileSet,
-    dir: &str,
+    folder: Folder<'_>,
     names: &[&str],
     active: bool,
 ) -> Result<Value, ConfigError> {
     for name in names {
-        let path = join(dir, name);
-        if let Some(mut map) = read_map(host, files, &path) {
+        if let Some((path, text)) = files.file(folder, name)
+            && let Some(mut map) = read_map(host, text)
+        {
             drop_dead_keys(&mut map);
             if active
                 && let Some(problem) =
                     removed_runtime_setting(&map, |value| expand_text(value, host, false))
             {
                 return Err(ConfigError::Invalid {
-                    path,
+                    path: path.to_owned(),
                     problems: vec![problem],
                 });
             }
@@ -279,14 +362,15 @@ pub(crate) fn drop_retired(raw: &mut Value) {
     drop_dead_keys(raw);
 }
 
-/// Remove the keys that no file can have any more. Return those that this one had.
-pub(crate) fn drop_dead_keys(raw: &mut Value) -> Vec<&'static str> {
-    let Some(keys) = raw.as_object_mut() else {
-        return Vec::new();
-    };
-    let mut dead = vec!["turn_limits", "tools"];
-    dead.retain(|key| keys.shift_remove(*key).is_some());
-    dead
+/// The keys that no file can have any more.
+pub(crate) const DEAD_KEYS: [&str; 2] = ["turn_limits", "tools"];
+
+pub(crate) fn drop_dead_keys(raw: &mut Value) {
+    if let Some(keys) = raw.as_object_mut() {
+        for key in DEAD_KEYS {
+            keys.shift_remove(key);
+        }
+    }
 }
 pub(crate) fn prune_machine(raw: &mut Value) {
     drop_retired(raw);
@@ -334,20 +418,9 @@ impl Config {
         sources: ConfigSources,
     ) -> Result<Self, ConfigError> {
         let files = host.read(paths.clone()).await?;
-        let mut global = first_map(
-            host.as_ref(),
-            &files,
-            &paths.home,
-            &GLOBAL_FILES,
-            sources.global,
-        )?;
-        let mut state = first_map(
-            host.as_ref(),
-            &files,
-            &paths.home,
-            &["state.yml"],
-            sources.global,
-        )?;
+        let home = Folder::new(&paths.home);
+        let mut global = first_map(host.as_ref(), &files, home, &GLOBAL_FILES, sources.global)?;
+        let mut state = first_map(host.as_ref(), &files, home, &STATE_FILE, sources.global)?;
         prune_machine(&mut state);
         if !sources.global {
             for v in [&mut global, &mut state]
@@ -364,23 +437,19 @@ impl Config {
         if sources.project
             && let Some(root) = &paths.root
         {
-            project = first_map(host.as_ref(), &files, root, &PROJECT_FILES, true)?;
+            let folder = Folder::new(root);
+            project = first_map(host.as_ref(), &files, folder, &PROJECT_FILES, true)?;
             if let Some(project) = project.as_object_mut() {
                 for key in ROUTER_KEYS {
                     project.shift_remove(key);
                 }
             }
-            if let Some(text) = files.text.get(&join(root, ".mcp.json")) {
+            if let Some((_, text)) = files.file(folder, MCP_FILE[0]) {
                 merge_mcp(&mut project, text, host.as_ref());
             }
             if !files.overlay_alias {
-                overlay = first_map(
-                    host.as_ref(),
-                    &files,
-                    &join(root, ".vis"),
-                    &OVERLAY_FILES,
-                    true,
-                )?;
+                let folder = Folder::overlay(root);
+                overlay = first_map(host.as_ref(), &files, folder, &OVERLAY_FILES, true)?;
                 drop_retired(&mut overlay);
             }
         }
@@ -494,29 +563,38 @@ impl Config {
         .await
     }
 
+    /// The file that an edit of `tier` writes.
+    fn written_file(&self, tier: Tier) -> Result<String, ConfigError> {
+        match tier {
+            Tier::State if self.sources.global => Ok(self.paths.state_file()),
+            Tier::Overlay if self.sources.project => {
+                if self.files.overlay_alias {
+                    return Err(ConfigError::Alias);
+                }
+                let root = self.paths.root.as_deref().ok_or(ConfigError::NoRoot)?;
+                let folder = Folder::overlay(root);
+                let mut names = OVERLAY_FILES.iter();
+                let known = names.find_map(|name| self.files.file(folder, name));
+                Ok(known.map_or_else(
+                    || folder.join(OVERLAY_FILES[0]),
+                    |(path, _)| path.to_owned(),
+                ))
+            }
+            _ => Err(ConfigError::Disabled),
+        }
+    }
+
     pub fn update_boxed<'a>(
         &'a self,
         tier: Tier,
         edit: &'a mut (dyn FnMut(&mut Value) + Send),
     ) -> ConfigFuture<'a, ()> {
         Box::pin(async move {
-            let path = match tier {
-                Tier::State if self.sources.global => join(&self.paths.home, "state.yml"),
-                Tier::Overlay if self.sources.project => {
-                    if self.files.overlay_alias {
-                        return Err(ConfigError::Alias);
-                    }
-                    let dir = self.paths.overlay_dir().ok_or(ConfigError::NoRoot)?;
-                    OVERLAY_FILES
-                        .iter()
-                        .map(|name| join(&dir, name))
-                        .find(|path| self.files.text.contains_key(path))
-                        .unwrap_or_else(|| join(&dir, OVERLAY_FILES[0]))
-                }
-                _ => return Err(ConfigError::Disabled),
-            };
-            let mut before =
-                read_map(self.host.as_ref(), &self.files, &path).unwrap_or_else(object);
+            let path = self.written_file(tier)?;
+            let text = self.files.text.get(&path);
+            let mut before = text
+                .and_then(|text| read_map(self.host.as_ref(), text))
+                .unwrap_or_else(object);
             if tier == Tier::State {
                 prune_machine(&mut before);
             } else {
@@ -561,8 +639,9 @@ impl Config {
     /// Rename the older keys in `state.yml`. Vis writes that file, so it moves
     /// them itself. Other keys stay as written. Returns whether it wrote.
     pub async fn migrate_state(&self) -> Result<bool, ConfigError> {
-        let path = join(&self.paths.home, "state.yml");
-        let Some(written) = read_as_written(self.host.as_ref(), &self.files, &path) else {
+        let path = self.paths.state_file();
+        let text = self.files.text.get(&path);
+        let Some(written) = text.and_then(|text| self.host.parse(text)) else {
             return Ok(false);
         };
         let mut moved = written.clone();
@@ -810,6 +889,33 @@ fn merge_mcp(project: &mut Value, text: &str, host: &dyn ConfigFiles) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[global_allocator]
+    static HEAP: vis_testkit::heap::Counting = vis_testkit::heap::Counting;
+
+    #[test]
+    fn each_path_of_a_configuration_is_found_in_its_folder() {
+        let paths = ConfigPaths {
+            home: "/home/.vis/".into(),
+            root: Some("/work/ż".into()),
+        };
+        let mut files = FileSet::default();
+        paths.each(|path| {
+            let path = path.to_string_lossy().into_owned();
+            files.text.insert(path.clone(), path);
+        });
+        for (folder, names) in paths.folders() {
+            for name in names {
+                let path = folder.join(name);
+                assert_eq!(files.file(folder, name), Some((&*path, &*path)));
+                assert!(files.file(folder, "other.yml").is_none());
+            }
+        }
+        let ((), used) = vis_testkit::heap::used(|| paths.each(|_| ()));
+        // Each model call reads the settings many times: one buffer for each folder, not one for
+        // each path.
+        assert_eq!(used.requests, 5);
+    }
 
     #[test]
     fn interpolation_keeps_invalid_and_missing_tokens_and_does_not_recurse() {

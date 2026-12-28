@@ -1,6 +1,11 @@
 //! Native file adapter for the shared configuration reader.
 
-use std::{collections::VecDeque, env, fmt, fs, io, path::Path, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    env, fmt, fs, io,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use vis_codec::lock::Lock;
 
 use crate::discovery::{lock, write_atomic};
@@ -96,7 +101,7 @@ fn open_paths(mut paths: ConfigPaths) -> ConfigPaths {
 }
 
 impl ConfigFiles for NativeConfigFiles {
-    fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, FileSet> {
+    fn read(&self, paths: ConfigPaths) -> ConfigFuture<'_, Arc<FileSet>> {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || read(&open_paths(paths)))
                 .await
@@ -104,10 +109,15 @@ impl ConfigFiles for NativeConfigFiles {
         })
     }
 
-    fn write(&self, paths: ConfigPaths, expected: FileSet, edit: FileEdit) -> ConfigFuture<'_, ()> {
+    fn write(
+        &self,
+        paths: ConfigPaths,
+        expected: Arc<FileSet>,
+        edit: FileEdit,
+    ) -> ConfigFuture<'_, ()> {
         Box::pin(async move {
             let written =
-                tokio::task::spawn_blocking(move || write(&open_paths(paths), expected, edit))
+                tokio::task::spawn_blocking(move || write(&open_paths(paths), &expected, edit))
                     .await
                     .map_err(|_| ConfigError::Io)?;
             crate::host::prompt_watch::bump();
@@ -157,7 +167,7 @@ pub(crate) async fn read_config(
     };
     let read = || {
         vis_config::Config::read(
-            std::sync::Arc::new(NativeConfigFiles::default()),
+            Arc::new(NativeConfigFiles::default()),
             paths.clone(),
             sources,
         )
@@ -253,33 +263,31 @@ pub(crate) fn refusal(
     None
 }
 
-fn read(paths: &ConfigPaths) -> FileSet {
+fn read(paths: &ConfigPaths) -> Arc<FileSet> {
     read_cached(paths, read_files)
 }
 
 fn read_files(paths: &ConfigPaths) -> FileSet {
+    let home = Path::new(&paths.home);
     let overlay_alias = paths
         .overlay_dir()
-        .is_some_and(|overlay| overlay == paths.home || same_directory(&overlay, &paths.home));
-    let text = paths
-        .all()
-        .into_iter()
-        .filter_map(|path| {
-            if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
-                return None;
-            }
-            fs::read_to_string(&path).ok().map(|text| (path, text))
-        })
-        .collect();
-    FileSet {
-        text,
+        .is_some_and(|overlay| overlay == home || same_directory(&overlay, home));
+    let mut files = FileSet {
         overlay_alias,
         ..FileSet::default()
-    }
+    };
+    paths.each(|path| {
+        if fs::metadata(path).is_ok_and(|m| m.is_file())
+            && let Ok(text) = fs::read_to_string(path)
+        {
+            files.text.insert(path.to_string_lossy().into(), text);
+        }
+    });
+    files
 }
 
 /// Two paths name one directory when they resolve to the same file.
-fn same_directory(a: &str, b: &str) -> bool {
+fn same_directory(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -317,23 +325,27 @@ struct FileStamp {
 #[cfg(unix)]
 fn stamp(paths: &ConfigPaths) -> Vec<Option<FileStamp>> {
     use std::os::unix::fs::MetadataExt;
-    let dirs = std::iter::once(paths.home.clone()).chain(paths.overlay_dir());
-    dirs.chain(paths.all())
-        .map(|path| {
-            fs::metadata(path).ok().map(|m| FileStamp {
-                dev: m.dev(),
-                ino: m.ino(),
-                len: m.len(),
-                mode: m.mode(),
-                mtime: (m.mtime(), m.mtime_nsec()),
-                ctime: (m.ctime(), m.ctime_nsec()),
-            })
-        })
-        .collect()
+    let mut stamps = Vec::with_capacity(12);
+    let mut add = |path: &Path| {
+        stamps.push(fs::metadata(path).ok().map(|m| FileStamp {
+            dev: m.dev(),
+            ino: m.ino(),
+            len: m.len(),
+            mode: m.mode(),
+            mtime: (m.mtime(), m.mtime_nsec()),
+            ctime: (m.ctime(), m.ctime_nsec()),
+        }));
+    };
+    add(Path::new(&paths.home));
+    if let Some(overlay) = paths.overlay_dir() {
+        add(&overlay);
+    }
+    paths.each(add);
+    stamps
 }
 
 #[cfg(unix)]
-type ReadCache = Mutex<VecDeque<(ConfigPaths, Vec<Option<FileStamp>>, FileSet)>>;
+type ReadCache = Mutex<VecDeque<(ConfigPaths, Vec<Option<FileStamp>>, Arc<FileSet>)>>;
 
 /// A file that changed less than this time ago can change again with the same
 /// stamp: Linux and some file systems keep coarse file times. Such a read is
@@ -371,7 +383,7 @@ fn settled(
 }
 
 #[cfg(unix)]
-fn read_cached(paths: &ConfigPaths, read: impl FnOnce(&ConfigPaths) -> FileSet) -> FileSet {
+fn read_cached(paths: &ConfigPaths, read: impl FnOnce(&ConfigPaths) -> FileSet) -> Arc<FileSet> {
     read_cached_after(paths, read, SETTLE)
 }
 
@@ -380,7 +392,7 @@ fn read_cached_after(
     paths: &ConfigPaths,
     read: impl FnOnce(&ConfigPaths) -> FileSet,
     settle: std::time::Duration,
-) -> FileSet {
+) -> Arc<FileSet> {
     static READS: ReadCache = Mutex::new(VecDeque::new());
     let before = stamp(paths);
     if let Ok(mut reads) = READS.lock()
@@ -393,7 +405,7 @@ fn read_cached_after(
         reads.push_front(entry);
         return files;
     }
-    let files = read(paths);
+    let files = Arc::new(read(paths));
     // A change during the read can be in the text but not in the first stamp.
     if stamp(paths) == before
         && settled(&before, std::time::SystemTime::now(), settle)
@@ -408,8 +420,8 @@ fn read_cached_after(
 
 /// Windows has no change time that each write sets, so each read uses the files.
 #[cfg(not(unix))]
-fn read_cached(paths: &ConfigPaths, read: impl FnOnce(&ConfigPaths) -> FileSet) -> FileSet {
-    read(paths)
+fn read_cached(paths: &ConfigPaths, read: impl FnOnce(&ConfigPaths) -> FileSet) -> Arc<FileSet> {
+    Arc::new(read(paths))
 }
 
 fn private_directory(path: &Path) -> io::Result<()> {
@@ -429,12 +441,12 @@ fn private_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write(paths: &ConfigPaths, expected: FileSet, edit: FileEdit) -> Result<(), ConfigError> {
+fn write(paths: &ConfigPaths, expected: &FileSet, edit: FileEdit) -> Result<(), ConfigError> {
     let home = Path::new(&paths.home);
     let state = home.join("state.yml");
     let path = Path::new(&edit.path);
     let dir = path.parent().ok_or(ConfigError::Io)?;
-    if path != state && paths.overlay_dir().as_deref().map(Path::new) != Some(dir) {
+    if path != state && paths.overlay_dir().as_deref() != Some(dir) {
         return Err(ConfigError::Io);
     }
     private_directory(home).map_err(|_| ConfigError::Io)?;
@@ -446,7 +458,7 @@ fn write(paths: &ConfigPaths, expected: FileSet, edit: FileEdit) -> Result<(), C
     if path != state && now.overlay_alias {
         return Err(ConfigError::Alias);
     }
-    if now != expected {
+    if now != *expected {
         return Err(ConfigError::Conflict);
     }
     let Some(text) = edit.text else {
@@ -465,7 +477,7 @@ mod tests {
 
     #[test]
     fn host_notices_warn_about_jail_keys_only_where_session_commands_ignore_them() {
-        let files = std::sync::Arc::new(vis_config::MemoryConfigFiles::default());
+        let files = Arc::new(vis_config::MemoryConfigFiles::default());
         files.values.lock().text.insert(
             "/p/vis.yml".into(),
             "jail:\n  enabled: false\n  keychain: true\n  network:\n    allowed_domains: [github.com]\n    allow_private: false\n    inbound_ports: [5273]\n".into(),

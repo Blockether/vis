@@ -227,11 +227,12 @@ fn reviewed_files(home: &Path, user: &Path, root: Option<&Path>) -> Vec<PathBuf>
         home: home.to_string_lossy().into_owned(),
         root: root.map(|root| root.to_string_lossy().into_owned()),
     };
-    crate::host::extensions::layers(home, user, root)
+    let mut files: Vec<_> = crate::host::extensions::layers(home, user, root)
         .map(|(_, path)| path)
         .chain([home.join("extension-approvals")])
-        .chain(config.all().into_iter().map(PathBuf::from))
-        .collect()
+        .collect();
+    config.each(|path| files.push(path.to_owned()));
+    files
 }
 
 fn revoked() -> ApiError {

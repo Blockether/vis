@@ -3,7 +3,10 @@
 
 use crate::{
     Config, Tier,
-    files::{GLOBAL_FILES, OVERLAY_FILES, PROJECT_FILES, ROUTER_KEYS, join},
+    files::{
+        DEAD_KEYS, Folder, GLOBAL_FILES, OVERLAY_FILES, PROJECT_FILES, ROUTER_KEYS, STATE_FILE,
+        drop_dead_keys, drop_retired, read_map,
+    },
     validate,
 };
 use serde_json::Value;
@@ -76,25 +79,25 @@ pub fn root_alias_valid(alias: &str) -> bool {
         })
 }
 
-struct Group {
+struct Group<'a> {
     tier: Tier,
-    dir: String,
+    folder: Folder<'a>,
     names: &'static [&'static str],
 }
 
 impl Config {
-    fn groups(&self) -> Vec<Group> {
+    fn groups(&self) -> Vec<Group<'_>> {
         let mut groups = Vec::new();
         if self.sources.global {
             groups.push(Group {
                 tier: Tier::GlobalYaml,
-                dir: self.paths.home.clone(),
+                folder: Folder::new(&self.paths.home),
                 names: &GLOBAL_FILES,
             });
             groups.push(Group {
                 tier: Tier::State,
-                dir: self.paths.home.clone(),
-                names: &["state.yml"],
+                folder: Folder::new(&self.paths.home),
+                names: &STATE_FILE,
             });
         }
         if self.sources.project
@@ -102,13 +105,13 @@ impl Config {
         {
             groups.push(Group {
                 tier: Tier::ProjectYaml,
-                dir: root.clone(),
+                folder: Folder::new(root),
                 names: &PROJECT_FILES,
             });
             if !self.files.overlay_alias {
                 groups.push(Group {
                     tier: Tier::Overlay,
-                    dir: join(root, ".vis"),
+                    folder: Folder::overlay(root),
                     names: &OVERLAY_FILES,
                 });
             }
@@ -122,8 +125,9 @@ impl Config {
         group
             .names
             .iter()
-            .map(|name| join(&group.dir, name))
-            .find(|path| crate::files::read_map(self.host.as_ref(), &self.files, path).is_some())
+            .filter_map(|name| self.files.file(group.folder, name))
+            .find(|(_, text)| read_map(self.host.as_ref(), text).is_some())
+            .map(|(path, _)| path.to_owned())
     }
 
     /// Each rejected or ignored value in the files that this view reads.
@@ -137,35 +141,32 @@ impl Config {
         out
     }
 
-    fn group_notices(&self, group: &Group, out: &mut Vec<Notice>) {
-        let mut used: Option<String> = None;
+    fn group_notices(&self, group: &Group<'_>, out: &mut Vec<Notice>) {
+        let mut used: Option<&str> = None;
         let present = group
             .names
             .iter()
-            .map(|name| join(&group.dir, name))
-            .filter(|path| self.files.text.contains_key(path));
-        for path in present {
-            let Some(value) = crate::files::read_map(self.host.as_ref(), &self.files, &path) else {
+            .filter_map(|name| self.files.file(group.folder, name));
+        for (path, text) in present {
+            let Some(value) = read_map(self.host.as_ref(), text) else {
                 out.push(notice(
                     Severity::Error,
-                    &path,
+                    path,
                     "",
                     "The file is not valid YAML, or its top level is not a map. Vis ignores this file.",
                 ));
                 continue;
             };
-            if let Some(first) = &used {
+            if let Some(first) = used {
                 let message =
                     format!("Vis reads {first} and ignores this file. Keep one of the two.");
-                out.push(notice(Severity::Warning, &path, "", &message));
+                out.push(notice(Severity::Warning, path, "", &message));
                 continue;
             }
-            if let Some(written) =
-                crate::files::read_as_written(self.host.as_ref(), &self.files, &path)
-            {
-                renamed_notices(&written, &path, out);
+            if let Some(written) = self.host.parse(text) {
+                renamed_notices(&written, path, out);
             }
-            file_notices(group.tier, &path, value, out);
+            file_notices(group.tier, path, value, out);
             used = Some(path);
         }
     }
@@ -309,9 +310,12 @@ fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>)
             ));
         }
     }
-    for key in crate::files::drop_dead_keys(&mut value) {
-        out.push(notice(Severity::Warning, path, key, RETIRED));
+    for key in DEAD_KEYS {
+        if value.get(key).is_some() {
+            out.push(notice(Severity::Warning, path, key, RETIRED));
+        }
     }
+    drop_dead_keys(&mut value);
     if matches!(tier, Tier::State | Tier::Overlay) {
         for (i, _) in list(&value, "/filesystem/roots")
             .enumerate()
@@ -320,7 +324,7 @@ fn file_notices(tier: Tier, path: &str, mut value: Value, out: &mut Vec<Notice>)
             let key = format!("filesystem.roots[{i}].draft");
             out.push(notice(Severity::Warning, path, &key, RETIRED));
         }
-        crate::files::drop_retired(&mut value);
+        drop_retired(&mut value);
     }
     if tier == Tier::State {
         crate::files::prune_machine(&mut value);
