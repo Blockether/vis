@@ -199,10 +199,11 @@
   padding-inline: var(--layout-field-inset);
 }
 
-/* The providers of the model picker: a tinted column with a strong rule before the models.
+/* The providers of the model picker: a faintly tinted column with a rule before the models.
    The rule belongs to the column, so no provider covers it, the open one included. */
 @utility picker-body {
-  --picker-rule: color-mix(in oklab, var(--vis-color-fg) 28%, var(--color-panel));
+  --picker-rule: color-mix(in oklab, var(--vis-color-fg) 17%, var(--color-panel));
+  --picker-tint: color-mix(in oklab, var(--vis-color-fg) 2.5%, var(--color-panel));
 
   display: flex;
   flex: 1;
@@ -215,7 +216,7 @@
   flex-shrink: 0;
   width: --spacing(11);
   border-right: 1px solid var(--picker-rule);
-  background: color-mix(in oklab, var(--vis-color-fg) 6%, var(--color-panel));
+  background: var(--picker-tint);
 
   @variant sm {
     width: --spacing(46);
@@ -223,6 +224,7 @@
 }
 
 @utility picker-provider {
+  position: relative;
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -231,7 +233,15 @@
   /* The logos stand under the mark of the search and over the mark of the slider. */
   padding-inline: var(--layout-gutter);
   text-align: left;
-  border-bottom: 1px solid color-mix(in oklab, var(--vis-color-fg) 14%, var(--color-panel));
+
+  /* A short line between two providers. It keeps clear of the rules around the column. */
+  &:not(:last-child)::before {
+    content: '';
+    position: absolute;
+    inset: auto var(--layout-gutter) 0;
+    height: 1px;
+    background: color-mix(in oklab, var(--vis-color-fg) 10%, var(--color-panel));
+  }
 
   &:hover {
     background: var(--color-hover);
@@ -244,7 +254,7 @@
 }
 
 /* The low foot of the column, as tall as a slider with its rule: the two make one row.
-   It stays while the providers scroll, and covers their last line. */
+   It stays while the providers scroll. The accent marks it as an action, not a provider. */
 @utility picker-add {
   position: relative;
   display: flex;
@@ -253,18 +263,16 @@
   gap: var(--layout-md);
   height: calc(--spacing(9) + 1px);
   padding-inline: var(--layout-gutter);
-  margin-top: -1px;
   border-top: 1px solid var(--picker-rule);
-  background: color-mix(in oklab, var(--vis-color-fg) 6%, var(--color-panel));
-  color: var(--color-muted);
+  background: color-mix(in oklab, var(--color-accent-edge) 12%, var(--color-panel));
+  color: var(--color-accent-ink);
 
   @variant mouse {
     height: calc(--spacing(8) + 1px);
   }
 
   &:hover {
-    background: var(--color-hover);
-    color: var(--vis-color-fg);
+    background: color-mix(in oklab, var(--color-accent-edge) 24%, var(--color-panel));
   }
 }
 

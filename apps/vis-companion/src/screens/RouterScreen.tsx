@@ -128,10 +128,14 @@ function modelCount({ models }: RouterProvider): string {
 /** The order the input marks of a row stand in. */
 const INPUT_KINDS = ['text', 'image', 'pdf', 'audio', 'video'];
 
-/** What a model reads, in mark order. Empty when the gateway does not say. */
+/**
+ * What a model reads, in mark order. A model newer than the catalog comes without inputs. Every
+ * model here reads text, so that mark is sure, and the rest stays unsaid.
+ */
 function modelInputs(provider: RouterProvider, model: string): string[] {
   const input = provider.model_details?.find((detail) => detail.name === model)?.modalities?.input ?? [];
-  return INPUT_KINDS.filter((kind) => input.includes(kind));
+  const known = INPUT_KINDS.filter((kind) => input.includes(kind));
+  return known.length > 0 ? known : ['text'];
 }
 
 /** The inputs of a model as marks, at the right edge of its row. */

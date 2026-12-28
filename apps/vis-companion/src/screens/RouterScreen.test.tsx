@@ -178,6 +178,13 @@ describe('a provider that cannot run a turn now', () => {
     expect(rail.parentElement).not.toContainElement(search);
   });
 
+  // Reported: GLM 5.4 had no marks, because the catalog does not know it yet.
+  it('marks a model without catalog data as one that reads text', async () => {
+    await openAnchored([free]);
+    const row = screen.getByRole('button', { name: /GLM 6/i });
+    expect(within(row).getByRole('img', { name: 'Reads text' })).toBeTruthy();
+  });
+
   // User request: a plus after the providers, as the way to set up one more.
   it('ends the providers with a plus that opens the provider settings', async () => {
     const { rail, onManageProvider, onClose } = await openAnchored([spent(), free]);
