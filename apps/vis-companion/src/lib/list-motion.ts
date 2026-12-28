@@ -9,7 +9,7 @@ export const MOTION_KEY = 'data-motion-key';
 type Tops = Map<string, number>;
 
 /** Does this reader want the motion at all? */
-function wantsMotion(view: Window | null): boolean {
+export function wantsMotion(view: Window | null): boolean {
   return !view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 

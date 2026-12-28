@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { AgentDock, TeamPhase } from '../../components/AgentDock';
@@ -8,6 +8,7 @@ import { QueuedTurnsTray, QueueToggle, SteerAll } from '../../components/QueuedT
 import { SessionArchivedBar } from '../../components/SessionArchived';
 import { ArrowDownIcon } from '../../components/icons';
 import { keepKeyboardInside } from '../../lib/keyboard';
+import { useQueueFlight } from '../../lib/queue-flight';
 import { speechOutput } from '../../lib/speech';
 import { liveVoicePanel } from './live-voice-panel';
 import { ComposerCard } from './ComposerCard';
@@ -67,10 +68,12 @@ function PhaseAndQueue({ model, joined }: { model: SessionViewModel; joined: boo
   // Without a running line, or with a paused queue to continue, the queue keeps its own header.
   const inPhaseLine = runningTurn?.status === 'running' && !queuePaused && queued.length > 0;
   const rows = { client, sid, queued, running, onError: setError };
+  const root = useRef<HTMLDivElement>(null);
+  useQueueFlight(root, { sid, queued, open: fold.open, listId: fold.listId });
 
   return (
     // The draft keeps the keyboard until the editor of a queued message takes it over.
-    <div className="contents" onMouseDown={keepKeyboardInside}>
+    <div ref={root} className="contents" onMouseDown={keepKeyboardInside}>
       <PhaseStatus model={model} joined={joined} queue={inPhaseLine && (
         <>
           <SteerAll {...rows} isShown={fold.open} className="mr-(--layout-xs)" />
