@@ -3,8 +3,8 @@ commit e4b3532156410f89113f1e747192b065ac9b84c3, MIT License. See LICENSE-tstt.
 
 Changes in Vis: runtime mel bin count (80 or 128), optional CTC head for
 TDT-only checkpoints, stacked prediction LSTM layers, a converter for
-NVIDIA Parakeet TDT 0.6B v3, and packed int8 products and encoder loops for SME2,
-smmla, sdot, AVX-512 and AVX2.
+NVIDIA Parakeet TDT 0.6B v3, packed int8 products and encoder loops for SME2,
+smmla, sdot, AVX-512 and AVX2, and a limit on the length of one pass.
 
 c/src/giga_exp.h follows expf of Arm Optimized Routines
 (https://github.com/ARM-software/optimized-routines),

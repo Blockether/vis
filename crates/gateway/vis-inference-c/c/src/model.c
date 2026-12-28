@@ -1672,6 +1672,10 @@ int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out,
     if (m && m->cohere && n_samples > 35 * 16000)
         return tstt_transcribe_chunked(m, audio, n_samples, 30.0f, out, out_cap);
 #endif
+#ifdef TSTT_GIGAAM
+    if (m && m->giga && n_samples > (int)(GIGA_MAX_CLIP_S * 16000.f))
+        return tstt_transcribe_chunked(m, audio, n_samples, 20.0f, out, out_cap);
+#endif
     return tstt_transcribe_state(m, m ? m->def : NULL, audio, n_samples, out, out_cap);
 }
 
@@ -1807,6 +1811,9 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
     if (max_chunk_s < 2.0f) max_chunk_s = 2.0f;
 #ifdef TSTT_COHERE
     if (m->cohere && max_chunk_s > (float)COHERE_MAX_CLIP_S) max_chunk_s = (float)COHERE_MAX_CLIP_S;
+#endif
+#ifdef TSTT_GIGAAM
+    if (m->giga && max_chunk_s > GIGA_MAX_CLIP_S) max_chunk_s = GIGA_MAX_CLIP_S;
 #endif
     const int CF = 320; /* 20 ms at 16 kHz */
     const int max_f = (int)(max_chunk_s * (16000.f / CF));

@@ -6,6 +6,8 @@
 #define GIGA_MAX_LAYERS 64
 #define GIGA_MAX_LANGS 64
 #define GIGA_HD 64 /* query and value head width */
+#define GIGA_ROWS_MAX 10000 /* rows of the position tables, one for each 40 ms */
+#define GIGA_MAX_CLIP_S 399.f /* the longest audio that one pass can read */
 
 typedef struct {
     int dim, heads, hid, ksz;
@@ -158,7 +160,7 @@ static int giga_load(tstt_model *m, int flags) {
     if (!lt || lt->ndim != 2 || (int)lt->shape[1] != g->E || (int)lt->shape[0] < g->nlang + 1) { fail(m, "giga: bad lang table"); return -1; }
     g->nlang_rows = (int)lt->shape[0];
     g->lang = F32(m, "lang", (uint64_t)g->nlang_rows * g->E, 0);
-    g->rcos = F32(m, "rope.cos", 10000ull * 32, 0); g->rsin = F32(m, "rope.sin", 10000ull * 32, 0);
+    g->rcos = F32(m, "rope.cos", GIGA_ROWS_MAX * 32ull, 0); g->rsin = F32(m, "rope.sin", GIGA_ROWS_MAX * 32ull, 0);
     g->w1 = LIN(m, "lf.w1", g->lf_hidden, D0);
     g->w1l = F32(m, "lf.w1l", (uint64_t)g->lf_hidden * g->E, 0);
     g->w2 = LIN(m, "lf.w2", D0, g->lf_hidden);
@@ -235,6 +237,7 @@ static int giga_plan(const tstt_model *m, int n_samples, int nthreads, giga_plan
     p->T2 = (p->Tm - 1) / 2 + 1; p->F2 = 31;
     p->T3 = (p->T2 - 1) / 2 + 1;
     p->Tp = p->T3 + (p->T3 & 1);
+    if (p->Tp > GIGA_ROWS_MAX) return -1; /* tstt_transcribe splits longer audio */
     const size_t Tm = (size_t)p->Tm, T2 = (size_t)p->T2, T3 = (size_t)p->T3, Tp = (size_t)p->Tp;
     size_t dmax = 0, hmax = 0, hdmax = 0;
     for (int i = 0; i < g->nl; i++) {

@@ -969,6 +969,18 @@ fn voice(samples: usize) -> Vec<f32> {
 }
 
 #[test]
+fn a_recording_longer_than_the_position_table_is_split() {
+    let [model] = open_tiny("long", [0]);
+    model.set_threads(4).unwrap();
+    // The model file has positions for 400 seconds.
+    let audio = voice(401 * SECOND);
+    let split = model.transcribe(&audio, Some(20.)).unwrap();
+    assert!(!split.is_empty());
+    assert_eq!(model.transcribe(&audio, None).unwrap(), split);
+    assert!(model.transcribe_auto(&audio).is_err());
+}
+
+#[test]
 fn a_small_giga_model_reads_the_same_on_every_path() {
     const BASELINE_KERNELS: c_int = 4;
     const NO_PANELS: c_int = 2048;
