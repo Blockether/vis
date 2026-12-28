@@ -995,7 +995,14 @@ fn a_small_giga_model_reads_the_same_on_every_path() {
     const NO_PANELS: c_int = 2048;
     let audio = voice(6 * SECOND + 777);
     let [fast, rows, plain] = open_tiny("paths", [0, NO_PANELS, BASELINE_KERNELS]);
-    println!("{}\n{}\n{}", fast.info(), rows.info(), plain.info());
+    let panels = tables(tstt_panel_tables);
+    let panels: Vec<&str> = panels.iter().map(|table| name(table.name)).collect();
+    println!("panels of this CPU: {panels:?}");
+    for (path, model) in [("fast", &fast), ("no panels", &rows), ("plain", &plain)] {
+        let start = std::time::Instant::now();
+        hear(model, &audio, 1, None);
+        println!("{path}: {:?}, {}", start.elapsed(), model.info());
+    }
     for language in [None, Some("pl")] {
         let heard = hear(&fast, &audio, 4, language);
         assert!(heard.full.tokens.len() > 20, "{heard:?}");
